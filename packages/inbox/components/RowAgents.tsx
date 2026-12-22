@@ -1,5 +1,7 @@
 import { placesSaid, type AgentPlaces, ListPlaces, useAgentPlaces } from '../agents/placeMark';
-import { cloneElement, memo, useContext, useRef, type ReactElement, type Ref } from 'react';
+import { cloneElement, memo, useContext, useRef, type ReactElement, type ReactNode, type Ref } from 'react';
+import { AgentCards } from '../agents/AgentCard';
+import type { AgentWho } from '../agents/agentCardFacts';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
@@ -168,6 +170,9 @@ type RowAgentsProps = {
   lastAgent?: InboxListRow['last_agent'];
   /** Its row's badge card shows on keyboard focus (RowBadge.tsx), so the tiles' tooltip does not. */
   card?: boolean;
+  /** The linked computer the row is from (`row.machine`); absent: this one. */
+  machine?: string | null;
+  project?: string | null;
 };
 type ListedProps = RowAgentsProps & { labels: SessionLabels; said: string; places: AgentPlaces | null };
 
@@ -197,14 +202,14 @@ function OwnRowAgents(props: RowAgentsProps) {
  * with it. With a status mark it also shows while the row has keyboard focus (`MarkedRowTip`), unless the row's badge
  * card does.
  */
-function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, { tip = true, script, card = false }: RowAgentsProps, said: string) {
+function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, { tip = true, script, card = false, machine = null, project = null }: RowAgentsProps, said: string, groups: readonly RowAgentGroup[]) {
   if (!tip) return drawn;
-  const content = scriptTip(words, script);
+  const content = script ? scriptTip(words, script) : <RowAgentCards groups={groups} machine={machine} project={project} />;
   if (said && !card) return <MarkedRowTip content={content}>{drawn}</MarkedRowTip>;
   return <RowTip content={content}>{drawn}</RowTip>;
 }
 
-function MarkedRowTip({ content, children }: { content: string; children: ReactElement<{ ref?: Ref<HTMLElement> }> }) {
+function MarkedRowTip({ content, children }: { content: ReactNode; children: ReactElement<{ ref?: Ref<HTMLElement> }> }) {
   const ref = useRef<HTMLElement>(null);
   const open = useKeyboardOn(ref);
   return (
@@ -235,7 +240,16 @@ function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, said: strin
       )}
     </span>
   );
-  return agentsTip(marks, words, props, said);
+  return agentsTip(marks, words, props, said, groups);
+}
+
+function RowAgentCards({ groups, machine, project }: { groups: readonly RowAgentGroup[]; machine: string | null; project: string | null }) {
+  return <AgentCards who={groupsWho(groups, machine, project)} />;
+}
+
+/** Each session of the row's agents, first to join first, for their hover cards. */
+export function groupsWho(groups: readonly RowAgentGroup[], machine: string | null, project: string | null): AgentWho[] {
+  return groups.flatMap((g) => (g.ids?.length ? g.ids : [g.session ?? '']).map((id) => ({ host: g.host, app: g.mark ?? undefined, name: g.name, session: id || null, machine, project })));
 }
 
 /** A three-line or phone row draws at most two tiles; past that, a "+N" tile for the rest. */
@@ -290,5 +304,5 @@ function drawRowAgentTiles(props: RowAgentsProps, labels: SessionLabels, said: s
       )}
     </span>
   );
-  return agentsTip(tiles, words, props, said);
+  return agentsTip(tiles, words, props, said, groups);
 }

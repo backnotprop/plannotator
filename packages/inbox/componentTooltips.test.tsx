@@ -15,7 +15,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { armTip, openTooltips, settle, sized, tooltipOf, unhover } from './testing/tooltip';
+import { armTip, openAgentCards, openTooltips, settle, sized, tooltipOf, unhover } from './testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -133,9 +133,10 @@ test.skipIf(!hasDom)('a cut project label in a wide row opens the component tool
   expect(await tooltipOf(long)).toBe(LONG_PROJECT);
   expect(long.hasAttribute('title')).toBe(false);
   unhover(long);
-  // The agents' tiles before it say who in the tooltip.
+  // The agents' tiles before it say who in their card.
   const tiles = narrow.querySelector<HTMLElement>(`[data-thread-id="${LONG.thread_id}"] .ib-atiles`)!;
-  expect(await tooltipOf(tiles)).toBe('Claude Code');
+  expect(await tooltipOf(tiles)).not.toBeNull();
+  expect(openAgentCards()).toEqual(['Claude Code']);
   unhover(tiles);
 });
 

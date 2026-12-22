@@ -54,6 +54,13 @@ export function openTooltips(): string[] {
     .map((el) => el.textContent ?? '');
 }
 
+/** Each agent card open now (agents/AgentCard.tsx), as "<name>, <state>": the state left out when it has none. */
+export function openAgentCards(): string[] {
+  return [...document.querySelectorAll<HTMLElement>('[data-agent-card]')]
+    .filter((el) => !el.closest('[data-ending-style], [data-closed]'))
+    .map((el) => [el.querySelector('.ib-agc-name')?.textContent, el.querySelector('.ib-agc-state')?.textContent].filter(Boolean).join(', '));
+}
+
 /** Hover `target` and return the tooltip it opened, or null. Leaves the pointer there. */
 export async function tooltipOf(target: Element, ms = 400): Promise<string | null> {
   hover(target);

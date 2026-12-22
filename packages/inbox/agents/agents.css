@@ -299,3 +299,24 @@
   .ib-rws-ctl [data-rows-control="agents"] .ib-seg { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; width: 100%; }
   .ib-rws-ctl [data-rows-control="agents"] .ib-seg-o { justify-content: flex-start; padding: 0 10px; gap: 8px; }
 }
+
+/* A thread row's agent card: the agent, what it is doing, then its model, thinking, place and start. */
+.pn-inbox [data-pn-tooltip]:has(> .ib-agcs) { padding: 10px 12px 11px; max-width: min(300px, calc(100vw - 1rem)); border-radius: var(--ib-lr-md, 10px); }
+.ib-agcs { display: flex; flex-direction: column; gap: 14px; min-width: 210px; line-height: 1.45; }
+.ib-agc { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ib-agc-head { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.ib-agc-mark { flex: none; width: 18px; height: 18px; margin-top: 1px; display: grid; place-items: center; }
+.ib-agc-mark .ib-mk { width: 100%; height: 100%; }
+.ib-agc-id { display: flex; flex-direction: column; min-width: 0; }
+.ib-agc-name { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ib-agc-sub { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-agc-state { display: flex; align-items: baseline; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.ib-agc-dot { flex: none; width: 6px; height: 6px; border-radius: 999px; transform: translateY(-1px); background: color-mix(in oklab, var(--muted-foreground) 60%, transparent); }
+.ib-agc-state[data-agent-card-tone="working"] .ib-agc-dot { background: var(--success); }
+.ib-agc-state[data-agent-card-tone="waiting"] .ib-agc-dot { background: var(--warning); }
+.ib-agc-state[data-agent-card-tone="away"] { color: var(--muted-foreground); }
+.ib-agc-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 14px; margin: 0; }
+.ib-agc-r { display: contents; }
+.ib-agc-r dt { min-width: 4.3em; color: var(--muted-foreground); }
+.ib-agc-r dd { margin: 0; overflow-wrap: anywhere; }
+.ib-agcs-more { color: var(--muted-foreground); overflow-wrap: anywhere; }

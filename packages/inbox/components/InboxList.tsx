@@ -258,7 +258,7 @@ function FromLine({ row, project, filtered }: { row: InboxListRow; project: stri
       <RowAvatar row={row} size={24} />
       {!filtered && <RowProjectMark row={row} />}
       {(!filtered || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgents participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgents participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} machine={row.machine ?? null} project={row.project?.name ?? null} />}
     </span>
   );
 }
@@ -279,7 +279,7 @@ function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; p
     <span className="ib-from ib-lead">
       {withProject && <RowProjectMark row={row} />}
       {(withProject || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgentTiles participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} tip={tip} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgentTiles participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} tip={tip} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} machine={row.machine ?? null} project={row.project?.name ?? null} />}
     </span>
   );
 }

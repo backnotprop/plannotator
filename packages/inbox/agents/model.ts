@@ -256,7 +256,13 @@ export interface AgentFacts {
   rows: [string, string][];
 }
 
+const titleWords = (rest: string) => rest.split('-').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+
 export function modelName(id: string): string {
+  const gemini = /^gemini-(\d+(?:\.\d+)?)((?:-[a-z]+)*)$/.exec(id);
+  if (gemini) return `Gemini ${gemini[1]}${gemini[2] ? ` ${titleWords(gemini[2])}` : ''}`;
+  const gpt = /^gpt-(\d+(?:\.\d+)?)((?:-[a-z]+)*)$/.exec(id);
+  if (gpt) return `GPT-${gpt[1]}${gpt[2] ? ` ${titleWords(gpt[2])}` : ''}`;
   const parts = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(id);
   if (!parts) return id;
   const family = parts[1]!.charAt(0).toUpperCase() + parts[1]!.slice(1);
@@ -273,18 +279,9 @@ export function sessionModel(agent: Pick<InboxAgent, 'live' | 'model' | 'launch'
   return id ? modelName(id) : null;
 }
 
-export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
-  const { agent } = entry;
-  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
-  const inner = launchInnerWords(agent.launch?.inner);
-  // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
-  const hostName = agentHostName(agent.host, agent.runtime);
-  const host = inner ? `${agent.launch?.t3 ? 'T3 Code' : agent.launch?.orca ? 'Orca' : hostName} (${inner})` : hostName;
-  // A cloud agent does not run on the machine it is paired to: no machine name.
-  const sub = [host, agent.project?.name, isCloudAgent(agent) ? null : machine?.name].filter(Boolean).join(' · ');
-  const away = machine && isAway(machine) ? awayLine(machine, now) : null;
-  const state =
-    away ??
+/** What it is doing, in its hover card's words: its Rex pane's word first, else the Inbox's. */
+export function agentStateWords(agent: InboxAgent): string {
+  return (
     rexStateWords(agent) ??
     (agent.state === 'waiting'
       ? agent.waiting > 1
@@ -296,7 +293,21 @@ export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: 
           ? agent.turns_unknown
             ? TURNS_UNKNOWN_WORDS
             : 'Idle'
-          : 'Ended');
+          : 'Ended')
+  );
+}
+
+export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
+  const { agent } = entry;
+  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
+  const inner = launchInnerWords(agent.launch?.inner);
+  // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
+  const hostName = agentHostName(agent.host, agent.runtime);
+  const host = inner ? `${agent.launch?.t3 ? 'T3 Code' : agent.launch?.orca ? 'Orca' : hostName} (${inner})` : hostName;
+  // A cloud agent does not run on the machine it is paired to: no machine name.
+  const sub = [host, agent.project?.name, isCloudAgent(agent) ? null : machine?.name].filter(Boolean).join(' · ');
+  const away = machine && isAway(machine) ? awayLine(machine, now) : null;
+  const state = away ?? agentStateWords(agent);
   const rows: [string, string][] = [];
   if (agent.started_at) rows.push(['Started', agent.launch ? `From the Inbox, ${whenTime(agent.started_at, now)}` : whenTime(agent.started_at, now)]);
   else if (agent.launch) rows.push(['Started', 'From the Inbox']);

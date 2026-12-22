@@ -42,7 +42,7 @@ const { layoutRexPile, REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : 
 const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
 const { TooltipProvider } = (hasDom ? await import('@plannotator/ui/components/Tooltip') : {}) as typeof import('@plannotator/ui/components/Tooltip');
-const { openTooltips } = await import('../testing/tooltip');
+const { openAgentCards, openTooltips } = await import('../testing/tooltip');
 const { CoordinatorMark } = (hasDom ? await import('../coordinator/CoordinatorMark') : {}) as typeof import('../coordinator/CoordinatorMark');
 const { SwarmToButton } = (hasDom ? await import('../swarm/SwarmToButton') : {}) as typeof import('../swarm/SwarmToButton');
 const { sideButtonFor } = (hasDom ? await import('../ask/sideButton') : {}) as typeof import('../ask/sideButton');
@@ -219,17 +219,17 @@ test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no 
   expectFocusOn(own, 'Escape keeps focus');
 });
 
-test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's state; two sessions of one agent say a state only when both show it; a list row drops a working tile's spin and its word", async () => {
-  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
+test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name says each tile's state, two sessions of one agent only when both show it, and a list row drops a working tile's spin and its word; the card says what each agent does in both", async () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), { ...agent('ses_x', { state: 'working' }), host: 'codex' }, agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
   const claude = (session: string) => ({ host: 'claude-code', session, name: 'Claude Code' });
   // A list row never says Working (the mark is per-agent, not per-thread, so a working agent would spin on every row it
-  // owns); a thread header, drawn outside the list, still does.
-  const cases: [{ host: string; session: string; name: string }[], { header: string; list: string }][] = [
-    [[claude('ses_p'), { host: 'codex', session: 'ses_w', name: 'Codex' }], { header: 'Claude Code, Asking for permission and Codex, Working', list: 'Claude Code, Asking for permission and Codex' }],
-    [[claude('ses_w'), claude('ses_v')], { header: '2 Claude Code sessions, Working', list: '2 Claude Code sessions' }],
-    [[claude('ses_w'), claude('ses_p')], { header: '2 Claude Code sessions', list: '2 Claude Code sessions' }],
+  // owns); a thread header, drawn outside the list, still does. The card is about the agent, so it says it in both.
+  const cases: [{ host: string; session: string; name: string }[], { header: string; list: string }, string[]][] = [
+    [[claude('ses_p'), { host: 'codex', session: 'ses_x', name: 'Codex' }], { header: 'Claude Code, Asking for permission and Codex, Working', list: 'Claude Code, Asking for permission and Codex' }, ['Claude Code, Asking for permission', 'Codex, Working']],
+    [[claude('ses_w'), claude('ses_v')], { header: '2 Claude Code sessions, Working', list: '2 Claude Code sessions' }, ['Claude Code, Working', 'Claude Code, Working']],
+    [[claude('ses_w'), claude('ses_p')], { header: '2 Claude Code sessions', list: '2 Claude Code sessions' }, ['Claude Code, Working', 'Claude Code, Asking for permission']],
   ];
-  for (const [participants, said] of cases) {
+  for (const [participants, said, cards] of cases) {
     for (const inList of [true, false]) {
       const want = inList ? said.list : said.header;
       const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: participants[0]!.session, name: 'Claude Code' }} />;
@@ -239,7 +239,7 @@ test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and 
       // In a list, a working-only tile draws no mark at all; outside it, the working arc is drawn.
       if (inList && want === said.list && !said.list.includes('Working')) expect([...el.querySelectorAll('.ib-rxm')].some((m) => (m as HTMLElement).dataset.rxState === 'working')).toBe(false);
       await pointAt(named);
-      expect(openTooltips()).toEqual([want]);
+      expect([openTooltips().length, openAgentCards()]).toEqual([1, cards]);
       act(() => root!.unmount());
       document.body.innerHTML = '';
     }
@@ -296,7 +296,7 @@ test.skipIf(!hasDom)("in a list row, pointing straight at a tile's mark shows th
   );
   expect(el.querySelector('.ib-mk-hit')).toBeNull();
   await pointAt(hitOf(el));
-  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
+  expect([openTooltips().length, openAgentCards()]).toEqual([1, ['Claude Code, Asking for permission']]);
 });
 
 test.skipIf(!hasDom)("a row's agent tiles shown and hidden by keyboard focus on the row are not drawn again each time", async () => {
@@ -311,14 +311,14 @@ test.skipIf(!hasDom)("a row's agent tiles shown and hidden by keyboard focus on 
   const row = el.querySelector<HTMLElement>('[data-row]')!;
   await act(async () => row.focus());
   await wait(50);
-  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
+  expect(openAgentCards()).toEqual(['Claude Code, Asking for permission']);
   const tiles = el.querySelector('[data-row-agents]');
   await act(async () => row.blur());
   await wait(300);
   expect(openTooltips()).toEqual([]);
   await act(async () => row.focus());
   await wait(50);
-  expect([openTooltips(), el.querySelector('[data-row-agents]') === tiles]).toEqual([['Claude Code, Asking for permission'], true]);
+  expect([openAgentCards(), el.querySelector('[data-row-agents]') === tiles]).toEqual([['Claude Code, Asking for permission'], true]);
 });
 
 test.skipIf(!hasDom)("a linked machine's agent whose face cannot be picked here: its sidebar mark still shows its words, and a press on the mark is its row's", async () => {

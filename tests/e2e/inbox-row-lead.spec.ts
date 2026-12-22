@@ -9,7 +9,7 @@
  *  - a very long project with five agents stays one line: the project ends in
  *    "…" and line 1 is no taller than a short project's;
  *  - at most two tiles, then a "+3" tile; the run's name, and beside a thread
- *    its tooltip, list all five agents; beside a thread the cut project's
+ *    its hover card, name all five agents; beside a thread the cut project's
  *    tooltip shows it whole.
  *
  * Build the binary first (see inbox.spec.ts), then
@@ -124,7 +124,7 @@ function expectLead(crowded: ReturnType<typeof lineOne>, short: ReturnType<typeo
 
 const tooltip = (page: Page) => page.locator('[data-pn-tooltip]:not([data-closed])');
 
-test('1440 beside an open thread: the tiles before the project, one line for a long project with five agents, every agent in the name and the tooltip', async ({ browser }: { browser: Browser }) => {
+test('1440 beside an open thread: the tiles before the project, one line for a long project with five agents, every agent in the name and the hover card', async ({ browser }: { browser: Browser }) => {
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
@@ -134,7 +134,9 @@ test('1440 beside an open thread: the tiles before the project, one line for a l
     expectLead(await measure(page, 'ib-nrow', crowd), await measure(page, 'ib-nrow', lone), '1440');
     const row = page.locator(`.ib-nrow[data-thread-id="${crowd}"]`);
     await row.locator('.ib-atiles').hover();
-    await expect(tooltip(page)).toHaveText(EVERY_AGENT);
+    await expect(tooltip(page).locator('.ib-agc-name')).toHaveText(['Claude Code', 'Codex', 'OpenCode']);
+    await expect(tooltip(page).locator('.ib-agcs-more')).toHaveText('Also Pi and Cursor');
+    await page.screenshot({ path: join(proofDir, 'agents-card-1440.png') });
     await page.mouse.move(5, 5);
     await expect(tooltip(page)).toHaveCount(0);
     await row.locator('.ib-l1 .ib-p').hover();
