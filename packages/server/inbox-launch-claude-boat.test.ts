@@ -301,16 +301,85 @@ test("a background agent's line between turns is no turn: the agent stays idle a
   await answered(w, first.id, 2);
 }, 60_000);
 
-test("a sign-in refused again after the restart is the turn's error, said once; it is not started a third time", async () => {
-  const w = await claudeWorld({ onBoat: true, cleanup: push });
+/** Tries this often for a renewed sign-in, for about `ms`. */
+const triesFor = (ms: number) => [0, ...Array.from({ length: Math.ceil(ms / 200) }, () => 200)];
+const pressTryAgain = (w: ClaudeWorld, launchId: string) =>
+  w.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+const saysSignIn = (w: ClaudeWorld, rootId: string) => threadOf(w, rootId).filter((m) => /OAuth|setup-token|sign-in/.test(m.body));
+/** Refused, and refused again by the first check: it waits for the new sign-in. */
+const waitsForSignIn = (w: ClaudeWorld) => until("the sign-in checked", () => (w.look(), w.stream.probes().some((p) => p.refused)));
+
+test("a renewed sign-in that reaches the machine late: the turn waits, reads working, and goes on by itself, told once more", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ revokedBefore: Date.now() + 4_000 });
+  const first = w.begin("Fix the build.");
+  await waitsForSignIn(w);
+  expect((await runOf(w, first.id))?.state).toBe("working");
+  // Written while it waits: it goes in after the turn that waits.
+  reply(w, first.id, "And the lint.");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).map((m) => m.body.split(" (")[0])).toEqual(["Done: Fix the build.", "Done: And the lint."]);
+  // The refused one, which no model read, and the one that worked.
+  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(timesTold(w, "And the lint.")).toBe(1);
+  expect(saysSignIn(w, first.id)).toEqual([]);
+}, 60_000);
+
+test("a sign-in refused to the end of the tries: said once, with nothing for the person to run, and Try again works", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: [0, 100, 100] });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });
   const first = w.begin("Fix the build.");
-  await until("the failure's note", () => (w.look(), threadOf(w, first.id).some((m) => m.body.includes("OAuth token revoked"))));
   await until("failed", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
   await Bun.sleep(500);
-  expect(w.stream.starts()).toHaveLength(2);
+  w.look();
+  expect(w.stream.probes()).toHaveLength(3);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+  expect(saysSignIn(w, first.id)).toHaveLength(1);
+  expect(saysSignIn(w, first.id)[0]!.body).not.toMatch(/OAuth|setup-token/);
+  w.set({});
+  await pressTryAgain(w, first.launch!.id);
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
   expect(timesTold(w, "Fix the build.")).toBe(2);
-  expect(threadOf(w, first.id).filter((m) => m.body.includes("OAuth token revoked"))).toHaveLength(1);
+}, 60_000);
+
+test("Stop while it waits for the sign-in ends the wait: nothing starts after it, and the next reply does", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ revokedBefore: Date.now() + 10 * 60_000 });
+  const first = w.begin("Fix the build.");
+  await waitsForSignIn(w);
+  await pressStop(w, first.launch!.id);
+  await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped"));
+  const checks = w.stream.probes().length;
+  w.set({});
+  await Bun.sleep(800);
+  w.look();
+  expect(w.stream.probes()).toHaveLength(checks);
+  expect(w.stream.starts().filter((s) => w.stream.alive(s.pid))).toHaveLength(0);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+  reply(w, first.id, "Do it now.");
+  await answered(w, first.id, 1);
+  expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toStartWith("Done: Do it now.");
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
+
+test("the Inbox stops while it waits for the sign-in: the next one goes on with the wait, and the turn goes again once", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ revokedBefore: Date.now() + 10 * 60_000 });
+  const first = w.begin("Fix the build.");
+  await waitsForSignIn(w);
+  const next = w.stopInbox();
+  await Bun.sleep(300);
+  next.start();
+  w.look();
+  expect((await runOf(w, first.id))?.state).toBe("working");
+  w.set({});
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  await Bun.sleep(500);
+  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(saysSignIn(w, first.id)).toEqual([]);
 }, 60_000);
 
 test("nothing of this computer goes over: not the login shell's variables, not its folders, not the person's settings", async () => {

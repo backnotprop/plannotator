@@ -27,6 +27,8 @@
  *
  * A session is kept in `$HOME/.fake-claude/<id>`: `--session-id` of one that exists, or `--resume` of one that does
  * not, fails as Claude Code does (stderr, exit 1). stdin's end ends the process (0); SIGTERM ends it with 143.
+ * `-p <words>` with no session is one question of its own (the host's check of the sign-in): refused as a turn is while
+ * the sign-in is, else `OK`; logged apart from the starts.
  * Every start (argv, cwd, the whole env), turn text and control message is logged in the state folder. The real
  * Claude Code is never run.
  */
@@ -91,6 +93,8 @@ export interface FakeClaudeStream {
   turns(): { session: string; text: string }[];
   /** Every line the host wrote that was not a turn (control responses, interrupts). */
   inputs(): Record<string, any>[];
+  /** The checks of the sign-in alone (`-p` with no session), and whether each was refused. */
+  probes(): { argv: string[]; refused: boolean }[];
   /** The turns the agent took by itself, at a background job's end (`background`). */
   ownTurns(): { session: string }[];
   alive(pid: number): boolean;
@@ -111,6 +115,13 @@ fs.mkdirSync(sessions, { recursive: true });
 const fresh = flag("--session-id");
 const resumed = flag("--resume");
 const session = fresh || resumed;
+const refusedAt = (at) => { const before = config().revokedBefore; return before && at < before; };
+if (!session && argv[0] === "-p") {
+  const refused = refusedAt(Date.now());
+  log("probes.jsonl", { argv, refused: !!refused });
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: !!refused, result: refused ? "Failed to authenticate: OAuth token revoked." : "OK" }) + "\n");
+  process.exit(refused ? 1 : 0);
+}
 if (!session || argv.indexOf("-p") < 0 || flag("--input-format") !== "stream-json" || flag("--output-format") !== "stream-json") {
   process.stderr.write("fake claude: not a stream-json session\n");
   process.exit(2);
@@ -297,6 +308,7 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
     starts: () => lines<FakeClaudeStreamStart>("starts.jsonl"),
     turns: () => lines<{ session: string; text: string }>("turns.jsonl"),
     inputs: () => lines<Record<string, any>>("inputs.jsonl"),
+    probes: () => lines<{ argv: string[]; refused: boolean }>("probes.jsonl"),
     ownTurns: () => lines<{ session: string }>("own-turns.jsonl"),
     alive(pid) {
       try {
@@ -334,6 +346,8 @@ export interface ClaudeWorldOptions {
   tools?: LaunchBoatTools;
   choice?: { model?: string; effort?: string };
   runSteps?: RunSteps;
+  /** How long before each try for a renewed sign-in (`LaunchBoat.signInTries`), in ms. */
+  signInTries?: readonly number[];
   /** The engine's clock (the run line's "silent"). */
   now?: () => number;
   cleanup: (undo: () => void | Promise<void>) => void;
@@ -421,7 +435,7 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     runSteps,
     lookAgain: () => void wake.sweep(),
     ...(options.now ? { now: options.now } : {}),
-    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...(options.work ? { work: options.work } : {}), tools, home: (id) => boat.machines.get(id)!.home }),
+    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...(options.work ? { work: options.work } : {}), tools, ...(options.signInTries ? { signInTries: options.signInTries } : {}), home: (id) => boat.machines.get(id)!.home }),
   });
   launch = makeLaunch();
   cleanup(() => launch.stop());
