@@ -930,7 +930,7 @@ export function claudeWithBoat<L extends LaunchHost>(local: L, boat: ReturnType<
       return (ref: string) => (onBoat(ref) ? there!(ref) : here ? here(ref) : "absent");
     },
     live: (session: string) => (onBoat(session) ? boat.live(session) : local.live(session)),
-    ...(local.output ? { output: (launch: InboxLaunchRecord, session: string) => (launch.boat ? null : local.output!(launch, session)) } : {}),
+    ...(local.output ? { output: (launch: InboxLaunchRecord, session: string, quietBefore: number) => (launch.boat ? null : local.output!(launch, session, quietBefore)) } : {}),
     turnError: (launch: InboxLaunchRecord, session: string) => (launch.boat ? boat.turnError(launch, session) : (local.turnError?.(launch, session) ?? null)),
     resume: (launch: InboxLaunchRecord) => pick(launch).resume(launch),
     deliver: (launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string) => (launch.boat ? boat.deliver(launch, text, signal, item) : Promise.resolve("queue" as const)),

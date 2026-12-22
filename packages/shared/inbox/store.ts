@@ -1222,6 +1222,8 @@ export interface InboxThreadFacts {
   nudge: InboxGridNudgeRow | null | undefined;
   codex: InboxThreadHostWrites | undefined;
   turnLast: InboxTurnLast | null | undefined;
+  /** When the person last answered one of the thread's permission questions, ms. */
+  permissionAnsweredAt: number | null | undefined;
   /** When the person last answered in the thread (core `inboxPersonAnsweredAt`), ms. */
   answeredAt: number | null;
   /** The return log (core `inboxDoneLogOf`): each time in ms, negative for the person's; the entries themselves when a time does not read back as written. */
@@ -4883,6 +4885,7 @@ export class InboxStore {
       nudge: undefined,
       codex: undefined,
       turnLast: undefined,
+      permissionAnsweredAt: undefined,
       answeredAt: inboxPersonAnsweredAt(all),
       doneLog: packedDoneLog(inboxDoneLogOf(all)),
     };
@@ -12977,6 +12980,25 @@ export class InboxStore {
     }
     if (codex) this.threadHostWrites(threadId, INBOX_CODEX_HOST);
     if (launched) this.threadTurnLast(threadId);
+    if (this.threadHasPermissionAsks(threadId)) this.permissionAnsweredAt(threadId);
+  }
+
+  /** When the person last answered a permission question of the thread (their reply's time, ms), or null; kept with its summary. */
+  permissionAnsweredAt(threadId: string): number | null {
+    if (!this.threadHasPermissionAsks(threadId)) return null;
+    const facts = this.factsFor(threadId);
+    if (facts?.permissionAnsweredAt !== undefined) return facts.permissionAnsweredAt;
+    let latest: number | null = null;
+    for (const id of this.memberIds(threadId)) {
+      const message = this.messages.get(id);
+      if (!message || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session)) continue;
+      for (const question of this.questionsOf(id)) {
+        const reply = question.state === "sent" && question.sent_reply_id ? this.messages.get(question.sent_reply_id) : null;
+        if (reply) latest = Math.max(latest ?? 0, Date.parse(reply.created_at));
+      }
+    }
+    if (facts) facts.permissionAnsweredAt = latest;
+    return latest;
   }
 
   /** The thread's newest message and each `host` session's newest message there (codex-reachable), kept with its summary. */
