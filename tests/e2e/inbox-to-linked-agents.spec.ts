@@ -122,6 +122,7 @@ test('To lists agents running on a linked computer with starting agents on or of
     await expect.poll(async () => JSON.stringify(await read(laptop, '/api/inbox/sessions')), { timeout: 30_000 }).toContain(target.session);
 
     const page = await (await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' })).newPage();
+    page.setDefaultTimeout(30_000);
     const farReads: string[] = [];
     page.on('request', (request) => void (/\/api\/inbox\/m\/[^/]+\/sessions/.test(request.url()) && farReads.push(request.url())));
     const sidebar = page.locator('[data-sidebar="trigger"]:visible').first();
