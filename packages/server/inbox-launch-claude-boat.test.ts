@@ -396,9 +396,12 @@ test("the process with the old sign-in is gone: the next message resumes the sam
   const { w, first } = await idleAgent();
   w.set({ revokedBefore: Date.now() });
   process.kill(w.stream.starts()[0]!.pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
-  await until("gone", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped"));
+  await until("gone", () => !w.stream.alive(w.stream.starts()[0]!.pid));
+  await Bun.sleep(300);
   reply(w, first.id, "Did the tests pass?");
-  await answered(w, first.id, 2);
+  await answered(w, first.id, 2).catch(async (error) => {
+    throw new Error(`${error}: ${JSON.stringify(await runOf(w, first.id))} ${readFileSync(join(w.dataDir, "inbox", "launch", first.launch!.id, "start.log"), "utf8")}`);
+  });
   await idle(w, first.id);
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
   expect(new Set(w.stream.turns().map((t) => t.session)).size).toBe(1);
