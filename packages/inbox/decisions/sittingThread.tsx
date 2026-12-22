@@ -76,7 +76,7 @@ export function DecisionPrototype({
   const locked = !q || !isAgentAuthor(message.author) || !inboxStillAnswerable(q);
   return (
     <PrototypeWindow
-      key={`${message.id}/${q.key}`}
+      key={`${message.id}/${proto.key}`}
       threadId={thread.thread_id}
       options={options}
       start={openingOption(options)}

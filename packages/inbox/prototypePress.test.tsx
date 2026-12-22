@@ -12,6 +12,8 @@ import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+// The window is a part loaded on the press; loaded here so the press draws it within the test's wait.
+if (hasDom) await import('./components/PrototypeWindow');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -101,8 +103,8 @@ async function pressTab(questions: unknown[] | undefined) {
   const tab = host.querySelector<HTMLButtonElement>('button[data-try-prototype]');
   expect(tab).not.toBeNull();
   await act(async () => tab!.click());
-  await settle();
-  return host.querySelector<HTMLElement>('[data-prototype-window]');
+  for (let i = 0; i < 100 && !document.querySelector('[data-prototype-window]'); i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  return document.querySelector<HTMLElement>('[data-prototype-window]');
 }
 
 test.skipIf(!hasDom)('a question stored under another key than its text gives: the press opens the outside site with its name and Open in a new tab, read-only', async () => {
