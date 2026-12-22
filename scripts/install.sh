@@ -1070,7 +1070,12 @@ fi
 
 sha256_of() {
     if [ "$(uname -s)" = "Darwin" ]; then
-        shasum -a 256 "$1" | cut -d' ' -f1
+        # openssl hashes the ~300 MB binary about 4x faster than shasum (perl).
+        if command -v openssl >/dev/null 2>&1; then
+            openssl dgst -sha256 -r "$1" | cut -d' ' -f1
+        else
+            shasum -a 256 "$1" | cut -d' ' -f1
+        fi
     else
         sha256sum "$1" | cut -d' ' -f1
     fi
@@ -1099,6 +1104,21 @@ unpack_release_asset() {
 tmp_file=$(mktemp)
 taken=""
 actual_checksum=""
+# Plannotator downloaded and checked this release in the background
+# (PLANNOTATOR_STAGED_BINARY, set only by its update wrapper, only with a
+# pinned checksum): used when it still matches, else downloaded as before.
+staged_binary="${PLANNOTATOR_STAGED_BINARY:-}"
+if [ -n "$staged_binary" ] && [ -n "$pinned_checksum" ] && [ -f "$staged_binary" ] && [ ! -L "$staged_binary" ]; then
+    if [ "$(sha256_of "$staged_binary")" = "$expected_checksum" ]; then
+        rm -f "$tmp_file"
+        tmp_file="$staged_binary"
+        actual_checksum="$expected_checksum"
+        taken="staged"
+    else
+        echo "The update downloaded in the background doesn't match its checksum; downloading it again."
+    fi
+fi
+[ -z "$taken" ] || packed_suffixes=""
 for packed_suffix in $packed_suffixes; do
     can_unpack "$packed_suffix" || continue
     curl -fsSLI -o /dev/null --connect-timeout 30 --max-time 60 "${binary_url}${packed_suffix}" 2>/dev/null || continue
@@ -1127,7 +1147,11 @@ if [ -z "$taken" ]; then
     fi
     taken="$binary_name"
 fi
-echo "Downloaded ${taken}."
+if [ "$taken" = "staged" ]; then
+    echo "Using ${binary_name} ${latest_tag}, downloaded in the background."
+else
+    echo "Downloaded ${taken}."
+fi
 
 [ -n "$actual_checksum" ] || actual_checksum=$(sha256_of "$tmp_file")
 
@@ -1738,7 +1762,11 @@ CODEX_CONFIG_EOF
                 }
             }
         ' "$CODEX_CONFIG" > "$tmp_config"; then
-            mv "$tmp_config" "$CODEX_CONFIG"
+            if cmp -s "$tmp_config" "$CODEX_CONFIG"; then
+                rm -f "$tmp_config"
+            else
+                mv "$tmp_config" "$CODEX_CONFIG"
+            fi
             echo "Enabled Codex hooks in ${CODEX_CONFIG}"
             return 0
         fi
@@ -1811,8 +1839,9 @@ if (!updated && !foundCustomPlannotatorHook) {
   });
 }
 config.hooks.Stop = stopHooks;
-if (updated || !foundCustomPlannotatorHook) {
-  fs.writeFileSync(hooksPath, JSON.stringify(config, null, 2) + "\n");
+const merged = JSON.stringify(config, null, 2) + "\n";
+if ((updated || !foundCustomPlannotatorHook) && merged !== fs.readFileSync(hooksPath, "utf8")) {
+  fs.writeFileSync(hooksPath, merged);
 }
 process.stdout.write(updated ? "updated" : foundCustomPlannotatorHook ? "custom" : "added");
 NODE
@@ -3132,11 +3161,21 @@ VIBE_SKILLS_DIR="$VIBE_HOME/skills"
 GEMINI_COMMANDS_DIR="$HOME/.gemini/commands"
 skills_tmp=$(mktemp -d)
 
+# An update leaves files that did not change as they are: agent apps watch
+# their skill, command and config files, and a rewrite of the same bytes
+# still makes each running session reload them.
+copy_file_if_changed() {
+    cmp -s "$1" "$2/$(basename "$1")" 2>/dev/null || cp "$1" "$2/"
+}
+
 copy_skill_if_present() {
     local source_dir="$1"
     local target_dir="$2"
 
     if [ -d "$source_dir" ]; then
+        if diff -rq "$source_dir" "$target_dir/$(basename "$source_dir")" >/dev/null 2>&1; then
+            return 0
+        fi
         # Remove any existing copy first so re-runs replace rather than
         # nest (cp -r dir dest/dir would otherwise create dest/dir/dir).
         rm -rf "$target_dir/$(basename "$source_dir")"
@@ -3151,8 +3190,8 @@ install_diagram_skill() {
     if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest/.plannotator-installed" ]; }; then
         return 0
     fi
-    mkdir -p "$dest/agents" && cp "$src/agents/openai.yaml" "$dest/agents/" &&
-        cp "$src/.plannotator-installed" "$src/SKILL.md" "$dest/"
+    mkdir -p "$dest/agents" && copy_file_if_changed "$src/agents/openai.yaml" "$dest/agents" &&
+        copy_file_if_changed "$src/.plannotator-installed" "$dest" && copy_file_if_changed "$src/SKILL.md" "$dest"
 }
 
 # Copy every command file in a directory if the source dir exists.
@@ -3164,7 +3203,9 @@ copy_commands_if_present() {
 
     if [ -d "$source_dir" ] && [ -n "$(ls -A "$source_dir" 2>/dev/null)" ]; then
         mkdir -p "$target_dir"
-        cp "$source_dir"/* "$target_dir/"
+        for _cc_file in "$source_dir"/*; do
+            copy_file_if_changed "$_cc_file" "$target_dir"
+        done
     fi
 }
 
@@ -3797,7 +3838,8 @@ elif [ "$gemini_available" -eq 1 ]; then
     # Install policy file
     GEMINI_POLICIES_DIR="$HOME/.gemini/policies"
     mkdir -p "$GEMINI_POLICIES_DIR"
-    cat > "$GEMINI_POLICIES_DIR/plannotator.toml" << 'GEMINI_POLICY_EOF'
+    gemini_policy_tmp=$(mktemp)
+    cat > "$gemini_policy_tmp" << 'GEMINI_POLICY_EOF'
 # Plannotator policy for Gemini CLI
 # Allows exit_plan_mode without TUI confirmation so the browser UI is the sole gate.
 [[rule]]
@@ -3805,6 +3847,8 @@ toolName = "exit_plan_mode"
 decision = "allow"
 priority = 100
 GEMINI_POLICY_EOF
+    cmp -s "$gemini_policy_tmp" "$GEMINI_POLICIES_DIR/plannotator.toml" || cat "$gemini_policy_tmp" > "$GEMINI_POLICIES_DIR/plannotator.toml"
+    rm -f "$gemini_policy_tmp"
     echo "Installed Gemini policy to ${GEMINI_POLICIES_DIR}/plannotator.toml"
 
     # Configure hook in settings.json

@@ -44,9 +44,11 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
     },
     sessionWakes: async () => true,
     ...(input.assistant ? { assistant: input.assistant } : {}),
+    // Its own computer ranks: `priority` is its item here too, whatever this computer's switch says.
+    rankingOn: () => input.args.priority_item === true,
   };
   // The file the person approves, named by its place among the files sent (inbox-far-tags.ts FAR_SEND_FIELDS).
-  const { approval_index: gateAt, ...sentArgs } = input.args;
+  const { approval_index: gateAt, priority_item: _ranked, ...sentArgs } = input.args;
   const gate = typeof gateAt === "number" && Number.isInteger(gateAt) && typeof files[gateAt] === "string" ? { approval: files[gateAt] } : {};
   const args = { ...sentArgs, ...gate, agent_session: input.session, ...(input.host ? { agent_host: input.host } : {}), ...(input.name ? { agent_name: input.name } : {}) };
   const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } };

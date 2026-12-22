@@ -279,6 +279,7 @@ export function CoordinatorList({ strip, direct, review, showWorkers, selectedPl
   const shownAsks = useMemo(() => (hidden.asks.size ? asks.filter((ask) => !hidden.asks.has(ask.key)) : asks), [asks, hidden]);
   const hiddenItems = useMemo(() => [...(coordinator.hidden ?? [])].reverse().flatMap((h): HiddenItem[] => {
     const id = `${h.kind}:${h.id}`;
+    if (h.kind === 'part') return [];
     if (h.kind === 'thread') {
       const line = lines.byId.get(h.id);
       return line && (!selectedPlace || selectedPlace.threads.has(h.id)) ? [{ id, line }] : [];

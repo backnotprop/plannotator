@@ -71,7 +71,7 @@ export interface FakeAgyLaunchState {
   /** The tool calls `session/load` replays, as `tool_call` with status `completed` or `status` (agy's history on a resume; agy 1.5.25 replays `failed`), with agy's `name` when given. */
   replay?: { toolCallId: string; title: string; kind?: string; rawInput?: Record<string, unknown>; name?: string; status?: string }[];
   // ── A review turn (packages/server/acp-review.ts) ──
-  /** `session/new`'s `configOptions` (a model select, an effort select); `session/set_config_option` changes them. */
+  /** `session/new`'s and `session/load`'s `configOptions` (a model select, an effort select); `session/set_config_option` changes them. */
   configOptions?: { id: string; name: string; category?: string; type: "select"; currentValue: string; options: { value: string; name: string }[] }[];
   /** The turn's message text instead of "On it.", sent in chunks of `chunk` characters (default 40). */
   reply?: string;
@@ -270,10 +270,11 @@ function handle(msg) {
     case "session/load":
       if (now.signedOut) return fail("Authentication required", -32000);
       session = p.sessionId;
+      configNow = now.configOptions || null;
       runMcp(now, p.mcpServers);
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "(history)" } });
       for (const r of now.replay || []) update({ sessionUpdate: "tool_call", toolCallId: r.toolCallId, title: r.title, kind: r.kind || "execute", status: r.status || "completed", _meta: null, rawInput: r.rawInput, ...(r.name ? { name: r.name, args: r.rawInput } : {}) });
-      return reply({});
+      return reply(configNow ? { configOptions: configNow } : {});
     case "session/prompt": {
       if (active && now.secondPrompt === "refuse") return fail("a prompt is already running");
       if (active && now.secondPrompt === "exit") return stop("crashed");
@@ -298,7 +299,7 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
   writeFileSync(file("fake-agy-launch.cjs"), SCRIPT);
   writeFileSync(file("agy"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-agy-launch.cjs")}" "$@"\n`);
   chmodSync(file("agy"), 0o755);
-  const calls = (): FakeAgyLaunchCall[] =>
+  const all = (): FakeAgyLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")
           .split("\n")
@@ -307,11 +308,31 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
           .filter(Boolean)
           .map((line) => JSON.parse(line) as FakeAgyLaunchCall)
       : [];
+  // The launch host's list read (inbox-launch-antigravity.ts `choices`): a plain `agy acp` (the review's runs `--sandbox`)
+  // with `initialize` and a `session/new` that passes no MCP server (a launch always passes one), then nothing (a review
+  // job goes on to its prompt). Kept apart, so a launch's processes read as before.
+  const listPids = (every: FakeAgyLaunchCall[]) => {
+    const methods = new Map<number, string[]>();
+    const sandboxed = new Set(every.flatMap((c) => (c.event === "exec" && c.argv.includes("--sandbox") ? [c.pid] : [])));
+    for (const c of every) if (c.event === "call") methods.set(c.pid, [...(methods.get(c.pid) ?? []), c.method]);
+    const read = (c: FakeAgyLaunchCall) => c.event === "call" && c.method === "session/new" && (c.params.mcpServers ?? []).length === 0 && !sandboxed.has(c.pid) && methods.get(c.pid)!.every((m) => m === "initialize" || m === "session/new");
+    return new Set(every.flatMap((c) => (read(c) ? [c.pid] : [])));
+  };
+  const calls = (): FakeAgyLaunchCall[] => {
+    const every = all();
+    const lists = listPids(every);
+    return every.filter((c) => !lists.has(c.pid));
+  };
   const rpc = (method?: string) => calls().flatMap((call) => (call.event === "call" && (!method || call.method === method) ? [{ pid: call.pid, method: call.method, params: call.params }] : []));
   return {
     bin,
     set,
     calls,
+    /** The launch host's model-list reads, each one process's calls. */
+    listReads: () => {
+      const every = all();
+      return [...listPids(every)].map((pid) => every.filter((c) => c.pid === pid));
+    },
     rpc,
     starts: () => calls().filter((call): call is Extract<FakeAgyLaunchCall, { event: "start" }> => call.event === "start"),
     /** Every time the program ran at all. */

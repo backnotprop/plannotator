@@ -237,7 +237,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(done).toBe(1);
   });
 
-  test('the button shows the PR in play with the count; its card lists the stack base first, then the others with no heading, with states', async () => {
+  test('the button shows the PR in play with the count on its icon and in its name; its card lists the stack base first, then the others with no heading, with states', async () => {
     const base = pull('northwind/billing-svc#430', 'merged', 'main', 'model');
     const related = pull('northwind/web-app#1309', 'closed', 'main', 'flag');
     const top = pull('northwind/billing-svc#431', 'open', 'model', 'schedule', { checks: 'failing', review: 'review_required' });
@@ -247,9 +247,9 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(reads).toEqual([`/api/inbox/threads/${THREAD}/pulls`]);
     const button = host!.querySelector('[data-pr-button]')!;
     expect(button.getAttribute('data-pr-button')).toBe('open');
-    // On a computer the count is a number after the icon, as the bar's other buttons have theirs: no badge over it.
+    // Several PRs: the count rides the icon as a number after it; its name has it too. No CountBadge cut into the glyph in the bar.
     expect(button.querySelector('.ib-artbtn-n')!.textContent).toBe('3');
-    expect(button.querySelector('.ib-cnt')).toBeNull();
+    expect(button.querySelector('.ib-cnt, .ib-cnt-host')).toBeNull();
     expect(button.getAttribute('aria-label')).toBe('3 pull requests, #431 open');
     await click(button);
     const card = popover()!;
@@ -345,12 +345,11 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     await click(popover()!.querySelector('[data-pr-remove="o/web#2"]'));
     expect(posts).toEqual([{ path: `/api/inbox/threads/${THREAD}/pulls`, body: { remove: ['https://github.com/o/web/pull/2'] } }]);
     expect(popover()!.querySelector('[data-pr-removed]')!.textContent).toContain('Removed o/web#2');
-    // One PR left: the button's count goes.
-    expect(host!.querySelector('[data-pr-button] .ib-artbtn-n')).toBeNull();
+    expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-n')).toBe('1');
     await click(popover()!.querySelector('[data-pr-undo]'));
     expect(posts.at(-1)!.body).toEqual({ add: ['https://github.com/o/web/pull/2'] });
     expect(popover()!.querySelector('[data-pr-removed]')).toBeNull();
-    expect(host!.querySelector('[data-pr-button] .ib-artbtn-n')!.textContent).toBe('2');
+    expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-n')).toBe('2');
   });
 
   test("the person adds a PR by its ref; a refused one says why and keeps what they typed", async () => {
@@ -462,7 +461,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     await settle();
     expect(reads).toHaveLength(2);
     expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-button')).toBe('open');
-    expect(host!.querySelector('[data-pr-button] .ib-artbtn-n')!.textContent).toBe('2');
+    expect(host!.querySelector('[data-pr-button]')!.getAttribute('data-pr-n')).toBe('2');
   });
 
   test('PRs added while the thread is open, with the read after the change failing: the button shows from the row and reads again', async () => {
@@ -485,7 +484,6 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     const button = host!.querySelector('[data-pr-button]')!;
     expect(button).not.toBeNull();
     expect(button.getAttribute('data-pr-n')).toBe('20');
-    expect(button.querySelector('.ib-artbtn-n')!.textContent).toBe('20');
     expect(reads).toHaveLength(3);
     answer = answerOf(twenty);
     readAnswer = async () => Response.json(answer);
@@ -493,14 +491,6 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     expect(popover()!.querySelectorAll('[data-pr-row]')).toHaveLength(20);
-  });
-
-  test("a phone's button keeps its count over the icon (its bar is fitted by width), not a number after it", async () => {
-    render(<ThreadPullsButton threadId={THREAD} summary={{ count: 20, headline: { key: 'o/r#1', state: 'open' } }} phone />);
-    await settle();
-    const button = host!.querySelector('[data-pr-button]')!;
-    expect(button.querySelector('.ib-cnt')!.textContent).toBe('9+');
-    expect(button.querySelector('.ib-artbtn-n')).toBeNull();
   });
 
   test("one PR with no forge answer shows what the Inbox knows, never a made-up card; the forge's answer shows the hover card", async () => {

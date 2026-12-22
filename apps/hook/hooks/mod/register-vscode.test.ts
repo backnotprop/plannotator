@@ -1257,7 +1257,7 @@ describe('the rolling lines from a Claude Code session the Inbox started', () =>
       { kind: 'words', as: 'thinking', text: 'Run the tests first.' },
       { kind: 'tool', id: 'toolu_1', name: 'Bash' },
       { kind: 'tool', id: 'toolu_1', name: 'Bash', input: { command: 'bun test' } },
-      { kind: 'tool_end', id: 'toolu_1', failed: true, detail: '1 fail' },
+      { kind: 'tool_end', id: 'toolu_1', failed: true, detail: '1 fail', output: 'Exit code 1\n3 pass\n1 fail' },
       { kind: 'turn_end' },
     ])
   })

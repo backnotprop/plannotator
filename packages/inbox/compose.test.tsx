@@ -371,7 +371,7 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   await until(() => dialog() === null, 'draft deleted');
 
   // The palette's "Message <host> in <project>": To names that session.
-  act(() => (el.querySelector('.ib-sp-entry') as HTMLButtonElement).click());
+  act(() => (el.querySelector('[data-open-search]') as HTMLButtonElement).click());
   await until(() => document.querySelector('dialog[data-search-palette]') !== null, 'the palette');
   const input = document.querySelector('dialog[data-search-palette] input') as HTMLInputElement;
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;

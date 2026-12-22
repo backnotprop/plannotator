@@ -2119,6 +2119,7 @@ export class PlannotatorMod {
     this.inbox?.onMainTurnComplete(turnId)
     // The person's slash command its turn announced runs now (inbox-commands.ts), never after this session ended.
     if (!this.disposed) this.inbox?.slashCommands.turnEnded(turnId, aborted)
+    if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()
     if (byPerson) await this.inbox?.onMainTurnAborted().catch(() => undefined)
   }

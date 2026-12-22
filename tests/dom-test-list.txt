@@ -139,6 +139,7 @@ packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
 packages/inbox/coordinator/coordinatorSentThread.test.tsx
 packages/inbox/coordinator/coordinatorSettings.test.tsx
+packages/inbox/coordinator/context/coordinatorContext.test.tsx
 packages/inbox/coordinator/coordinatorStartedThread.test.tsx
 packages/inbox/coordinator/coordinatorStopMenus.test.tsx
 packages/inbox/coordinator/coordinatorTot.test.tsx
@@ -196,6 +197,7 @@ packages/inbox/decisions/decisionKeys.test.tsx
 packages/inbox/decisionCardContract.test.tsx
 packages/inbox/questionGoalCard.test.tsx
 packages/inbox/questionLooks.test.tsx
+packages/inbox/questionEnlarge.test.tsx
 packages/inbox/questionLooksViewer.test.tsx
 packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
@@ -231,6 +233,7 @@ packages/inbox/remoteLaunchThread.test.tsx
 packages/inbox/composeLaunchPulls.test.tsx
 packages/inbox/composeStartName.test.tsx
 packages/inbox/choiceLabels.test.tsx
+packages/inbox/foldPreview.test.tsx
 packages/inbox/pasteTarget.test.ts
 packages/inbox/seenOnSight.test.tsx
 packages/inbox/threadReturnPill.test.tsx
@@ -437,6 +440,7 @@ packages/inbox/rowStar.test.tsx
 packages/inbox/starPopWaits.test.tsx
 packages/inbox/artifactPins.test.tsx
 packages/inbox/artifactsWallSteady.test.tsx
+packages/inbox/artifactsWallTrash.test.tsx
 packages/inbox/wallMiniFiles.test.tsx
 packages/inbox/htmlArtifactOpen.test.tsx
 packages/inbox/filePinsReadFails.test.tsx
@@ -551,6 +555,7 @@ packages/ui/components/blocks/QuestionBlock.test.tsx
 packages/ui/components/blocks/QuestionBlock.acceptBehavior.test.tsx
 packages/ui/components/blocks/QuestionBlock.pictures.test.tsx
 packages/ui/components/blocks/QuestionContext.lines.test.tsx
+packages/ui/components/blocks/QuestionBlock.ended.test.tsx
 packages/ui/components/blocks/QuestionBlock.host.test.tsx
 packages/ui/components/blocks/QuestionBlock.decisionToggle.test.tsx
 packages/ui/components/blocks/QuestionBlock.decisionAnyQuestion.test.tsx
@@ -644,6 +649,7 @@ packages/review-editor/components/AllFilesCodeView.fileCommentAttachments.test.t
 packages/review-editor/components/AllFilesCodeView.retryClearsSelection.test.tsx
 packages/review-editor/components/DiffViewer.fileCommentAttachments.test.tsx
 packages/ui/utils/highlightCopy.test.ts
+packages/ui/utils/selectionMarkdown.test.tsx
 packages/ui/utils/copyShimmer.test.ts
 packages/ui/components/Settings.copyShimmer.test.tsx
 packages/inbox/copyShimmerRow.test.tsx
@@ -1070,6 +1076,7 @@ packages/inbox/projectPlus.test.tsx
 packages/inbox/contextNotes/contextNotes.test.tsx
 packages/inbox/composeLaunchTip.test.tsx
 packages/inbox/sidebarTip.test.tsx
+packages/inbox/refreshTip.test.tsx
 packages/inbox/attachmentDownload.test.tsx
 packages/inbox/tileMenuEverywhere.test.tsx
 packages/inbox/attachmentPageTooLarge.test.tsx
@@ -1242,7 +1249,6 @@ packages/inbox/titleFilter.test.tsx
 packages/inbox/swarm/swarmCompose.test.tsx
 packages/inbox/swarm/swarmPhoneList.test.tsx
 packages/inbox/swarm/swarmThread.test.tsx
-packages/inbox/swarm/ghostAnyThread.test.tsx
 packages/inbox/swarm/swarmPlanCard.test.tsx
 packages/inbox/plan/planCard.test.tsx
 packages/inbox/plan/planCardFold.test.tsx

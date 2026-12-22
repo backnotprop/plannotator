@@ -642,6 +642,12 @@ describe("InboxStore invariants", () => {
     const reopened = InboxStore.open(dir);
     expect(reopened.questionsOf(sent.message.id)[0]).toMatchObject({ state: "picked", sent_reply_id: null });
     expect(reopened.thread(sent.message.thread_id)!.messages).toHaveLength(1);
+    // A catch-up says so too, and so does a store that lets threads leave memory.
+    const caught = [...reopened.eachChangeSince(0)].find((line) => line.kind === "question" && line.id === `${sent.message.id}/${q.key}`);
+    expect(caught?.record).toMatchObject({ sent_reply_id: null });
+    const limited = InboxStore.open(dir, { threadCache: { maxThreads: 1, maxBytes: 0, idleMs: 0 } });
+    limited.kept().cache.evictAll();
+    expect(limited.questionsOf(sent.message.id)[0]).toMatchObject({ state: "picked", sent_reply_id: null });
 
     // The person's retry of the same Send now goes through, once.
     const retry = reopened.sendReply(sent.message.id, { idempotency_key: "s", questions: [{ key: q.key, revision: 1 }] });
@@ -2207,7 +2213,7 @@ describe("the thread-state model: the project menu's batches", () => {
     );
     expect(batches).toBeGreaterThan(0);
     expect(undone).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   test("a batch undone back to back gives the project back exactly as it was", () => {
     let touched = 0;

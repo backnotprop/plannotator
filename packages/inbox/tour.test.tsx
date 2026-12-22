@@ -31,7 +31,7 @@ import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-const { __forgetTourFixtureForTests } = (hasDom ? await import('./tour/Tour') : {}) as typeof import('./tour/Tour');
+const { __forgetTourFixtureForTests } = (hasDom ? await import('./tour/tourShell') : {}) as typeof import('./tour/tourShell');
 const { __forgetTourAssetsForTests } = await import('./tour/assets');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 

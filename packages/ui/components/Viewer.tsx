@@ -12,6 +12,7 @@ import { useFenceTheme } from '../hooks/useFenceTheme';
 import { computeListIndices, extractFrontmatter, groupBlocks, selectionSourceLines, type Frontmatter, type FrontmatterValue } from '../utils/parser';
 import { buildHeadingSlugMap } from '../utils/slugify';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { setMarkdownSource } from '../utils/selectionMarkdown';
 import { getRichCopyEnabled } from '../utils/richCopyPolicy';
 import { BlockRenderer } from './BlockRenderer';
 import { FootnoteList, FootnoteProvider, useFootnotes } from './footnotes/Footnotes';
@@ -476,6 +477,8 @@ export interface ViewerProps {
    *  `QuestionBlock` `onZoomChoice`). Absent: the zoom opens the picture
    *  through `onImageClick`, as before. */
   onQuestionPictureZoom?: (key: string, index: number, url: string, alt: string) => void;
+  /** A picture tile's second opener, on its hover (see `QuestionBlock` `onViewChoice`). Absent: none. */
+  onQuestionPictureView?: (key: string, index: number, url: string, alt: string) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (see `QuestionBlock`
    *  `pictureSize`). Absent: unknown, and nothing changes. */
@@ -1104,6 +1107,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionPictureChoices = true,
   questionPictureBadge,
   onQuestionPictureZoom,
+  onQuestionPictureView,
   questionPictureSize,
   questionAcceptBehavior,
   questionLayout,
@@ -1206,6 +1210,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const copyPlanRef = useRef(handleCopyPlan);
   copyPlanRef.current = handleCopyPlan;
   const containerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setMarkdownSource(containerRef.current, markdown), [markdown]);
   // "Open in" opens the document's file at the picked comment's line, else the
   // selected text's, read at the click (documentOpenInLine). A plan diff view's
   // blocks are not the file's lines, so it sends none.
@@ -2542,6 +2547,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   questionPictureChoices={questionPictureChoices}
                   questionPictureBadge={questionPictureBadge}
                   onQuestionPictureZoom={onQuestionPictureZoom}
+                  onQuestionPictureView={onQuestionPictureView}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
                   questionLayout={questionLayout}

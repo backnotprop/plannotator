@@ -23,7 +23,7 @@ export function firstRunGate(key: string, version: string): { seen: () => boolea
   return {
     // A read writes nothing (`peek` seeds no defaults): before the store is resolved the server has said nothing.
     // The server may keep a higher version, seen by a newer install on this machine: that covers this one.
-    seen: () => storage.getItem(key) === version || firstRunSeenCovers(configStore.peek('firstRunSeen')?.[key], version),
+    seen: () => configStore.peek('managedOffline') === true || storage.getItem(key) === version || firstRunSeenCovers(configStore.peek('firstRunSeen')?.[key], version),
     mark: () => {
       storage.setItem(key, version);
       const kept = configStore.get('firstRunSeen');

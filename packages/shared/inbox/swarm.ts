@@ -6,7 +6,7 @@
  * Every word an agent reads from the command is in SWARM_WORDS (DRAFT: the owner approves them before merge).
  */
 
-import { inboxAgentName, type InboxMessage, type InboxTag } from "@plannotator/core/inbox-types";
+import { inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type InboxSwarmMemberWire, type InboxSwarmPlan, type InboxSwarmPlanPart, type InboxSwarmRecord, type InboxThreadSwarm } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
@@ -66,7 +66,7 @@ export const SWARM_WORDS = {
   emptyPlan: 'Write the plan: one line per agent, "- <name>: <what it will do>", an indented line for a sub-agent.',
   planLine: (n: number) => `Line ${n}: write "- <name>: <what it will do>".`,
   planFull: (max: number) => `A plan holds at most ${max} lines.`,
-  wake: (from: string, to: string = from) => `${from} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>" --to ${to}. Never reply only to acknowledge.`,
+  wake: (from: string, to: string | null = from) => `${from} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>"${to === null ? "" : ` --to ${to}`}. Never reply only to acknowledge.`,
   wakePerson: "The person wrote to the swarm in the ghost thread. Answer with plannotator inbox swarm say; ask the person in the thread itself.",
 };
 
@@ -337,7 +337,7 @@ function addressed(store: InboxStore, threadId: string): { session: string; host
   const out = new Map<string, { session: string; host: string | null; name: string; machine: string | null }>();
   for (const id of store.threadMessageIds(threadId)) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "person") continue;
+    if (!message || !isPersonAuthor(message.author)) continue;
     // `machine`: an agent on a linked computer (its tag, or a hand-off's `to`); absent for this computer's.
     const add = (session: string, host: string | null, name: string | null | undefined, machine: string | undefined) => {
       if (!out.has(session)) out.set(session, { session, host, name: name || inboxAgentName({ kind: "agent", host, name: null }), machine: machine ?? null });

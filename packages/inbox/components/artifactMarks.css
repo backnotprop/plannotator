@@ -2,8 +2,8 @@
 
 /* A tile's actions are one group at the end of its words: the pin, then Move to trash; the words make room. */
 .ib-wall-acts { position: absolute; right: 0; bottom: 4px; z-index: 2; display: flex; gap: 4px; }
-.ib-wall-cell:is(:hover, :focus-within) .ib-wall-cap, .ib-wall-cell:has(.ib-apin-on) .ib-wall-cap { padding-right: 64px; }
-.ib-wall-cell:has(.ib-wall-restore):is(:hover, :focus-within) .ib-wall-cap { padding-right: 84px; }
+.ib-wall-cell:has(.ib-wall-acts):is(:hover, :focus-within) .ib-wall-cap, .ib-wall-cell:has(.ib-apin-on) .ib-wall-cap { padding-right: 64px; }
+.ib-wall-cap-row { display: flex; align-items: center; min-width: 0; }
 .pn-inbox .ib-wall-acts .ib-apin-wall { position: static; }
 .ib-wall-cell:is(:hover, :focus-within) .ib-wall-trashb { opacity: 1; }
 
@@ -23,7 +23,7 @@
 .pn-inbox .ib-wall-tmore { display: none; position: relative; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--muted-foreground); background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
 .pn-inbox .ib-wall-tmore::after { content: ''; position: absolute; inset: -8px; }
 
-/* The Trash page. */
+/* The Trash page. Restore opens on the name line, in its height, only while shown: the name makes room, size and days never. */
 /* A linked computer's name: its own line under size and days, wrapped, never cut. */
 .ib-wall-cap-sub.ib-wall-cap-machine { white-space: normal; overflow-wrap: anywhere; }
 .pn-inbox .ib-wall-back { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted-foreground); }
@@ -32,8 +32,8 @@
 .pn-inbox .ib-wall-empty { height: 30px; padding: 0 12px; border-radius: 7px; font-weight: 550; color: var(--destructive); background: var(--muted); }
 .pn-inbox .ib-wall-empty:hover { background: color-mix(in oklch, var(--destructive) 14%, var(--muted)); }
 .pn-inbox .ib-wall-empty:disabled { opacity: 0.6; }
-.pn-inbox .ib-wall-restore { position: absolute; bottom: 4px; right: 0; z-index: 2; height: 26px; padding: 0 10px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; opacity: 0; background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
-.ib-wall-cell:is(:hover, :focus-within) .ib-wall-restore { opacity: 1; }
+.pn-inbox .ib-wall-restore { position: relative; flex: none; max-width: 0; padding: 0; overflow: hidden; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; opacity: 0; background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
+.ib-wall-cell:is(:hover, :focus-within) .ib-wall-restore { opacity: 1; max-width: none; margin-left: 6px; padding: 0 8px; overflow: visible; }
 .pn-inbox .ib-wall-restore:hover { background: var(--card); }
 
 /* A file's state in its message: "In trash · Restore", "Removed Dec 18", "Version 1 · newer below". */
@@ -50,12 +50,12 @@
 .ib-away-stage .ib-att-mark { font-size: var(--ib-fs-13, 13px); }
 
 @media (hover: none) {
-  .pn-inbox .ib-wall-restore { opacity: 1; }
-  .pn-inbox .ib-wall-line, .pn-inbox .ib-wall-empty, .pn-inbox .ib-wall-restore { min-height: 44px; }
+  .pn-inbox .ib-wall-restore { opacity: 1; max-width: none; margin-left: 6px; padding: 0 8px; overflow: visible; }
+  .pn-inbox .ib-wall-line, .pn-inbox .ib-wall-empty { min-height: 44px; }
   .ib-wall-trashb { display: none; }
   .pn-inbox .ib-wall-tmore { display: grid; }
   .ib-wall-cell:has(.ib-wall-tmore) .ib-wall-cap { padding-right: 36px; }
-  .ib-wall-cell:has(.ib-wall-restore) .ib-wall-cap { padding-right: 84px; }
+  .pn-inbox .ib-wall-restore::after { content: ''; position: absolute; inset: -12px -6px; }
   [data-wall-tile-menu] [role="menuitem"] { min-height: 44px; font-size: var(--ib-fs-14, 14px); }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {

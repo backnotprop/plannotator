@@ -4,6 +4,7 @@
  * comments (`sentCommentRecords`, `commentGroups`), with the agent "What <agent> got" names. Each reply's value stays
  * the same object while it is equal: a message arriving redraws no reply's body.
  */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useMemo, useRef } from 'react';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { sentCommentWords } from '@plannotator/core/inbox-folding';
@@ -58,7 +59,7 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
   const sentAnswersByReply = useMemo(() => {
     const out = new Map<string, SentAnswerGroup[]>();
     for (const m of messages) {
-      if (m.author.kind !== 'person') continue;
+      if (!isPersonAuthor(m.author)) continue;
       const groups = sentAnswersOf(m, messages, (asked) => `${nameOf(asked)}'s message, ${whenTime(asked.created_at)}`);
       if (groups.length > 0) out.set(m.id, groups);
     }
@@ -73,7 +74,7 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
     const fileList = [...(files?.attachments ?? []), ...(files?.inline_images ?? [])];
     const out = new Map<string, SentComments>();
     for (const m of messages) {
-      if (m.author.kind !== 'person') continue;
+      if (!isPersonAuthor(m.author)) continue;
       const mine = sentCommentRecords(m, records);
       out.set(m.id, { groups: mine ? commentGroups(mine, messages, fileList, nameOf) : null, agent: replyAgentName(m, messages, (host, session) => addressedHostName(host, session, messages)) });
     }

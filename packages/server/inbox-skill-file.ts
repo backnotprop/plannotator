@@ -23,6 +23,7 @@
  * skill is read through its door's `skills/content` (packages/inbox/data/skillFile.ts).
  */
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { INBOX_BUILTIN_SKILL_ROOT } from "@plannotator/core/inbox-review";
 import { inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
@@ -74,6 +75,46 @@ export function inboxSkillFile(name: string, catalog: readonly SkillCatalogEntry
   }
   if (!entry.dir) return { found: false };
   const read = readBounded(join(entry.dir, "SKILL.md"), max);
+  if (!read) return { found: false };
+  const base = { found: true as const, name: entry.name, source: "own" as const, root: entry.root };
+  return read.tooLarge ? { ...base, too_large: true } : { ...base, text: read.text };
+}
+
+async function readBoundedAsync(path: string, max: number): Promise<{ text: string; tooLarge: boolean } | null> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    if ((await handle.stat()).size > max) return { text: "", tooLarge: true };
+    const buf = Buffer.alloc(max);
+    const { bytesRead } = await handle.read(buf, 0, max, 0);
+    return { text: buf.subarray(0, bytesRead).toString("utf-8").replace(/^﻿/, ""), tooLarge: false };
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** Non-blocking async counterpart of `inboxSkillFile`. */
+export async function inboxSkillFileAsync(
+  name: string,
+  catalog: readonly SkillCatalogEntry[],
+  diagrams: boolean,
+  max = INBOX_SKILL_FILE_MAX_BYTES,
+): Promise<InboxSkillFile> {
+  const entry = name ? catalog.find((skill) => skill.name === name) : undefined;
+  if (!entry) return { found: false };
+  if (entry.root === INBOX_BUILTIN_SKILL_ROOT) {
+    const content = inboxBuiltinSkillContent(entry, diagrams);
+    if (!content) return { found: false };
+    return { found: true, name: entry.name, source: "plannotator", root: entry.root, text: content.content };
+  }
+  if (!entry.dir) return { found: false };
+  const read = await readBoundedAsync(join(entry.dir, "SKILL.md"), max);
   if (!read) return { found: false };
   const base = { found: true as const, name: entry.name, source: "own" as const, root: entry.root };
   return read.tooLarge ? { ...base, too_large: true } : { ...base, text: read.text };

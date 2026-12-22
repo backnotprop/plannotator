@@ -1,7 +1,7 @@
 /**
  * The Agent Client Protocol host shared by every agent the Inbox starts over ACP (JSON-RPC 2.0, one message per line,
  * over stdio): Mistral Vibe (inbox-launch-vibe.ts, `vibe-acp`), Google Antigravity (inbox-launch-antigravity.ts,
- * `agy acp`) and Meta's Muse Code (inbox-launch-muse.ts, `muse acp`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
+ * `agy acp`), Meta's Muse Code (inbox-launch-muse.ts, `muse acp`) and xAI's Grok Build (inbox-launch-grok.ts, `grok agent stdio`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
  * `AcpAgentSpec`; the rest is here, once.
  *
  * Codex's pattern (inbox-launch-codex.ts): the Inbox owns the process. One process per launched session, in its
@@ -50,6 +50,7 @@ import { acpRememberCall, acpTrackOpen } from "./inbox-launch-acp-call";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import type { LaunchEnv } from "./inbox-launch-env";
+import { postTurnWords } from "./inbox-turn-words";
 import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchHostDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
@@ -70,6 +71,9 @@ export const ACP_PERMISSION_REQUEST = "session/request_permission";
 
 const CLIENT_INFO = { name: "plannotator", title: "Plannotator", version: "1.0.0" };
 export const ACP_INITIALIZE = { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: CLIENT_INFO };
+
+/** The thread's note on a turn a restart cut off, once the pickup's outcome is known: `after` says what came of it. */
+export const acpCutNote = (name: string, after = "It goes on where it left off.") => `${name} stopped when the Inbox restarted.${after ? ` ${after}` : ""}`;
 
 /** A cause as the line shows it after "<name> didn't start.": one line, ending in a period. */
 export function acpCause(text: string): string {
@@ -125,6 +129,8 @@ export interface AcpProcess extends AcpTarget {
   ending: AcpEnding | null;
   /** The session is loaded on this process (made or loaded): turns may go in. */
   ready: boolean;
+  /** Stop sends `session/close` on this process (`closeSession`, read at `initialize`). */
+  closes?: boolean;
   /**
    * The turn running now (or held for the caller `takeTurn` just woke: no prompt yet), since when (ms); its prompts not
    * answered yet, and the newest one, whose answer is the turn's.
@@ -132,6 +138,8 @@ export interface AcpProcess extends AcpTarget {
   turn: { since: number; prompts: Set<string>; latest: string | null; steered?: () => void } | null;
   /** It refused a prompt during a turn: Send now is not offered on this process again. */
   refusedSteer?: true;
+  /** The running turn's words since its last tool call: its answer when it ends well. */
+  words?: string;
   /** The last turn's error, refusal or limit (its note is in the thread): null once a turn starts or one ends well. */
   failed?: LaunchTurnError | null;
   /** When the agent last sent a `session/update` for its session (ms): `LaunchLive.lastOutputAt`. */
@@ -184,16 +192,33 @@ export interface AcpAgentSpec {
    * the session this process runs and the Inbox's data dir, for an agent whose own MCP servers must find them there.
    */
   spawnEnv(login: Readonly<LaunchEnv>, model: string | undefined, identity: { session: string; dataDir: string }): LaunchEnv;
+  /**
+   * For an agent that takes the pick on the session (Antigravity): once `session/new` or `session/load` answered, set
+   * the launch's model and effort through `set` (`session/set_config_option`). Its answer is the start log's line.
+   */
+  choose?(answer: AcpRpc, launch: Pick<InboxLaunchRecord, "model" | "effort">, set: (configId: string, value: string) => Promise<AcpRpc>): Promise<string | null>;
   /** The Inbox MCP server a session runs, named for `session`. */
   mcpServer(selfCommand: readonly string[], session: string, dataDir: string): unknown;
   /** `initialize`'s answer: words for the run line when the agent can't be used (too old), or null. */
   initialized?(result: AcpRpc): string | null;
+  /**
+   * For an agent whose docs call `authenticate` after `initialize` (Grok Build): its params, by `initialize`'s
+   * `authMethods` and the process env; words for the run line when none fits (signed out); null to skip it.
+   */
+  authenticate?(initialized: AcpRpc, env: Readonly<LaunchEnv>): Record<string, unknown> | string | null;
+  /**
+   * For an agent whose `session/load` its docs do not state (Grok Build): the run line's words when `initialize` does
+   * not advertise `loadSession`, so a reply after a stop fails there instead of calling `session/load`.
+   */
+  cannotLoad?: string;
   /** A start step's error: the run line's words for it, or null for the agent's own words. */
   startFailure(code: number | null, message: string): string | null;
+  /** For an agent that reports signing out only at its first turn (Devin CLI): the run line's words for a turn's error, or null. */
+  promptFailure?(code: number | null, message: string): string | null;
   /** Whether a prompt sent during a turn goes into that turn (Send now). Absent: it waits for the turn to end. */
   steers?: boolean;
-  /** Whether Stop sends `session/close` (once the session is ready). */
-  closeSession: boolean;
+  /** Whether Stop sends `session/close` (once the session is ready); a function: by `initialize`'s answer. */
+  closeSession: boolean | ((initialized: AcpRpc) => boolean);
   /** A turn's stop reason the person should hear about, or null. */
   stopNote(stopReason: unknown): string | null;
   /** A notification for the session that is not a tool call (a title it gave itself). */
@@ -229,10 +254,20 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   /** Every message a session's processes wrote, counted across them by the Inbox's id (`live.polls` never goes back). */
   const polls = new Map<string, number>();
   /** Sessions whose turn an earlier Inbox's exit cut short (`turnCut`), by the agent's id: its record and launch's folder. */
-  const goOn = new Map<string, AcpTurnRecord & { dir: string }>();
+  const goOn = new Map<string, AcpTurnRecord & { dir: string; said?: boolean }>();
   let threads: LaunchPermissionContext | null = null;
   let permissions: AcpPermissions | null = null;
   let rpcIds = 0;
+
+  /** The cut turn's one note (keyed by the cut process). Not going on: its record goes too, so no later start says it again. */
+  const cutNote = (launch: InboxLaunchRecord, cut: AcpTurnRecord & { said?: boolean; dir?: string }, after?: string) => {
+    if (cut.said) return;
+    cut.said = true;
+    if (after !== undefined && cut.dir) clearAcpTurn(cut.dir);
+    const root = threads?.rootOf(launch.id);
+    const session = launch.session ?? root?.to?.session;
+    if (threads && root && session) writeLaunchNote(threads, root, { author: { host: spec.agent, session, name }, body: acpCutNote(name, after), key: `${spec.notePrefix}-cut-${launch.id}-${cut.pid ?? 0}-${cut.startedAt ?? 0}` }, ctx.log);
+  };
 
   const running = (ref: string): AcpProcess | null => {
     const p = procs.get(ref);
@@ -339,7 +374,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     // A new turn starts with no call open; Send now goes into the running turn, whose calls stay open.
     if (into === null) {
       p.openCalls.clear();
-      markAcpTurn(ctx.launchDir(p.launchId), { ref: p.ref, pid: p.proc.pid, startedAt: p.startedAt, ...(pickup ? { goOn: true } : {}) });
+      p.words = "";
+      markAcpTurn(ctx.launchDir(p.launchId), { ref: p.ref, pid: p.proc.pid, startedAt: p.startedAt, item, ...(pickup ? { goOn: true } : {}) });
     }
     p.failed = null;
     if (!into) ctx.steps?.turnStart(p.launchId);
@@ -359,7 +395,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       signal?.addEventListener("abort", () => settle(`${name} ended first`), { once: true });
     }
     // The run line's "couldn't answer" (`turnError`) for a turn whose note is in the thread, until the next turn starts.
-    const failed = (text: string, again: string | null) => (p.failed = { key: turnKey, text, at: Date.now(), noted: true, item: again });
+    const failed = (text: string, again: string | null, line: string | null = null) => (p.failed = { key: turnKey, text, at: Date.now(), noted: true, item: again, ...(line ? { line } : {}) });
     /** The agent answered the prompt itself (not cancelled): the turn is over, even when the Inbox began to close first. */
     let answered = false;
     void request(p, "session/prompt", { sessionId: p.ref, prompt: [{ type: "text", text }] }, null)
@@ -369,7 +405,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         // A later prompt took the turn over: that one's answer is the turn's.
         if (turn.latest !== turnKey) return;
         const said = spec.stopNote(result.stopReason);
-        if (!said) return;
+        if (!said) {
+          if (result.stopReason === "end_turn" && p.words && threads) postTurnWords(threads, { item, since: turn.since, author: { host: spec.agent, session: p.session, name }, text: p.words }, ctx.log);
+          return;
+        }
         note(p, said, `${spec.notePrefix}-stop-${p.launchId}-${turnKey}`, true);
         // A refusal repeats, and a token or turn limit would send the whole request again after the work done: no Try again.
         failed(said, null);
@@ -387,8 +426,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (turn.latest !== turnKey) return;
         if (existsSync(ctx.launchDir(p.launchId))) ctx.startLog(p.launchId, `${program} ${p.ref}: the turn ended with an error: ${text.slice(0, 2000)}`);
         ctx.log(`Inbox launch ${p.launchId}: a ${name} turn ended with an error: ${text.slice(0, 200)}`);
-        note(p, launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
-        failed(text, item);
+        const said = spec.promptFailure?.(error instanceof AcpRpcError ? error.code : null, text) ?? null;
+        // Signed out (`promptFailure`): the run line says it, as a start that fails signed out does; no note.
+        if (!said) note(p, launchTurnErrorNote(name, text), `${spec.notePrefix}-error-${p.launchId}-${turnKey}`, true);
+        failed(said ?? text, item, said);
       })
       .finally(() => {
         turn.prompts.delete(turnKey);
@@ -456,6 +497,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     acpTrackOpen(p.openCalls, update);
     // Only a turn's own updates: `session/load` replays the session's history as updates, with no turn running.
     if (p.turn) ctx.steps?.acp(p.launchId, update);
+    if (p.turn && update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text" && typeof update.content.text === "string") p.words = (p.words ?? "") + update.content.text;
+    else if (p.turn && update.sessionUpdate === "tool_call") p.words = "";
     if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
   };
@@ -562,27 +605,34 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     try {
       const hello = await request(p, "initialize", ACP_INITIALIZE, readyMs);
       answered = true;
+      p.closes = typeof spec.closeSession === "function" ? spec.closeSession(hello) : spec.closeSession;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
+      const auth = spec.authenticate?.(hello, env) ?? null;
+      if (typeof auth === "string") return await fail(auth);
+      if (auth) await request(p, "authenticate", auth, readyMs);
+      if (ref && spec.cannotLoad && hello.agentCapabilities?.loadSession !== true) return await fail(spec.cannotLoad);
       // A coordinator's other ticked projects, for an agent that says it takes them; sent with every load, as ACP asks (agy 1.5.30 keeps one it had when a later load leaves it out).
       const takesFolders = !!hello.agentCapabilities?.sessionCapabilities?.additionalDirectories;
       const also = launch.also_folders && takesFolders ? { additionalDirectories: launch.also_folders } : {};
       let id: string;
+      let answer: AcpRpc;
       if (ref) {
         // The agent replays the history as updates before it answers: none of it is a turn.
-        await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
+        answer = await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
         // The replayed history's tool calls are over: none of their input may be merged into a new call.
         p.toolCalls.clear();
         id = ref;
       } else {
-        const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
-        if (typeof made.sessionId !== "string" || !made.sessionId) return await fail(`${name} answered session/new without a session`);
-        id = made.sessionId;
+        answer = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
+        if (typeof answer.sessionId !== "string" || !answer.sessionId) return await fail(`${name} answered session/new without a session`);
+        id = answer.sessionId;
         p.ref = id;
         procs.set(id, p);
       }
+      const chose = spec.choose ? await spec.choose(answer ?? {}, launch, (configId, value) => request(p, "session/set_config_option", { sessionId: id, configId, value }, readyMs)) : null;
       p.ready = true;
-      ctx.startLog(launch.id, `${program} in ${launch.folder}\nready: session ${id}${ref ? " (loaded)" : ""}${launch.model ? `, model ${launch.model}` : ""}`);
+      ctx.startLog(launch.id, `${program} in ${launch.folder}\nready: session ${id}${ref ? " (loaded)" : ""}${launch.model ? `, model ${launch.model}` : ""}${chose ? `\n${chose}` : ""}`);
       return { ok: true, ref: id };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -622,7 +672,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       await Promise.race([turnOver, Bun.sleep(interruptMs)]);
     }
     // The agent's lock on the session goes with it, so a Terminal can open the session at once.
-    if (spec.closeSession && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
+    if (p.closes && p.ready && p.ref) await request(p, "session/close", { sessionId: p.ref }, interruptMs).catch(() => undefined);
     closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
@@ -698,10 +748,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       let finish!: () => void;
       const mark: AcpSpawning = { cancel: null, done: new Promise<void>((done) => (finish = done)) };
       spawning.set(ref, mark);
+      const cut = goOn.get(ref);
       try {
         if (old) await end(old, "restart");
         // A cut turn's process (the last Inbox's) is gone before the session loads: never two processes on it.
-        const cut = goOn.get(ref);
         if (cut) await acpTurnProcessGone(cut, () => mark.cancel !== null, (line) => ctx.startLog(launch.id, line));
         const login = await ctx.loginEnv().catch((): LaunchEnv => ({}));
         if (mark.cancel) return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: nothing started`);
@@ -711,10 +761,18 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
           if (p) await end(p, mark.cancel);
           return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${p ? "ended as it came up" : "nothing started"}`);
         }
-        if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+        if (!result.ok) {
+          if (cut) cutNote(launch, cut, spec.cannotLoad && result.text === acpCause(spec.cannotLoad) ? spec.cannotLoad : "It didn't start again.");
+          return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+        }
         // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
         const p = running(ref);
-        if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, null, undefined, true))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
+        // Said before the go-on turn starts, in an earlier millisecond: a session message from the turn's start on stands for its answer (`postTurnWords`).
+        if (p && cut && !p.exited && p.ending === null) {
+          cutNote(launch, cut);
+          await Bun.sleep(2);
+        }
+        if (p && goOn.delete(ref) && (await nextTurn(p, RESTART_WORDS, cut?.item ?? null, undefined, true))) return nothing(`${program}, session/load ${ref}: ready, its cut turn goes on`);
         return nothing(`${program}, session/load ${ref}: ready`);
       } catch (error) {
         // Never a go-on that fails every later start: the reply and Try again then start the session as usual.
@@ -723,6 +781,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       } finally {
         // Stopped or opened in Terminal meanwhile: the cut turn is the person's now.
         if (mark.cancel) goOn.delete(ref);
+        if (cut) cutNote(launch, cut, "");
         spawning.delete(ref);
         finish();
       }
@@ -805,13 +864,19 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
      * once, at the Inbox's start (the record goes as it is read, so a failed pickup is not tried again by a later start;
      * Try again and the person's reply still continue it here). Stop and Open in Terminal forget it. A turn the pickup
      * itself started is never picked up by itself again: if it was cut too, it waits for the person's reply. Not on
-     * Windows, where the old process cannot be waited for: the person's reply continues it there, as before.
+     * Windows, where the old process cannot be waited for: the person's reply continues it there, as before. The thread's
+     * note waits for the pickup's outcome; an Inbox that ends before it leaves the next one to say only that it stopped.
      */
     turnCut(launch: InboxLaunchRecord): boolean {
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record || ctx.platform === "win32") return false;
+      if (record.goOn) {
+        if (record.unsaid) cutNote(launch, record, "");
+        return false;
+      }
+      markAcpTurn(dir, { ...record, goOn: true, unsaid: true });
       goOn.set(ref, { ...record, dir });
       return true;
     },

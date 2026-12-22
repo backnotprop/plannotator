@@ -1,5 +1,6 @@
 /** The Inbox draws this first message. Edits belong to the same fields as Instructions and setup. */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { inboxApi, post } from '../api';
 import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import { COORDINATOR_CAPS } from '../../shared/inbox/coordinator-fields';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
@@ -7,7 +8,8 @@ import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
 import { Modal } from '../components/Updates';
 import { HostMark, Icon } from '../icons';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
-import { useCoordinatorComputers } from './coordinatorComputers';
+import { linkedMachineIds, inboxUrl } from '../inboxUrl';
+import { readComputers, useCoordinatorComputers, type Computers } from './coordinatorComputers';
 import { CloudChoices } from './CoordinatorWhere';
 import { TOT_ART } from './totman';
 import { WelcomeTick, type ChoiceProps } from './WelcomeTick';
@@ -29,6 +31,8 @@ const GOAL: Record<FirstGoal, string> = { none: 'Tell me your goal. ', sent: 'I�
 
 interface WelcomeProps extends Omit<ChoiceProps, 'setup'> {
   tot?: CoordinatorTot;
+  /** The face the header shows when it is not a Tot (an agent's own face): drawn in place of the Tot. */
+  mark?: ReactNode;
   goal?: FirstGoal;
   /** Answered: its choices in one line, with Change. */
   settled?: boolean;
@@ -36,11 +40,11 @@ interface WelcomeProps extends Omit<ChoiceProps, 'setup'> {
   error?: string | null;
 }
 
-export function CoordinatorWelcome({ tot = 'release-captain', goal = 'none', settled, error, onEdit, ...choices }: WelcomeProps) {
+export function CoordinatorWelcome({ tot = 'release-captain', mark, goal = 'none', settled, error, onEdit, ...choices }: WelcomeProps) {
   return (
     <section className="ib-wc" data-co-welcome={settled ? 'settled' : 'open'}>
       <div className="ib-wc-hello">
-        <img width={44} height={44} src={TOT_ART[tot]} alt="" draggable={false} />
+        {mark ?? <img width={44} height={44} src={TOT_ART[tot]} data-co-tot={tot} alt="" draggable={false} />}
         <h2>Hi, I’m your coordinator.</h2>
         <p>{GOAL[goal]}I’ll start agents, give each one a thread beside this chat and keep you posted.</p>
       </div>
@@ -53,6 +57,7 @@ export function CoordinatorWelcome({ tot = 'release-captain', goal = 'none', set
         <div className="ib-wc-card">
           <WorkerPicker {...choices} />
           <CloudChoices {...choices} />
+          <FullPermissions computers={choices.computers ?? []} machine={choices.machine ?? null} />
           <label className="ib-wc-instructions">
             <span className="ib-wc-label">Anything else I should know?</span>
             <textarea
@@ -215,5 +220,60 @@ export function WorkerPicker({ value, onChange, machine, setup, settled, compute
         </div>
       )}
     </>
+  );
+}
+
+const FULL_NOTE = {
+  needs_consent: 'accept its bypass notice once in Terminal to use this. Until then its sessions start without it.',
+  bypass_off: 'bypass mode is turned off in your Claude Code settings, so its sessions start without it.',
+} as const;
+
+/**
+ * Settings → Agents' "Start new sessions with full permissions" on each computer this window can reach whose agents ask
+ * first. The card shows it only while one does (once pressed it stays, so it can be pressed back); `always`, the setup
+ * page, shows it on too.
+ */
+export function FullPermissions({ computers, machine, always }: { computers: Computers; machine: string | null; always?: boolean }) {
+  const [sending, setSending] = useState<boolean | null>(null);
+  const [pressed, setPressed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const linked = linkedMachineIds();
+  const reachable = computers.filter((one) => typeof one.asksFirst === 'boolean' && !one.launchOff && !one.away && (one.self || linked.includes(one.machine)));
+  const asking = reachable.filter((one) => one.asksFirst);
+  if (!reachable.length || (!always && !asking.length && !pressed)) return null;
+  const on = sending ?? !asking.length;
+  const noted = on && sending === null ? reachable.find((one) => one.fullNote) : undefined;
+  const toggle = async () => {
+    if (sending !== null) return;
+    const want = !on;
+    const targets = reachable.filter((one) => one.asksFirst === want);
+    setPressed(true);
+    setSending(want);
+    setError(null);
+    try {
+      await Promise.all(targets.map((one) => (one.self ? inboxApi.launchSettings(want) : post(inboxUrl('/launch/settings', undefined, one.machine), { full_permissions: want }))));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+    await readComputers(machine);
+    setSending(null);
+  };
+  const tick = <WelcomeTick checked={on} onToggle={() => void toggle()}>Bypass agent permissions</WelcomeTick>;
+  const note = noted?.fullNote && `Claude Code${noted.self ? '' : ` on ${noted.name}`}: ${FULL_NOTE[noted.fullNote]}`;
+  if (always) {
+    return (
+      <>
+        <div className="ib-co-set" data-co-full={on ? 'on' : 'off'}>{tick}</div>
+        {note && <p className="ib-co-hint ib-co-full-note">{note}</p>}
+        {error && <p role="alert">{error}</p>}
+      </>
+    );
+  }
+  return (
+    <div className="ib-wc-roster" data-co-full={on ? 'on' : 'off'}>
+      {tick}
+      {note && <p className="ib-wc-hint">{note}</p>}
+      {error && <p role="alert" className="ib-wc-error">{error}</p>}
+    </div>
   );
 }

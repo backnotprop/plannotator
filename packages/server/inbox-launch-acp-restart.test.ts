@@ -6,7 +6,7 @@
  * itself (a crash loop sends the words at most once per cut), a failed pickup is not tried again by a later start, a
  * record skipped at a start is never picked up later, the pickup never loads the session while the last Inbox's process
  * of it still runs (and, when `ps` is missing or hangs, signals nothing and still goes on), and Windows keeps the reply. Against the fake `agy`,
- * `vibe-acp` and `muse` (tests/helpers), never the real ones; the real launch engine and wake. No Inbox server is
+ * `vibe-acp`, `muse` and `grok` (tests/helpers), never the real ones; the real launch engine and wake. No Inbox server is
  * started, and the osascript is a fake.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
@@ -16,9 +16,13 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
+import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
+import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
+import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent } from "@plannotator/core/inbox-types";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxLaunch } from "./inbox-launch";
+import { acpCutNote } from "./inbox-launch-acp";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -48,11 +52,13 @@ interface FakeAcp {
   rpc(method?: string): { pid: number; method: string; params: Record<string, any> }[];
 }
 
-type Agent = "antigravity" | "mistral-vibe" | "muse";
+type Agent = "antigravity" | "mistral-vibe" | "muse" | "grok" | InboxAcpTableAgent;
 const AGENTS: { agent: Agent; install: (root: string, state: { turnMs: number }) => FakeAcp; wakeAgent?: { host: string; name: string; claimDir: string } }[] = [
   { agent: "antigravity", install: installFakeAgyLaunch as never, wakeAgent: { host: "antigravity", name: "Antigravity", claimDir: "antigravity-deliver" } },
   { agent: "mistral-vibe", install: installFakeVibeLaunch as never },
   { agent: "muse", install: installFakeMuseLaunch as never, wakeAgent: { host: "muse", name: "Muse Code", claimDir: "muse-deliver" } },
+  { agent: "grok", install: installFakeGrokLaunch as never, wakeAgent: { host: "grok", name: "Grok Build", claimDir: "grok-deliver" } },
+  ...INBOX_ACP_TABLE_AGENTS.map(({ host, name }) => ({ agent: host, install: ((root: string, state: { turnMs: number }) => installFakeAcpCliLaunch(root, FAKE_ACP_CLIS[host], state)) as never, wakeAgent: { host, name, claimDir: `${host}-deliver` } })),
 ];
 const VIBE = AGENTS[1]!;
 
@@ -156,7 +162,12 @@ function setup(which: (typeof AGENTS)[number]) {
   const goOns = (ref: string) => promptsOf(ref).filter((text) => text.includes(RESTART_WORDS)).length;
   /** The process that took a prompt with these words. */
   const pidOf = (words: string) => fake.rpc("session/prompt").find((call) => JSON.stringify(call.params.prompt).includes(words))!.pid;
-  return { store, fake, first, inbox, send, sent, loadsOf, promptsOf, goOns, pidOf, set: (state: FakeVibeLaunchState) => fake.set({ turnMs: 100, ...state }) };
+  const said = (root: { thread_id: string }) => store.threadMessageIds(root.thread_id).map((id) => store.message(id)!).filter((m) => m.author.kind === "agent");
+  /** The thread's "stopped when the Inbox restarted" notes, and the agent's own words. */
+  const cutNotes = (root: { thread_id: string }) => said(root).filter((m) => m.launch_note && m.body.endsWith(acpCutNote(""))).length;
+  const words = (root: { thread_id: string }) => said(root).filter((m) => !m.launch_note).length;
+  const restartNotes = (root: { thread_id: string }) => said(root).filter((m) => m.launch_note && m.body.includes("when the Inbox restarted")).map((m) => m.body);
+  return { store, fake, first, inbox, send, sent, loadsOf, promptsOf, goOns, pidOf, cutNotes, restartNotes, words, set: (state: FakeVibeLaunchState) => fake.set({ turnMs: 100, ...state }) };
 }
 
 describe("an Inbox restart during a turn of an ACP agent", () => {
@@ -189,6 +200,8 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
         expect(t.promptsOf(other.ref)).toHaveLength(1);
       }
       expect(await second.launch.runOf(stopped.root.id)).toMatchObject({ state: "stopped" });
+      // The thread says once that the restart stopped it; an ended turn and a Stop say nothing.
+      expect([t.cutNotes(cut.root), t.cutNotes(done.root), t.cutNotes(stopped.root)]).toEqual([1, 0, 0]);
 
       // Restarted again once that turn ended: nothing was cut, nothing starts.
       const starts = t.fake.starts().length;
@@ -197,6 +210,7 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
       await Bun.sleep(1_000);
       expect(t.fake.starts()).toHaveLength(starts);
       expect(t.goOns(cut.ref)).toBe(1);
+      expect(t.cutNotes(cut.root)).toBe(1);
     }, 40_000);
   }
 
@@ -216,7 +230,7 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     await second.exit();
     t.inbox();
     await Bun.sleep(1_000);
-    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 1]);
+    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref), t.cutNotes(cut.root), t.words(cut.root)]).toEqual([1, 1, 1, 0]);
   }, 40_000);
 
   test("a turn that ended as the Inbox closed is not cut: nothing goes on (while one that was cut goes on)", async () => {
@@ -248,6 +262,8 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 1]);
     await third.reply(cut.root.id, "Carry on.");
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref), t.sent("Carry on.")]).toEqual([2, 1, 1]);
+    // Cut twice: one note, from the pickup.
+    expect(t.cutNotes(cut.root)).toBe(1);
   }, 40_000);
 
   test("a failed pickup is not tried again by a later start; the person's reply in that run still continues it, after the go-on", async () => {
@@ -268,6 +284,41 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     t.inbox();
     await Bun.sleep(1_500);
     expect([t.loadsOf(a.ref).length, t.goOns(a.ref), t.loadsOf(b.ref).length, t.goOns(b.ref)]).toEqual([1, 0, 2, 1]);
+  }, 40_000);
+
+  test("an agent that cannot reload: one note says so, never that it goes on, and a later start says nothing more", async () => {
+    const droid = AGENTS.find((a) => a.agent === "droid")!;
+    const t = setup(droid);
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    t.set({ noLoad: true });
+    const second = t.inbox();
+    await until("the pickup said what came of it", () => t.restartNotes(cut.root).length > 0);
+    await Bun.sleep(300);
+    const name = droid.wakeAgent!.name;
+    expect(t.restartNotes(cut.root)).toEqual([`${name} stopped when the Inbox restarted. ${name} can't reopen this session from the Inbox. Open in Terminal continues it there.`]);
+    await second.exit();
+    t.inbox();
+    await Bun.sleep(1_000);
+    expect([t.restartNotes(cut.root).length, t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 0, 0]);
+  }, 40_000);
+
+  test("an Inbox that ends during the pickup: one note, never that it goes on, and the next one does not pick it up", async () => {
+    const t = setup(VIBE);
+    const cut = await t.send("Cut SLOW job.");
+    await t.first.exit();
+    t.set({ loadMs: 1_500 });
+    const second = t.inbox();
+    await until("it loads", () => t.loadsOf(cut.ref).length === 1);
+    const left = readFileSync(cut.record, "utf8");
+    expect([JSON.parse(left).unsaid, t.restartNotes(cut.root)]).toEqual([true, []]);
+    await second.exit(false);
+    writeFileSync(cut.record, left);
+    t.set({});
+    t.inbox();
+    await Bun.sleep(1_500);
+    expect(t.restartNotes(cut.root)).toEqual([expect.stringMatching(/^\S.* stopped when the Inbox restarted\.( It didn't start again\.)?$/)]);
+    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 0]);
   }, 40_000);
 
   test("the pickup waits for the last Inbox's process of the session to end, and ends one that does not", async () => {

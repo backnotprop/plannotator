@@ -237,6 +237,19 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect(launchOf(thread_id).from?.machine).toBe(laptop.id);
   }, 40_000);
 
+  test("New coordinator never starts on boat: asked for, or as the only place its agent runs, nothing is written and no machine is made", async () => {
+    const threads = studio.server.store.listRows().length;
+    const machines = boat.machines.size;
+    const asked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO1", { start_in: "boat" }), coordinator: {} });
+    expect(asked.status).toBe(422);
+    expect(((await asked.json()) as Json).error).toContain("A coordinator runs on a computer, not on boat.");
+    const unpicked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO2"), coordinator: {} });
+    expect(unpicked.ok).toBe(false);
+    expect(studio.server.store.listRows().length).toBe(threads);
+    expect(boat.machines.size).toBe(machines);
+    expect(fake.turnTexts().some((text) => /BOATCO/.test(text))).toBe(false);
+  });
+
   test("all of it together: the code as it is here, the agent's own message with a file of its machine, and its work back in the folder", async () => {
     const repo = join(root, "shop");
     mkdirSync(repo);

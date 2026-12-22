@@ -54,6 +54,7 @@ export interface InboxSteps {
   /** Empty once the agent cleared it. */
   steps: InboxStep[];
   updated_at: string;
+  checked_at?: string;
 }
 
 /**
@@ -85,6 +86,20 @@ export function inboxStepsProgress(steps: readonly Pick<InboxStep, "step" | "sta
     doing: counted.find((step) => step.status === "doing")?.step ?? null,
     waiting: counted.some((step) => step.status === "waiting"),
   };
+}
+
+export const INBOX_STEPS_STALE_MS = 24 * 60 * 60_000;
+
+export interface InboxStepsLeftOpen {
+  days: number;
+  open: { step: string; status: InboxStepStatus }[];
+}
+
+export function inboxStepsLeftOpen(record: Pick<InboxSteps, "steps" | "updated_at" | "checked_at">, now: number): InboxStepsLeftOpen | null {
+  const changed = Date.parse(record.updated_at);
+  if (!(now - Math.max(changed, Date.parse(record.checked_at ?? "") || 0) >= INBOX_STEPS_STALE_MS)) return null;
+  const open = record.steps.filter((step) => step.status !== "done" && step.status !== "dropped").map(({ step, status }) => ({ step, status }));
+  return open.length > 0 ? { days: Math.floor((now - changed) / INBOX_STEPS_STALE_MS), open } : null;
 }
 
 const INBOX_STEP_STATUS_ALIASES: Readonly<Record<string, InboxStepStatus>> = {

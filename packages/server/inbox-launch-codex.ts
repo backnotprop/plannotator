@@ -36,7 +36,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
-import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
 import { readAgentFile } from "./agent-files";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
@@ -50,7 +49,8 @@ import type { BoatSeat } from "./inbox-launch-boat";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { postTurnWords } from "./inbox-turn-words";
+import { LAUNCH_TURN_ERROR_MAX, launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -555,6 +555,8 @@ interface CodexProcess {
   ended: Promise<number>;
   /** An `error` notification's text for the running turn, kept for its `turn/completed`. */
   turnError: string | null;
+  /** The running turn's last answer (its latest `agentMessage` that is no commentary). */
+  words?: string;
   /** The last turn's failure (its note is in the thread), by its turn id: null once a turn starts or one ends well. */
   failed?: LaunchTurnError | null;
   /** The item each turn not yet ended was handed for (`deliver`'s `item`), by turn id: what its failure's Try again sends. */
@@ -659,7 +661,7 @@ export function createCodexLaunchHost(
     }
   };
   /** This Inbox's data dir for an app-server it starts; null when it is the default (the MCP entry finds it alone). */
-  const dataDirArg = () => (resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir);
+  const dataDirArg = launchDataDirArg(ctx);
 
   /** The running (or last) process of each thread, by thread id. */
   const procs = new Map<string, CodexProcess>();
@@ -851,11 +853,17 @@ export function createCodexLaunchHost(
         if (typeof id === "string") began(p, id);
         p.turnError = null;
         p.failed = null;
+        p.words = "";
         threads?.onChange();
+        return;
+      }
+      case "item/completed": {
+        if (params.item?.type === "agentMessage" && params.item.phase !== "commentary" && typeof params.item.text === "string") p.words = params.item.text;
         return;
       }
       case "turn/completed": {
         const turn = params.turn ?? {};
+        const since = p.turn?.since ?? 0;
         if (!p.turn || p.turn.id === turn.id) turnTo(p, null);
         if (p.ending !== "close" || turn.status !== "interrupted") clearAcpTurn(ctx.launchDir(p.launchId));
         if (typeof turn.id === "string") turnOver(p, turn.id);
@@ -877,7 +885,10 @@ export function createCodexLaunchHost(
           if (!limit) note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
           // The run line's "couldn't answer" (`turnError`), until the next turn starts.
           p.failed = { key, text, at: Date.now(), noted: !limit, item, ...(limit ? { limit } : {}) };
+        } else if (turn.status === "completed" && p.words && threads) {
+          postTurnWords(threads, { item, since, author: { host: INBOX_CODEX_HOST, session: p.thread, name: INBOX_CODEX_NAME }, text: p.words }, ctx.log);
         }
+        p.words = "";
         p.turnError = null;
         threads?.onChange();
         return;

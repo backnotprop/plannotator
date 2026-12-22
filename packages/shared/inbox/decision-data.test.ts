@@ -731,7 +731,7 @@ describe("numbers kept when a thread is deleted", () => {
       const w = world();
       const asked = w.ask();
       w.store.sendReply(asked.id, { words: "My own words.", idempotency_key: w.key() });
-      const reply = w.store.decisionDataInput().messages.find((message) => message.author.kind === "person")!;
+      const reply = [...w.store.decisionDataInput().messages].find((message) => message.author.kind === "person")!;
       const folder = readdirSync(join(w.store.dir, "projects")).map((name) => join(w.store.dir, "projects", name))[0]!;
       const file = join(folder, "messages.jsonl");
       const lines = readFileSync(file, "utf8").split("\n").map((raw) => {

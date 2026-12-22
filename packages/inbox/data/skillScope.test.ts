@@ -5,7 +5,8 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
-import { setSkillScope, withProjectSkills } from './skillScope';
+import { fetchScopedSkillCatalog, setSkillScope, withProjectSkills } from './skillScope';
+import { inboxSkillsBlock, INBOX_REPLY_SKILL_AUDIENCE } from '../skills';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -39,4 +40,49 @@ test('an older linked Inbox answers without project skills: the list is what it 
   setSkillScope('msg_old');
   answering({ skills: [{ name: 'its-own-global', root: 'claude' }] });
   expect(await withProjectSkills(own)).toEqual(own);
+});
+
+test('fetchScopedSkillCatalog: local thread makes one /skills?thread= request (never double-fetches /skills)', async () => {
+  setSkillScope('msg_here');
+  let ownCalls = 0;
+  const asked = answering({
+    skills: own,
+    project_skills: [{ name: 'deploy-notes', root: 'universal' }, { name: 'local-ship', root: 'universal', dir: '/repo/.agents/skills/local-ship' }],
+  });
+  const list = await fetchScopedSkillCatalog(async () => {
+    ownCalls++;
+    return { skills: own };
+  });
+  expect(ownCalls).toBe(0);
+  expect(asked).toEqual(['/api/inbox/skills?thread=msg_here']);
+  expect(list.map((s) => s.name)).toEqual(['deploy-notes', 'local-ship']);
+});
+
+test("fetchScopedSkillCatalog: linked machine's thread fetches own skills and remote project_only=1 in parallel", async () => {
+  rememberMachine(['msg_far'], MACHINE);
+  setSkillScope('msg_far');
+  let ownCalls = 0;
+  const asked = answering({
+    project_skills: [{ name: 'deploy-notes', root: 'universal' }, { name: 'far-ship', root: 'universal', dir: '/far/.agents/skills/far-ship' }],
+  });
+  const list = await fetchScopedSkillCatalog(async () => {
+    ownCalls++;
+    return { skills: own };
+  });
+  expect(ownCalls).toBe(1);
+  expect(asked).toEqual([`/api/inbox/m/${MACHINE}/skills?thread=msg_far&project_only=1`]);
+  expect(list.map((s) => s.name)).toEqual(['deploy-notes', 'far-ship']);
+});
+
+test('inboxSkillsBlock skips catalog fetch when no text contains / or $', async () => {
+  let catalogCalls = 0;
+  const block = await inboxSkillsBlock(['Looks good, ship it!'], INBOX_REPLY_SKILL_AUDIENCE, {
+    catalog: async () => {
+      catalogCalls++;
+      return own;
+    },
+    content: async () => undefined,
+  });
+  expect(block).toBe('');
+  expect(catalogCalls).toBe(0);
 });

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { firstWords } from '@plannotator/core/inbox-folding';
-import { isInboxNote, type InboxMessageWire, type InboxReplyQuote } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, type InboxReplyQuote, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { attachmentImageUrl } from '../attachments';
-import { inboxMessageImageUrl, scaledImageUrl } from '../images';
+import { inboxMessageImageUrl, namedImageUrl, scaledImageUrl } from '../images';
+import { fileNowSha } from '../data/artifactMarks';
 import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
 import { whenTime } from '../format';
 import type { SentAnswerGroup } from '../sentReply';
@@ -17,7 +18,7 @@ export function originalOf(message: InboxMessageWire, answers: ReadonlyMap<strin
   if (text) return { message, text, words };
   const inline = message.inline_images?.find(file => file.kind === 'image');
   const file = message.attachments?.find(file => file.kind === 'image');
-  const picture = inline ? inboxMessageImageUrl(message.id, inline.ref) : file ? attachmentImageUrl(file, 'sent') : undefined;
+  const picture = inline ? namedImageUrl(inboxMessageImageUrl(message.id, inline.ref), fileNowSha(inline.id, inline.sent_sha256), inline.id) : file ? attachmentImageUrl(file, 'sent') : undefined;
   const label = answers.get(message.id)?.[0]?.answers[0]?.answer || message.questions?.[0]?.prompt || message.attachments?.[0]?.name;
   return { message, picture, file: inline ? undefined : file?.id, text: picture ? 'Picture' : label || 'Message' };
 }
@@ -30,10 +31,10 @@ export function replyContexts(messages: readonly InboxMessageWire[], answers: Re
   let previous: InboxMessageWire | undefined;
   for (const reply of messages) {
     // A plain Send is addressed to an agent for routing. Only the person's explicit quote names an original.
-    const person = reply.author.kind === 'person';
+    const person = isPersonAuthor(reply.author);
     const id = person ? reply.quote?.of : reply.reply_to;
     const source = id && seen.get(id);
-    if (source && !isInboxNote(source) && source.thread_id === reply.thread_id && (person || source.author.kind === 'person')) {
+    if (source && !isInboxNote(source) && source.thread_id === reply.thread_id && (person || isPersonAuthor(source.author))) {
       const group = groups.get(reply.id);
       if (group) previews.set(reply.id, group.map(m => originalOf(m, answers)));
       else if (source !== previous || reply.quote?.words) previews.set(reply.id, [originalOf(source, answers, reply.quote?.words)]);

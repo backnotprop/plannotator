@@ -2,6 +2,7 @@
  * A swarm thread's members as the window draws them (the summary row, the status view, the ghost pane's "to"):
  * pure, from the thread read's `swarm` (packages/shared/inbox/swarm.ts `swarmWire`).
  */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxSwarmMemberWire, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
@@ -72,5 +73,5 @@ export function ghostToWords(message: Pick<InboxMessage, 'tags'>, nameOf: (messa
 
 /** Who wrote a ghost message. */
 export function ghostFromWords(message: Pick<InboxMessage, 'author'>, agentName: (author: InboxMessage['author']) => string): string {
-  return message.author.kind === 'person' ? 'You' : agentName(message.author);
+  return isPersonAuthor(message.author) ? 'You' : agentName(message.author);
 }

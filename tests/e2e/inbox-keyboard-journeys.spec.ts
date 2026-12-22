@@ -15,6 +15,7 @@
  * takes the Full screen button, by Tab, which is a choice that is saved.
  */
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { createKeyboardWorld, type KeyboardWorld } from './inbox-keyboard-world';
@@ -314,12 +315,9 @@ test('S1: deep work in one thread, a detour, and back', async () => {
   await expect(messageOf(4)).not.toHaveAttribute('data-open', /.*/);
   await at('Enter folds 4', { focus: headOf(4), address: addr(rollout), view: 'thread' });
 
-  const expandAll = page.locator('section.ib-pane [data-expand-all]');
-  await tabTo(expandAll, { back: true });
-  await press('Enter');
+  await openEveryMessage(page.locator('section.ib-pane'));
   await expect.poll(foldedCount).toBe(0);
   await expect(articles()).toHaveCount(8);
-  await at('Expand all', { focus: expandAll, address: addr(rollout), view: 'thread' });
 
   await moveTo(headOf(7));
   await at('back on 7', { focus: headOf(7), address: addr(rollout), view: 'thread' });
@@ -652,9 +650,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Space');
   await tabTo(page.locator('[data-settings-key-hints]'));
   await press('Space');
+  // On: no button here draws a keycap now (Search is an icon, its keys in its tip), so the switch is the proof.
+  await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await focusHeld();
-  await expect(keycaps().first()).toBeVisible();
   await press('g', 'i');
   await at('G I works again', { focus: firstRow(), address: addr(null), view: 'list' });
 
@@ -1062,7 +1061,7 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   await expect(page.locator('[data-toast-undo]')).toHaveCount(0);
   // Single-key keycaps are not drawn; the Search entry names only its chord now (`/` is a single key).
   expect(await keycaps().evaluateAll((caps) => caps.map((c) => c.getAttribute('data-keycap')).filter((k) => k && /^[A-Z?/[\]]$/.test(k)))).toEqual([]);
-  await expect(page.locator('.ib-side .ib-sp-entry')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
+  await expect(page.locator('.ib-side [data-open-search]')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
   await press('ControlOrMeta+k');
   await expect(searchInput()).toBeFocused();
   await press('Escape');

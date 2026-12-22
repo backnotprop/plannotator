@@ -23,7 +23,7 @@ import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
-import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
+import { dockTabs, fixedTabsGuess, tabCapacity, type TabCapacity } from './dockTabs';
 import { afterPaint } from '../fileStage';
 import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { FileTools } from './fileTools';
@@ -37,10 +37,13 @@ import { Tip } from '../components/Tip';
 import { CoordinatorContext } from './context';
 import { PanelRightIcon } from './PanelIcon';
 import { ArtifactStrip, type StripOpen } from './ArtifactStrip';
+import { useDockMotion } from './dockMotion';
 
 const GOAL = 'goal:';
 const THREADS = 'threads';
 const CONTEXT = 'context';
+/** Chats whose panel shows Context: the page it opens replaces the panel, and Back to chat finds Context again. */
+const onContextChats = new Set<string>();
 const FILE = 'file:';
 
 const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
@@ -144,8 +147,9 @@ export interface TabsProps {
   chatFile?: ChatFileTabs;
   wide?: boolean;
   onWide?: () => void;
-  /** Beside the chat on a computer: closes the panel (its button in the chat's header opens it again). */
+  /** Beside the chat on a computer: the panel toggle closes and opens it. */
   onClosePanel?: () => void;
+  onOpenPanel?: () => void;
   /** A strip artifact in the chat itself (a worker's opens in its tab). */
   openChatArtifact?: StripOpen;
 }
@@ -160,11 +164,27 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide, onClosePanel, openChatArtifact }: DockProps) {
+  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide, onClosePanel, onOpenPanel, openChatArtifact }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  // Beside the chat the panel opens and closes on the sidebar's motion; narrow, it replaces the chat at once.
+  const onScreen = useDockMotion(compact || visible, dock, inner);
   const fixed = CoordinatorContext ? 2 : 1;
   const [capacity, setCapacity] = useState<TabCapacity>(1);
+  // The fixed tabs' drawn width with the gap after each; kept while they are hidden so hiding them never frees their room.
+  const fixedDrawn = useRef(0);
+  const fixedWidth = (list: HTMLElement) => {
+    const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
+    const tabs = [...list.children].slice(0, fixed) as HTMLElement[];
+    const drawn = tabs.reduce((sum, tab) => sum + (tab.offsetWidth ? tab.offsetWidth + gap : 0), 0);
+    if (tabs.length === fixed && tabs.every((tab) => tab.offsetWidth)) fixedDrawn.current = drawn;
+    return fixedDrawn.current || fixedTabsGuess(fixed);
+  };
   const [tight, setTight] = useState(phone);
+  // Below this the open thread's own tab needs the room Full screen would take; a file keeps it (as before the panel bar).
+  const [narrow, setNarrow] = useState(false);
+  const shrinkable = useRef(false); // the selected tab may shrink to a few letters
+  const remeasure = useRef<() => void>(undefined);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<string[]>(() => tabsByCoordinator.get(coordinator.id)?.tabs ?? []);
   const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(() => tabsByCoordinator.get(coordinator.id)?.workerFiles ?? new Map());
@@ -175,24 +195,32 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const fileTabOf: CoordinatorFileTab | null = fileOf ? { file: fileOf, name: target.fileName ?? 'File' } : refOf ? { ref: refOf, name: target.fileName ?? 'File' } : null;
   if (target?.id && fileTabOf && !sameFile(workerFiles.get(target.id), fileTabOf)) setWorkerFiles(new Map(workerFiles).set(target.id, fileTabOf));
   const onWorkerFile = !!fileTabOf;
-  const viewing = visible && !obscured;
+  // A closing panel keeps drawing what it showed until the close settles.
+  const viewing = (compact ? visible : onScreen) && !obscured;
   const dockId = `ib-co-dock-${useId()}`;
   // Beside the chat only: full width (narrow, a phone, full screen) has nothing to resize.
   const beside = !compact && !wide;
+  const toggle = !compact && !!onClosePanel && !!onOpenPanel;
   useLayoutEffect(() => {
     const parent = dock.current?.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
     const list = dock.current?.querySelector<HTMLElement>('.ib-co-tabs [role="tablist"]');
     const measure = () => {
-      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixed));
+      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone, fixedWidth(list), shrinkable.current));
       if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
-      if (dock.current?.clientWidth) setTight(phone && dock.current.clientWidth < 370);
+      // The held content's width: a closing panel keeps its tabs as they were.
+      const width = inner.current?.clientWidth;
+      if (width) {
+        setTight(phone && width < 370);
+        setNarrow(!phone && width < 400);
+      }
     };
+    remeasure.current = measure;
     measure();
     const observer = new ResizeObserver(measure);
     // From the next frame: this can mount while the browser tells sizes inside the chat, and a wider part watched then
     // is a page error in WebKit ("ResizeObserver loop completed with undelivered notifications").
-    const watched = [parent, list, dock.current];
+    const watched = [parent, list, inner.current];
     const frame = requestAnimationFrame(() => watched.forEach((el) => el && observer.observe(el)));
     return () => {
       cancelAnimationFrame(frame);
@@ -251,7 +279,12 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
   const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const onFile = chatOpen || !!(id && onWorkerFile);
-  const [onContext, setOnContext] = useState(false);
+  const [onContext, setOnContextState] = useState(() => onContextChats.has(thread.thread_id));
+  const setOnContext = (on: boolean) => {
+    if (on) onContextChats.add(thread.thread_id);
+    else onContextChats.delete(thread.thread_id);
+    setOnContextState(on);
+  };
   // Opening a thread or file leaves Context; closing it comes back to Threads.
   if (onContext && (id || chatOpen)) setOnContext(false);
   const context = !!CoordinatorContext && onContext && !id && !chatOpen;
@@ -322,7 +355,14 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   };
   // Full screen holds a thread, a file or Context; closing the last of them brings the chat back.
   useLayoutEffect(() => { if (wide && !onFile && !id && !context) onWide?.(); }, [wide, onFile, id, context]); // eslint-disable-line react-hooks/exhaustive-deps
-  const canWide = onFile || !!id || context || lines.lines.length > 0;
+  const canWide = onFile || (id ? !narrow : context || lines.lines.length > 0);
+  // Only a tab whose ending names its platform or project must keep room for that ending; the others shrink.
+  const activeTab = strip.find((t) => t.key === active);
+  const shrinks = !activeTab || (!details?.has(active) && !(!activeTab.mono && activeTab.label.includes(' · ')));
+  shrinkable.current = shrinks;
+  // Before paint: the observer answers a frame late, which draws a new width with the old width's tab count. `narrow`
+  // is here because it shows or hides Full screen, which changes the strip's room again.
+  useLayoutEffect(() => remeasure.current?.(), [shrinks, active, onFile, wide, narrow, canWide, strip.length]);
   const openArtifact: StripOpen = (at) => {
     if (at.thread_id === thread.thread_id) return openChatArtifact?.(at);
     if (!lines.byId.has(at.thread_id)) return openOutside(at.thread_id);
@@ -351,10 +391,21 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
   };
 
   return (
-    <div ref={dock} id={dockId} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
+    <div ref={dock} id={dockId} className="ib-co-dock" hidden={compact && !visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : onWorkerFile ? 'worker' : undefined} data-co-wide={wide || undefined} data-co-beside={listBeside && id ? '' : undefined}>
       {beside && <CoordinatorDockEdge key={onFile ? 'file' : 'threads'} file={onFile} controls={dockId} />}
-      <nav className="ib-co-tabs" aria-label="Coordinator threads">
+      {/* One toggle at the window's right edge, open or closed, as the sidebar's stays at the left. */}
+      {toggle && (
+        <div className="ib-co-paneltoggle">
+          <Tip content={visible ? 'Hide panel' : 'Show panel'}>
+            <button type="button" className="ib-co-wide" aria-label={visible ? 'Hide panel' : 'Show panel'} aria-controls={dockId} onClick={visible ? onClosePanel : onOpenPanel} data-co-panel-toggle="">
+              <PanelRightIcon size={15} />
+            </button>
+          </Tip>
+        </div>
+      )}
+      <div ref={inner} className="ib-co-dockin" hidden={!compact && !onScreen}>
+      <nav className="ib-co-tabs" aria-label="Coordinator threads" data-co-fixed={fixed}>
         {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : compact && <button type="button" className="ib-co-btn" onClick={onBack}>‹ Chat</button>}
         <DockStrip press={chatFile?.press} strip={strip} capacity={capacity} details={details} fixed={fixed} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
@@ -376,13 +427,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
                 </button>
               </Tip>
             )}
-            {!compact && onClosePanel && (
-              <Tip content="Hide panel">
-                <button type="button" className="ib-co-wide" aria-label="Hide panel" onClick={onClosePanel} data-co-panel-toggle="">
-                  <PanelRightIcon size={15} />
-                </button>
-              </Tip>
-            )}
+            {toggle && <span className="ib-co-toggleroom" aria-hidden="true" />}
           </>} />
       </nav>
       <div className="ib-co-panel" hidden={chatOpen || context || (!!id && !listBeside)} data-co-list={listBeside ? 'beside' : undefined} {...spaceTabPanelProps(prefix, THREADS)}>
@@ -429,6 +474,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           </div>
         );
       })}
+      </div>
     </div>
   );
 }

@@ -1569,6 +1569,8 @@ that sends `classic.*` past the mod (`cc-plugin-sec-default`) the hook never
 runs and the prompt stays. Tests: `skip-rm-prompts.test.ts` (through the real
 hooks, with plugin registries and hooks files in temp folders).
 
+
+**Always allow, in every session (`remembered-permission.ts`).** A Bash prompt in any Claude Code session the mod runs in, a Terminal one included, for a command the person chose "Always allow" for in that repo on an Inbox card (`inbox-launch.md`, "Always allow, in this repo"): the mod answers it with allow when the Inbox says so (`POST /api/inbox/control/permission-covered` with the call's folder and command; the Inbox resolves the folder to a project it already knows and checks its rule lines with `permissionCovered`). Only after the removal answer above passed; never when the Inbox is not running, the person's settings hold an ask rule for Bash or a PermissionRequest hook that could run for Bash, or an enabled plugin holds one (in the Inbox's own launch its card hook is one, so the card hook answers there). A new user meets it only after picking Always allow on a card: with no such line nothing changes.
 **The same switch in an agent the Inbox launched.** The variable never arrives
 there: Claude Code ignores it in a settings file's `env` and starts background
 sessions without it, a Rex tab's shell may not read the person's rc file, and
