@@ -70,7 +70,7 @@ import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
-import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
+import { createWakeWaits, nextWakeRetry, sendInOrder, startNoLater, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** The T3 client loads only once a grant exists: every other CLI start skips the MCP client. */
@@ -639,6 +639,7 @@ export function createInboxT3Wake(options: {
       // T3 here, closed: nothing to try on it until it runs again, looked for every few seconds.
       const localClosed = local?.installed() === true && !local.running();
       if (localClosed) awaitLocal();
+      startNoLater(todo.map((item) => keyOf(item, session)), retryAt, behind, now());
       // Every item still inside its backoff: kept, and T3 is not asked until one comes due.
       if (todo.every((item) => (retryAt.get(keyOf(item, session))?.at ?? 0) > now())) {
         for (const item of todo) sendable.add(keyOf(item, session));

@@ -60,6 +60,17 @@ export function nextWakeRetry(before: WakeRetry | undefined, now: number, firstM
   return { at: now + wait, wait, since: reached ? (before?.since ?? now) : null };
 }
 
+/** The computer's clock was set back: a start in the future counts as now, and its retry comes one wait from now. */
+export function startNoLater(keys: Iterable<string>, retries: Map<string, WakeRetry>, waits: WakeWaits, now: number): void {
+  for (const key of keys) {
+    const waited = (waits.get(key) ?? 0) > now;
+    if (waited) waits.start(key, now);
+    const retry = retries.get(key);
+    if (!retry || !(waited || (retry.since ?? 0) > now)) continue;
+    retries.set(key, { ...retry, at: Math.min(retry.at, now + retry.wait), since: retry.since === null ? null : Math.min(retry.since, now) });
+  }
+}
+
 /**
  * Send one session's items, oldest first; `send` answers whether the item is done with.
  *
@@ -91,6 +102,7 @@ export async function sendInOrder(
   },
 ): Promise<void> {
   const { retries, keyOf, now } = options;
+  startNoLater(items.map(keyOf), retries, options.waits, now());
   /** Threads held (the session as "" with `session`), each by its item's key. */
   const held = new Map<string, string | null>([...(options.held ?? [])].map((thread) => [thread, null]));
   const laneOf = (item: InboxMessage) => (options.session ? "" : item.thread_id);
