@@ -527,7 +527,7 @@ export function createInboxLaunch(options: {
     } catch {
       // No config.json: the defaults.
     }
-    if (configCache?.key !== key) configCache = { key, value: resolveInboxLaunch(loadConfig(), options.platform) };
+    if (configCache?.key !== key) configCache = { key, value: resolveInboxLaunch(loadConfig()) };
     return configCache.value;
   };
   /** "Start new agents in" as it counts now: boat only while its switch is on. */
@@ -731,7 +731,7 @@ export function createInboxLaunch(options: {
     createAgentEnvironmentFor({
       platform: options.platform,
       homeDir: options.homeDir,
-      env: launchPlainEnv(options.ownEnv(), [...loginPath, ...options.installDirs]),
+      env: launchPlainEnv(options.ownEnv(), [...loginPath, ...options.installDirs], options.platform),
     });
 
   const launchDir = (id: string) => join(store.dir, "launch", id);
@@ -837,8 +837,11 @@ export function createInboxLaunch(options: {
    * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
    * already started (wake, resume, Stop, their line).
    */
-  const offeredHosts = (): AgentHost[] => hostList.filter((host) => host.offered?.() !== false);
-  const offeredHost = (agent: string): AgentHost | null => (Object.hasOwn(hosts, agent) && hosts[agent]!.offered?.() !== false ? hosts[agent]! : null);
+  const windowsLaunchAgents = options.platform === "win32" ? ["pi", "codex"] as const : null;
+  const offeredHere = (host: AgentHost): boolean =>
+    (!windowsLaunchAgents || windowsLaunchAgents.some((agent) => agent === host.agent)) && host.offered?.() !== false;
+  const offeredHosts = (): AgentHost[] => hostList.filter(offeredHere);
+  const offeredHost = (agent: string): AgentHost | null => (Object.hasOwn(hosts, agent) && offeredHere(hosts[agent]!) ? hosts[agent]! : null);
   /** Whose trust a folder needs: the launch's own agent's, also when T3 Code runs it (the same agent runs in that folder). */
   const trustHostOf = (launch: InboxLaunchRecord, host: LaunchHost): LaunchHost => (isAppHost(host) && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : host);
   /** The host of a launch's agent; null for an agent with no host here. One that asked for T3 Code and didn't fall back: T3 Code's. */
@@ -2555,12 +2558,11 @@ ${result.text}`);
    * read (no Claude settings, no login shell).
    */
   const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null; old?: true }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
-    // Windows: launch has no support there (off unless config.json says true), so Settings shows no switch.
-    ...(options.platform === "win32" ? { unsupported: true } : {}),
+    ...(windowsLaunchAgents ? { supported_agents: windowsLaunchAgents } : {}),
     ...(enabled()
       ? {
           enabled: true,
-          ...claude.settingsState(),
+          ...(windowsLaunchAgents ? { full_permissions: config().fullPermissions === true } : claude.settingsState()),
           // Settings → Agents' "Scratch folders": where new ones go.
           scratch_dir: scratchRoot(),
           scratch_dir_shown: options.displayFolder(scratchRoot()),
@@ -2574,19 +2576,19 @@ ${result.text}`);
           ...(options.rex?.headless ? { rex_headless: true as const } : {}),
           // Not here because the Rex server that answered is another account's (a shared server): the row says that, not "isn't running".
           ...(rexShared ? { rex_shared: true as const } : {}),
-          rex_agents: hostList.filter((host) => host.rexCommand).map((host) => host.agent),
+          rex_agents: (windowsLaunchAgents ? offeredHosts() : hostList).filter((host) => host.rexCommand).map((host) => host.agent),
           // T3 Code: offered while it is on this computer (`t3_here`, its `t3` is there) or while it is the choice;
           // `t3_open` whether it runs now (the row says new agents start in the background until it does). Read for
           // Settings → Agents' own read from any window of this Inbox, as Rex is (files only: nothing is run or contacted).
           ...(t3Here ? { t3_here: t3Here.installed, t3_open: t3Here.open } : {}),
-          t3_agents: hostList.filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
+          t3_agents: (windowsLaunchAgents ? offeredHosts() : hostList).filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
           // Orca, the same way: `orca_here` its command is on this computer, `orca_open` Orca answers `orca status` now.
           // `orca_open` only when known: a slow first `orca status`, or no command, says nothing of whether Orca is open.
           // `orca_old`: its Orca is too old for the commands a reply to its chat needs (the row says to update it).
           ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
-          orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
+          orca_agents: (windowsLaunchAgents ? offeredHosts() : hostList).filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
           // boat: offered while this computer has it linked (`boat_here`, a file read, never boat) or while it is the choice.
-          ...((here) => (here || startInSet() === "boat" ? { boat_here: here, boat_agents: hostList.filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
+          ...((here) => (here || startInSet() === "boat" ? { boat_here: here, boat_agents: (windowsLaunchAgents ? offeredHosts() : hostList).filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
         }
       : { enabled: false, full_permissions: false }),
   });
