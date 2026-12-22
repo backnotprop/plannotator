@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
 import { formatInboxVideoStretch, formatInboxVideoTime, inboxVideoMarkOf, inboxVideoMeta, inboxVideoWhen, readInboxAttachmentKind, readInboxVideoEnd, readInboxVideoTime, type InboxAttachmentState, type InboxVideoMark } from '@plannotator/core/inbox-types';
 import { paintVideoMark, VideoMarkLayer, type MarkedMoment } from '@plannotator/ui/components/video-marks';
-import { playStretch, seekFilm, VideoPlayer, type FilmComment } from '@plannotator/ui/components/video-timeline';
+import { filmTime, playStretch, seekFilm, VideoPlayer, type FilmComment } from '@plannotator/ui/components/video-timeline';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { getIdentity } from '@plannotator/ui/utils/identity';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
@@ -138,7 +138,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const enterSavesComment = useConfigValue('enterSavesComment');
   const [current, setCurrent] = useState(0);
   const [ratio, setRatio] = useState(attachment.width && attachment.height ? attachment.width / attachment.height : 16 / 9);
-  const [failed, setFailed] = useState(false);
+  /** It can't play here. `row`: words were waiting in its comment row, which stays under the card. */
+  const [failed, setFailed] = useState<'plain' | 'row' | null>(null);
   const [focused, setFocused] = useState(false);
   const [playing, setPlaying] = useState(false);
   const follow = useFollow(setCurrent, audio);
@@ -194,7 +195,28 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const [saving, setSaving] = useState(false);
   /** A phone opens the row from "Comment at 1:42" (open already when it holds kept words). */
   const [composing, setComposing] = useState(start !== null);
-  const mediaUrl = source.videoUrl(attachment, version);
+  /** A film that failed after it had played (its file replaced or gone) is asked for afresh, back at its moment, once. */
+  const [again, setAgain] = useState(0);
+  const played = useRef(false);
+  const backTo = useRef<number | null>(null);
+  const address = source.videoUrl(attachment, version);
+  const mediaUrl = again === 0 ? address : `${address}${address.includes('?') ? '&' : '?'}again=${again}`;
+  const loadAgain = () => {
+    backTo.current ??= videoRef.current ? filmTime(videoRef.current) : current;
+    played.current = false;
+    setAgain((count) => count + 1);
+  };
+  const sha = version === 'current' ? attachment.current?.sha256 : undefined;
+  const shownSha = useRef(sha);
+  useEffect(() => {
+    const was = shownSha.current;
+    shownSha.current = sha;
+    if (!was || !sha || was === sha) return;
+    setFailed(null);
+    loadAgain();
+    // Only as the file itself changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sha]);
 
   // A frame's local URL is let go once it is replaced or the view goes.
   const frameRef = useRef<Frame | null>(null);
@@ -457,8 +479,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     setPinned(videoTimeOf(videoRef.current?.currentTime ?? current));
   };
 
-  if (failed) {
-    return (
+  const unplayable = failed && (
       <div className="ib-docscroll" data-download-card="" data-video-unplayable="">
         <div className="ib-att-t ib-dlcard">
           <span className="ib-fi">
@@ -478,8 +499,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
           )}
         </div>
       </div>
-    );
-  }
+  );
+  if (failed === 'plain') return unplayable;
 
   // The moment: following the film, or pinned while a comment is written (then a click goes back to it, or plays its stretch).
   const chip =
@@ -619,6 +640,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     onLoadedMetadata: (event: SyntheticEvent<HTMLMediaElement>) => {
       const media = event.currentTarget;
       if (Number.isFinite(media.duration) && media.duration > 0) setDuration(media.duration);
+      if (backTo.current === null) played.current = true;
+      else seekFilm(media, Math.min(backTo.current, media.duration || 0));
       if (media instanceof HTMLVideoElement && media.videoWidth && media.videoHeight) setRatio(media.videoWidth / media.videoHeight);
     },
     onDurationChange: (event: SyntheticEvent<HTMLMediaElement>) => {
@@ -642,11 +665,19 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       const next = event.currentTarget.playbackRate;
       if (next !== rate && Number.isFinite(next) && next > 0) pickRate(next);
     },
-    onSeeked: (event: SyntheticEvent<HTMLMediaElement>) => follow(event.currentTarget.currentTime),
+    onSeeked: (event: SyntheticEvent<HTMLMediaElement>) => {
+      const media = event.currentTarget;
+      follow(media.currentTime);
+      if (backTo.current === null || Math.abs(media.currentTime - Math.min(backTo.current, media.duration)) > 0.5) return;
+      backTo.current = null;
+      played.current = true;
+    },
     onError: (event: SyntheticEvent<HTMLMediaElement>) => {
       const code = event.currentTarget.error?.code;
       // Aborted by the person (code 1) is not a format problem.
-      if (code !== 1) setFailed(true);
+      if (code === 1) return;
+      if (played.current) loadAgain();
+      else setFailed(textNow.current.trim() !== '' || files.ready > 0 || files.uploading || mark ? 'row' : 'plain');
     },
   };
 
@@ -719,13 +750,13 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   return (
     <div className={`ib-vidview${phone ? ' ib-vidphone' : ''}${audio ? ' ib-audview' : ''}`} data-video-view={attachment.id} data-audio-view={audio ? attachment.id : undefined}>
       <div className={`ib-vidstage${audio ? ' ib-audstage' : ''}`} data-claims-arrows={focused ? 'true' : undefined}>
-        {stageBody}
+        {unplayable || stageBody}
         {phone && sorted.length > 0 && (
           <FilmCards comments={sorted} selectedId={selectedId} onOpen={pick} />
         )}
       </div>
       {composer}
-      {phone && !readOnly && !composing && !fullComposer && (
+      {phone && !readOnly && !composing && !fullComposer && !failed && (
         <div className="ib-vbar" data-file-foot="">
           <button
             type="button"

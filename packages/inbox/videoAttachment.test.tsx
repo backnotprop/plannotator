@@ -367,6 +367,24 @@ test.skipIf(!hasDom)('a film the browser cannot play shows the Download card', a
   expect(host!.querySelector('video')).toBeNull();
 });
 
+test.skipIf(!hasDom)('a film that fails while it is open is asked for afresh once; words in its row stay when it is gone', async () => {
+  await markable();
+  landing();
+  const video = () => host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  await act(async () => void video().dispatchEvent(new Event('loadedmetadata')));
+  video().currentTime = 42;
+  await settle();
+  await write('Half a thought');
+  stub(HTMLMediaElement.prototype, 'error', { get: () => ({ code: 2, message: 'gone' }) });
+  const address = video().getAttribute('src');
+  await act(async () => void video().dispatchEvent(new Event('error')));
+  expect(video().getAttribute('src')).not.toBe(address);
+  await act(async () => void video().dispatchEvent(new Event('error')));
+  expect(host!.querySelector('[data-video-unplayable]')).not.toBeNull();
+  expect(field().value).toBe('Half a thought');
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:42');
+});
+
 test.skipIf(!hasDom)('a phone: the comments list under the timeline, and "Comment at" opens the row', async () => {
   globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
   await render(pane([later, earlier], { phone: true }));

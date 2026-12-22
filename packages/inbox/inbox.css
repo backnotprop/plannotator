@@ -3428,7 +3428,7 @@ pre code.pn-code[data-keep-layout] {
 
 /* a video (design record "inbox-video"): the film fit to the stage over its timeline (ui's VideoPlayer), the comment row */
 .ib-vidview { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; }
-.ib-vidstage { container-type: size; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 24px 6px; overflow: hidden; background: color-mix(in oklch, var(--muted) 55%, var(--background)); }
+.ib-vidstage { position: relative; container-type: size; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 24px 6px; overflow: hidden; background: color-mix(in oklch, var(--muted) 55%, var(--background)); }
 .ib-video { border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 8px 28px rgba(0, 0, 0, 0.18); }
 /* playback speed (PlaybackSpeed.tsx): a "1x" chip in the film's row of controls, plain as they are, and after the recording's time. */
 .pn-inbox .ib-speed { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 24px; padding: 0 8px; border: 0; border-radius: 999px; background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); font-family: var(--font-mono); font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
