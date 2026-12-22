@@ -154,7 +154,7 @@ export class Counted {
 
 const hostSession = (host: string | null | undefined, session: string) => `${host ?? ""}\0${session}`;
 
-const blobsOf = (message: InboxMessage) => [
+export const blobsOf = (message: InboxMessage) => [
   ...(message.attachments ?? []).map((a) => a.sent_sha256),
   ...(message.inline_images ?? []).map((a) => a.sent_sha256),
   ...(message.guide ? [message.guide.sha256] : []),
@@ -266,6 +266,11 @@ export function picturedOf(message: InboxMessage): Pictured | null {
   return { thread: message.thread_id, refs: inline.flatMap((image) => (typeof image.ref === "string" ? [image.ref] : [])), shows, stands: shows && lookMayStand(message) };
 }
 
+function dropThread(index: Map<string, Set<string>>, key: string, threadId: string): void {
+  const threads = index.get(key);
+  if (threads?.delete(threadId) && threads.size === 0) index.delete(key);
+}
+
 export class InboxMessageIndexes {
   readonly keys = new InboxKeyIndex();
   /** 👍s inside their Undo window (`acksPending`, `settleAcks`). */
@@ -336,7 +341,9 @@ export class InboxMessageIndexes {
   readonly rootSeen = new Map<string, number>();
   /** Per thread, the latest `created_at` (ms) of its agent messages, taken back or not. */
   readonly agentLatestAt = new Map<string, number>();
-  /** Per project, the threads holding an agent message of it (only added to). */
+  /** Per host, the threads holding a message of it that names no session (`threadsOfHost`). */
+  readonly hostOnlyThreads = new Map<string, Set<string>>();
+  /** Per project, the threads holding an agent message of it. */
   readonly agentProjectThreads = new Map<string, Set<string>>();
   /** The messages that show grill-me use (grill-me-tip.ts `grillMeShown`). */
   readonly grillMe = new Set<string>();
@@ -379,6 +386,10 @@ export class InboxMessageIndexes {
       const bySession = this.agentThreadsBySession.get(next.author.session);
       if (bySession) bySession.add(next.thread_id);
       else this.agentThreadsBySession.set(next.author.session, new Set([next.thread_id]));
+    } else if (next.author.kind === "agent" && next.author.host) {
+      const threads = this.hostOnlyThreads.get(next.author.host);
+      if (threads) threads.add(next.thread_id);
+      else this.hostOnlyThreads.set(next.author.host, new Set([next.thread_id]));
     }
     if (next.review_live?.key) {
       const ids = this.reviewLive.get(next.review_live.key);
@@ -424,6 +435,47 @@ export class InboxMessageIndexes {
       else this.attachments.delete(attachment);
     }
     for (const attachment of has) if (!had.has(attachment)) this.attachments.set(attachment, [...(this.attachments.get(attachment) ?? []), id]);
+  }
+
+  /** Every thread an agent of `host` wrote in. */
+  threadsOfHost(host: string): string[] {
+    const out = new Set(this.hostOnlyThreads.get(host));
+    for (const [key, threads] of this.agentThreads) if (key.startsWith(`${host}\0`)) for (const id of threads) out.add(id);
+    return [...out];
+  }
+
+  /** A message of a deleted thread, taken out of everything it was counted in. `agentHostsLastAt` is the store's to work out again. */
+  forget(message: InboxMessage, entry: number, ghostSay: boolean): void {
+    const id = message.id;
+    if (message.idempotency_key) this.keys.remove(message.idempotency_key, entry);
+    for (const kept of [this.acks, this.looks, this.handoffs, this.heldAlerts, this.tidy, this.htmlMessages, this.reopenHeld, this.setAsideNotes, this.approvalsTold, this.goodMarks, this.pictured, this.files, this.rootSeen, this.grillMe]) kept.delete(id);
+    if (message.scheduled_change) this.scheduledChanges.get(message.scheduled_change.scheduled_id)?.delete(id);
+    this.counted(message, -1, ghostSay);
+    for (const place of placesOf(message) ?? []) this.place(place, id, -1);
+    const host = rootAgentHost(message);
+    if (host) this.rootAgentHosts.change(host, -1);
+    if (isPersonAuthor(message.author)) {
+      if (message.reply_to) this.personReplied.change(message.reply_to, -1);
+      if (message.to?.session) this.personTo.get(message.to.session)?.change(message.thread_id, -1);
+    }
+    if (routinesIntroSend(message)) this.sendDay(message, -1);
+    this.usageDays.moved(message, undefined);
+    for (const attachment of new Set(attachmentIdsOf(message))) {
+      const left = this.attachments.get(attachment)?.filter((m) => m !== id) ?? [];
+      if (left.length > 0) this.attachments.set(attachment, left);
+      else this.attachments.delete(attachment);
+    }
+    if (message.author.kind === "agent") {
+      const { host, session } = message.author;
+      if (session) {
+        dropThread(this.agentThreads, hostSession(host, session), message.thread_id);
+        dropThread(this.agentThreadsBySession, session, message.thread_id);
+      } else if (host) dropThread(this.hostOnlyThreads, host, message.thread_id);
+      dropThread(this.agentProjectThreads, message.project_id, message.thread_id);
+    }
+    for (const ids of this.reviewLive.values()) ids.delete(id);
+    this.threadMarks.delete(message.thread_id);
+    this.agentLatestAt.delete(message.thread_id);
   }
 
   private marks(prev: InboxMessage | undefined, next: InboxMessage, picturedBefore: Pictured | undefined, pictured: Pictured | null): void {

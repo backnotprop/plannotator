@@ -255,38 +255,27 @@ class JsonlInboxLog implements InboxLog {
     return { file: path, offset: 0, length: Buffer.byteLength(text) };
   }
 
-  /** Every thread of the batch in one pass per file, read and written a chunk at a time: the same lines go as deleting them one at a time. */
-  deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number): void {
+  /** Every thread of the batch in one pass per file: only a line that names one of them is parsed, the rest is copied as it is. */
+  deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number, rewritten?: (file: string, offsetOf: (offset: number) => number) => void): void {
     this.keepSeqFloor(seq);
     this.rewrites++;
     const folder = this.folder(project);
-    const kept = (line: InboxLine): boolean => {
-      if (line.kind === "message") return !threadIds.has(line.record.thread_id);
-      if (line.kind === "question") return !messageIds.has(line.record.message_id);
-      if (line.kind === "annotation") return !threadIds.has(line.record.thread_id);
-      if (line.kind === "steps") return !threadIds.has(line.record.thread_id);
-      if (line.kind === "thread_pull") return !threadIds.has(line.record.thread_id);
-      if (line.kind === "swarm") return !threadIds.has(line.record.thread_id);
-      if (line.kind === "artifact_mark") return !threadIds.has(line.record.thread_id);
-      return true;
-    };
+    const goes = (line: InboxLine): boolean => (line.kind === "question" ? messageIds.has(line.record.message_id) : "thread_id" in line.record && threadIds.has(line.record.thread_id as string));
     for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE]) {
       const path = join(folder, name);
-      const reader = FileLines.open(path, this.readBytes ?? MAX_READ);
-      if (!reader) continue;
-      const temp = `${path}.${process.pid}.tmp`;
-      const out = new FileWriter(temp);
-      try {
-        for (let raw = reader.next(); raw; raw = reader.next()) {
-          const line = parseInboxLine(raw.toString("utf8"));
-          if (line && kept(line)) out.line(raw);
+      const cuts = linesOf(path, name === QUESTIONS_FILE ? messageIds : threadIds, goes, this.readBytes ?? MAX_READ);
+      if (cuts.length > 0) {
+        const temp = `${path}.${process.pid}.tmp`;
+        try {
+          copyWithout(path, cuts, temp);
+        } catch (error) {
+          rmSync(temp, { force: true });
+          throw error;
         }
-        out.close();
-      } catch (error) {
-        out.abandon();
-        throw error;
+        renameSync(temp, path);
+        this.tornFiles.delete(path);
+        rewritten?.(path, movedBy(cuts));
       }
-      renameSync(temp, path);
       // The deleted threads' lines must not outlive the deletion in a compaction's kept original or its copy in the making.
       for (const leftover of [`${path}${PRE_COMPACT_SUFFIX}`, compactTempPath(path)]) {
         try {
@@ -661,6 +650,97 @@ function hasNul(path: string): boolean {
   }
 }
 
+/** A range of a file's bytes, whole lines. */
+interface Cut {
+  start: number;
+  end: number;
+}
+
+/** Up to this many ids are looked for in a file's bytes; for more, every line is parsed. */
+const SEARCHED_IDS = 16;
+
+/**
+ * The lines of a file that `goes` says belong to `ids`, in order, with every unreadable line that names one of them (it
+ * may hold their words) and an unreadable last line. A line that names none of them is not parsed.
+ */
+function linesOf(path: string, ids: ReadonlySet<string>, goes: (line: InboxLine) => boolean, readBytes: number): Cut[] {
+  const cuts: Cut[] = [];
+  const reader = ids.size > 0 ? FileLines.open(path, readBytes) : null;
+  if (!reader) return cuts;
+  const wanted = ids.size <= SEARCHED_IDS ? [...ids] : null;
+  let torn: Cut | null = null;
+  for (let lines = reader.nextLines(); lines; lines = reader.nextLines()) {
+    const length = lines.length;
+    const starts = new Set<number>();
+    const lineEnd = (from: number) => {
+      const newline = lines!.indexOf(10, from);
+      return newline < 0 ? length : newline + 1;
+    };
+    if (wanted) {
+      for (const id of wanted) {
+        for (let at = lines.indexOf(id); at !== -1; ) {
+          starts.add(at === 0 ? 0 : lines.lastIndexOf(10, at) + 1);
+          const next = lineEnd(at);
+          at = next < length ? lines.indexOf(id, next) : -1;
+        }
+      }
+    } else for (let at = 0; at < length; at = lineEnd(at)) starts.add(at);
+    for (const start of [...starts].sort((a, b) => a - b)) {
+      const end = lineEnd(start);
+      const line = parseInboxLine(lines.toString("utf8", start, end));
+      if (!line || goes(line)) cuts.push({ start: reader.at + start, end: reader.at + end });
+    }
+    if (reader.torn && !parseInboxLine(lines.toString("utf8"))) torn = { start: reader.at, end: reader.at + length };
+  }
+  if (torn && cuts.length > 0 && cuts.at(-1)!.start !== torn.start) cuts.push(torn);
+  return cuts;
+}
+
+/** Everything of a file but `cuts`, ending in a newline, as a new file (owner-only). */
+function copyWithout(path: string, cuts: readonly Cut[], to: string): void {
+  const input = openSync(path, "r");
+  try {
+    const size = fstatSync(input).size;
+    const output = openSync(to, "w", 0o600);
+    try {
+      const buf = Buffer.allocUnsafe(Math.min(MAX_READ, Math.max(1, size)));
+      let last = 10;
+      let from = 0;
+      for (const cut of [...cuts, { start: size, end: size }]) {
+        while (from < cut.start) {
+          const read = readSync(input, buf, 0, Math.min(buf.length, cut.start - from), from);
+          if (read <= 0) throw new Error(`${path} ended at ${from} while it was copied.`);
+          for (let written = 0; written < read; ) written += writeSync(output, buf, written, read - written);
+          last = buf[read - 1]!;
+          from += read;
+        }
+        from = cut.end;
+      }
+      if (last !== 10) writeSync(output, NEWLINE);
+    } finally {
+      closeSync(output);
+    }
+  } finally {
+    closeSync(input);
+  }
+}
+
+/** Where a line kept beside `cuts` is once they are gone. */
+function movedBy(cuts: readonly Cut[]): (offset: number) => number {
+  const removed = [0];
+  for (const cut of cuts) removed.push(removed.at(-1)! + cut.end - cut.start);
+  return (offset) => {
+    let low = 0;
+    let high = cuts.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (cuts[mid]!.start < offset) low = mid + 1;
+      else high = mid;
+    }
+    return offset - removed[low]!;
+  };
+}
+
 function fileSize(path: string): number {
   try {
     return statSync(path).size;
@@ -757,6 +837,21 @@ export class FileLines {
       const line = this.buf.subarray(this.start, this.end);
       this.start = this.end;
       return line;
+    }
+  }
+
+  /** Every whole line read so far and not given yet, newlines included, `at` where they start; a torn last line alone; null after it. */
+  nextLines(): Buffer | null {
+    for (;;) {
+      const last = this.end > this.start ? this.buf.lastIndexOf(10, this.end - 1) : -1;
+      const stop = last >= this.start ? last + 1 : 0;
+      if (stop === 0 && this.fill()) continue;
+      if (this.start === this.end) return null;
+      if (stop === 0) this.torn = true;
+      this.at = this.pos - this.end + this.start;
+      const lines = this.buf.subarray(this.start, stop || this.end);
+      this.start = stop || this.end;
+      return lines;
     }
   }
 
