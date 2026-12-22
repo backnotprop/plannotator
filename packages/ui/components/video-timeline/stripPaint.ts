@@ -20,11 +20,11 @@ export function paintFrames(canvas: HTMLCanvasElement, frames: FilmFrames | null
   const tile = tileWidth(ratio, height);
   const content = width * view.zoom;
   const tileSpan = (tile / content) * span;
-  const reach = frames.count < 3 ? tileSpan : Number.POSITIVE_INFINITY;
+  const reach = frames.partial || frames.count < 3 ? tileSpan : Number.POSITIVE_INFINITY;
   for (let i = Math.floor(view.scroll / tile); i * tile < Math.min(content, view.scroll + width); i++) {
     const time = frameTime(i, tileSpan, span);
     const frame = frames.nearest(time);
-    if (!frame || Math.abs(frame.time - time) > reach) continue;
+    if (!frame?.picture || Math.abs(frame.time - time) > reach) continue;
     const { picture } = frame;
     const from = Math.min(picture.width, (picture.height * tile) / height);
     context.drawImage(picture, (picture.width - from) / 2, 0, from, picture.height, (i * tile - view.scroll) * scale, 0, tile * scale, h);

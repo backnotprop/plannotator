@@ -3,6 +3,8 @@
  * at a time. Kept per film version up to `FRAMES_MAX_BYTES` over every film, the ones drawn longest ago going first.
  */
 
+import { showsItsMoment } from './film';
+
 export const FRAMES_MAX_BYTES = 24 * 1024 * 1024;
 const SEEK_TIMEOUT_MS = 12_000;
 /** The reader lets go of the film once it has had nothing to read for this long (Safari reads ahead as long as it holds one). */
@@ -13,7 +15,8 @@ const COARSE = 6;
 
 interface Frame {
   time: number;
-  picture: HTMLCanvasElement;
+  /** Null: the film has no picture for this moment (half a file), and none is shown. */
+  picture: HTMLCanvasElement | null;
   bytes: number;
   used: number;
 }
@@ -39,7 +42,7 @@ function keep(key: string, frame: Frame): void {
     const gone: { key: string; at: number; frame: Frame } = oldest;
     films.get(gone.key)!.splice(gone.at, 1);
     if (films.get(gone.key)!.length === 0) films.delete(gone.key);
-    gone.frame.picture.width = 0;
+    if (gone.frame.picture) gone.frame.picture.width = 0;
     held -= gone.frame.bytes;
   }
 }
@@ -76,6 +79,10 @@ export class FilmFrames {
   private resume: (() => void) | null = null;
   private release: ReturnType<typeof setTimeout> | undefined;
   private took: number[] = [];
+  private stopped = false;
+  /** This browser says which frame it shows. */
+  private says = false;
+  private lastShown = true;
   /** No frame can be read (its codec, its origin): the timeline goes on without them. */
   unreadable = false;
 
@@ -86,8 +93,9 @@ export class FilmFrames {
       key: string;
       height: number;
       onFrame: () => void;
-      /** The larger picture under the pointer is ready to be drawn from `film`. */
-      onPeek: (time: number, film: HTMLVideoElement) => void;
+      /** The larger picture under the pointer is ready to be drawn from `film` (null: there is none). */
+      onPeek: (time: number, film: HTMLVideoElement | null) => void;
+      onUnreadable: () => void;
     },
   ) {}
 
@@ -97,7 +105,12 @@ export class FilmFrames {
   }
 
   get count(): number {
-    return films.get(this.options.key)?.length ?? 0;
+    return films.get(this.options.key)?.reduce((sum, frame) => sum + (frame.picture ? 1 : 0), 0) ?? 0;
+  }
+
+  /** No more frames are coming for what is wanted: the ones there are stand only for their own moment. */
+  get partial(): boolean {
+    return this.slow || this.stopped;
   }
 
   nearest(time: number): Frame | null {
@@ -186,6 +199,7 @@ export class FilmFrames {
           // Its few frames are read: what is still wanted is never coming, and asking on would never yield.
           this.wanted = [];
           this.peeked = null;
+          this.options.onFrame();
           break;
         }
         if (this.film && !frameLengths.has(this.options.key)) await this.measure(this.film);
@@ -197,6 +211,9 @@ export class FilmFrames {
       if (!film || !(await this.read(film, job))) {
         if (this.closed) break;
         this.unreadable = this.count === 0;
+        this.stopped = true;
+        if (this.unreadable) this.options.onUnreadable();
+        else this.options.onFrame();
         this.wanted = [];
         this.letGo();
         break;
@@ -210,12 +227,26 @@ export class FilmFrames {
   private async read(film: HTMLVideoElement, job: { time: number; peek: boolean }): Promise<boolean> {
     const began = performance.now();
     const there = once(film, 'seeked', SEEK_TIMEOUT_MS);
+    const same = film.currentTime === job.time;
+    const seen: { at: number | null; stop?: boolean } = { at: null };
+    const see = (_now: number, meta: { mediaTime: number }) => {
+      this.says = true;
+      seen.at = meta.mediaTime;
+      if (!seen.stop) film.requestVideoFrameCallback(see);
+    };
+    film.requestVideoFrameCallback?.(see);
     film.currentTime = job.time;
     if (!(await there) || this.closed || !film.videoWidth) return false;
     this.took.push(performance.now() - began);
     if (this.took.length > 9) this.took.shift();
-    if (job.peek) {
-      this.options.onPeek(job.time, film);
+    if (!same) this.lastShown = await this.shows(film, job.time, seen);
+    seen.stop = true;
+    this.stopped = false;
+    if (this.closed) return false;
+    if (!this.lastShown) keep(this.options.key, { time: job.time, picture: null, bytes: 0, used: ++clock });
+    if (job.peek || !this.lastShown) {
+      if (job.peek) this.options.onPeek(job.time, this.lastShown ? film : null);
+      if (!this.lastShown) this.options.onFrame();
       return true;
     }
     const height = Math.round(this.options.height);
@@ -234,6 +265,17 @@ export class FilmFrames {
     keep(this.options.key, { time: job.time, picture, bytes: width * height * 4, used: ++clock });
     this.options.onFrame();
     return true;
+  }
+
+  /** Whether the seek that landed shows `time`, not what was there before or the last picture of half a file. */
+  private async shows(film: HTMLVideoElement, time: number, seen: { at: number | null }): Promise<boolean> {
+    if (!showsItsMoment(film)) return false;
+    if (typeof film.requestVideoFrameCallback !== 'function' || document.hidden) return true;
+    for (let i = 0; i < 25 && !this.closed; i++) {
+      if (seen.at !== null && Math.abs(seen.at - time) < 1) return true;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return seen.at !== null || !this.says;
   }
 
   /** One frame's length, from a few frames played unseen, so an arrow key moves by exactly one. */

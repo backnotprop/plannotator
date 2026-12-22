@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref, type RefObject } from 'react';
 import { filmTime, seekFilm } from './film';
-import { stripSize } from './FilmFrame';
+import { SHORT_HIDES, SLIM, stripSize } from './FilmFrame';
+import { FrameSteps } from './frameSteps';
 import { FilmFrames } from './frames';
 import { clamp, clampView, clock, maxZoom, spokenTime, spread, STRETCH_MIN, timeAt, wantedFrames, xOf, zoomAt, type StripView } from './scale';
 import { MARKER, paintFrames, paintRuler, tileWidth } from './stripPaint';
@@ -20,7 +21,7 @@ const RULER = {
 export interface FilmStripHandle {
   zoomBy(factor: number): void;
   /** Move the playhead: by one frame, or by seconds. */
-  step(by: { frames: number } | { seconds: number }): void;
+  step(by: { frames: 1 | -1; held: boolean } | { seconds: number }): void;
 }
 
 type Drag =
@@ -34,7 +35,7 @@ type Drag =
  * or the zoom is written to the elements by `paint`, at most once a screen frame; React renders only when the comments,
  * the film or the draft change.
  */
-export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments, onComment, draft, onStretch, onScrub, touch, onZoomRange, handle }: {
+export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments, onComment, draft, onStretch, onScrub, touch, onZoomRange, onShown, handle }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   src: string;
   frameKey: string;
@@ -48,9 +49,16 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   onScrub?: () => void;
   touch: boolean;
   onZoomRange: (range: { out: boolean; in: boolean }) => void;
+  /** Whether there is a strip at all: a film with no length has none. */
+  onShown: (shown: boolean) => void;
   handle: Ref<FilmStripHandle>;
 }) {
-  const { ruler: rulerHeight, strip: height, foot } = stripSize(touch);
+  const { ruler: rulerHeight, strip: tall, foot } = stripSize(touch);
+  /** Frames can't be read: a slim bar; its length is not known even with the film open: nothing. */
+  const [bare, setBare] = useState<'slim' | 'none' | null>(null);
+  const height = bare === 'slim' ? SLIM : tall;
+  const shows = !(bare === 'none' && span === null);
+  useEffect(() => onShown(shows), [shows, onShown]);
   const root = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -66,6 +74,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   const previewTime = useRef<HTMLSpanElement>(null);
   const markers = useRef(new Map<string, HTMLElement>());
   const frames = useRef<FilmFrames | null>(null);
+  const steps = useRef<FrameSteps | null>(null);
   const view = useRef<StripView>({ zoom: 1, scroll: 0 });
   const width = useRef(0);
   const drag = useRef<Drag | null>(null);
@@ -98,7 +107,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     place(playhead.current, xOf(at, v, length, w));
     if (dirty.current) {
       dirty.current = false;
-      if (canvas.current) paintFrames(canvas.current, frames.current, v, length, w, height, shape);
+      if (canvas.current) paintFrames(canvas.current, frames.current, v, length, w, tall, shape);
       const seen = list.filter((one) => {
         const x = xOf(one.time, v, length, w);
         const shown = x >= -1 && x <= w + 1;
@@ -169,7 +178,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       const { span: length, ratio: shape } = now.current;
       const w = width.current;
       if (!length || w <= 0) return;
-      const tile = tileWidth(shape, height);
+      const tile = tileWidth(shape, tall);
       frames.current?.want(wantedFrames(view.current, length, w, tile), ((tile / (w * view.current.zoom)) * length) / 3);
     };
     if (soon) ask();
@@ -208,16 +217,16 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     seekFilm(film, clamp(time, 0, length));
     schedule();
   };
-  const step = (by: { frames: number } | { seconds: number }) => {
+  const step = (by: { frames: 1 | -1; held: boolean } | { seconds: number }) => {
     const film = videoRef.current;
     const { span: length } = now.current;
     if (!film || !length) return;
     film.pause();
-    const frame = frames.current?.frameLength ?? 1 / 30;
-    const at = filmTime(film);
-    // Landed in a frame's middle: a time on its edge can read as the frame before.
-    const to = 'frames' in by ? (Math.floor(at / frame + 1e-3) + by.frames + 0.5) * frame : at + by.seconds;
-    go(clamp(to, 0, length));
+    if ('frames' in by) {
+      steps.current?.press(by.frames, by.held);
+      return;
+    }
+    go(clamp(filmTime(film) + by.seconds, 0, length));
     reveal(filmTime(film));
     say();
   };
@@ -247,7 +256,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     return () => observer.disconnect();
     // `look` and `want` read what is current through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [span, ratio, height]);
+  }, [span, ratio, height, shows]);
 
   useLayoutEffect(() => {
     schedule(true);
@@ -259,13 +268,21 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     if (!film) return undefined;
     const reader = new FilmFrames({
       src,
-      key: `${frameKey}@${height}`,
-      height: height * Math.min(2, globalThis.devicePixelRatio || 1),
+      key: `${frameKey}@${tall}`,
+      height: tall * Math.min(2, globalThis.devicePixelRatio || 1),
       onFrame: () => schedule(true),
       onPeek: (time, picture) => {
-        if (hovered.current && Math.abs(hovered.current.time - time) < 0.001) drawPreview(picture, picture.videoWidth, picture.videoHeight);
+        if (!hovered.current || Math.abs(hovered.current.time - time) >= 0.001) return;
+        previewCanvas.current?.toggleAttribute('data-empty', !picture);
+        if (picture) drawPreview(picture, picture.videoWidth, picture.videoHeight);
       },
+      onUnreadable: () => setBare('slim'),
     });
+    setBare(null);
+    const stepper = new FrameSteps(film, () => reader.frameLength, () => film.paused && drag.current === null);
+    steps.current = stepper;
+    const measured = () => setBare((was) => (Number.isFinite(film.duration) && film.duration > 0 ? (was === 'none' ? null : was) : 'none'));
+    if (film.readyState >= 1) measured();
     // The film draws its own first frame before anything else of it is read.
     const begin = () => {
       if (frames.current) return;
@@ -291,6 +308,8 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     film.addEventListener('loadeddata', begin, { once: true });
     const events = ['timeupdate', 'seeking', 'pause', 'ended', 'waiting', 'canplay', 'loadedmetadata'] as const;
     for (const type of events) film.addEventListener(type, moved);
+    film.addEventListener('loadedmetadata', measured);
+    film.addEventListener('durationchange', measured);
     film.addEventListener('seeked', settled);
     film.addEventListener('play', played);
     say();
@@ -299,15 +318,19 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       clearTimeout(wantTimer.current);
       film.removeEventListener('loadeddata', begin);
       for (const type of events) film.removeEventListener(type, moved);
+      film.removeEventListener('loadedmetadata', measured);
+      film.removeEventListener('durationchange', measured);
       film.removeEventListener('seeked', settled);
       film.removeEventListener('play', played);
       reader.close();
+      stepper.close();
+      steps.current = null;
       frames.current = null;
       cancelAnimationFrame(scheduled.current);
       scheduled.current = 0;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, frameKey, height, videoRef]);
+  }, [src, frameKey, tall, videoRef]);
   useEffect(say, [span]);
 
   // Not React's: a wheel listener there is passive, and a pinch must not zoom the page.
@@ -364,8 +387,11 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     if (time !== null) {
       if (previewTime.current) previewTime.current.textContent = clock(time, (now.current.span ?? 0) < 60 || view.current.zoom > 4);
       const near = frames.current?.nearest(time);
-      previewCanvas.current?.toggleAttribute('data-empty', !near);
-      if (near) drawPreview(near.picture, near.picture.width, near.picture.height);
+      const tileSpan = (tileWidth(ratio, tall) / (width.current * view.current.zoom)) * (now.current.span ?? 0);
+      // One further off is only shown while a closer one is coming.
+      const picture = near && (!frames.current!.partial || Math.abs(near.time - time) <= tileSpan) ? near.picture : null;
+      previewCanvas.current?.toggleAttribute('data-empty', !picture);
+      if (picture) drawPreview(picture, picture.width, picture.height);
     }
     if (time === null || !touch) frames.current?.peek(time);
     schedule();
@@ -512,8 +538,9 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   const quoted = said === null ? undefined : sorted.find((one) => one.id === said);
   previewWidth.current = Math.max(previewSize.width, quoted ? PREVIEW : 0);
 
+  const gripHeight = Math.max(height, 20);
   return (
-    <div ref={root} className="relative w-full select-none" style={{ height: rulerHeight + height + foot }} data-film-strip="">
+    <div ref={root} className={`relative w-full select-none ${shows ? SHORT_HIDES : 'hidden'}`} style={{ height: rulerHeight + height + foot }} data-film-strip={!shows ? 'none' : [bare, touch ? 'touch' : ''].filter(Boolean).join('-')}>
       <div
         ref={strip}
         role="slider"
@@ -575,7 +602,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
           aria-valuenow={edge === 'start' ? draft.start : (draft.end ?? draft.start)}
           aria-valuetext={spokenTime(edge === 'start' ? draft.start : (draft.end ?? draft.start))}
           className={`absolute left-0 z-10 w-3 cursor-ew-resize touch-none bg-primary outline-none before:absolute before:inset-y-0 after:absolute after:top-1/2 after:h-4 after:w-0.5 after:-translate-y-1/2 after:rounded-full after:bg-primary-foreground/80 focus-visible:ring-2 focus-visible:ring-ring ${touch ? 'before:w-11' : 'before:w-5'} ${edge === 'start' ? '-ml-3 rounded-l-md before:right-0 after:left-[5px]' : 'rounded-r-md before:left-0 after:left-[5px]'}`}
-          style={{ top: rulerHeight, height }}
+          style={{ top: rulerHeight - (gripHeight - height) / 2, height: gripHeight }}
           // The comment box keeps its focus while the stretch is drawn.
           onMouseDown={(event) => event.preventDefault()}
           onPointerDown={(event) => down(event, edge)}

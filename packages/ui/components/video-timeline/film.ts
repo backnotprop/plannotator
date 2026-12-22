@@ -35,6 +35,9 @@ export function seekFilm(film: HTMLMediaElement, time: number): void {
   }
 }
 
+/** Whether the film can show where it stands: half a file answers a moment past its end with its last picture, and has "ended". */
+export const showsItsMoment = (film: HTMLMediaElement): boolean => !(film.ended && film.currentTime < film.duration - 0.5);
+
 export function togglePlay(film: HTMLMediaElement): void {
   if (film.paused) void film.play().catch(() => {});
   else film.pause();

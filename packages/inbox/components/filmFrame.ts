@@ -1,4 +1,4 @@
-import { seekFilm } from '@plannotator/ui/components/video-timeline';
+import { seekFilm, showsItsMoment } from '@plannotator/ui/components/video-timeline';
 import { videoTimeOf } from '../attachments';
 
 /** A frame grabbed for the comment being written: the JPEG and a local URL to show it. */
@@ -14,7 +14,7 @@ export const frameOf = (blob: Blob | null): Frame | null => (blob ? { blob, url:
  * browser will not hand over). The film comes from the Inbox's own origin, so the canvas is never tainted.
  */
 export function captureVideoFrame(video: HTMLVideoElement | null, quality = 0.85): Promise<Blob | null> {
-  if (!video || !video.videoWidth || !video.videoHeight) return Promise.resolve(null);
+  if (!video || !video.videoWidth || !video.videoHeight || !showsItsMoment(video)) return Promise.resolve(null);
   try {
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;

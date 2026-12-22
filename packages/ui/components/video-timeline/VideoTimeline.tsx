@@ -39,6 +39,7 @@ export interface VideoTimelineProps {
 export function VideoTimeline({ videoRef, playerRef, src, frameKey = src, span, ratio, name, comments = NONE, onComment, draft = null, onStretch, onScrub, speed, touch = false }: VideoTimelineProps) {
   const strip = useRef<FilmStripHandle>(null);
   const [zoom, setZoom] = useState({ out: false, in: false });
+  const [shown, setShown] = useState(true);
   const onZoomRange = useCallback((next: { out: boolean; in: boolean }) => setZoom((was) => (was.out === next.out && was.in === next.in ? was : next)), []);
 
   // On the player itself, so a key it takes never reaches the window's own shortcuts.
@@ -56,7 +57,7 @@ export function VideoTimeline({ videoRef, playerRef, src, frameKey = src, span, 
       } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         if (target.closest('[data-film-grip]')) return;
         const way = event.key === 'ArrowLeft' ? -1 : 1;
-        strip.current?.step(event.shiftKey ? { seconds: way } : { frames: way });
+        strip.current?.step(event.shiftKey ? { seconds: way } : { frames: way, held: event.repeat });
       } else if (event.key === 'Home' || event.key === 'End') strip.current?.step({ seconds: event.key === 'Home' ? -Infinity : Infinity });
       else return;
       event.preventDefault();
@@ -68,7 +69,7 @@ export function VideoTimeline({ videoRef, playerRef, src, frameKey = src, span, 
 
   return (
     <div className="w-full" data-video-timeline="">
-      <FilmControls videoRef={videoRef} playerRef={playerRef} span={span} touch={touch} speed={speed} zoom={zoom} onZoom={(factor) => strip.current?.zoomBy(factor)} />
+      <FilmControls videoRef={videoRef} playerRef={playerRef} span={span} touch={touch} speed={speed} zoom={zoom} strip={shown} onZoom={(factor) => strip.current?.zoomBy(factor)} />
       <FilmStrip
         videoRef={videoRef}
         src={src}
@@ -83,6 +84,7 @@ export function VideoTimeline({ videoRef, playerRef, src, frameKey = src, span, 
         onScrub={onScrub}
         touch={touch}
         onZoomRange={onZoomRange}
+        onShown={setShown}
         handle={strip}
       />
     </div>

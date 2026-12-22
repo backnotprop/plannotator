@@ -26,13 +26,12 @@ test('a film whose frames take long gets a few, and the reader stops: the page i
   }
   const canvas = () => ({ getContext: () => ({ drawImage() {} }) });
   Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { createElement: (tag: string) => (tag === 'video' ? new Film() : canvas()) } });
-  let read = 0;
-  const frames = new FilmFrames({ src: '/slow', key: 'slow', height: 52, onFrame: () => (read += 1), onPeek: () => {} });
+  const frames = new FilmFrames({ src: '/slow', key: 'slow', height: 52, onFrame: () => {}, onPeek: () => {}, onUnreadable: () => {} });
   frames.want(Array.from({ length: 16 }, (_, i) => i * 40), 1);
   await Bun.sleep(300);
   frames.peek(100);
   frames.want([5, 45, 85], 1);
   await Bun.sleep(50);
-  expect(read).toBe(6);
+  expect(frames.count).toBe(6);
   frames.close();
 });
