@@ -105,7 +105,7 @@ test.afterAll(async () => {
 test('nothing in it: its own words', async ({ browser }) => {
   const page = await open(browser);
   await page.waitForTimeout(500);
-  await page.screenshot({ path: join(shots, 'priority-first-run.png') });
+  await page.screenshot({ path: join(shots, 'priority-empty.png') });
 });
 
 test('the ranked list, a linked computer\'s rows in it, then what no agent ranked', async ({ browser }) => {
