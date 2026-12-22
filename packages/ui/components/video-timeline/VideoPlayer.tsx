@@ -37,7 +37,7 @@ export function VideoPlayer({ videoRef: given, src, name, ratio: known, span: lo
   return (
     <div
       ref={playerRef}
-      className={`${playerClass(fit)} fullscreen:h-screen fullscreen:justify-center fullscreen:bg-background fullscreen:p-4 ${className ?? ''}`}
+      className={`${playerClass(fit)} [&:fullscreen]:h-screen [&:fullscreen]:justify-center [&:fullscreen]:bg-background [&:fullscreen]:p-4 ${className ?? ''}`}
       data-claims-arrows="true"
       data-video-box=""
     >
