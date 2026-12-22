@@ -65,7 +65,7 @@ async function started(input: StartCardInput): Promise<InboxCardWire> {
   const id = across && project === null ? route.card! : card.id;
   const thread = await send(input, agent, inboxCardStartBody({ ...card, id }), card.title, route.key);
   if (across && project === null) return carry(input, card.id, route, { thread_id: thread });
-  return (await inboxApi.editCard(card.id, { op: 'send', thread_id: thread })).card;
+  return (await inboxApi.editCard(card.id, { op: 'send', thread_id: thread, ...(agent.kind === 'session' && agent.name ? { session_name: agent.name.slice(0, 200) } : {}) })).card;
 }
 
 async function send(input: StartCardInput, agent: CardAgent, body: string, title: string, key: string): Promise<string> {

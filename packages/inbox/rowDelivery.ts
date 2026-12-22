@@ -23,11 +23,11 @@ export function rowDeliveryName(d: InboxRowDelivery): string {
   return d.another_session ? `${name} (another session)` : name;
 }
 
-/** The tooltip: the thread's delivery line for the same state (a 👍's says so first). */
-export function rowDeliveryLine(d: InboxRowDelivery, time: (iso: string) => string = whenTime, now: number = Date.now()): string {
+/** The tooltip: the thread's delivery line for the same state (a 👍's says so first). `session`: the session's own name, where it stands for its agent's. */
+export function rowDeliveryLine(d: InboxRowDelivery, time: (iso: string) => string = whenTime, now: number = Date.now(), session: string | null = null): string {
   // It waits on T3 (approval "inbox-t3-reply-waiting-line"): the thread's line, word for word.
   if (d.t3_wait) return inboxT3WaitLine(d.t3_wait).text;
-  const name = rowDeliveryName(d);
+  const name = session ?? rowDeliveryName(d);
   // "Saved for <the agent that asked>": the session that asked may be another than the thread's first agent.
   const endedName = d.asking ? inboxAgentName({ kind: 'agent', ...d.asking }) : name;
   const text = deliveryText(d.reason, {

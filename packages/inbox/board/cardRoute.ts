@@ -19,6 +19,10 @@ const GONE = new Set<string>(['away', 'ended', 'undelivered']);
  */
 export const cardUndelivered = (card: InboxCardWire, row: InboxListRow | null): boolean => isInboxCardSentWaiting(card) && !!row?.delivery && row.run === undefined && GONE.has(row.delivery.reason);
 
+/** What the Board says of a sent card whose agent went before it took it, or null while its message is on its way. */
+export const cardStuckWords = (card: InboxCardWire, row: InboxListRow | null): string | null =>
+  !cardUndelivered(card, row) ? null : row!.delivery!.reason === 'undelivered' ? 'Not delivered' : 'Waiting for its session';
+
 /** Whether the line's agent is a menu and Start shows: not begun, and not sent (or its agent went before it took it). */
 export const cardWaits = (card: InboxCardWire, row: InboxListRow | null): boolean => isInboxCardStartable(card) && (!isInboxCardSentWaiting(card) || cardUndelivered(card, row));
 

@@ -6,6 +6,7 @@ import { devices, expect, test, type Page } from './inbox-test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { InboxStore } from '../../packages/shared/inbox/store';
+import { installFakeOpenCodeLaunch } from '../helpers/fake-opencode-launch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { base, computer, link, poll, press, read, starting, stopComputers, type Computer, type Session } from './linked-computers';
 
@@ -84,15 +85,27 @@ const wide = async (browser: import('@playwright/test').Browser) => {
 };
 
 test('the card’s line, from choosing to who has it', async ({ browser }) => {
-  test.setTimeout(400_000);
+  test.setTimeout(700_000);
   const COLUMNS = 'Keep the column order on the import page';
+  const STEPS = 'Step list for the first import';
+  const REFUNDS = 'Refund fees round the wrong way';
+  const TIDE = 'Berths by tide window';
+  const DRAUGHT = 'Warn when a berth is too shallow';
   const LONG = 'Statement totals drift by a cent when a refund and its fee land on two sides of midnight in different time zones';
-  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page keeps its filters', body: 'Done, with a test.' }, board([
-    { title: COLUMNS, project: 'ledger', notes: 'The file’s own order wins. See https://github.com/acme/ledger/pull/212 for the parser.', by: IMPORT },
-    { title: 'Step list for the first import', project: 'ledger', notes: 'Five steps, one line each.' },
-    { title: LONG, project: 'ledger', by: { ...TOTALS, session: 'ses-gone' } },
-    { title: 'Berths by tide window', project: 'harbor', by: BERTH },
-  ]));
+  const DREDGE: Session = { session: 'ses-studio-dredge', host: 'codex', project: 'harbor', label: 'Depth survey import' };
+  const WORDY: Session = { session: 'ses-laptop-wordy', host: 'claude-code', project: 'fern-api', label: 'Reconcile settlement exports with the ledger’s month-end statement totals' };
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page keeps its filters', body: 'Done, with a test.' }, (c) => {
+    // OpenCode with a provider on this computer beside a cloud one.
+    installFakeOpenCodeLaunch(c.root, { models: [{ providerID: 'opencode', id: 'big-pickle', variants: [] }, { providerID: 'ollama', id: 'qwen2.5-coder:32b', variants: [] }, { providerID: 'ollama', id: 'gpt-oss:120b', variants: [] }] });
+    board([
+      { title: COLUMNS, project: 'ledger', notes: 'The file’s own order wins. See https://github.com/acme/ledger/pull/212 for the parser.', by: IMPORT },
+      { title: STEPS, project: 'ledger', notes: 'Five steps, one line each.' },
+      { title: REFUNDS, project: 'ledger', notes: 'Half a cent goes to the customer.', by: TOTALS },
+      { title: LONG, project: 'ledger' },
+      { title: TIDE, project: 'harbor', notes: 'Two ships never share a window.', by: BERTH },
+      { title: DRAUGHT, project: 'harbor', by: DREDGE },
+    ])(c);
+  });
   const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue backs off twice after a 409', body: 'Fixed, with a test for each case.' });
   await ready(studio, laptop);
   await starting(studio, true);
@@ -100,75 +113,91 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   await link(studio, laptop);
   const importPage = poll(studio, IMPORT, 20);
   poll(studio, TOTALS, 35);
-  poll(studio, BERTH, 50);
+  const berth = poll(studio, BERTH, 50);
+  const dredge = poll(studio, DREDGE, 65);
   poll(laptop, RETRY, 40);
-  poll(laptop, TIDES, 15);
-  for (const [c, one] of [[studio, IMPORT], [studio, TOTALS], [studio, BERTH], [laptop, RETRY], [laptop, TIDES]] as const) await listed(c, one);
+  poll(laptop, WORDY, 15);
+  for (const [c, one] of [[studio, IMPORT], [studio, TOTALS], [studio, BERTH], [studio, DREDGE], [laptop, RETRY], [laptop, WORDY]] as const) await listed(c, one);
 
   const page = await wide(browser);
   await page.goto(studio.url);
+  const begin = async (title: string, one: Session) => {
+    await open(page, studio, title);
+    await expect(line(page)).toHaveAttribute('data-compose-to', one.session, { timeout: 30_000 });
+    await start(page).click();
+    await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', one.session, { timeout: 30_000 });
+  };
+  // This one's agent goes first, so its message is given up by the time the Board is pictured.
+  await begin(DRAUGHT, DREDGE);
+  await dredge.stop();
+
   await open(page, studio, COLUMNS);
   await expect(line(page)).toHaveAttribute('data-compose-to', IMPORT.session, { timeout: 30_000 });
-  await picture(page, '01-own-agent-menu-closed');
+  await picture(page, '01-before');
   await line(page).click();
-  await expect(picker(page)).toBeVisible();
+  await expect(picker(page).locator('[data-compose-start="opencode"]').first()).toBeVisible({ timeout: 30_000 });
   await picture(page, '02-menu-open');
   await page.keyboard.press('Escape');
 
-  // Nobody of its own: two run in the project, so the person is asked, by the line and by Start alike.
-  await open(page, studio, 'Step list for the first import');
+  // Nobody of its own and several run in the project: the person is asked, by the line and by Start alike, and nothing is sent.
+  await open(page, studio, STEPS);
   await expect(line(page)).toHaveAttribute('data-compose-to', 'choose');
-  await picture(page, '03-choose-an-agent');
+  await picture(page, 'more-choose-an-agent');
   await start(page).click();
-  await expect(picker(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await line(page).click();
-  const fresh = picker(page).locator('[data-compose-start="claude-code"]').first();
-  await fresh.click();
+  await picker(page).locator('[data-compose-start="opencode"]').first().click();
   await expect(line(page)).toHaveAttribute('data-compose-to', 'start');
-  await picture(page, '04-start-new');
-  const model = panel(page).locator('[data-compose-choice]');
-  await model.click();
-  await expect(page.locator('[data-compose-choices]')).toBeVisible();
-  await picture(page, '05-start-new-model');
-  await page.keyboard.press('Escape');
-  await choose(page, RETRY, laptop);
-  await picture(page, '06-chosen-on-another-computer');
+  expect((await titled(studio, STEPS))[0]!.sent ?? null).toBeNull();
+  await panel(page).locator('[data-compose-choice]').click();
+  const local = page.locator('[data-compose-choices] [data-compose-choice-value="ollama/qwen2.5-coder:32b"]');
+  await expect(local).toBeVisible({ timeout: 30_000 });
+  await picture(page, '03-start-new-models');
+  await local.click();
+  if (await page.locator('[data-compose-choices]').count()) await page.keyboard.press('Escape');
   await page.reload();
-  await expect(line(page)).toHaveAttribute('data-compose-to', RETRY.session, { timeout: 30_000 });
+  await expect(panel(page).locator('[data-compose-choice]')).toContainText('qwen2.5-coder', { timeout: 30_000 });
+  await picture(page, '04-start-new-model-chosen');
 
-  await open(page, studio, COLUMNS);
-  await expect(line(page)).toHaveAttribute('data-compose-to', IMPORT.session, { timeout: 30_000 });
-  await start(page).click();
-  await expect(panel(page).locator('[data-card-holder]')).toBeVisible();
-  await picture(page, '07-started-waiting');
+  await begin(COLUMNS, IMPORT);
+  await picture(page, '05-just-sent');
   const [sent] = await titled(studio, COLUMNS);
   importPage.now.busy = true;
   expect(await importPage.deliver(sent!.sent!.thread_id)).toBe(200);
-  await page.waitForTimeout(3_000);
-  await picture(page, '08-started-working');
+  await expect(panel(page).locator('[data-agent-state="working"]')).toBeVisible({ timeout: 30_000 });
+  await expect(panel(page).locator('[data-card-delivery]')).toHaveCount(0);
+  await picture(page, '06-working');
+
+  await begin(TIDE, BERTH);
+  await berth.stop();
+  await expect(start(page)).toBeVisible({ timeout: 90_000 });
+  await expect(panel(page).locator('[data-card-delivery]')).toContainText('Berth scheduler fix');
+  await picture(page, '07-agent-gone');
+
+  await begin(REFUNDS, TOTALS);
   await panel(page).locator('[data-card-close]').click();
-  await picture(page, '09-board-after');
+  await expect(page.locator('.ib-bcard', { hasText: DRAUGHT })).toContainText('Not delivered', { timeout: 240_000 });
+  await picture(page, '08-board-all-states');
 
   await open(page, studio, LONG);
-  await picture(page, '10-long-names');
-
-  // Its agent goes before it takes the card: the line is a menu again.
-  await open(page, studio, 'Berths by tide window');
-  await expect(line(page)).toHaveAttribute('data-compose-to', BERTH.session, { timeout: 30_000 });
+  await choose(page, WORDY, laptop);
+  await picture(page, 'more-long-names');
+  await open(page, studio, DRAUGHT);
+  await picture(page, 'more-not-delivered');
 
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
   const small = await (await browser.newContext({ ...pixel, viewport: { width: 390, height: 844 }, colorScheme: 'dark' })).newPage();
-  await open(small, studio, 'Step list for the first import');
-  await picture(small, '11-phone');
+  await open(small, studio, STEPS);
+  await expect(line(small)).toBeVisible();
+  await picture(small, '09-phone');
   await line(small).click();
   await expect(picker(small)).toBeVisible();
-  await picture(small, '12-phone-menu');
+  await picture(small, '10-phone-menu');
 });
+
+const titleOf = (project: string, on: boolean) => ({ ledger: ['Export the ledger as one CSV', 'Show the payout date on each statement'], 'fern-api': ['Cap the retries at three', 'Name the slow endpoint in the log'] })[project]![on ? 0 : 1]!;
 
 test('a card goes to an agent on another computer, both ways, and to nobody else', async ({ browser }) => {
   test.setTimeout(400_000);
-  const seeds = (project: string): Seed[] => [true, false].map((on) => ({ title: `Cap the retries, ${project}, starting ${on ? 'on' : 'off'}`, project, notes: 'Three at most.' }));
+  const seeds = (project: string): Seed[] => [true, false].map((on) => ({ title: titleOf(project, on), project, notes: 'Three at most.' }));
   const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board(seeds('ledger')));
   const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' }, board(seeds('fern-api')));
   await ready(studio, laptop);
@@ -184,13 +213,13 @@ test('a card goes to an agent on another computer, both ways, and to nobody else
     for (const on of [true, false]) {
       await starting(from, on);
       await starting(to, on);
-      const title = `Cap the retries, ${project}, starting ${on ? 'on' : 'off'}`;
+      const title = titleOf(project, on);
       const [was] = await titled(from, title);
       await open(page, from, title);
       await choose(page, one, to);
       await start(page).dblclick();
       await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', one.session, { timeout: 30_000 });
-      if (on) await picture(page, `13-on-${to.name.toLowerCase()}`);
+      if (on) await picture(page, `more-on-${to.name.toLowerCase()}`);
       const [there, ...more] = await titled(to, title);
       expect(more).toEqual([]);
       expect({ notes: there!.notes, column: there!.column }).toEqual({ notes: 'Three at most.', column: 'todo' });
@@ -229,7 +258,7 @@ test('its agent went before it took the card: Start takes the message back, and 
   await first.stop();
   await open(page, studio, LATE);
   await expect(start(page)).toBeVisible({ timeout: 90_000 });
-  await picture(page, '14-its-agent-is-gone');
+  await picture(page, 'more-its-agent-is-gone');
   await choose(page, IMPORT);
   await start(page).click();
   await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', IMPORT.session);
@@ -271,9 +300,9 @@ test('nobody runs: Start opens the menu, and a new session with a model gets the
   await expect(panel(page).locator('[data-compose-choice]')).toContainText(/opus/i, { timeout: 30_000 });
   await start(page).dblclick();
   await expect(panel(page).locator('[data-card-holder]')).toBeVisible({ timeout: 60_000 });
-  await picture(page, '15-new-session-starting');
+  await picture(page, 'more-new-session-starting');
   await expect(panel(page).locator('[data-card-holder]')).not.toHaveAttribute('data-card-holder', /^launch:/, { timeout: 60_000 });
-  await picture(page, '16-new-session-has-it');
+  await picture(page, 'more-new-session-has-it');
   const begun = studio.fake.calls().filter((call) => call.argv.includes('--bg'));
   expect(begun).toHaveLength(1);
   expect(begun[0]!.argv.join(' ')).toContain('--model opus');
@@ -306,7 +335,7 @@ test('on its way to another computer: a change is carried, a failed send leaves 
   await page.route(`**/api/inbox/m/${laptop.id}/messages`, (route) => route.abort());
   await start(page).click();
   await expect(panel(page).locator('[data-card-start-error]')).toBeVisible({ timeout: 30_000 });
-  await picture(page, '17-send-failed-after-the-move');
+  await picture(page, 'more-send-failed-after-the-move');
   const all = (await cards(studio)).filter((c) => c.title.startsWith(TITLE));
   expect(all.map((c) => [c.title, c.machine, c.sent ?? null])).toEqual([[LATER, laptop.id, null]]);
   await expect(line(page)).toHaveAttribute('data-compose-to', RETRY.session);

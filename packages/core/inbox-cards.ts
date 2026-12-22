@@ -707,6 +707,8 @@ export const INBOX_CARD_MARKS_MAX = 200;
 
 /** A card the person sent to an agent: when, to whom, and the thread it started. */
 export interface InboxCardSent {
+  /** The session's own name when it was sent (absent: a new session, or an older Inbox wrote it). */
+  session_name?: string;
   at: string;
   to: InboxAuthor;
   thread_id: string;
@@ -766,7 +768,7 @@ export type InboxCardHistoryEntry =
   /** Put in an initiative (its `ini_` id; the window names it), or taken out of one (null). */
   | { at: string; by: InboxAuthor; kind: "initiative"; initiative: string | null }
   | { at: string; by: InboxAuthor; kind: "priority"; priority: InboxCardPriority | null }
-  | { at: string; by: InboxAuthor; kind: "sent"; to: InboxAuthor; thread_id: string; /** Sent into a thread the card already linked (Start), not a new one. */ existing_thread: boolean };
+  | { at: string; by: InboxAuthor; kind: "sent"; to: InboxAuthor; thread_id: string; /** Sent into a thread the card already linked (Start), not a new one. */ existing_thread: boolean; /** The session's own name then. */ session_name?: string };
 
 /**
  * A card's history from its snapshots, oldest first in (one per store line),
@@ -787,14 +789,14 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
         continue;
       }
       out.push({ at: card.created_at, by: card.created_by, kind: "created", column: card.column, thread_id: card.threads[0] ?? null });
-      if (card.sent) out.push({ at: card.sent.at, by, kind: "sent", to: card.sent.to, thread_id: card.sent.thread_id, existing_thread: false });
+      if (card.sent) out.push({ at: card.sent.at, by, kind: "sent", to: card.sent.to, thread_id: card.sent.thread_id, existing_thread: false, ...(card.sent.session_name ? { session_name: card.sent.session_name } : {}) });
       before = card;
       continue;
     }
     // A line that changed nothing shown (the person seeing a drop) adds nothing: every entry
     // below is a difference. Two writes in one millisecond are still two entries.
     if (card.sent && (!before.sent || before.sent.at !== card.sent.at)) {
-      out.push({ at, by, kind: "sent", to: card.sent.to, thread_id: card.sent.thread_id, existing_thread: before.threads.includes(card.sent.thread_id) });
+      out.push({ at, by, kind: "sent", to: card.sent.to, thread_id: card.sent.thread_id, existing_thread: before.threads.includes(card.sent.thread_id), ...(card.sent.session_name ? { session_name: card.sent.session_name } : {}) });
     } else {
       for (const thread of card.threads) if (!before.threads.includes(thread)) out.push({ at, by, kind: "linked_thread", thread_id: thread });
     }

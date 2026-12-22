@@ -167,7 +167,6 @@ export function OpenedCard({
     target: sessions ? findTarget(sessions.projects, agentSession) : null,
     machine: machine?.name ?? null,
     state: agentState(agentSession, live),
-    projectName,
     local,
   });
   return (

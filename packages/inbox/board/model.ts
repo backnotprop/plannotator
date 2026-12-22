@@ -542,7 +542,7 @@ export function historyWords(
     case 'created':
       return { before: `Created by ${by}`, bold: null, after: '', quote: null };
     case 'sent':
-      return { before: 'Sent to ', bold: inboxAgentName(entry.to), after: entry.existing_thread ? ' in the card\u2019s thread' : ' in a new thread', quote: null };
+      return { before: 'Sent to ', bold: entry.session_name ?? inboxAgentName(entry.to), after: (entry.session_name ? ` · ${inboxAgentName(entry.to)}` : '') + (entry.existing_thread ? ' in the card\u2019s thread' : ' in a new thread'), quote: null };
     case 'moved':
       return { before: 'Moved to ', bold: INBOX_CARD_COLUMN_LABELS[entry.column], after: ` by ${by}`, quote: entry.you ? `You: “${entry.you}”` : null };
     case 'restored':

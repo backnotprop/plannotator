@@ -3495,7 +3495,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return store.unlinkCardRef(id, body.url);
       case "send":
         // Sent to an agent: `thread_id` is the thread the window just started for it (compose's Send).
-        return store.sendCard(id, { thread_id: body.thread_id });
+        return store.sendCard(id, { thread_id: body.thread_id, session_name: body.session_name });
       case "unsend":
         // Start again on a card whose message did not reach its agent: that message is taken back first.
         return store.unsendCard(id, body.sent, by);

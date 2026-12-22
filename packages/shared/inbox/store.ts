@@ -15054,7 +15054,7 @@ export class InboxStore {
    * as the person's move), only into a thread the person started. That
    * thread may be in another project: the card stays in its own.
    */
-  sendCard(id: string, input: { thread_id: unknown }): InboxCard {
+  sendCard(id: string, input: { thread_id: unknown; session_name?: unknown }): InboxCard {
     const card = this.cardToWrite(id);
     const { thread, to } = this.cardSendTarget(null, input.thread_id, card.threads);
     // A retry of the same send (the window's Send or Start, after an answer that was lost) changes nothing.
@@ -15076,7 +15076,7 @@ export class InboxStore {
       agent: to,
       heard_at: at,
       heard_by: { kind: "person" },
-      sent: { at, to, thread_id: thread },
+      sent: { at, to, thread_id: thread, ...(input.session_name ? { session_name: this.cardText(input.session_name, "session_name", 200) } : {}) },
       route: null,
     };
     this.checkLinkCounts(next.threads.length, next.refs.length);
@@ -15258,7 +15258,7 @@ export class InboxStore {
       if (!this.sentCard(card, before)) continue;
       const { session: _session, host: _host, name: _name, ...rest } = card.sent!.to as Extract<InboxAuthor, { kind: "agent" }>;
       const agent = { ...rest, host: to.host, session: to.session, name: INBOX_HOST_NAMES[to.host] ?? null } as InboxAuthor;
-      this.appendCard({ ...card, agent, sent: { ...card.sent!, to: agent } }, this.stamp());
+      this.appendCard({ ...card, agent, sent: { at: card.sent!.at, to: agent, thread_id: card.sent!.thread_id } }, this.stamp());
     }
   }
 

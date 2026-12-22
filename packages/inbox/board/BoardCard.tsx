@@ -5,6 +5,7 @@ import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
 import { ProjectTipText, isTextCut } from '../components/Tip';
+import { cardStuckWords } from './cardRoute';
 import { DeliveryTick } from '../components/DeliveryTick';
 import { RefMark, markLabel } from './RefMark';
 import { PriorityMark } from './PriorityMark';
@@ -62,7 +63,7 @@ export function cardFacts(card: InboxCardWire, common: CardCommon, project: stri
   const line = cardLine(card);
   const sent = sentTo(card);
   const mark = common.markOf(card);
-  const label = cardLabel(card, unread, common.now, project, column) + (sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
+  const label = cardLabel(card, unread, common.now, project, column) + (sent ? `. ${(card.sent && cardStuckWords(card, common.rowOf(card.sent.thread_id))) ?? `Sent to ${sent}`}` : '') + (mark ? `. ${markLabel(mark)}` : '');
   const waiting = line?.you ? null : waitingThread(card, common.rowOf);
   return { unread, sent, mark, label, hasLine: !!sent || !!line?.you || !!waiting };
 }
@@ -100,7 +101,7 @@ export function CardStateLine({ card, rowOf, onOpenThread }: { card: InboxCardWi
       {sent ? (
         <span className="ib-bc-sent">
           {delivery ? <DeliveryTick delivery={delivery} /> : <Icon name="clock" size={13} />}
-          <span className="ib-bc-sentt">{delivery?.state === 'undelivered' ? 'Not delivered' : `Sent to ${sent}`}</span>
+          <span className="ib-bc-sentt">{cardStuckWords(card, rowOf(card.sent!.thread_id)) ?? `Sent to ${sent}`}</span>
         </span>
       ) : waiting ? (
         <button type="button" className="ib-bc-youlink" data-card-waiting={waiting} aria-label={waitingLinkLabel(waitingSubject)} onClick={() => onOpenThread(card, waiting)}>

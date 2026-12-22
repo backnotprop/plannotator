@@ -276,6 +276,7 @@ export function useCardAgent(input: CardAgentInput) {
         </button>
       )}
       {choice.button('ib-crdp-ini')}
+      {elsewhere && ROW_ENDS}
     </>
   );
 
@@ -349,7 +350,7 @@ export function StartCardButton({ agent, onStart }: { agent: ReturnType<typeof u
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [open]);
   const button = (
-    <button type="button" className="ib-btn ib-pri" disabled={agent.nobody || agent.busy || agent.reading} data-card-start="" onClick={onStart}>
+    <button type="button" className={`ib-btn${agent.agent ? ' ib-pri' : ''}`} disabled={agent.nobody || agent.busy || agent.reading} data-card-start="" onClick={onStart}>
       <Icon name="play" size={15} />
       {agent.trust ? 'Trust and start' : 'Start'}
     </button>
@@ -380,6 +381,9 @@ export function StartCardButton({ agent, onStart }: { agent: ReturnType<typeof u
   );
 }
 
+/** The agent line's own row: with a computer or a state, what follows starts the next one. */
+const ROW_ENDS = <span className="ib-crdp-br" aria-hidden="true" />;
+
 const RUN_WORDS = { starting: 'starting', cloning: 'cloning', working: 'working' } as const;
 
 /**
@@ -392,7 +396,6 @@ export function CardHolder({
   target,
   machine,
   state,
-  projectName,
   local,
 }: {
   card: InboxCardWire;
@@ -402,7 +405,6 @@ export function CardHolder({
   target: ComposeTarget | null;
   machine: string | null;
   state: ReturnType<typeof agentState>;
-  projectName: string;
   /** This window is on the Inbox's own computer, whose Terminal it can open. */
   local: boolean;
 }): { who: ReactNode; delivery: ReactNode } {
@@ -412,7 +414,7 @@ export function CardHolder({
   const [failed, setFailed] = useState<string | null>(null);
   if (!agent) return { who: null, delivery: null };
   const known = agent.session ? groups?.flatMap((g) => g.agents).find((a) => a.session === agent.session || (a.launch && `launch:${a.launch.id}` === agent.session)) : undefined;
-  const name = target ? nameOf(target) : agent.session && agent.host ? nameOf({ session: agent.session, host: agent.host }) : null;
+  const name = target ? nameOf(target) : ((agent.session && agent.host ? nameOf({ session: agent.session, host: agent.host }) : null) ?? card.sent?.session_name ?? null);
   const waiting = isInboxCardSentWaiting(card);
   // Only while there is something to say: once it has the message and works, its name and state are enough.
   const quiet = row?.delivery?.state === 'delivered';
@@ -424,8 +426,9 @@ export function CardHolder({
   const label = agent.session && isCloudTarget({ session: agent.session, host: agent.host ?? '' }) ? 'cloud agent' : inboxAgentName(agent);
   return {
     who: (
+      <>
       <span className="ib-crdp-has" data-card-holder={agent.session ?? ''}>
-        {agent.host ? <AgentWords host={agent.host} session={agent.session} name={name} label={label} project={[target?.project.name ?? projectName, machine].filter(Boolean).join(' · ')} /> : (
+        {agent.host ? <AgentWords host={agent.host} session={agent.session} name={name} label={label} project={[target && target.project.id !== card.project_id ? target.project.name : null, machine].filter(Boolean).join(' · ')} /> : (
           <>
             <AuthorMark author={agent} />
             <b>{inboxAgentName(agent)}</b>
@@ -452,12 +455,14 @@ export function CardHolder({
           </button>
         )}
       </span>
+      {ROW_ENDS}
+      </>
     ),
     delivery:
       failed || (waiting && !run && !quiet && rowDeliveryKnown(row?.delivery)) ? (
         <p className="ib-crdp-sent" data-card-delivery={row?.delivery?.state} role={failed ? 'alert' : undefined}>
           {!failed && <DeliveryTick delivery={row!.delivery!} />}
-          {failed ?? rowDeliveryLine(row!.delivery!)}
+          {failed ?? rowDeliveryLine(row!.delivery!, undefined, undefined, name)}
         </p>
       ) : null,
   };
