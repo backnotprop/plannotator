@@ -44,6 +44,8 @@ export type MessageHeadData = {
   fileCount: number;
   filesOpen: boolean;
   changed: number;
+  /** The count above the files stands close under the head (parts/filesNear.ts): a narrow head leaves its own out when nothing else is on that line. */
+  filesNear?: boolean;
   live: boolean;
   /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept on an agent's message; the person's has none). */
   face: 'plain' | 'skills' | null;
@@ -84,6 +86,8 @@ export function drawMessageHead(d: MessageHeadData) {
   const hide = one ? undefined : true;
   const quietIn = d.folder === d.home;
   const quietTo = isAgent ? !d.ended : d.soloTo && d.tagNames === null && !message.nudge && message.board_request !== true;
+  const countLeads = quietIn && quietTo;
+  const countRepeats = countLeads && d.filesNear === true && !d.filesOpen && d.changed === 0;
   const toggle = () => acts.current.toggleMessage(message.id);
   const count =
     d.fileCount > 0 ? (
@@ -158,7 +162,7 @@ export function drawMessageHead(d: MessageHeadData) {
                     )}
                   </span>
                 </span>
-                {count && <span className="ib-fl-files">{count}</span>}
+                {count && <span className="ib-fl-files" data-count-leads={countLeads ? '' : undefined} data-count-repeats={countRepeats ? '' : undefined}>{count}</span>}
               </span>
               <span className="ib-fl-chips" />
             </>
