@@ -41,7 +41,7 @@ function processes(): Row[] {
   const run = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"], { env: { ...process.env }, windowsHide: true });
   return (JSON.parse(run.stdout.toString()) as { ProcessId: number; ParentProcessId: number; Name: string; CommandLine: string | null }[]).map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId, name: row.Name, command: row.CommandLine ?? "" }));
 }
-const agentRows = () => processes().filter((row) => /codex|pi-coding-agent|opencode|\bomp\b|oh-my-pi/i.test(row.command) && !/bun(?:\.exe)?"? test|npm|\bgit\b/i.test(row.command));
+const agentRows = () => processes().filter((row) => /codex|pi-coding-agent|opencode|\bomp\b|oh-my-pi/i.test(row.command) && !/bun(?:\.exe)?"? test|npm-cli|\bgit(?:\.exe)?"? /i.test(row.command));
 
 describe.skipIf(!binary || agents.length === 0)("the makers' real agents, started from a real Inbox", () => {
   const model = startScriptedAgentModel(log);

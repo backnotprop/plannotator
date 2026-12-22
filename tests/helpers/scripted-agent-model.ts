@@ -36,7 +36,7 @@ const SHELL = /^(?:bash|shell|shell_command|exec_command|powershell)$/;
 
 function replyTo(turn: AgentTurn): Reply {
   const item = /\((msg_[A-Z0-9]+)\)/.exec(turn.user)?.[1];
-  const mark = /\bMARK-[\w-]+/.exec(turn.user)?.[0] ?? "no mark";
+  const mark = turn.user.match(/\bMARK-[\w-]+/g)?.at(-1) ?? "no mark";
   if (!item) return { text: "OK." };
   const runs = turn.user.includes("RUN-A-COMMAND");
   const shell = turn.tools.find((tool) => SHELL.test(tool.name));
