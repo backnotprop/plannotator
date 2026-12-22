@@ -4,6 +4,7 @@ import { spawn as spawnChild } from "node:child_process";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { inboxLaunchTokenOk, OPENCODE_LIST_RUN_MS, openCodeSessionModel, parseOpenCodeAgents, parseOpenCodeDefaultModel, parseOpenCodeModels, type InboxLaunchChoices, type InboxLaunchChoicesUnread } from "@plannotator/core/inbox-launch-choice";
+import { powerShellInFolder, powerShellLiteral, powerShellQuote } from "./inbox-launch-windows";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { OPENCODE_FORM_ELSEWHERE, OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_SESSION_ENV, OPENCODE_LAUNCH_WATCH_ENV, openCodeEventData, openCodeSessionIdOk, openCodeWatchSeenFile, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
@@ -1510,7 +1511,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const found = binOf(await ctx.environment());
       if (found) binName = basename(found);
       // Full permissions: OpenCode's own `--auto` allows what its rules do not deny, as the Inbox does for its background server.
-      const command = `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDirArg(), launch.full_permissions === true)}`;
+      const dataDir = dataDirArg();
+      const command = ctx.platform === "win32"
+        ? powerShellInFolder(launch.folder, `$env:PLANNOTATOR_INBOX_TOOL = '1'; $env:${OPENCODE_LAUNCH_SESSION_ENV} = ${powerShellLiteral(session)}; ${dataDir ? `$env:PLANNOTATOR_DATA_DIR = ${powerShellLiteral(dataDir)}; ` : ""}${binName.replace(/\.(?:exe|cmd|ps1)$/i, "")} --standalone${launch.full_permissions === true ? " --auto" : ""} --session ${powerShellQuote(session)}`)
+        : `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDir, launch.full_permissions === true)}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },

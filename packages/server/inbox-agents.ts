@@ -832,7 +832,7 @@ export function piExtensionInstalled(e: AgentEnvironment): boolean {
     if (!Array.isArray(packages)) return false;
     return packages.some((entry) => {
       const source = typeof entry === "string" ? entry : entry && typeof entry === "object" ? (entry as { source?: unknown }).source : null;
-      return typeof source === "string" && /@plannotator\/pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
+      return typeof source === "string" && /@plannotator[\\/]+pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
     });
   } catch {
     return false;
