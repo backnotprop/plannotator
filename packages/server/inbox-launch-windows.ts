@@ -57,6 +57,14 @@ export function powerShellInFolder(folder: string, command: string): string {
   return `Set-Location -LiteralPath ${powerShellLiteral(folder)}; if ($?) { ${command} }`;
 }
 
+export function powerShellWithEnv(env: Readonly<Record<string, string>>, command: string): string {
+  const names = Object.keys(env);
+  const keep = names.map((name, i) => `$old${i} = $env:${name}`).join("; ");
+  const set = names.map((name) => `$env:${name} = ${env[name]}`).join("; ");
+  const back = names.map((name, i) => `$env:${name} = $old${i}`).join("; ");
+  return `& { ${keep}; try { ${set}; ${command} } finally { ${back} } }`;
+}
+
 export function powerShellOnceEnded(pid: number, command: string, opened?: string): string {
   const mark = opened ? `New-Item -ItemType File -Force -Path ${powerShellLiteral(opened)} | Out-Null; ` : "";
   return `${mark}Wait-Process -Id ${pid} -ErrorAction SilentlyContinue; ${command}`;

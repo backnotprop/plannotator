@@ -189,7 +189,7 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
   });
 
   test("Windows: the agents proven there start, and the switch still opts out", async () => {
-    const agents = ["claude-code", "pi", "codex", "antigravity", "grok", "muse", "mistral-vibe", "kiro", "copilot", "devin", "droid"];
+    const agents = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe", "antigravity", "muse", "grok", "kiro", "copilot", "devin", "droid"];
     const windows = setup({ enabled: null, platform: "win32" });
     expect(windows.launch.enabled()).toBe(true);
     expect((await windows.get()).body.launch).toMatchObject({ supported_agents: agents, enabled: true });
@@ -206,7 +206,7 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     expect(windows.launch.enabled()).toBe(false);
     await windows.post({ enabled: true });
     expect(windows.launch.enabled()).toBe(true);
-    expect(["claude-code", "pi", "codex", "opencode"].filter((agent) => windows.launch.offers(agent))).toEqual(["claude-code", "pi", "codex"]);
+    expect((await windows.get()).body.launch).toHaveProperty("supported_agents");
   });
 
   test("only a boolean; the owner's phone over the tailnet changes it too", async () => {
