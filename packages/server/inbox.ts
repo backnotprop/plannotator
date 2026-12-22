@@ -5505,7 +5505,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     board: { on: boardOn() },
     /** Decision mode (config.json `inboxDecisionMode`): on unless the person turned it off; `env` false while PLANNOTATOR_EXPERIMENTAL turns it off. */
     decision_mode: decisionModeWire(),
-    /** Routines (config.json `inboxScheduledThreads`): off unless the person turned them on; absent on Windows. */
+    /** Routines (config.json `inboxScheduledThreads`): off unless the person turned them on. */
     ...scheduledCap.wire(),
     /** Launch (config.json `inboxLaunch`, on unless `enabled` is false; off by default on Windows): Settings → Agents' "Start agents from New message" switch, and while on its full-permissions switch and scratch root. */
     // Rex is not asked here (every window load reads this): Settings → Agents reads its own, which asks (`rex_here`).
@@ -7410,7 +7410,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Routines (inbox-scheduled.ts): a run is a launch. The clock follows the switch; nothing is added at login.
   const underTest = !!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test";
   const scheduledCap = scheduledSwitch({
-    platform: process.platform,
     saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
     save: (on) => saveConfig({ inboxScheduledThreads: on }),
     changed: (on) => {
@@ -7620,7 +7619,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   routinesIntroUndecided = (waits) =>
     snoozeIntroRelease &&
     routinesIntroOpen({
-      supported: scheduledCap.wire().scheduled_threads !== undefined,
       saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
       routineMade: () => store.scheduledEverMade(),
       launchOn: () => launch.enabled(),
