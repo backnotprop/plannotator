@@ -5,7 +5,7 @@
  * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -166,6 +166,31 @@ describe("run", () => {
     const given = ["--link", "#12", "--link", "msg_a/1 Sizes", "--unlink", "#9", "--now", "Built.", "--quote", ""];
     expect(parseCoordinatorCommand(["ask", "title", ...given])).toMatchObject({ ok: true, call: { key: "title", links: ["#12", "msg_a/1 Sizes"], unlinks: ["#9"], now: "Built.", quote: "" } });
     for (const argv of [["ask", "title", "--remove", "--link", "#12"], ["asks", "--link", "#12"], ["ask", "title", "--link"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+  });
+
+  test("--file gives a command its text from a file, whole, however the shell wrote it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-file-"));
+    const words = 'He said "go", é 日本 “curly”.\n\n100% of $HOME & done.';
+    const session = ["--session", "claude-code:ses_coord"];
+    try {
+      writeFileSync(join(dir, "plain.md"), words);
+      writeFileSync(join(dir, "bom.md"), `\uFEFF${words}\r\n`);
+      writeFileSync(join(dir, "utf16.md"), Buffer.from(`\uFEFF${words}`, "utf16le"));
+      writeFileSync(join(dir, "empty.md"), "\r\n");
+      for (const name of ["plain.md", "bom.md", "utf16.md"]) {
+        const h = harness();
+        expect(await runInboxCoordinatorCommand(["tell", "msg_a", "--file", join(dir, name), ...session], h.deps)).toBe(0);
+        expect(h.sent.at(-1)!.body).toMatchObject({ verb: "tell", thread: "msg_a", text: words });
+        expect(await runInboxCoordinatorCommand(["start", "--project", "ledger", "--name", "Bug", "--file", join(dir, name), ...session], h.deps)).toBe(0);
+        expect(h.sent.at(-1)!.body).toMatchObject({ verb: "start", body: words });
+      }
+      for (const argv of [["tell", "msg_a", "--file", join(dir, "gone.md")], ["tell", "msg_a", "--file", join(dir, "empty.md")], ["ask", "mac", "--file", join(dir, "empty.md")], ["tell", "msg_a", "and these", "--file", join(dir, "plain.md")], ["start", "--project", "ledger", "--name", "Bug", "--body", "x", "--file", join(dir, "plain.md")], ["stop", "msg_a", "--file", join(dir, "plain.md")]]) {
+        const h = harness();
+        expect({ argv, code: await runInboxCoordinatorCommand([...argv, ...session], h.deps), calls: h.sent.length }).toEqual({ argv, code: 2, calls: 0 });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
