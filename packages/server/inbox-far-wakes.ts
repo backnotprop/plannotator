@@ -20,6 +20,7 @@ import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { INBOX_SESSION_ID_PATTERN, isInboxId } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { createInboxFarSessions } from "./inbox-far-sessions";
 import { OUTBOX_KEEP_NOTICE_MS } from "./inbox-outbox";
 
 /** One wake a linked machine handed this Inbox for one of its sessions. */
@@ -135,6 +136,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   const file = join(dir, "far-wakes.jsonl");
   const wakes = new Map<string, FarWake>();
   const listeners = new Set<(session: string) => void>();
+  const sessions = createInboxFarSessions(dir, () => now().getTime());
 
   let lines = 0;
   try {
@@ -192,6 +194,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
     if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
     save({ v: 1, machine, reply_id, thread_id, session, host: typeof host === "string" ? host : null, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
+    sessions.note(session, host);
     for (const listener of listeners) listener(session);
     return { kept: true };
   };
@@ -239,6 +242,11 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
 
   return {
     receive,
+    /** `session` wrote in a linked computer's thread, from `folder`. */
+    noteWriter: sessions.note,
+    writer: sessions.get,
+    /** Every session of `host` that wrote in a linked computer's thread or was handed a wake from one. */
+    sessionsOf: (host: string): Set<string> => new Set([...sessions.ofHost(host), ...[...wakes.values()].filter((w) => w.host === host).map((w) => w.session)]),
     pendingFor,
     threadsOf,
     delivered,
