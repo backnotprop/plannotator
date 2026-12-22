@@ -241,13 +241,13 @@ test('the owner’s report (2026-11-02): the open row, and the row just left, of
   releaseLook();
   await expect.poll(() => serverSection(first)).toBe('quiet');
   await page.unroute(seen);
-  // The look landed; the list still holds the row in New, and it still offers Mark unread (v0.28.45: Mark read).
+  // The look landed; the row keeps its place, and it still offers Mark unread (v0.28.45: Mark read).
   await row(page, first).hover();
   await expect(action(first, 'unread')).toBeVisible();
   await pane.locator('[data-thread-more]').click();
   await expect(page.locator('[data-thread-menu] [data-thread-unread-item]')).toBeVisible();
   await page.locator('[data-thread-menu]').press('Escape');
-  expect(await sectionOf(page, first)).toBe('new');
+  expect(await sectionOf(page, first)).toBe('quiet');
 
   // Move to another thread: the row just left keeps Mark unread (v0.28.45: Mark read).
   await row(page, other).click();

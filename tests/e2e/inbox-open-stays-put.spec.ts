@@ -664,12 +664,12 @@ test('a window of about 1000 px with the sidebar held closed beside a file: the 
   await page.goto(`${world.url}/#project=${id}`);
   await expect(page.locator(`.ib-lbody [data-thread-id="${filed}"]`)).toBeVisible();
   await page.locator(`.ib-lbody [data-thread-id="${filed}"]`).click();
-  await answer(page, 'Thanks.');
   await page.locator('section.ib-pane [data-attachment-name="notes.md"]').first().click();
   await page.locator('section.ib-pane [data-file-back]').click();
   // The file closed; the list is beside the thread, the sidebar held closed.
   await expect(page.locator('.ib-listcol')).toBeVisible();
   await expect(page.locator('section.ib-pane')).toBeVisible();
+  await answer(page, 'Thanks.');
   await page.waitForTimeout(700);
   await sampleFrames(page, 1600);
   await page.keyboard.press('Escape');

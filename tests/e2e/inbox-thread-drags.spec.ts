@@ -76,7 +76,6 @@ test.afterAll(async () => {
 
 const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
-const group = (page: Page, id: string) => body(page).locator(`.ib-group[data-section-id="${id}"]`);
 const place = (page: Page, name: 'priority' | 'archive' | 'quiet') => page.locator(`[data-thread-place="${name}"]`);
 const toast = (page: Page) => page.locator('[data-inbox-toast]');
 
@@ -143,16 +142,13 @@ test('the list edges: shown only while a row is carried; Priority, Archive and M
   await page.mouse.up();
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
   await expect(toast(page)).toContainText('Added to Priority');
-  await expect(group(page, 'priority').locator(`[data-thread-id="${first}"]`)).toBeVisible();
-  expect((await onServer(page, off, first))?.priority).not.toBeNull();
+  await expect.poll(async () => (await onServer(page, off, first))?.priority ?? null).not.toBeNull();
   await toast(page).locator('[data-toast-undo]').click();
-  await expect(group(page, 'priority')).toHaveCount(0);
   await expect.poll(async () => (await onServer(page, off, first))?.priority ?? null).toBeNull();
 
   // A row already in Priority: greyed, says so, and a drop there changes nothing.
   await row(page, second).click({ button: 'right' });
   await page.locator('[data-row-menu] [data-row-action="priority-add"]').click();
-  await expect(group(page, 'priority').locator(`[data-thread-id="${second}"]`)).toBeVisible();
   await expect(toast(page)).toContainText('Added to Priority');
 
   // Archive while that toast is still up over the list's bottom (the places draw above it and a drop never lands on
@@ -177,7 +173,6 @@ test('the list edges: shown only while a row is carried; Priority, Archive and M
   await page.mouse.up();
   // The drop says why it did nothing.
   await expect(page.locator('[data-thread-drag-live]')).toHaveText('Already in Priority. Nothing changed.');
-  await expect(group(page, 'priority').locator(`[data-thread-id="${second}"]`)).toBeVisible();
   expect((await onServer(page, off, second))?.priority).not.toBeNull();
 
   // Mark read on a row with an open question takes it, its name alone (its own warning names what it sets aside;

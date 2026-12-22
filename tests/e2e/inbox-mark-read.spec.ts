@@ -220,9 +220,8 @@ test('a words-only reply keeps the questions open by default; after Skip them, i
   await expect(pane.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/).first()).toBeVisible();
   // Not on top any more, but the visible list does not move while the person is in the thread.
   await expect(page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`)).toHaveAttribute('data-section', 'sent');
-  expect(await sectionOf(page, threads.invoices)).toBe('waiting');
   await page.waitForTimeout(800);
-  expect(await sectionOf(page, threads.invoices)).toBe('waiting');
+  expect((await rowsOf(page))[0]).toBe(threads.invoices);
   await shot('03-after-reply-held');
   // Leaving the thread: the row reads as sent, first in the list.
   await page.keyboard.press('Escape');

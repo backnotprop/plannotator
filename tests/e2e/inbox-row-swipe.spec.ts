@@ -169,7 +169,7 @@ for (const phone of [
       const touch = await finger(page, phone.browserName);
       const width = (await body(page).boundingBox())!.width;
       const centre = async (id: string) => {
-        await row(page, id).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await row(page, id).scrollIntoViewIfNeeded({ timeout: 30_000 });
         const box = (await row(page, id).boundingBox())!;
         return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       };
@@ -240,6 +240,8 @@ for (const phone of [
 
       // A long swipe right on the thread with open questions asks first; Cancel leaves the row where it was.
       await row(page, asked).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      // A touch just after a scroll stops the list and never swipes (rowSwipe.ts SCROLL_REST_MS).
+      await page.waitForTimeout(400);
       const before = (await row(page, asked).boundingBox())!;
       await swipe(asked, width * 0.7);
       await expect(warning(page)).toBeVisible();
