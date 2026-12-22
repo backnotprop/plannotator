@@ -30,19 +30,19 @@ const OTHER = "cc-other";
 const ASK = "Which page first?\n\n:::question\nWhich?\n- [ ] Red\n- [ ] Blue\n:::";
 const WORDS = "/grill-me the plan for the pricing page";
 
-async function world({ ask = "Which page first?", ...options }: { ask?: string; setAsideDelayMs?: number } = {}) {
+async function world({ ask = "Which page first?", ...options }: { ask?: string; setAsideDelayMs?: number; phones?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-person-words-")));
   roots.push(root);
   const project = join(root, "harbor");
   const other = join(root, "docs");
   mkdirSync(project, { recursive: true });
   mkdirSync(other, { recursive: true });
-  const server = await startInboxServer({ dataDir: join(root, "data"), ...options });
+  let server = await startInboxServer({ dataDir: join(root, "data"), ...options });
   servers.push(server);
   const client = new Client({ name: "inbox-person-words-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
   clients.push(client);
-  const base = `http://127.0.0.1:${server.port}`;
+  let base = `http://127.0.0.1:${server.port}`;
   const poll = async (session: string, folder = project): Promise<InboxReplyCommand[]> => {
     const response = await fetch(`${base}${INBOX_BRIDGE_POLL_PATH}`, {
       method: "POST",
@@ -52,9 +52,10 @@ async function world({ ask = "Which page first?", ...options }: { ask?: string; 
     expect(response.status).toBe(200);
     return parseInboxBridgeCommands(await response.text());
   };
-  const post = async (path: string, body: Record<string, unknown>) => {
-    const response = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
-    expect(response.status).toBe(200);
+  /** A press in this computer's window; `window: false`, a program's bare call to the same route. */
+  const post = async (path: string, body: Record<string, unknown>, { window = true } = {}) => {
+    const response = await fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { Origin: base } : {}) }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+    expect(response.ok).toBe(true);
     return (await response.json()) as Record<string, unknown>;
   };
   const result = await client.callTool({
@@ -69,11 +70,73 @@ async function world({ ask = "Which page first?", ...options }: { ask?: string; 
     post(`/api/inbox/messages/${asked.message_id}/reply`, { idempotency_key: `k-${Math.random()}`, words, ...extra }).then((r) => r.reply as { id: string });
   /** The person's answer to `ASK`. */
   const blue = () => ({ key: asked.questions[0]!.key, revision: 0, answer: { v: 1, key: asked.questions[0]!.key, kind: "single", prompt: "Which?", selected: ["Blue"] } });
-  return { blue, server, project, other, asked, poll, post, reply };
+  const restart = async () => {
+    server.stop();
+    server = await startInboxServer({ dataDir: join(root, "data"), ...options });
+    servers.push(server);
+    base = `http://127.0.0.1:${server.port}`;
+  };
+  return { blue, restart, base, server, project, other, asked, poll, post, reply };
 }
 
 /** The command those words are, with nothing left for the agent beside it. */
 const SLASH = { name: "grill-me", args: "the plan for the pricing page", body: "" };
+
+// Catches: a local agent that calls the Send routes (they write as the person) making another session run a command.
+test("a plain local call that starts with a command runs nothing: it is words, on every Send route", async () => {
+  const w = await world();
+  const bare = async (path: string, body: Record<string, unknown>) => (await w.post(path, { idempotency_key: path, pressed: true, ...body }, { window: false })) as { reply?: { id: string }; message?: { id: string } };
+  const ids = [
+    (await bare(`/api/inbox/messages/${w.asked.message_id}/reply`, { words: WORDS })).reply!.id,
+    (await bare(`/api/inbox/threads/${w.asked.thread_id}/message`, { session: OWNER, body: WORDS })).message!.id,
+    (await bare("/api/inbox/messages", { to: { session: OWNER }, body: WORDS })).message!.id,
+  ];
+  const commands = await w.poll(OWNER);
+  for (const id of ids) {
+    const command = commands.find((c) => c.id === id)!;
+    expect(command.body).toContain(WORDS);
+    expect(command.slash).toBeUndefined();
+  }
+});
+
+// Catches: the person's phone or their other computer unable to run a command, or a program there that calls the same
+// route (no press in a window) running one here.
+test("a paired phone and a linked computer's window run a command; a plain call on that computer does not", async () => {
+  const w = await world({ phones: true });
+  const json = (url: string, body: object, headers: Record<string, string> = {}) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const route = `messages/${w.asked.message_id}/reply`;
+  const slashOf = async (answer: Response) => {
+    expect(answer.ok, await answer.clone().text()).toBe(true);
+    const { reply } = (await answer.json()) as { reply: { id: string } };
+    return (await w.poll(OWNER)).find((c) => c.id === reply.id)!.slash?.name ?? null;
+  };
+
+  const { offer } = (await w.post("/api/inbox/pairing", {})) as { offer: { code: string } };
+  const { token } = (await (await json(`${w.base}/api/inbox/device/pair`, { code: offer.code, name: "Phone", platform: "ios" })).json()) as { token: string };
+  expect(await slashOf(await json(`${w.base}/api/inbox/device/${route}`, { idempotency_key: "phone", words: WORDS, questions: [] }, { Authorization: `Bearer ${token}` }))).toBe("grill-me");
+
+  const farRoot = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-person-words-far-")));
+  roots.push(farRoot);
+  const far = await startInboxServer({ dataDir: join(farRoot, "data") });
+  servers.push(far);
+  const farBase = `http://127.0.0.1:${far.port}`;
+  const { link } = (await (await json(`${w.base}/api/inbox/machines/offer`, {})).json()) as { link: string };
+  const { machine } = (await (await json(`${farBase}/api/inbox/machines/link`, { link, address: w.base, back: farBase })).json()) as { machine: { id: string } };
+  const online = async () => ((await (await fetch(`${farBase}/api/inbox/machines`)).json()) as { machines: { id: string; state: string }[] }).machines.some((one) => one.id === machine.id && one.state === "online");
+  for (let tries = 0; !(await online()) && tries < 200; tries++) await Bun.sleep(25);
+  const there = `${farBase}/api/inbox/m/${machine.id}/${route}`;
+  const send = (key: string) => ({ serverSession: far.serverSession, seen_through_seq: Number.MAX_SAFE_INTEGER, idempotency_key: key, words: WORDS, questions: [] });
+  expect(await slashOf(await json(there, send("far-window"), { Origin: farBase }))).toBe("grill-me");
+  expect(await slashOf(await json(there, send("far-program")))).toBeNull();
+});
+
+// Catches: a command sent just before the Inbox restarts (an update) going in as words.
+test("the press is kept across a restart of the Inbox", async () => {
+  const w = await world();
+  const sent = await w.reply(WORDS);
+  await w.restart();
+  expect((await w.poll(OWNER)).find((c) => c.id === sent.id)!.slash).toEqual(SLASH);
+});
 
 // Catches: a slash command in a plain reply to the thread's owner never running (no `slash` on the owner's wake).
 test("the owner's wake carries the command the words are", async () => {

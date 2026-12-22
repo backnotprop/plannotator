@@ -1237,6 +1237,13 @@ export interface InboxMessage {
    */
   sent_from?: InboxSentFrom;
   /**
+   * On a person's message sent by their own press: a window here, a paired phone, a linked computer's window (the
+   * server's `personPress`). Never on a program's call to the same routes, which writes as the person too, nor on
+   * what the Inbox writes for them. A slash command runs only from a message that has it. Kept on this computer:
+   * nothing it serves carries it.
+   */
+  pressed?: true;
+  /**
    * On the root of a thread the person started by launching an agent (To:
    * "New Claude Code session"), or on a person's reply sent to a new session in
    * place of one that ended (the reply box's "New Claude Code session" row).

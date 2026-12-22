@@ -5,14 +5,15 @@ import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/in
 /** `/name args`: the name, then everything after it (later lines included). */
 const SLASH_RE = /^\/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?:\s+([\s\S]*))?$/;
 
-/** The person's own words, apart from everything the Send and the Inbox add; "" when the message is not theirs. */
+/** The person's own words, apart from everything the Send and the Inbox add; "" when they did not send them by a press of their own. */
 function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
+  if (!reply.pressed) return "";
   if (reply.author.kind !== "person" || reply.coordinator_note || reply.ship_note) return "";
   if (command.ack_of || command.moved || command.tidy || command.handed_away || command.notice || command.note) return "";
   // Worded as something else than the person's words to this session: never run there.
   if (command.reask || command.handoff || command.subagent) return "";
-  // A thread's first message is their words and the skills block; any other keeps them apart (`own_words`).
-  return (reply.own_words ?? (reply.started_by_person ? withoutInboxSkillsBlock(reply.body) : "")).trim();
+  // A reply keeps them apart (`own_words`); a New message is its words and the skills block.
+  return (reply.own_words ?? (reply.reply_to ? "" : withoutInboxSkillsBlock(reply.body))).trim();
 }
 
 /**

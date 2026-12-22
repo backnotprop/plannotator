@@ -1623,6 +1623,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `toWindow`), with the device that asked: a paired phone answers a permission prompt as a window does; a linked
   // machine does for a press in a window there (`window`), and may start, stop or trust for one (remote launch).
   const fromDeviceDoor = new WeakMap<Request, InboxDoorCaller>();
+  /**
+   * The person's own press, never a program's call that writes as them: a window here (its Origin, this Host and
+   * serverSession), a paired phone, or a press in a linked machine's window (its Inbox checked it).
+   */
+  const personPress = (req: Request, body: Record<string, unknown>): boolean => {
+    const door = fromDeviceDoor.get(req);
+    return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
+  };
   // The tailnet's requests this computer opened itself (a browser here on the tailnet address: inbox-tailscale.ts
   // `ownNode`). Still the tailnet for every guard but the ones that act on this computer's screen (`screenVia`).
   const fromOwnTailnetNode = new WeakSet<Request>();
@@ -1640,8 +1648,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // thread's agent (its session is known only once it started).
   const routineGrants = createRoutineGrants(sendRecipients(store));
   const noteSend = (req: Request, body: Record<string, unknown>, message: InboxMessage) => {
-    const door = fromDeviceDoor.get(req);
-    if (door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession)) {
+    if (personPress(req, body)) {
       routineGrants.noteSend(message);
       // The anonymous usage totals: a Send the person made, by the same bar (inbox-usage.ts).
       usage.count("inbox.person.sends");
@@ -5417,11 +5424,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakes: promptWakes,
     saving: rulesTold.saving,
     coordinating,
-    // The person's own press, by the bar a Send's grant has (`noteSend`): a window here, a paired phone, a linked machine's window.
-    personPress: (req, body) => {
-      const door = fromDeviceDoor.get(req);
-      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
-    },
+    personPress,
   });
   mcpContext.dontAsk = dontAsk;
   // A question already answered, or a merge of a look the person approved, is not posted (inbox-asked-before.ts).
@@ -6649,6 +6652,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
     onSent: noteSend,
+    personPress,
     // A pane a session names by its block alone (Rex 0.1): which Rex session holds it, as Rex last said.
     rexSessionOf: (block) => rex.heldBy(block),
     onOrcaChat: (session, chat) => {
@@ -8967,6 +8971,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     farReplies: () => machines.replyDraftRows(),
     onSent: noteSend,
+    personPress,
     background: () => launch.ephemeralSessions("assistant"),
   });
   // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person,
@@ -9141,10 +9146,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     json,
     readBody: (req) => readBody(req),
-    personsPress: (req, body) => {
-      const door = fromDeviceDoor.get(req);
-      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
-    },
+    personsPress: personPress,
   });
   // The same block while the person comments on it: the window's own build of its page, under the same policy.
   const embedPages = createInboxEmbedPages({ readBody: (req) => readBody(req), json });
@@ -9293,10 +9295,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody,
     sessionMismatch: (body) => (checkServerSession(body, serverSession) === "mismatch" ? json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409) : null),
     projectHost: projectRepoHost,
-    fromWindow: (req, body) => {
-      const door = fromDeviceDoor.get(req);
-      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
-    },
+    fromWindow: personPress,
   });
 
   /** Running local sites shown in a thread through the live proxy (inbox-live.ts): this computer, and its owner over the tailnet. */
@@ -11508,8 +11507,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const door = fromDeviceDoor.get(req);
-        if (door ? door.platform === MACHINE_PLATFORM && !door.window : !isWindowRequest(req, body, serverSession)) return json(INBOX_RESET_WINDOW_ONLY_BODY, 403);
+        if (!personPress(req, body)) return json(INBOX_RESET_WINDOW_ONLY_BODY, 403);
         if (!Number.isSafeInteger(body.seen)) throw new InboxError("validation_error", "seen: how many resets the window showed.", { field: "seen" });
         return json(machine ? await machines.useCodexResetOf(machine, body.seen as number) : await resetCodexUsage(body.seen as number));
       }
@@ -11759,10 +11757,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const takenBack = await takeBack.route(req, url);
       if (takenBack) return takenBack;
       // Send later: only the person's own press (a window here, a phone, a window on a linked computer) is the person's.
-      const laterAnswer = await later.route(req, url, readBody, (body) => {
-        const laterDoor = fromDeviceDoor.get(req);
-        return laterDoor ? laterDoor.platform !== MACHINE_PLATFORM || laterDoor.window : isWindowRequest(req, body, serverSession);
-      });
+      const laterAnswer = await later.route(req, url, readBody, (body) => personPress(req, body));
       if (laterAnswer) return laterAnswer;
       const resumed = await resumeSaved.route(req, url, door ? { window: door.window, from: machineDoor ? machines.machineOfDevice(door.device_id) : null } : null);
       if (resumed) return resumed;
@@ -12588,9 +12583,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A plan card's Start or Send back (`plan`) is the person's too: a window's or a paired device's press, never an agent's call.
         if (!fileVerdict && body.plan === undefined && (target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session))) return true;
         // A linked machine answers for a press in a window there only (its Inbox checked it), never for an agent's call.
-        const door = fromDeviceDoor.get(request);
-        if (door) return door.platform !== MACHINE_PLATFORM || door.window;
-        return isWindowRequest(request, body, serverSession);
+        return personPress(request, body);
       };
 
       const messageMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/(picks|reply|reask|resolve|reopen)$/.exec(path);
@@ -12713,6 +12706,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 annotation_ids: body.annotation_ids as never,
                 viewing: body.viewing,
                 sent_from: sentFromOf(req, via, body),
+                pressed: personPress(req, body),
                 // Sent from the thread's canvas: what they drew or picked, read from the stored scene, or from the reply's
                 // own scene file when the save of it never landed (inbox-canvas.ts).
                 ...(body.sketch && canvasCap.on() ? (() => { const thread = store.message(messageId)?.thread_id; const sketch = thread ? canvas.replySketch(thread, body.sketch, attachments) : undefined; return sketch ? { sketch } : {}; })() : {}),

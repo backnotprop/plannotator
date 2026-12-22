@@ -473,6 +473,8 @@ export interface InboxReplyInput {
   viewing?: unknown;
   /** Where the person wrote it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
+  pressed?: boolean;
   /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
   sketch?: InboxReplySketch;
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
@@ -593,6 +595,8 @@ export interface InboxReaskInput {
   to?: InboxAddressee | null;
   /** Where the person pressed it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
+  pressed?: boolean;
   /**
    * Re-ask all (reask-all.ts): the person's picks not sent stay as they are
    * (still picked, still unsent, nothing marked sent) and are not in the note:
@@ -4128,7 +4132,7 @@ export class InboxStore {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
     // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
-    const { supersede_skipped: _skipped, own_words: _ownWords, ...wired } = message;
+    const { supersede_skipped: _skipped, own_words: _ownWords, pressed: _pressed, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -9085,6 +9089,7 @@ export class InboxStore {
       ...(planReply ? { plan_result: { ...planReply.result, at } } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed ? { pressed: true as const } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
@@ -9400,6 +9405,7 @@ export class InboxStore {
       reask: open.map((r) => r.id),
       ...(to ? { to: { host: to.host, session: to.session } } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed ? { pressed: true as const } : {}),
     };
     try {
       for (const record of answered) this.appendQuestion(record, at);
@@ -12145,6 +12151,8 @@ export class InboxStore {
       idempotency_key: unknown;
       /** Where the person wrote it (`InboxMessage.sent_from`); absent from this computer. */
       sent_from?: InboxSentFrom | null;
+      /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
+      pressed?: boolean;
     },
   ): { message: InboxMessage; replayed: boolean } {
     const key = typeof input.idempotency_key === "string" ? input.idempotency_key.trim() : "";
@@ -12174,6 +12182,7 @@ export class InboxStore {
       idempotency_key: key,
       to: { host: input.to.host, session: input.to.session },
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed ? { pressed: true as const } : {}),
     };
     this.appendMessage(message, at);
     this.endSnooze(threadId);
@@ -12299,6 +12308,8 @@ export class InboxStore {
     review_batch?: InboxReviewBatch;
     /** Where the person wrote it (`InboxMessage.sent_from`); absent from this computer. */
     sent_from?: InboxSentFrom | null;
+    /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
+    pressed?: boolean;
     /** A coordinator started it (server inbox-coordinator-run.ts): never from a request's body. */
     coordinator_note?: InboxMessage["coordinator_note"];
     /** The Inbox assistant placed it (server inbox-assistant-router.ts): never from a request's body. */
@@ -12353,6 +12364,7 @@ export class InboxStore {
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed ? { pressed: true as const } : {}),
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
       ...(threadName ? { thread_name: threadName, named_by: { kind: auto ? ("auto" as const) : ("person" as const), at } } : {}),

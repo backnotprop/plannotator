@@ -68,7 +68,7 @@ async function world(options: { runs?: boolean } = {}) {
       (await (
         await fetch(`${base}/api/inbox/messages/${asked.message_id}/reply`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Origin: base },
           body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: key, words }),
         })
       ).json()) as { reply: { id: string } }
