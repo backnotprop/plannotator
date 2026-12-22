@@ -3,9 +3,10 @@
  * the person sees the thing before they are asked (owner's pick "One large", 2026-12-18). One picture large in a 16:10
  * frame, every caption beside it; a caption brings its picture up. Files, logs and links stay under "Based on".
  */
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, Fragment, useContext, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { QuestionShows } from '@plannotator/core/question-block';
+import { FilmIcon } from '../video-timeline/icons';
 import { lookIsPicture, lookKindOf, lookName, plainReason, QuestionLooksHost } from './QuestionLooks';
 
 export interface QuestionSeenItem { look: QuestionShows; index: number; url: string; clip: boolean }
@@ -59,9 +60,18 @@ export function QuestionSeen({ items, looks, labelledBy, onImageClick, onFailed 
     const cls = `${LAYER} ${on ? '' : 'pointer-events-none'}`;
     if (settled.get(item.url) === 'failed') return null;
     if (item.clip) {
+      const open = on ? openOf(item) : null;
       return (
-        <video key={item.index} src={`${item.url}#t=${item.look.at ?? 0.1}`} playsInline preload="metadata" controls={on} className={cls} style={{ ...FIT, ...style }} aria-label={lookName(item.look)}
+        <Fragment key={item.index}>
+        <video src={`${item.url}#t=${item.look.at ?? 0.1}`} playsInline preload="metadata" controls={on} className={cls} style={{ ...FIT, ...style }} aria-label={lookName(item.look)}
           onLoadedData={() => settle(item.url, 'ok')} onError={() => settle(item.url, 'failed')} />
+        {open && (
+          <button type="button" onClick={open} aria-label={`Open ${lookName(item.look)}`} data-question-seen-open="" data-question-look-at={item.index}
+            className="absolute right-2 top-2 flex size-8 cursor-pointer items-center justify-center rounded-md border-0 bg-black/55 text-white hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:size-11">
+            <FilmIcon name="expand" />
+          </button>
+        )}
+        </Fragment>
       );
     }
     const img = (

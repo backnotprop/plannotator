@@ -6,6 +6,7 @@ import { CommentPopover } from '@plannotator/ui/components/CommentPopover';
 import { HtmlViewer } from '@plannotator/ui/components/html-viewer';
 import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
 import { RenderedMarkdown } from '@plannotator/ui/components/RenderedMarkdown';
+import { playStretch, seekFilm, VideoPlayer } from '@plannotator/ui/components/video-timeline';
 import { useAnnotationHighlighter } from '@plannotator/ui/hooks/useAnnotationHighlighter';
 import type {
   Annotation,
@@ -16,7 +17,7 @@ import { AnnotationType } from '@plannotator/ui/types';
 import {
   commentAnnotationAsDocument,
   documentAnchorFromAnnotation,
-  formatArtifactTimestamp,
+  formatVideoMoment,
 } from '../../utils/artifactAnnotations';
 import type { PRArtifact } from '../../utils/prArtifacts';
 import { useReviewState } from '../ReviewStateContext';
@@ -219,18 +220,29 @@ function ImageArtifactStage({
 function VideoArtifactStage({
   artifact,
   notes,
+  selectedNoteId,
+  pending,
   onRequestComment,
   onSelectNote,
 }: {
   artifact: PRArtifact;
   notes: readonly ArtifactNote[];
+  selectedNoteId: string | null;
+  pending: PendingComment | null;
   onRequestComment: (target: PendingCommentTarget, anchor: ArtifactAnnotationAnchor) => void;
   onSelectNote: (id: string) => void;
 }): React.JSX.Element {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [second, setSecond] = useState(0);
+  /** The stretch drawn on the strip, until its comment is written or the film goes elsewhere. */
+  const [stretch, setStretch] = useState<{ start: number; end: number | null } | null>(null);
+  const writing = pending?.anchor.kind === 'video';
+  const wrote = useRef(false);
+  useEffect(() => {
+    if (wrote.current && !writing) setStretch(null);
+    wrote.current = writing;
+  }, [writing]);
   if (failedUrl === artifact.url) {
     return (
       <ExternalArtifactState
@@ -239,61 +251,64 @@ function VideoArtifactStage({
       />
     );
   }
-  const timestampNotes = notes.filter((note) => note.meta.anchor.kind === 'video');
-  const timelineDuration = Math.max(
-    duration,
-    ...timestampNotes.map((note) => note.meta.anchor.kind === 'video' ? note.meta.anchor.timestamp : 0),
-    1,
-  );
+  const moments = notes.flatMap(({ id, text, meta: { anchor } }) => (anchor.kind === 'video' ? [{ id, text, anchor }] : []));
+  const words = formatVideoMoment(stretch ? { timestamp: stretch.start, end: stretch.end ?? undefined } : { timestamp: second });
   return (
-    <div className="flex h-full min-h-0 flex-col items-center justify-center gap-3 overflow-auto p-5">
-      <video
-        ref={videoRef}
-        src={artifactContentProxyUrl(artifact.url)}
-        aria-label={artifact.name}
-        controls
-        preload="metadata"
-        className="max-h-[calc(100%-4.5rem)] max-w-full rounded-md bg-black shadow-sm"
-        onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
-        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
-        onError={() => setFailedUrl(artifact.url)}
-      />
-      <div className="flex w-full max-w-3xl items-center gap-2">
+    <VideoPlayer
+      className="p-5"
+      videoRef={videoRef}
+      src={artifactContentProxyUrl(artifact.url)}
+      name={artifact.name}
+      film={{
+        className: 'rounded-md shadow-sm',
+        onTimeUpdate: (event) => setSecond(Math.floor(event.currentTarget.currentTime)),
+        onError: () => setFailedUrl(artifact.url),
+      }}
+      comments={moments.map(({ id, text, anchor }, index) => ({
+        id,
+        text,
+        time: anchor.timestamp,
+        end: anchor.end,
+        initial: String(index + 1),
+        label: `Go to annotation ${index + 1} at ${formatVideoMoment(anchor)}`,
+        active: id === selectedNoteId,
+      }))}
+      onComment={(id) => {
+        const anchor = moments.find((one) => one.id === id)?.anchor;
+        if (!anchor || !videoRef.current) return;
+        if (anchor.end === undefined) seekFilm(videoRef.current, anchor.timestamp);
+        else playStretch(videoRef.current, anchor.timestamp, anchor.end);
+        onSelectNote(id);
+      }}
+      draft={stretch}
+      onStretch={(start, end) => {
+        setStretch({ start, end });
+        if (videoRef.current) seekFilm(videoRef.current, start);
+      }}
+      onScrub={() => setStretch(null)}
+      underHeight={40}
+      under={
         <button
           type="button"
-          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-3 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={(event) => onRequestComment({ anchorEl: event.currentTarget }, { kind: 'video', timestamp: currentTime })}
+          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start rounded-md bg-muted/60 px-3 text-xs font-medium tabular-nums text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={(event) => {
+            const start = stretch?.start ?? videoRef.current?.currentTime ?? second;
+            const end = stretch?.end ?? null;
+            videoRef.current?.pause();
+            setStretch({ start, end });
+            const anchorEl = event.currentTarget;
+            const ask = () => onRequestComment({ anchorEl }, { kind: 'video', timestamp: start, ...(end !== null ? { end } : {}) });
+            // The comment box is not part of the film's full screen.
+            const settled = () => requestAnimationFrame(ask);
+            if (document.fullscreenElement) void document.exitFullscreen().then(settled, settled);
+            else ask();
+          }}
         >
           <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
-          Comment at {formatArtifactTimestamp(currentTime)}
+          Comment at {words}
         </button>
-        <div className="relative h-11 min-w-0 flex-1" aria-label="Video annotation timeline">
-          <span className="absolute left-0 right-0 top-1/2 h-px bg-border" aria-hidden="true" />
-          {timestampNotes.map((note, index) => {
-            const anchor = note.meta.anchor;
-            if (anchor.kind !== 'video') return null;
-            return (
-              <button
-                key={note.id}
-                type="button"
-                aria-label={`Go to annotation ${index + 1} at ${formatArtifactTimestamp(anchor.timestamp)}`}
-                title={formatArtifactTimestamp(anchor.timestamp)}
-                className="absolute top-0 flex h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                style={{ left: `${Math.min(1, Math.max(0, anchor.timestamp / timelineDuration)) * 100}%` }}
-                onClick={() => {
-                  if (videoRef.current) videoRef.current.currentTime = anchor.timestamp;
-                  onSelectNote(note.id);
-                }}
-              >
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground shadow-sm ring-2 ring-background">
-                  {index + 1}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
+      }
+    />
   );
 }
 
@@ -494,6 +509,8 @@ function ArtifactStage({
         <VideoArtifactStage
           artifact={artifact}
           notes={notes}
+          selectedNoteId={selectedAnnotationId}
+          pending={pending}
           onRequestComment={onRequestComment}
           onSelectNote={onSelectAnnotation}
         />
@@ -983,7 +1000,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
           anchorRect={pendingComment.anchorRect}
           contextText={
             pendingComment.anchor.kind === 'video'
-              ? `at ${formatArtifactTimestamp(pendingComment.anchor.timestamp)}`
+              ? `at ${formatVideoMoment(pendingComment.anchor)}`
               : pendingComment.anchor.kind === 'image'
                 ? 'this point'
                 : ''
@@ -1000,7 +1017,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
             kind: pendingComment.anchor.kind === 'page' ? 'general' : 'selection',
             label: selected.name,
             text: pendingComment.anchor.kind === 'video'
-              ? `Video at ${formatArtifactTimestamp(pendingComment.anchor.timestamp)}`
+              ? `Video at ${formatVideoMoment(pendingComment.anchor)}`
               : pendingComment.anchor.kind === 'image'
                 ? `Image point ${Math.round(pendingComment.anchor.x * 100)}%, ${Math.round(pendingComment.anchor.y * 100)}%`
                 : selected.name,
