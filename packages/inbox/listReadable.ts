@@ -4,7 +4,7 @@
  */
 import { inboxSectionOf } from '@plannotator/core/inbox-list';
 import type { InboxListDeltaModel } from '@plannotator/core/inbox-list-delta';
-import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { INBOX_SECTIONS, type InboxListRow } from '@plannotator/core/inbox-types';
 import { debugNote } from './debugLog';
 
 type Said = Record<string, unknown>;
@@ -36,7 +36,8 @@ const wordsOf = (said: Said | null, fields: readonly string[]) => Object.fromEnt
 const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   created_at: [text, time],
   last_at: [text, time],
-  resolved_at: [words, nothing],
+  // Absent is not null here: the window takes only null for "not archived" and "nothing sent".
+  resolved_at: [(value) => value === null || text(value), nothing],
   subject: [words, nothing],
   thread_name: [words, nothing],
   latest_preview: [words, nothing],
@@ -68,7 +69,7 @@ const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   ],
   waits: [maybe((value) => listOf(value, oneWait)), (value) => lost(value, oneWait)],
   sent: [
-    maybe((value) => has('at')(value) && words(object(value)!.checked_at) && maybe((all) => listOf(all, oneAgent))(object(value)!.recipients)),
+    (value) => value === null || (has('at')(value) && words(object(value)!.checked_at) && maybe((all) => listOf(all, oneAgent))(object(value)!.recipients)),
     (value) => (has('at')(value) ? { ...object(value), checked_at: text(object(value)!.checked_at) ? object(value)!.checked_at : null, recipients: undefined } : null),
   ],
   tags: [maybe((value) => listOf(value, text)), (value) => lost(value, text)],
@@ -120,9 +121,9 @@ export function readableRow(row: InboxListRow): InboxListRow | null {
       fields.push(field);
     }
   // Where the row's own facts put it: a thread that waits on the person stays with those that do.
-  if (!text(said.section)) {
+  if (!INBOX_SECTIONS.some(({ id }) => id === said.section)) {
     mended ??= { ...said };
-    mended.section = inboxSectionOf({ ...(mended as unknown as InboxListRow), sent: (mended.sent as InboxListRow['sent']) ?? null, resolved_at: (mended.resolved_at as string | null) ?? null });
+    mended.section = inboxSectionOf(mended as unknown as InboxListRow);
     fields.push('section');
   }
   if (!mended) return row;

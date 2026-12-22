@@ -7,7 +7,7 @@ import { flatRows } from './listView';
 
 const AT = '2026-12-22T10:00:00.000Z';
 const row = (id: string, over: object = {}) =>
-  ({ thread_id: id, subject: id, created_at: AT, last_at: AT, resolved_at: null, section: 'new', author: { kind: 'person' }, project: { id: 'prj_a', name: 'harbour' }, questions: { open: 2, picked: 0, stopped: false, holds_up: ['the release'], prompt: 'Which?' }, ...over }) as unknown as InboxListRow;
+  ({ thread_id: id, subject: id, created_at: AT, last_at: AT, resolved_at: null, sent: null, section: 'new', author: { kind: 'person' }, project: { id: 'prj_a', name: 'harbour' }, questions: { open: 2, picked: 0, stopped: false, holds_up: ['the release'], prompt: 'Which?' }, ...over }) as unknown as InboxListRow;
 const good = row('t_ok');
 const listOf = (bad: InboxListRow) => ({ sections: [{ id: 'new', label: 'New', threads: [bad, good] }], pins: [bad], snoozed: [bad], coordinator_rows: [bad] }) as unknown as Parameters<typeof readableList>[0];
 
@@ -60,12 +60,16 @@ test('a row repaired later is whole again at the next change, with no whole read
 });
 
 test('a waiting thread whose place cannot be read stays with those that wait, and a stopped one with the stopped', () => {
-  for (const section of [null, undefined, 5]) {
+  for (const section of [null, undefined, 5, 'garbage']) {
     expect(readableRow(row('t', { section, unseen: 1, questions: { open: 1, picked: 0, stopped: false, holds_up: [] } }))!.section).toBe('waiting');
     expect(readableRow(row('t', { section, unseen: 1, questions: { open: 1, picked: 0, stopped: true, holds_up: [] } }))!.section).toBe('stopped');
     expect(readableRow(row('t', { section, unseen: 0, sent: null, questions: { open: 0, picked: 0, holds_up: [] } }))!.section).toBe('quiet');
     expect(readableRow(row('t', { section, sent: undefined, resolved_at: undefined, unseen: 1, questions: null }))!.section).toBe('new');
   }
+});
+
+test('a row without the field that says it is archived is not archived, and keeps its place in the list', () => {
+  for (const resolved_at of [undefined, null, 5, {}]) expect(readableRow(row('t', { resolved_at }))).toMatchObject({ resolved_at: null, section: 'new' });
 });
 
 test('a row left out costs no whole read: the next change still fits', async () => {
