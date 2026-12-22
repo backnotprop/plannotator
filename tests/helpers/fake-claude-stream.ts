@@ -150,6 +150,9 @@ const startedAt = Date.now();
 const tick = String.fromCharCode(96);
 const REVOKED = "Failed to authenticate: OAuth token revoked. Set CLAUDE_CODE_OAUTH_TOKEN to a new token from " + tick + "claude setup-token" + tick + ", or unset it and run " + tick + "claude auth login" + tick + ".";
 let jobs = 0;
+// What a refused turn left in the conversation: its message, and the tools it ran. "Go on where you stopped" takes it up.
+const cutFile = path.join(sessions, session + ".cut");
+const cutOff = (value) => fs.writeFileSync(cutFile, JSON.stringify(value));
 /** A background shell of the turn's, and at its end the agent's own turn. */
 function leaveBackground(ms) {
   const id = "b" + (++jobs);
@@ -167,6 +170,7 @@ async function ownTurn() {
   out({ type: "system", subtype: "init", cwd: process.cwd(), model, permissionMode: mode, tools: ["Bash"], mcp_servers: [] });
   const revokedBefore = config().revokedBefore;
   if (revokedBefore && startedAt < revokedBefore) {
+    cutOff({ own: true });
     out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
     return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
   }
@@ -189,13 +193,15 @@ async function turn({ text, uuid }) {
   if (!initSaid) { initSaid = true; out({ type: "system", subtype: "init", cwd: process.cwd(), model, permissionMode: mode, tools: ["Bash", "Read", "Edit", "Write"], mcp_servers: inbox ? [{ name: "plannotator", status: "connected" }] : [] }); }
   const c = config();
   const header = /^Plannotator Inbox: .*\((msg_\w+)\)$/m.exec(text);
-  const replyTo = header ? header[1] : null;
+  let replyTo = header ? header[1] : null;
   let words = text;
+  const cut = !header && /Go on where you stopped/.test(text) && fs.existsSync(cutFile) ? JSON.parse(fs.readFileSync(cutFile, "utf8")) : null;
   if (header) { words = text.slice(header.index).split("\n\n").slice(1).join("\n\n").split("\n\n[for context")[0]; }
-  const first = words.split("\n")[0].slice(0, 60);
+  let first = words.split("\n")[0].slice(0, 60);
+  if (cut && !cut.own) ({ first, replyTo } = cut);
   if (!c.quiet) out({ type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "Reading the request." }] }, parent_tool_use_id: null });
-  const outcomes = [];
-  for (const spec of c.prompts || []) {
+  const outcomes = (cut && cut.outcomes) || [];
+  for (const spec of (cut ? [] : c.prompts) || []) {
     if (interrupted) break;
     const id = "toolu_" + crypto.randomBytes(6).toString("hex");
     out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: spec.tool_name, input: spec.tool_input || {} }] }, parent_tool_use_id: null });
@@ -216,9 +222,11 @@ async function turn({ text, uuid }) {
   const revokedBefore = config().revokedBefore;
   const apiError = revokedBefore && startedAt < revokedBefore ? { error: "authentication_failed", text: REVOKED } : c.apiError || null;
   if (apiError) {
+    if (apiError.text === REVOKED) cutOff(cut || { first, replyTo, outcomes });
     out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: apiError.text }] }, error: apiError.error, parent_tool_use_id: null });
     return out({ type: "result", subtype: "success", is_error: true, result: apiError.text, num_turns: 1 });
   }
+  if (cut) fs.rmSync(cutFile, { force: true });
   const tools = outcomes.length ? " [" + outcomes.join(", ") + "]" : "";
   const body = (c.answer || "Done") + ": " + first + " (" + ((inbox && inbox.env && inbox.env.PLANNOTATOR_LAUNCH) || "no launch") + ")" + tools;
   if (inbox && inbox.env && inbox.env.FAKE_INBOX_MCP_URL && replyTo) {

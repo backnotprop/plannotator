@@ -75,6 +75,11 @@ export const signInRefused = (text: string): boolean => /OAuth token (?:has been
 /** How long before each try for the renewed sign-in, from the refusal on: about 20 minutes in all. */
 const SIGN_IN_TRIES_MS = [0, 30_000, 60_000, 120_000, 180_000, 240_000, 300_000, 300_000];
 export const SIGN_IN_STILL_REFUSED = "The cloud machine's Claude sign-in is still being refused. Try again in a while.";
+/**
+ * The turn on its new process. A refused message is in the conversation already (Claude Code keeps it, and what the turn
+ * did before the refusal), so its words are never sent again.
+ */
+const SIGN_IN_GO_ON = "Plannotator Inbox: your turn stopped because this machine's Claude sign-in was renewed. It works again. Go on where you stopped.";
 /** One small question outside the session. No hooks, plugins or MCP servers run for it. */
 const SIGN_IN_CHECK = ["claude", "-p", "Reply with OK.", "--model", "haiku", "--safe-mode", "--no-session-persistence", "--tools", "", "--output-format", "json"];
 const SIGN_IN_CHECK_MS = 60_000;
@@ -85,8 +90,6 @@ interface SignInWait {
   since: number;
   /** The tries made. */
   tries: number;
-  /** The turn's words, to go again once; none: a turn of the agent's own. */
-  line?: Json;
   items: string[];
   taken: number;
   tookId: string | null;
@@ -174,8 +177,8 @@ interface ClaudeProcess {
   background: number;
   /** The tries for a renewed sign-in behind the turn it has: refused again, they are counted on. */
   signInTries?: number;
-  /** The line of the last turn written to it, to go again on a process started anew. */
-  last?: Json;
+  /** The messages of the turn given up for its sign-in: in the conversation, not answered. */
+  unanswered?: string[];
   stderr: string;
   ended: Promise<number>;
 }
@@ -185,6 +188,9 @@ const newProcess = (launchId: string, session: string, child: LaunchChild): Clau
   sending: null, items: [], has: () => {}, queued: 0, mode: null, polls: 0, outputAt: null, openTools: new Map(), pending: new Map(), failed: null,
   turnError: null, taken: 0, tookId: null, tookAt: null, idleSince: null, interrupting: false, run: 0, lines: 0, background: 0, stderr: "", ended: child.exited,
 });
+
+/** A turn's line, with a `uuid` of its own. */
+const userLine = (session: string, text: string): Json & { uuid: string } => ({ type: "user", uuid: randomUUID(), message: { role: "user", content: [{ type: "text", text }] }, parent_tool_use_id: null, session_id: session });
 
 const textOf = (content: unknown): string =>
   typeof content === "string"
@@ -421,8 +427,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       // A turn of its own: Claude Code answers a background job's end by itself, with no line from the Inbox.
       // A sub-agent's line is not one: its work is the background hold's, and it has no `result` of its own.
       if (message.type === "assistant" && !message.parent_tool_use_id && !p.turn && !p.exited) {
-        // Nothing of the person's is in it: a refusal of it sends nothing again (`waitForSignIn`).
-        delete p.last;
+        p.items = [];
         turnBegins(p);
       }
       p.outputAt = Date.now();
@@ -459,18 +464,16 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
         if (launch) {
           const kept = waitOf(p);
           p.queued = 0;
-          delete p.last;
           // In the same tick: the session reads busy throughout.
           turnEnds(p);
           waitForSignIn(launch, p.session, kept);
           return;
         }
-        delete p.last;
         turnEnds(p);
         p.failed = { key, text, at: Date.now() };
       } else {
         delete p.signInTries;
-        delete p.last;
+        delete p.unanswered;
         turnEnds(p);
       }
       p.interrupting = false;
@@ -499,7 +502,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       p.exited = true;
       p.exitCode = code;
       withdrawPending(p, false);
-      // The words a refused sign-in sent again did not reach it, and no `deliver` waits for them.
+      // It did not hear that its turn goes on, and no `deliver` waits for that.
       const launch = p.sending && p.signInTries && !p.ending && !closing ? rootOf(p)?.launch : undefined;
       const kept = launch && waitOf(p);
       turnEnds(p);
@@ -561,7 +564,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       // Its turn is on a process already.
       if (kept) rmSync(waitFile(launch.id), { force: true });
       const { since, ...was } = left.state as Left;
-      const p: ClaudeProcess = { ...newProcess(launch.id, launch.session_ref, left.child), ...was, items: was.items ?? [], turn: { since }, takenUp: true, ...(was.sending ? { last: was.sending.line } : {}) };
+      const p: ClaudeProcess = { ...newProcess(launch.id, launch.session_ref, left.child), ...was, items: was.items ?? [], turn: { since }, takenUp: true };
       p.idle = new Promise((resolve) => (p.wentIdle = resolve));
       procs.set(p.session, p);
       follow(p);
@@ -571,8 +574,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   };
 
   /**
-   * Whether the sign-in a process gets there now is refused. Asked before a session's words go in again, so each refusal
-   * doesn't leave them in the conversation once more. Any other answer, or none, is left to the turn itself.
+   * Whether the sign-in a process gets there now is refused. Asked before the turn goes on, so no refusal
+   * of a try is left in the conversation. Any other answer, or none, is left to the turn itself.
    */
   const stillRefused = async (seat: BoatSeat): Promise<boolean> => {
     const child = await seat.spawn(SIGN_IN_CHECK);
@@ -606,7 +609,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       return { ok: false, text: error instanceof Error ? error.message : String(error), later: true };
     }
     const was = procs.get(session);
-    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now() };
+    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(was?.unanswered ? { unanswered: was.unanswered } : {}) };
     procs.set(session, p);
     follow(p);
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
@@ -662,7 +665,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     }
   };
 
-  const waitOf = (p: ClaudeProcess): SignInWait => ({ since: p.turn?.since ?? Date.now(), tries: p.signInTries ?? 0, ...(p.last ? { line: p.last } : {}), items: p.items, taken: p.taken, tookId: p.tookId });
+  const waitOf = (p: ClaudeProcess): SignInWait => ({ since: p.turn?.since ?? Date.now(), tries: p.signInTries ?? 0, items: p.items, taken: p.taken, tookId: p.tookId });
   const waitFile = (launchId: string) => join(ctx.launchDir(launchId), "sign-in-wait.json");
   const keptWait = (launchId: string): SignInWait | null => {
     try {
@@ -673,8 +676,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   };
 
   /**
-   * A turn boat's sign-in refused: it waits (`waits`) until a process started there is signed in, then goes on there with
-   * its words once more. Nothing is said meanwhile. After the last try it is the turn's error, and the next message, or
+   * A turn boat's sign-in refused: it waits (`waits`) until a process started there is signed in, then goes on there
+   * (`SIGN_IN_GO_ON`). Nothing is said meanwhile. After the last try it is the turn's error, and the next message, or
    * Try again, starts a process anew.
    */
   const waitForSignIn = (launch: InboxLaunchRecord, session: string, kept: SignInWait, first?: number): void => {
@@ -713,6 +716,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     const giveUp = (text: string) => {
       ctx.startLog(launch.id, `claude ${session}: not signed in again after ${kept.tries} tries: ${text}`);
       p.idleSince = Date.now();
+      if (kept.items.length > 0) p.unanswered = kept.items;
       p.failed = { key: `boat-${session}-${randomUUID()}`, text, at: Date.now() };
       procs.set(session, p);
       over();
@@ -749,14 +753,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       if (p.exited || closing) return;
       if (!result.ok) return result.later && kept.tries < delays.length ? next() : giveUp(result.text);
       const q = result.p;
-      // A turn of the agent's own: nothing of the person's goes again.
-      if (kept.line) {
-        const uuid = randomUUID();
-        const line = { ...kept.line, uuid };
-        Object.assign(q, { sending: { uuid, line }, last: line, items: kept.items, queued: q.queued + 1, taken: kept.taken, tookId: kept.tookId, tookAt: Date.now(), signInTries: kept.tries } satisfies Partial<ClaudeProcess>);
-        turnBegins(q);
-        write(q, line);
-      }
+      const line = userLine(session, SIGN_IN_GO_ON);
+      Object.assign(q, { sending: { uuid: line.uuid, line }, items: kept.items, queued: q.queued + 1, taken: kept.taken, tookId: kept.tookId, tookAt: Date.now(), signInTries: kept.tries } satisfies Partial<ClaudeProcess>);
+      turnBegins(q);
+      write(q, line);
       leave();
     };
     waits.set(session, p);
@@ -873,13 +873,14 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           note = [note, ctx.boat && (await ctx.boat.beforeTurn(launch))].filter(Boolean).join("\n\n") || null;
           if (p.asleep) continue;
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
-          const content = [{ type: "text", text: note ? `${note}\n\n${turn.text}` : turn.text }];
-          const uuid = randomUUID();
-          const sending: Sending = { uuid, line: { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, session_id: session } };
+          // Try again on a turn given up for its sign-in: the agent has the message already.
+          const items = turn.items ?? (turn.item ? [turn.item] : []);
+          const words = items.length > 0 && items.every((id) => p.unanswered?.includes(id)) ? SIGN_IN_GO_ON : turn.text;
+          const line = userLine(session, note ? `${note}\n\n${words}` : words);
+          const sending: Sending = { uuid: line.uuid, line };
           const has = new Promise<void>((resolve) => (p.has = resolve));
           p.sending = sending;
-          p.last = sending.line;
-          p.items = turn.items ?? (turn.item ? [turn.item] : []);
+          p.items = items;
           p.queued += 1;
           p.taken += 1;
           p.tookId = turn.item ?? null;

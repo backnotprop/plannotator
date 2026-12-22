@@ -252,7 +252,7 @@ test("its machine asleep under background work: the line reads stopped at once, 
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
 }, 60_000);
 
-test("boat renewed its Claude sign-in under a running agent: the process starts again and the turn goes again, nothing said", async () => {
+test("boat renewed its Claude sign-in under a running agent: the turn goes on in a new process, its message told once, nothing said", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ hold: true });
   const first = w.begin("Fix the build.");
@@ -264,7 +264,7 @@ test("boat renewed its Claude sign-in under a running agent: the process starts 
   await idle(w, first.id);
   expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toStartWith("Done: Fix the build.");
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
-  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
   // No failure: no note, no failed line.
   expect(threadOf(w, first.id).some((m) => m.body.includes("OAuth"))).toBe(false);
   expect(await runOf(w, first.id)).toBeNull();
@@ -309,7 +309,7 @@ const saysSignIn = (w: ClaudeWorld, rootId: string) => threadOf(w, rootId).filte
 /** Refused, and refused again by the first check: it waits for the new sign-in. */
 const waitsForSignIn = (w: ClaudeWorld) => until("the sign-in checked", () => (w.look(), w.stream.probes().some((p) => p.refused)));
 
-test("a renewed sign-in that reaches the machine late: the turn waits, reads working, and goes on by itself, told once more", async () => {
+test("a renewed sign-in that reaches the machine late: the turn waits, reads working, and goes on by itself, each message told once", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
   w.set({ revokedBefore: Date.now() + 4_000 });
   const first = w.begin("Fix the build.");
@@ -320,8 +320,7 @@ test("a renewed sign-in that reaches the machine late: the turn waits, reads wor
   await answered(w, first.id, 2);
   await idle(w, first.id);
   expect(threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).map((m) => m.body.split(" (")[0])).toEqual(["Done: Fix the build.", "Done: And the lint."]);
-  // The refused one, which no model read, and the one that worked.
-  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
   expect(timesTold(w, "And the lint.")).toBe(1);
   expect(saysSignIn(w, first.id)).toEqual([]);
 }, 60_000);
@@ -341,7 +340,7 @@ test("a sign-in refused to the end of the tries: said once, with nothing for the
   await pressTryAgain(w, first.launch!.id);
   await answered(w, first.id, 1);
   await idle(w, first.id);
-  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
 }, 60_000);
 
 test("a message long after the sign-in was given up reaches a process started afresh, on the same conversation", async () => {
@@ -358,6 +357,39 @@ test("a message long after the sign-in was given up reaches a process started af
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
   expect(timesTold(w, "Are you there?")).toBe(1);
   expect(saysSignIn(w, first.id)).toHaveLength(1);
+}, 60_000);
+
+test("a permission answered after the sign-in was renewed counts: its tool runs once, it is not asked again, and the turn goes on in a new process", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ prompts: [BASH] });
+  const first = w.begin("Fix the build.");
+  const cards = () => w.store.threadMessageIds(first.id).flatMap((id) => w.store.questionsOf(id));
+  await until("the card", () => (w.look(), cards().length === 1));
+  w.set({ prompts: [BASH], revokedBefore: Date.now() });
+  await Bun.sleep(400);
+  w.look();
+  expect(cards().map((q) => q.state)).toEqual(["open"]);
+  expect(startsOn(w, "--resume")).toEqual([]);
+  await answerCard(w, first.id);
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toEndWith("[Bash ran]");
+  expect(cards()).toHaveLength(1);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
+
+test("a machine that slept through the renewal wakes with the old process: the next message is answered in a new one, told once", async () => {
+  const { w, first, machine } = await idleAgent();
+  w.boat.sleep(machine);
+  await until("asleep", () => w.boat.machines.get(machine)!.state === "archived");
+  w.set({ revokedBefore: Date.now() });
+  reply(w, first.id, "Are you there?");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  expect(saysSignIn(w, first.id)).toEqual([]);
 }, 60_000);
 
 test("the process with the old sign-in is gone: the next message resumes the same conversation in a new one, told once", async () => {
@@ -394,7 +426,7 @@ test("Stop while it waits for the sign-in ends the wait: nothing starts after it
   expect(timesTold(w, "Fix the build.")).toBe(1);
 }, 60_000);
 
-test("the Inbox stops while it waits for the sign-in: the next one goes on with the wait, and the turn goes again once", async () => {
+test("the Inbox stops while it waits for the sign-in: the next one goes on with the wait, and the message is told once", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });
   const first = w.begin("Fix the build.");
@@ -408,7 +440,7 @@ test("the Inbox stops while it waits for the sign-in: the next one goes on with 
   await answered(w, first.id, 1);
   await idle(w, first.id);
   await Bun.sleep(500);
-  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
   expect(saysSignIn(w, first.id)).toEqual([]);
 }, 60_000);
 
