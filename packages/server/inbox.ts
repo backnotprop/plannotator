@@ -429,7 +429,7 @@ import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
 import { macMemoryOf, macSysctl, readComputerLoad } from "./inbox-computer-load";
 import { createUsageRefresh } from "./inbox-usage-refresh";
 import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-usage";
-import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
+import { launchDataDirArg, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
 import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
@@ -578,6 +578,7 @@ import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-c
 import { createInboxAgentClose, type AgentOwes, type InboxAgentCloseDeps } from "./inbox-agent-close";
 import { createInboxHerdr, inboxHerdrSocket } from "./inbox-herdr";
 import { runsInReader, type InboxRunsInReader } from "./inbox-runs-in";
+import { createInboxSessionReopen } from "./inbox-session-reopen";
 import { COORDINATOR_LOOK_REUSE_MS, COORDINATOR_RECONNECT_MS, createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coordinator-answer";
@@ -6632,6 +6633,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? grokStartedWake.waits(session) ?? acpTableStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
+    reopen: async (threadId, sessions) => {
+      const thread = store.thread(threadId);
+      return thread ? sessionReopen(thread.messages, thread.project.root, sessions) : {};
+    },
     sessionOff: offHold,
     uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...grokStartedWake.uncertainItems(session), ...acpTableStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
@@ -8094,6 +8099,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       orcaChat: (session) => orcaWake.chatOf(session),
       cloud: (session) => cloudAgents.agent(session) !== null || cloudMoves.movedOf(session)?.state === "there",
     });
+  const sessionReopen = createInboxSessionReopen({
+    environment: agentEnvironment,
+    dataDir: launchDataDirArg({ dataDir, homeDir: agentEnvironment.homeDir }),
+    displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
+    polls: (session) => live.pollsFor(session),
+    runs: (session, host) =>
+      host === INBOX_QWEN_HOST ? qwenWake.status(session) === "alive" : host === INBOX_ANTIGRAVITY_HOST ? antigravityHandovers.holds(session) : host === INBOX_CODEX_HOST && codexRollouts.busyOf(session) === true,
+    runtimeOf: (session) => live.runtimeOfSession(session),
+    folderOf: (session) => live.workFolderOf(session),
+    runsIn: (session, host) => runsInNow()(session, host),
+    elsewhere: (session) => (store.sessionMachine(session) ?? "here") !== "here",
+    launched: (session) => launch.launchedSessions().get(session) ?? null,
+    claudeDirs: () => claudeDirsHere(),
+  });
   // For its commands: the thread's own agent. The watch keeps the last writer, so a reviewer's report in a busy author's
   // thread is told when the reviewer rests, not when the author does.
   const commandReads = { ...coordinatorReads, threadAgent: threadAgents.now };
