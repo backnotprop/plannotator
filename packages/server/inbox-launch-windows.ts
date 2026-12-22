@@ -57,6 +57,11 @@ export function powerShellInFolder(folder: string, command: string): string {
   return `Set-Location -LiteralPath ${powerShellLiteral(folder)}; if ($?) { ${command} }`;
 }
 
+export function powerShellOnceEnded(pid: number, command: string, opened?: string): string {
+  const mark = opened ? `New-Item -ItemType File -Force -Path ${powerShellLiteral(opened)} | Out-Null; ` : "";
+  return `${mark}Wait-Process -Id ${pid} -ErrorAction SilentlyContinue; ${command}`;
+}
+
 /** A PowerShell line that runs the program `argv[0]` with the rest as its arguments, and exits with its exit code. */
 export function powerShellCommandLine(argv: readonly string[]): string {
   const [program = "", ...args] = argv;
