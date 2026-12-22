@@ -106,6 +106,25 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(rowIds()).toEqual(['wait', 'pin']);
   });
 
+  test('pins that change places among themselves do not sort Priority again', () => {
+    const pinned = { priority: { person: true, at: T(1), ask: null } };
+    const pin = (id: string) => ({ ...ranked(id), pinned: true });
+    const far = (id: string, at: number) => row(id, at, 'quiet', { machine: FAR, ...pinned });
+    const world = (rows: InboxListRow[], ranking: InboxRankedThread[]) => {
+      const now = model(rows, ranking);
+      draw({ latest: now, shown: now, sort: { epoch: 1, keep: null }, marks: ['priority', 'priority-items'] });
+      return rowIds();
+    };
+    const [p, q] = [row('p', 5, 'quiet', { machine: SELF, ...pinned }), row('q', 4, 'quiet', { machine: SELF, ...pinned })];
+    const [a, b] = [row('a', 9, 'waiting', { machine: SELF }), row('b', 8, 'waiting', { machine: SELF })];
+    const first = world([a, b, p, q, far('x', 3), far('y', 2)], [pin('p'), pin('q'), ranked('a'), ranked('b')]);
+    expect(first.slice(-2)).toEqual(['a', 'b']);
+    // A pin's `blocks` changed, and the ranked threads moved with it.
+    expect(world([a, b, p, q, far('x', 3), far('y', 2)], [pin('q'), pin('p'), ranked('b'), ranked('a')])).toEqual(first);
+    // A message in the older computer's pin.
+    expect(world([a, b, p, q, far('y', 12), far('x', 3)], [pin('p'), pin('q'), ranked('b'), ranked('a')])).toEqual(first);
+  });
+
   test('a thread opened here that an agent asked in since, already read elsewhere, is said to be new', () => {
     const shown = model([row('wait', 9), row('opened', 1, 'quiet')], []);
     const latest = model([row('wait', 9), row('opened', 12, 'waiting')], []);
