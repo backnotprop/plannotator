@@ -2955,7 +2955,7 @@ export class InboxStore {
     if (before.some((pin) => !kept.some((k) => k.thread_id === pin.thread_id))) this.pinsChanged();
   }
 
-  private isThreadRoot(threadId: string): boolean {
+  isThreadRoot(threadId: string): boolean {
     return this.messageThread(threadId) === threadId;
   }
 
@@ -10661,7 +10661,11 @@ export class InboxStore {
       for (const id of inboxCommentPictureUploads(record.annotation)) out.add(id);
     }
     // A waiting pick's files too (a picture pasted into a question card's answer).
-    for (const id of this.messageQuestions.keys()) for (const record of this.questionRecords(id)) if (record.sent_revision !== record.revision) for (const upload of answerFileUploads(record.answer)) out.add(upload);
+    for (const id of this.answerPictures) {
+      if (!this.unsentAnswers.has(id)) continue;
+      const record = this.questions.get(id);
+      if (record && record.sent_revision !== record.revision) for (const upload of answerFileUploads(record.answer)) out.add(upload);
+    }
     return out;
   }
 

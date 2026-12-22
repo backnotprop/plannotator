@@ -37,8 +37,9 @@ import {
   type InboxDraftTo,
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
+import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
-import { readInboxUpload } from "./uploads";
+import { inboxUploadIdsIn, readInboxUpload } from "./uploads";
 
 export const INBOX_DRAFTS_DIR = "drafts";
 /** The longest thread name a draft keeps while the person types (a Send takes at most INBOX_THREAD_NAME_MAX). */
@@ -132,9 +133,9 @@ export function inboxDraftsBytes(inboxDirPath: string): number {
   return total;
 }
 
-/** The uploads every draft names: the upload sweep keeps them. */
-export function inboxDraftUploadIds(inboxDirPath: string): Set<string> {
-  return new Set(listInboxDrafts(inboxDirPath).flatMap((draft) => draft.files.map((file) => file.upload_id)));
+/** The upload ids each draft's file names anywhere in it, one that no longer parses too: the upload sweep keeps them. */
+export function inboxDraftUploadFiles(inboxDirPath: string): FolderFiles<string[]> {
+  return new FolderFiles(draftsDir(inboxDirPath), (name) => name.endsWith(".json"), inboxUploadIdsIn);
 }
 
 const short = (value: unknown, field: string, nullable: boolean): string | null => {

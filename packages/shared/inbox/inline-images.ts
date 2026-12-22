@@ -42,7 +42,7 @@ import { rename, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { inboxAttachmentId, type InboxAttachment, type InboxInlineImage } from "@plannotator/core/inbox-types";
-import { inboxBlobPath, inboxBlobsDir } from "./attachments";
+import { holdInboxSentBlob, inboxBlobPath, inboxBlobsDir } from "./attachments";
 import { inboxImageBlobStored } from "./blob-copies";
 import { captureInboxInlineMedia } from "./inline-media-capture";
 import { inboxMessageImageRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync } from "./message-images";
@@ -153,6 +153,7 @@ export async function captureInboxInlineImages(inboxDirPath: string, input: Capt
         continue;
       }
       const path = inboxBlobPath(inboxDirPath, media.sha256);
+      holdInboxSentBlob(media.sha256);
       const temp = media.temp;
       try {
         // No temp: the record names the attached twin's blob (the message's own record keeps it).
@@ -178,6 +179,7 @@ export async function captureInboxInlineImages(inboxDirPath: string, input: Capt
     }
     const sha256 = createHash("sha256").update(read.bytes).digest("hex");
     const path = inboxBlobPath(inboxDirPath, sha256);
+    holdInboxSentBlob(sha256);
     try {
       // Staged even when the blob exists now: a deletion's sweep may remove it before the
       // record that will use it is written, and `commit` then puts this copy in its place.

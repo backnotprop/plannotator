@@ -112,6 +112,21 @@ The release is driven by the same selectors and routes as this build. When one o
 
 `bun scripts/inbox-perf/start.ts --root <seed root> --far <smaller seed root>` starts one sandboxed Inbox as an update does and measures each of its first `--minutes` (15) from the process's first moment: time blocked, longest block, when the list first answered, and what the index and compaction children did. `--index older` (the default) leaves another version's saved index on disk, `own` this build's, `none` none. Seed it with `--preset lopsided`, the shape months of use leave: most of the history in one project, a 2,000-message thread, about 90 MB of typed answers, 810 ghost-thread messages nobody took. The even `huge` preset hides what such a store does and overstates per-launch work.
 
+## The upload sweep
+
+```sh
+bun scripts/inbox-perf/upload-sweep.ts --root /tmp/inbox-perf/seed-medium
+```
+
+It adds 8,000 expired uploads (half named by a draft), 4,000 drafts, 20,000 blobs and 13,334 blob copies (half with no blob) to a copy of the seeded world, then times compose's own sweep twice. 2026-12-22, M-series Mac, medium preset, three runs each:
+
+| | main (synchronous) | async, deciding before it deletes (PR 6113) | now |
+|---|---|---|---|
+| 4,000 uploads and 6,667 copies to delete: longest block | 1,507 to 1,635 ms | 69 to 101 ms | 57 to 88 ms |
+| the same: whole sweep | 1.5 to 1.6 s | 1.5 to 1.9 s | 5.6 to 5.8 s |
+| nothing to delete: longest block | 198 to 234 ms | 62 to 75 ms | 17 to 18 ms |
+| the same: whole sweep | 0.2 s | 0.3 s | 0.2 s |
+
 ## 4. Tables
 
 ```sh
