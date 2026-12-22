@@ -295,6 +295,8 @@ export class InboxMessageIndexes {
   readonly blobs = new Counted();
   /** Attachment and inline image ids to the messages that carry them (`attachment`), nearly always one. */
   readonly attachments = new Map<string, string[]>();
+  /** The host each session was last named with, by its own message or a person's `to` or tag (only added to; `hostOfSession`). */
+  readonly sessionHosts = new Map<string, string>();
   /** Sessions an agent wrote as here, with no machine (`sessionMachine`). */
   readonly sessionsHere = new Counted();
   /** Sessions a person's root names with no machine (`sessionMachine`'s `rootsHere`). */
@@ -578,8 +580,10 @@ export class InboxMessageIndexes {
       this.agentSessions.change(key, by);
       if (message.wakes === true) this.wokeSessions.change(key, by);
       if (message.wakes === true && !ghostSay) this.wakingSessions.change(key, by);
+      if (by === 1 && author.host) this.sessionHosts.set(author.session, author.host);
     }
     if (author.kind !== "agent" || ghostSay) {
+      if (by === 1) for (const named of [message.to, ...(message.tags ?? [])]) if (named?.host) this.sessionHosts.set(named.session, named.host);
       if (message.to?.host) this.wakingSessions.change(hostSession(message.to.host, message.to.session), by);
       if (message.tags) for (const tag of message.tags) if (tag.wakes && tag.host) this.wakingSessions.change(hostSession(tag.host, tag.session), by);
     }

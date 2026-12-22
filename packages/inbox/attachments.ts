@@ -15,9 +15,11 @@ import { codeFenceFor } from '@plannotator/core/markdown-structure';
 import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 import { cutText, sliceText } from '@plannotator/core/inbox-questions';
 import {
+  formatInboxVideoStretch,
   formatInboxVideoTime,
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
+  readInboxVideoEnd,
   readInboxVideoTime,
   inboxVideoMarkOf,
   inboxVideoMarkWords,
@@ -415,10 +417,13 @@ export function videoFrameName(name: string, time: number): string {
  * A comment at a moment of a video (contract 4): `blockId: "video"`,
  * `inboxVideo: { time }` in seconds, `inboxVideo.mark` where on the frame it
  * points (a pin or a line, decision 0046), and the frame the window grabbed
- * (the mark drawn on it) as `images[0]`.
+ * (the mark drawn on it) as `images[0]`. On a stretch, `inboxVideo.end` is
+ * where it ends and its last frame is `images[1]`.
  */
-export function videoCommentAnnotation(input: { id: string; name: string; time: number; text: string; frame?: ImageAttachment | null; mark?: InboxVideoMark | null; author?: string; createdA?: number }): Annotation {
+export function videoCommentAnnotation(input: { id: string; name: string; time: number; end?: number | null; text: string; frame?: ImageAttachment | null; endFrame?: ImageAttachment | null; mark?: InboxVideoMark | null; author?: string; createdA?: number }): Annotation {
   const time = videoTimeOf(input.time);
+  const end = input.end != null && videoTimeOf(input.end) > time ? videoTimeOf(input.end) : null;
+  const frames = [input.frame, end === null ? null : input.endFrame].filter((frame) => frame != null);
   return {
     id: input.id,
     blockId: INBOX_VIDEO_BLOCK_ID,
@@ -426,11 +431,11 @@ export function videoCommentAnnotation(input: { id: string; name: string; time: 
     endOffset: 0,
     type: AnnotationType.COMMENT,
     text: input.text,
-    originalText: `${input.name} at ${formatInboxVideoTime(time)}`,
+    originalText: `${input.name} at ${formatInboxVideoStretch(time, end)}`,
     createdA: input.createdA ?? Date.now(),
     ...(input.author ? { author: input.author } : {}),
-    ...(input.frame ? { images: [input.frame] } : {}),
-    inboxVideo: { time, ...(input.mark ? { mark: input.mark } : {}) },
+    ...(frames.length > 0 ? { images: frames } : {}),
+    inboxVideo: { time, ...(end !== null ? { end } : {}), ...(input.mark ? { mark: input.mark } : {}) },
   } as Annotation;
 }
 
@@ -445,10 +450,22 @@ function secondsLabel(seconds: number): string {
   return `${Number.isInteger(tenths) ? tenths : tenths.toFixed(1)} s`;
 }
 
-/** The location line the export prints under a video comment: "At 1:42 (102.4 s of 7:41)" (without "of …" when the length is unknown); a mark on the frame follows it. */
-export function videoLocationLine(time: number, durationMs?: number, mark?: InboxVideoMark | null): string {
+/** The location line the export prints under a video comment: "At 1:42 (102.4 s of 7:41)" (without "of …" when the length is unknown), or a stretch, "From 0:42 to 0:51 (42.3 s to 51 s of 7:41)"; a mark on the (first) frame follows it. */
+export function videoLocationLine(time: number, durationMs?: number, mark?: InboxVideoMark | null, end?: number | null): string {
   const of = typeof durationMs === 'number' && durationMs > 0 ? ` of ${formatInboxVideoTime(durationMs / 1000)}` : '';
-  return `At ${formatInboxVideoTime(time)} (${secondsLabel(time)}${of})${mark ? `, ${inboxVideoMarkWords(mark)}` : ''}`;
+  const when = end == null ? `At ${formatInboxVideoTime(time)} (${secondsLabel(time)}` : `From ${formatInboxVideoStretch(time, end)} (${secondsLabel(time)} to ${secondsLabel(end)}`;
+  return `${when}${of})${mark ? `, ${inboxVideoMarkWords(mark)}` : ''}`;
+}
+
+/** What an agent is told of a stretch whose frames could not be read (a slow linked computer): it has the times alone. */
+function stretchFramesMissing(annotation: Annotation): string {
+  const [time, end] = [readInboxVideoTime(annotation), readInboxVideoEnd(annotation)];
+  if (time === null || end === null) return '';
+  const frames = (annotation.images ?? []).filter((image) => / at [\d:]+(, marked up)?$/.test(image.name));
+  if (frames.length >= 2) return '';
+  if (frames.length === 0) return '; no frames could be read';
+  const first = frames[0]!.name.replace(/, marked up$/, '').endsWith(` at ${formatInboxVideoTime(time)}`);
+  return `; no frame of its ${first ? 'end' : 'start'} could be read`;
 }
 
 /** A comment on a guided review's diff, as the review app made it, or null for an attachment's annotation. */
@@ -1012,7 +1029,7 @@ export function attachmentFeedback(
   if (records.length === 0) return '';
   const messages = messageFeedback(records, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
   const inlineNouns = new Set<'image' | 'video' | 'sound'>();
-  const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
+  const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number; film: boolean } }>();
   for (const record of records) {
     // Comments on a guided review's diff go in their own section, after the files'; a message's text has its own, before them.
     if (record.guide || record.message || record.live) continue;
@@ -1043,7 +1060,7 @@ export function attachmentFeedback(
         annotations: [],
         blocks: kind === 'code' ? [] : attachmentBlocks(kind, text, attachment.name),
         // A video's or a recording's comments are at moments.
-        ...(kind === 'video' || kind === 'audio' ? { video: { durationMs: attachment.duration_ms } } : {}),
+        ...(kind === 'video' || kind === 'audio' ? { video: { durationMs: attachment.duration_ms, film: kind === 'video' } } : {}),
       };
       groups.set(label, group);
     }
@@ -1062,7 +1079,7 @@ export function attachmentFeedback(
       const durationMs = group.video.durationMs;
       group.annotations = [...group.annotations].sort(compareVideoTimes).map((annotation, index) => {
         const time = readInboxVideoTime(annotation);
-        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: videoLocationLine(time, durationMs, inboxVideoMarkOf(annotation)) } : {}) } as Annotation;
+        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: `${videoLocationLine(time, durationMs, inboxVideoMarkOf(annotation), readInboxVideoEnd(annotation))}${group.video!.film ? stretchFramesMissing(annotation) : ''}` } : {}) } as Annotation;
       });
     }
   }

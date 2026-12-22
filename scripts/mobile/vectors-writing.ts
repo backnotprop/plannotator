@@ -22,7 +22,7 @@
  */
 import type { InboxAck, InboxMessageWire, InboxTag } from '../../packages/core/inbox-types';
 import type { TaggableModel } from '../../packages/inbox/api';
-import { tagDeliveryLine, tagName, tagOptions, tagPickedWords, tagsToSend } from '../../packages/inbox/tags';
+import { recipientTag, tagDeliveryLine, tagName, tagOptions, tagPickedWords, tagsToSend } from '../../packages/inbox/tags';
 import { ackPillLine } from '../../packages/inbox/thread/ackLine';
 import { takeBackOffered } from '../../packages/inbox/takeBack';
 import { reactionSpeech } from '../../packages/inbox/components/ReactionTray';
@@ -52,10 +52,10 @@ export function writingVectors(about: string): unknown {
   const fixture = JSON.parse(readRepoText(WRITING_FIXTURE)) as Fixture;
   const taggable = fixture.taggable.map((input) => {
     const options = tagOptions(input.model, input.owner, input.project, time);
-    // Each row tagged in turn, the owner among them: the reply's tags leave the owner out, in the order typed.
+    // Each row tagged in turn, the owner among them: the reply's tags leave the owner out, in the order typed; it goes as `recipient_tag`.
     const owner = input.owner ?? input.model.owner?.session ?? null;
     const send = tagsToSend([...options.map((o) => o.id)].reverse(), options, owner);
-    return { ...input, options: options.map((o) => ({ ...o, picked: tagPickedWords(o) })), send: { order: [...options.map((o) => o.id)].reverse(), owner, tags: send } };
+    return { ...input, options: options.map((o) => ({ ...o, picked: tagPickedWords(o) })), send: { order: [...options.map((o) => o.id)].reverse(), owner, tags: send, ...recipientTag([{ id: '', owner }], options.map((o) => o.id), new Map(), options) } };
   });
   const triggers = fixture.triggers.map((input) => ({ ...input, trigger: mentionTrigger(input.text, input.caret) }));
   const picks = fixture.picks.map((input) => {

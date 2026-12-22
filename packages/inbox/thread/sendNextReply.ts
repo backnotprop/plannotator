@@ -15,7 +15,7 @@ import { latestBy } from '../replyRecipients';
 import { sendFailure } from '../sendFailure';
 import { sendTargetsOf, wordsMessage } from '../sendTargets';
 import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
-import { sendTagsByTarget, type TagOption } from '../tags';
+import { recipientTag, sendTagsByTarget, type TagOption } from '../tags';
 import { replyWordsWithMentions } from '../threadMentions';
 import { newUuid } from '../uuid';
 import { pendingReply } from './pendingReply';
@@ -33,6 +33,8 @@ interface NextReply {
   pending: ReadonlyMap<string, QuestionAnswer | null>;
   saves: PickQueue;
   tags: readonly string[];
+  /** The picks that stand in the words, the reply's own agent among them. */
+  typedTags: readonly string[];
   tagOptions: readonly TagOption[] | null;
   mode: TagMode;
   skillFilter: Parameters<typeof inboxSkillsBlock>[3];
@@ -61,7 +63,9 @@ export function sendNextReply(next: NextReply) {
   const plain = targets.at(-1)!;
   if (carries && (!plain.questions.length || to)) parts.push({ ...plain, questions: [] });
   const owner = target.author.kind === 'agent' ? target.author.session : null;
-  const tags = sendTagsByTarget([{ id: preview.key, owner: recipient?.session ?? owner ?? null }], next.tags, new Map(), next.tagOptions, next.mode).get(preview.key);
+  const tagTargets = [{ id: preview.key, owner: recipient?.session ?? owner ?? null }];
+  const ownTag = recipientTag(tagTargets, next.typedTags, new Map(), next.tagOptions);
+  const tags = sendTagsByTarget(tagTargets, next.tags, new Map(), next.tagOptions, next.mode).get(preview.key);
   const expanded = replyWordsWithMentions(shown.thread_id, words);
   const requests = parts.map(({ message, questions }, index) => {
     const last = index === parts.length - 1;
@@ -78,6 +82,7 @@ export function sendNextReply(next: NextReply) {
       ...(last && quote ? { quote } : {}),
       ...(last && uploads.length && !files.waiting.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
       ...(last && tags?.length ? { tags } : {}),
+      ...(last ? ownTag : {}),
       ...(last && carries && to ? { to } : {}),
       ...(last && !next.linked ? { with_thread: true } : {}),
     };

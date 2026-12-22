@@ -963,6 +963,33 @@
             "additionalProperties": true
           }
         },
+        "recipient_tag": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "session",
+            "label"
+          ],
+          "additionalProperties": true
+        },
         "to": {
           "type": "object",
           "properties": {
@@ -7127,6 +7154,9 @@
             "$ref": "#/$defs/InboxTag"
           }
         },
+        "recipient_tag": {
+          "$ref": "#/$defs/InboxRecipientTag"
+        },
         "handoff": {
           "anyOf": [
             {
@@ -8307,6 +8337,34 @@
       },
       "required": [
         "emoji"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxRecipientTag": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "session",
+        "label"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

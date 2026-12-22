@@ -1301,6 +1301,11 @@ export interface InboxMessage {
    */
   tags?: InboxTag[];
   /**
+   * The agent the message goes to anyway (on a hand-off, also the one it was taken from), when the person picked it
+   * with `@` too: who that `@label` in the words means. Beside `tags`, never in them: each of those is handed the message, and nothing wakes or shows this one.
+   */
+  recipient_tag?: InboxRecipientTag;
+  /**
    * On a person's reply that handed the thread to another session (the reply
    * box's "Hand off instead", approval "inbox-tag-handoff", option A2): the
    * reply's `to` is the new owner, and every later reply in the thread goes
@@ -1464,6 +1469,9 @@ export interface InboxTag {
   /** In a swarm's ghost thread: this member's own cloud wake (elsewhere a message has one, `InboxMessage.cloud_wake`). */
   cloud_wake?: InboxCloudWake | null;
 }
+
+/** `InboxMessage.recipient_tag`. */
+export type InboxRecipientTag = Pick<InboxTag, "host" | "session"> & { label: string };
 
 /** How many sessions one reply may tag: any number (through 0.28.61, at most 8, for no stated reason). Kept so an importer still builds. */
 export const INBOX_TAGS_MAX = Number.POSITIVE_INFINITY;
@@ -3415,8 +3423,8 @@ export interface InboxThread {
   /** A New review on local changes started this thread: its first message is the box's words, not the person's own. */
   review_started?: true;
   /**
-   * The window's read only, with Code review on: the pull requests the person handed to this thread (their list
-   * keys). Its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent otherwise.
+   * The window's read only: the pull requests the person handed to this thread (their list keys). With Code review on,
+   * its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent when none.
    */
   pull_keys?: string[];
   /** The window's read only: the thread is in Priority because an agent added it (`InboxPriorityEntry.by`), and when. */
