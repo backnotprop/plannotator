@@ -173,13 +173,36 @@ test('Remove drops a ranked row that still asks at once, and Undo brings it back
   await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual(whole);
   for (const id of [ids.stopped, ids.linked]) {
     await listRow(page, id).locator('[data-thread-id]').click({ button: 'right' });
-    await page.locator('[data-row-menu] [data-row-action="priority-remove"]').click();
-    await expect(page.locator('[data-inbox-toast]')).toContainText('Removed from Priority');
+    const remove = page.locator('[data-row-menu] [data-row-action="priority-remove"]');
+    await expect(remove).toHaveText('Clear its ranking');
+    if (id === ids.stopped) await page.screenshot({ path: join(shots, 'stays-menu.png') });
+    await remove.click();
+    await expect(page.locator('[data-inbox-toast]')).toContainText('Back in its usual place');
     await expect.poll(async () => (await drawn(page)).slice(0, 3)).toEqual(whole.filter((one) => one !== id).slice(0, 3));
     await expect(listRow(page, id)).toBeVisible();
-    if (id === ids.stopped) await page.screenshot({ path: join(shots, 'removed-rank.png') });
+    if (id === ids.stopped) await page.screenshot({ path: join(shots, 'stays-toast.png') });
     await page.locator('[data-inbox-toast] [data-toast-undo]').click();
     await expect.poll(() => drawn(page)).toEqual(whole);
+  }
+});
+
+test('a ranked thread with nothing to answer, here and on a linked computer: Remove from Priority says so and the row leaves', async ({ browser }) => {
+  const page = await open(browser);
+  const send = async (agent: SimAgent, m: Machine, session: string, subject: string) =>
+    String((await agent.send({ project_path: scratchProject(join(m.root, 'code'), 'harbor-plans'), subject, body: 'The plan is in the thread. Please look it over.', agent_session: session, priority: { why: 'the cleanup starts once you have read it', urgency: 'low' } } as Parameters<SimAgent['send']>[0])).thread_id);
+  const plain = [await send(agents[0]!, desk, 'ses_plan', 'Cleanup plan for the previews'), await send(agents[1]!, tower, 'ses_plan_far', 'Cleanup plan for the caches')];
+  await expect.poll(async () => (await ranking()).filter((id) => plain.includes(id)).length, { timeout: 30_000 }).toBe(2);
+  await page.reload();
+  for (const id of plain) {
+    await expect(listRow(page, id)).toBeVisible({ timeout: 15_000 });
+    await listRow(page, id).locator('[data-thread-id]').click({ button: 'right' });
+    const remove = page.locator('[data-row-menu] [data-row-action="priority-remove"]');
+    await expect(remove).toHaveText('Remove from Priority');
+    if (id === plain[0]) await page.screenshot({ path: join(shots, 'leaves-menu.png') });
+    await remove.click();
+    await expect(page.locator('[data-inbox-toast]')).toContainText('Removed from Priority');
+    await expect(listRow(page, id)).toHaveCount(0);
+    if (id === plain[0]) await page.screenshot({ path: join(shots, 'leaves-toast.png') });
   }
 });
 
