@@ -164,6 +164,7 @@ test("a scheduled reply's files survive the upload sweep for as long as it waits
     server.stop();
     server = await startInboxServer({ dataDir, phones: false });
     servers.push(server);
+    await server.uploadsSwept;
   };
   const base = () => `http://127.0.0.1:${server.port}`;
   const post = (path: string, body: Record<string, unknown>) =>

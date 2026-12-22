@@ -5,7 +5,6 @@
  * tells the server when a picture blob is stored, and removes a copy once its blob is gone.
  */
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { access, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { inboxBlobPath } from "./attachments";
 
@@ -84,59 +83,21 @@ export function removeOrphanInboxBlobCopies(inboxDirPath: string, now = Date.now
   } catch {
     return;
   }
-  for (const name of names) {
-    const match = INBOX_BLOB_COPY_RE.exec(name);
-    try {
-      if (TEMP_RE.test(name)) {
-        if (now - statSync(join(dir, name)).mtimeMs >= TEMP_STALE_MS) unlinkSync(join(dir, name));
-        continue;
-      }
-      if (!match || existsSync(inboxBlobPath(inboxDirPath, match[1]!))) continue;
-      unlinkSync(join(dir, name));
-    } catch {
-      // Already gone.
-    }
-  }
+  for (const name of names) removeInboxBlobCopyIfOrphan(inboxDirPath, name, now);
 }
 
-/**
- * Non-blocking `removeOrphanInboxBlobCopies`: uses `node:fs/promises` and checks `liveBlobs` (the blob directory
- * listing already read by the upload sweep) in memory instead of calling `existsSync` per copy.
- */
-export async function removeOrphanInboxBlobCopiesAsync(
-  inboxDirPath: string,
-  now = Date.now(),
-  liveBlobs?: ReadonlySet<string>,
-): Promise<void> {
-  const dir = inboxBlobCopiesDir(inboxDirPath);
-  let names: string[];
+/** Remove this one of the copies folder's files when its blob is no longer on disk, or when it is a stale temp. */
+export function removeInboxBlobCopyIfOrphan(inboxDirPath: string, name: string, now: number): void {
+  const path = join(inboxBlobCopiesDir(inboxDirPath), name);
+  const match = INBOX_BLOB_COPY_RE.exec(name);
   try {
-    names = await readdir(dir);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    const match = INBOX_BLOB_COPY_RE.exec(name);
-    try {
-      if (TEMP_RE.test(name)) {
-        if (now - (await stat(join(dir, name))).mtimeMs >= TEMP_STALE_MS) await unlink(join(dir, name));
-        continue;
-      }
-      if (!match) continue;
-      const sha = match[1]!;
-      if (liveBlobs) {
-        if (liveBlobs.has(sha)) continue;
-      } else {
-        try {
-          await access(inboxBlobPath(inboxDirPath, sha));
-          continue;
-        } catch {
-          // Blob is gone; remove orphan copy.
-        }
-      }
-      await unlink(join(dir, name));
-    } catch {
-      // Already gone.
+    if (TEMP_RE.test(name)) {
+      if (now - statSync(path).mtimeMs >= TEMP_STALE_MS) unlinkSync(path);
+      return;
     }
+    if (!match || existsSync(inboxBlobPath(inboxDirPath, match[1]!))) return;
+    unlinkSync(path);
+  } catch {
+    // Already gone.
   }
 }

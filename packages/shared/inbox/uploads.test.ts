@@ -13,7 +13,7 @@ import { inboxBlobPath, inboxBlobsDir } from "./attachments";
 import { inboxBlobCopiesDir, inboxBlobCopyPath } from "./blob-copies";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
-import { INBOX_UPLOAD_KEEP_MS, inboxUploadAttachments, listInboxUploads, receiveInboxUpload, sweepInboxUploads, sweepInboxUploadsAsync } from "./uploads";
+import { INBOX_UPLOAD_KEEP_MS, inboxUploadAttachments, listInboxUploads, receiveInboxUpload, sweepInboxUploads } from "./uploads";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -75,7 +75,7 @@ describe("uploads", () => {
       idempotency_key: "k",
       attachments: await inboxUploadAttachments(inbox, [sentBytes.upload_id], at(old)),
     });
-    const swept = sweepInboxUploads(inbox, { keep: () => new Set([drafted.upload_id]), usedBlobs: () => store.usedBlobs(), now });
+    const swept = await sweepInboxUploads(inbox, { keep: () => new Set([drafted.upload_id]), usedBlobs: () => store.usedBlobs(), now });
     expect(swept.sort()).toEqual([forgotten.upload_id, sentBytes.upload_id].sort());
     expect(listInboxUploads(inbox).map((u) => u.upload_id).sort()).toEqual([drafted.upload_id, fresh.upload_id].sort());
     expect(existsSync(inboxBlobPath(inbox, forgotten.sha256))).toBe(false);
@@ -93,13 +93,13 @@ describe("uploads", () => {
     const asked: string[] = [];
     const sweep = (later: number, keep: string[]) =>
       sweepInboxUploads(inbox, { keep: () => (asked.push("keep"), new Set(keep)), usedBlobs: () => (asked.push("blobs"), store.usedBlobs()), now: now + later });
-    expect(sweep(0, [])).toEqual([]);
+    expect(await sweep(0, [])).toEqual([]);
     expect(asked).toEqual([]);
     expect(existsSync(orphan)).toBe(false);
     // Old enough now: what keeps it is read, and the messages' files only once it goes.
-    expect(sweep(1, [fresh.upload_id])).toEqual([]);
+    expect(await sweep(1, [fresh.upload_id])).toEqual([]);
     expect(asked).toEqual(["keep"]);
-    expect(sweep(1, [])).toEqual([fresh.upload_id]);
+    expect(await sweep(1, [])).toEqual([fresh.upload_id]);
     expect(asked).toEqual(["keep", "keep", "blobs"]);
     expect(existsSync(inboxBlobPath(inbox, fresh.sha256))).toBe(false);
   });
@@ -117,7 +117,7 @@ describe("uploads", () => {
     expect(existsSync(attachments[0]!.path)).toBe(false);
   });
 
-  test("sweepInboxUploadsAsync forgets expired uploads, stale blob temps, and orphan blob copies while keeping drafted/used blobs and live copies", async () => {
+  test("the sweep forgets expired uploads, stale blob temps, and orphan blob copies while keeping drafted/used blobs and live copies", async () => {
     const { store, inbox } = world();
     const now = Date.parse("2026-10-14T12:00:00Z");
     const old = now - INBOX_UPLOAD_KEEP_MS - 60_000;
@@ -130,7 +130,7 @@ describe("uploads", () => {
     writeFileSync(orphanCopy, "orphan");
     writeFileSync(liveCopy, "live");
 
-    const swept = await sweepInboxUploadsAsync(inbox, { keep: () => new Set([drafted.upload_id]), usedBlobs: () => store.usedBlobs(), now });
+    const swept = await sweepInboxUploads(inbox, { keep: () => new Set([drafted.upload_id]), usedBlobs: () => store.usedBlobs(), now });
     expect(swept).toEqual([forgotten.upload_id]);
     expect(listInboxUploads(inbox).map((u) => u.upload_id).sort()).toEqual([drafted.upload_id, fresh.upload_id].sort());
     expect(existsSync(inboxBlobPath(inbox, forgotten.sha256))).toBe(false);
