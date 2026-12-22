@@ -231,7 +231,7 @@ test("with the Priority ranking on, an agent's priority is sent as its item, and
   };
   await run("on", ["priority-items"]);
   await run("off", ["priority-items"]);
-  expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"], blocked_by: [] } }, { item: true, priority: false }]);
+  expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"] } }, { item: true, priority: false }]);
   await expect(run("off", ["priority", "command-by"])).rejects.toThrow();
   expect(sent).toHaveLength(2);
 });

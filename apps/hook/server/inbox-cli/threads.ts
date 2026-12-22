@@ -202,7 +202,7 @@ export function rankedPriority(plain: Command<ThreadRef>): Command<ThreadRef> {
     ...plain,
     args: '<thread> [on|off] [--why <words>] [--urgency <u>] [--blocks "<a>; <b>"] [--blocked-by "<a>; <b>"]',
     flags: RANK_FLAGS,
-    help: `Rank a thread in Priority for what waits on the person there, or take your item back with off. --urgency: ${INBOX_PRIORITY_URGENCIES.join(", ")}. The person's own Priority is never changed by an agent.`,
+    help: `Rank a thread in Priority for what waits on the person there, or take your item back with off. On a thread another agent ranked, what you leave out stays as they wrote it. --urgency: ${INBOX_PRIORITY_URGENCIES.join(", ")}. The person's own Priority is never changed by an agent.`,
     example: 'priority msg_01JZ… on --why "The release waits on this answer" --urgency high --blocks "release 2.4; docs"',
     run: async (a, ctx) => {
       const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
@@ -213,7 +213,7 @@ export function rankedPriority(plain: Command<ThreadRef>): Command<ThreadRef> {
       const off = a.words[0] === "off";
       const why = flag("--why");
       const urgency = flag("--urgency");
-      const item = { ...(why ? { why } : {}), ...(urgency ? { urgency } : {}), blocks: list("--blocks"), blocked_by: list("--blocked-by") };
+      const item = { ...(why ? { why } : {}), ...(urgency ? { urgency } : {}), ...(flag("--blocks") !== null ? { blocks: list("--blocks") } : {}), ...(flag("--blocked-by") !== null ? { blocked_by: list("--blocked-by") } : {}) };
       await ctx.post(ref, { item: true, priority: off ? false : item });
       return {
         text: off ? `Took your item for ${labelOf(ref)} out of the Priority list.\n` : `${labelOf(ref)} is in the Priority list.\n`,

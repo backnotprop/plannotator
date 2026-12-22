@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { InboxRankedThread } from "@plannotator/core/inbox-types";
 import { mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
+import { checkPriorityItem } from "@plannotator/shared/inbox/priority";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { agentThreadsDoorAnswer } from "./inbox-far-find";
 import { farSendMessage } from "./inbox-far-send";
@@ -64,6 +65,17 @@ test("the person's own first, then urgency, how much it blocks, and age", async 
   c.store.setPriority(pinned, true);
   expect(await c.names()).toEqual(["pinned", "urgent", "wide high", "old high", "new high"]);
   expect((await c.list())[2]!.blocks).toEqual(["b", "c"]);
+});
+
+test("an agent that re-ranks another's item keeps the reasons it leaves out, and every agent reads them", async () => {
+  const c = computer();
+  const thread = await c.send("release", { why: "Bob's agent waits for this answer", urgency: "medium", blocks: ["Codex docs"], blocked_by: ["the audit"] });
+  const since = (await c.list())[0]!.since;
+  c.store.rankPriority(thread, checkPriorityItem({ urgency: "urgent" }), { host: "codex", session: "ses_b", name: "Codex" });
+  expect((await c.list())[0]).toMatchObject({ why: "Bob's agent waits for this answer", urgency: "urgent", blocks: ["Codex docs"], blocked_by: ["the audit"], since, by: { name: "Codex" } });
+  expect((await c.call("read_thread", { priority_list: true, agent_session: "ses_c" })).text).toContain("Why: Bob's agent waits for this answer\n   Blocks: Codex docs\n   Blocked by: the audit");
+  c.store.rankPriority(thread, checkPriorityItem({ blocks: [] }));
+  expect((await c.list())[0]!.blocks).toEqual([]);
 });
 
 test("an agent never undoes the person's pin, nor puts back what they took out until something new waits", async () => {

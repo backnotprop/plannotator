@@ -3509,7 +3509,7 @@ export class InboxStore {
 
   /**
    * An agent ranks a thread for what waits on the person there: the open questions of `messageId` (else of the thread),
-   * the blocking ones when any is, else the agent's last message. Writing it again keeps its age. Refused when nothing
+   * the blocking ones when any is, else the agent's last message. Writing it again keeps its age and whatever the new write leaves out. Refused when nothing
    * waits there, or while the person has taken the thread out.
    */
   rankPriority(threadId: string, input: InboxPriorityItemInput, by?: InboxLineBy, messageId?: string): InboxPriorityItem {
@@ -3523,14 +3523,15 @@ export class InboxStore {
     const blocking = waiting.filter((q) => q.stopped !== null || q.holds_up.length > 0);
     const questions = blocking.length > 0 ? blocking : waiting;
     const last = messageId ?? ids.findLast((id) => this.messages.get(id)?.author.kind === "agent");
-    const was = this.priorityState.items.find((e) => e.thread_id === threadId);
+    const kept = this.priorityState.items.find((e) => e.thread_id === threadId);
+    const was = kept && this.standingItem(kept) ? kept : undefined;
     const item: InboxPriorityItem = {
       thread_id: threadId,
-      at: was && this.standingItem(was) ? was.at : this.now().toISOString(),
-      why: input.why ?? questions[0]?.prompt ?? displayInboxSubject(root.subject ?? ""),
-      urgency: input.urgency ?? "medium",
-      blocks: input.blocks ?? [],
-      blocked_by: input.blocked_by ?? [],
+      at: was?.at ?? this.now().toISOString(),
+      why: input.why ?? was?.why ?? questions[0]?.prompt ?? displayInboxSubject(root.subject ?? ""),
+      urgency: input.urgency ?? was?.urgency ?? "medium",
+      blocks: input.blocks ?? was?.blocks ?? [],
+      blocked_by: input.blocked_by ?? was?.blocked_by ?? [],
       waits: questions.length > 0 ? questions.map((q) => `${q.message_id}/${q.key}`) : last ? [last] : [],
       ...(by ? { by } : {}),
     };
