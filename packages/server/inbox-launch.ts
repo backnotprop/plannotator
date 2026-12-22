@@ -1243,9 +1243,9 @@ export function createInboxLaunch(options: {
    * What waits for `session` from the person, oldest first: never the note that its questions moved (resolve_message's
    * `moved_to`), nor Ship's stop or closed line (`ship_note` `stop`). Those go to a session that comes on its own; they
    * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged. Nor the
-   * notice to an agent a coordinator's chat was taken from.
+   * notice to an agent a coordinator's chat was taken from, nor a reply that may have gone: no start sends it again.
    */
-  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && m.ship_note?.kind !== "stop" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
+  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && !store.unsure(m.id, session) && m.ship_note?.kind !== "stop" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
 
   /**
    * A turn waits for the session: the root or a reply is not taken yet, or it

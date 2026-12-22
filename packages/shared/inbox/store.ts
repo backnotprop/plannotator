@@ -168,7 +168,7 @@ import { inboxProjectLabels } from "./project-name";
 import { sameInboxSend } from "./send-same";
 import { inboxActivity, type InboxActivitySource } from "./activity";
 import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
-import { inboxClaimDirs } from "./claims";
+import { inboxClaimDirs, inboxWakeClaimed } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
 import { inboxAnswerStillHeld, inboxHeldReplyBody, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
 import { inboxWakeQuote } from "./wake-quote";
@@ -4829,13 +4829,14 @@ export class InboxStore {
     };
     // Who settled it, when that was not the agent it was for: the mark's read, else its own delivery's.
     const readBy = recipients ? null : (root.agent_checked_seq ?? 0) >= seqOf(lastReal) ? root.agent_checked_by : lastReal.delivery?.read_by;
+    const own = lastReal.delivery && (!lastReal.delivery.read_by || lastReal.delivery.read_by === root.agent_checked_by) ? lastReal.delivery : null;
     const sent =
       isPersonAuthor(lastReal.author)
         ? {
             at: lastReal.created_at,
             checked_at: recipients
               ? taggedChecked(recipients)
-              : (root.agent_checked_seq ?? 0) >= seqOf(lastReal)
+              : !own && (root.agent_checked_seq ?? 0) >= seqOf(lastReal)
                 ? (root.agent_checked_at ?? null)
                 : // Its recipient's own delivery or read, when the mark waits at a reply to another session.
                   (lastReal.delivery?.at ?? null),
@@ -6226,12 +6227,9 @@ export class InboxStore {
    */
   private moveUnreadTo(note: InboxMessage, from: string | null): void {
     if (!from || !note.to || from === note.to.session) return;
-    const checked = this.messages.get(note.thread_id)?.agent_checked_seq ?? 0;
-    const held = new Set(this.handover.handedTo(from));
     for (const message of this.threadMessages(note.thread_id)) {
       if (!isPersonAuthor(message.author) || message.delivery || message.launch || message.tidy || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !this.isOwner(message, from)) continue;
-      if (!message.to && checked >= (this.messageSeq.get(message.id) ?? 0)) continue;
-      if (held.has(message.id) || inboxClaimDirs(this.dir, message.id, from).some((dir) => existsSync(dir))) continue;
+      if (this.settledFor(message, from) || this.mayHaveGone(message.id, from) || inboxClaimDirs(this.dir, message.id, from).some((dir) => existsSync(dir))) continue;
       const { t3_wait: _wait, ...rest } = message;
       this.appendMessage({ ...rest, to: { host: note.to.host, session: note.to.session }, deliver_now_at: null, deliver_now_by: null, wait_started_at: null }, this.stamp());
     }
@@ -7371,7 +7369,8 @@ export class InboxStore {
    *
    * `delivered`: one reply reached `reader`, which says nothing of the ones
    * before it. The mark stops at the first it is still owed (`hiddenByMark`),
-   * and goes on past `upToSeq` over later ones that were delivered already.
+   * and goes on past `upToSeq` over later ones that were delivered already,
+   * whose reader and time stay their own.
    */
   markAgentChecked(threadId: string, upToSeq = Number.POSITIVE_INFINITY, at = this.stamp(), reader?: string | null, delivered = false): void {
     const root = this.messages.get(threadId);
@@ -7382,6 +7381,7 @@ export class InboxStore {
     const isNewcomer = () => (newcomer ??= this.newcomerTo(threadId, reader ?? null));
     let checked = 0;
     let lastChecked: InboxMessage | null = null;
+    let passed: InboxMessage | null = null;
     for (const id of this.memberIds(threadId)) {
       const seq = this.messageSeq.get(id) ?? 0;
       const message = this.messages.get(id);
@@ -7396,7 +7396,8 @@ export class InboxStore {
       // handed to its agent once it settles, with every click).
       if (seq > from && message.page_actions && !message.page_actions.settled_at && !message.taken_back_at) break;
       checked = Math.max(checked, seq);
-      lastChecked = message;
+      if (seq <= upToSeq) lastChecked = message;
+      else passed = message;
     }
     if (checked === 0 || (root.agent_checked_seq ?? 0) >= checked) {
       // The agent it was for read it after another did: it has it now, so the line goes back to Delivered.
@@ -7406,19 +7407,33 @@ export class InboxStore {
       }
       return;
     }
-    // Undefined when no other agent read it: an earlier read's name goes with the mark it moved.
-    const by = (lastChecked && this.readByAnother(lastChecked, reader)) || undefined;
+    // Undefined when no other agent read it: an earlier read's name goes with the mark it moved. A reply passed over
+    // keeps its own: this reader never had it.
+    const by = (passed ? passed.delivery?.read_by : lastChecked && this.readByAnother(lastChecked, reader)) || undefined;
     this.appendMessage({ ...root, agent_checked_seq: checked, agent_checked_at: at, agent_checked_by: by }, at);
   }
 
   /**
-   * Whether `session` still waits for this reply and the thread's mark alone would end that wait (`pendingFor`). Not a
-   * reply of answers only that a later one repeated to it (`recordAgentRead`): it has those.
+   * Whether `session` still waits for this reply and the thread's mark alone would end that wait (`pendingFor`).
    */
   private hiddenByMark(message: InboxMessage, session: string): boolean {
-    if (!this.settledByMark(message, session) || !this.pendingFor(message, session, { tags: false })) return false;
-    const repeated = message.read_by_agent?.session === session && message.own_words === "";
-    return !repeated || (message.attachments?.length ?? 0) > 0 || (message.review_comments_of?.length ?? 0) > 0;
+    return this.settledByMark(message, session) && this.pendingFor(message, session, { tags: false });
+  }
+
+  /** Whether `session` is done with this reply without its own delivery: the thread's mark passed it, or it has its answers. */
+  private settledFor(message: InboxMessage, session: string): boolean {
+    if (this.settledByMark(message, session) && (this.rootHead(message.thread_id)?.agent_checked_seq ?? 0) >= (this.messageSeq.get(message.id) ?? 0)) return true;
+    return this.answersHad(message, session);
+  }
+
+  /** Whether the Inbox's own wake sent this reply to `session`, or may have. */
+  private mayHaveGone(replyId: string, session: string): boolean {
+    return this.unsure(replyId, session) || this.handover.handedTo(session).includes(replyId) || inboxWakeClaimed(this.dir, replyId, session);
+  }
+
+  /** Whether a wake sent this reply to `session` without learning if it went: it is never sent again by itself. */
+  unsure(replyId: string, session: string): boolean {
+    return this.deliveryPresence?.uncertain?.(session, replyId) === true;
   }
 
   /** Whether the thread's agent-read mark settles this message for `session`; otherwise only its own delivery does. */
@@ -11589,14 +11604,12 @@ export class InboxStore {
       const root = this.messages.get(message.thread_id);
       if (!root || root.resolved_at === null || root.moved_to?.thread_id !== message.moved_note!.thread_id) return false;
     }
-    const seq = this.messageSeq.get(message.id) ?? 0;
     // A New message, or a reply the person sent to another session, is
     // settled only by its delivery to the session it names, never by another
     // agent's read; so is a reply that tags agents. One sent again (`sendAgain`) waits whatever was read.
     // So is the note telling a session its questions moved: no read shows it (it is never listed), so only its wake
     // to that session settles it.
-    if (this.settledByMark(message, session) && (this.rootHead(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
-    return true;
+    return !this.settledFor(message, session);
   }
 
   /** Whether a switch took the chat from this note's session after it was written. */
@@ -12175,19 +12188,50 @@ export class InboxStore {
    * reply sent that still stood when `reply` was sent.
    */
   private repliesRepeatedBy(reply: InboxMessage): string[] {
+    return [...new Set(this.answersRepeatedBy(reply).map((r) => r.sent_reply_id!))];
+  }
+
+  private answersRepeatedBy(reply: InboxMessage): InboxQuestionRecord[] {
     const seq = this.messageSeq.get(reply.id) ?? 0;
     const records = this.threadMessages(reply.thread_id).flatMap((m) => (m.author.kind === "agent" ? this.questionRecords(m.id) : []));
     const touched = new Set(records.filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id)).map((r) => r.message_id));
     if (touched.size === 0) return [];
-    const out = new Set<string>();
+    const out: InboxQuestionRecord[] = [];
     for (const r of records) {
       const by = r.sent_reply_id;
       if (!by || by === reply.id || r.answer === null || !touched.has(r.message_id) || (this.messageSeq.get(by) ?? 0) >= seq) continue;
       // Picked again before `reply` and not sent with it: `reply` left that answer out.
       if (r.revision !== r.sent_revision && (r.picked_at ?? "") < reply.created_at) continue;
-      out.add(by);
+      out.push(r);
     }
-    return [...out];
+    return out;
+  }
+
+  /**
+   * Whether `session` needs nothing more of this reply: it carries answers only, and each was answered again by a later
+   * reply or repeated in a later one the session has. A words, file, comment or action item in it is never repeated.
+   * The one rule for a wake (`pendingFor`), the mark (`hiddenByMark`) and a move (`settledFor`).
+   */
+  private answersHad(reply: InboxMessage, session: string): boolean {
+    if (!isPersonAuthor(reply.author) || reply.own_words !== "" || hasTags(reply) || reply.sent_again_to === session) return false;
+    const sent = [...(this.questionsByReply.get(reply.id) ?? [])].flatMap((id) => {
+      const record = this.questions.get(id);
+      return record && (record.sent_reply_id === reply.id || this.sentBefore.get(id)?.has(reply.id)) ? [record] : [];
+    });
+    if (sent.length === 0 || reply.handoff || reply.launch || reply.plan_result || reply.review_verdict || reply.attachment_verdict || (reply.review_comments_of?.length ?? 0) > 0) return false;
+    // An answer's own file is named in the answers section by its path.
+    if (reply.attachments?.some((file) => !reply.body.includes(file.path)) || inboxHeldReplyBody(reply.body) !== "") return false;
+    const seq = this.messageSeq.get(reply.id) ?? 0;
+    const standing = sent.filter((r) => r.sent_reply_id === null || (this.messageSeq.get(r.sent_reply_id) ?? 0) <= seq);
+    if (standing.length === 0) return true;
+    if (standing.some((r) => r.kind === "action")) return false;
+    const had = new Set<string>();
+    for (const later of this.threadMessages(reply.thread_id)) {
+      if (!isPersonAuthor(later.author) || later.taken_back_at || (this.messageSeq.get(later.id) ?? 0) <= seq) continue;
+      if (later.delivery?.session !== session && later.read_by_agent?.session !== session && !tagOf(later, session)?.delivery) continue;
+      for (const r of this.answersRepeatedBy(later)) had.add(r.id);
+    }
+    return standing.every((r) => had.has(r.id));
   }
 
   heldBy(message: InboxMessage): InboxHolder | null {
@@ -12571,7 +12615,8 @@ export class InboxStore {
    * settled, or a session that already took it through a tag, is refused as taken. What was saved earlier for the same
    * session goes with it, so none stays owed there with no line saying so. A move is a new delivery for the session it
    * reaches: an old claim on it does not stand. `claimAbandoned` (the server's stuck reading): an earlier one its
-   * session claimed and may still deliver (a claim it did not abandon) stays, so it never arrives twice.
+   * session claimed and may still deliver (a claim it did not abandon) stays, so it never arrives twice. So does one the
+   * Inbox's own wake sent or may have sent (`mayHaveGone`).
    */
   readdressMessage(
     messageId: string,
@@ -12639,7 +12684,7 @@ export class InboxStore {
       if (earlier.id === message.id) break;
       if (!isPersonAuthor(earlier.author) || earlier.delivery || isInboxNote(earlier) || earlier.tidy) continue;
       if (!from || owedTo(earlier) !== from || tookIt(earlier)) continue;
-      if (!earlier.to && checkedSeq >= (this.messageSeq.get(earlier.id) ?? 0)) continue;
+      if (this.settledFor(earlier, from) || this.mayHaveGone(earlier.id, from)) continue;
       const abandoned = options.claimAbandoned;
       if (abandoned && inboxClaimDirs(this.dir, earlier.id, from).some((dir) => existsSync(dir)) && !abandoned(from, earlier.id)) continue;
       this.appendMessage(moved(earlier), at);
