@@ -51,6 +51,37 @@ export function createInboxKeptRows() {
         },
       };
     },
+    /**
+     * A scoped read over a subset of threads of `kind` (e.g. `readCoordinatorList(onlyIds)`). Reuses kept rows from
+     * the same `kind` and merges any newly built rows back on `done()` without evicting untouched threads.
+     */
+    partial(kind: string): KeptRowsRead {
+      const was = kinds.get(kind);
+      let updated: Map<string, Kept> | null = null;
+      return {
+        row(threadId, from, make) {
+          const held = was?.get(threadId);
+          if (held && same(held.from, from)) return held.row;
+          const one = { from, row: Object.freeze(make()) };
+          (updated ??= new Map()).set(threadId, one);
+          return one.row;
+        },
+        done() {
+          if (!updated) {
+            if (was) {
+              kinds.delete(kind);
+              kinds.set(kind, was);
+            }
+            return;
+          }
+          const next = new Map(was);
+          for (const [id, one] of updated) next.set(id, one);
+          kinds.delete(kind);
+          kinds.set(kind, next);
+          while (kinds.size > MAX_KINDS) kinds.delete(kinds.keys().next().value!);
+        },
+      };
+    },
     /** Every row is made again at the next read (tests). */
     clear: () => kinds.clear(),
   };
