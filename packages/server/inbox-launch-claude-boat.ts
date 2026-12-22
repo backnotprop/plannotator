@@ -43,6 +43,7 @@ import type { InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-ty
 import { writeAgentFileAtomic } from "./agent-files";
 import { closeChildInput, writeToChild } from "./child-input";
 import { powerShellLiteral } from "./inbox-launch-windows";
+import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import type { BoatSeat } from "./inbox-launch-boat";
 import { CLAUDE_NAME, claudePermissionTerms } from "./inbox-launch-claude-permission";
 import type { LaunchChild, LaunchHost, LaunchHostContext, LaunchHostDelivery, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchPermissionContext, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
@@ -75,11 +76,6 @@ export const signInRefused = (text: string): boolean => /OAuth token (?:has been
 /** How long before each try for the renewed sign-in, from the refusal on: about 20 minutes in all. */
 const SIGN_IN_TRIES_MS = [0, 30_000, 60_000, 120_000, 180_000, 240_000, 300_000, 300_000];
 export const SIGN_IN_STILL_REFUSED = "The cloud machine's Claude sign-in is still being refused. Try again in a while.";
-/**
- * The turn on its new process. A refused message is in the conversation already (Claude Code keeps it, and what the turn
- * did before the refusal), so its words are never sent again.
- */
-const SIGN_IN_GO_ON = "Plannotator Inbox: your turn stopped because this machine's Claude sign-in was renewed. It works again. Go on where you stopped.";
 /** One small question outside the session. No hooks, plugins or MCP servers run for it. */
 const SIGN_IN_CHECK = ["claude", "-p", "Reply with OK.", "--model", "haiku", "--safe-mode", "--no-session-persistence", "--tools", "", "--output-format", "json"];
 const SIGN_IN_CHECK_MS = 60_000;
@@ -677,7 +673,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
 
   /**
    * A turn boat's sign-in refused: it waits (`waits`) until a process started there is signed in, then goes on there
-   * (`SIGN_IN_GO_ON`). Nothing is said meanwhile. After the last try it is the turn's error, and the next message, or
+   * (`RESTART_WORDS`). Nothing is said meanwhile. After the last try it is the turn's error, and the next message, or
    * Try again, starts a process anew.
    */
   const waitForSignIn = (launch: InboxLaunchRecord, session: string, kept: SignInWait, first?: number): void => {
@@ -753,7 +749,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       if (p.exited || closing) return;
       if (!result.ok) return result.later && kept.tries < delays.length ? next() : giveUp(result.text);
       const q = result.p;
-      const line = userLine(session, SIGN_IN_GO_ON);
+      // Never the message again: Claude Code keeps a refused one in the conversation, with what the turn did before.
+      const line = userLine(session, RESTART_WORDS);
       Object.assign(q, { sending: { uuid: line.uuid, line }, items: kept.items, queued: q.queued + 1, taken: kept.taken, tookId: kept.tookId, tookAt: Date.now(), signInTries: kept.tries } satisfies Partial<ClaudeProcess>);
       turnBegins(q);
       write(q, line);
@@ -875,7 +872,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
           // Try again on a turn given up for its sign-in: the agent has the message already.
           const items = turn.items ?? (turn.item ? [turn.item] : []);
-          const words = items.length > 0 && items.every((id) => p.unanswered?.includes(id)) ? SIGN_IN_GO_ON : turn.text;
+          const words = items.length > 0 && items.every((id) => p.unanswered?.includes(id)) ? RESTART_WORDS : turn.text;
           const line = userLine(session, note ? `${note}\n\n${words}` : words);
           const sending: Sending = { uuid: line.uuid, line };
           const has = new Promise<void>((resolve) => (p.has = resolve));

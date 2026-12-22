@@ -150,7 +150,7 @@ const startedAt = Date.now();
 const tick = String.fromCharCode(96);
 const REVOKED = "Failed to authenticate: OAuth token revoked. Set CLAUDE_CODE_OAUTH_TOKEN to a new token from " + tick + "claude setup-token" + tick + ", or unset it and run " + tick + "claude auth login" + tick + ".";
 let jobs = 0;
-// What a refused turn left in the conversation: its message, and the tools it ran. "Go on where you stopped" takes it up.
+// What a refused turn left in the conversation: its message, and the tools it ran. "Go on where you left off." takes it up.
 const cutFile = path.join(sessions, session + ".cut");
 const cutOff = (value) => fs.writeFileSync(cutFile, JSON.stringify(value));
 /** A background shell of the turn's, and at its end the agent's own turn. */
@@ -195,7 +195,7 @@ async function turn({ text, uuid }) {
   const header = /^Plannotator Inbox: .*\((msg_\w+)\)$/m.exec(text);
   let replyTo = header ? header[1] : null;
   let words = text;
-  const cut = !header && /Go on where you stopped/.test(text) && fs.existsSync(cutFile) ? JSON.parse(fs.readFileSync(cutFile, "utf8")) : null;
+  const cut = !header && /Go on where you left off\./.test(text) && fs.existsSync(cutFile) ? JSON.parse(fs.readFileSync(cutFile, "utf8")) : null;
   if (header) { words = text.slice(header.index).split("\n\n").slice(1).join("\n\n").split("\n\n[for context")[0]; }
   let first = words.split("\n")[0].slice(0, 60);
   if (cut && !cut.own) ({ first, replyTo } = cut);
