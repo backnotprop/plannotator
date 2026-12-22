@@ -31,10 +31,11 @@ export interface InboxThreadCacheLimits {
 }
 
 /**
- * 512 MB or 5,000 threads, whichever comes first; idle threads go after 10 minutes. The limits must hold every thread
+ * 512 MB or 5,000 threads, whichever comes first; idle threads go after 12 hours, or at once when memory is short
+ * (`sweep`'s `pressure`). The limits must hold every thread
  * a timer or a list passes over: one that does not fit is read from disk again on every pass, on the server's only thread.
  */
-export const INBOX_THREAD_CACHE_LIMITS: InboxThreadCacheLimits = { maxThreads: 5_000, maxBytes: 512 * 1024 * 1024, idleMs: 10 * 60_000 };
+export const INBOX_THREAD_CACHE_LIMITS: InboxThreadCacheLimits = { maxThreads: 5_000, maxBytes: 512 * 1024 * 1024, idleMs: 12 * 60 * 60_000 };
 
 /**
  * Memory a message takes per byte of its JSON line, measured on generated data: a message held about 4 KB for a
