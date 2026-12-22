@@ -75,7 +75,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     }));
     const env: Record<string, string> = {
       ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined && !/^(?:PLANNOTATOR_|CODEX_|PI_|OMP_|OPENCODE|XDG_)/i.test(e[0]))),
-      HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), SHELL: "/bin/sh",
+      HOME: home, USERPROFILE: home, ...(isWindows ? { CODEX_HOME: join(home, ".codex") } : {}), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), SHELL: "/bin/sh",
       PLANNOTATOR_DATA_DIR: join(home, ".plannotator"), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_TEST_INBOX_ON: "1",
       PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLANNOTATOR_UPDATE_API_URL: "http://127.0.0.1:9/releases/latest", PLANNOTATOR_FEEDBACK_URL: "http://127.0.0.1:9/feedback", PLANNOTATOR_INBOX_PHONES: "0",
     };
@@ -134,13 +134,14 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     until(`${agent} offered on ${m.name}`, async () => {
       const launch = (await get<{ launch?: { agents: Record<string, any>[]; not_ready?: unknown } }>(m, `${prefix}/sessions?compose=1`)).launch;
       const row = launch?.agents.find((one) => one.agent === agent);
-      if (!row) lastOffer = JSON.stringify(launch).slice(0, 1500);
+      if (!row) lastOffer = String(JSON.stringify(launch)).slice(0, 1500);
       return row;
     }, 120_000).catch((error) => {
       log(`  OFFER ${lastOffer}`);
       throw error;
     });
   let lastOffer = "";
+  let linkedTo = "";
 
   beforeAll(async () => {
     if (proof) mkdirSync(proof, { recursive: true });
@@ -243,7 +244,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       test("model, effort and full permissions reach it", async () => {
         started();
         const row = await offered(a, agent);
-        const second = (row.choices?.models ?? []).map((one: { id?: string; value?: string }) => one.id ?? one.value).find((one: string) => /second/.test(one ?? ""));
+        const second = (row.choices?.models ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => /second/.test(one ?? ""));
         const effort = (row.choices?.efforts ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => one === "high");
         log(`  picks: model ${second}, effort ${effort}`);
         await post(a, "/api/inbox/launch/settings", { full_permissions: true });
@@ -265,13 +266,13 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
 
       test("a linked computer starts it, and its reply wakes it", async () => {
         started();
-        const machines = await get<{ machines: { id: string; state: string }[] }>(b, "/api/inbox/machines");
-        if (machines.machines.length === 0) {
-          const offer = await post<{ link: string }>(a, "/api/inbox/machines/offer", {});
+        if (!linkedTo) {
+          const offer = await post<{ link: string; machine: { id: string } }>(a, "/api/inbox/machines/offer", {});
           await post(b, "/api/inbox/machines/link", { link: offer.link, address: url(a, ""), back: url(b, "") });
+          linkedTo = offer.machine.id;
         }
-        const far = await until("the linked computer online", async () => (await get<{ machines: { id: string; state: string }[] }>(b, "/api/inbox/machines")).machines.find((one) => one.state === "online"));
-        const prefix = `/api/inbox/m/${far.id}`;
+        await until("the linked computer online", async () => (await get<{ machines: { id: string; state: string }[] }>(b, "/api/inbox/machines")).machines.some((one) => one.id === linkedTo && one.state === "online"));
+        const prefix = `/api/inbox/m/${linkedTo}`;
         await offered(b, agent, prefix);
         const there = await send(b, a, agent, `MARK-linked-${agent}`, { prefix });
         await answered(a, there, `MARK-linked-${agent}`);

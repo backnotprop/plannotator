@@ -27,7 +27,7 @@ function turnOf(body: Json): AgentTurn {
     tools: toolsOf(body.tools),
     results: after.filter((item) => item.role === "tool" || item.type === "function_call_output").map((item) => words(item.content ?? item.output?.content ?? item.output)),
     model: String(body.model),
-    system: [body.instructions ?? "", ...items.filter((item) => item.role === "system" || item.role === "developer").map((item) => words(item.content))].join("\n"),
+    system: JSON.stringify(body),
     effort: body.reasoning_effort ?? body.reasoning?.effort ?? null,
   };
 }
@@ -75,7 +75,7 @@ export function startScriptedAgentModel(log: (line: string) => void = () => {}) 
       const reply = replyTo(turn);
       const n = ++calls;
       log(`model ${n} ${turn.model} effort=${turn.effort} results=${turn.results.length} user=${JSON.stringify(turn.user.slice(0, 160))} -> ${JSON.stringify(reply).slice(0, 200)}`);
-      if ("text" in reply && reply.text.startsWith("No Inbox tool")) log(`  system (${turn.system.length}): ${(turn.system.match(/.{0,200}(?:xd:|plannotator).{0,300}/gi) ?? []).slice(0, 12).join("\n  | ")}`);
+      if ("text" in reply && reply.text.startsWith("No Inbox tool")) log(`  system (${turn.system.length}): ${(turn.system.match(/.{0,300}(?:xd:|plannotator_inbox).{0,300}/gi) ?? []).slice(0, 12).join("\n  | ")}`);
       if (turn.results.length) log(`  result: ${turn.results.at(-1)!.slice(0, 300)}`);
       const wait = held && turn.user.includes("HOLD") ? held : null;
       const encoder = new TextEncoder();
