@@ -19,3 +19,8 @@ export function fakeProgramPath(...bins: string[]): string {
   const system = process.env.SystemRoot ?? "C:\\Windows";
   return [...bins, dirname(node), join(system, "System32"), system].join(delimiter);
 }
+
+/** The Inbox's own env in a test: on Windows, which has no login shell, it is where the person's variables come from. */
+export function fakeOwnEnv(own: Record<string, string>, login: Record<string, string>): Record<string, string> {
+  return process.platform === "win32" ? { ...login, ...own } : own;
+}

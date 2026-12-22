@@ -16,7 +16,7 @@ import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeGrokLaunch, type FakeGrokLaunchState } from "../../tests/helpers/fake-grok-launch";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
-import { fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { acpInboxToolAction } from "./inbox-launch-acp-inbox-tool";
 import { grokAttachCommand, grokExitedEarly, grokStartFailure, GROK_CANNOT_LOAD, GROK_SIGNED_OUT, GROK_TOO_OLD } from "./inbox-launch-grok";
@@ -53,7 +53,7 @@ function setEnv(name: string, value: string | undefined) {
 
 function setup(options: { state?: FakeGrokLaunchState; withGrok?: boolean; login?: Record<string, string>; own?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-grok-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
@@ -69,6 +69,7 @@ function setup(options: { state?: FakeGrokLaunchState; withGrok?: boolean; login
   });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
+  const login: Record<string, string> = { HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login };
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -76,8 +77,8 @@ function setup(options: { state?: FakeGrokLaunchState; withGrok?: boolean; login
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
-    ownEnv: () => ({ HOME: home, PATH: path, ...options.own }),
+    loginEnv: async () => ({ ...login }),
+    ownEnv: () => fakeOwnEnv({ HOME: home, PATH: path, ...options.own }, login),
     installDirs: [],
     displayFolder: (p) => p,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,

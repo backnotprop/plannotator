@@ -38,7 +38,7 @@ describe("a Grok Build session from another linked computer", () => {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   });
   const url = (server: InboxServer, path: string) => `http://127.0.0.1:${server.port}${path}`;
   const getJson = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;

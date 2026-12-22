@@ -55,7 +55,7 @@ describe.skipIf(process.platform !== "win32")("on Windows", () => {
     const bin = tempDir("bin");
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "agy.cmd"), "@echo off\r\necho %CD%^|%*\r\n");
-    const run = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", antigravityHandoffCommand(folder, "c-1", 4_194_300, "win32")], { env: { ...process.env, PATH: `${bin};${dirname(node())};${process.env.SystemRoot}\\System32` }, windowsHide: true });
+    const run = Bun.spawnSync([Bun.which("powershell.exe")!, "-NoProfile", "-Command", antigravityHandoffCommand(folder, "c-1", 4_194_300, "win32")], { env: { ...process.env, PATH: `${bin};${dirname(node())};${process.env.SystemRoot}\\System32` }, windowsHide: true });
     expect(run.stdout.toString().trim()).toBe(`${folder}|--conversation c-1`);
   });
 });

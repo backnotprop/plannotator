@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
+import { fakeProgramPath } from "../../tests/helpers/fake-program";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -29,7 +30,7 @@ describe("Kiro, Copilot CLI, Devin CLI and Droid sessions from another linked co
     root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-linked-")));
     for (const { host } of INBOX_ACP_TABLE_AGENTS) fakes[host] = installFakeAcpCliLaunch(join(root, `fake-${host}`), FAKE_ACP_CLIS[host]);
     process.env.PLANNOTATOR_TEST_SANDBOX = root;
-    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = [...Object.values(fakes).map((fake) => fake.bin), "/usr/bin", "/bin"].join(":");
+    process.env.PLANNOTATOR_TEST_LAUNCH_PATH = fakeProgramPath(...Object.values(fakes).map((fake) => fake.bin));
   });
   afterAll(() => {
     for (const server of servers) server.stop();
@@ -38,7 +39,7 @@ describe("Kiro, Copilot CLI, Devin CLI and Droid sessions from another linked co
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   });
   const url = (server: InboxServer, path: string) => `http://127.0.0.1:${server.port}${path}`;
   const getJson = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;

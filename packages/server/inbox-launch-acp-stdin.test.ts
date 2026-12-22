@@ -8,7 +8,7 @@
  * each shape on purpose; no agent ever runs.
  */
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
@@ -155,6 +155,7 @@ function setup() {
   const dataDir = join(root, "data");
   const folder = join(root, "project");
   for (const dir of [home, bin, dataDir, folder]) mkdirSync(dir, { recursive: true, mode: 0o755 });
+  writeFileSync(join(bin, "never-run.js"), "");
   for (const program of ["vibe-acp", "agy"]) {
     writeFakeProgram(bin, program, "never-run.js");
   }

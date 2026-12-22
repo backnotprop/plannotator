@@ -17,7 +17,7 @@ import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeMuseLaunch, type FakeMuseLaunchState } from "../../tests/helpers/fake-muse-launch";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
-import { fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
 import { createInboxScheduled } from "./inbox-scheduled";
@@ -53,7 +53,7 @@ function setEnv(name: string, value: string | undefined) {
 
 function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login?: Record<string, string>; own?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-muse-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
@@ -69,6 +69,7 @@ function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login
   });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
+  const login: Record<string, string> = { HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login };
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -76,8 +77,8 @@ function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
-    ownEnv: () => ({ HOME: home, PATH: path, ...options.own }),
+    loginEnv: async () => ({ ...login }),
+    ownEnv: () => fakeOwnEnv({ HOME: home, PATH: path, ...options.own }, login),
     installDirs: [],
     displayFolder: (p) => p,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,

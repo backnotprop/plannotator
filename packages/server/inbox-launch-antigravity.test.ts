@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
-import { fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { inboxAgentsGroup } from "./inbox-agents-list";
 import { ANTIGRAVITY_SIGNED_OUT, ANTIGRAVITY_TOO_OLD, antigravityAttachCommand, antigravityRefusedFullFlag, antigravityRefusedStart, antigravityTitleOf } from "./inbox-launch-antigravity";
@@ -57,7 +57,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchValue?: string; login?: Record<string, string>; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-agy-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   // The off switch (antigravityLaunchOn): unset unless a test sets a value, read when To asks.
   const switchBefore = process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
   if (options.switchValue === undefined) delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
@@ -87,6 +87,7 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchV
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
   const titles: { session: string; title: string }[] = [];
+  const login: Record<string, string> = { HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login };
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -95,8 +96,8 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchV
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
-    ownEnv: () => ({ HOME: home, PATH: path }),
+    loginEnv: async () => ({ ...login }),
+    ownEnv: () => fakeOwnEnv({ HOME: home, PATH: path }, login),
     installDirs: [],
     displayFolder: (p) => p,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
@@ -166,7 +167,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       // Not even a not_ready entry: a linked machine's window never gets the kind.
       expect(JSON.stringify(await off.launch.composeBlock())).not.toContain("antigravity");
       const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe" | "muse" | "grok" | "kiro" | "copilot" | "devin" | "droid"';
-      const others = `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
+      const others = process.platform === "win32" ? /^to\.launch: (?!.*antigravity).*"kiro"/ : `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
       await expect(off.send("Hello")).rejects.toThrow(others);
       expect(() => off.launch.target({ launch: { agent: "nobody", project_id: off.project.id } })).toThrow(others);
       expect(off.launch.availableFor("antigravity")).toBeNull();

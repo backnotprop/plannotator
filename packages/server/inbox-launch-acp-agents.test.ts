@@ -16,7 +16,7 @@ import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent } from "@plannotator/co
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch, type FakeAcpCliLaunchState } from "../../tests/helpers/fake-acp-cli-launch";
-import { fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxLaunch } from "./inbox-launch";
 import { acpTableAttachCommand, acpTableWordsOf } from "./inbox-launch-acp-agents";
@@ -62,7 +62,7 @@ function setEnv(name: string, value: string | undefined) {
 
 function setup(agent: InboxAcpTableAgent, options: { state?: FakeAcpCliLaunchState; withCli?: boolean; login?: Record<string, string>; own?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `plannotator-launch-${agent}-`)));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
@@ -78,6 +78,7 @@ function setup(agent: InboxAcpTableAgent, options: { state?: FakeAcpCliLaunchSta
   });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
+  const login: Record<string, string> = { HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login };
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -85,8 +86,8 @@ function setup(agent: InboxAcpTableAgent, options: { state?: FakeAcpCliLaunchSta
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...options.login }),
-    ownEnv: () => ({ HOME: home, PATH: path, ...options.own }),
+    loginEnv: async () => ({ ...login }),
+    ownEnv: () => fakeOwnEnv({ HOME: home, PATH: path, ...options.own }, login),
     installDirs: [],
     displayFolder: (p) => p,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
