@@ -7286,8 +7286,12 @@ export class InboxStore {
    * not swallow it). A reader new to the thread counts as the recipient of a
    * reply nothing wakes (`owedToAnother`). Undefined: every reply, for
    * a caller that is not a read.
+   *
+   * `delivered`: one reply reached `reader`, which says nothing of the ones
+   * before it. The mark stops at the first it is still owed (`hiddenByMark`),
+   * and goes on past `upToSeq` over later ones that were delivered already.
    */
-  markAgentChecked(threadId: string, upToSeq = Number.POSITIVE_INFINITY, at = this.stamp(), reader?: string | null): void {
+  markAgentChecked(threadId: string, upToSeq = Number.POSITIVE_INFINITY, at = this.stamp(), reader?: string | null, delivered = false): void {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return;
     const from = root.agent_checked_seq ?? 0;
@@ -7299,7 +7303,12 @@ export class InboxStore {
     for (const id of this.memberIds(threadId)) {
       const seq = this.messageSeq.get(id) ?? 0;
       const message = this.messages.get(id);
-      if (seq > upToSeq || message?.author.kind !== "person") continue;
+      if (message?.author.kind !== "person") continue;
+      if (seq > upToSeq) {
+        if (!delivered) continue;
+        if (!message.delivery && !message.taken_back_at) break;
+      }
+      if (delivered && reader && seq > from && this.hiddenByMark(message, reader)) break;
       if (reader !== undefined && seq > from && this.owedToAnother(message, reader, isNewcomer)) break;
       // A burst of page actions still going on: its later clicks join this row, so a read never marks it (it is
       // handed to its agent once it settles, with every click).
@@ -7318,6 +7327,21 @@ export class InboxStore {
     // Undefined when no other agent read it: an earlier read's name goes with the mark it moved.
     const by = (lastChecked && this.readByAnother(lastChecked, reader)) || undefined;
     this.appendMessage({ ...root, agent_checked_seq: checked, agent_checked_at: at, agent_checked_by: by }, at);
+  }
+
+  /**
+   * Whether `session` still waits for this reply and the thread's mark alone would end that wait (`pendingFor`). Not a
+   * reply of answers only that a later one repeated to it (`recordAgentRead`): it has those.
+   */
+  private hiddenByMark(message: InboxMessage, session: string): boolean {
+    if (!this.settledByMark(message, session) || !this.pendingFor(message, session, { tags: false })) return false;
+    const repeated = message.read_by_agent?.session === session && message.own_words === "";
+    return !repeated || (message.attachments?.length ?? 0) > 0 || (message.review_comments_of?.length ?? 0) > 0;
+  }
+
+  /** Whether the thread's agent-read mark settles this message for `session`; otherwise only its own delivery does. */
+  private settledByMark(message: InboxMessage, session: string): boolean {
+    return !message.to && !hasTags(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session;
   }
 
   /**
@@ -11488,7 +11512,7 @@ export class InboxStore {
     // agent's read; so is a reply that tags agents. One sent again (`sendAgain`) waits whatever was read.
     // So is the note telling a session its questions moved: no read shows it (it is never listed), so only its wake
     // to that session settles it.
-    if (!message.to && !hasTags(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session && (this.rootHead(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
+    if (this.settledByMark(message, session) && (this.rootHead(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
     return true;
   }
 
@@ -11562,7 +11586,7 @@ export class InboxStore {
    * A connection delivered a reply into a session as a turn: the reply
    * records it (`delivery` for its owner, the tag's own `delivery` for a
    * tagged session), and, for the owner, the thread counts as read by the
-   * agent up to it (the Sent band's "Delivered to <agent>, <time>"). A tagged
+   * agent up to it, or up to an earlier reply it has not had (the Sent band's "Delivered to <agent>, <time>"). A tagged
    * session's delivery marks nothing for the owner, and `markThrough` bounds
    * the owner's mark (a read's delivery, `recordOwnRead`). Idempotent per session.
    */
@@ -11600,8 +11624,8 @@ export class InboxStore {
     this.stepsDelivered(delivered, by.session);
     // The answers it repeated from an earlier reply reached the agent with it.
     this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
-    // Up to it, but never past a reply still owed to another session.
-    this.markAgentChecked(reply.thread_id, Math.min(this.messageSeq.get(reply.id) ?? 0, by.markThrough ?? Number.POSITIVE_INFINITY), at, by.session);
+    // Up to it, but never past a reply still owed, to this session or another.
+    this.markAgentChecked(reply.thread_id, Math.min(this.messageSeq.get(reply.id) ?? 0, by.markThrough ?? Number.POSITIVE_INFINITY), at, by.session, true);
     // A 👍 that reached the agent was seen.
     if (isAckNote(reply) && reply.ack_of) this.markAckSeen(reply.ack_of, at);
     return delivered;

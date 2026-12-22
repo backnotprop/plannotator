@@ -684,3 +684,24 @@ test("New message open in several windows asks Conductor for its models once, al
   await b.launch.threadsGone();
   expect(await models()).toContain("codex:gpt-6.2-sol");
 }, 30_000);
+
+test("replies waiting for the turn to end still go after a restart when the person typed in Conductor meanwhile", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  b.fake.setTurn((text) => (text.includes("SLOW") ? { reply: "Done: SLOW", ms: 2_000 } : { reply: `Done: ${text}`, ms: 30 }));
+  t.reply("SLOW");
+  await until("the turn runs", () => (b.look(), [...b.fake.sessions.values()].some((s) => s.status === "working")));
+  t.reply("FIRST");
+  t.reply("NEXT");
+  b.look();
+  b.fake.type(t.session, "typed there");
+  await until("typed shows", () => (b.look(), threadOf(b, t.first.id).some((m) => m.body === "typed there")));
+  b.launch.stop();
+  const sent = b.fake.userTexts(t.session).filter((text) => /FIRST|NEXT/.test(text));
+  const again = await inbox({ root: b.root, fake: b.fake });
+  await until("both went", () => (again.look(), ["FIRST", "NEXT"].every((word) => b.fake.userTexts(t.session).some((text) => text.includes(word)))));
+  expect(sent.length).toBeLessThan(2);
+  await Bun.sleep(200);
+  expect(b.fake.userTexts(t.session).filter((text) => text.includes("FIRST"))).toHaveLength(1);
+  expect(b.fake.userTexts(t.session).filter((text) => text.includes("NEXT"))).toHaveLength(1);
+}, 30_000);

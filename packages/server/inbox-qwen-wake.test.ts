@@ -718,3 +718,21 @@ test("a reply moved back to the Qwen session told to stop goes in as its own sen
   await until(async () => !!(await message()).delivery);
   expect((await message()).delivery).toMatchObject({ session: SESSION });
 }, 30_000);
+
+test("a reply Qwen Code dropped goes before the next one, at once, and both are delivered", async () => {
+  let clock = Date.now();
+  const w = await world({ knobs: { now: () => clock } });
+  const sent = await qwenSends(w.client, w.project, "Ship?");
+  w.session.answer = "dropped";
+  await reply(w.server, sent.message_id, "FIRST");
+  await until(() => w.session.received.length === 1 && claims(w).length === 0);
+  w.session.answer = "delivered";
+  clock += 2_000;
+  await reply(w.server, sent.message_id, "SECOND");
+  await until(() => w.session.received.length === 3);
+  expect(w.session.received.map((one) => /FIRST|SECOND/.exec(JSON.stringify(one.frame))![0])).toEqual(["FIRST", "FIRST", "SECOND"]);
+  await Bun.sleep(100);
+  clock += 5_000;
+  await qwenSends(w.client, w.project, "Shipping.");
+  expect((await thread(w.server, sent.thread_id)).messages.slice(1, 3).map((m) => !!m.delivery)).toEqual([true, true]);
+});

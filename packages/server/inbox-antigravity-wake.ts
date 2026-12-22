@@ -81,6 +81,7 @@ import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createAntigravityTitles, type AntigravityNames } from "./inbox-antigravity-title";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { nextWakeRetry, sendInOrder, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** One `agentapi` call may take this long. */
@@ -528,7 +529,7 @@ export function createInboxAntigravityWake(options: {
       options.linkRefused?.(session);
     } catch {}
   };
-  const retryAt = new Map<string, { at: number; wait: number }>();
+  const retryAt = new Map<string, WakeRetry>();
   const failuresSaid = new Set<string>();
   const sayOnce = (line: string) => {
     if (failuresSaid.has(line)) return;
@@ -536,8 +537,7 @@ export function createInboxAntigravityWake(options: {
     log(line);
   };
   const backOff = (key: string) => {
-    const wait = Math.min((retryAt.get(key)?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
-    retryAt.set(key, { at: now() + wait, wait });
+    retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), RETRY_FIRST_MS, RETRY_MAX_MS));
   };
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const retryClock = createWakeRetryClock(now);
@@ -574,8 +574,6 @@ export function createInboxAntigravityWake(options: {
   const deliverOne = async (item: InboxMessage, session: string): Promise<"done" | "waits" | "absent"> => {
     const id = store.deliveryIdOf(item, session);
     const key = keyOf(id, session);
-    const retry = retryAt.get(key);
-    if (retry && retry.at > now()) return "waits";
     // Not there when last asked, and no server file has changed since: it waits (the files are watched meanwhile).
     if (missingNow(session)) return "absent";
     const where = await lookup(session, options.sendTimeoutMs ?? INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS);
@@ -673,7 +671,7 @@ export function createInboxAntigravityWake(options: {
     if (sessions.size === 0 && claimed.size === 0) return watchServers(null);
     const pending = store.pendingRepliesFor(sessions, { tags: true });
     const pendingKeys = new Set<string>();
-    const work: { item: InboxMessage; session: string }[] = [];
+    const work = new Map<string, InboxMessage[]>();
     for (const [session, items] of pending) {
       if (!isAntigravityConversationId(session) || options.startedHere?.(session)) continue;
       for (const item of items) {
@@ -685,7 +683,7 @@ export function createInboxAntigravityWake(options: {
           continue;
         }
         if (claimed.has(key)) continue;
-        work.push({ item, session });
+        work.set(session, [...(work.get(session) ?? []), item]);
       }
     }
     // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight or transiently hidden is kept.
@@ -701,7 +699,7 @@ export function createInboxAntigravityWake(options: {
       if (inTranscript(key.slice(0, dot), key.slice(dot + 1), product)) delivered(key.slice(0, dot), key.slice(dot + 1));
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
-    const waitingSessions = new Set(work.map((one) => one.session));
+    const waitingSessions = new Set(work.keys());
     for (const session of [...missing.keys()]) if (!waitingSessions.has(session)) missing.delete(session);
     for (const session of ended) {
       // An earlier launch's hand-over: the conversation is open in another agy now.
@@ -710,15 +708,14 @@ export function createInboxAntigravityWake(options: {
       dead.add(session);
     }
     let waiting = false;
-    // In order within a session: a later one's delivery marks the thread checked, and an earlier one that still
-    // waited there would never go.
-    const held = new Set<string>();
-    for (const { item, session } of work) {
+    for (const [session, items] of work) {
+      const send = async (item: InboxMessage): Promise<boolean> => {
+        const went = await deliverOne(item, session);
+        if (went === "absent") waiting = true;
+        return went === "done";
+      };
+      await sendInOrder(items, { retries: retryAt, keyOf: (item) => keyOf(store.deliveryIdOf(item, session), session), now, send, stopped: () => stopping.signal.aborted });
       if (stopping.signal.aborted) return;
-      if (held.has(session)) continue;
-      const went = await deliverOne(item, session);
-      if (went !== "done") held.add(session);
-      if (went === "absent") waiting = true;
     }
     scheduleRetry();
     watchServers(waiting ? serversMark() : null);
