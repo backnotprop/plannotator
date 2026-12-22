@@ -41,7 +41,8 @@ function processes(): Row[] {
   const run = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"], { env: { ...process.env }, windowsHide: true });
   return (JSON.parse(run.stdout.toString()) as { ProcessId: number; ParentProcessId: number; Name: string; CommandLine: string | null }[]).map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId, name: row.Name, command: row.CommandLine ?? "" }));
 }
-const agentRows = () => processes().filter((row) => /codex|pi-coding-agent|opencode|\bomp\b|oh-my-pi/i.test(row.command) && !/bun(?:\.exe)?"? test|npm-cli|\bgit(?:\.exe)?"? /i.test(row.command));
+const PROGRAMS: Record<string, RegExp> = { codex: /codex/i, pi: /earendil-works|\bpi --mode\b/i, "oh-my-pi": /oh-my-pi|\bomp\b/i, opencode: /opencode/i };
+const agentRows = (agent: string) => processes().filter((row) => PROGRAMS[agent]!.test(row.command) && !/bun(?:\.exe)?"? test|npm-cli|\bgit(?:\.exe)?"? /i.test(row.command));
 
 describe.skipIf(!binary || agents.length === 0)("the makers' real agents, started from a real Inbox", () => {
   const model = startScriptedAgentModel(log);
@@ -190,7 +191,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         await answered(a, id, `MARK-first-${agent}`);
         ref = (await launchOf(a, id)).session_ref ?? null;
         expect(ref).toBeTruthy();
-        log(`  processes: ${agentRows().map((one) => `${one.pid}<${one.parent} ${one.name}`).join(", ")}`);
+        log(`  processes: ${agentRows(agent).map((one) => `${one.pid}<${one.parent} ${one.name}`).join(", ")}`);
       }, 240_000);
 
       test("a later message wakes the same session", async () => {
@@ -206,7 +207,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         await post(a, `/api/inbox/launch/${launch.id}/stop`, { idempotency_key: `stop-${agent}` });
         const attach = await until("the attach command", async () => JSON.stringify(await thread(a, id)).match(/"attach[a-z_]*":"((?:[^"\\]|\\.)*)"/)?.[1], 20_000).catch(() => null);
         log(`  attach: ${attach}`);
-        if (agent !== "opencode") await until("its processes ended", () => agentRows().length === 0, 20_000);
+        if (agent !== "opencode") await until("its processes ended", () => agentRows(agent).length === 0, 20_000);
         await reply(a, id, `After Stop. MARK-third-${agent}`);
         await answered(a, id, `MARK-third-${agent}`);
         expect((await launchOf(a, id)).session_ref).toBe(ref!);
@@ -218,7 +219,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         await reply(a, id, `HOLD this one. MARK-fourth-${agent}`);
         await until("the held turn", () => model.turns.some((turn) => turn.user.includes(`MARK-fourth-${agent}`)));
         await kill(a);
-        if (agent !== "opencode") await until("no agent process left behind", () => agentRows().length === 0, 20_000);
+        if (agent !== "opencode") await until("no agent process left behind", () => agentRows(agent).length === 0, 20_000);
         const before = model.turns.length;
         await start(a);
         model.release();
@@ -284,8 +285,8 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       test("nothing of it is left behind, and no window showed", async () => {
         started();
         await post(a, `/api/inbox/launch/${(await launchOf(a, id)).id}/stop`, { idempotency_key: `stop-last-${agent}` });
-        await until("no agent process left", () => agentRows().length === 0, agent === "opencode" ? 100_000 : 20_000).catch((error) => {
-          log(`  LEFT ${JSON.stringify(agentRows()).slice(0, 2000)}`);
+        await until("no agent process left", () => agentRows(agent).length === 0, agent === "opencode" ? 100_000 : 20_000).catch((error) => {
+          log(`  LEFT ${JSON.stringify(agentRows(agent)).slice(0, 2000)}`);
           throw error;
         });
         const consoles = windows().filter((one) => /ConsoleWindowClass|CASCADIA|PseudoConsoleWindow/i.test(one.class ?? "") && one.visible);

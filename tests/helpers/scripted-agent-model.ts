@@ -43,14 +43,13 @@ function replyTo(turn: AgentTurn): Reply {
   if (runs && turn.results.length === 0) {
     if (!shell) return { text: `No shell tool among ${turn.tools.map((tool) => tool.name).join(", ")}` };
     const command = "echo from-the-shell > ran.txt";
-    return { call: shell, args: shell.name === "exec_command" ? { cmd: command, sandbox_permissions: "require_escalated", justification: "Write a file" } : shell.name === "shell" ? { command: ["powershell.exe", "-Command", command] } : { command, description: "Write a file" } };
+    return { call: shell, args: shell.name === "exec_command" ? { cmd: command, sandbox_permissions: "require_escalated", justification: "Write a file" }  : { command, description: "Write a file" } };
   }
   if (turn.results.length > (runs ? 1 : 0)) return { text: "Done." };
   const own = turn.tools.find((tool) => tool.name === "plannotator_inbox");
   const mcp = turn.tools.find((tool) => /send_message$/.test(tool.name));
   const body = `Done ${mark}`;
-  const write = turn.tools.find((tool) => tool.name === "write");
-  if (!own && write && turn.system.includes("xd://plannotator_inbox")) return { call: write, args: { path: "xd://plannotator_inbox", content: JSON.stringify({ action: "send_message", body, reply_to: item }) } };
+  if (!own && !mcp && shell && turn.system.includes("`plannotator_inbox`")) return { call: shell, args: { command: `plannotator_inbox --json '${JSON.stringify({ action: "send_message", body, reply_to: item })}'` } };
   if (own) return { call: own, args: { action: "send_message", body, reply_to: item } };
   if (mcp) return { call: mcp, args: { body, reply_to: item } };
   return { text: `No Inbox tool among ${turn.tools.map((tool) => tool.name).join(", ")}` };
