@@ -23,8 +23,8 @@ export interface VideoTimelineProps {
   onComment?: (id: string) => void;
   /** The comment being written: its moment, and the end of its stretch. */
   draft?: FilmDraft | null;
-  /** The person chose a stretch (`end` null: back to a moment). Absent: no stretches. */
-  onStretch?: (start: number, end: number | null) => void;
+  /** The person chose a stretch (`end` null: back to a moment), drawn on the strip or with a handle, which keeps its focus. Absent: no stretches. */
+  onStretch?: (start: number, end: number | null, by: 'strip' | 'handle') => void;
   /** A press on the strip that is not a stretch or a comment: the film goes elsewhere. */
   onScrub?: () => void;
   speed?: ReactNode;

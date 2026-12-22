@@ -306,7 +306,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   };
 
   /** The stretch drawn on the strip, or its handles moved (`until` null: back to a moment). The film goes to its start, whose frame rides the comment. */
-  const choose = async (from: number, until: number | null) => {
+  const choose = async (from: number, until: number | null, by: 'strip' | 'handle') => {
     const time = videoTimeOf(from);
     const turn = ++placed.current;
     setPinned(time);
@@ -315,7 +315,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     leaveFullScreen();
     if (!commenting) setCommenting('asked');
     if (phone && !fullComposer) setComposing(true);
-    else textRef.current?.focus({ preventScroll: true });
+    else if (by === 'strip') textRef.current?.focus({ preventScroll: true });
     if (time === pinned && frameRef.current) {
       seek(time);
       return;
@@ -704,7 +704,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       comments={film}
       onComment={(id) => pick(annotations.find((a) => a.id === id))}
       draft={pinned === null || readOnly ? null : { start: pinned, end }}
-      onStretch={readOnly ? undefined : (from, until) => void choose(from, until)}
+      onStretch={readOnly ? undefined : (from, until, by) => void choose(from, until, by)}
       speed={speed}
     />
   );

@@ -5,6 +5,7 @@ import { FilmFrames } from './frames';
 import { clamp, clampView, clock, maxZoom, spokenTime, spread, STRETCH_MIN, timeAt, wantedFrames, xOf, zoomAt, type StripView } from './scale';
 import { MARKER, paintFrames, paintRuler, tileWidth } from './stripPaint';
 import type { FilmComment, FilmDraft } from './types';
+import type { VideoTimelineProps } from './VideoTimeline';
 
 const PREVIEW = 208;
 const PREVIEW_TALL = 150;
@@ -23,10 +24,10 @@ export interface FilmStripHandle {
 }
 
 type Drag =
-  | { kind: 'scrub'; pointer: number; resume: boolean }
-  | { kind: 'stretch'; pointer: number; resume: boolean; edge: 'start' | 'end' | 'new'; anchor: number }
+  | { kind: 'scrub'; pointer: number; resume: boolean; from: number }
+  | { kind: 'stretch'; pointer: number; edge: 'start' | 'end' | 'new'; anchor: number }
   | { kind: 'bar'; pointer: number; grab: number }
-  | { kind: 'pinch' };
+  | { kind: 'pinch'; resume: boolean };
 
 /**
  * The ruler, the film's frames, the comments on them and the playhead. Everything that moves with the film, the pointer
@@ -43,7 +44,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   comments: readonly FilmComment[];
   onComment?: (id: string) => void;
   draft: FilmDraft | null;
-  onStretch?: (start: number, end: number | null) => void;
+  onStretch?: VideoTimelineProps['onStretch'];
   onScrub?: () => void;
   touch: boolean;
   onZoomRange: (range: { out: boolean; in: boolean }) => void;
@@ -380,12 +381,26 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       // A synthetic pointer has nothing to capture; the press still counts.
     }
   };
-  /** A drag at the strip's edge, zoomed in: it scrolls on. */
-  const edgeScroll = (x: number) => {
+  const edgeFrame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(edgeFrame.current), []);
+  /** A scrub or a stretch with the pointer at `x`. Held at the edge of a zoomed strip, it scrolls on. */
+  const dragTo = (x: number) => {
+    cancelAnimationFrame(edgeFrame.current);
+    const active = drag.current;
+    const { span: length } = now.current;
+    if (!length || !active || active.kind === 'pinch' || active.kind === 'bar') return;
     const w = width.current;
     const over = x < 16 ? x - 16 : x > w - 16 ? x - (w - 16) : 0;
-    if (over === 0 || view.current.zoom <= 1) return;
-    look(clampView({ zoom: view.current.zoom, scroll: view.current.scroll + clamp(over, -24, 24) }, now.current.span!, w));
+    const was = view.current.scroll;
+    if (over !== 0 && view.current.zoom > 1) look(clampView({ zoom: view.current.zoom, scroll: was + clamp(over, -24, 24) * 0.6 }, length, w));
+    const time = timeAt(clamp(x, 0, w), view.current, length, w);
+    if (active.kind === 'stretch') {
+      const back = active.edge === 'start' || (active.edge === 'new' && time < active.anchor);
+      live.current = back ? { start: Math.min(time, active.anchor), end: active.anchor } : { start: active.anchor, end: Math.max(time, active.anchor) };
+      range.current?.setAttribute('data-says', `${clock(live.current.start, true)} to ${clock(live.current.end, true)}`);
+    }
+    go(time);
+    if (view.current.scroll !== was) edgeFrame.current = requestAnimationFrame(() => dragTo(x));
   };
 
   const down = (event: PointerEvent<HTMLElement>, edge?: 'start' | 'end') => {
@@ -394,7 +409,10 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     capture(event);
     fingers.current.set(event.pointerId, xAt(event));
     if (fingers.current.size === 2) {
-      drag.current = { kind: 'pinch' };
+      // The first finger scrubbed as it landed: the film goes back to where it was.
+      const first = drag.current;
+      if (first?.kind === 'scrub') go(first.from);
+      drag.current = { kind: 'pinch', resume: first?.kind === 'scrub' && first.resume };
       live.current = null;
       return;
     }
@@ -406,16 +424,16 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     const writing = now.current.draft;
     if (edge && writing) {
       const end = writing.end ?? writing.start;
-      drag.current = { kind: 'stretch', pointer: event.pointerId, resume: false, edge, anchor: edge === 'start' ? end : writing.start };
+      drag.current = { kind: 'stretch', pointer: event.pointerId, edge, anchor: edge === 'start' ? end : writing.start };
       live.current = { start: writing.start, end };
       return;
     }
     const time = timeOf(event);
     if (event.shiftKey && now.current.onStretch) {
-      drag.current = { kind: 'stretch', pointer: event.pointerId, resume: false, edge: 'new', anchor: time };
+      drag.current = { kind: 'stretch', pointer: event.pointerId, edge: 'new', anchor: time };
       live.current = { start: time, end: time };
     } else {
-      drag.current = { kind: 'scrub', pointer: event.pointerId, resume };
+      drag.current = { kind: 'scrub', pointer: event.pointerId, resume, from: filmTime(film) };
       onScrub?.();
     }
     go(time);
@@ -441,14 +459,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       return;
     }
     if (active.kind === 'pinch' || active.kind === 'bar' || active.pointer !== event.pointerId) return;
-    edgeScroll(x);
-    const time = timeOf(event);
-    if (active.kind === 'stretch') {
-      const back = active.edge === 'start' || (active.edge === 'new' && time < active.anchor);
-      live.current = back ? { start: Math.min(time, active.anchor), end: active.anchor } : { start: active.anchor, end: Math.max(time, active.anchor) };
-      range.current?.setAttribute('data-says', `${clock(live.current.start, true)} to ${clock(live.current.end, true)}`);
-    }
-    go(time);
+    dragTo(x);
   };
 
   const up = (event: PointerEvent<HTMLElement>) => {
@@ -456,18 +467,23 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     const active = drag.current;
     if (!active) return;
     if (active.kind === 'pinch') {
-      if (fingers.current.size === 0) drag.current = null;
+      if (fingers.current.size > 0) return;
+      drag.current = null;
+      frames.current?.hold(false);
+      if (active.resume) void videoRef.current?.play().catch(() => {});
+      schedule(true);
       return;
     }
     if (active.pointer !== event.pointerId) return;
     drag.current = null;
+    cancelAnimationFrame(edgeFrame.current);
     range.current?.removeAttribute('data-says');
     const drawn = live.current;
     const film = videoRef.current;
     frames.current?.hold(false);
     if (active.kind === 'stretch' && drawn && event.type !== 'pointercancel') {
       const long = drawn.end - drawn.start >= STRETCH_MIN;
-      if (long || active.edge !== 'new') now.current.onStretch?.(drawn.start, long ? drawn.end : null);
+      if (long || active.edge !== 'new') now.current.onStretch?.(drawn.start, long ? drawn.end : null, active.edge === 'new' ? 'strip' : 'handle');
     }
     live.current = null;
     if (active.kind === 'scrub' && active.resume && film) void film.play().catch(() => {});
@@ -484,7 +500,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     const by = way * (event.shiftKey ? 1 : Math.max(STRETCH_MIN, frames.current?.frameLength ?? 0));
     const end = draft.end ?? draft.start;
     const next = edge === 'start' ? { start: clamp(draft.start + by, 0, end), end } : { start: draft.start, end: clamp(end + by, draft.start, length) };
-    onStretch?.(next.start, next.end - next.start >= STRETCH_MIN - 1e-6 ? next.end : null);
+    onStretch?.(next.start, next.end - next.start >= STRETCH_MIN - 1e-6 ? next.end : null, 'handle');
   };
 
   const attach = (id: string) => (el: HTMLElement | null) => {
