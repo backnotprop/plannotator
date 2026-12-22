@@ -25,6 +25,7 @@ import { ThreadTagLine } from './ThreadTagLine';
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { replySendTags } from '../thread/sendTags';
+import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages, useEarlierUsage } from '../thread/EarlierMessages';
 import { ThreadMetaLine } from '../thread/ThreadMetaLine';
@@ -1853,7 +1854,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (added.length === 0) return;
     setArrived((current) => ({ threadId: thread.thread_id, ids: new Set([...(current.threadId === thread.thread_id ? current.ids : []), ...added.map((m) => m.id)]) }));
     const first = added[0]!;
-    const asks = added.some((m) => (m.questions ?? []).some((q) => q.state === 'open'));
+    // Its questions come in records of their own, which can be drawn after it: its text says at once that it asks.
+    const asks = added.some((m) => (m.questions ? m.questions.some((q) => q.state === 'open') : parseInboxQuestionBlocks(m.body).length > 0));
     announce(
       added.length === 1 ? `New message from ${authors.nameOf(first)}${asks ? ', with a question' : ''}` : `${added.length} new messages${asks ? ', with a question' : ''}`,
     );
@@ -4957,7 +4959,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   fileCount,
                   filesOpen,
                   changed: fileCount > 0 ? changedCount(messageFiles) : 0,
-                  filesNear: messageFiles.length > 0 && !coordinatorChat && !originals && !planHoldsFiles(message) && !messageFiles.some((a) => inboxViewKind(a.kind, a.name) === 'plannotator-diagram') && filesNear(message.body),
+                  filesNear: fileCount > 0 && !coordinatorChat && !originals && !planHoldsFiles(message) && !message.attachments?.some((a) => inboxViewKind(a.kind, a.name) === 'plannotator-diagram') && filesNear(message.body),
                   live: liveMessage(message),
                   face: reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null,
                   acts,

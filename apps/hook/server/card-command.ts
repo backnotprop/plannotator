@@ -13,8 +13,8 @@
  * `PLANNOTATOR_SESSION_TAG`, a Pi bash call's `PI_SESSION_ID`) the card is
  * that session's, as its `plannotator_inbox` tool would make it, and in that
  * session's project (`PLANNOTATOR_SESSION_PROJECT`) unless `--project` names
- * one; otherwise it is nobody's in particular, the project is the shell's
- * folder, and `list` lists every card in the project.
+ * one; otherwise it belongs to no session (it still carries the agent's name when
+ * the shell is an agent's, `inboxShellAgentOf`), the project is the shell's folder, and `list` lists every card in the project.
  *
  * A paired cloud agent (`PLANNOTATOR_PAIRING`) has no Inbox on its machine: its
  * card call goes through the agent door, as `plannotator inbox call card` does,
@@ -29,7 +29,7 @@ import { resolve } from "node:path";
 import { mcpAnswerOf } from "@plannotator/shared/inbox/connection";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { CARD_COMMAND_USAGE } from "./cli";
-import { runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
+import { inboxShellAgentOf, runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxHostSessionFromEnv, inboxProjectFolderFor, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
 
@@ -143,6 +143,11 @@ export async function runCardCommand(argv: readonly string[], deps: CardCommandD
     args.agent_session = host.session;
     args.agent_host = host.host;
     args.agent_name = host.name;
+  } else {
+    // An agent's own shell that names no session (Claude Code without the mod, OpenCode, Cursor…): signed as `inbox call` signs it.
+    const shell = inboxShellAgentOf(deps.env);
+    if (shell) args.agent_name = shell.name;
+    if (shell?.host) args.agent_host = shell.host;
   }
   let entry: InboxRegistryEntry;
   try {
