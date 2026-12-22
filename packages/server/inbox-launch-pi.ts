@@ -61,7 +61,7 @@ import { launchChoiceArgs, parsePiChoices, type InboxLaunchChoices } from "@plan
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { powerShellInFolder, powerShellLiteral, powerShellQuote } from "./inbox-launch-windows";
+import { powerShellInFolder, powerShellLiteral, powerShellOnceEnded, powerShellQuote } from "./inbox-launch-windows";
 import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 import { listWindowsPiProcesses, windowsPiSessionProcesses } from "./inbox-launch-windows-processes";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
@@ -1026,12 +1026,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * the session), so a Terminal that did not open stops nothing. None within `TERMINAL_OPEN_MS`: the hand-off
    * is withdrawn and the Inbox's Pi keeps the session. With no listing (ps could not run) it ends at once.
    */
+  const openedMark = (launchId: string) => join(ctx.launchDir(launchId), "terminal-opened");
   const handOver = async (p: PiProcess, session: string) => {
     const until = Date.now() + terminalOpenMs;
     while (!p.exited && Date.now() < until) {
       // Withdrawn (Terminal did not open): the Inbox's Pi keeps the session.
       if (handoffs.get(session)?.pid !== p.proc.pid) return;
-      if ((othersOn(session, true) ?? [p]).length > 0) {
+      if (windows ? existsSync(openedMark(p.launchId)) : (othersOn(session, true) ?? [p]).length > 0) {
         await end(p, "handoff");
         return;
       }
@@ -1382,7 +1383,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     terminal(launch: InboxLaunchRecord, _untrusted?: boolean): string {
       // The session is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
       clearAcpTurn(ctx.launchDir(launch.id));
-      if (!launch.session_ref) return shNeutral(`cd ${shellQuote(launch.folder)} && ${BIN}`);
+      if (!launch.session_ref) return windows ? powerShellInFolder(launch.folder, BIN) : shNeutral(`cd ${shellQuote(launch.folder)} && ${BIN}`);
       const session = launch.session_ref;
       goOn.delete(session);
       // Never a second Pi on the session: the first terminal's may still be starting.
@@ -1397,7 +1398,10 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const wasHandedBack = handedBack.delete(session);
       const handoff: PiHandoff = { pid: p?.proc.pid ?? null, since: Date.now(), baseline: null, sawLive: false };
       handoffs.set(session, handoff);
-      const command = p ? piHandoffCommand(launch.folder, session, p.proc.pid, dataDirArg(), flavor) : piAttachCommand(launch.folder, session, dataDirArg(), flavor);
+      const attach = piAttachCommand(launch.folder, session, dataDirArg(), flavor, ctx.platform);
+      const opened = openedMark(launch.id);
+      if (windows) rmSync(opened, { force: true });
+      const command = !p ? attach : windows ? powerShellOnceEnded(p.proc.pid, attach, opened) : piHandoffCommand(launch.folder, session, p.proc.pid, dataDirArg(), flavor);
       opening.set(session, { command, handoff, cancels, wasHandedBack });
       if (!p) handingOff(session);
       else void handOver(p, session);
