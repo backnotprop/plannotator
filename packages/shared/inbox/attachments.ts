@@ -48,7 +48,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
 import { InboxError } from "./schema";
-import { inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
+import { INBOX_BLOB_COPY_RE, inboxBlobCopiesDir, inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
 import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
 
@@ -973,6 +973,22 @@ export function inboxBlobSizes(inboxDirPath: string): Map<string, number> {
     }
   }
   return sizes;
+}
+
+/** Remove these blobs and their smaller copies: a deleted thread's, once nothing else uses them. */
+export function removeInboxBlobs(inboxDirPath: string, blobs: ReadonlySet<string>): void {
+  if (blobs.size === 0) return;
+  const remove = (path: string) => {
+    try {
+      unlinkSync(path);
+    } catch {
+      // Already gone.
+    }
+  };
+  for (const sha256 of blobs) remove(inboxBlobPath(inboxDirPath, sha256));
+  const copies = inboxBlobCopiesDir(inboxDirPath);
+  if (!existsSync(copies)) return;
+  for (const name of readdirSync(copies)) if (blobs.has(INBOX_BLOB_COPY_RE.exec(name)?.[1] ?? "")) remove(join(copies, name));
 }
 
 /** Remove every blob no record uses any more, and send temps a crash left behind. */

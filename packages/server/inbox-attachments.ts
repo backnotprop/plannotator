@@ -755,11 +755,11 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const thread = store.thread(deleteThread[1]!);
       // A Delete held for this computer while it was away (another Inbox's outbox) names the newest message time its
       // person had: a thread written to since is kept, and shows again in their list as any thread with news does.
-      if (deleteKeepsNewer(store.threadSummary(deleteThread[1]!)?.last_at, body.newest_at)) return json({ ok: true, kept: true, store: store.diskUsage() });
+      if (deleteKeepsNewer(store.threadSummary(deleteThread[1]!)?.last_at, body.newest_at)) return json({ ok: true, kept: true, store: await store.diskUsageInTurns() });
       if (by && thread)process.stderr.write(`Inbox: thread ${thread.thread_id} (${thread.thread_name ?? thread.subject ?? ""}) deleted by ${JSON.stringify(by)}\n`);
       store.deleteThread(deleteThread[1]!);
       context.onThreadsGone?.();
-      return json({ ok: true, store: store.diskUsage(), ...(by ? { by } : {}) });
+      return json({ ok: true, store: await store.diskUsageInTurns(), ...(by ? { by } : {}) });
     }
 
     const deleteProject = /^\/api\/inbox\/projects\/(prj_[A-Za-z0-9]+)\/delete$/.exec(path);
@@ -777,7 +777,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (by && name) process.stderr.write(`Inbox: project ${id} (${name}) and ${threads} threads deleted by ${JSON.stringify(by)}\n`);
       store.deleteProject(id);
       context.onThreadsGone?.();
-      return json({ ok: true, store: store.diskUsage(), threads, ...(by ? { by } : {}) });
+      return json({ ok: true, store: await store.diskUsageInTurns(), threads, ...(by ? { by } : {}) });
     }
 
     // Settings → Storage's "Delete old archived threads" (inbox-old-archived.ts): what each age would delete, then the delete.
@@ -794,7 +794,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
       const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
       if (done.deleted > 0) context.onThreadsGone?.();
-      return json({ ok: done.error === undefined, ...done, store: store.diskUsage() });
+      return json({ ok: done.error === undefined, ...done, store: await store.diskUsageInTurns() });
     }
 
     return null;

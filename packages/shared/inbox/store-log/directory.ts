@@ -138,6 +138,20 @@ export class InboxRecordDirectory {
     if (entry >= 0) this.flags[entry]! |= GONE;
   }
 
+  /** Every record of a deleted thread, and the thread itself. */
+  forgetThread(threadId: string): void {
+    const ordinal = this.threadOrdinals.get(threadId);
+    if (ordinal === undefined) return;
+    for (let entry = this.threadHead[ordinal]!; entry >= 0; entry = this.next[entry]!) this.flags[entry]! |= GONE;
+    if (this.threadMessages[ordinal]! > 0) this.messageThreads--;
+    this.threadMessages[ordinal] = 0;
+    this.threadOrdinals.delete(threadId);
+  }
+
+  gone(entry: number): boolean {
+    return (this.flags[entry]! & GONE) !== 0;
+  }
+
   kindOf(entry: number): InboxDirectoryKind {
     return KINDS[this.kind[entry]!]!;
   }

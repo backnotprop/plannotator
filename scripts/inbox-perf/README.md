@@ -15,6 +15,7 @@ bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/seed-medium
 | large | 2,000 | 20,000 | 150 | 12 |
 | busy | 2,000 | 20,000 | 120 | 12 |
 | huge | 5,000 | 60,000 | 400 | 20 |
+| lopsided | 1,750 | 48,000 | 550 | 80 |
 
 `--out` must be a new folder in the OS temp dir or `/tmp`. Every line is written through the store's own code (`InboxStore`, `recordInboxAttachments`, `captureInboxInlineImages`). The world has:
 
@@ -106,6 +107,10 @@ The noise, 2026-12-21: 12 pairs of main against v0.29.50 on five GitHub runners 
 What it catches, tried on shared cloud machines (not committed): with 30 ms added to each list read (about 60 to 90 ms), this build against itself is red, four runs of four (list p50 1.43, 1.56, 1.52 and 1.32 times), and without them it is green, two of two. Against v0.29.50 it would not be: that release's read took about 100 ms. On a machine whose speed moves during the run a slowdown this small can still pass.
 
 The release is driven by the same selectors and routes as this build. When one of them changes, `loop-window.ts` keeps the old one beside the new until the next release. A slowdown the owner accepts raises that limit in the pull request that brings it, and it goes back after the release.
+
+### After a restart
+
+`bun scripts/inbox-perf/start.ts --root <seed root> --far <smaller seed root>` starts one sandboxed Inbox as an update does and measures each of its first `--minutes` (15) from the process's first moment: time blocked, longest block, when the list first answered, and what the index and compaction children did. `--index older` (the default) leaves another version's saved index on disk, `own` this build's, `none` none. Seed it with `--preset lopsided`, the shape months of use leave: most of the history in one project, a 2,000-message thread, about 90 MB of typed answers, 810 ghost-thread messages nobody took. The even `huge` preset hides what such a store does and overstates per-launch work.
 
 ## 4. Tables
 
