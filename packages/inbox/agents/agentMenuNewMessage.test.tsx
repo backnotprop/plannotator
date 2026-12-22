@@ -3,7 +3,7 @@
  *
  * What this catches: the item missing, not first, or offered where To would not take the agent (an ended agent, one
  * heard only over MCP whose thread waits on the person, a launch's placeholder, a stopped launch, an agent that never
- * said where it works, a linked machine's agent while launch is off here or that machine is away or too old to say), or
+ * said where it works, a linked machine's agent while that machine is away or too old to say), or
  * missing for a polled agent whose thread waits on the person; a pick that does not hand the agent's session to New
  * message; New message opened that way not showing the agent in To (this computer's, or a linked machine's) with the
  * cursor in the message.
@@ -89,7 +89,7 @@ const WAITS = { state: 'waiting', waiting: 1, status_mark: { state: 'blocked', w
 const waitsOnly = (id: string): InboxAgent => ({ id, session: id, host: 'claude-code', project: { id: 'prj_billing', name: 'billing-svc' }, ...WAITS, live: false, started_at: null, last_seen_at: '2026-11-09T09:46:00.000Z' });
 const group = (agents: InboxAgent[], machine?: string): InboxAgentsGroup => ({ agents, total: agents.length, ended_today: 0, ...(machine ? { machine } : {}) });
 
-function mount(groups: InboxAgentsGroup[], options: { phone?: boolean; machines?: MachineView[]; newMessage?: { linked: boolean } | null } = {}) {
+function mount(groups: InboxAgentsGroup[], options: { phone?: boolean; machines?: MachineView[]; newMessage?: boolean } = {}) {
   setInboxAgents(groups);
   const host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -110,7 +110,7 @@ function mount(groups: InboxAgentsGroup[], options: { phone?: boolean; machines?
         header={() => null}
         onAgentFilter={() => {}}
         onMessageAgent={(session, opener) => messaged.push([session, opener])}
-        newMessage={options.newMessage === null ? undefined : (options.newMessage ?? { linked: true })}
+        newMessage={options.newMessage ?? true}
         onAddAgent={() => {}}
         pick={(go) => () => {
           picks++;
@@ -210,7 +210,7 @@ test.skipIf(!hasDom)('not offered where To would not take the agent: ended, a la
   expect(await itemsOf('ses_here')).toEqual([AGENT_NEW_MESSAGE_LABEL, 'Rename…']);
   act(() => root?.unmount());
   document.body.innerHTML = '';
-  mount([group([agent('ses_here')])], { newMessage: null });
+  mount([group([agent('ses_here')])], { newMessage: false });
   await settle();
   expect(await itemsOf('ses_here')).toEqual(['Rename…']);
 });
@@ -226,22 +226,21 @@ test.skipIf(!hasDom)('an agent whose question waits on the person: offered while
   expect(menu()).toEqual(['Rename…']);
 });
 
-test.skipIf(!hasDom)("a linked machine's agent: offered while To lists that machine (launch on here, the machine online and new enough to say), else no item", async () => {
+test.skipIf(!hasDom)("a linked machine's agent: offered while To lists that machine (online and new enough to say), else no item", async () => {
   const there = (over: Partial<MachineView> = {}) => [view(SELF, 'Studio'), view(MAC, 'MacBook', over)];
   const groups = () => [group([agent('ses_here')], SELF), group([agent('ses_there', { host: 'codex', project: { id: 'prj_fern', name: 'fern-api' } })], MAC)];
-  const itemThere = async (machines: MachineView[], linked: boolean) => {
+  const itemThere = async (machines: MachineView[]) => {
     act(() => root?.unmount());
     document.body.innerHTML = '';
-    mount(groups(), { machines, newMessage: { linked } });
+    mount(groups(), { machines });
     await settle();
     return itemsOf('ses_there');
   };
   // Its menu is the item alone: a linked machine's agent the Inbox did not launch has no other.
-  expect(await itemThere(there(), true)).toEqual([AGENT_NEW_MESSAGE_LABEL]);
-  expect(await itemThere(there({ launch: false }), true)).toEqual([AGENT_NEW_MESSAGE_LABEL]);
-  expect(await itemThere(there(), false)).toBeNull();
-  expect(await itemThere(there({ state: 'offline' }), true)).toBeNull();
-  expect(await itemThere(there({ launch: null }), true)).toBeNull();
+  expect(await itemThere(there())).toEqual([AGENT_NEW_MESSAGE_LABEL]);
+  expect(await itemThere(there({ launch: false }))).toEqual([AGENT_NEW_MESSAGE_LABEL]);
+  expect(await itemThere(there({ state: 'offline' }))).toBeNull();
+  expect(await itemThere(there({ launch: null }))).toBeNull();
   // This computer's own agent is not held to the linked rule.
   expect(await itemsOf('ses_here')).toEqual([AGENT_NEW_MESSAGE_LABEL, 'Rename…']);
 });

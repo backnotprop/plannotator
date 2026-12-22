@@ -5437,7 +5437,7 @@ function Inbox() {
                 : leave({ page: 'inbox', project: null, machine: null, agent: null, thread: route.page === 'inbox' ? route.thread : null })
             }
             onMessageAgent={(session, opener) => openCompose({ session }, opener)}
-            agentNewMessage={{ linked: plusOn }}
+            agentNewMessage
             onAddAgent={(opener) => openCompose(plusOn ? { launch: { agent: composeLastAgent } } : {}, opener)}
             onAddMachine={machines.self ? () => leave({ page: 'settings', project: null, thread: null, section: 'machines' }) : undefined}
             projectNames={projectNames}
