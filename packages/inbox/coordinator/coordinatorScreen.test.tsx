@@ -94,8 +94,9 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const { CoordinatorList } = await import('./CoordinatorList');
   const jumped: string[] = [];
   const worker = line('msg_worker', 'Worker', {});
+  const askedAt = new Map([['msg_01KBZ0000000000000000000A1', iso(60 * MIN)], ['msg_01KC00000000000000000000A2', iso(5 * MIN)]]);
   const show = (asks?: InboxCoordinator['asks']) => <CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks })}
-    lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} />;
+    lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} askedAt={askedAt} />;
   await render(show());
   expect(document.querySelector('[aria-label="Goals & asks"]')).toBeNull();
   const asks: InboxCoordinator['asks'] = [
