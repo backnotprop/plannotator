@@ -837,7 +837,7 @@ export function createInboxLaunch(options: {
    * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
    * already started (wake, resume, Stop, their line).
    */
-  const windowsLaunchAgents = options.platform === "win32" ? ["pi", "codex", INBOX_ANTIGRAVITY_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_VIBE_HOST, ...INBOX_ACP_TABLE_HOSTS] as const : null;
+  const windowsLaunchAgents = options.platform === "win32" ? ["claude-code", "pi", "codex", INBOX_ANTIGRAVITY_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_VIBE_HOST, ...INBOX_ACP_TABLE_HOSTS] as const : null;
   const supportedHere = (host: AgentHost): boolean => !windowsLaunchAgents || windowsLaunchAgents.some((agent) => agent === host.agent);
   const settingsHosts = hostList.filter(supportedHere);
   const offeredHere = (host: AgentHost): boolean => supportedHere(host) && host.offered?.() !== false;
@@ -2592,7 +2592,7 @@ ${result.text}`);
     ...(enabled()
       ? {
           enabled: true,
-          ...(windowsLaunchAgents ? { full_permissions: config().fullPermissions === true } : claude.settingsState()),
+          ...claude.settingsState(),
           // Settings → Agents' "Scratch folders": where new ones go.
           scratch_dir: scratchRoot(),
           scratch_dir_shown: options.displayFolder(scratchRoot()),

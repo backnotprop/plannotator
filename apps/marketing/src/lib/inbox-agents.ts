@@ -428,7 +428,6 @@ export const AGENTS: Agent[] = [
         text: 'In `claude -p` and other SDK runs nothing wakes the session: Claude reads your reply when it checks the thread. The chat panel of Claude Code’s VS Code extension and Claude threads in T3 Code get the tool and the wake.',
         src: 'docs/agent-guides/claude-code-mod.md (the session kinds: headless gets the tool with no wake; panel and t3 get both)',
       },
-      { text: 'On Windows, Inbox can message a running Claude Code session but does not start a new one.', src: 'docs/agent-guides/inbox-launch.md#windows' },
       { text: 'Claude’s own `AskUserQuestion` stays in Claude Code. Questions reach the Inbox when Claude sends them there.', src: 'LCH:84' },
     ],
     examples: [
