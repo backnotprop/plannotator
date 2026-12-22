@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { stopInboxesUnderWhenGone } from "../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { startScriptedAgentModel } from "../../tests/helpers/scripted-agent-model";
 
@@ -40,7 +41,8 @@ function processes(): Row[] {
   const run = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"], { env: { ...process.env }, windowsHide: true });
   return (JSON.parse(run.stdout.toString()) as { ProcessId: number; ParentProcessId: number; Name: string; CommandLine: string | null }[]).map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId, name: row.Name, command: row.CommandLine ?? "" }));
 }
-const agentRows = () => processes().filter((row) => /codex|pi-coding-agent|opencode|\bomp\b|oh-my-pi/i.test(row.command) && !/bun(?:\.exe)?"? test|npm|\bgit\b/i.test(row.command));
+const PROGRAMS: Record<string, RegExp> = { codex: /codex/i, pi: /earendil-works|\bpi --mode\b/i, "oh-my-pi": /oh-my-pi|\bomp\b/i, opencode: /opencode/i };
+const agentRows = (agent: string) => processes().filter((row) => PROGRAMS[agent]!.test(row.command) && !/bun(?:\.exe)?"? test|npm-cli|\bgit(?:\.exe)?"? /i.test(row.command));
 
 describe.skipIf(!binary || agents.length === 0)("the makers' real agents, started from a real Inbox", () => {
   const model = startScriptedAgentModel(log);
@@ -57,7 +59,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     const quoted = JSON.stringify;
     writeFileSync(join(home, ".profile"), `export PATH='${process.env.PATH}'\n`);
     writeFileSync(join(home, ".codex", "config.toml"), [
-      `model = "scripted"`, `model_provider = "scripted"`, `approval_policy = "untrusted"`, `sandbox_mode = "workspace-write"`,
+      `model = "scripted"`, `model_provider = "scripted"`, `approval_policy = "on-request"`, `sandbox_mode = "workspace-write"`,
       `[model_providers.scripted]`, `name = "Scripted"`, `base_url = ${quoted(model.baseUrl)}`, `wire_api = "responses"`, `requires_openai_auth = false`,
       `[mcp_servers.plannotator-inbox]`, `command = ${quoted(binary)}`, `args = ["inbox", "mcp"]`, "",
     ].join("\n"));
@@ -74,7 +76,7 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     }));
     const env: Record<string, string> = {
       ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined && !/^(?:PLANNOTATOR_|CODEX_|PI_|OMP_|OPENCODE|XDG_)/i.test(e[0]))),
-      HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), SHELL: "/bin/sh",
+      HOME: home, USERPROFILE: home, ...(isWindows ? { CODEX_HOME: join(home, ".codex") } : {}), APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), SHELL: "/bin/sh",
       PLANNOTATOR_DATA_DIR: join(home, ".plannotator"), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_TEST_INBOX_ON: "1",
       PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLANNOTATOR_UPDATE_API_URL: "http://127.0.0.1:9/releases/latest", PLANNOTATOR_FEEDBACK_URL: "http://127.0.0.1:9/feedback", PLANNOTATOR_INBOX_PHONES: "0",
     };
@@ -121,8 +123,10 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     }
   }
   async function reply(from: Machine, id: string, words: string, prefix = "/api/inbox") {
-    const t = await thread(from, id, prefix);
-    await post(from, `${prefix}/messages/${t.thread.messages[0]!.id}/reply`, { idempotency_key: words, words, questions: [], seen_through_seq: t.cursor });
+    await until("the reply sent", async () => {
+      const t = await thread(from, id, prefix);
+      return post(from, `${prefix}/messages/${t.thread.messages[0]!.id}/reply`, { idempotency_key: words, words, questions: [], seen_through_seq: t.cursor });
+    }, 10_000);
   }
   async function send(from: Machine, owner: Machine, agent: string, mark: string, options: { prefix?: string; launch?: Record<string, unknown>; words?: string } = {}) {
     const prefix = options.prefix ?? "/api/inbox";
@@ -133,17 +137,19 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     until(`${agent} offered on ${m.name}`, async () => {
       const launch = (await get<{ launch?: { agents: Record<string, any>[]; not_ready?: unknown } }>(m, `${prefix}/sessions?compose=1`)).launch;
       const row = launch?.agents.find((one) => one.agent === agent);
-      if (!row) lastOffer = JSON.stringify(launch).slice(0, 1500);
+      if (!row) lastOffer = String(JSON.stringify(launch)).slice(0, 1500);
       return row;
     }, 120_000).catch((error) => {
       log(`  OFFER ${lastOffer}`);
       throw error;
     });
   let lastOffer = "";
+  let linkedTo = "";
 
   beforeAll(async () => {
     if (proof) mkdirSync(proof, { recursive: true });
     root = realpathSync(mkdtempSync(join(tmpdir(), "real agents ")));
+    stopInboxesUnderWhenGone(root);
     if (isWindows) {
       watcher = Bun.spawn([process.execPath, join(repo, "tests", "helpers", "windows-window-watch.ts"), join(root, "windows.jsonl")], { env: { ...process.env }, stdin: "pipe", stdout: "inherit", stderr: "inherit", windowsHide: true });
       await until("the window watcher", () => windows().length > 0);
@@ -177,6 +183,10 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     describe(agent, () => {
       let id = "";
       let ref: string | null = null;
+      let fullId = "";
+      const started = () => {
+        if (!ref) throw new Error(`${agent} never started`);
+      };
       test("a new message starts it in the folder, and the answer comes back to the thread", async () => {
         const row = await offered(a, agent);
         log(`${agent} ${row.version ?? ""} offered: ${JSON.stringify(row.choices ?? null).slice(0, 400)}`);
@@ -184,42 +194,47 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         await answered(a, id, `MARK-first-${agent}`);
         ref = (await launchOf(a, id)).session_ref ?? null;
         expect(ref).toBeTruthy();
-        log(`  processes: ${agentRows().map((one) => `${one.pid}<${one.parent} ${one.name}`).join(", ")}`);
+        log(`  processes: ${agentRows(agent).map((one) => `${one.pid}<${one.parent} ${one.name}`).join(", ")}`);
       }, 240_000);
 
       test("a later message wakes the same session", async () => {
+        started();
         await reply(a, id, `More. MARK-second-${agent}`);
         await answered(a, id, `MARK-second-${agent}`);
         expect((await launchOf(a, id)).session_ref).toBe(ref!);
       }, 120_000);
 
       test("Stop ends it, the copied attach command names the session, and a reply starts it again", async () => {
+        started();
         const launch = await launchOf(a, id);
         await post(a, `/api/inbox/launch/${launch.id}/stop`, { idempotency_key: `stop-${agent}` });
         const attach = await until("the attach command", async () => JSON.stringify(await thread(a, id)).match(/"attach[a-z_]*":"((?:[^"\\]|\\.)*)"/)?.[1], 20_000).catch(() => null);
         log(`  attach: ${attach}`);
-        if (agent !== "opencode") await until("its processes ended", () => agentRows().length === 0, 20_000);
+        if (agent !== "opencode") await until("its processes ended", () => agentRows(agent).length === 0, 20_000);
         await reply(a, id, `After Stop. MARK-third-${agent}`);
         await answered(a, id, `MARK-third-${agent}`);
         expect((await launchOf(a, id)).session_ref).toBe(ref!);
       }, 180_000);
 
       test("a turn cut by the Inbox ending goes on, and a reply after the restart lands in the same session", async () => {
+        started();
         model.hold();
         await reply(a, id, `HOLD this one. MARK-fourth-${agent}`);
         await until("the held turn", () => model.turns.some((turn) => turn.user.includes(`MARK-fourth-${agent}`)));
         await kill(a);
-        if (agent !== "opencode") await until("no agent process left behind", () => agentRows().length === 0, 20_000);
+        if (agent !== "opencode") await until("no agent process left behind", () => agentRows(agent).length === 0, 20_000);
         const before = model.turns.length;
         await start(a);
         model.release();
-        if (agent !== "opencode") await until("it was told to go on", () => model.turns.slice(before).some((turn) => turn.user.includes("Go on where you left off")));
+        if (agent === "opencode") await answered(a, id, `MARK-fourth-${agent}`);
+        else await until("it was told to go on", () => model.turns.slice(before).some((turn) => turn.user.includes("Go on where you left off")));
         await reply(a, id, `After the restart. MARK-fifth-${agent}`);
         await answered(a, id, `MARK-fifth-${agent}`);
         expect((await launchOf(a, id)).session_ref).toBe(ref!);
       }, 240_000);
 
       test.skipIf(agent === "pi")("its permission question is a card in the thread, and Allow once runs the command", async () => {
+        started();
         await reply(a, id, `RUN-A-COMMAND MARK-sixth-${agent}`);
         const card = await until("the card", async () => (await thread(a, id)).thread.messages.flatMap((message) => message.questions.map((question) => ({ message, question }))).find(({ question }) => /allow|run|command/i.test(question.prompt)));
         log(`  card: ${card.question.prompt} ${JSON.stringify(card.question.options?.map((one: { label: string }) => one.label))}`);
@@ -232,30 +247,41 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 180_000);
 
       test("model, effort and full permissions reach it", async () => {
-        const row = await offered(a, agent);
-        const second = (row.choices?.models ?? []).map((one: { id?: string; value?: string }) => one.id ?? one.value).find((one: string) => /second/.test(one ?? ""));
+        started();
+        const row = await until("its models listed", async () => {
+          const one = await offered(a, agent);
+          return one.choices?.models?.length && !one.choices.reading ? one : null;
+        }).catch(() => offered(a, agent));
+        const second = (row.choices?.models ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => /second/.test(one ?? ""));
         const effort = (row.choices?.efforts ?? []).map((one: string | { id?: string; value?: string }) => (typeof one === "string" ? one : one.id ?? one.value)).find((one: string) => one === "high");
         log(`  picks: model ${second}, effort ${effort}`);
         await post(a, "/api/inbox/launch/settings", { full_permissions: true });
-        const full = await send(a, a, agent, `MARK-full-${agent}`, { words: "RUN-A-COMMAND", launch: { ...(second ? { model: second } : {}), ...(effort ? { effort } : {}) } });
+        const full = await (async () => {
+          try {
+            return await send(a, a, agent, `MARK-full-${agent}`, { words: "RUN-A-COMMAND", launch: { ...(second ? { model: second } : {}), ...(effort ? { effort } : {}) } });
+          } finally {
+            await post(a, "/api/inbox/launch/settings", { full_permissions: false });
+          }
+        })();
+        fullId = full;
         await answered(a, full, `MARK-full-${agent}`);
         expect(existsSync(join(a.project, "ran.txt"))).toBe(true);
         rmSync(join(a.project, "ran.txt"), { force: true });
         const turn = model.turns.find((one) => one.user.includes(`MARK-full-${agent}`))!;
         log(`  ran as ${turn.model}, effort ${turn.effort}`);
         if (second) expect(turn.model).toBe("second");
-        await post(a, "/api/inbox/launch/settings", { full_permissions: false });
         await post(a, `/api/inbox/launch/${(await launchOf(a, full)).id}/stop`, { idempotency_key: `stop-full-${agent}` });
       }, 240_000);
 
       test("a linked computer starts it, and its reply wakes it", async () => {
-        const machines = await get<{ machines: { id: string; state: string }[] }>(b, "/api/inbox/machines");
-        if (machines.machines.length === 0) {
-          const offer = await post<{ link: string }>(a, "/api/inbox/machines/offer", {});
+        started();
+        if (!linkedTo) {
+          const offer = await post<{ link: string; machine: { id: string } }>(a, "/api/inbox/machines/offer", {});
           await post(b, "/api/inbox/machines/link", { link: offer.link, address: url(a, ""), back: url(b, "") });
+          linkedTo = offer.machine.id;
         }
-        const far = await until("the linked computer online", async () => (await get<{ machines: { id: string; state: string }[] }>(b, "/api/inbox/machines")).machines.find((one) => one.state === "online"));
-        const prefix = `/api/inbox/m/${far.id}`;
+        await until("the linked computer online", async () => (await get<{ machines: { id: string; state: string }[] }>(b, "/api/inbox/machines")).machines.some((one) => one.id === linkedTo && one.state === "online"));
+        const prefix = `/api/inbox/m/${linkedTo}`;
         await offered(b, agent, prefix);
         const there = await send(b, a, agent, `MARK-linked-${agent}`, { prefix });
         await answered(a, there, `MARK-linked-${agent}`);
@@ -265,9 +291,10 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       }, 240_000);
 
       test("nothing of it is left behind, and no window showed", async () => {
-        await post(a, `/api/inbox/launch/${(await launchOf(a, id)).id}/stop`, { idempotency_key: `stop-last-${agent}` });
-        await until("no agent process left", () => agentRows().length === 0, agent === "opencode" ? 100_000 : 20_000).catch((error) => {
-          log(`  LEFT ${JSON.stringify(agentRows()).slice(0, 2000)}`);
+        started();
+        for (const one of [id, fullId].filter(Boolean)) await post(a, `/api/inbox/launch/${(await launchOf(a, one)).id}/stop`, { idempotency_key: `stop-last-${one}` });
+        await until("no agent process left", () => agentRows(agent).length === 0, agent === "opencode" ? 100_000 : 20_000).catch((error) => {
+          log(`  LEFT ${JSON.stringify(agentRows(agent)).slice(0, 2000)}`);
           throw error;
         });
         const consoles = windows().filter((one) => /ConsoleWindowClass|CASCADIA|PseudoConsoleWindow/i.test(one.class ?? "") && one.visible);
