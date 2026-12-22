@@ -275,6 +275,8 @@ test('Laptop’s window on Studio’s coordinator shows the same plate', async (
   const enlarge = pane.locator('fieldset', { hasText: 'Rename the berth planner page?' }).getByRole('button', { name: 'Enlarge' });
   await enlarge.click();
   await expect(page.locator('[data-question-enlarged][data-shown] fieldset')).toContainText('Rename the berth planner page?');
+  const middles = await page.locator('[data-question-enlarged] [role="dialog"]').evaluate((d) => ['[data-question-mark] > svg', '[data-question-enlarged-close]'].map((q) => { const r = d.querySelector(q)!.getBoundingClientRect(); return r.left + r.width / 2; }));
+  expect(Math.abs(middles[0]! - middles[1]!)).toBeLessThan(1);
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-question-enlarged]')).toHaveCount(0);
   await expect(enlarge).toBeFocused();

@@ -274,7 +274,7 @@ An agent can ask the reviewer a question inside a plan or document with a `:::qu
 
 ### Enlarge: a question card as a dialog (Inbox)
 
-Every card has **Enlarge**, an icon at its top right after its state. It grows the card into a dialog that fills the window: the pictures in a stage as large as the window allows, the card beside it (under it below 1000 px; a full-screen sheet on a phone, closed by a drag down on its head). A card of words alone (`data-words`) is a centred column at most 860 px wide, as tall as its words, 15% larger.
+Every card has **Enlarge**, an icon at its top right after its state. It grows the card into a dialog that fills the window: the pictures in a stage as large as the window allows, the card beside it (under it below 1000 px; a full-screen sheet on a phone, closed by a drag down on its head). A card of words alone (`data-words`) is a centred column at most 860 px wide, as tall as its words, 15% larger. The question's state stands at the right edge of the words, centred under Close (beside it when nothing stands over the question).
 
 - **The state is an icon** (`QuestionStatusIcon`, the `ledger` layout only): a ring for Open, a half disc for a pick not sent (Draft), a check for Answered, the skip arrow for Skipped, with the word in its tooltip and for a screen reader. Settled, Closed, Replaced and No longer applies keep their words: an icon would read as the person's own answer or hide why the card ended. A host's own label gets an icon with `mark`.
 
