@@ -1302,6 +1302,11 @@ export interface InboxMessage {
    */
   tags?: InboxTag[];
   /**
+   * The agent the message goes to anyway (on a hand-off, also the one it was taken from), when the person picked it
+   * with `@` too: who that `@label` in the words means. Beside `tags`, never in them: each of those is handed the message, and nothing wakes or shows this one.
+   */
+  recipient_tag?: InboxRecipientTag;
+  /**
    * On a person's reply that handed the thread to another session (the reply
    * box's "Hand off instead", approval "inbox-tag-handoff", option A2): the
    * reply's `to` is the new owner, and every later reply in the thread goes
@@ -1465,6 +1470,9 @@ export interface InboxTag {
   /** In a swarm's ghost thread: this member's own cloud wake (elsewhere a message has one, `InboxMessage.cloud_wake`). */
   cloud_wake?: InboxCloudWake | null;
 }
+
+/** `InboxMessage.recipient_tag`. */
+export type InboxRecipientTag = Pick<InboxTag, "host" | "session"> & { label: string };
 
 /** How many sessions one reply may tag: any number (through 0.28.61, at most 8, for no stated reason). Kept so an importer still builds. */
 export const INBOX_TAGS_MAX = Number.POSITIVE_INFINITY;
@@ -1680,9 +1688,9 @@ export interface InboxAddressee {
  * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Oh My Pi
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
  * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
- * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux), Muse Code (`muse acp`, owned by the Inbox; macOS and
- * Linux), Grok Build (`grok agent stdio`, owned by the Inbox; macOS and Linux), and Kiro, Copilot CLI, Devin CLI and Droid
- * (inbox-acp-agents.ts, each owned by the Inbox over ACP; macOS and Linux). Each but Oh My Pi, Mistral Vibe,
+ * Antigravity (`agy acp`, owned by the Inbox), Muse Code (`muse acp`, owned by the Inbox), Grok Build
+ * (`grok agent stdio`, owned by the Inbox), and Kiro, Copilot CLI, Devin CLI and Droid
+ * (inbox-acp-agents.ts, each owned by the Inbox over ACP). Each but Oh My Pi, Mistral Vibe,
  * Antigravity, Muse Code, Grok Build and the ACP table's can also start in
  * Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
@@ -2995,6 +3003,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * (approval "inbox-linked-marks": the add lives on the thread's machine).
    */
   priority?: InboxRowPriority | null;
+  /** It has a place in the Priority ranking (`InboxRankedThread`), the person's add or not. Where `priority` is. */
+  ranked?: true;
   /**
    * The thread came back from a snooze at this time and has not been read
    * since: the row's small clock. Only on the list model, like `snoozed`.
@@ -3278,6 +3288,8 @@ export interface InboxPriorityEntry {
   at: string;
   /** An add an agent made by command (`plannotator inbox threads priority`): who. Absent on the person's own. */
   by?: InboxLineBy;
+  /** The person's own act. Absent with no `by`: written before this field, or by an agent's `priority: true`; who is not known. */
+  by_person?: true;
 }
 
 /**
@@ -3311,7 +3323,10 @@ export interface InboxPriorityItem {
   blocked_by: string[];
   /** What it waits for: open questions (`<message id>/<key>`), or the agent's message when it asked none. */
   waits: string[];
+  /** Who wrote it last. */
   by?: InboxLineBy;
+  /** The session that put it here, once another re-ranked it: only that one takes it back. */
+  owner?: string;
 }
 
 /** One place in the ranked list. `pinned`: the person put it there; the agent's fields are null or empty without an item. */
@@ -3320,6 +3335,8 @@ export interface InboxRankedThread {
   name: string;
   project: string;
   pinned: boolean;
+  /** The pin is known to be the person's own (`InboxPriorityEntry.by_person`). */
+  by_person?: true;
   since: string;
   why: string | null;
   urgency: InboxPriorityUrgency | null;
@@ -3414,8 +3431,8 @@ export interface InboxThread {
   /** A New review on local changes started this thread: its first message is the box's words, not the person's own. */
   review_started?: true;
   /**
-   * The window's read only, with Code review on: the pull requests the person handed to this thread (their list
-   * keys). Its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent otherwise.
+   * The window's read only: the pull requests the person handed to this thread (their list keys). With Code review on,
+   * its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent when none.
    */
   pull_keys?: string[];
   /** The window's read only: the thread is in Priority because an agent added it (`InboxPriorityEntry.by`), and when. */
@@ -4693,9 +4710,10 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
 // 2026-12-17: one body text on every host (INBOX_BODY_GUIDE); bytes measured in the tests, tokens scaled from them.
 // 2026-12-18: the body's `Shows:` and name-the-subject sentences, +284 bytes as JSON on both; tokens scaled (3.72, 3.66).
 // 2026-12-19: send_message's `reason`, measured at 18,428 bytes in the steps test; the Board entry the same +878; tokens scaled (3.72, 3.66).
-const INBOX_TOOL_COST_NOW = { bytes: 18428, tokens: 4950 };
+// 2026-12-22: the Priority ranking's words, measured in the steps and Board tests; tokens scaled (3.72, 3.66).
+const INBOX_TOOL_COST_NOW = { bytes: 19620, tokens: 5270 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20403, tokens: 5570 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21532, tokens: 5880 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
@@ -4948,6 +4966,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * a Mark read (packages/inbox/undoMarkUnread.ts).
  * `agent-rename`: its `threads/:id/name` also takes an agent's `rename_thread` from a linked machine (`agent`, and
  * `subject` with or without `name`). An agent's rename of a thread on a machine without it is refused, nothing sent.
+ * `card-create`: its door takes `POST cards`, a New card for one of its agents. A window offers that machine's agents
+ * in New card only with it.
  * `cards-move`: its door takes `cards/move`, select mode's bulk move (every one or none). To a machine without it the
  * Board sends each card's own `cards/:id` move, which its outbox holds while it sleeps (packages/inbox/board/bulkMove.ts).
  * `plan-decisions`: its reply route takes a plan card's switched key decisions (`plan.decisions`). A press carrying a
@@ -4972,6 +4992,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `priority-items`: it keeps agents' items of the Priority ranking for its threads (`threads/:id/priority` with `item`,
  * an agent's answer with `priority_item`) and lists them (`agent-threads?priority=1`). An older one would take an
  * agent's item as the person's own Priority, so it is sent none.
+ * `ranking`: its list says the Priority ranking of its threads (`ranking`), the person's pins in it; a re-rank there keeps
+ * what it leaves out, and an agent's `off` leaves another's item.
  * `subagents`: its door answers a linked machine's window a thread's Claude Code subagents (`threads/:id/subagents`),
  * and its stream says `subagents` when a thread's moved (docs/agent-guides/inbox-subagents.md). While its own switch is
  * off the door answers 404 and nothing is said.
@@ -4988,7 +5010,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

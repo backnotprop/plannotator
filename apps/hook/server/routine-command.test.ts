@@ -179,16 +179,15 @@ describe("help", () => {
     expect(examples).toBeGreaterThanOrEqual(3);
   });
 
-  test("the lineage: plannotator inbox --help names the command with Routines on or off (not on Windows), and its help says who turns them on", () => {
+  test("the lineage: plannotator inbox --help names the command with Routines on or off, on every system, and its help says who turns them on", () => {
     const home = join(tmpdir(), "plannotator-routine-help-no-home");
     const guide = (scheduled: boolean, platform: "linux" | "mac" | "windows" = "linux") =>
       formatInboxHelp({ command: ["plannotator"], dataDir: "/home/someone/.plannotator", platform, scheduled, agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { HOME: home, PATH: "" } }) });
     for (const scheduled of [true, false]) {
       expect(guide(scheduled).split("\n")).toContain(INBOX_ROUTINE_COMMAND_LINE);
       expect(guide(scheduled, "mac").split("\n")).toContain(INBOX_ROUTINE_COMMAND_LINE);
+      expect(guide(scheduled, "windows").split("\n")).toContain(INBOX_ROUTINE_COMMAND_LINE);
     }
-    // Windows has no routines, so its help is never asked with them on.
-    expect(guide(false, "windows")).not.toContain("plannotator routine");
     expect(INBOX_ROUTINE_COMMAND_LINE).toContain("plannotator routine --help");
     // Off, only that line: the routine section and the command's ops stay hidden.
     expect(guide(true)).toContain("`plannotator routine --help`");

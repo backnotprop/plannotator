@@ -1885,7 +1885,7 @@ export function register(on: On) {
     }
     const removal = await answerRemovalPrompt(e, removalAsks, {
       // The Inbox's own record decides in its launches: never the session's env, which a repo or an .envrc can set.
-      launch: () => askInboxForLaunch({ flag, readText, fetch: (url, init) => $.http.fetch(url, init) }),
+      launch: () => askInboxForLaunch({ flag, session: () => $.session.id(), readText, fetch: (url, init) => $.http.fetch(url, init) }),
       variable: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
       childSession: () => $.env.get('CLAUDE_CODE_CHILD_SESSION'),
       settings: () => $.settings.read(),

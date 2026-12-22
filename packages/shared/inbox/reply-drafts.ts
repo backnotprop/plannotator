@@ -37,7 +37,9 @@ import { INBOX_MESSAGE_COMMENT_QUOTE_MAX, isInboxId, isInboxRecipientSessionId, 
 import { checkInboxDraftFiles, checkInboxDraftIds, checkInboxDraftPlaces, INBOX_DRAFT_BODY_MAX, type InboxUploadLookup } from "./drafts";
 import { standingReplyDraftTags, type ReplyDraftFileOps } from "@plannotator/core/inbox-reply-draft";
 import { standingReplyMentions } from "@plannotator/core/inbox-thread-mention";
+import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
+import { inboxUploadIdsIn } from "./uploads";
 
 export const INBOX_REPLY_DRAFTS_DIR = "reply-drafts";
 
@@ -135,6 +137,11 @@ export function readInboxReplyDrafts(inboxDirPath: string): Map<string, InboxRep
     }
   }
   return out;
+}
+
+/** The upload ids each reply draft's file names, one the store could not read at its start too: the upload sweep keeps them. */
+export function inboxReplyDraftUploadFiles(inboxDirPath: string): FolderFiles<string[]> {
+  return new FolderFiles(dirOf(inboxDirPath), (name) => name.endsWith(".json"), inboxUploadIdsIn);
 }
 
 /** The upload ids a reply draft names, in order (its long pastes). */

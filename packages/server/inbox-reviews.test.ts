@@ -928,6 +928,17 @@ describe("a walkthrough", () => {
     expect(createInboxPullLinks(w.dataDir).started().get(thread_id)?.kind).toBe("walkthrough");
   });
 
+  test("a thread read while Code review is off still says a review started it: turning it on re-reads no thread", async () => {
+    const w = await world();
+    await w.setCodeReview(true);
+    await w.poll("ses-live");
+    const started = await w.post("/api/inbox/messages", { to: { host: "claude-code", session: "ses-live" }, body: "Please walk me through this.", idempotency_key: "00000000-0000-4000-8000-000000000013", review: { kind: "walkthrough" } });
+    const { thread_id } = (await started.json()) as { thread_id: string };
+    await w.setCodeReview(false);
+    const read = (await (await fetch(`${w.base}/api/inbox/threads/${thread_id}`)).json()) as { thread: { review_started?: true } };
+    expect(read.thread.review_started).toBe(true);
+  });
+
   test("a refusal names the file and nothing lands", async () => {
     const w = await world();
     await w.setCodeReview(true);

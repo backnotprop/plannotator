@@ -492,9 +492,7 @@ packages/inbox/sidebarSections.test.tsx
 packages/inbox/sidebarCustomize.test.tsx
 packages/inbox/sidebarReviewsCapability.test.tsx
 packages/inbox/listGroups.test.tsx
-packages/inbox/listLocalUnchanged.test.tsx
 packages/inbox/listTaggedSection.test.tsx
-packages/inbox/showOpensGroups.test.tsx
 packages/inbox/listNewPill.test.tsx
 packages/inbox/showLight.test.tsx
 packages/inbox/holdView.test.tsx
@@ -949,7 +947,6 @@ packages/inbox/personLineBreaks.test.tsx
 packages/inbox/aboutPrivacy.test.tsx
 packages/inbox/aboutAutoReload.test.tsx
 packages/inbox/snoozeIntroDialog.test.tsx
-packages/inbox/priorityIntro.test.tsx
 packages/inbox/boardReveal.test.tsx
 packages/inbox/broReveal.test.tsx
 packages/inbox/broRevealApp.test.tsx
@@ -1082,6 +1079,7 @@ packages/inbox/tileMenuEverywhere.test.tsx
 packages/inbox/attachmentPageTooLarge.test.tsx
 packages/inbox/listFilterButton.test.tsx
 packages/inbox/listFilterSearchMenu.test.tsx
+packages/inbox/prototypePress.test.tsx
 packages/inbox/prototypeWindow.test.tsx
 packages/ui/utils/pageMarks.test.tsx
 packages/inbox/pageMarks.test.tsx
@@ -1229,7 +1227,6 @@ packages/inbox/launchChoiceStates.test.tsx
 packages/ui/components/html-embed/HtmlEmbedBlock.annotate.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.inline.test.tsx
 packages/ui/components/html-viewer/bridgeStructuralAnchor.test.ts
-packages/inbox/reaskAllList.test.tsx
 packages/ui/utils/diagramLabelScrub.test.ts
 packages/ui/utils/diagramRemoteLoads.test.ts
 packages/review-editor/components/DiffViewer.selectionClears.test.tsx
@@ -1314,6 +1311,7 @@ packages/inbox/heldCommentDurable.test.tsx
 packages/inbox/heldFileComment.test.tsx
 packages/inbox/threadFootHeld.test.tsx
 packages/inbox/heldWriteStatus.test.tsx
+packages/inbox/threadGoneTyped.test.tsx
 packages/inbox/guideHeldStatus.test.tsx
 packages/inbox/heldControls.test.tsx
 packages/inbox/heldTakeBack.test.tsx
@@ -1353,10 +1351,12 @@ packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/inbox/subagents.test.tsx
+packages/inbox/listRowFields.test.tsx
 packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
 packages/inbox/views/pageDrawnFold.test.tsx
 packages/inbox/newMessageProjectSkills.test.tsx
 packages/inbox/guide/reviewKeysChapters.test.tsx
-packages/inbox/simpleIntroKeys.test.tsx
 packages/inbox/compose/laterPage.test.tsx
+packages/inbox/priorityView/priorityOrder.test.tsx
+packages/inbox/listBareRow.test.tsx

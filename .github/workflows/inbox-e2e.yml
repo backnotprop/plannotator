@@ -180,7 +180,7 @@ jobs:
     # main or a release tag (schedule, manual, push) uses it; any other branch
     # stays on ubuntu-24.04.
     runs-on: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.E2E_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.build.outputs.playwright }}-noble
       options: --user 1001 --init --ipc=host

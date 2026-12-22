@@ -21,6 +21,7 @@ import { ulid, type InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { ASSISTANT_NOTES_START, assistantWords } from "./inbox-assistant-words";
+import { ASSISTANT_PENDING_FILE, setUnreadFileAside } from "./inbox-unread-files";
 
 /** How long the assistant has to place a message, from the Send, before it goes to the person as it is. */
 export const ASSISTANT_ROUTE_TIMEOUT_MS = 5 * 60_000;
@@ -92,7 +93,7 @@ interface Pending {
 export function createInboxAssistant(deps: InboxAssistantDeps) {
   const dir = join(deps.dataDir, "inbox");
   const settingsFile = join(dir, "assistant.json");
-  const pendingFile = join(dir, "assistant-pending.json");
+  const pendingFile = join(dir, ASSISTANT_PENDING_FILE);
   const workspace = join(dir, "router-workspace");
   const notes = join(workspace, "AGENTS.md");
   const now = deps.now ?? (() => new Date());
@@ -125,12 +126,13 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
     };
   };
 
-  /** The messages kept from before. A file that is not a list is kept aside (never dropped) and said in the log. */
+  /** The messages kept from before. A file that cannot be read or is not a list is kept aside (never dropped) and said in the log. */
   const readPending = (): Pending[] => {
     let raw: string;
     try {
       raw = readFileSync(pendingFile, "utf8");
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") log(`Inbox assistant: ${setUnreadFileAside(pendingFile, now().getTime())}`);
       return [];
     }
     let parsed: unknown;
@@ -140,13 +142,7 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
       parsed = undefined;
     }
     if (Array.isArray(parsed)) return parsed.filter((p): p is Pending => !!p && typeof p === "object" && typeof p.ticket === "string" && typeof p.text === "string");
-    const aside = `${pendingFile}.unread-${now().getTime()}`;
-    try {
-      renameSync(pendingFile, aside);
-      log(`Inbox assistant: ${pendingFile} could not be read; kept it as ${aside}.`);
-    } catch (error) {
-      log(`Inbox assistant: ${pendingFile} could not be read nor kept aside: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    log(`Inbox assistant: ${setUnreadFileAside(pendingFile, now().getTime())}`);
     return [];
   };
 

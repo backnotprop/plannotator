@@ -1,0 +1,36 @@
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const root = process.argv[2]!;
+const says = Number(process.argv[3] ?? 400);
+const d = realpathSync(mkdtempSync(join(tmpdir(), "ibx-ghost-")));
+cpSync(join(root, "data"), d, { recursive: true });
+process.env.PLANNOTATOR_DATA_DIR = d;
+const cfg: Record<string, unknown> = { experimental: { swarm: true } };
+for (let i = 0; i < 120; i++) cfg[`key${i}`] = { on: true, at: "2026-12-01T00:00:00Z", list: ["a", "b", "c"] };
+writeFileSync(join(d, "config.json"), JSON.stringify(cfg));
+const { InboxStore } = await import("../../packages/shared/inbox/store");
+const { joinSwarm, saySwarm, startSwarm } = await import("../../packages/shared/inbox/swarm");
+const { loadConfig, resolveExperimental } = await import("../../packages/shared/config");
+const s = InboxStore.open(d);
+const m = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
+startSwarm(s, m.longThread);
+const members = m.sessions.slice(0, 9).map((x: { session: string; host: string }) => ({ session: x.session, host: x.host, name: null }));
+for (const one of members) joinSwarm(s, m.longThread, one);
+for (let i = 0; i < says; i++) saySwarm(s, m.longThread, members[i % 9], `Step ${i} of the queue is in.`);
+await Bun.sleep(3200);
+let reads = 0;
+s.setSwarmSwitch(() => (reads++, resolveExperimental(loadConfig(), "swarm")));
+const all = new Set<string>(m.sessions.map((x: { session: string }) => x.session));
+const t = (n: string, f: () => unknown) => {
+  const a: number[] = [];
+  reads = 0;
+  for (let i = 0; i < 9; i++) { const b = performance.now(); f(); a.push(performance.now() - b); }
+  a.sort((x, y) => x - y);
+  console.log(n, "median", a[4]!.toFixed(2), "ms, max", a[8]!.toFixed(2), "switch reads per pass", reads / 9);
+};
+console.log("ghost says", says, "candidates", (s as unknown as { deliveryCandidates: Map<string, unknown> }).deliveryCandidates.size);
+t("wake pass, all sessions", () => s.pendingRepliesFor(all, { tags: true }));
+t("one member's poll", () => s.pendingReplies(members[1].session, { tags: true }));
+t("ghostWaitsFor over the ghost thread", () => s.ghostMessages(s.swarmOf(m.longThread)!.ghost_id!).map((x) => s.ghostWaitsFor(x)));
+rmSync(d, { recursive: true, force: true });

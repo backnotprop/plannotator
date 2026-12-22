@@ -75,10 +75,9 @@ export interface AgentsSectionProps {
   /** A live agent with no thread in the window, and the menu's New message…: New message to it. */
   onMessageAgent: (session: string, opener: HTMLElement) => void;
   /**
-   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). `linked`: To lists linked
-   * machines' agents (launch is on here). Absent: not offered.
+   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). Absent: not offered.
    */
-  newMessage?: { linked: boolean };
+  newMessage?: boolean;
   /** Add agent: New message with a new session chosen. */
   onAddAgent: (opener: HTMLElement) => void;
   /** Add machine: Settings → Machines, where a machine is linked. Absent on an Inbox that cannot link. */
@@ -607,7 +606,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                     opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
                     onOpen={onOpen}
                     phone={props.phone === true}
-                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
+                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine) ? onNewMessage : undefined}
                     onRename={names ? onRename : undefined}
                     onStop={onStop}
                     onDelete={onDelete}

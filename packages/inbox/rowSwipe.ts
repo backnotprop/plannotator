@@ -41,10 +41,8 @@ import { canMarkUnread, offersRowMarkRead } from './markRead';
 import { watchListShift } from './rowSwipeShift';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 
-/** The right swipe's label (the owner: "Call it 'Quiet': that's where a read thread goes in the list"). */
-export const SWIPE_QUIET_LABEL = 'Quiet';
-/** What a screen reader hears for it: the visible word alone does not say what it does. */
-export const SWIPE_QUIET_NAME = 'Mark read, move to Quiet';
+/** The right swipe's label, as the row's hover action says it. */
+export const SWIPE_READ_LABEL = 'Mark read';
 /** On a read row, the hover action's own word. */
 export const SWIPE_UNREAD_LABEL = 'Mark unread';
 export const SWIPE_ARCHIVE_LABEL = 'Archive';
@@ -420,7 +418,7 @@ export function attachRowSwipe(body: HTMLElement, layer: HTMLElement, options: R
     layer.style.width = `${box.width}px`;
     if (c.actions.lead) layer.dataset.lead = c.actions.lead;
     else delete layer.dataset.lead;
-    lead?.setAttribute('aria-label', `${c.actions.lead === 'mark-unread' ? SWIPE_UNREAD_LABEL : SWIPE_QUIET_NAME}: ${title}`);
+    lead?.setAttribute('aria-label', `${c.actions.lead === 'mark-unread' ? SWIPE_UNREAD_LABEL : SWIPE_READ_LABEL}: ${title}`);
     trail?.setAttribute('aria-label', `${SWIPE_ARCHIVE_LABEL}: ${title}`);
   };
 

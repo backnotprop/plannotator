@@ -295,6 +295,8 @@ test.skipIf(!hasDom)('where no terminal opens in front of the person (a phone, a
   act(() => adoptSuperTailnet(false));
   onPlatform('Linux x86_64');
   expect(await offered()).toEqual([W.checkAgain]);
+  onPlatform('Win32');
+  expect(await offered()).toEqual([W.signIn]);
   onPlatform('MacIntel');
   onPhone();
   expect(await offered()).toEqual([W.checkAgain]);

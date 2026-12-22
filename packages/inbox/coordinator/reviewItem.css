@@ -21,7 +21,7 @@
 .ib-look-media, .ib-look-view { display: grid; min-height: 0; min-width: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .ib-look-media { position: relative; flex: 1; }
 .ib-look-view { place-items: center; }
-.ib-look-view > :is(button,video,.ib-dm-look-page) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ib-look-view > :is(button,.ib-dm-look-page) { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ib-look-view > button { position: relative; cursor: crosshair; }
 .ib-look-view > button img { width: 100%; height: 100%; object-fit: contain; object-position: center top; }
 .ib-look-pin { position: absolute; width: 15px; height: 15px; border-radius: 50%; background: var(--primary); border: 2px solid var(--card); transform: translate(-50%, -50%); }

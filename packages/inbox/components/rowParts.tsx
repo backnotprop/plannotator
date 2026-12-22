@@ -517,6 +517,7 @@ export function RowWithAction({
   picking = false,
   tint,
   children,
+  after,
 }: {
   row: InboxListRow;
   /** The group the row sits in on screen (markRead.ts `seenHeldInNew`). */
@@ -531,6 +532,8 @@ export function RowWithAction({
   onSendNow?: (row: InboxListRow) => void;
   onUnarchive?: (row: InboxListRow) => void;
   children: ReactNode;
+  /** Past the actions, so Tab goes from the row to them and then here. */
+  after?: ReactNode;
 }) {
   // The action toggles (owner, 2026-10-31): on a read row (the row menu's rule, `canMarkUnread`) it is Mark unread.
   // That includes a row the person read that the list still holds in New (the thread open, or the one just left;
@@ -634,6 +637,7 @@ export function RowWithAction({
           }}
         />
       )}
+      {after}
     </div>
   );
 }

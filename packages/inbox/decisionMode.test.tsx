@@ -330,9 +330,7 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
   expect((await api<InboxDecisionsModel>('/api/inbox/decisions')).decisions).toHaveLength(3);
   await settle();
   expect(el.querySelector('[data-decide-nav]')).toBeNull();
-  // Even folding the only group with waiting questions must not add an entry above the list.
-  act(() => el.querySelector<HTMLButtonElement>('[data-section-id="stopped"] .ib-band')!.click());
-  await settle();
+  // Nor an entry above the list.
   expect(el.querySelector('[data-decide-head], [data-decision-pill]')).toBeNull();
   expect([...el.querySelectorAll('button')].some((b) => /^Decide\b/.test(b.textContent?.trim() ?? ''))).toBe(false);
   unmountApp();

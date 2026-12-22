@@ -44,6 +44,22 @@ export const FOLD_STEP = 20;
 /** The part of a run still behind its fold: its oldest messages, all but the `shown` newest. */
 export const stillHidden = (ids: readonly string[], shown = 0): readonly string[] => (shown >= ids.length ? [] : ids.slice(0, ids.length - shown));
 
+export function inView(body: HTMLElement | null, article: HTMLElement | null): boolean {
+  if (!body || !article) return false;
+  const view = body.getBoundingClientRect();
+  const at = article.getBoundingClientRect();
+  return at.bottom > view.top && at.top < view.bottom;
+}
+
+/** The first message whose top is in the thread's view (`body`): what is above it may grow, it stays put. */
+export function topVisibleMessage(body: HTMLElement | null): string | null {
+  if (!body) return null;
+  const top = body.getBoundingClientRect().top;
+  const articles = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
+  const found = articles.find((a) => a.getBoundingClientRect().top >= top - 1) ?? articles[articles.length - 1];
+  return found?.getAttribute('data-message-article') ?? null;
+}
+
 /**
  * Shift+J / Shift+K (Thread.tsx): focus the next or previous message head (or the middle fold) in the thread's view
  * (`body`), from the one holding focus, else from the first whose top is in view.

@@ -1,5 +1,5 @@
 /**
- * Mark all as read and Archive all on the list (the list's ⋮, and a group band's right-click or long-press menu):
+ * Mark all as read and Archive all on the list (the list's ⋮, and a folded band's right-click or long-press menu):
  * which rows each takes. Pure. The project menu's rules (App.tsx `projectAction`, shared/inbox/project-batch.ts):
  * Mark all as read takes every row single Mark read is offered on (markRead.ts `offersRowMarkRead`), Archive all every
  * row not archived; neither ever takes a snoozed row. The ⋮ takes every row the list shows (its filter is already in
@@ -13,20 +13,17 @@ import { isContested, machineOf, selfMachineId } from './inboxUrl';
 import type { BulkWrites } from './bulkWrites';
 import type { BandMenu } from './components/RowMenu';
 
-/**
- * A band menu's items, in their order: the project menu's words ("Mark all as read", "Archive all"), then Re-ask all
- * on a band of open questions (reaskAll.ts).
- */
-export type BandMenuAction = 'read' | 'archive' | 'reask';
+/** A band menu's items, in their order: the project menu's words ("Mark all as read", "Archive all"). */
+export type BandMenuAction = 'read' | 'archive';
 
 /**
- * The groups Re-ask all is offered on (the owner is still choosing the list, 2026-11-21): the one place to change it.
+ * The sections Re-ask is offered on: the one place to change it.
  * Never Tagged you: a person's tag there is no agent's question to ask again.
  */
 export const REASK_GROUPS: ReadonlySet<InboxListGroupId> = new Set<InboxListGroupId>(['stopped', 'holding', 'waiting']);
 
 /**
- * Whether Re-ask all can write this row's thread from here: this Inbox's own (where its routes go). A linked
+ * Whether Re-ask can write this row's thread from here: this Inbox's own (where its routes go). A linked
  * machine's row is not part of Re-ask all at all (that Inbox's door does not take the route): never offered on,
  * never written, never counted.
  */
@@ -42,7 +39,9 @@ export function reaskReaches(row: Pick<InboxListRow, 'thread_id'>): boolean {
  */
 export function offersRowReask(row: InboxListRow, drawn: InboxListGroupId | null): boolean {
   const asks = row.questions.open - (row.questions.approvals ?? 0);
-  return drawn !== null && REASK_GROUPS.has(drawn) && asks > 0 && row.reask_pending !== true && reaskReaches(row);
+  // A pinned row is held apart from its section, though the list draws it like any other.
+  const section = drawn === 'priority' ? row.section : drawn;
+  return section !== null && REASK_GROUPS.has(section) && asks > 0 && row.reask_pending !== true && reaskReaches(row);
 }
 
 /** The rows of these sections that `takes`, each once, in the order drawn. */
@@ -77,25 +76,19 @@ export function bandArchiveAllRows(section: InboxListSection): InboxListRow[] {
   return each([section], (row) => !inboxRowArchived(row));
 }
 
-/** A band's Re-ask all: that band's rows with a question open, on a band of open questions only. */
-export function bandReaskAllRows(section: InboxListSection): InboxListRow[] {
-  return each([section], offersRowReask);
-}
-
 /** The items a band's menu offers: none (no menu, the browser's own) when none has anything to take. */
 export function bandMenuActions(section: InboxListSection): BandMenuAction[] {
   const out: BandMenuAction[] = [];
   if (bandMarkAllRows(section).length > 0) out.push('read');
   if (bandArchiveAllRows(section).length > 0) out.push('archive');
-  if (bandReaskAllRows(section).length > 0) out.push('reask');
   return out;
 }
 
 /**
- * A group band's menu (RowMenu.tsx `bands`): Mark all as read, Archive all and Re-ask all on that band's threads, each
+ * A group band's menu (RowMenu.tsx `bands`): Mark all as read and Archive all on that band's threads, each
  * written as its thread is now (bulkWrites.ts).
  */
-export function bandMenuOf(sections: readonly InboxListSection[], bulk: Pick<BulkWrites, 'markAllRead' | 'archiveAll' | 'reaskAll'>): BandMenu {
+export function bandMenuOf(sections: readonly InboxListSection[], bulk: Pick<BulkWrites, 'markAllRead' | 'archiveAll'>): BandMenu {
   const bandSection = (id: string) => sections.find((section) => section.id === id);
   return {
     actionsOf: (id) => {
@@ -107,7 +100,6 @@ export function bandMenuOf(sections: readonly InboxListSection[], bulk: Pick<Bul
     onAction: (id, action) => {
       const section = bandSection(id);
       if (!section) return;
-      if (action === 'reask') return void bulk.reaskAll(bandReaskAllRows(section));
       const rows = action === 'read' ? bandMarkAllRows(section) : bandArchiveAllRows(section);
       if (action === 'archive') void bulk.archiveAll(rows);
       else if (rows.length > 0) void bulk.markAllRead(rows);

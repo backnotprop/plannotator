@@ -597,11 +597,6 @@ export interface PlannotatorConfig {
    * "inbox-list-options-intro") moves under `before`. `shownAt` once a page on this computer claimed it
    * (`POST /api/inbox/list-intro`, a compare-and-set): once per machine and version. No `version`: version 1.
    */
-  /**
-   * The Inbox's start view (packages/inbox/simpleIntro.ts): "list" for an Inbox new when it was stamped, "grouped" for
-   * one already in use. Written once by the Inbox; a browser that picked no view draws it.
-   */
-  inboxListStart?: "list" | "grouped";
   inboxListIntro?: { dueAt?: string; shownAt?: string; version?: number; before?: { dueAt?: string; shownAt?: string } };
   /**
    * Inbox voice dictation (approval "inbox-voice"), off unless turned on. Written by Settings → Voice and the
@@ -623,8 +618,8 @@ export interface PlannotatorConfig {
    */
   inboxSnoozeIntro?: { firstUseAt?: string; snoozedAt?: string; shownAt?: string };
   /**
-   * The one-time Priority dialog (reveals.ts `priority`; packages/server/inbox-priority-intro.ts). `usedAt`: the person
-   * added a thread to Priority on this machine, so the dialog never shows; inbox/priority.json cannot say so, it deletes
+   * Retired with the one-time Priority dialog (2026-12-21), kept for older builds on the same data. `usedAt`: the person
+   * added a thread to Priority on this machine; inbox/priority.json cannot say so, it deletes
    * itself with its last entry. Its claim is the line's (`inboxReveals.priority`).
    */
   inboxPriorityIntro?: { usedAt?: string };
@@ -864,7 +859,7 @@ export interface PlannotatorConfig {
     personal_agents?: { shownAt?: string; key?: string };
     /**
      * The Priority dialog (reveals.ts `priority`): claimed once, as the Board's; nothing to turn on. `dueAt`: the first
-     * release start that knew it; it is never due on that local day (packages/server/inbox-priority-intro.ts).
+     * release start that knew it; it is never due on that local day (retired 2026-12-21).
      */
     priority?: { shownAt?: string; key?: string; dueAt?: string };
     /** The Bro mode offer (approval "bro-mode"): claimed once, as the Board's. */
@@ -2280,24 +2275,20 @@ function parseLaunchFlag(value: unknown): boolean | undefined {
 
 /**
  * config.inboxLaunch, coerced. `enabled`: Settings → Agents' "Start agents from New message" switch writes it. Absent,
- * on, but off on Windows, where launch has no support (Claude Code's mod, which carries the messages, stands down
- * there): only an explicit true turns it on. Any false-like value (`false`, `0`, `"false"`, `"0"`, `"off"`, `"no"`),
+ * on. Any false-like value (`false`, `0`, `"false"`, `"0"`, `"off"`, `"no"`),
  * in `enabled` or as `inboxLaunch` itself, is off. A config.json that does not parse reads as `{}` (`loadConfig`),
  * so as the default. `model` only when it is a plain model name;
  * `settingsFile` (Claude settings file) as typed, read at each start;
  * `scratchDir` only when it is an absolute path other than `/` (null: the default, `<dataDir>/scratch`);
  * `startIn` `rex`, `t3`, `orca` or `boat` only when it says exactly that (anything else: `inbox`).
  */
-export function resolveInboxLaunch(
-  config: PlannotatorConfig,
-  platform: NodeJS.Platform = process.platform,
-): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" | "boat" } {
+export function resolveInboxLaunch(config: PlannotatorConfig): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" | "boat" } {
   const raw: unknown = config.inboxLaunch;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as NonNullable<PlannotatorConfig["inboxLaunch"]>) : {};
   // `"inboxLaunch": false` (or "off") by hand: the whole feature off.
   const whole = raw === undefined || (typeof raw === "object" && raw !== null) ? undefined : parseLaunchFlag(raw);
   return {
-    enabled: whole ?? parseLaunchFlag(value.enabled) ?? platform !== "win32",
+    enabled: whole ?? parseLaunchFlag(value.enabled) ?? true,
     // null: the person never set the switch (a launch follows their login shell).
     fullPermissions: parseConfigBoolean(value.fullPermissions) ?? null,
     model: typeof value.model === "string" && LAUNCH_MODEL.test(value.model) ? value.model : null,
@@ -3109,14 +3100,14 @@ export const EXPERIMENTAL_FEATURES = {
   // this computer's own.
   subagents: "subagents",
   // Agents rank what waits on the person (docs/agent-guides/inbox-messages.md, "Priority ranking"):
-  // hidden, no Settings row, until its screen ships.
+  // on by default, no Settings row; this computer's own.
   "priority-ranking": "priorityRanking",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
 
-/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
-const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
+/** On for everyone; their switch only turns them off. `priority-ranking`: the owner, 2026-12-21, "Yes, with the numbers". `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents", "priority-ranking"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it

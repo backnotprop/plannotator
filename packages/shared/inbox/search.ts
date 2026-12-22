@@ -108,16 +108,114 @@ const ANSWERS_HEADING_LINE = new RegExp(`^#{1,6}\\s+${QUESTION_ANSWERS_HEADING}\
 /** A line with something `plainInline` rewrites. */
 const INLINE_MARKUP = /[[<*_~`|]/;
 
+/*
+ * Each pass below goes over the text once. A pattern that looks for its end again from every opening mark takes
+ * seconds on a long run of them (a log's "[[[[…").
+ */
+
+/** `open`…`](target)` replaced by nothing, or by its label. */
+function withoutTargets(text: string, open: "![" | "[", keepLabel: boolean): string {
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(open); at >= 0; ) {
+    const label = text.indexOf("]", at + open.length);
+    if (label < 0) break;
+    if (text[label + 1] !== "(") {
+      at = text.indexOf(open, label + 1);
+      continue;
+    }
+    const target = text.indexOf(")", label + 2);
+    if (target < 0) break;
+    out += text.slice(from, at) + (keepLabel ? text.slice(at + open.length, label) : "");
+    from = target + 1;
+    at = text.indexOf(open, from);
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
+/** `[[target]]` and `[[target|label]]` as their label, else their target. */
+function wikiLinksAsText(text: string): string {
+  const stop = /[\]|]/g;
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf("[["); at >= 0; ) {
+    stop.lastIndex = at + 2;
+    const mid = stop.exec(text)?.index ?? -1;
+    if (mid < 0) break;
+    const end = text[mid] === "]" ? mid : text.indexOf("]", mid + 1);
+    if (end < 0) break;
+    if (text[end + 1] !== "]") {
+      at = text.indexOf("[[", end + 1);
+      continue;
+    }
+    out += text.slice(from, at) + text.slice(end === mid ? at + 2 : mid + 1, end);
+    from = end + 2;
+    at = text.indexOf("[[", from);
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
+/** `<https://…>` and `<mailto:…>` out. */
+function withoutAutolinks(text: string): string {
+  const open = /<(?:https?|mailto):/g;
+  const stop = /[>\s]/g;
+  let out = "";
+  let from = 0;
+  for (let found = open.exec(text); found; found = open.exec(text)) {
+    stop.lastIndex = open.lastIndex;
+    const end = stop.exec(text)?.index ?? -1;
+    if (end < 0) break;
+    open.lastIndex = end + 1;
+    if (text[end] !== ">") continue;
+    out += text.slice(from, found.index);
+    from = end + 1;
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
+function withoutTags(text: string): string {
+  const last = text.lastIndexOf(">") + 1;
+  return last === 0 ? text : text.slice(0, last).replace(/<\/?[A-Za-z][^>]*>/g, "") + text.slice(last);
+}
+
+const EMPHASIS_MARKS = ["**", "__", "~~", "*"] as const;
+
+/** Emphasis marks out, their words kept. A mark opens after no word character, `*` or `~`, and closes before a space, punctuation or the end. */
+function withoutEmphasis(text: string): string {
+  const open = /(?:^|[^\w*~])(?=[*_~])/g;
+  // Each mark's next place that can close it: the same for every opening before it.
+  const closes = EMPHASIS_MARKS.map(() => -1);
+  const closeOf = (mark: number, min: number): number => {
+    if (closes[mark]! >= min) return closes[mark]!;
+    const word = EMPHASIS_MARKS[mark]!;
+    let at = text.indexOf(word, min);
+    while (at >= 0 && !(/\S/.test(text[at - 1]!) && /^$|[\s,;:!?)\]"'.]/.test(text.charAt(at + word.length)))) at = text.indexOf(word, at + 1);
+    return (closes[mark] = at < 0 ? Infinity : at);
+  };
+  let out = "";
+  let from = 0;
+  for (let found = open.exec(text); found; found = open.exec(text)) {
+    const at = found.index + found[0].length;
+    // An empty match (the start of the text) does not move the search on by itself.
+    open.lastIndex = Math.max(at, found.index + 1);
+    for (let mark = 0; mark < EMPHASIS_MARKS.length; mark += 1) {
+      const word = EMPHASIS_MARKS[mark]!;
+      const start = at + word.length;
+      if (!text.startsWith(word, at) || !/\S/.test(text.charAt(start))) continue;
+      const close = closeOf(mark, start + 1);
+      if (close === Infinity) continue;
+      out += text.slice(from, at) + text.slice(start, close);
+      from = open.lastIndex = close + word.length;
+      break;
+    }
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
 /** Inline markdown as plain text: images out, link labels kept (targets dropped), tags and emphasis marks out, code kept. */
 function plainInline(text: string): string {
-  return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, target: string, label?: string) => label ?? target)
-    .replace(/<(?:https?|mailto):[^>\s]*>/g, "")
-    .replace(/<\/?[A-Za-z][^>]*>/g, "")
-    .replace(/(^|[^\w*~])(\*\*|__|~~|\*)(?=\S)([^\n]*?\S)\2(?=$|[\s,;:!?)\]"'.])/g, "$1$3")
-    .replace(/`+/g, "");
+  const linked = wikiLinksAsText(withoutTargets(withoutTargets(text, "![", false), "[", true));
+  return withoutEmphasis(withoutTags(withoutAutolinks(linked))).replace(/`+/g, "");
 }
 
 /**
@@ -157,6 +255,8 @@ export function inboxSearchBlockText(markdown: string): string {
  */
 export function forEachInboxSearchBodyLine(markdown: string, visit: (line: string, starts: boolean) => void): void {
   const skips = markdown.includes(":::question") ? findQuestionBlocks(markdown, { frontmatter: false }).map((b) => [b.startLine, b.endLine] as const) : [];
+  // The blocks come in order, as the lines do: the first one that has not ended.
+  let skip = 0;
   let fence: string | null = null;
   let lineNo = 0;
   // The next line visited begins a block; the last one visited was in a block quote.
@@ -169,7 +269,8 @@ export function forEachInboxSearchBodyLine(markdown: string, visit: (line: strin
     at = next + 1;
     lineNo += 1;
     if (raw.endsWith("\r")) raw = raw.slice(0, -1);
-    if (skips.length > 0 && skips.some(([from, to]) => lineNo >= from && lineNo <= to)) {
+    while (skip < skips.length && skips[skip]![1] < lineNo) skip += 1;
+    if (skip < skips.length && lineNo >= skips[skip]![0]) {
       pending = true;
       continue;
     }

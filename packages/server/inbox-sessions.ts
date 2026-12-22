@@ -37,7 +37,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, isInboxRecipientSessionId, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, INBOX_REFUSED_AT_FIELD, parseInboxBlocked, parseInboxRefusedAt, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
 import { INBOX_STUCK_REFUSED_MS, type InboxSessionStuckKind } from "@plannotator/core/inbox-session-stuck";
@@ -47,6 +47,7 @@ import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import type { InboxSessionReopen } from "@plannotator/core/inbox-session-reopen";
 import { createReloadHold } from "./inbox-reload-hold";
 import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
@@ -521,6 +522,8 @@ export function createInboxLiveSessions(options: {
   /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
   farConnection?: (session: string) => { busy: boolean | null; send_now: boolean; inbox_off?: true } | null;
   pollsItself?: (session: string) => boolean;
+  /** How a person gets back to the thread's sessions named (inbox-session-reopen.ts). */
+  reopen?: (threadId: string, sessions: readonly string[]) => Promise<Record<string, InboxSessionReopen>>;
   sessionOff?: (session: string) => boolean;
   /** The items of a session the Inbox wakes itself that may not have reached it (a `codex queue` that ran out of time). */
   uncertainItemsOf?: (session: string) => string[];
@@ -1198,7 +1201,6 @@ export function createInboxLiveSessions(options: {
       }
       for (const tag of message.tags ?? []) inThread.add(tag.session);
     });
-    let wroteInProject: Set<string> | null = null;
     // Every folder of a combined project: a session in either can take the thread.
     const roots = new Set([project.root, ...store.projectGroup(project.id).flatMap((id) => store.project(id)?.root ?? [])]);
     const out: (InboxLiveSession & { order: number; started: number })[] = [];
@@ -1210,13 +1212,7 @@ export function createInboxLiveSessions(options: {
         if (entry.root !== null) {
           if (!roots.has(entry.root)) continue;
         } else {
-          wroteInProject ??= new Set(
-            store
-              .threadsOf(project.id)
-              .flatMap((summary) => store.thread(summary.thread_id)?.messages ?? [])
-              .flatMap((message) => (message.author.kind === "agent" && message.author.session ? [message.author.session] : [])),
-          );
-          if (!wroteInProject.has(session)) continue;
+          if (!store.wroteInProject(session, project.id)) continue;
         }
       }
       out.push({
@@ -1788,6 +1784,7 @@ export function createInboxLiveSessions(options: {
           .map((session) => session.trim())
           .filter((session) => session !== ""),
       );
+      const reopen = (searchParams.get("reopen") ?? "").split(",").filter(isInboxRecipientSessionId).slice(0, 50);
       return answer({
         serverSession,
         home: homedir(),
@@ -1798,6 +1795,8 @@ export function createInboxLiveSessions(options: {
         ...(asker ? { asker: { session: asker, live: askerLive(asker), connection: askerConnection, ...stuckField(sessionsMatch[1]!, asker) } } : {}),
         // `recipients` (additive, "inbox-tag-agents"): how each session a reply tags is connected now, for its own line.
         ...(recipients.size > 0 ? { recipients: Object.fromEntries([...recipients].map((session) => [session, session === asker ? askerConnection : connectionOf(session)])) } : {}),
+        // `reopen` (additive): how a person gets back to each session named, for the thread's Details.
+        ...(reopen.length > 0 && options.reopen ? { reopen: await options.reopen(sessionsMatch[1]!, reopen) } : {}),
       });
     }
     const sendNowMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/send-now$/.exec(path);
@@ -1991,6 +1990,11 @@ export function createInboxLiveSessions(options: {
     workFolderOf: (session: string): string | null => {
       const entry = sessions.get(session);
       return entry ? (entry.folder ?? entry.cwd) : null;
+    },
+    /** The session `session`'s conversation goes on under and whether a connection polls for it now. */
+    pollsFor: (session: string): { session: string; open: boolean; settling: boolean } => {
+      const stand = standInOf(session);
+      return { session: stand?.session ?? session, open: stand !== null && stand.entry.wakeOnly === undefined, settling: now() - startedAt <= INBOX_ASKER_RESTART_GRACE_MS };
     },
     hostSessions,
     reloadOfferFor,

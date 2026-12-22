@@ -87,11 +87,11 @@ const dateTime = (at: unknown): at is number => typeof at === "number" && Number
 
 /** The Inbox switches, resolved as the Inbox resolves them (env first where it applies). */
 export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Record<UsageInboxCap, boolean> {
-  const launch = resolveInboxLaunch(config, platform);
+  const launch = resolveInboxLaunch(config);
   return {
     board: config.inboxBoard === true,
     checklist: config.inboxSteps !== false,
-    routines: config.inboxScheduledThreads === true && platform !== "win32",
+    routines: config.inboxScheduledThreads === true,
     code_review: config.inboxCodeReview === true || config.inboxReviewOnly === true,
     review_only: config.inboxReviewOnly === true,
     grid: resolveExperimental(config, "grid", env),

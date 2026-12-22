@@ -125,7 +125,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         onOpenSkill={isAgent ? undefined : (name) => acts.current.openFileRef(id, { path: name, skill: true })}
         onOpenInlineImage={(image) => acts.current.openFromMessage(image)}
         onOpenChoiceFile={acts.current.openOptionSet ? (key, image, choice) => acts.current.openOptionSet?.(id, key, image, choice) : undefined}
-        onTryPrototype={isAgent ? (key) => acts.current.tryPrototype(id, key) : undefined}
+        onTryPrototype={isAgent ? (key, question) => acts.current.tryPrototype(id, key, question) : undefined}
         readOnly={d.readOnly}
         onlyQuestion={d.only}
         openFile={d.openFile}

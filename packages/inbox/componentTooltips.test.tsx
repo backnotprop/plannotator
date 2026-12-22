@@ -208,7 +208,7 @@ for (const withMenu of [true, false]) {
 }
 
 test.skipIf(!hasDom)('Goals & asks: the filter button beside the caret says Filter in the component tooltip, never a native title', async () => {
-  const el = mount(<CoordinatorAsks coordinator="crd_a" chat="msg_chat" asks={[]} threads={new Map()} onJump={noop} answers={new Map()} onShow={noop} />);
+  const el = mount(<CoordinatorAsks coordinator="crd_a" chat="msg_chat" asks={[]} threads={new Map()} onJump={noop} askedAt={new Map()} answers={new Map()} onShow={noop} />);
   expect(nativeTitles(el)).toEqual([]);
   expect(await tooltipOf(el.querySelector<HTMLElement>('.ib-co-findbtn')!)).toBe('Filter');
 });

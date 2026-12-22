@@ -5,8 +5,9 @@
  */
 
 import type React from 'react';
-import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CopilotIcon, CursorIcon, DeepSeekIcon, DevinIcon, GrokBotIcon, GrokBuildIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CopilotIcon, CursorIcon, DeepSeekIcon, DevinIcon, DroidIcon, GrokBotIcon, GrokBuildIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
+import { KIRO_MARK_DATA_URI } from '../icons/kiroMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
 import type { InboxAuthor } from '@plannotator/core/inbox-types';
@@ -283,6 +284,7 @@ export function TabGlyph({ harness }: { harness: string }) {
   if (harness === 'grok') return <GrokBuildIcon className="ib-tglyph ib-img" />;
   if (harness === 'muse') return <MuseIcon className="ib-tglyph ib-img" />;
   if (harness === 'hermes') return <HermesAgentIcon className="ib-tglyph" />;
+  if (harness === 'kiro') return <img className="ib-tglyph ib-img" src={KIRO_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="kiro" />;
   const d = TAB_GLYPHS[harness];
   if (!d) return null;
   return (
@@ -372,6 +374,10 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return <DevinIcon />;
     case 'copilot':
       return <CopilotIcon />;
+    case 'kiro':
+      return <img src={KIRO_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="kiro" />;
+    case 'droid':
+      return <DroidIcon />;
     default:
       return null;
   }

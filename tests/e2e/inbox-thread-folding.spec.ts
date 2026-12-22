@@ -20,7 +20,6 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
-import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -345,9 +344,10 @@ test('keys: n goes to the first new message, Shift+K and Shift+J move between me
   await pane().locator('.ib-pfoot [data-reply-close]').click();
 });
 
-test("every message opened by hand; scrolled up past the new message already read, no pill comes back; n goes down to it", async () => {
+test("Expand all gives back today's fully open thread; scrolled up past the new message already read, no pill comes back; n goes down to it", async () => {
   const { page, ids } = world;
-  await openEveryMessage(pane());
+  await pane().locator('[data-expand-all]').click();
+  await expect(pane().locator('[data-expand-all]')).toHaveAttribute('aria-label', 'Fold the earlier messages');
   for (const id of ids) await expect(article(id)).toHaveAttribute('data-open', '');
   await expect(pane().locator('[data-folded]')).toHaveCount(0);
   await expect(pane().locator('[data-middle-fold]')).toHaveCount(0);
@@ -370,6 +370,11 @@ test("every message opened by hand; scrolled up past the new message already rea
   await page.keyboard.press('n');
   await expect(pane().locator('[data-new-divider]')).toBeInViewport();
   await expect(pill).toHaveAttribute('data-off', '');
+  // Fold all: back to lines, the new message's included; the last stays open.
+  await pane().locator('[data-expand-all]').click();
+  await expect(pane().locator('[data-expand-all]')).toHaveAttribute('aria-label', 'Expand all messages');
+  await expect(article(ids[6]!)).toHaveAttribute('data-open', '');
+  await expect(pane().locator('[data-middle-fold]')).toHaveText('Show 3 earlier');
   expect(world.errors).toEqual([]);
 });
 

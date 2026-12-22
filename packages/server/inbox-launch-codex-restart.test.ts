@@ -335,21 +335,6 @@ describe("an Inbox restart during a Codex turn", () => {
     expect(start.approvalPolicy).toBeDefined();
     expect(pick(t.resumesOf(cut.ref)[0]!.params)).toEqual(pick(start));
   }, 40_000);
-
-  test("Windows: no pickup (the old process cannot be waited for); the person's reply continues it, and no later start picks it up", async () => {
-    const t = setup();
-    const cut = await t.send("Cut SLOW job.");
-    const starts = t.fake.starts().length;
-    await t.first.exit();
-    const second = t.inbox("win32");
-    await Bun.sleep(1_500);
-    expect([t.fake.starts().length, t.resumesOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([starts, 0, 0]);
-    expect((await second.launch.runOf(cut.root.id))?.state).not.toBe("failed");
-    await second.exit();
-    t.inbox();
-    await Bun.sleep(1_500);
-    expect([t.resumesOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
-  }, 40_000);
 });
 
 describe("a reply Codex holds behind a running turn (it is delivered when that turn starts)", () => {
@@ -577,3 +562,33 @@ describe("the cut turn's record, read at the next start", () => {
     expect([stranger.exitCode, stranger.signalCode, t.fake.alive(stranger.pid)]).toEqual([null, null, true]);
   }, 40_000);
 });
+
+test("a reply that may have gone starts no ended Codex again at an Inbox restart; the next reply does, once", async () => {
+  const { store, first, inbox, send, sent, resumesOf, clock } = setup();
+  const { root, ref } = await send("begin the work");
+  await until("its turn ended", () => store.message(root.id)!.delivery);
+  await Bun.sleep(300);
+  await first.exit();
+  const session = store.message(root.id)!.to!.session;
+  const said = store.sendMessage({ project_id: root.project_id, reply_to: root.id, body: "Done. Next?", wakes: true, author: { kind: "agent", host: "codex", session, name: null } }).message;
+  const unsure = store.sendReply(said.id, { words: "may have gone", idempotency_key: "u" }).reply;
+  mkdirSync(join(store.dir, "codex-queue", `${unsure.id}.${session}`), { recursive: true });
+  const restart = () => {
+    const run = inbox();
+    store.setDeliveryPresence({ connection: () => null, askerLive: () => false, uncertain: (s, id) => run.wake.uncertain(s, id) });
+    return run;
+  };
+  const before = resumesOf(ref).length;
+  const second = restart();
+  for (let i = 0; i < 8; i++) {
+    clock.ahead += 61_000;
+    second.launch.sweep(true);
+    await second.wake.sweep();
+    await Bun.sleep(40);
+  }
+  expect(resumesOf(ref)).toHaveLength(before);
+  expect(second.wake.uncertain(session, unsure.id)).toBe(true);
+  await second.reply(said.id, "later one");
+  expect(resumesOf(ref)).toHaveLength(before + 1);
+  expect([sent("later one"), sent("may have gone")]).toEqual([1, 0]);
+}, 60_000);

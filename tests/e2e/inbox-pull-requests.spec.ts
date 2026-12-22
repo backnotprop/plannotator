@@ -4159,7 +4159,17 @@ test('New review, a walkthrough: the words are the ask, its thread is named from
   // Code review off: the field isn't there, and nothing is sent.
   await setCodeReview(false);
   await expect(claude.submitGuide({ project_path: world.projects.web, thread: 'walk-off', walkthrough: true, guide: { title: 'Off', intent: 'Off.', sections: [{ title: 'One', overview: 'One.', diffs: [{ file: 'src/i18n/fallback.ts' }] }] } } as never)).rejects.toThrow('walkthrough');
+  // Read again while it is off: the bar follows the switch both ways, with no read after the flip.
+  const bar = page.locator('[data-header-title]').first();
+  const rereads = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/inbox/threads/${threadId}` && response.ok());
+  await page.reload();
+  await rereads;
+  await expect(bar).toContainText('How does a failed charge get retried?');
+  await shot(page, 'w-thread-off', ['light']);
   await setCodeReview(true);
+  await expect(bar).not.toContainText('How does a failed charge get retried?');
+  await expect(bar).toContainText('Failed charge');
+  await shot(page, 'w-thread-on', ['light']);
 });
 
 test("A link's review posts to its forge, though no list has it; the picker's links keep what's chosen, and only signed-in hosts are asked", async () => {

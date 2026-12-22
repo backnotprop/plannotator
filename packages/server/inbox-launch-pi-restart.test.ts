@@ -300,23 +300,6 @@ describe("an Inbox restart during a Pi turn", () => {
     expect(flags(start.argv)).toEqual(["--approval-mode", "yolo"]);
     expect(flags(again.argv)).toEqual(flags(start.argv));
   }, 60_000);
-
-  test("Windows: no pickup (the old process cannot be waited for); the person's reply continues it, and no later start picks it up", async () => {
-    const t = setup("pi");
-    const one = await t.send("Cut job.");
-    await t.cut(one, "Cut SLOW work.");
-    const starts = t.fake.starts().length;
-    await t.first.exit();
-    t.set({});
-    const second = t.inbox("win32");
-    await Bun.sleep(1_500);
-    expect([t.fake.starts().length, t.goOns(one.ref)]).toEqual([starts, 0]);
-    expect((await second.launch.runOf(one.root.id))?.state).not.toBe("failed");
-    await second.exit();
-    t.inbox();
-    await Bun.sleep(1_500);
-    expect([t.fake.starts().length, t.goOns(one.ref)]).toEqual([starts, 0]);
-  }, 60_000);
 });
 
 describe("a Pi pickup, with Pi's own start order", () => {

@@ -53,7 +53,7 @@ const ICONS: Record<Exclude<InboxToastIcon, 'thumb'>, IconName> = { check: 'chec
 
 /**
  * What the window's live region says for a toast, as sentences, and how to
- * undo it when it can be undone: "Marked read. Moves to Quiet. Press Z to
+ * undo it when it can be undone: "Archived. “Release notes”. Press Z to
  * undo." (a phone has no Z: "Undo is available.").
  */
 export function toastSpeech(toast: Pick<InboxToastModel, 'lead' | 'detail' | 'onUndo' | 'speech'>, phone = false, singleKeys = shortcutPrefs().singleKeys): string {

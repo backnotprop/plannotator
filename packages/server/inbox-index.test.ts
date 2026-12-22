@@ -127,6 +127,33 @@ test("a written: false result counts as a failure, and no child starts while one
   saves.stop();
 });
 
+test("an installed update writes its index at once, past an earlier failure's wait, and again after a save that was running", async () => {
+  let runs = 0;
+  let release: () => void = () => {};
+  const saves = startInboxIndexSaves(fakeStore({ value: 0 }), "/nowhere", {
+    now: () => 0,
+    afterStaleMs: 5,
+    run: () => {
+      runs++;
+      return new Promise((resolve, reject) => {
+        release = () => (runs === 1 ? reject(new Error("inbox-index ended with 1")) : resolve({ ...failedSave, written: true, error: null }));
+      });
+    },
+  });
+  saves.stale();
+  await Bun.sleep(20);
+  release();
+  await Bun.sleep(20);
+  saves.installed();
+  expect(runs).toBe(2);
+  saves.installed();
+  expect(runs).toBe(2);
+  release();
+  await Bun.sleep(20);
+  expect(runs).toBe(3);
+  saves.stop();
+});
+
 test("a compaction saves the index soon after, again when one lands during a save, and never inside a failure's wait", async () => {
   let clock = 0;
   const since = { value: 0 };
