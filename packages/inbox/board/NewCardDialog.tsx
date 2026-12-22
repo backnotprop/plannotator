@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_CARD_TITLE_MAX, type InboxInitiative } from '@plannotator/core/inbox-types';
-import type { ComposeSessionsModel, ProjectFolder } from '../api';
+import type { ComposeSessionsModel, MachineView, ProjectFolder } from '../api';
 import { tildePath } from '../format';
 import { Icon } from '../icons';
 import { Modal } from '../components/Updates';
@@ -12,11 +12,14 @@ import { ToPicker } from '../compose/ToPicker';
 import { ToSessionWords } from '../compose/ToSessionWords';
 import { useSessionNames } from '../compose/sessionNames';
 import { toNamedWords } from '../compose/toName';
-import { composeGroups, composeTargets, findTarget, hostLabel, type ComposeTarget } from '../compose/model';
-import { apartTails } from '../compose/sessionApart';
+import { HERE } from '../compose/toMachines';
+import { useToSessions } from '../compose/useToSessions';
+import { composeGroups, hostLabel, type ComposeTarget } from '../compose/model';
 
 /** Where a New card goes: Backlog by default, or straight to an agent (Todo). The Icebox folded into Backlog (Board columns v2). */
 export type NewCardMode = 'backlog' | 'send';
+
+const NO_MACHINES: readonly MachineView[] = [];
 
 export interface NewCardInput {
   title: string;
@@ -25,7 +28,8 @@ export interface NewCardInput {
   refs: string[];
   mode: NewCardMode;
   project: string | null;
-  to: ComposeTarget | null;
+  /** `machine`: the linked computer the agent runs on, where the card is made; null for this one. */
+  to: (ComposeTarget & { machine: string | null }) | null;
   /** The initiative the card starts in (the Board's filter, approval "board-initiatives"), or null. */
   initiative: string | null;
 }
@@ -57,6 +61,7 @@ export function NewCardDialog({
   projects,
   defaultProject,
   sessions,
+  machines: allMachines = NO_MACHINES,
   home,
   phone,
   initialMode = 'backlog',
@@ -75,6 +80,8 @@ export function NewCardDialog({
   projects: readonly ProjectFolder[];
   defaultProject: string | null;
   sessions: ComposeSessionsModel | null;
+  /** This computer and the linked ones, for a new card. A card that exists stays with its own computer's agents. */
+  machines?: readonly MachineView[];
   home: string | null;
   phone: boolean;
   initialMode?: NewCardMode;
@@ -108,11 +115,10 @@ export function NewCardDialog({
   useEffect(() => titleRef.current?.focus(), []);
   const projectRow = projects.find((p) => p.id === project) ?? null;
   const groups = useMemo(() => composeGroups(sessions?.projects ?? [], projectRow ? { id: projectRow.id, root: projectRow.root } : null), [sessions, projectRow]);
-  const target = sessions ? findTarget(sessions.projects, chosen) : null;
+  const { target, targetOn, targetMachineName, targetApart: apart, machines, anyLive, settled } = useToSessions({ active: fixed === null, mark: 'card-create', all: allMachines, sessions, groups, home, chosen });
   const targetName = target && !phone ? nameOf(target) : null;
   // What tells it from another running session that reads the same (compose/sessionApart.ts): To's Tip and spoken name.
-  const targetApart = target && targetName && sessions ? (apartTails(composeTargets(sessions.projects), nameOf).get(target.session) ?? null) : null;
-  const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
+  const targetApart = targetName ? apart : null;
 
   const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
   const submit = async () => {
@@ -133,7 +139,7 @@ export function NewCardDialog({
     }
     setBusy(true);
     setError(null);
-    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' ? target : null, initiative: fixed ? null : initiative });
+    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' && target ? { ...target, machine: targetOn } : null, initiative: fixed ? null : initiative });
     setBusy(false);
     if (failed) setError(failed);
   };
@@ -260,7 +266,7 @@ export function NewCardDialog({
           {mode === 'send' ? (
             <>
               <span className="ib-ncd-l">To</span>
-              {sessions && !anyLive ? (
+              {sessions && !anyLive && settled ? (
                 <span className="ib-ncd-none" data-new-card-to="none">
                   <Icon name="info" size={15} />
                   No agent is running
@@ -273,14 +279,14 @@ export function NewCardDialog({
                   data-compose-to={target ? target.session : 'choose'}
                   aria-haspopup="listbox"
                   aria-expanded={picker}
-                  aria-label={target ? `To: ${toNamedWords(target, targetName, null, targetApart)}. Change` : sessions ? 'To: choose an agent' : 'To: looking for live agents'}
-                  onClick={() => sessions && setPicker((open) => !open)}
+                  aria-label={target ? `To: ${toNamedWords(target, targetName, targetMachineName, targetApart)}. Change` : anyLive ? 'To: choose an agent' : 'To: looking for live agents'}
+                  onClick={() => anyLive && setPicker((open) => !open)}
                 >
                   {/* Named first, as its list names it (compose/sessionNames.tsx); a phone as before. */}
                   {target ? (
-                    <ToSessionWords target={target} name={targetName} machine={null} apart={targetApart} />
+                    <ToSessionWords target={target} name={targetName} machine={targetMachineName} apart={targetApart} />
                   ) : (
-                    <span className="ib-cp-tod">{sessions ? 'Choose an agent' : 'Looking for live agents…'}</span>
+                    <span className="ib-cp-tod">{anyLive ? 'Choose an agent' : 'Looking for live agents…'}</span>
                   )}
                   <Icon name="chevD" size={14} />
                 </button>
@@ -310,6 +316,8 @@ export function NewCardDialog({
             <ToPicker
               includeWorkers
               groups={groups}
+              machines={machines}
+              opensOn={targetOn ?? HERE}
               selected={chosen}
               home={home}
               phone={phone}

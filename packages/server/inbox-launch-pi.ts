@@ -536,6 +536,7 @@ function processListing(ps: string): string | null {
 
 /** How long one process listing answers for every session (it runs only when a session is in question). */
 const LISTING_MS = 1_500;
+const WINDOWS_LISTING_MS = 10_000;
 
 /** Pi (or an agent built on it, `flavor`) as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
 export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number; listsRunMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
@@ -617,14 +618,15 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   let winReading: Promise<WinRows> | null = null;
   const readWindows = () => winReading ??= listWindowsPiProcesses().then((rows) => {
     winList = { at: Date.now(), rows };
+    if (elsewhere.size > 0) threads?.onChange();
     return rows;
   }).finally(() => { winReading = null; });
   const ownPids = () => [process.pid, ...[...procs.values()].filter((p) => !p.exited).map((p) => p.proc.pid)];
   const windowsOthersOn = (rows: WinRows, session: string) => rows && windowsPiSessionProcesses(rows, ctx.dataDir, session, ownPids(), readPiSessionClaims(ctx.dataDir));
   const othersOn = (session: string, fresh = false): { pid: number; rpc: boolean }[] | null => {
     if (windows) {
-      if (!winList || Date.now() - winList.at > LISTING_MS) void readWindows();
-      return windowsOthersOn(winList?.rows ?? null, session);
+      if (!winList || Date.now() - winList.at > WINDOWS_LISTING_MS) void readWindows();
+      return windowsOthersOn(winList ? winList.rows : [], session);
     }
     const text = fresh || !listing || Date.now() - listing.at > LISTING_MS ? list() : listing.text;
     if (text === null) return null;
@@ -1425,7 +1427,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record || record.goOn) return false;
       goOn.set(ref, { ...record, dir });
       return true;
     },

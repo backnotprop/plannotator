@@ -13,6 +13,7 @@ import type {
   InboxListSection,
   InboxProject,
   InboxQuestion,
+  InboxRankedThread,
   InboxRestartAgents,
   InboxRun,
   InboxShipIt,
@@ -200,6 +201,8 @@ export interface ListModel extends ListTagsFields {
    * offers no pin.
    */
   pins?: InboxListRow[];
+  /** The Priority ranking, in order (docs/agent-guides/inbox-messages.md). Absent from an older Inbox. */
+  ranking?: InboxRankedThread[];
   /** The version of this list, named by the next read so only what changed comes back (listRead.ts). Absent from an older Inbox. */
   list_version?: string;
   /**

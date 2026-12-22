@@ -249,20 +249,20 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const { model: sessionsRead, load: loadHere } = useComposeSessions(true, transport?.sessions, trustPick && !trustPick.machine ? { agent: trustPick.agent, project: trustPick.projectId } : null);
   // An agent too old for Plannotator's plugin is offered in To with Start held (heldStart.ts), here and on each linked machine.
   const model = useHeldStarts(sessionsRead);
-  // Linked machines (remote launch): each one's launch block, read through the forward while launch is on here.
-  const there = useHeldReads(useMachineLaunches(!transport && !!model?.launch, trustPick?.machine ? { agent: trustPick.agent, project: trustPick.projectId, machine: trustPick.machine } : null));
+  const onlyProjects = pulls?.projects ?? (linkOnly && linkOnly.projects.length > 0 ? linkOnly.projects : null);
+  // To's machine switch (approval "inbox-launcher-machine-switch"): each linked machine's live sessions, from its last
+  // read. Not for New review or a pull request's message: those go to an agent on this computer, in their projects.
+  const otherMachines = !transport && !box && !onlyProjects;
+  // Linked machines, read through the forward: their running agents whether or not starting is on here, and what can start there.
+  const there = useHeldReads(useMachineLaunches(otherMachines || (!transport && !!model?.launch), trustPick?.machine ? { agent: trustPick.agent, project: trustPick.projectId, machine: trustPick.machine } : null));
   const load = async () => {
     const machine = startPick?.machine ?? targetOn;
     await Promise.all([loadHere(), machine ? there.readOne(machine) : null]);
   };
   const voice = useVoiceSession(true, undefined, undefined, 'compose');
-  const onlyProjects = pulls?.projects ?? (linkOnly && linkOnly.projects.length > 0 ? linkOnly.projects : null);
   // A link's PR in no project: nowhere is wrong, and a new scratch folder is the default where launching can.
   const linkScratch = !!linkOnly && linkOnly.projects.length === 0;
   const projects = useMemo(() => (model?.projects ?? []).filter((g) => !onlyProjects || (g.project.id !== null && onlyProjects.includes(g.project.id))), [model, onlyProjects?.join()]);
-  // To's machine switch (approval "inbox-launcher-machine-switch"): each linked machine's live sessions, from its last
-  // read. Not for New review or a pull request's message: those go to an agent on this computer, in their projects.
-  const otherMachines = !transport && !box && !onlyProjects;
   const { linkedSessions, target, targetOn, targetMachineName, anyLive, targetApart } = useLinkedTarget(otherMachines, there, projects, chosen);
   const groups = useMemo(() => composeGroups(projects, current, lastSent), [projects, current, lastSent]);
   // Launch: a new session To names instead of a live one (the agent, and the project it starts in).
@@ -314,6 +314,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // A fresh Inbox has no projects yet: its scratch folder is where a first agent starts (the start block names it).
   const startLaunch = useMemo(() => (launch && launch.projects.length === 0 && launch.scratch ? { ...launch, projects: [scratchProject(launch.scratch.root)] } : launch), [launch]);
   const canStart = !!startLaunch && startLaunch.agents.length > 0 && (startLaunch.projects.length > 0 || (grouped && machineGroups.groups.some((g) => !!g.scratch)));
+  // Nobody to pick yet, but a linked machine has not answered: still looking, so To never says "No agent is running" and then changes.
+  const loading = !model || (!anyLive && !canStart && !there.settled);
   // The launch block of the machine a pick is on: this computer's, or that machine's last good read.
   const blockOf = (machine: string | null) => (machine ? there.reads.get(machine)?.launch : model?.launch);
   const start: (ComposeStart & { machine: string | null }) | null = useMemo(() => {
@@ -464,15 +466,15 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // To is never filled by itself. Focus that started on To moves to the message when the
   // first read finds no live agent (To is then a line of text, not a button).
   useEffect(() => {
-    if (box || !model || anyLive || canStart || opening.focus !== 'to') return;
+    if (box || loading || anyLive || canStart || opening.focus !== 'to') return;
     const dialog = dialogRef.current;
     const active = document.activeElement;
     if (dialog && (!active || active === document.body || active === dialog || !dialog.contains(active))) textRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, anyLive, canStart]);
+  }, [loading, anyLive, canStart]);
 
-  // A draft's chosen session that is not live: struck through, never re-addressed on its own.
-  const endedTo: InboxDraftTo | null = model && chosen && !target && draft?.to?.session === chosen ? draft.to : null;
+  // A draft's chosen session that is not live (here, nor on a linked machine once each has answered): struck through, never re-addressed on its own.
+  const endedTo: InboxDraftTo | null = model && there.settled && chosen && !target && draft?.to?.session === chosen ? draft.to : null;
   // A session picked in this dialog that stopped polling meanwhile.
   const [lost, setLost] = useState<ComposeTarget | null>(null);
   const lastTarget = useRef<ComposeTarget | null>(null);
@@ -527,7 +529,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // It shows in the same render the claim is sent, so a stamp always means it was on screen (opening To while the
   // answer is on its way never uses it up unseen). Refused (another window or the phone showed it): it goes at once.
   useEffect(() => {
-    if (tip !== 'wait' || !tipTime || !model || !canStart || toTouched || busy) return;
+    if (tip !== 'wait' || !tipTime || !model?.launch || !canStart || toTouched || busy) return;
     setTip('shown');
     tipClaim.current?.().then(
       (show) => {
@@ -1030,10 +1032,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const sendable = viaAssistant || !!linkThread || ((!!target || (!!start && start.project.exists && !held)) && !(box && reviewKind === 'pr' && !boxPull && !linkOnly) && !noChanges && !(box && reviewKind === 'walkthrough' && !body.trim()));
   const attached = files.files.filter((file) => file.state !== 'refused').length;
   const sendKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
-  // While the sessions are read, neither Save draft nor a dead To: a neutral "Looking…" state.
-  const loading = !model;
-  // Save draft only for something written: an empty compose offers none.
-  const saveOffered = keepsDrafts && !sendable && !loading && !empty;
+  // Save draft only for something written, once this computer's sessions are read: an empty compose offers none.
+  const saveOffered = keepsDrafts && !sendable && !!model && !empty;
   const title = box ? 'New review' : co.on ? NEW_COORDINATOR : draft ? 'Draft' : 'New message';
   // A scratch start names the folder a Send would make now (from the thread's name).
   const scratchFolder = launch?.scratch ? scratchFolderOf(launch.scratch.root, threadName.trim() || (reviewName ?? suggested)) : null;
@@ -1123,7 +1123,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   );
 
   const nameOf = useSessionNames();
-  const noAgent = !!model && !anyLive && !canStart && !endedNote;
+  const noAgent = !loading && !anyLive && !canStart && !endedNote;
   const toValue = target ? target.session : start ? 'start' : endedNote ? 'ended' : 'choose';
   const targetName = target && !phone ? nameOf(target) : null; // Named first, shown and said alike (a phone as before).
   const toName = viaAssistant ? 'Inbox assistant' : composeToName({ target, name: targetName, apart: targetApart, machine: targetMachineName ?? null, start, ended: endedNote, loading });
@@ -1162,7 +1162,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ) : endedNote ? (
               <EndedTo ended={endedNote} />
             ) : (
-              <span className="ib-cp-tod">{model ? 'Choose an agent' : 'Looking for live agents…'}</span>
+              <span className="ib-cp-tod">{loading ? 'Looking for live agents…' : 'Choose an agent'}</span>
             )}
             <Icon name="chevD" size={15} />
           </button>
@@ -1194,7 +1194,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       host={start ? start.agent : target ? target.host : endedNote ? endedNote.host : undefined}
       agent={start ? null : (target?.session ?? endedNote?.session ?? null)}
       // A new session: the agent's name alone; the line over the row says "New <agent> session in <folder>".
-      label={viaAssistant ? toName : start ? start.name : target ? (target.label ?? hostLabel(target.host, target.runtime)) : endedNote ? hostLabel(endedNote.host) : model ? 'Choose an agent' : 'Looking for live agents…'}
+      label={viaAssistant ? toName : start ? start.name : target ? (target.label ?? hostLabel(target.host, target.runtime)) : endedNote ? hostLabel(endedNote.host) : loading ? 'Looking for live agents…' : 'Choose an agent'}
       detail={endedNote && !target && !start ? 'ended' : null}
       struck={!!endedNote && !target && !start}
       ask={!start && !target && !endedNote && !loading}

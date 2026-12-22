@@ -103,7 +103,7 @@ export function rowPullMatches(row: Pick<InboxListRow, 'pulls'>, pick: PullPick)
   return states.includes(pick);
 }
 
-/** The row is kept by Needs you: it waits on the person (core's `inboxSectionWaitsOnPerson`, the sidebar's and Decide's rule). */
+/** The row waits on the person: Priority lists it whether an agent ranked it or not (core's `inboxSectionWaitsOnPerson`, the sidebar's and Decide's rule). */
 export function rowNeedsYou(row: Pick<InboxListRow, 'section'>): boolean {
   return inboxSectionWaitsOnPerson(row.section);
 }
@@ -130,8 +130,8 @@ export interface ListFilter {
   pulls: readonly PullPick[];
   /** Only the rows drawn bold. */
   notSeen: boolean;
-  /** Only the rows that wait on the person (`rowNeedsYou`); absent from a filter made before it. */
-  needsYou?: boolean;
+  /** The Priority view is on (priorityView/): a view, never a pick, so no rule here reads it. */
+  priority?: boolean;
   /** Tag ids; empty: every thread. */
   tags: readonly string[];
   /** Routine picks; empty: every thread. Apply only while Routines are on (`appliedFilter`'s `routinesOn`). */
@@ -177,7 +177,7 @@ export function appliedFilter(filter: ListFilter, scoped: boolean, tagScoped = f
 }
 
 export function pickCount(filter: ListFilter): number {
-  return filter.projects.length + filter.agents.length + (filter.updated ? 1 : 0) + filter.pulls.length + (filter.notSeen ? 1 : 0) + (filter.needsYou ? 1 : 0) + filter.tags.length + filter.routines.length + (filter.supers?.length ?? 0) + (filter.swarm ? 1 : 0);
+  return filter.projects.length + filter.agents.length + (filter.updated ? 1 : 0) + filter.pulls.length + (filter.notSeen ? 1 : 0) + filter.tags.length + filter.routines.length + (filter.supers?.length ?? 0) + (filter.swarm ? 1 : 0);
 }
 
 /** Midnight of `day` (local), as ms. */
@@ -226,7 +226,7 @@ export function agentHost(row: Pick<InboxListRow, 'participants' | 'author' | 'a
   return hosts.find((host) => !!host && agentName(host) === name) ?? null;
 }
 
-type Group = 'projects' | 'updated' | 'agents' | 'pulls' | 'notSeen' | 'needsYou' | 'tags' | 'routines' | 'supers' | 'swarm';
+type Group = 'projects' | 'updated' | 'agents' | 'pulls' | 'notSeen' | 'tags' | 'routines' | 'supers' | 'swarm';
 
 /** The row is shown under `filter`; `skip` leaves one group out (a menu row's count: the other groups' picks). */
 export function rowMatches(row: InboxListRow, filter: ListFilter, now: number, skip?: Group, tagsOf: RowTagsOf = ownTags, isRoutine: RowIsRoutine = noRoutine): boolean {
@@ -239,7 +239,6 @@ export function rowMatches(row: InboxListRow, filter: ListFilter, now: number, s
   if (skip !== 'agents' && filter.agents.length > 0 && !rowAgentNames(row).some((name) => filter.agents.includes(name))) return false;
   if (skip !== 'pulls' && filter.pulls.length > 0 && !filter.pulls.some((pick) => rowPullMatches(row, pick))) return false;
   if (skip !== 'notSeen' && filter.notSeen && !rowNotSeen(row)) return false;
-  if (skip !== 'needsYou' && filter.needsYou && !rowNeedsYou(row)) return false;
   if (skip !== 'tags' && filter.tags.length > 0 && !tagsOf(row).some((id) => filter.tags.includes(id))) return false;
   if (skip !== 'routines' && filter.routines.length > 0 && !filter.routines.includes(isRoutine(row) ? 'routine' : 'other')) return false;
   if (skip !== 'swarm' && filter.swarm && row.swarm !== true) return false;
@@ -289,7 +288,9 @@ export function parseListFilter(raw: string | null): ListFilter {
     const pulls = strings(value.pulls).filter((p): p is PullPick => (PULL_PICKS as readonly string[]).includes(p));
     const routines = strings(value.routines).filter((p): p is RoutinePick => (ROUTINE_PICKS as readonly string[]).includes(p));
     const supers = strings(value.supers);
-    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: value.notSeen === true, ...(value.needsYou === true ? { needsYou: true } : {}), tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
+    // `needsYou`: Priority's name in a filter saved before 2026-12-21.
+    const priority = value.priority === true || value.needsYou === true;
+    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: value.notSeen === true, ...(priority ? { priority: true } : {}), tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
   } catch {
     return NO_LIST_FILTER;
   }
@@ -319,8 +320,8 @@ export function writeListFilter(next: ListFilter): void {
   if (next.routines?.length) countUsage('inbox.filters.routines');
   if (next.pulls.length) countUsage('inbox.filters.pulls');
   try {
-    if (pickCount(next) === 0) storage.removeItem(LIST_FILTER_COOKIE);
-    else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, notSeen: next.notSeen, ...(next.needsYou ? { needsYou: true } : {}), tags: next.tags, routines: next.routines, ...(next.supers?.length ? { supers: next.supers } : {}), ...(next.swarm ? { swarm: true } : {}) }));
+    if (pickCount(next) === 0 && !next.priority) storage.removeItem(LIST_FILTER_COOKIE);
+    else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, notSeen: next.notSeen, ...(next.priority ? { priority: true } : {}), tags: next.tags, routines: next.routines, ...(next.supers?.length ? { supers: next.supers } : {}), ...(next.swarm ? { swarm: true } : {}) }));
   } catch {
     // A page with no cookies: the filter holds until it reloads.
   }

@@ -25,7 +25,8 @@
  *   reached the machine (rule 15).
  */
 
-import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_SECTIONS, inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxRankedThread, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { newestFirst } from "@plannotator/core/inbox-list";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
@@ -36,6 +37,7 @@ import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./in
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
 import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
 import { readSharedReactions, type SharedReactions } from "./inbox-reactions-shared";
@@ -91,6 +93,7 @@ export interface PeerRecord {
  */
 export const PEER_REREAD_EVENTS = ["snoozes", "pins", "priority", "agent-faces", "tags", "show-archived", "grid-seen", "artifact-pins", "reactions", "links", "capability-set", "coordinators", "rules"] as const;
 export type PeerRereadEvent = (typeof PEER_REREAD_EVENTS)[number];
+const SECTION_ORDER = INBOX_SECTIONS.map((section) => section.id);
 const isRereadEvent = (event: string): event is PeerRereadEvent => (PEER_REREAD_EVENTS as readonly string[]).includes(event);
 
 export interface PeerList {
@@ -103,6 +106,8 @@ export interface PeerList {
   marks: string[];
   /** Its starred threads, in its own order (its list's `pins`). */
   pins: string[];
+  /** Its Priority ranking (its list's `ranking`); none from an Inbox before it. */
+  ranking: InboxRankedThread[];
   /** Its live tags (its list's `tags`; none from an Inbox before thread tags), each with its colour from one that keeps them. */
   tags: InboxInitiative[];
   /** Its "Show tag colors" and own colours (its list's `tag_colours`); null from an Inbox before tag colours. */
@@ -662,7 +667,17 @@ export class PeerLink {
   private applyDraft({ thread_id, unsent, acted_at, section, unread, session_ended }: InboxReplyDraftRow) {
     const index = this.rowIndex.get(thread_id);
     if (!this.list || index === undefined) return;
-    this.list.rows[index] = { ...this.list.rows[index]!, unsent, acted_at, section, unread, session_ended };
+    const { rows } = this.list;
+    const moved = rows[index]!.section !== section;
+    rows[index] = { ...rows[index]!, unsent, acted_at, section, unread, session_ended };
+    if (!moved) return;
+    rows.sort((a, b) => SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section) || newestFirst(a, b));
+    this.indexRows();
+  }
+
+  private indexRows(): void {
+    this.rowIndex.clear();
+    this.list?.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
   }
 
   // Every record reaches the open checklist immediately. For the sidebar and
@@ -808,6 +823,7 @@ export class PeerLink {
       snoozes: list.snoozes === true,
       marks: Array.isArray(list.marks) ? list.marks.filter((mark: unknown): mark is string => typeof mark === "string") : [],
       pins: Array.isArray(list.pins) ? list.pins.flatMap((row: Json) => (typeof row?.thread_id === "string" ? [row.thread_id] : [])) : [],
+      ranking: Array.isArray(list.ranking) ? list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? []) : [],
       tags: Array.isArray(list.tags)
         ? list.tags
             .filter((tag: unknown): tag is InboxInitiative & { look?: unknown } => isInboxInitiativeRecord(tag) && tag.deleted_at === null)
@@ -826,8 +842,7 @@ export class PeerLink {
       link_through: readLinkThroughWire(list.link_through),
       clock_ms: peerClockMs(list.now, Date.now()),
     };
-    this.rowIndex.clear();
-    this.list.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
+    this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
     this.options.onChange();
     return true;

@@ -576,7 +576,7 @@ test.skipIf(!hasDom)('Stop goes straight to results, stopping only the currently
 
 test.skipIf(!hasDom)('a tag can select its folded threads for a group message', async () => {
   const quiet = row('folded', { section: 'quiet' });
-  draw([...SECTIONS(), { id: 'quiet', label: 'Quiet', threads: [quiet] }], false, true);
+  draw([...SECTIONS(), { id: 'done', label: 'Done', threads: [quiet] }], false, true);
   expect(rowEl(quiet.thread_id)).toBeNull();
   click(document.querySelector('[data-tidy-menu]'));
   await settle();

@@ -237,6 +237,7 @@ const pointerOver = (target: HTMLElement, pointerType = 'mouse') =>
 const pointerOut = (target: HTMLElement) => act(async () => void target.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: document.body })));
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const $$ = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 const funnel = () => $('.ib-lhead [data-list-filter]')!;
 const menu = () => $('[data-list-filter-menu]');
 const peek = () => $('[data-view-peek]');
@@ -495,9 +496,9 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     await click(peekRow('recent'));
     const buttons = [...bar()!.querySelectorAll<HTMLButtonElement>('[data-view-switch-to]')];
     expect(buttons.map((b) => [b.getAttribute('aria-label'), b.type, b.tabIndex])).toEqual([
+      ['Priority', 'button', 0],
       ['Recent', 'button', 0],
       ['Not seen, 2', 'button', 0],
-      ['Needs you, 2', 'button', 0],
     ]);
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Recent activity on');
     await click(barButton('notSeen'));
@@ -530,14 +531,14 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
   });
 
-  test('the chips are in the first draw: New lit, then Recent, Not seen and Needs you, none pressed, no Last sent', () => {
+  test('the chips are in the first draw: New lit, then Priority, Recent and Not seen, none pressed, no Last sent', () => {
     draw();
     const row = $('[data-view-bar]')!;
     expect([...row.querySelectorAll('button')].map((n) => [n.textContent, n.getAttribute('aria-pressed')])).toEqual([
       ['New', 'true'],
+      ['Priority', 'false'],
       ['Recent', 'false'],
       ['Not seen', 'false'],
-      ['Needs you', 'false'],
     ]);
     expect(row.querySelector('[data-view-switch-new]')!.nextElementSibling).toBe(null);
     expect(row.querySelector('.ib-vsw-div')).not.toBeNull();
@@ -561,18 +562,40 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expectFocusOn(barButton('recent'), 'the chip pressed');
   });
 
-  test('Needs you: its count is the waiting groups\' rows; picking it keeps exactly those; a thread whose question is answered leaves at once', async () => {
-    draw();
-    expect(barButton('needsYou').getAttribute('aria-label')).toBe('Needs you, 2');
-    await click(barButton('needsYou'));
-    expect(pressed()).toEqual(['needsYou']);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
-    expect(funnel().getAttribute('aria-label')).toBe('Filter, Needs you on');
-    latest = { ...LIST, sections: [{ ...LIST.sections[0]!, threads: [LIST.sections[0]!.threads[0]!] }, { ...LIST.sections[1]!, threads: [{ ...LIST.sections[0]!.threads[1]!, section: 'sent' }, ...LIST.sections[1]!.threads] }] } as unknown as ListModel;
+  const ranked = (id: string, over: Record<string, unknown> = {}) => ({ thread_id: id, name: id, project: 'ledger', pinned: false, since: hoursAgo(1), why: 'The release waits on it.', urgency: 'high', blocks: [], blocked_by: [], ...over });
+  const places = () => $$('[data-priority-place]').map((n) => n.getAttribute('data-priority-place'));
+
+  test('a filter saved as "Needs you" opens Priority: the pin, the ranked, then what waits unranked; an answered thread leaves', async () => {
+    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ projects: [], updated: null, agents: [], pulls: [], notSeen: false, needsYou: true, tags: [], routines: [] }));
+    freshPage();
+    latest = { ...LIST, ranking: [ranked('t-quill', { pinned: true, why: null, urgency: null }), ranked('t-ledger', { blocks: ['Docs release'] })] } as unknown as ListModel;
     draw();
     await settle();
-    expect(rowIds()).toEqual(['t-fern']);
-    expect(barButton('needsYou').getAttribute('aria-label')).toBe('Needs you, 1');
+    expect(pressed()).toEqual(['priority']);
+    expect(funnel().getAttribute('aria-label')).toBe('Filter, Priority on');
+    expect(rowIds()).toEqual(['t-quill', 't-ledger', 't-fern', 't-harbor']);
+    expect(places()).toEqual(['pin', '1', '2', '3']);
+    const reasons = $$('[data-priority-reason]').map((n) => n.textContent);
+    expect(reasons[1]).toBe('Blocks 1 piece of work·The release waits on it.');
+    // No agent said why: how long it has waited, and nothing made up.
+    expect(reasons[2]).toBe('Waiting 5h');
+    latest = { ...latest, sections: [{ ...LIST.sections[0]!, threads: [LIST.sections[0]!.threads[0]!] }, { ...LIST.sections[1]!, threads: [{ ...LIST.sections[0]!.threads[1]!, section: 'sent' }, ...LIST.sections[1]!.threads] }] } as unknown as ListModel;
+    draw();
+    await settle();
+    expect(rowIds()).toEqual(['t-quill', 't-ledger', 't-fern']);
+  });
+
+  test('two threads that block each other, one unknown: each row opens its own details and stops there', async () => {
+    const [A, B] = ['msg_01ARZ3NDEKTSV4RRFFQ69G5FAA', 'msg_01ARZ3NDEKTSV4RRFFQ69G5FAB'];
+    latest = { ...LIST, sections: [{ id: 'waiting', label: 'Waiting on you', threads: [row(A, 'harbor', 'waiting'), row(B, 'ledger', 'waiting')] }], ranking: [ranked(A, { blocks: [B], blocked_by: [B] }), ranked(B, { blocks: [A, `${A}/key`], blocked_by: ['msg_01ARZ3NDEKTSV4RRFFQ69G5FAZ'] })] } as unknown as ListModel;
+    draw();
+    await click(barButton('priority'));
+    for (const arrow of $$('[data-priority-open]')) await click(arrow);
+    const details = $$('[data-priority-details]').map((n) => n.textContent!);
+    expect(details[0]).toContain('Unblocks 1 thread');
+    expect(details[0]).toContain(`Blocked byThread ${B}`);
+    expect(details[1]).toContain('1 thread· 1 decision');
+    expect(details[1]).toContain('Blocked byA thread');
   });
 
   test('Last sent picked from the menu joins the chips at the end while on, New unlit; pressed again it leaves, focus on New', async () => {
@@ -580,10 +603,10 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     await press(funnel());
     await press($('[data-list-filter-menu] [data-list-filter-sent]')!);
     const keys = () => [...$('[data-view-bar]')!.querySelectorAll('[data-view-switch-to]')].map((n) => n.getAttribute('data-view-switch-to'));
-    expect(keys()).toEqual(['recent', 'notSeen', 'needsYou', 'sent']);
+    expect(keys()).toEqual(['priority', 'recent', 'notSeen', 'sent']);
     expect($('[data-view-switch-new]')!.getAttribute('aria-pressed')).toBe('false');
     await click(barButton('sent'));
-    expect(keys()).toEqual(['recent', 'notSeen', 'needsYou']);
+    expect(keys()).toEqual(['priority', 'recent', 'notSeen']);
     expectFocusOn($('[data-view-switch-new]')!, 'New');
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
   });
@@ -619,13 +642,13 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     await click(peekRow('recent'));
     const shown = () =>
       [...$('[data-view-bar]')!.querySelectorAll('.ib-vsw-t')].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent);
-    expect(shown()).toEqual(['New', 'Recent', 'Not seen', 'Needs you']);
+    expect(shown()).toEqual(['New', 'Priority', 'Recent', 'Not seen']);
     // A thread opened beside it (drawn anew: happy-dom keeps an element's computed style when only an ancestor changes).
     act(() => root!.unmount());
     root = null;
     host?.remove();
     draw({ ...INBOX, thread: 't-fern' });
-    expect(shown()).toEqual(['New', 'Recent', 'Not seen', 'Needs you']);
+    expect(shown()).toEqual(['New', 'Priority', 'Recent', 'Not seen']);
   });
 
   test('the whole menu switches the same way: its view rows ticked while on, a pick closes it', async () => {
@@ -676,11 +699,10 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     const many = Array.from({ length: 120 }, (_, i) => row(`t-many-${i}`, 'harbor', 'waiting', { unread: true }));
     latest = { ...LIST, sections: [{ id: 'waiting', label: 'Waiting on you', threads: many }] } as unknown as ListModel;
     draw();
-    expect([...$('[data-view-bar]')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['New', 'Recent', 'Not seen', 'Needs you']);
+    expect([...$('[data-view-bar]')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['New', 'Priority', 'Recent', 'Not seen']);
     expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen, 120');
     expect(viewTip('notSeen', 120)).toBe('120 threads with news you haven’t opened');
-    expect(viewTip('needsYou', 1)).toBe('1 thread waiting on you');
-    expect(viewTip('needsYou', 0)).toBe('Threads waiting on you');
+    expect(viewTip('priority', null)).toBe('Threads waiting on you, ranked');
     expect(viewTip('recent', null)).toBe('Threads you acted in, last 8 hours');
   });
 

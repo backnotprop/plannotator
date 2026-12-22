@@ -222,7 +222,7 @@ test.skipIf(!hasDom)('the ⋮ switch saves, shows the group closed, and another 
   expect(band().getAttribute('aria-expanded')).toBe('false');
   expect(band().textContent).toBe('Archived');
   // Under Snoozed and every other group: the list's last.
-  expect(document.querySelector('.ib-lbody .ib-group:last-of-type')).toBe(group());
+  expect([...document.querySelectorAll<HTMLElement>('.ib-lbody .ib-group')].at(-1) ?? null).toBe(group());
   adoptShowArchived({ on: false, rev: 6 });
   await settle();
   expect(group()).toBeNull();

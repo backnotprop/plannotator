@@ -277,7 +277,7 @@ test.skipIf(!hasDom)('clicking the project the list shows adopts the read: the h
   act(() => row.focus());
   mouseClick(row);
   await until(() => rowOf(el, late) !== null, 'the refresh');
-  expect(sectionOfRow(el, late)).toBe('new');
+  expect(sectionOfRow(el, late)).toBe('list');
   expect(notice(el)).toBeNull();
   // Still on the same list (no navigation), focus where the person pressed.
   expect(window.location.hash).toBe(`#project=${world.project}`);
@@ -303,9 +303,9 @@ test.skipIf(!hasDom)('with a thread open, Inbox in the sidebar closes it as befo
   mouseClick(nav);
   await until(() => el.querySelector('section.ib-pane') === null, 'the thread closed');
   await until(() => rowOf(el, late) !== null && notice(el) === null, 'the refresh');
-  // The person's own read settled too (the opened row left New for folded Quiet), in the same adopt.
-  expect(rowOf(el, first)).toBeNull();
-  expect(sectionOfRow(el, late)).toBe('new');
+  // The person's own read settled too, in the same adopt.
+  expect(rowOf(el, first)!.classList.contains('ib-u')).toBe(false);
+  expect(sectionOfRow(el, late)).toBe('list');
   expect(window.location.hash).toBe('');
   await until(() => live() === 'Inbox refreshed', 'the announcement');
   // Focus stays on Inbox; now on the list, it offers the refresh.
@@ -352,13 +352,13 @@ test.skipIf(!hasDom)('a stale row on screen (an agent replied in a thread the li
   const first = world.news[0]!;
   await openRow(el, first);
   closeThread();
-  await until(() => rowOf(el, first) === null, 'the settle');
-  // The agent writes again in the thread the person read: held behind "1 new" in folded Quiet.
+  await until(() => rowOf(el, first)?.classList.contains('ib-u') === false, 'the settle');
+  // The agent writes again in the thread the person read: held behind "1 new".
   await heldArrival(el, first);
-  expect(rowOf(el, first)).toBeNull();
+  expect(rowOf(el, first)!.classList.contains('ib-u')).toBe(false);
   mouseClick(projectRow(el));
   await until(() => rowOf(el, first) !== null && notice(el) === null, 'the refresh');
-  expect(sectionOfRow(el, first)).toBe('new');
+  expect(sectionOfRow(el, first)).toBe('list');
   expect(rowOf(el, first)!.classList.contains('ib-u')).toBe(true);
 }, 30_000);
 
