@@ -48,10 +48,12 @@ const rootMessage = (from: { machine: string; name: string } | null) =>
     launch: { id: 'lch_a', agent: 'claude-code', session_ref: 'ses_a', folder: '/work/billing-svc', scratch: false, started_at: '2026-11-06T09:12:00.000Z', ...(from ? { from } : {}) },
   }) as unknown as InboxMessageWire;
 
-function terminalOnlyCard(): InboxMessageWire {
+const at = (url: string) => (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL(url);
+
+function terminalOnlyCard(terms: Parameters<typeof inboxPermissionQuestion>[1] = { agent: 'Claude Code', folder: '/work/billing-svc', allowHere: false }): InboxMessageWire {
   const asked = inboxPermissionQuestion(
     { session_id: 'ses_a', tool_name: 'Bash', tool_input: { command: 'rm -rf dist' }, cwd: '/work/billing-svc', permission_suggestions: [], permission_mode: 'bypassPermissions' },
-    { agent: 'Claude Code', folder: '/work/billing-svc', allowHere: false },
+    terms,
   );
   const question = {
     key: 'q1',
@@ -126,6 +128,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  at('about:blank');
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -342,6 +345,36 @@ for (const destination of ['Terminal', 'Rex']) {
     });
   }
 }
+
+const safetyCard = () => terminalOnlyCard({ agent: 'Claude Code', folder: '/work/billing-svc', onceOnly: true, terminal: true, full: true, note: 'Claude Code may say no by itself after 2 minutes.' });
+
+test.skipIf(!hasDom)('a safety check on a linked computer is approved on the card, there, and offers no window the person cannot see', async () => {
+  at('http://localhost:4100/');
+  const prompt = safetyCard();
+  rememberMachine([prompt.id], MINI);
+  await draw({ ...threadOf({ machine: SELF, name: 'MacBook' }, prompt), agent_opens: true as const }, MINI_VIEW, { ...RUN, state: 'waiting_answer' });
+  expect(host!.querySelector('[data-perm-note]')!.textContent).toContain('2 minutes');
+  expect(host!.querySelector('[data-perm="terminal"], [data-perm="session"], [data-perm="always"], [data-perm-mode]')).toBeNull();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
+  await settle();
+  expect(picked).toEqual(['Allow once']);
+  const owner = `/api/inbox/m/${MINI}`;
+  expect(posts).toEqual([`${owner}/messages/${prompt.id}/picks`, `${owner}/messages/${prompt.id}/reply`]);
+});
+
+test.skipIf(!hasDom)("Terminal is offered beside Approve on the agent's own computer only, never on a page open on another device", async () => {
+  const thread = { ...threadOf(null, safetyCard()), agent_opens: true as const };
+  at('http://localhost:4100/');
+  await draw(thread, null);
+  expect(host!.querySelector('[data-perm="terminal"]')!.textContent).toBe('Answer in Terminal');
+  act(() => root!.unmount());
+  host!.remove();
+  at('https://studio.tail1234.ts.net/');
+  await draw(thread, null);
+  expect(host!.querySelector('[data-perm="once"]')).not.toBeNull();
+  expect(host!.querySelector('[data-perm="terminal"]')).toBeNull();
+});
 
 test.skipIf(!hasDom)('a local protected prompt keeps its Terminal action', async () => {
   await draw({ ...threadOf(null, terminalOnlyCard()), agent_opens: true }, null);
