@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { attachmentFeedback, videoCommentAnnotation, videoLocationLine } from './attachments';
 import { PLAYBACK_RATE_KEY } from './components/PlaybackSpeed';
+import { clearFileDrafts } from './fileCommentDrafts';
 import { INBOX_FILE_SOURCE } from './fileSource';
 import { sameRow } from './heldComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
@@ -57,6 +58,7 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  clearFileDrafts();
   globalThis.fetch = realFetch;
   for (const restore of restores.splice(0).reverse()) restore();
 });
@@ -398,6 +400,18 @@ test('the feedback a Send carries: video comments by time, each with its moment 
 });
 
 /** The film in the pane with a frame to grab: what was posted, and a 1000 × 500 frame for the pointer. */
+/** Seeks land, as in a browser. */
+function landing() {
+  stub(HTMLMediaElement.prototype, 'currentTime', {
+    get(this: { _t?: number }) {
+      return this._t ?? 0;
+    },
+    set(this: HTMLMediaElement & { _t?: number }, value: number) {
+      this._t = value;
+      queueMicrotask(() => this.dispatchEvent(new Event('seeked')));
+    },
+  });
+}
 async function markable() {
   stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1000 });
   stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 500 });
@@ -488,15 +502,7 @@ test.skipIf(!hasDom)('one mark a comment: a click pins at the moment shown, a dr
 
 test.skipIf(!hasDom)('a stretch: the handle gives the moment an end; the comment carries both times and a frame of each, and opening it plays from its start', async () => {
   const saved = await markable();
-  stub(HTMLMediaElement.prototype, 'currentTime', {
-    get(this: { _t?: number }) {
-      return this._t ?? 0;
-    },
-    set(this: HTMLMediaElement & { _t?: number }, value: number) {
-      this._t = value;
-      queueMicrotask(() => this.dispatchEvent(new Event('seeked')));
-    },
-  });
+  landing();
   let played = 0;
   stub(HTMLMediaElement.prototype, 'play', { value: async () => void (played += 1), writable: true });
   const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
@@ -545,6 +551,34 @@ test.skipIf(!hasDom)('words typed while the comment before them is being kept st
   expect(saved[0]).toMatchObject({ text: 'First.', inboxVideo: { time: 42.3 } });
   expect(field().value).toBe('Second.');
   expect(host!.querySelector('[data-video-time]')!.textContent).toBe('1:00');
+});
+
+test.skipIf(!hasDom)('a stretch that starts away from the pinned frame never carries its pin; back there it does, and the handle keeps the keys', async () => {
+  const saved = await markable();
+  landing();
+  const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  video.currentTime = 42;
+  await key(document.body, 'c', 'KeyC');
+  await gesture([250, 100]);
+  const grip = () => host!.querySelector<HTMLElement>('[data-film-grip="start"]')!;
+  await act(async () => grip().focus());
+  const press = async (name: string) => {
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey: true, bubbles: true, cancelable: true })));
+    await settle();
+  };
+  await press('ArrowLeft');
+  await press('ArrowLeft');
+  expect(document.activeElement).toBe(grip());
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:40 to 0:42');
+  expect(host!.querySelector('.ib-vpen')).toBeNull();
+  await press('ArrowRight');
+  await press('ArrowRight');
+  expect(host!.querySelector('.ib-vpen')).not.toBeNull();
+  await press('ArrowLeft');
+  await write('From here.');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  await settle();
+  expect((saved[0] as { inboxVideo: unknown }).inboxVideo).toEqual({ time: 41, end: 42 });
 });
 
 test('the Send says a stretch by both its ends; one with an end before its start reads as a moment', () => {

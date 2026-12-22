@@ -271,6 +271,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
 
   /** How often the moment moved (a mark placed, a stretch chosen): a frame still being grabbed for an earlier one is dropped. */
   const placed = useRef(0);
+  /** The mark and the moment it was made on: a stretch that starts elsewhere takes it off, one back there brings it back. */
+  const marked = useRef<{ mark: InboxVideoMark; time: number } | null>(null);
 
   /**
    * Pause and pin the moment the comment is about, and grab its frame. A moment pinned with no frame (brought back by
@@ -300,6 +302,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     setPinned(time);
     if (end !== null && end <= time) setEnd(null);
     setMark(next);
+    marked.current = null;
     replaceFrame(null);
     const blob = video.seeking ? null : await captureVideoFrame(video);
     if (blob && turn === placed.current) replaceFrame(frameOf(blob));
@@ -309,6 +312,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const choose = async (from: number, until: number | null, by: 'strip' | 'handle') => {
     const time = videoTimeOf(from);
     const turn = ++placed.current;
+    if (mark && pinned !== null) marked.current = { mark, time: pinned };
+    setMark(marked.current?.time === time ? marked.current.mark : null);
     setPinned(time);
     setEnd(until === null ? null : videoTimeOf(until));
     setCurrent(time);
@@ -333,6 +338,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
    */
   const reset = (keepFiles = false) => {
     placed.current += 1;
+    marked.current = null;
     setText('');
     setPinned(null);
     setEnd(null);
@@ -445,6 +451,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     if (pinnedNow.current !== pinned) return;
     setEnd(null);
     setMark(null);
+    marked.current = null;
     placed.current += 1;
     replaceFrame(null);
     setPinned(videoTimeOf(videoRef.current?.currentTime ?? current));
