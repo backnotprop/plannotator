@@ -223,7 +223,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator inbox status [--json] | stop | restart",
     "  plannotator inbox projects <list|show|rename|combine|separate|archive|read|delete|…> ...      (plannotator inbox projects --help)",
     "  plannotator inbox threads <list|show|rename|archive|read|pin|snooze|tag|delete|…> ...      (plannotator inbox threads --help)",
-    "  plannotator inbox call [--session <id>] <action> [<json> | -]",
+    "  plannotator inbox call [--session <id>] <action> [<json> | - | --file <path>]",
   "  plannotator inbox connection --host <host> [--plugin-version <v>] [--no-wake]",
     "  plannotator t3 login | logout --url <T3 MCP URL>",
     ...(options.board === true ? ["  plannotator card <create|move|say|link|ship|drop|list|initiative_delete> ..."] : []),
@@ -720,7 +720,7 @@ const INBOX_PAIRED_CALL_ACTIONS = INBOX_AGENT_CALL_ACTIONS;
 
 export const INBOX_PAIRED_CALL_USAGE = [
   "Usage, as a paired cloud agent (PLANNOTATOR_PAIRING is set):",
-  "  plannotator inbox call <action> [<json> | -]",
+  "  plannotator inbox call <action> [<json> | - | --file <path>]",
   "",
   "Talks to the person's Plannotator Inbox as the cloud agent the pairing string names, through",
   "the Inbox's relay, sealed end to end. You can read, search and write in every thread of every",
@@ -764,13 +764,13 @@ export const INBOX_CALL_USAGE = [
   // Routines on; `steps` always but code review only, since 2026-12-04), and these words stay as they were.
   `Actions: ${INBOX_CALL_ACTIONS.filter((action) => action !== "steps" && action !== "routine").join(", ")}. The JSON holds the action's fields, as in`,
   "'plannotator inbox --help'; - reads it from stdin (for PowerShell and for loops, where",
-  "quoting JSON is painful). A stopped Inbox starts in the background.",
+  "quoting JSON is painful), --file from a file. A stopped Inbox starts in the background.",
   "",
   "  plannotator inbox call card '{\"op\":\"list\"}'",
   "  plannotator inbox call card '{\"op\":\"ship\",\"card_id\":\"crd_1\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"Settled.\",\"supersedes\":[\"msg_1\"],\"done\":[\"msg_2\"],\"idempotency_key\":\"tidy-1\"}'",
   "  plannotator inbox call send_message - < reply.json",
-  "  Get-Content reply.json -Raw | plannotator inbox call send_message -     (PowerShell)",
+  "  plannotator inbox call send_message --file reply.json     (any shell; best in PowerShell)",
   "",
   "--session <id>  Who is calling, when your Tidy gave you the value. Otherwise the session",
   "                this shell names, else nobody in particular (as a raw MCP client).",
