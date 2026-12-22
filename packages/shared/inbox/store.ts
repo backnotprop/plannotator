@@ -3588,6 +3588,13 @@ export class InboxStore {
     return { had: standing !== undefined || !!add?.by, pinned: !!add && !add.by };
   }
 
+  /** Whether an agent's item ranks the thread now. */
+  ranked(threadId: string): boolean {
+    const item = this.priorityState.items.find((e) => e.thread_id === threadId);
+    const standing = item && this.standingItem(item);
+    return !!standing && !this.takenOut(threadId, standing.newest);
+  }
+
   /** The ranking of this computer's threads: the person's own adds, then the agents' items that still stand; a snoozed thread is in neither. */
   priorityRanking(): InboxRankedThread[] {
     const snoozed = this.snoozedThreads();
@@ -3647,8 +3654,8 @@ export class InboxStore {
       const who = by === undefined ? { by_person: true as const } : kept && (by || kept.by_person) ? whoOf(kept) : by ? { by } : {};
       this.commitPriority(threadId, { at: before.at ?? this.now().toISOString(), off_at: null }, who);
     } else {
-      // The person's Remove also holds out what an agent ranked; an agent's own `off` is unrankPriority.
-      const item = by ? undefined : this.priorityState.items.find((e) => e.thread_id === threadId);
+      // Only the person's Remove holds out what an agent ranked (`by` null is an agent unnamed); an agent's own `off` is unrankPriority.
+      const item = by !== undefined ? undefined : this.priorityState.items.find((e) => e.thread_id === threadId);
       this.commitPriority(threadId, { at: null, off_at: item && this.standingItem(item) ? this.now().toISOString() : before.off_at });
     }
     return before;

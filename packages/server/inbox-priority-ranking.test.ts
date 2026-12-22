@@ -238,6 +238,23 @@ test("an agent takes back only its own item, also after another re-ranked it; th
   expect(await c.list()).toEqual([]);
 });
 
+test("an agent whose ranking is off takes out only a plain mark: another's rank stays, its result says so, and its owner may re-rank", async () => {
+  const c = computer();
+  const thread = await c.send("release", { why: "mine", urgency: "high" });
+  const off = async () => {
+    const answer = await farSendMessage(c.context, { machine: MINI, machine_name: "Mini", session: "ses_b", host: "codex", name: "Codex", args: { reply_to: thread, body: "Not needed now.", priority: false } });
+    return JSON.stringify(answer);
+  };
+  const kept = await off();
+  expect(kept).toContain("Still in the Priority list");
+  expect(kept).not.toContain("Out of the person's Priority");
+  expect(await c.list()).toMatchObject([{ why: "mine", by: { session: "ses_a" } }]);
+  expect((await c.call("send_message", { reply_to: thread, body: "Two wait now.", priority: { why: "two wait", urgency: "urgent" } })).text).toContain("In the Priority list, place 1");
+
+  await c.call("send_message", { reply_to: thread, body: "Done.", priority: false });
+  expect(await off()).toContain("Out of the person's Priority");
+});
+
 test("a mark an agent made before the ranking is a pin of nobody known: taking an item back says it stays", async () => {
   const c = computer();
   const thread = await c.send("release", { why: "mine" });

@@ -38,25 +38,22 @@ export const INBOX_PRIORITY_IN_TEXT = " In the person's Priority.";
 /** The result's line after `priority: false`. */
 export const INBOX_PRIORITY_OUT_TEXT = " Out of the person's Priority.";
 
+/** The result's line after `priority: false` on a thread an agent ranked. */
+export const INBOX_PRIORITY_RANKED_TEXT = " Still in the Priority list: an agent ranked it there.";
+
 /**
- * Marks or unmarks the thread the message landed in. Null when the send passed no `priority`, or the store refused
- * (a thread the list does not draw); the send itself already went through.
+ * Marks or unmarks the thread the message landed in, and the result's line. Null and no line when the send passed no
+ * `priority`, or the store refused (a thread the list does not draw); the send itself already went through.
  */
-export function applyAgentPriority(store: InboxStore, threadId: string, priority: boolean | undefined): boolean | null {
-  if (priority === undefined) return null;
+export function applyAgentPriority(store: InboxStore, threadId: string, priority: boolean | undefined): { priority: boolean | null; line: string } {
+  if (priority === undefined) return { priority: null, line: "" };
   try {
     store.setPriority(threadId, priority, null);
-    return priority;
   } catch {
-    return null;
+    return { priority: null, line: "" };
   }
-}
-
-/** The line send_message's result adds after its PRs line: "" when the send passed no `priority`. */
-export function priorityLine(priority: boolean | null): string {
-  if (priority === true) return INBOX_PRIORITY_IN_TEXT;
-  if (priority === false) return INBOX_PRIORITY_OUT_TEXT;
-  return "";
+  if (priority) return { priority, line: INBOX_PRIORITY_IN_TEXT };
+  return store.ranked(threadId) ? { priority: null, line: INBOX_PRIORITY_RANKED_TEXT } : { priority, line: INBOX_PRIORITY_OUT_TEXT };
 }
 
 /** What taking an item back did: a pin, the person's or one an agent made before the ranking, keeps the thread there. */
