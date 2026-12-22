@@ -55,9 +55,10 @@ export interface InboxLog {
   createProject(project: InboxProject, line: InboxLine): InboxLinePlace | void;
   /**
    * Remove threads' messages, questions, annotations, steps and PRs, all of one project, in one pass (`messageIds`: the
-   * threads' messages); keep `seq` as the floor. What is left is what deleting them one at a time leaves.
+   * threads' messages); keep `seq` as the floor. What is left is what deleting them one at a time leaves. `rewritten`
+   * runs as each file that held some of them is in place without them: `offsetOf` says where a line it kept is now.
    */
-  deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number): void;
+  deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number, rewritten?: (file: string, offsetOf: (offset: number) => number) => void): void;
   /** Remove a project and everything stored for it; keep `seq` as the floor. */
   deleteProject(project: InboxProject, seq: number): void;
   /** Rewrite a project's artifact mark lines to `lines` (the newest per id, in seq order). */
