@@ -365,7 +365,7 @@ export class CodexAppServerProcess {
   userAgent: string | undefined;
 
   /** `lineMax`: past this many characters with no newline, the process is failed and stopped. */
-  constructor(private readonly lineMax: number = CODEX_LINE_MAX) {}
+  constructor(private readonly lineMax: number = CODEX_LINE_MAX, private readonly launchArgv?: (path: string, args: string[]) => string[]) {}
 
   /** Spawn + JSON-RPC initialize handshake, once. `initTimeoutMs` bounds the
    *  initialize wait (model discovery passes a short value so it can't hang).
@@ -385,15 +385,10 @@ export class CodexAppServerProcess {
     const commandPath = resolveWindowsCommandShim(codexPath);
     const configTexts = readCodexConfigTexts(cwd, env);
     const appServerArgs = [...codexAskAiConfigArgs(configTexts), ...(oneShot ? codexOneShotConfigArgs(configTexts) : []), "app-server"];
-    const command =
-      buildWindowsCommandScriptSpawnCommand(commandPath, appServerArgs) ?? [
-        commandPath,
-        ...appServerArgs,
-      ];
-
     let proc: ChildProcess;
     try {
-      const [file, ...args] = command;
+      const [file, ...args] = this.launchArgv?.(commandPath, appServerArgs) ??
+        buildWindowsCommandScriptSpawnCommand(commandPath, appServerArgs) ?? [commandPath, ...appServerArgs];
       // stderr is "ignore", not "pipe": we never read it, and an un-drained
       // stderr pipe deadlocks the child once its buffer fills. The env turns
       // Plannotator's integration off in this Codex (ask-ai-env.ts): its hooks
