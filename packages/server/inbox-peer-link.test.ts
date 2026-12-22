@@ -586,8 +586,8 @@ describe("the list (rule 5)", () => {
     const threads = [{ thread_id: "msg_a", unsent: { reply_at: "old" } }, { thread_id: "msg_b", tags: ["keep"] }];
     list.resolve(Response.json({ cursor: 3, sections: [{ threads }] }));
     await until("its list", () => peer.list !== null);
-    expect(peer.list!.rows[0]).toMatchObject({ unsent: null, section: "quiet" });
-    expect(peer.list!.rows[1]).toMatchObject({ unsent: { reply_at: "second" }, section: "new", tags: ["keep"] });
+    expect(peer.row("msg_a")).toMatchObject({ unsent: null, section: "quiet" });
+    expect(peer.row("msg_b")).toMatchObject({ unsent: { reply_at: "second" }, section: "new", tags: ["keep"] });
     expect(d.stats.threads).toBe(1);
   });
 
