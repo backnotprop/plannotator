@@ -72,7 +72,7 @@ export function powerShellCommandLine(argv: readonly string[]): string {
 /** A PowerShell line that runs an agent's own command (`words`, the program first) in `folder`; `after`: once process `after` has ended. */
 export function powerShellAgentCommand(folder: string, words: readonly string[], after?: number): string {
   const command = words.map((word) => (/^--?[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9_-]+)?$/.test(word) ? word : powerShellQuote(word))).join(" ");
-  return powerShellInFolder(folder, after === undefined ? command : `Wait-Process -Id ${after} -ErrorAction SilentlyContinue; ${command}`);
+  return powerShellInFolder(folder, after === undefined ? command : powerShellOnceEnded(after, command));
 }
 
 /** Always single-quoted, with every PowerShell single quote doubled. */
