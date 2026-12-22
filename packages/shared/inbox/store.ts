@@ -51,7 +51,7 @@ import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
 import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxAlertWaits } from "./do-it";
-import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
+import { hasInboxStoreOnlyFields, inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip, withoutInboxStoreOnlyFields } from "./supersede-skips";
 import { planInboxAnsweredInReply, type InboxAnsweredView } from "./answered-in-reply";
 import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeInboxAnsweredRequests } from "./answered-words";
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
@@ -1315,7 +1315,7 @@ const AS_STORED_KEYS = ["v", "seq", "at", "kind", "id", "record"];
 function storedHeadOf(line: InboxLine): number {
   if (line.kind !== "message" || line.v !== INBOX_RECORD_VERSION) return 0;
   const record = line.record;
-  if (record.alert_held_until || record.alerted) return 0;
+  if (record.alert_held_until || record.alerted || hasInboxStoreOnlyFields(record)) return 0;
   if (record.subject && !PLAIN_SUBJECT.test(record.subject) && displayInboxSubject(record.subject) !== record.subject) return 0;
   for (const attachment of record.attachments ?? []) if (attachment?.diagram_id !== undefined) return 0;
   let at = 0;
@@ -4215,7 +4215,7 @@ export class InboxStore {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
     // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
-    const { supersede_skipped: _skipped, repeats: _repeats, own_words: _ownWords, ...wired } = message;
+    const { own_words: _ownWords, ...wired } = withoutInboxStoreOnlyFields(message);
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
