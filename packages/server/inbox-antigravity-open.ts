@@ -9,7 +9,7 @@
  * and the one sent to; with none, nothing is sent through these files.
  *
  * A read that fails or runs out of time is "unknown": what was known stays (signal 0 still ends an agy that exited),
- * and nothing is sent on it. The token is read from the file at each send and kept nowhere.
+ * and nothing is sent on it. The token is read from the file at each lookup and is never kept in this module.
  *
  * macOS (`lsof`) and Linux (`/proc`). Elsewhere nothing is found here, and the hand-over is the only way in.
  */
@@ -18,6 +18,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { readdir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { ownPidState, type OwnPidState } from "./inbox-antigravity-handovers";
@@ -26,8 +27,12 @@ import { readAntigravityServerFile } from "./inbox-antigravity-link-file";
 export const INBOX_ANTIGRAVITY_OPEN_LOOK_MS = 10_000;
 const ADMIT_RETRY_MAX_MS = 60_000;
 const READ_TIMEOUT_MS = 2_000;
+/** After its time a read has this long to end by itself: a blocked Inbox still hears an answer that was already there. */
+const READ_GRACE_MS = 1_000;
 /** A read this recent answers a send too: a burst of replies shares one. */
 const FRESH_MS = 1_000;
+/** The most conversations remembered as once open. */
+const SEEN_MAX = 500;
 const UNKNOWN_LIMIT = 3;
 const UNKNOWN_SLOW_MS = 60_000;
 
@@ -64,7 +69,11 @@ function lsofPresence(pids: readonly number[], presenceDir: string): Promise<Map
       resolve(value && value.size > 0 ? value : null);
     };
     try {
-      child = spawn("/usr/sbin/lsof", ["-nPw", "-a", "-p", pids.join(","), "-d", "^txt,^cwd", "-Fpn"], { env: childEnv(), stdio: ["ignore", "pipe", "ignore"] });
+      child = spawn("/usr/sbin/lsof", ["-nPw", "-a", "-p", pids.join(","), "-d", "^txt,^cwd", "-Fpn"], {
+        // Any other locale prints a path's non-ASCII bytes as `\xc3`.
+        env: { ...childEnv(), LC_ALL: "en_US.UTF-8" },
+        stdio: ["ignore", "pipe", "ignore"],
+      });
     } catch {
       return finish(null);
     }
@@ -95,8 +104,11 @@ async function procPresence(pids: readonly number[], presenceDir: string): Promi
 export interface AntigravityOpen {
   /** Whether a running agy has the conversation open, as last read (in memory and a signal-0 check). */
   holds(conversation: string): boolean;
-  /** Where that agy's server is, read now; null when no agy has it open, "unknown" when that could not be read. */
-  serverOf(conversation: string): Promise<{ address: string; token: string } | null | "unknown">;
+  /**
+   * Where that agy's server is; null when no agy has it open, "unknown" when that could not be read. A read under
+   * FRESH_MS old answers it, except with `again`: a new read, begun after this call.
+   */
+  serverOf(conversation: string, again?: boolean): Promise<{ address: string; token: string } | null | "unknown">;
   /** Whether agy `pid` has the conversation open: `here`, `elsewhere` (it has another one open instead), or null (not known). */
   at(conversation: string, pid: number | null): "here" | "elsewhere" | null;
   /** Read now, list what opened and end what closed. */
@@ -113,13 +125,14 @@ export function createAntigravityOpen(options: {
   knows: (conversation: string) => boolean;
   /** Lists it if its server answers for it: whether it did. */
   admit: (conversation: string) => Promise<boolean>;
-  /** No agy has it open any more. */
+  /** No agy has it open any more. Said at every look: a turn still running in it can call the Inbox after it closed. */
   gone: (conversation: string) => void;
   now?: () => number;
   platform?: NodeJS.Platform;
   uid?: number | null;
   read?: AntigravityOpenRead;
   alive?: (pid: number) => OwnPidState;
+  readTimeoutMs?: number;
   start?: boolean;
 }): AntigravityOpen {
   const now = options.now ?? Date.now;
@@ -129,7 +142,10 @@ export function createAntigravityOpen(options: {
   /** Each running agy's open conversations and its server file's name, as last read. */
   const agys = new Map<number, { file: string; open: Set<string> }>();
   const holder = new Map<string, number>();
-  const admitted = new Set<string>();
+  /** Every conversation once open, and whether it was listed since it last opened. */
+  const seen = new Map<string, boolean>();
+  /** Processes a read could not tell about: what they have open is listed again (which sends what waits) once one can. */
+  const lapsed = new Set<number>();
   /** Open ones whose server did not answer: asked again at the next look, then less often. */
   const refused = new Map<string, { until: number; wait: number }>();
   let answered = new Set<number>();
@@ -138,33 +154,37 @@ export function createAntigravityOpen(options: {
   let nextTry = 0;
   let stopped = false;
 
-  const serverFiles = (dir: string): Map<number, string> => {
-    const out = new Map<number, string>();
+  const serverFiles = (dir: string): Map<number, { file: string; at: number }> => {
+    const out = new Map<number, { file: string; at: number }>();
     let names: string[] = [];
     try {
       names = readdirSync(join(dir, "daemon"));
     } catch {}
     for (const name of names) {
       const server = readAntigravityServerFile(join(dir, "daemon"), name, { platform, uid: options.uid });
-      if (server && alive(server.pid) === "alive") out.set(server.pid, name);
+      // Of two files that name one process, the newer: an earlier agy left the other, and its pid was used again.
+      if (server && alive(server.pid) === "alive" && server.at >= (out.get(server.pid)?.at ?? 0)) out.set(server.pid, { file: name, at: server.at });
     }
     return out;
   };
 
   const readOnce = async (): Promise<void> => {
     const dir = options.dataDir();
-    const files = dir === null || !readOpen ? new Map<number, string>() : serverFiles(dir);
-    let seen: Map<number, Set<string>> | null = null;
+    const files = dir === null || !readOpen ? new Map<number, { file: string; at: number }>() : serverFiles(dir);
+    let shown: Map<number, Set<string>> | null = null;
     if (files.size > 0 && (unknowns < UNKNOWN_LIMIT || now() >= nextTry)) {
       try {
-        seen = await readOpen!([...files.keys()], await realpath(join(dir!, "presence")));
+        const timeout = options.readTimeoutMs ?? READ_TIMEOUT_MS;
+        shown = await Promise.race([realpath(join(dir!, "presence")).then((presence) => readOpen!([...files.keys()], presence)), sleep(timeout).then(() => sleep(Math.min(timeout, READ_GRACE_MS))).then(() => null)]);
       } catch {}
-      if (seen) unknowns = 0;
+      if (shown) unknowns = 0;
       else if (++unknowns >= UNKNOWN_LIMIT) nextTry = now() + UNKNOWN_SLOW_MS;
     }
     for (const pid of [...agys.keys()]) if (!files.has(pid)) agys.delete(pid);
-    for (const [pid, file] of files) agys.set(pid, { file, open: seen?.get(pid) ?? agys.get(pid)?.open ?? new Set() });
-    answered = new Set([...files.keys()].filter((pid) => seen?.has(pid)));
+    for (const [pid, { file }] of files) agys.set(pid, { file, open: shown?.get(pid) ?? agys.get(pid)?.open ?? new Set() });
+    answered = new Set([...files.keys()].filter((pid) => shown?.has(pid)));
+    for (const pid of lapsed) if (!agys.has(pid)) lapsed.delete(pid);
+    for (const pid of agys.keys()) if (!answered.has(pid)) lapsed.add(pid);
     const claims = new Map<string, number[]>();
     for (const [pid, { open }] of agys) for (const id of open) claims.set(id, [...(claims.get(id) ?? []), pid]);
     const before = new Map(holder);
@@ -172,7 +192,13 @@ export function createAntigravityOpen(options: {
     for (const [id, pids] of claims) {
       // Two at once: agy tries a lock when it opens a conversation another one has. The one that had it still does.
       const pid = pids.length === 1 ? pids[0] : pids.find((one) => one === before.get(id));
-      if (pid !== undefined) holder.set(id, pid);
+      if (pid === undefined) continue;
+      holder.set(id, pid);
+      if (!seen.has(id)) seen.set(id, false);
+    }
+    for (const id of seen.keys()) {
+      if (seen.size <= SEEN_MAX) break;
+      if (!holder.has(id)) seen.delete(id);
     }
     readAt = now();
   };
@@ -187,17 +213,19 @@ export function createAntigravityOpen(options: {
   const lookOnce = async (): Promise<void> => {
     if (!options.any()) return;
     await read();
-    for (const id of [...admitted]) {
-      if (holds(id)) continue;
-      admitted.delete(id);
+    for (const id of [...seen.keys()]) {
+      if (holds(id) || !options.knows(id)) continue;
+      seen.set(id, false);
       options.gone(id);
     }
+    for (const [id, pid] of holder) if (lapsed.has(pid) && answered.has(pid)) seen.set(id, false);
+    for (const pid of answered) lapsed.delete(pid);
     for (const id of [...refused.keys()]) if (!holder.has(id)) refused.delete(id);
     for (const id of [...holder.keys()]) {
       if (stopped) return;
-      if (admitted.has(id) || !options.knows(id) || (refused.get(id)?.until ?? 0) > now()) continue;
+      if (seen.get(id) || !options.knows(id) || (refused.get(id)?.until ?? 0) > now()) continue;
       if (await options.admit(id).catch(() => false)) {
-        admitted.add(id);
+        seen.set(id, true);
         refused.delete(id);
         continue;
       }
@@ -217,8 +245,11 @@ export function createAntigravityOpen(options: {
 
   return {
     holds,
-    serverOf: async (conversation) => {
-      if (now() - readAt > FRESH_MS || answered.size < agys.size) await read();
+    serverOf: async (conversation, again = false) => {
+      if (again) {
+        await reading;
+        await read();
+      } else if (now() - readAt > FRESH_MS || answered.size < agys.size) await read();
       const pid = holder.get(conversation.toLowerCase());
       if (pid === undefined) return answered.size < agys.size ? "unknown" : null;
       if (!answered.has(pid)) return "unknown";

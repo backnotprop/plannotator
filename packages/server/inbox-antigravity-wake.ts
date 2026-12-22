@@ -373,9 +373,9 @@ export function createInboxAntigravityWake(options: {
   /** What each conversation's calls said its product is. */
   const products = new Map<string, InboxAntigravityProduct>();
   /** The servers to ask. The agy that has it open is the only one when there is one, so a hand-over beside it is no second way in. */
-  const candidates = async (conversation: string): Promise<{ servers: Server[]; unknown: boolean }> => {
+  const candidates = async (conversation: string, again = false): Promise<{ servers: Server[]; unknown: boolean }> => {
     const product = products.get(conversation) ?? null;
-    const open = (product === null || product === "cli") && !printRuns.has(conversation) ? ((await options.open?.serverOf(conversation)) ?? null) : null;
+    const open = (product === null || product === "cli") && !printRuns.has(conversation) ? ((await options.open?.serverOf(conversation, again)) ?? null) : null;
     if (open !== null && open !== "unknown") return { servers: [{ ...open, via: "cli", product: "cli" }], unknown: false };
     const link = product === null || product === "cli" ? linkOf(conversation) : null;
     const hubList = product === "cli" ? [] : product ? hubs(product) : [...hubs("app"), ...hubs("ide")];
@@ -589,6 +589,14 @@ export function createInboxAntigravityWake(options: {
       }
       return true;
     }
+    if (where.server.via !== "hub") {
+      // The person may have switched that agy to another conversation since it was looked up.
+      const still = await candidates(session, true);
+      if (!still.servers.some((server) => server.address === where.server!.address)) {
+        backOff(key);
+        return false;
+      }
+    }
     found.add(session);
     dead.delete(session);
     if (id === item.id && !store.handover.hand(item, session, INBOX_ANTIGRAVITY_HOST)) return false;
@@ -796,7 +804,10 @@ export function createInboxAntigravityWake(options: {
     noteHandover: (session) => {
       // Only what the lookup needs: no dead, missing or retry state changes until the lookup finds it (then
       // antigravityHandoverAdmit calls noteToolCall).
-      if (isAntigravityConversationId(session)) products.set(session, "cli");
+      if (!isAntigravityConversationId(session)) return;
+      products.set(session, "cli");
+      // Asked anew: a "not found" of a moment ago may be a read that failed.
+      if (recent.get(session)?.found === false) recent.delete(session);
     },
     ended: (session) => {
       if (!isAntigravityConversationId(session)) return;

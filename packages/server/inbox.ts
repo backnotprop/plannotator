@@ -2707,7 +2707,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
-    farReply: (input, nextStep, working, sent) => (machines ? farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : Promise.resolve(null)),
+    farReply: async (input, nextStep, working, sent) => {
+      const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : null;
+      if (said) farWakes.noteWriter(input.agent_session?.trim(), input.agent_host, input.project_path);
+      return said;
+    },
     // search and read_thread's list ask the linked machines too, naming a project by its git remote (inbox-mcp-far-find.ts).
     findOnMachines: () => machines?.agentFind ?? null,
     projectRemoteKey: (root, waitMs) => farRemoteOf(repos, root, waitMs),
@@ -6833,7 +6837,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       names: antigravityNames,
       wrote: (conversation) => {
         const message = store.latestAgentMessages().get(conversation);
-        return message ? { root: store.project(message.project_id)?.root, at: Date.parse(message.created_at) } : null;
+        if (message) return { root: store.project(message.project_id)?.root, at: Date.parse(message.created_at) };
+        const far = farWakes.writer(conversation);
+        return far ? { root: far.path, at: far.at } : null;
       },
     }),
     gone: (conversation) => {

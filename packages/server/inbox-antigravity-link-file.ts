@@ -148,12 +148,12 @@ export function checkAntigravityLinkFile(dir: string, name: string, options: Ant
 /** The server file each running agy writes (`daemon/cli_<port>.json`; seen on agy 1.6.1). */
 export const ANTIGRAVITY_CLI_SERVER_FILE = /^cli_\d{1,5}\.json$/;
 
-/** Which agy process a server file names, where its server listens, and its token; null when a check above fails. */
-export function readAntigravityServerFile(dir: string, name: string, options: AntigravityLinkFileOptions = {}): { pid: number; address: string; token: string } | null {
+/** Which agy process a server file names, where its server listens, its token and when it was written; null when a check above fails. */
+export function readAntigravityServerFile(dir: string, name: string, options: AntigravityLinkFileOptions = {}): { pid: number; address: string; token: string; at: number } | null {
   if (!ANTIGRAVITY_CLI_SERVER_FILE.test(name)) return null;
   const file = readPrivateJson(dir, name, options);
   if (typeof file === "string") return null;
   const { pid, httpPort, csrfToken } = file.json;
   const address = antigravityLoopbackAddress(`localhost:${httpPort}`);
-  return address && isPid(pid) && isAntigravityToken(csrfToken) ? { pid, address, token: csrfToken } : null;
+  return address && isPid(pid) && isAntigravityToken(csrfToken) ? { pid, address, token: csrfToken, at: file.stat.mtimeMs } : null;
 }

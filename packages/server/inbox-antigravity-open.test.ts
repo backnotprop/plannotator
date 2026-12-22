@@ -5,7 +5,7 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -28,8 +28,8 @@ afterEach(() => {
   for (const stop of stops.splice(0).reverse()) stop();
 });
 
-function world(over: { read?: AntigravityOpenRead; alive?: (pid: number) => OwnPidState } = {}) {
-  const fake = createFakeAgy();
+function world(over: { read?: AntigravityOpenRead; readTimeoutMs?: number; alive?: (pid: number) => OwnPidState } = {}, prefix?: string) {
+  const fake = createFakeAgy(prefix);
   stops.push(() => fake.remove());
   const store = InboxStore.open(join(fake.root, "data", "inbox"));
   const linksDir = join(store.dir, "antigravity", "links");
@@ -74,6 +74,7 @@ function world(over: { read?: AntigravityOpenRead; alive?: (pid: number) => OwnP
     wake = createInboxAntigravityWake({
       store,
       environment,
+      sendTimeoutMs: 10_000,
       commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "http://127.0.0.1/#thread" }),
       log: () => {},
       appClients: [],
@@ -145,7 +146,6 @@ test("switched away and back in one agy: ended, then open again with the waiting
   shown = B;
   await run.open.look();
   expect(run.listed()).toEqual([]);
-  await Bun.sleep(1_100);
   w.reply(message);
   await run.wake.sweep();
   expect(w.fake.sends()).toEqual([]);
@@ -208,4 +208,91 @@ test("nothing is read while no agy conversation is known", async () => {
   w.wrote(A);
   await run.open.look();
   expect(reads).toBe(1);
+});
+
+test("a conversation that called the Inbox between two looks ends with its agy, and a late call from it does not keep it open", async () => {
+  const w = world();
+  const agy = await w.agy(41001, [A]);
+  const run = w.start();
+  // New to the Inbox: its call finds it through the agy, and no look listed it yet.
+  run.wake.noteToolCall(A, undefined);
+  expect(await run.wake.wakes("antigravity", A, undefined)).toBe(true);
+  expect(run.wake.status(A)).toBe("alive");
+  await exit(agy);
+  await run.open.look();
+  expect(run.wake.status(A)).toBe("dead");
+
+  run.wake.noteToolCall(A, undefined);
+  await run.open.look();
+  expect(run.wake.status(A)).toBe("dead");
+});
+
+test("a reply that met a failed read goes at the next look that can read, not after its backoff", async () => {
+  let can = true;
+  const w = world({ read: async (pids) => (can ? new Map(pids.map((pid) => [pid, new Set([A])])) : null) });
+  const message = w.wrote(A);
+  await w.agy(41001, []);
+  const run = w.start();
+  await run.open.look();
+  can = false;
+  await run.open.look();
+  w.reply(message);
+  await run.wake.sweep();
+  expect(w.fake.sends()).toEqual([]);
+  can = true;
+  await run.open.look();
+  await run.wake.sweep();
+  expect(w.fake.sends()).toHaveLength(1);
+});
+
+test("switched away while the agy is being asked: the reply does not go to the conversation just left", async () => {
+  let shown = A;
+  let asked = 0;
+  const w = world({
+    read: async (pids) => {
+      const now = shown;
+      // The person switches right after this read.
+      if (++asked === 1) shown = B;
+      return new Map(pids.map((pid) => [pid, new Set([now])]));
+    },
+  });
+  const message = w.wrote(A);
+  await w.agy(41001, []);
+  const run = w.start();
+  w.reply(message);
+  await run.wake.sweep();
+  expect(asked).toBeGreaterThan(0);
+  expect(w.fake.sends()).toEqual([]);
+  shown = A;
+  await run.open.look();
+  await run.wake.sweep();
+  expect(w.fake.sends()).toHaveLength(1);
+});
+
+test("a read that never settles does not stop a reply to an App conversation", async () => {
+  const w = world({ read: () => new Promise(() => {}), readTimeoutMs: 50 });
+  const APP = "9d3f5a70-1b2c-4d3e-8f4a-5b6c7d8e9f01";
+  const message = w.wrote(APP);
+  await w.agy(41001, []);
+  w.fake.server("localhost:42001", { up: true, token: token(42001), product: "app", conversations: [APP] });
+  w.fake.hub("app", 42001, token(42001));
+  const run = w.start();
+  w.reply(message);
+  await Promise.race([run.open.look().then(() => run.wake.sweep()), Bun.sleep(8_000)]);
+  expect(w.fake.sends().map((call) => call.address)).toEqual(["localhost:42001"]);
+});
+
+test("a home folder with non-ASCII letters, and an older server file left at a reused pid", async () => {
+  const w = world({}, "plannotator-agy-josé-日本-");
+  w.wrote(A);
+  const agy = await w.agy(41002, [A]);
+  // The daemon folder is read in no set order: one stale file sorts before the real one, one after.
+  for (const port of [41001, 41003]) {
+    w.fake.cliServer(port, token(port), agy.pid!);
+    utimesSync(join(w.fake.home, ".gemini", "antigravity-cli", "daemon", `cli_${port}.json`), new Date(1_000), new Date(1_000));
+  }
+  const run = w.start();
+  await run.open.look();
+  expect(run.open.holds(A)).toBe(true);
+  expect(await run.open.serverOf(A)).toMatchObject({ address: "localhost:41002" });
 });
