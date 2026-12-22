@@ -109,3 +109,18 @@ test("an hour away counts for nothing: one failed send after it keeps the order"
   w.now += 600_000;
   expect(await run()).toEqual(["1 deploy", "2 no, stop"]);
 });
+
+test("the clock set back a day adds nothing to the 15 minutes, with or without a restart", async () => {
+  for (const restarts of [false, true]) {
+    const { w, run, restart } = world();
+    w.now = 48 * 3_600_000;
+    w.fails.add("bad");
+    w.left = ["bad", "good"];
+    await run();
+    const back = (w.now -= 24 * 3_600_000);
+    if (restarts) restart();
+    for (; w.left.includes("good") && w.now < back + 2 * WAKE_HOLD_MS; w.now += 60_000) await run();
+    expect(w.left).toEqual(["bad"]);
+    expect(w.now - back).toBeLessThanOrEqual(WAKE_HOLD_MS + 60_000);
+  }
+});
