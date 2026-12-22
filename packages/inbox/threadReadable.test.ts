@@ -85,6 +85,20 @@ test('a saved pick that cannot be read whole takes no write and no Send, and sti
   expect(live?.kind === 'question' && live.question.state).not.toBe('picked');
 });
 
+test('a question in a state this window does not know reads as it stands and takes no answer', async () => {
+  const from = async (change: object) => {
+    const { thread } = await opened(made(({ message, question }) => {
+      message.author = { kind: 'agent', host: 'pi', session: 'ses_a', name: null };
+      Object.assign(question, { state: 'later', picked_at: AT, ...change });
+    }));
+    expect(sendTargetsOf(thread).flatMap((one) => one.questions)).toEqual([]);
+    return thread.messages[0]!.questions![0]!;
+  };
+  expect(await from({ revision: 0, sent_revision: 0, answer: null })).toMatchObject({ state: 'later', answer: null });
+  expect(await from({ revision: 3, sent_revision: 3, answer: PICK })).toMatchObject({ state: 'later', answer: PICK });
+  expect(await from({ revision: 3, sent_revision: 0, answer: PICK })).toMatchObject({ state: 'unread', answer: PICK });
+});
+
 test('a question whose record cannot be told leaves one behind that takes no answer', async () => {
   const from = (questions: unknown, body = ':::question\nWhich berth?\n:::') => opened(made(({ message }) => Object.assign(message, { author: { kind: 'agent', host: 'pi', session: 'ses_a', name: null }, body, questions })));
   for (const questions of [undefined, null, 5, {}, [null], [{ state: 'picked', answer: PICK }], [{ key: 5, state: 'open' }]]) {

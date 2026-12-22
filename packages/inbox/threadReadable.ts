@@ -111,6 +111,10 @@ export function readableQuestion(value: unknown): InboxQuestion | undefined {
   if (read && bad.has('kind')) read = { ...read, kind: read.answer?.kind ?? (read.choices.length > 0 ? 'single' : 'text') };
   // The answer repeats its question's key; the question's own is the one that counts.
   if (read?.answer && !bad.has('answer') && read.answer.key !== read.key) read = { ...read, answer: { ...read.answer, key: read.key } };
+  const state = object(value)?.state;
+  // A state a newer Inbox writes is no damage: the card reads as it stands and takes no answer. Only an answer that has
+  // not gone keeps UNREAD_STATE, which says so.
+  if (read?.state === UNREAD_STATE && text(state) && state && !(bad.has('answer') || bad.has('revision') || bad.has('sent_revision') || (read.answer && read.revision > read.sent_revision))) return { ...read, state: state as InboxQuestionState };
   if (!read || read.state === UNREAD_STATE) return read;
   const holds = read.kind === 'action' ? read.state === 'picked' && !read.action_result : read.state === 'picked' && !read.answer;
   const opens = read.state === 'open' || read.state === 'picked' || inboxSkipUntold(read);
