@@ -69,12 +69,14 @@ function world(over: { read?: AntigravityOpenRead; readTimeoutMs?: number; alive
         if (!handovers.holds(session)) wake.ended(session);
       },
       start: false,
+      now: () => clock.t,
       ...over,
     });
     wake = createInboxAntigravityWake({
       store,
       environment,
       sendTimeoutMs: 10_000,
+      now: () => clock.t,
       commandOf: (item) => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "http://127.0.0.1/#thread" }),
       log: () => {},
       appClients: [],
@@ -84,7 +86,8 @@ function world(over: { read?: AntigravityOpenRead; readTimeoutMs?: number; alive
     stops.push(() => (open.stop(), handovers.stop(), wake.stop()));
     return { wake, open, handovers, listed: () => live.allLive().map((entry) => entry.session) };
   };
-  const reply = (to: { id: string }) => store.sendReply(to.id, { words: "Ship it.", idempotency_key: `r-${to.id}` }).reply!;
+  let replies = 0;
+  const reply = (to: { id: string }, words = "Ship it.") => store.sendReply(to.id, { words, idempotency_key: `r-${++replies}` }).reply!;
   return { fake, store, clock, wrote, agy, handOver, start, reply };
 }
 
@@ -296,3 +299,69 @@ test("a home folder with non-ASCII letters, and an older server file left at a r
   expect(run.open.holds(A)).toBe(true);
   expect(await run.open.serverOf(A)).toMatchObject({ address: "localhost:41002" });
 });
+
+/** The words each send carried, in the order they went. */
+const sentWords = (w: ReturnType<typeof world>) => w.fake.sends().map((call) => /reply-[\w]+/.exec(call.args[2]!)![0]);
+
+test("a reply still backing off is not passed, and hidden, by a later one in its thread", async () => {
+  let can = false;
+  const w = world({ read: async (pids) => (can ? new Map(pids.map((pid) => [pid, new Set([A])])) : null) });
+  const message = w.wrote(A);
+  await w.agy(41001, []);
+  const run = w.start();
+  w.reply(message, "reply-first");
+  await run.wake.sweep();
+  can = true;
+  w.clock.t += 2_000;
+  w.reply(message, "reply-second");
+  await run.wake.sweep();
+  // Not one alone: both wait for the first one's turn.
+  expect(sentWords(w)).toEqual([]);
+  w.clock.t += 30_000;
+  await run.wake.sweep();
+  expect(sentWords(w)).toEqual(["reply-first", "reply-second"]);
+});
+
+test("two replies in one sweep, the first one's second read fails: the later one does not go alone", async () => {
+  let reads = 0;
+  const w = world({ read: async (pids) => (++reads === 2 ? null : new Map(pids.map((pid) => [pid, new Set([A])]))) });
+  const message = w.wrote(A);
+  await w.agy(41001, []);
+  const run = w.start();
+  w.reply(message, "reply-first");
+  w.reply(message, "reply-second");
+  await run.wake.sweep();
+  expect(reads).toBe(2);
+  expect(sentWords(w)).toEqual([]);
+  w.clock.t += 31_000;
+  await run.wake.sweep();
+  expect(sentWords(w)).toEqual(["reply-first", "reply-second"]);
+});
+
+test("reads that fail at random: every reply arrives once and in order", async () => {
+  for (const seed of [1, 2, 3, 4]) {
+    let state = seed;
+    const chance = () => (state = (state * 48_271) % 2_147_483_647) / 2_147_483_647;
+    let failing = true;
+    const w = world({ read: async (pids) => (failing && chance() < 0.4 ? null : new Map(pids.map((pid) => [pid, new Set([A])]))) });
+    const message = w.wrote(A);
+    await w.agy(41001, []);
+    const run = w.start();
+    const wanted: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      for (let n = chance() < 0.3 ? 2 : 1; n > 0; n--) {
+        wanted.push(`reply-${wanted.length}`);
+        w.reply(message, wanted.at(-1)!);
+      }
+      await (chance() < 0.5 ? run.wake.sweep() : run.open.look());
+      w.clock.t += chance() * 40_000;
+    }
+    failing = false;
+    // Past the slowest look and the longest backoff.
+    w.clock.t += 700_000;
+    await run.open.look();
+    await run.wake.sweep();
+    await run.wake.sweep();
+    expect({ seed, sent: sentWords(w) }).toEqual({ seed, sent: wanted });
+  }
+}, 120_000);

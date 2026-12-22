@@ -567,19 +567,22 @@ export function createInboxAntigravityWake(options: {
     (waitTimer as { unref?: () => void }).unref?.();
   };
 
-  /** One item: claimed, sent once, recorded. Returns whether it waits on a server that is not there. */
-  const deliverOne = async (item: InboxMessage, session: string): Promise<boolean> => {
+  /**
+   * One item: claimed, sent once, recorded. `done`: the session's next one may go; `waits`: this one goes later;
+   * `absent`: so it does, once its server is there.
+   */
+  const deliverOne = async (item: InboxMessage, session: string): Promise<"done" | "waits" | "absent"> => {
     const id = store.deliveryIdOf(item, session);
     const key = keyOf(id, session);
     const retry = retryAt.get(key);
-    if (retry && retry.at > now()) return false;
+    if (retry && retry.at > now()) return "waits";
     // Not there when last asked, and no server file has changed since: it waits (the files are watched meanwhile).
-    if (missingNow(session)) return true;
+    if (missingNow(session)) return "absent";
     const where = await lookup(session, options.sendTimeoutMs ?? INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS);
     if (!where.server) {
       if (where.unreachable) {
         backOff(key);
-        return false;
+        return "waits";
       }
       if (where.linkGone) {
         // The agy that handed this conversation over is gone: ended until it hands over again (or calls the Inbox).
@@ -589,26 +592,26 @@ export function createInboxAntigravityWake(options: {
         rmSync(linkPath(session), { force: true });
         linkRefused(session);
       }
-      return true;
+      return "absent";
     }
     if (where.server.via !== "hub") {
       // The person may have switched that agy to another conversation since it was looked up.
       const still = await candidates(session, true);
       if (!still.servers.some((server) => server.address === where.server!.address)) {
         backOff(key);
-        return false;
+        return "waits";
       }
     }
     found.add(session);
     dead.delete(session);
-    if (id === item.id && !store.handover.hand(item, session, INBOX_ANTIGRAVITY_HOST)) return false;
+    if (id === item.id && !store.handover.hand(item, session, INBOX_ANTIGRAVITY_HOST)) return "done";
     try {
       mkdirSync(claimRoot, { recursive: true, mode: 0o700 });
       mkdirSync(claimDir(key));
     } catch {
       // Claimed already (another sweep, or before a restart).
       claimed.add(key);
-      return false;
+      return "done";
     }
     claimed.add(key);
     inFlight.add(key);
@@ -624,7 +627,7 @@ export function createInboxAntigravityWake(options: {
     if (said.exitCode === 0 && answer && !answer.error && answer.response && "sendMessage" in answer.response) {
       retryAt.delete(key);
       delivered(id, session);
-      return false;
+      return "done";
     }
     const words = `${typeof answer?.error === "string" ? answer.error : ""} ${said.stderr}`.split(where.server.token).join("…").trim().slice(0, 300);
     if (!said.timedOut && !stopping.signal.aborted && NOT_SENT.test(words)) {
@@ -633,23 +636,23 @@ export function createInboxAntigravityWake(options: {
       backOff(key);
       if (where.server.via === "link") linkRefused(session);
       sayOnce(`Antigravity did not take a reply for conversation ${session} (${words.replace(/\s+/g, " ")}). Trying again later.`);
-      return false;
+      return "waits";
     }
     if (!said.timedOut && !stopping.signal.aborted && NOT_FOUND.test(words)) {
       dropClaim(id, session);
       dead.add(session);
       found.delete(session);
       log(`Antigravity no longer has conversation ${session}; the reply waits in the Inbox for the next agent.`);
-      return false;
+      return "waits";
     }
     // Sent, and no answer that says what happened: read back, never sent again.
     if (inTranscript(id, session, where.server.product)) {
       delivered(id, session);
-      return false;
+      return "done";
     }
     uncertain.set(key, where.server.product);
     log(`agentapi send-message for ${item.id} (conversation ${session}) ${said.timedOut ? "ran out of time" : "did not say it went"}; it is not sent again: the agent sees it when it reads the thread.`);
-    return false;
+    return "done";
   };
 
   let sweeping: Promise<void> | null = null;
@@ -707,9 +710,15 @@ export function createInboxAntigravityWake(options: {
       dead.add(session);
     }
     let waiting = false;
+    // In order within a session: a later one's delivery marks the thread checked, and an earlier one that still
+    // waited there would never go.
+    const held = new Set<string>();
     for (const { item, session } of work) {
       if (stopping.signal.aborted) return;
-      if (await deliverOne(item, session)) waiting = true;
+      if (held.has(session)) continue;
+      const went = await deliverOne(item, session);
+      if (went !== "done") held.add(session);
+      if (went === "absent") waiting = true;
     }
     scheduleRetry();
     watchServers(waiting ? serversMark() : null);
