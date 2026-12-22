@@ -125,7 +125,7 @@ describe("threads by command", () => {
 
   test("a shell's rename carries who ran it and the name it saw", async () => {
     const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
-    const w = world(threads, { by: null });
+    const w = world(threads, { by: { terminal: true } });
     expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
     expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", agent: { session: null, host: null }, by: { terminal: true } });
   });
@@ -165,10 +165,11 @@ describe("threads by command", () => {
       ];
       const w = world(threads);
       for (const argv of [["unarchive", "msg_open"], ["unpin", "msg_open"], ["unsnooze", "msg_open"], ["untag", "msg_open", "release"], ["priority", "msg_open", "off"], ["read", "msg_open", "--undo"], ["pin", "msg_pinned"], ["tag", "msg_pinned", "Release"], ["priority", "msg_pinned", "on"], ["read", "msg_pinned"]]) {
-        // An agent's `priority` is its item in the ranking; the person's own mark is what can be there already.
-        const r = await (argv[0] === "priority" ? world(threads, { by: { terminal: true } }) : w).run(argv, true);
+        // With a name, `priority` writes an item of the ranking; the mark that can be there already is the person's.
+        const at = argv[0] === "priority" ? world(threads, { by: null }) : w;
+        const r = await at.run(argv, true);
         expect([argv.join(" "), r.code, JSON.parse(r.stdout).undo, JSON.parse(r.stdout).changed]).toEqual([argv.join(" "), 0, null, false]);
-        expect((await w.run(argv)).stdout).toMatch(/ is (already|not) /);
+        expect((await at.run(argv)).stdout).toMatch(/ is (already|not) /);
       }
       expect(w.sent.filter((s) => s.body !== null)).toEqual([]);
     }
