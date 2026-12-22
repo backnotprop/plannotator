@@ -255,6 +255,8 @@ export function inboxSearchBlockText(markdown: string): string {
  */
 export function forEachInboxSearchBodyLine(markdown: string, visit: (line: string, starts: boolean) => void): void {
   const skips = markdown.includes(":::question") ? findQuestionBlocks(markdown, { frontmatter: false }).map((b) => [b.startLine, b.endLine] as const) : [];
+  // The blocks come in order, as the lines do: the first one that has not ended.
+  let skip = 0;
   let fence: string | null = null;
   let lineNo = 0;
   // The next line visited begins a block; the last one visited was in a block quote.
@@ -267,7 +269,8 @@ export function forEachInboxSearchBodyLine(markdown: string, visit: (line: strin
     at = next + 1;
     lineNo += 1;
     if (raw.endsWith("\r")) raw = raw.slice(0, -1);
-    if (skips.length > 0 && skips.some(([from, to]) => lineNo >= from && lineNo <= to)) {
+    while (skip < skips.length && skips[skip]![1] < lineNo) skip += 1;
+    if (skip < skips.length && lineNo >= skips[skip]![0]) {
       pending = true;
       continue;
     }
