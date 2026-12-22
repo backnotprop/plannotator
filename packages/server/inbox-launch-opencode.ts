@@ -13,7 +13,7 @@ import { runFolder } from "./inbox-claude-usage";
 import { OPENCODE_USAGE_ARGS } from "./inbox-opencode-usage";
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
-import { powerShellInFolder, powerShellLiteral, powerShellQuote, powerShellWithEnv } from "./inbox-launch-windows";
+import { powerShellInFolder, powerShellLiteral, powerShellOnceEnded, powerShellQuote, powerShellWithEnv } from "./inbox-launch-windows";
 import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 import { windowsCommandLineOf } from "./inbox-launch-windows-processes";
 import { windowsProcessStartedAt } from "./inbox-windows-process";
@@ -1606,8 +1606,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const mark = spawning.get(session);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const s = running(session);
-      if (!s) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg(), ctx.platform);
+      const attach = openCodeAttachCommand(binName, launch.folder, session, dataDirArg(), ctx.platform);
+      if (!s) return attach;
       void end(s, "handoff");
+      if (windows) return powerShellOnceEnded(s.proc.pid, attach);
       return openCodeHandoffCommand(binName, launch.folder, session, s.proc.pid, dataDirArg());
     },
 

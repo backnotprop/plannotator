@@ -236,9 +236,9 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       test.skipIf(agent === "pi")("its permission question is a card in the thread, and Allow once runs the command", async () => {
         started();
         await reply(a, id, `RUN-A-COMMAND MARK-sixth-${agent}`);
-        const card = await until("the card", async () => (await thread(a, id)).thread.messages.flatMap((message) => message.questions.map((question) => ({ message, question }))).find(({ question }) => /allow|run|command/i.test(question.prompt)));
-        log(`  card: ${card.question.prompt} ${JSON.stringify(card.question.options?.map((one: { label: string }) => one.label))}`);
-        const label = card.question.options!.find((one: { label: string }) => /allow once|^allow$/i.test(one.label))!.label;
+        const card = await until("the card", async () => (await thread(a, id)).thread.messages.flatMap((message) => (message.questions ?? []).map((question) => ({ message, question }))).find(({ question }) => /allow|run|command/i.test(question.prompt)));
+        log(`  card: ${card.question.prompt} ${JSON.stringify(card.question.choices.map((one) => one.label))}`);
+        const label = card.question.choices.find((one) => one.label === "Allow once")!.label;
         const t = await thread(a, id);
         await post(a, `/api/inbox/messages/${card.message.id}/reply`, { idempotency_key: `allow-${agent}`, words: "", seen_through_seq: t.cursor, questions: [{ key: card.question.key, revision: card.question.revision ?? 0, answer: { v: 1, key: card.question.key, kind: "single", prompt: card.question.prompt, selected: [label] } }] });
         await answered(a, id, `MARK-sixth-${agent}`);
