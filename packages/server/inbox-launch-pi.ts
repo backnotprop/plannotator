@@ -61,6 +61,9 @@ import { launchChoiceArgs, parsePiChoices, type InboxLaunchChoices } from "@plan
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
+import { powerShellInFolder, powerShellLiteral, powerShellQuote } from "./inbox-launch-windows";
+import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
+import { listWindowsPiProcesses, windowsPiSessionProcesses } from "./inbox-launch-windows-processes";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchHostPermissions, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
@@ -281,7 +284,13 @@ function shNeutral(command: string): string {
 }
 
 /** What Copy attach command copies: the session, opened in Pi in its folder. */
-export function piAttachCommand(folder: string, session: string, dataDir: string | null = null, flavor: PiLaunchFlavor = PI_FLAVOR): string {
+export function piAttachCommand(folder: string, session: string, dataDir: string | null = null, flavor: PiLaunchFlavor = PI_FLAVOR, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    // An assignment needs a string expression, unlike the arguments of a command.
+    const withDataDir = dataDir ? `$env:PLANNOTATOR_DATA_DIR = ${powerShellLiteral(dataDir)}; ` : "";
+    const command = flavor.terminalArgs(session).map(powerShellQuote).join(" ");
+    return powerShellInFolder(folder, `& { $oldInboxTool = $env:PLANNOTATOR_INBOX_TOOL; $oldDataDir = $env:PLANNOTATOR_DATA_DIR; try { $env:PLANNOTATOR_INBOX_TOOL = '1'; ${withDataDir}${command} } finally { $env:PLANNOTATOR_INBOX_TOOL = $oldInboxTool; $env:PLANNOTATOR_DATA_DIR = $oldDataDir } }`);
+  }
   return shNeutral(`cd ${shellQuote(folder)} && ${piTerminalRun(session, dataDir, flavor)}`);
 }
 
@@ -531,6 +540,7 @@ const LISTING_MS = 1_500;
 /** Pi (or an agent built on it, `flavor`) as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
 export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number; listsRunMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
   const { name: NAME, bin: BIN } = flavor;
+  const windows = ctx.platform === "win32" && flavor === PI_FLAVOR;
   const handoffMs = options.handoffMs ?? HANDOFF_MS;
   const readyMs = options.readyMs ?? READY_MS;
   const terminalOpenMs = options.terminalOpenMs ?? TERMINAL_OPEN_MS;
@@ -602,11 +612,23 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * shell about to run it), or an RPC Pi an earlier Inbox could not end, by their command line or their
    * extension's claim. `fresh`: list again now. null: ps could not run, so any process may hold the session.
    */
+  type WinRows = Awaited<ReturnType<typeof listWindowsPiProcesses>>;
+  let winList: { at: number; rows: WinRows } | null = null;
+  let winReading: Promise<WinRows> | null = null;
+  const readWindows = () => winReading ??= listWindowsPiProcesses().then((rows) => {
+    winList = { at: Date.now(), rows };
+    return rows;
+  }).finally(() => { winReading = null; });
+  const ownPids = () => [process.pid, ...[...procs.values()].filter((p) => !p.exited).map((p) => p.proc.pid)];
+  const windowsOthersOn = (rows: WinRows, session: string) => rows && windowsPiSessionProcesses(rows, ctx.dataDir, session, ownPids(), readPiSessionClaims(ctx.dataDir));
   const othersOn = (session: string, fresh = false): { pid: number; rpc: boolean }[] | null => {
+    if (windows) {
+      if (!winList || Date.now() - winList.at > LISTING_MS) void readWindows();
+      return windowsOthersOn(winList?.rows ?? null, session);
+    }
     const text = fresh || !listing || Date.now() - listing.at > LISTING_MS ? list() : listing.text;
     if (text === null) return null;
-    const own = [...procs.values()].filter((p) => !p.exited).map((p) => p.proc.pid);
-    return piSessionProcesses(text, session, own, readPiSessionClaims(ctx.dataDir), flavor.sessionFlag).filter((found) => found.pid !== process.pid);
+    return piSessionProcesses(text, session, ownPids().slice(1), readPiSessionClaims(ctx.dataDir), flavor.sessionFlag).filter((found) => found.pid !== process.pid);
   };
   /**
    * Sessions this Inbox found held by a process of no hand-off of its own (a Terminal's Pi the Inbox
@@ -618,7 +640,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   const lookOnce = () => {
     if (looked) return;
     looked = true;
-    const text = list() ?? "";
+    const text = windows ? "" : list() ?? "";
     // Each process's own session only: never an id inside a thread's name (`--name`, after it on the line).
     for (const line of text.split("\n")) {
       for (const match of inboxCommandBeforeName(line).matchAll(new RegExp(`(?:${flavor.sessionFlag})\\s+'?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`, "gi"))) elsewhere.add(match[1]!.toLowerCase());
@@ -816,7 +838,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // A new session of an agent that picks its own id: should Auto Resume open an earlier one, the extension polls
     // nothing as that one before the `new_session` below (apps/pi-extension/inbox.ts `reopened`).
     if (session === null) env.PLANNOTATOR_INBOX_NEW_SESSION = "1";
-    const path = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which(BIN) ?? (await ctx.environment()).which(BIN);
+    const e = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env });
+    const path = e.which(BIN) ?? (await ctx.environment()).which(BIN);
     if (!path) return { ok: false, cancelled: false, missing: true, text: `${BIN} is not on the login PATH.`, output: `${BIN} not found` };
     // The last moment a Stop, Delete or Open in Terminal can keep the process from being made at all.
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
@@ -824,7 +847,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(flavor.agent, { model: launch.model, effort: launch.effort }) : []), ...extra];
     let proc: ReturnType<typeof Bun.spawn>;
     try {
-      proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      const cli = windows ? launchCliArgv(argv, ctx.platform, e.which) : argv;
+      proc = Bun.spawn(cli, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: piCause(text), output: text };
@@ -939,7 +963,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // Never leave a process running that did not come up as the session asked for.
     if (!p.exited) {
       closeChildInput(p.proc.stdin as ChildInput);
-      p.proc.kill("SIGTERM");
+      killLaunchChild(p.proc, ctx.platform, "SIGTERM");
     }
     await Promise.race([p.ended, Bun.sleep(2_000)]);
     // Ended before it answered with the launch's own flags on argv (an older one that refuses them): once more without.
@@ -961,9 +985,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
-    p.proc.kill("SIGTERM");
+    if (!p.exited) killLaunchChild(p.proc, ctx.platform, "SIGTERM");
     return Promise.race([p.ended, Bun.sleep(2_000).then(() => {
-      p.proc.kill("SIGKILL");
+      if (!p.exited) killLaunchChild(p.proc, ctx.platform, "SIGKILL");
       return null;
     })]);
   };
@@ -980,7 +1004,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       noteWritten(p.launchId);
       // Fires only while the Inbox still runs; past its exit, the next Inbox starts nothing beside a Pi that lingers (`othersOn`).
       const timer = setTimeout(() => {
-        if (!p.exited) p.proc.kill("SIGTERM");
+        if (!p.exited) killLaunchChild(p.proc, ctx.platform, "SIGTERM");
       }, 2_000);
       (timer as { unref?: () => void }).unref?.();
     }
@@ -1032,13 +1056,14 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const own = flavor.lists;
     const cwd = own ? { cwd: ctx.homeDir } : {};
     // Help with no `--thinking` (an older Pi) means no menu.
-    const help = await e.run([path, "--help"], { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
+    const argv = (...args: string[]) => windows ? launchCliArgv([path, ...args], ctx.platform, e.which) : [path, ...args];
+    const help = await e.run(argv("--help"), { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
     if (help.exitCode !== 0 || help.timedOut || !(own?.help ?? /--thinking <level>/).test(help.stdout)) return null;
     if (own) {
       const models = await e.run([path, ...own.models], { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
       return models.timedOut ? null : own.parse(help.stdout, models.exitCode === 0 ? models.stdout : null);
     }
-    const models = await e.run([path, "--list-models"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
+    const models = await e.run(argv("--list-models"), { timeoutMs: LAUNCH_CHOICES_RUN_MS });
     return parsePiChoices(help.stdout, models.exitCode === 0 && !models.timedOut ? models.stdout : null);
   });
 
@@ -1064,7 +1089,15 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       // The files read first: no start at all while the extension is not there.
       const extension = flavor.extension(envOf, ctx.homeDir, agentDir());
       if (!extension.ok) return { ok: false, missing: false, reason: extension.reason, ...(extension.code ? { code: extension.code } : {}) };
-      const version = parsePiVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
+      let reported: string;
+      try {
+        reported = (await (windows
+          ? e.run(launchCliArgv([path, "--version"], ctx.platform, e.which), { timeoutMs: 10_000 })
+          : agentVersionRun(e, path, { timeoutMs: 10_000 }))).stdout;
+      } catch (error) {
+        return { ok: false, missing: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+      const version = parsePiVersion(reported);
       // Oh My Pi says it is too old, as Claude Code, Codex and OpenCode do: a linked computer's window names it too old;
       // on this computer the row is simply absent, as for the others.
       if (!version || !versionAtLeast(version, flavor.minVersion)) return { ok: false, missing: false, reason: `${NAME} ${version ?? "?"} is older than ${flavor.minVersion}`, ...(flavor === PI_FLAVOR ? {} : { code: "too_old" as const }) };
@@ -1200,10 +1233,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
         if (mark.cancel) return nothing(`${cancelledText()}: nothing started`);
         // Never a second writer: any other process on this session (a terminal's Pi, or the shell about to start
         // it; an RPC Pi an earlier Inbox could not end) keeps this restart off.
-        const others = othersOn(session, true);
+        const others = windows ? windowsOthersOn(await readWindows(), session) : othersOn(session, true);
+        if (mark.cancel) return nothing(`${cancelledText()}: nothing started`);
         if (others === null) {
-          ctx.startLog(launch.id, `${BIN} ${session}: ${ps} -A -ww -o pid=,ppid=,command= did not run, so no one can tell whether another ${NAME} runs this session; nothing started`);
-          return { exitCode: 1, text: `${ps} did not run`, failure: { code: "failed", text: `The Inbox could not list processes (ps), so it cannot tell whether another ${NAME} runs this session. ${NAME} did not start again.` } };
+          const lookup = windows ? "Windows process lookup" : "ps";
+          const why = windows ? "the Windows process lookup failed" : `${ps} -A -ww -o pid=,ppid=,command= did not run`;
+          ctx.startLog(launch.id, `${BIN} ${session}: ${why}, so no one can tell whether another ${NAME} runs this session; nothing started`);
+          return { exitCode: 1, text: windows ? why : `${ps} did not run`, failure: { code: "failed", text: `The Inbox could not list processes (${lookup}), so it cannot tell whether another ${NAME} runs this session. ${NAME} did not start again.` } };
         }
         const terminal = others.find((found) => !found.rpc);
         if (terminal) {
@@ -1333,7 +1369,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       if (!session || running(session) || spawning.has(session) || handingOff(session) || heldElsewhere(session)) return null;
       const live = ctx.bridge.runStateOf(session);
       if (live && live.polls > (procs.get(session)?.pollsAtExit ?? -1)) return null;
-      return piAttachCommand(launch.folder, session, dataDirArg(), flavor);
+      return piAttachCommand(launch.folder, session, dataDirArg(), flavor, ctx.platform);
     },
     /**
      * Open in Terminal: hand the session over. The Inbox's process ends once the terminal shows (its turn

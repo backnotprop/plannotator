@@ -834,13 +834,14 @@ export function AgentsSettings({
       setLaunchBusy(false);
     }
   };
-  // One switch for every agent New message starts (Claude Code's own mode and bypass notes, each marked as its own).
-  // Never set and on only because Claude Code follows the person's own bypass setup (`follows`): the others ask first.
+  const restrictedLaunch = launchState?.supported_agents;
+  const launchNames = restrictedLaunch ? listWords(restrictedLaunch.map(hostLabel))
+    : 'Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid';
   const fullRow = launchState?.enabled ? (
     <Row
       k="Start new sessions with full permissions"
-      v={!launchState.full_permissions ? 'Asks first' : launchState.follows ? 'Claude Code only' : 'Full permissions'}
-      sub={
+      v={!launchState.full_permissions ? (restrictedLaunch ? 'Uses Codex settings' : 'Asks first') : launchState.follows ? 'Claude Code only' : 'Full permissions'}
+      sub={restrictedLaunch ? 'Applies to new Codex sessions. Pi does not ask for permission.' : (
         <>
           Agents you start from New message work without asking first. Applies to the next session you start.
           {!launchState.full_permissions && (
@@ -869,24 +870,23 @@ export function AgentsSettings({
             Pi never asks. T3 Code and Orca use their own setting.
           </span>
         </>
-      }
+      )}
       data={{ 'data-launch-full-row': '' }}
       r={<Switch on={launchState.full_permissions} label="Start new sessions with full permissions" busy={launchBusy} onClick={() => void toggleFull()} />}
     />
   ) : null;
-  // Windows (`unsupported`): no switch; launch there is config.json only. Turned on there, it keeps its full
-  // permissions switch all the same.
-  const enabledRow = launchState && !launchState.unsupported ? (
+  const enabledRow = () => launchState && !launchState.unsupported ? (
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
         k="Start agents from New message"
-        v="Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid"
-        sub="New message can start Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI or Droid in a folder you pick. Turn off to only message sessions that are already running."
+        v={launchNames}
+        sub={`New message can start ${restrictedLaunch ? launchNames : 'Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI or Droid'} in a folder you pick. Turn off to only message sessions that are already running.`}
         data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
         r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
       />
       {fullRow}
       {startInRow}
+      {restrictedLaunch && scratchRow}
     </div>
   ) : fullRow ? (
     <div className="ib-agent ib-aglaunch">{fullRow}</div>
@@ -1023,7 +1023,7 @@ export function AgentsSettings({
         </p>
       )}
       <div className="ib-agents">
-        {enabledRow}
+        {enabledRow()}
         {shown.map((row) => (
           <Fragment key={row.id}>
           <AgentGroup
@@ -1035,7 +1035,7 @@ export function AgentsSettings({
             settling={model.connecting}
             onChange={(input) => void change(row.id, input)}
             {...((row.id === 'pi' || row.id === 'oh-my-pi') && piAndOmp ? { shared: SHARED_SWITCH_WORDS } : {})}
-            {...(row.id === 'claude-code' && launchState?.enabled ? { extra: <><LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />{scratchRow}</> } : {})}
+            {...(row.id === 'claude-code' && !restrictedLaunch && launchState?.enabled ? { extra: <><LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />{scratchRow}</> } : {})}
             {...(row.id === 'codex' && row.detected ? { extra: <CodexAccountRow /> } : {})}
             {...(row.id === 'opencode' && row.detected ? { extra: <OpenCodeUsageRow /> } : {})}
             {...(model.sessions && (row.id === 'claude-code' || row.id === 'pi' || row.id === 'opencode') && model.sessions[row.id] ? { sessions: model.sessions[row.id] } : {})}

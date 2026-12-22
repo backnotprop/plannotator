@@ -72,6 +72,8 @@ export interface FakeCodexLaunchState {
   speak?: boolean;
   /** A `BACKGROUND` turn's command (left running past its turn) exits once this is set. */
   backgroundDone?: boolean;
+  /** Answer an Inbox turn through its real MCP endpoint, using the launched thread's identity. */
+  answerTurns?: boolean;
   /** A turn that waited behind another is in the thread's history as it starts, and says `turn/started` this long after. */
   startedNoticeMs?: number;
   /**
@@ -242,6 +244,18 @@ function runTurn(turn) {
     // A word of its own: a random message id can hold these letters.
     if (/\\bASK\\b/.test(turn.text)) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
+      if (active !== turn) return;
+    }
+    if (state().answerTurns) {
+      const item = /\((msg_[A-Z0-9]+)\)/.exec(turn.text.split("\n")[0]);
+      if (!item) throw new Error("Expected an Inbox item in the fake Codex turn");
+      const data = config["mcp_servers.plannotator-inbox.env.PLANNOTATOR_DATA_DIR"];
+      const inbox = JSON.parse(fs.readFileSync(path.join(data, "inbox", "inbox.json"), "utf8"));
+      await fetch("http://127.0.0.1:" + inbox.port + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + inbox.token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "Done: " + turn.text, reply_to: item[1], agent_session: thread, agent_host: "codex", agent_name: "Codex" } } }),
+      });
       if (active !== turn) return;
     }
     const ms = turn.text.includes("SLOW") ? 600000 : (state().turnMs ?? 200);
