@@ -208,7 +208,7 @@ export function useCardAgent(input: CardAgentInput) {
       return true;
     } catch (cause) {
       if (cause instanceof InboxApiError && (cause.code === 'agent_has_it' || cause.code === 'cannot_take_back')) input.onTaken();
-      else setError(cause instanceof Error ? cause.message : 'Nothing was sent.');
+      else setError(cause instanceof InboxApiError || cause instanceof InboxHeldError ? cause.message : 'Not sent. Try again.');
       return false;
     } finally {
       pressed.current = false;

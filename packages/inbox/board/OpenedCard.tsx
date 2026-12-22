@@ -169,6 +169,10 @@ export function OpenedCard({
     state: agentState(agentSession, live),
     local,
   });
+  // The agent beside it names the computer already.
+  const suffix = ` · ${machine?.name ?? ''}`;
+  const agentSaysComputer = !!machine && projectName.endsWith(suffix) && (waits ? agent.agent?.machine === farMachine(card) : holder.who !== null);
+
   return (
     <CardPanel
       card={card}
@@ -177,7 +181,7 @@ export function OpenedCard({
       onInitiative={onInitiative}
       onPriority={onPriority}
       refs={refs}
-      projectName={projectName}
+      projectName={agentSaysComputer ? projectName.slice(0, -suffix.length) : projectName}
       repo={repo}
       waits={waits}
       agent={waits ? agent : null}

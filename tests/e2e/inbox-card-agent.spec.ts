@@ -3,7 +3,7 @@
  * else gets it, once, and the card says who has it. PLANNOTATOR_CARD_AGENT_SHOTS: also writes pictures, 1900 wide.
  */
 import { devices, expect, test, type Page } from './inbox-test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InboxStore } from '../../packages/shared/inbox/store';
 import { installFakeOpenCodeLaunch } from '../helpers/fake-opencode-launch';
@@ -101,6 +101,8 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   const WORDY: Session = { session: 'ses-laptop-wordy', host: 'claude-code', project: 'fern-api', label: 'Reconcile settlement exports with the ledger’s month-end statement totals' };
   const studio = await computer('Studio', { project: 'ledger', subject: 'Import page keeps its filters', body: 'Done, with a test.' }, (c) => {
     // OpenCode with a provider on this computer beside a cloud one.
+    mkdirSync(join(c.root, '.config', 'opencode'), { recursive: true });
+    writeFileSync(join(c.root, '.config', 'opencode', 'opencode.json'), JSON.stringify({ plugins: ['@plannotator/opencode'] }));
     installFakeOpenCodeLaunch(c.root, { models: [{ providerID: 'opencode', id: 'big-pickle', variants: [] }, { providerID: 'ollama', id: 'qwen2.5-coder:32b', variants: [] }, { providerID: 'ollama', id: 'gpt-oss:120b', variants: [] }] });
     board([
       { title: COLUMNS, project: 'ledger', notes: 'The file’s own order wins. See https://github.com/acme/ledger/pull/212 for the parser.', by: IMPORT },
