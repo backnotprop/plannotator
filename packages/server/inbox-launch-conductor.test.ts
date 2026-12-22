@@ -17,6 +17,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { changesNotOnOrigin } from "./inbox-launch-boat-work";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { windowPress } from "../../tests/helpers/window-press";
 import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -54,7 +55,7 @@ type Fake = ReturnType<typeof fakeConductor>;
 async function inbox(options: { fake?: Fake; root?: string; local?: boolean; logs?: string[] } = {}) {
   const fresh = !options.root;
   const root = options.root ?? realpathSync(mkdtempSync(join(tmpdir(), "launch-conductor-")));
-  if (fresh) cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  if (fresh) cleanup.push(() => removeOnceFree(root));
   const { home, dataDir, folder } = fresh ? place(root) : { home: join(root, "home"), dataDir: join(root, "data"), folder: join(root, "project") };
   const fake = options.fake ?? fakeConductor();
   const codex = options.local ? installFakeCodexLaunch(join(root, "fake")) : null;
@@ -62,7 +63,7 @@ async function inbox(options: { fake?: Fake; root?: string; local?: boolean; log
     cleanup.push(() => {
       for (const start of codex.starts()) if (codex.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
     });
-  const path = codex ? `${codex.bin}:/usr/bin:/bin` : "/usr/bin:/bin";
+  const path = fakeProgramPath(...(codex ? [codex.bin] : []));
   const api = createConductorApi({ key: async () => FAKE_CONDUCTOR_KEY, fetch: fake.fetch, origin: fake.origin, wait: () => Bun.sleep(1) });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "project", root: folder });
@@ -398,7 +399,7 @@ test("Conductor's transcript may give the Inbox's messages ids of its own: still
 }, 30_000);
 
 const sh = (cwd: string, script: string) => {
-  const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "Dana", GIT_AUTHOR_EMAIL: "dana@example.invalid", GIT_COMMITTER_NAME: "Dana", GIT_COMMITTER_EMAIL: "dana@example.invalid" } });
+  const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "Dana", GIT_AUTHOR_EMAIL: "dana@example.invalid", GIT_COMMITTER_NAME: "Dana", GIT_COMMITTER_EMAIL: "dana@example.invalid" } });
   if (run.exitCode !== 0) throw new Error(`${script}\n${run.stderr.toString()}`);
   return run.stdout.toString().trim();
 };
