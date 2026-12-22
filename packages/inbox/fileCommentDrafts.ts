@@ -5,13 +5,14 @@
  * here, and are back in the comment box when that same file opens again.
  *
  * Kept in this window's memory, as Plannotator's own comment drafts are
- * (CommentPopover's `draftKey` store): a reload starts clean. A file is one
+ * (CommentPopover's `draftKey` store): a reload starts clean, but for a film's
+ * row, whose words, moment and files a reload in this tab keeps (`keepRowWords`). A file is one
  * attachment at one version (`fileDraftKey`); attachment ids are unique, so
  * the thread needs no part of the key.
  */
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import type { InboxUpload, InboxVideoMark } from '@plannotator/core/inbox-types';
+import { readInboxVideoMark, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
 export type FileCommentDraft =
   /** A comment composer of the viewer (a selection's, a pin's, code lines', a diagram part's): its anchor, its words as `text`; a phone page's pin card, the files added to it (`late`: still uploading as it closed). */
@@ -79,9 +80,33 @@ export function anchorKeyOf(annotation: Annotation): string {
   ]);
 }
 
+const ROW_WORDS = 'plannotator-inbox-row-words:';
+
+/** What a film's row holds as it is written, for a reload in this tab (its frame is read again from the film). */
+export function keepRowWords(key: string, row: RowDraft | null): void {
+  try {
+    if (row && draftHasWords(row)) window.sessionStorage.setItem(ROW_WORDS + key, JSON.stringify(row));
+    else window.sessionStorage.removeItem(ROW_WORDS + key);
+  } catch {
+    // No storage here, or it is full: the words are in this window's memory.
+  }
+}
+
+export function readRowWords(key: string): (RowDraft & { files: readonly InboxUpload[] }) | null {
+  try {
+    const row = JSON.parse(window.sessionStorage.getItem(ROW_WORDS + key) ?? 'null') as RowDraft | null;
+    const time = (at: unknown) => at == null || typeof at === 'number';
+    if (row?.kind !== 'row' || typeof row.text !== 'string' || !time(row.time) || !time(row.end) || !Array.isArray(row.files)) return null;
+    return { ...row, markup: null, mark: readInboxVideoMark(row.mark), files: row.files };
+  } catch {
+    return null;
+  }
+}
+
 /** For tests: forget every kept draft. */
 export function clearFileDrafts(): void {
   drafts.clear();
+  if (typeof window !== 'undefined') window.sessionStorage?.clear();
 }
 
 /** A viewer comment's draft, as the pane puts it back. */

@@ -35,10 +35,10 @@ export function captureVideoFrame(video: HTMLVideoElement | null, quality = 0.85
 }
 
 /**
- * The film's frame at `time`, brought there first. Null when the seek has not landed in a second (a film served from
- * another computer can take longer): another moment's frame never goes as this one's.
+ * The film's frame at `time`, brought there first. Null when the seek has not landed in `wait` (a film served from
+ * another computer can take a while): another moment's frame never goes as this one's.
  */
-export async function frameAt(media: HTMLMediaElement | null, time: number): Promise<Blob | null> {
+export async function frameAt(media: HTMLMediaElement | null, time: number, wait = 1000): Promise<Blob | null> {
   if (!media) return null;
   const there = () => !media.seeking && videoTimeOf(media.currentTime) === time;
   if (!there()) {
@@ -46,12 +46,14 @@ export async function frameAt(media: HTMLMediaElement | null, time: number): Pro
       const done = () => {
         clearTimeout(timer);
         media.removeEventListener('seeked', landed);
+        media.removeEventListener('error', done);
         resolve();
       };
       const landed = () => {
         if (there()) done();
       };
-      const timer = setTimeout(done, 1000);
+      const timer = setTimeout(done, wait);
+      media.addEventListener('error', done);
       media.addEventListener('seeked', landed);
       seekFilm(media, time);
     });

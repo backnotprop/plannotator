@@ -296,7 +296,12 @@ function VideoArtifactStage({
             const end = stretch?.end ?? null;
             videoRef.current?.pause();
             setStretch({ start, end });
-            onRequestComment({ anchorEl: event.currentTarget }, { kind: 'video', timestamp: start, ...(end !== null ? { end } : {}) });
+            const anchorEl = event.currentTarget;
+            const ask = () => onRequestComment({ anchorEl }, { kind: 'video', timestamp: start, ...(end !== null ? { end } : {}) });
+            // The comment box is not part of the film's full screen.
+            const settled = () => requestAnimationFrame(ask);
+            if (document.fullscreenElement) void document.exitFullscreen().then(settled, settled);
+            else ask();
           }}
         >
           <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />

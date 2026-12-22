@@ -367,6 +367,31 @@ test.skipIf(!hasDom)('a film the browser cannot play shows the Download card', a
   expect(host!.querySelector('video')).toBeNull();
 });
 
+test.skipIf(!hasDom)('words not sent on a film are back at their stretch after a reload, and gone once sent', async () => {
+  await markable();
+  landing();
+  host!.querySelector<HTMLVideoElement>('video')!.currentTime = 42;
+  await write('Half a thought');
+  await act(async () => host!.querySelector<HTMLElement>('[data-film-grip="end"]')!.focus());
+  await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true })));
+  await settle();
+  const reload = async () => {
+    act(() => root!.unmount());
+    host!.remove();
+    await render(pane([]));
+  };
+  await reload();
+  expect(field().value).toBe('Half a thought');
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:42 to 0:43');
+  host!.querySelector<HTMLVideoElement>('video')!.currentTime = 40;
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  await settle();
+  // Reading the stretch's end leaves the film where the person had it.
+  expect(host!.querySelector<HTMLVideoElement>('video')!.currentTime).toBe(40);
+  await reload();
+  expect(field().value).toBe('');
+});
+
 test.skipIf(!hasDom)('a film that fails while it is open is asked for afresh once; words in its row stay when it is gone', async () => {
   await markable();
   landing();
@@ -600,9 +625,12 @@ test.skipIf(!hasDom)('a stretch that starts away from the pinned frame never car
 });
 
 test('the Send says a stretch by both its ends; one with an end before its start reads as a moment', () => {
-  const stretch = (inboxVideo: object, id: string) => record({ ...videoCommentAnnotation({ id, name: film.name, time: 42.3, end: 51, text: 'Too fast here.', frame: { path: FRAME, name: 'launch-cut-v3 at 0:42' } }), inboxVideo }, id);
-  const words = (inboxVideo: object) => attachmentFeedback([stretch(inboxVideo, 'ann-vid-s')], [film], new Map(), '/work/launch-site');
+  const stretch = (inboxVideo: object, id: string, frames: object) => record({ ...videoCommentAnnotation({ id, name: film.name, time: 42.3, end: 51, text: 'Too fast here.', ...frames }), inboxVideo }, id);
+  const both = { frame: { path: FRAME, name: 'launch-cut-v3 at 0:42' }, endFrame: { path: FRAME, name: 'launch-cut-v3 at 0:51' } };
+  const words = (inboxVideo: object, frames: object = both) => attachmentFeedback([stretch(inboxVideo, 'ann-vid-s', frames)], [film], new Map(), '/work/launch-site');
   expect(words({ time: 42.3, end: 51 })).toContain('Feedback on: "launch-cut-v3.mp4 at 0:42 to 0:51"\nFrom 0:42 to 0:51 (42.3 s to 51 s of 7:41)\n> Too fast here.');
+  expect(words({ time: 42.3, end: 51 }, {})).toContain('of 7:41); no frames could be read\n');
+  expect(words({ time: 42.3, end: 51 }, { frame: both.frame })).toContain('of 7:41); no frame of its end could be read\n');
   expect(words({ time: 42.3, end: 40 })).toContain('\nAt 0:42 (42.3 s of 7:41)\n');
 });
 

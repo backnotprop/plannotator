@@ -19,7 +19,7 @@ import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { bareKeyAllowed } from '../shortcuts/guards';
 import { useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { useCommentFiles } from '../commentFiles';
-import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
+import { fileDraftKey, keepRowWords, readRowWords, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
 import { markImageComposer } from '../pageMarks';
@@ -69,6 +69,9 @@ export interface VideoAttachmentViewHandle {
 const leaveFullScreen = () => {
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 };
+
+/** A comment being sent waits this long for each frame of it. */
+const SENDING_FRAME_MS = 15_000;
 
 const initialOf = (name: string) => (name.trim().at(0) ?? '?').toLocaleUpperCase();
 
@@ -155,7 +158,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   // A comment of this row on its way to another computer is back in it after a reload too (its frame rides the
   // comment as sent, and a press of exactly it sends that comment again).
   const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
-  const [start] = useState(() => heldRowStart(file, waiting, annotations));
+  const [start] = useState(() => heldRowStart(file, waiting, annotations) ?? (readOnly ? null : heldRowStart(file, readRowWords(file), annotations)));
   const [text, setText] = useState(start?.text ?? '');
   const [pinned, setPinned] = useState<number | null>(start?.time ?? null);
   /** Where the stretch being commented on ends; null: a moment. */
@@ -189,7 +192,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     if (!ok) {
       sentWords.current = null;
       back();
-    }
+    } else if (textNow.current === text) keepRowWords(file, null);
     return ok;
   };
   const [saving, setSaving] = useState(false);
@@ -300,7 +303,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
    * Pause and pin the moment the comment is about, and grab its frame. A moment pinned with no frame (brought back by
    * a reload) has its frame grabbed there now, the film brought back to it first.
    */
-  const pin = useCallback(async (): Promise<Frame | null> => {
+  const pin = useCallback(async (wait?: number): Promise<Frame | null> => {
     const video = videoRef.current;
     if (pinned !== null && (frameRef.current || audio)) return frameRef.current;
     video?.pause();
@@ -309,7 +312,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     setCurrent(time);
     // A recording has no frame: its comment carries the moment only.
     const turn = placed.current;
-    const next = frameOf(await frameAt(video, time));
+    const next = frameOf(await frameAt(video, time, wait));
     if (turn === placed.current) replaceFrame(next);
     return next;
   }, [pinned, current, replaceFrame, audio]);
@@ -432,6 +435,11 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     reset(keep);
     if (keep) files.forget(sent.files);
   });
+  useEffect(() => {
+    if (!readOnly && sentWords.current !== text) keepRowWords(file, { kind: 'row', text, markup: null, time: pinned, end, mark, files: files.kept() });
+    // `files.kept` reads what `files.ready` counts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, readOnly, text, pinned, end, mark, files.ready]);
   useEffect(() => heldRow.typed({ text, markup: null, time: pinned, end, mark, files: files.kept() }));
 
   const shownTime = pinned ?? current;
@@ -447,8 +455,16 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     // A moment brought back by a reload has no frame yet: grabbed there now, as a comment at that moment carries one.
     // A press again of a held comment sends it as it was, its frames too: none is grabbed or kept for it.
     const replay = heldRow.replays({ text, markup: null, time, end, mark, files: files.kept() });
-    const still = replay ? null : (frame ?? (pinned !== null ? await pin() : null));
-    const last = replay || audio || end === null ? null : await frameAt(videoRef.current, end);
+    const video = videoRef.current;
+    // Reading a stretch's ends moves the film: it goes back to where the person had it.
+    const from = replay || audio || end === null || !video ? null : { time: filmTime(video), playing: !video.paused };
+    if (from) video?.pause();
+    const still = replay ? null : (frame ?? (pinned !== null ? await pin(SENDING_FRAME_MS) : null));
+    const last = from ? await frameAt(video, end!, SENDING_FRAME_MS) : null;
+    if (from && video) {
+      seekFilm(video, from.time);
+      if (from.playing) void video.play().catch(() => {});
+    }
     try {
       if (still) {
         const blob = mark ? await paintVideoMark(still.blob, mark, getComputedStyle(document.documentElement).getPropertyValue('--primary').trim()) : still.blob;
@@ -476,7 +492,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     marked.current = null;
     placed.current += 1;
     replaceFrame(null);
-    setPinned(videoTimeOf(videoRef.current?.currentTime ?? current));
+    setPinned(videoTimeOf(videoRef.current ? filmTime(videoRef.current) : current));
   };
 
   const unplayable = failed && (

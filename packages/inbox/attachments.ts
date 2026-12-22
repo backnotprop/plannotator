@@ -457,6 +457,17 @@ export function videoLocationLine(time: number, durationMs?: number, mark?: Inbo
   return `${when}${of})${mark ? `, ${inboxVideoMarkWords(mark)}` : ''}`;
 }
 
+/** What an agent is told of a stretch whose frames could not be read (a slow linked computer): it has the times alone. */
+function stretchFramesMissing(annotation: Annotation): string {
+  const [time, end] = [readInboxVideoTime(annotation), readInboxVideoEnd(annotation)];
+  if (time === null || end === null) return '';
+  const frames = (annotation.images ?? []).filter((image) => / at [\d:]+(, marked up)?$/.test(image.name));
+  if (frames.length >= 2) return '';
+  if (frames.length === 0) return '; no frames could be read';
+  const first = frames[0]!.name.replace(/, marked up$/, '').endsWith(` at ${formatInboxVideoTime(time)}`);
+  return `; no frame of its ${first ? 'end' : 'start'} could be read`;
+}
+
 /** A comment on a guided review's diff, as the review app made it, or null for an attachment's annotation. */
 export function guideCommentOf(record: InboxAnnotationRecord): CodeAnnotation | null {
   return record.guide ? (record.annotation as unknown as CodeAnnotation) : null;
@@ -1018,7 +1029,7 @@ export function attachmentFeedback(
   if (records.length === 0) return '';
   const messages = messageFeedback(records, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
   const inlineNouns = new Set<'image' | 'video' | 'sound'>();
-  const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
+  const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number; film: boolean } }>();
   for (const record of records) {
     // Comments on a guided review's diff go in their own section, after the files'; a message's text has its own, before them.
     if (record.guide || record.message || record.live) continue;
@@ -1049,7 +1060,7 @@ export function attachmentFeedback(
         annotations: [],
         blocks: kind === 'code' ? [] : attachmentBlocks(kind, text, attachment.name),
         // A video's or a recording's comments are at moments.
-        ...(kind === 'video' || kind === 'audio' ? { video: { durationMs: attachment.duration_ms } } : {}),
+        ...(kind === 'video' || kind === 'audio' ? { video: { durationMs: attachment.duration_ms, film: kind === 'video' } } : {}),
       };
       groups.set(label, group);
     }
@@ -1068,7 +1079,7 @@ export function attachmentFeedback(
       const durationMs = group.video.durationMs;
       group.annotations = [...group.annotations].sort(compareVideoTimes).map((annotation, index) => {
         const time = readInboxVideoTime(annotation);
-        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: videoLocationLine(time, durationMs, inboxVideoMarkOf(annotation), readInboxVideoEnd(annotation)) } : {}) } as Annotation;
+        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: `${videoLocationLine(time, durationMs, inboxVideoMarkOf(annotation), readInboxVideoEnd(annotation))}${group.video!.film ? stretchFramesMissing(annotation) : ''}` } : {}) } as Annotation;
       });
     }
   }
