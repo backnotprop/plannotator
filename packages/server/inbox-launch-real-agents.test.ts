@@ -299,7 +299,11 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
         await post(a, "/api/inbox/coordinators", { thread_id: id, name: `Lead ${agent}` });
         const { coordinators } = await get<{ coordinators: { id: string; thread_id: string }[] }>(a, "/api/inbox/coordinators");
         const lead = coordinators.find((one) => one.thread_id === id)!;
-        const command = (body: Record<string, unknown>) => post<{ json: { thread: string } }>(a, "/api/inbox/coordinator", { by: { host: agent, session: ref }, ...body });
+        const command = async (body: Record<string, unknown>) => {
+          const response = await fetch(url(a, "/api/inbox/coordinator"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: agent, session: ref }, ...body }) });
+          if (!response.ok) throw new Error(`coordinator ${body.verb}: ${response.status} ${await response.text()}`);
+          return response.json() as Promise<{ json: { thread: string } }>;
+        };
         const worker = (await command({ verb: "start", agent, name: `Worker ${agent}`, body: `Hello. MARK-worker-${agent}`, project })).json.thread;
         await answered(a, worker, `MARK-worker-${agent}`);
         const session = (await launchOf(a, worker)).session_ref;
