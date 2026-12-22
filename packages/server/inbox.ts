@@ -9691,8 +9691,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!thread) return null;
     await writerReposRead(thread.messages.map((message) => message.from_project));
     // `pull_theirs`: the person handed this thread only teammates' PRs, so its reviews take no verdict.
-    // `pull_keys` (Code review on): the PRs it owns, which its review may be posted to (Post to GitHub/GitLab).
-    const pullKeys = codeReviewOn() ? pullOwners.keys(thread.thread_id) : [];
+    // `pull_keys`: the PRs it owns, which its review may be posted to (Post to GitHub/GitLab). With `review_started`,
+    // sent whatever the Code review switch says: a flip of it re-reads no thread, so the window applies the switch.
+    const pullKeys = pullOwners.keys(thread.thread_id);
     const withRepo = {
       ...thread,
       messages: thread.messages.map((message) => (message.from_project ? { ...message, from_project: { ...message.from_project, ...writerRepo(message.from_project) } } : message)),
@@ -9702,7 +9703,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(pullKeys.length > 0 ? { pull_keys: pullKeys } : {}),
       // An agent's add to Priority (its command's `by`): the thread says who added it.
       ...((added) => (added?.by && !thread.resolved_at ? { priority_by: { at: added.at, by: added.by } } : {}))(store.priorities().threads.find((e) => e.thread_id === thread.thread_id)),
-      ...(codeReviewOn() && pullOwners.started().has(thread.thread_id) ? { review_started: true as const } : {}),
+      ...(pullOwners.started().has(thread.thread_id) ? { review_started: true as const } : {}),
       // A live coordinator's chat: the window holds its first draw until the coordinators' record is in (chatReady.ts).
       ...(coordinatorOn() && coordinators.chat(thread.thread_id) ? { coordinator_chat: true as const } : {}),
       ...(launch.opensOf(thread.thread_id, (session) => rexHints([session]).has(session) && rex.offersShow("anywhere")) ? { agent_opens: true as const } : {}),
