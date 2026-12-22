@@ -388,7 +388,7 @@ export function ToPicker({
                   {/* Where it lives (a Rex pane) where Rex says, else working, else when it started; a cloud agent: none. */}
                   <Tip content={target.place ? `${target.place.line} · started ${whenTime(target.started_at)}` : null}>
                     <span className="ib-cp-os" data-compose-started={target.place || cloud ? undefined : whenTime(target.started_at)} data-compose-place={target.place ? '' : undefined}>
-                      {when?.kind === 'place' ? <bdi>{`· ${when.words}`}</bdi> : when ? `· ${when.words}` : null}
+                      {when?.kind === 'place' ? <bdi>{when.words}</bdi> : when ? when.words : null}
                     </span>
                   </Tip>
                 </span>
@@ -410,7 +410,7 @@ export function ToPicker({
                   {/* Where it lives (a Rex pane, as Rex names it now) tells two sessions of a project apart better than a time. */}
                   <Tip content={target.place ? (started ? `${target.place.line} · started ${started}` : target.place.line) : started ? `Started ${started}` : null}>
                     <span className="ib-cp-os" data-compose-started={target.place ? undefined : (started ?? undefined)} data-compose-place={target.place ? '' : undefined}>
-                      {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : started ? `· ${started}` : null}
+                      {target.place ? <bdi>{target.place.line}</bdi> : started ? started : null}
                     </span>
                   </Tip>
                 </>
