@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { catchRenderErrorsInTests } from '@plannotator/ui/components/RegionBoundary';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = hasDom ? await import('./components/InboxList') : ({} as typeof import('./components/InboxList'));
@@ -120,7 +121,7 @@ test.skipIf(!hasDom)('the keyboard stays on a row that turns bare, stays bare, a
       list.draw(next);
       await act(async () => {});
       expect(list.at('t_broken').hasAttribute('data-bare-row')).toBe(bare);
-      expect(document.activeElement).toBe(list.at('t_broken'));
+      expectFocusOn(list.at('t_broken'));
     }
   } finally {
     list.done();
