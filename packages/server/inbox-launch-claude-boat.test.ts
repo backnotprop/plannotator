@@ -344,6 +344,22 @@ test("a sign-in refused to the end of the tries: said once, with nothing for the
   expect(timesTold(w, "Fix the build.")).toBe(2);
 }, 60_000);
 
+test("a message long after the sign-in was given up reaches a process started afresh, on the same conversation", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: [0, 100] });
+  w.set({ revokedBefore: Date.now() + 10 * 60_000 });
+  const first = w.begin("Fix the build.");
+  await until("failed", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+  // The refused process is gone; one started from here on has the new sign-in, an older one never gets it.
+  expect(w.stream.starts().filter((s) => w.stream.alive(s.pid))).toHaveLength(0);
+  w.set({ revokedBefore: Date.now() });
+  reply(w, first.id, "Are you there?");
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  expect(saysSignIn(w, first.id)).toHaveLength(1);
+}, 60_000);
+
 test("Stop while it waits for the sign-in ends the wait: nothing starts after it, and the next reply does", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });
