@@ -288,7 +288,8 @@ export function piAttachCommand(folder: string, session: string, dataDir: string
   if (platform === "win32") {
     // An assignment needs a string expression, unlike the arguments of a command.
     const withDataDir = dataDir ? `$env:PLANNOTATOR_DATA_DIR = ${powerShellLiteral(dataDir)}; ` : "";
-    return powerShellInFolder(folder, `$env:PLANNOTATOR_INBOX_TOOL = '1'; ${withDataDir}${flavor.terminalArgs(session).map(powerShellQuote).join(" ")}`);
+    const command = flavor.terminalArgs(session).map(powerShellQuote).join(" ");
+    return powerShellInFolder(folder, `& { $oldInboxTool = $env:PLANNOTATOR_INBOX_TOOL; $oldDataDir = $env:PLANNOTATOR_DATA_DIR; try { $env:PLANNOTATOR_INBOX_TOOL = '1'; ${withDataDir}${command} } finally { $env:PLANNOTATOR_INBOX_TOOL = $oldInboxTool; $env:PLANNOTATOR_DATA_DIR = $oldDataDir } }`);
   }
   return shNeutral(`cd ${shellQuote(folder)} && ${piTerminalRun(session, dataDir, flavor)}`);
 }
@@ -837,7 +838,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // A new session of an agent that picks its own id: should Auto Resume open an earlier one, the extension polls
     // nothing as that one before the `new_session` below (apps/pi-extension/inbox.ts `reopened`).
     if (session === null) env.PLANNOTATOR_INBOX_NEW_SESSION = "1";
-    const path = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which(BIN) ?? (await ctx.environment()).which(BIN);
+    const e = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env });
+    const path = e.which(BIN) ?? (await ctx.environment()).which(BIN);
     if (!path) return { ok: false, cancelled: false, missing: true, text: `${BIN} is not on the login PATH.`, output: `${BIN} not found` };
     // The last moment a Stop, Delete or Open in Terminal can keep the process from being made at all.
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
@@ -845,7 +847,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(flavor.agent, { model: launch.model, effort: launch.effort }) : []), ...extra];
     let proc: ReturnType<typeof Bun.spawn>;
     try {
-      const cli = windows ? launchCliArgv(argv, ctx.platform, createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which) : argv;
+      const cli = windows ? launchCliArgv(argv, ctx.platform, e.which) : argv;
       proc = Bun.spawn(cli, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);

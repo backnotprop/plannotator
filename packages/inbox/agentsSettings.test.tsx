@@ -435,13 +435,14 @@ test.skipIf(!hasDom)('an older Windows Inbox with the experimental config opt-in
 });
 
 test.skipIf(!hasDom)('Windows offers the existing switch, naming only the agents this Inbox can start', () => {
-  const el = mount(model(), { enabled: true, full_permissions: false, supported_agents: ['pi', 'codex'] });
+  const el = mount(model(), { enabled: true, full_permissions: false, supported_agents: ['pi', 'codex'], scratch_dir_shown: '~/scratch' });
   const toggle = el.querySelector('[data-launch-enabled-row]');
   expect(toggle?.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   expect(toggle?.textContent).toContain('Pi');
   expect(toggle?.textContent).toContain('Codex');
   expect(toggle?.textContent).not.toMatch(/Claude Code|OpenCode/);
   expect(el.querySelector('[data-launch-claude-mode]')).toBeNull();
+  expect(el.querySelector('[data-launch-enabled-group] [data-launch-scratch-change]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('the full permissions value says what starts without asking: every agent, none, or only Claude Code while it follows its own bypass setup', () => {

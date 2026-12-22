@@ -878,7 +878,7 @@ export function AgentsSettings({
     />
   ) : null;
   // Older Windows Inboxes reported `unsupported`; don't present a switch that they can't expose.
-  const enabledRow = launchState && !launchState.unsupported ? (
+  const enabledRow = () => launchState && !launchState.unsupported ? (
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
         k="Start agents from New message"
@@ -889,6 +889,7 @@ export function AgentsSettings({
       />
       {fullRow}
       {startInRow}
+      {restrictedLaunch && scratchRow}
     </div>
   ) : fullRow ? (
     <div className="ib-agent ib-aglaunch">{fullRow}</div>
@@ -1025,7 +1026,7 @@ export function AgentsSettings({
         </p>
       )}
       <div className="ib-agents">
-        {enabledRow}
+        {enabledRow()}
         {shown.map((row) => (
           <Fragment key={row.id}>
           <AgentGroup
@@ -1037,7 +1038,7 @@ export function AgentsSettings({
             settling={model.connecting}
             onChange={(input) => void change(row.id, input)}
             {...((row.id === 'pi' || row.id === 'oh-my-pi') && piAndOmp ? { shared: SHARED_SWITCH_WORDS } : {})}
-            {...(row.id === (restrictedLaunch ? 'codex' : 'claude-code') && launchState?.enabled ? { extra: <>{!restrictedLaunch && <LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />}{scratchRow}</> } : {})}
+            {...(row.id === 'claude-code' && !restrictedLaunch && launchState?.enabled ? { extra: <><LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />{scratchRow}</> } : {})}
             {...(row.id === 'codex' && row.detected ? { extra: <CodexAccountRow /> } : {})}
             {...(row.id === 'opencode' && row.detected ? { extra: <OpenCodeUsageRow /> } : {})}
             {...(model.sessions && (row.id === 'claude-code' || row.id === 'pi' || row.id === 'opencode') && model.sessions[row.id] ? { sessions: model.sessions[row.id] } : {})}

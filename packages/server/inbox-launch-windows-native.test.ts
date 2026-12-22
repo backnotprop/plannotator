@@ -52,6 +52,8 @@ test.skipIf(!isWindows)("Windows won't reopen a Pi session held by an external p
     expect(windowsPiSessionProcesses(rows!, dataDir, active, [child.pid], [])).toEqual([]);
     writePiSessionClaim(dataDir, { session: claimed, pid: child.pid, rpc: false, title: "pi", owner: "test" });
     expect(windowsPiSessionProcesses(rows!, dataDir, claimed, [], readPiSessionClaims(dataDir))).toEqual([{ pid: child.pid, rpc: false }]);
+    // A live claim created after the snapshot still holds the session until the process can be identified.
+    expect(windowsPiSessionProcesses([], dataDir, claimed, [], readPiSessionClaims(dataDir))).toEqual([{ pid: child.pid, rpc: false }]);
     const yesterday = new Date(Date.now() - 86_400_000);
     utimesSync(piSessionClaimFileOf(dataDir, claimed, child.pid), yesterday, yesterday);
     expect(windowsPiSessionProcesses(rows!, dataDir, claimed, [], readPiSessionClaims(dataDir))).toEqual([]);

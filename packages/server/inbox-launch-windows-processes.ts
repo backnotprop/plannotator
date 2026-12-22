@@ -10,8 +10,8 @@ interface WindowsPiProcess { pid: number; parent: number; started: number; name:
 const QUERY = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$rows = @(Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='pi.exe' OR Name='bun.exe' OR Name='cmd.exe'" | ForEach-Object {
-  @{ pid = $_.ProcessId; parent = $_.ParentProcessId; started = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }; name = $_.Name; command = $_.CommandLine }
+$rows = @(Get-CimInstance Win32_Process | ForEach-Object {
+  @{ pid = $_.ProcessId; parent = $_.ParentProcessId; started = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }; name = $_.Name; command = if ($_.Name -in 'node.exe','pi.exe','bun.exe','cmd.exe') { $_.CommandLine } else { $null } }
 })
 ConvertTo-Json -InputObject $rows -Compress
 `;
@@ -54,13 +54,14 @@ export function windowsPiSessionProcesses(rows: readonly WindowsPiProcess[], dat
     if (!under(row) && names.test(command)) found.set(row.pid, /(?:^|[\s"])--mode\s+"?rpc\b/i.test(command));
   }
   for (const claim of claims) {
-    if (claim.session.toLowerCase() !== session.toLowerCase() || found.has(claim.pid)) continue;
+    if (claim.session.toLowerCase() !== session.toLowerCase() || found.has(claim.pid) || skip.has(claim.pid)) continue;
     const row = byPid.get(claim.pid);
-    if (!row || under(row)) continue;
-    // Windows' command line need not show Pi's title. A claim can only belong to this process
-    // if it was written after it started; a pid the OS reused does not hold the old session.
+    if (row && under(row)) continue;
+    // The claims are read after the snapshot and already checked for live pids: a process that
+    // just started may not be in the snapshot. Keep it until a later read can establish ownership.
+    // When we know its start time, a claim from before it started is from a reused pid.
     try {
-      if (!row.started || statSync(piSessionClaimFileOf(dataDir, claim.session, claim.pid)).mtimeMs >= row.started) found.set(row.pid, claim.rpc);
+      if (!row?.started || statSync(piSessionClaimFileOf(dataDir, claim.session, claim.pid)).mtimeMs >= row.started) found.set(claim.pid, claim.rpc);
     } catch {}
   }
   return [...found].map(([pid, rpc]) => ({ pid, rpc }));
