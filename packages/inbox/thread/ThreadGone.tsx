@@ -17,7 +17,7 @@ export function GoneWords({ words }: { words: string }) {
   return (
     <div className="ib-pfoot px-6 pb-4" data-gone-words="">
       <div className="mb-1 text-[13px] text-muted-foreground">Your reply, not sent</div>
-      <div className="whitespace-pre-wrap select-text">{words}</div>
+      <div className="max-h-[min(240px,30vh)] overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere select-text">{words}</div>
     </div>
   );
 }
