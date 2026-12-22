@@ -1080,6 +1080,7 @@ packages/inbox/tileMenuEverywhere.test.tsx
 packages/inbox/attachmentPageTooLarge.test.tsx
 packages/inbox/listFilterButton.test.tsx
 packages/inbox/listFilterSearchMenu.test.tsx
+packages/inbox/prototypePress.test.tsx
 packages/inbox/prototypeWindow.test.tsx
 packages/ui/utils/pageMarks.test.tsx
 packages/inbox/pageMarks.test.tsx
