@@ -38,6 +38,13 @@ export interface PrototypeQuestion {
   choices: readonly { label: string; prototype?: { target: string; label?: string } }[];
 }
 
+/** A press on a question's "Try prototype": the window draws the question the tab drew, so a press never ends in nothing. */
+export interface PrototypePress {
+  messageId: string;
+  key: string;
+  question?: PrototypeQuestion;
+}
+
 /** What they need from the message that asked it. */
 export interface PrototypeMessage {
   live_sites?: readonly Pick<InboxLiveSiteRef, 'id' | 'url' | 'web' | 'framed'>[];
