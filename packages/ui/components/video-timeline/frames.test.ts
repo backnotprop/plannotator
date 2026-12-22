@@ -16,7 +16,12 @@ test('a film whose frames take long gets a few, and the reader stops: the page i
     set src(_: string) {
       queueMicrotask(() => this.dispatchEvent(new Event('loadedmetadata')));
     }
-    set currentTime(_: number) {
+    private at = 0;
+    get currentTime() {
+      return this.at;
+    }
+    set currentTime(time: number) {
+      this.at = time;
       clock += 5000;
       queueMicrotask(() => this.dispatchEvent(new Event('seeked')));
     }

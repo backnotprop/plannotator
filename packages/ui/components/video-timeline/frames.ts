@@ -213,6 +213,11 @@ export class FilmFrames {
         }
         if (this.film && !frameLengths.has(this.options.key)) await this.measure(this.film);
         if (this.wanted.length > 0 || this.peeked !== null) continue;
+        // Everything asked for was read and none of it was there: a film that will not seek.
+        if (this.film && !this.closed && this.count === 0) {
+          this.unreadable = true;
+          this.options.onUnreadable();
+        }
         break;
       }
       const film = await this.open();
@@ -284,13 +289,15 @@ export class FilmFrames {
 
   /** Whether the seek that landed shows `time`, not what was there before or the last picture of half a file. */
   private async shows(film: HTMLVideoElement, time: number, seen: { at: number | null }): Promise<boolean> {
-    if (!showsItsMoment(film) || Math.abs(film.currentTime - time) > 0.5) return false;
+    const there = () => showsItsMoment(film) && Math.abs(film.currentTime - time) <= 0.5;
+    if (!there()) return false;
     if (typeof film.requestVideoFrameCallback !== 'function' || document.hidden) return true;
     for (let i = 0; i < 25 && !this.closed; i++) {
       if (seen.at !== null && Math.abs(seen.at - time) < 1) return true;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    return seen.at !== null || !this.says;
+    // Past half a file it can say so only now.
+    return there() && (seen.at !== null || !this.says);
   }
 
   /** One frame's length, from a few frames played unseen, so an arrow key moves by exactly one. */

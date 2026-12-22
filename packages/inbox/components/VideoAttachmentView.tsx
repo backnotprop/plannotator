@@ -460,7 +460,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     const from = replay || audio || end === null || !video ? null : { time: filmTime(video), playing: !video.paused };
     if (from) video?.pause();
     const still = replay ? null : (frame ?? (pinned !== null ? await pin(SENDING_FRAME_MS) : null));
-    const last = from ? await frameAt(video, end!, SENDING_FRAME_MS) : null;
+    // A start that did not come in time says the end will not either.
+    const last = from && still ? await frameAt(video, end!, SENDING_FRAME_MS) : null;
     if (from && video) {
       seekFilm(video, from.time);
       if (from.playing) void video.play().catch(() => {});
