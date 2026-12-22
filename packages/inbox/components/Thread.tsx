@@ -4957,7 +4957,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   fileCount,
                   filesOpen,
                   changed: fileCount > 0 ? changedCount(messageFiles) : 0,
-                  filesNear: messageFiles.length > 0 && !coordinatorChat && !originals && !planHoldsFiles(message) && !messageFiles.some((a) => inboxViewKind(a.kind, a.name) === 'plannotator-diagram') && filesNear(message.body),
+                  filesNear: fileCount > 0 && !coordinatorChat && !originals && !planHoldsFiles(message) && !message.attachments?.some((a) => inboxViewKind(a.kind, a.name) === 'plannotator-diagram') && filesNear(message.body),
                   live: liveMessage(message),
                   face: reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null,
                   acts,
