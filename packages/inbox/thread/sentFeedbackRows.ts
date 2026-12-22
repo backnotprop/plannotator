@@ -8,7 +8,7 @@
  * kind drawn as a row (`sentCommentRecords`); otherwise the reply's feedback is drawn as text, as before, whole.
  * Display only: the stored body and what agents receive never change.
  */
-import { formatInboxVideoTime, readInboxVideoTime, type InboxAnnotationRecord, type InboxAttachment, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachment, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { IconName } from '@plannotator/ui/components/inbox-thread/icons';
 import { DEFAULT_QUICK_LABELS } from '@plannotator/ui/utils/quickLabels';
 import { whenTime } from '../format';
@@ -181,8 +181,8 @@ function commentRow(record: InboxSentCommentShown, file: Pick<InboxAttachment, '
   const jump: SentRowJump = file ? { kind: 'file', attachmentId: file.id, ...(record.version !== 'current' ? { sent: true as const } : {}) } : { kind: 'message', messageId: record.message_id };
   if (file?.kind === 'image') return { ...base, icon: 'photo', anchor: name, quoted: false, jump };
   if (file?.kind === 'video') {
-    const time = readInboxVideoTime(a);
-    return { ...base, icon: 'film', anchor: time === null ? name : `At ${formatInboxVideoTime(time)}`, quoted: false, jump };
+    const when = inboxVideoWhen(a);
+    return { ...base, icon: 'film', anchor: when === null ? name : `At ${when}`, quoted: false, jump };
   }
   return { ...base, icon: 'doc', anchor: original ? oneLine(original) : name, quoted: original !== '', jump };
 }

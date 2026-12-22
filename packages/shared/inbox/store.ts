@@ -206,6 +206,7 @@ import {
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
   readInboxDiagramId,
+  readInboxVideoEnd,
   readInboxVideoTime,
   readInboxVideoMark,
   type InboxAnnotationRecord,
@@ -10153,6 +10154,10 @@ export class InboxStore {
       }
       if (readInboxVideoTime(annotation) === null) {
         throw new InboxError("validation_error", "annotation.inboxVideo.time: the moment in seconds from the start (a number, 0 or more).", { field: "annotation.inboxVideo" });
+      }
+      const end = (annotation as { inboxVideo?: { end?: unknown } }).inboxVideo?.end;
+      if (end !== undefined && readInboxVideoEnd(annotation) === null) {
+        throw new InboxError("validation_error", "annotation.inboxVideo.end: where the stretch ends, in seconds, after its time.", { field: "annotation.inboxVideo" });
       }
       const mark = (annotation as { inboxVideo?: { mark?: unknown } }).inboxVideo?.mark;
       if (mark !== undefined && readInboxVideoMark(mark) === null) {
