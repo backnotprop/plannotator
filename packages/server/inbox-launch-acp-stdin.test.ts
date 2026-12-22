@@ -8,21 +8,21 @@
  * each shape on purpose; no agent ever runs.
  */
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { resolveInboxLaunch } from "@plannotator/shared/config";
-import { fakeProgramPath, writeFakeProgram } from "../../tests/helpers/fake-program";
+import { fakeProgramPath, removeOnceFree, writeFakeProgram } from "../../tests/helpers/fake-program";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createAntigravityLaunchHost } from "./inbox-launch-antigravity";
 import type { LaunchEnv } from "./inbox-launch-env";
 import type { LaunchHostContext } from "./inbox-launch-host";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-  for (const undo of cleanup.splice(0).reverse()) undo();
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
 });
 
 const epipe = () => Object.assign(new Error("EPIPE: broken pipe, write"), { code: "EPIPE" });
@@ -149,7 +149,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false,
 /** A sandboxed context, with an executable `vibe-acp` and `agy` on its PATH (never run: Bun.spawn is the fake). */
 function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-stdin-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const bin = join(root, "bin");
   const dataDir = join(root, "data");

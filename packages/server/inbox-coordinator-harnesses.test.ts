@@ -7,7 +7,7 @@
  * a model is refused in words that name the cause, with no thread left behind.
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
@@ -22,7 +22,7 @@ import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
 import { installFakeOpenCodeLaunch } from "../../tests/helpers/fake-opencode-launch";
 import { installFakePi } from "../../tests/helpers/fake-pi";
-import { fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -59,7 +59,7 @@ const COORDINATOR = "ses-coordinator";
 
 async function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-coordinator-harnesses-")));
-  restore.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+  restore.push(() => removeOnceFree(root));
   const dataDir = join(root, "data");
   const home = join(dataDir, "agents-home");
   const folder = join(root, "ledger");

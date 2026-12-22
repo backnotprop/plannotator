@@ -9,14 +9,14 @@
  * the permission card; signed out and a CLI without the ACP command are one plain line each, and the message is kept.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_ACP_TABLE_AGENTS, type InboxAcpTableAgent } from "@plannotator/core/inbox-types";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch, type FakeAcpCliLaunchState } from "../../tests/helpers/fake-acp-cli-launch";
-import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxLaunch } from "./inbox-launch";
 import { acpTableAttachCommand, acpTableWordsOf } from "./inbox-launch-acp-agents";
@@ -62,7 +62,7 @@ function setEnv(name: string, value: string | undefined) {
 
 function setup(agent: InboxAcpTableAgent, options: { state?: FakeAcpCliLaunchState; withCli?: boolean; login?: Record<string, string>; own?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `plannotator-launch-${agent}-`)));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");

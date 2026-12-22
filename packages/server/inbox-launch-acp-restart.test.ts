@@ -10,12 +10,12 @@
  * started, and the osascript is a fake.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
-import { fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
 import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
@@ -66,7 +66,7 @@ const VIBE = AGENTS[1]!;
 
 function setup(which: (typeof AGENTS)[number]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-restart-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");

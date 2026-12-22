@@ -10,14 +10,14 @@
  * message is kept. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeMuseLaunch, type FakeMuseLaunchState } from "../../tests/helpers/fake-muse-launch";
 import { inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
-import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { museAcpOffInEnv, museAttachCommand, MUSE_ACP_OFF, MUSE_SIGNED_OUT, MUSE_TOO_OLD, MUSE_UNTRUSTED } from "./inbox-launch-muse";
 import { createInboxScheduled } from "./inbox-scheduled";
@@ -53,7 +53,7 @@ function setEnv(name: string, value: string | undefined) {
 
 function setup(options: { state?: FakeMuseLaunchState; withMuse?: boolean; login?: Record<string, string>; own?: Record<string, string> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-muse-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");

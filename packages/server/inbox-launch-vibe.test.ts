@@ -11,7 +11,7 @@
  * min. No Inbox server is started.
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -19,7 +19,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
-import { fakeOwnEnv, fakeProgramPath } from "../../tests/helpers/fake-program";
+import { fakeOwnEnv, fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
 import { VIBE_DECLINED_NOTE, vibeDecision } from "./inbox-launch-vibe-permission";
@@ -44,7 +44,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-vibe-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
