@@ -149,6 +149,8 @@ test('a thread read by opening it: the header’s Mark unread closes it, and the
   await page.keyboard.press('Escape');
   await expect(pane).toHaveCount(0);
   await expect.poll(() => sectionOf(page, threads.deploy)).toBe('quiet');
+  // The list settles a beat after the close (settle.ts); until then the header still offers Mark read.
+  await page.waitForTimeout(400);
 
   // Opened again: the header's ⋯ offers Mark unread, and no Mark read (nothing waits).
   await row(page, threads.deploy).click();

@@ -1839,7 +1839,7 @@ function Inbox() {
       // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
       const shown = (selector: string) => [...body.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length > 0);
       const row = (id: string | null) => (id ? shown(`[data-thread-id="${CSS.escape(id)}"]`) : undefined);
-      (row(closedFocusRow(closed, openSlot.current?.thread === closed ? openSlot.current.order : null, (id) => !!row(id))) ?? shown('[data-section-id="quiet"] button.ib-band') ?? shown('[data-thread-id]'))?.focus({ preventScroll: true });
+      (row(closedFocusRow(closed, openSlot.current?.thread === closed ? openSlot.current.order : null, (id) => !!row(id))) ?? shown('[data-thread-id]'))?.focus({ preventScroll: true });
     };
     keepFocus();
     requestAnimationFrame(() => requestAnimationFrame(keepFocus));

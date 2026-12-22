@@ -183,6 +183,8 @@ async function answer(page: Page, words: string): Promise<void> {
   await page.locator('section.ib-pane textarea[aria-label^="Reply to"]').fill(words);
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('section.ib-pane [data-delivery]').first()).toBeVisible();
+  // The list has read it: the row says so where it is.
+  await expect(page.locator('.ib-listcol .ib-lbody [data-thread-id][aria-current="true"]')).toContainText(words);
 }
 
 test('desktop: opening rows moves nothing; closing settles with a slide; agent news waits for Show', async ({ browser }: { browser: Browser }) => {

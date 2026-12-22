@@ -351,6 +351,8 @@ test('the return at its time: back in its own section (Quiet comes back as New),
   const notice = page.locator('[data-inbox-notice]');
   await expect(notice).toContainText('1 new', { timeout: 30_000 });
   await notice.click();
+  // The row lands under the pointer, whose hover actions cover the clock.
+  await page.mouse.move(700, 880);
   await expect.poll(() => groupOf(page, threads.webhook)).toBe('new');
   await expect(row(page, threads.webhook)).toHaveClass(/\bib-u\b/);
   await expect(row(page, threads.webhook).locator('[data-snooze-back-mark]')).toBeVisible();

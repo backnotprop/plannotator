@@ -169,7 +169,7 @@ for (const phone of [
       const touch = await finger(page, phone.browserName);
       const width = (await body(page).boundingBox())!.width;
       const centre = async (id: string) => {
-        await row(page, id).scrollIntoViewIfNeeded({ timeout: 30_000 });
+        await row(page, id).evaluate((el) => el.scrollIntoView({ block: 'center' }));
         const box = (await row(page, id).boundingBox())!;
         return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       };
@@ -239,7 +239,7 @@ for (const phone of [
       await expect(toast(page)).toHaveCount(0);
 
       // A long swipe right on the thread with open questions asks first; Cancel leaves the row where it was.
-      await row(page, asked).scrollIntoViewIfNeeded({ timeout: 30_000 });
+      await row(page, asked).evaluate((el) => el.scrollIntoView({ block: 'center' }));
       const before = (await row(page, asked).boundingBox())!;
       await swipe(asked, width * 0.7);
       await expect(warning(page)).toBeVisible();

@@ -322,6 +322,8 @@ async function showHeld(page: Page): Promise<void> {
   // A list open while threads move holds what came in behind its "N … Show" line: shown as a person would.
   const held = page.locator('#ib-list').getByRole('button', { name: / Show$/ });
   if ((await held.count()) > 0) await held.first().click().catch(() => {});
+  // The rows come in under the pointer, and a hovered row shows its actions in place of its time.
+  await page.mouse.move(2, 2);
 }
 
 /** Every region that shows the two, on this computer's window, the phone and the linked computer's. */

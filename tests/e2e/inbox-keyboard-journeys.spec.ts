@@ -712,7 +712,7 @@ test('J1: triage the list and open the newest thread', async () => {
   await press('Home', 'Enter');
   await at('Stopped open', { focus: row(stopped), address: addr(stopped), view: 'thread' });
 
-  // J / K (the swap addendum): the next and previous thread in the list as it shows (folded Quiet left out),
+  // J / K (the swap addendum): the next and previous thread in the list as it shows (read ones included),
   // replacing the open one in history. From the list focus stays on the rows; from the thread it lands where N puts it.
   const order = await page.evaluate(() => {
     const ids: string[] = [];
@@ -723,7 +723,7 @@ test('J1: triage the list and open the newest thread', async () => {
     return ids;
   });
   expect(order[0]).toBe(stopped);
-  expect(order, 'folded Quiet is not in the order').not.toContain(world.threads.refund);
+  expect(order, 'a read thread is in the order').toContain(world.threads.refund);
   const entries = await page.evaluate(() => history.length);
   const live = page.locator('[data-inbox-live]');
   await press('j');

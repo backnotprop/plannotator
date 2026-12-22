@@ -110,6 +110,8 @@ const sectionOf = (page: Page, threadId: string): Promise<string | null> =>
     return group === 'list' ? rows[0]!.getAttribute('data-section') : group;
   });
 
+const rowsOf = (page: Page) => page.locator('.ib-lbody [data-thread-id]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-thread-id')!));
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
@@ -188,17 +190,17 @@ async function chooseRead(page: Page, which: 'read' | 'unread' = 'read'): Promis
   await page.locator(which === 'read' ? '[data-thread-menu] [data-thread-read-item]' : '[data-thread-menu] [data-thread-unread-item]').click();
 }
 
-test('the list before: Stopped, Waiting, then New', async () => {
+test('the list before: newest first, each row in its own state', async () => {
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(page.locator(`.ib-lbody [data-row="${threads.invoices}"]`)).toBeVisible();
-  const order = (await sections(page)).filter((s) => s.rows.length > 0).map((s) => s.id);
-  expect(order).toEqual(['stopped', 'waiting', 'new']);
+  expect(await rowsOf(page)).toEqual([threads.invoices, threads.search, threads.news, threads.worker]);
   expect(await sectionOf(page, threads.invoices)).toBe('waiting');
+  expect(await sectionOf(page, threads.worker)).toBe('stopped');
   await shot('01-list-before', ['light', 'dark']);
 });
 
-test('a words-only reply keeps the questions open by default; after Skip them, it skips them; the row keeps its place while the thread is open, then sits in Sent below New', async () => {
+test('a words-only reply keeps the questions open by default; after Skip them, it skips them; the row keeps its place while the thread is open, then is first, as sent', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`).click();
   const pane = page.locator('section.ib-pane');
@@ -222,13 +224,11 @@ test('a words-only reply keeps the questions open by default; after Skip them, i
   await page.waitForTimeout(800);
   expect(await sectionOf(page, threads.invoices)).toBe('waiting');
   await shot('03-after-reply-held');
-  // Leaving the thread: the row is in Sent, below New since you looked.
+  // Leaving the thread: the row reads as sent, first in the list.
   await page.keyboard.press('Escape');
   await expect(pane).toHaveCount(0);
   await expect.poll(() => sectionOf(page, threads.invoices)).toBe('sent');
-  const order = (await sections(page)).filter((s) => s.rows.length > 0).map((s) => s.id);
-  expect(order.indexOf('sent')).toBeGreaterThan(order.indexOf('new'));
-  expect(order[0]).toBe('stopped');
+  expect((await rowsOf(page))[0]).toBe(threads.invoices);
   await shot('04-list-after-reply', ['light', 'dark']);
 });
 

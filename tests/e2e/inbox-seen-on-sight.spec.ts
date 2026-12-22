@@ -349,8 +349,7 @@ test('desktop, closed before seeing it: the row settles unread in Waiting; close
     await expect.poll(() => isBold(page, seen), { timeout: 5000 }).toBe(false);
     await page.keyboard.press('Escape');
     await expect(page.locator('section.ib-pane')).toHaveCount(0);
-    // Quiet is folded: the row is out of the open sections.
-    await expect.poll(() => sectionOf(page, seen)).toBeNull();
+    await expect.poll(() => sectionOf(page, seen)).toBe('quiet');
     expect((await storeRow(seen)).section).toBe('quiet');
     await shot(page, '06-desktop-closed-seen-quiet');
   } finally {
