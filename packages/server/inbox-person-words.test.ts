@@ -14,7 +14,7 @@ import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { INBOX_REPLY_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
 import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
-import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, inboxWakeText, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -199,6 +199,22 @@ test("the Inbox's own commands and skills are words, never a command: Claude kee
   const commands = await w.poll(OWNER);
   for (const { id } of [swarm, ...own]) expect(commands.find((c) => c.id === id)!.slash).toBeUndefined();
   expect(commands.find((c) => c.id === swarm.id)!.body).toContain("Split the work.");
+});
+
+// Catches: no way to write to Claude about a command without running it, or the extra slash reaching Claude.
+test("//name sends /name as words: nothing runs, and what is not a name keeps both slashes", async () => {
+  const w = await world({ ask: ASK });
+  const escaped = await w.reply("//implement a\n\nthen stop");
+  const comment = await w.reply("// TODO is all it says");
+  const commands = await w.poll(OWNER);
+  const command = commands.find((c) => c.id === escaped.id)!;
+  expect(command.slash).toBeUndefined();
+  const wake = inboxWakeText(command as never);
+  expect(wake).toContain("\n/implement a\n\nthen stop");
+  // The still-open question's sentence, which the wake's details line says already, is still left out of the words.
+  expect(command.context).toHaveProperty("still_open_line");
+  expect(wake).not.toContain((command.context as { still_open_line: string }).still_open_line);
+  expect(commands.find((c) => c.id === comment.id)!.body).toContain("// TODO is all it says");
 });
 
 // Catches: a slash command in a plain reply to the thread's owner never running (no `slash` on the owner's wake).
