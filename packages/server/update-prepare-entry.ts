@@ -6,6 +6,8 @@
  */
 import { runUpdateHost, UPDATE_HOST_COMMAND } from "./auto-update";
 import { runUpdatePrepareCommand } from "./update-prepare";
+import { runUpdateStageCommand, UPDATE_STAGE_COMMAND } from "./update-stage";
+import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 
 const argv = process.argv.slice(2);
 process.exit(
@@ -13,5 +15,7 @@ process.exit(
     ? await runUpdatePrepareCommand(argv.slice(1), { platform: process.platform })
     : argv[0] === UPDATE_HOST_COMMAND
       ? await runUpdateHost()
-      : 2,
+      : argv[0] === UPDATE_STAGE_COMMAND
+        ? await runUpdateStageCommand(argv.slice(1), { platform: process.platform, dataDir: getPlannotatorDataDir() })
+        : 2,
 );

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { ComposerCommand } from '@plannotator/ui/components/inbox-thread/reply';
-import { SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME } from '../thread/replyBox';
+import { SIDE_COMMANDS } from '../ask/sideCommand';
+import { SHIP_COMMAND } from '../thread/shipCommand';
 import { agentCommandRows, commandMarks, machineTakesCommands, startsWithCommand, type AgentCommandRows, type CommandSession } from './agentCommands';
 
 interface ReplyWords {
@@ -8,18 +9,22 @@ interface ReplyWords {
   subscribe(listener: () => void): () => void;
 }
 
-/** The reply box's `/` commands: `/side` where the thread can ask, and the commands the target session's connection listed. */
+/** The reply box's `/` commands: the box's own (`own`), and the commands the target session's connection listed. */
 export function useReplyCommands(input: {
   threadId: string;
-  session: CommandSession & { session: string } | null;
+  /** The session the reply goes to first, among `agents` (a row that starts a new one has no commands) and `live`. */
+  first: string | null | undefined;
+  agents: readonly { session: string; start?: unknown }[];
+  live: readonly (CommandSession & { session: string })[] | undefined;
   machine: { marks?: readonly string[] | null } | null | undefined;
   hasFiles: boolean;
   replyText: ReplyWords;
   boxOpen: () => boolean;
-  onSideWords?: (words: string, taken: () => void) => void;
-  changeReply: (text: string) => void;
+  /** The box's own commands (`/ship`, `/side`, `/btw`). */
+  own: readonly ComposerCommand[] | undefined;
 }): { rows: AgentCommandRows; commands: readonly ComposerCommand[] | undefined } {
-  const { threadId, session, hasFiles, replyText, onSideWords } = input;
+  const { threadId, first, hasFiles, replyText, own } = input;
+  const session = first && !input.agents.find((agent) => agent.session === first)?.start ? (input.live?.find((one) => one.session === first) ?? null) : null;
   const capable = machineTakesCommands(input.machine);
   const latest = useRef(input);
   latest.current = input;
@@ -38,25 +43,11 @@ export function useReplyCommands(input: {
       before = words;
     });
   }, [replyText, threadId]);
-  // `/side` hands the words to the side chat, and the reply lets go of them only once the chat's box has them (and only
-  // if they are still what the reply holds). The files beside the words stay in the reply: Ask takes none.
+  // The Inbox's own commands first. One of the agent's by the same name is not listed: Send reads that name as the Inbox's.
   const commands = useMemo<readonly ComposerCommand[] | undefined>(() => {
-    const side: ComposerCommand[] = onSideWords
-      ? [
-          {
-            name: SIDE_COMMAND_NAME,
-            description: SIDE_COMMAND_DESCRIPTION,
-            run: (left) => {
-              const words = left.trim();
-              onSideWords(words, () => {
-                if (words && replyText.get().trim() === words) latest.current.changeReply('');
-              });
-            },
-          },
-        ]
-      : [];
-    const all = [...side, ...rows.commands];
+    const taken = new Set([SHIP_COMMAND, ...SIDE_COMMANDS].map((command) => command.name));
+    const all = [...(own ?? []), ...rows.commands.filter((command) => !taken.has(command.name))];
     return all.length > 0 ? all : undefined;
-  }, [onSideWords, replyText, rows]);
+  }, [own, rows]);
   return { rows, commands };
 }

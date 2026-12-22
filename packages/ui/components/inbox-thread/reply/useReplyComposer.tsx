@@ -20,7 +20,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import type { InboxDraftFile } from '@plannotator/core/inbox-types';
-import { isImeCompositionKey } from '../../../utils/commentSubmitKey';
+import { inOpenCodeFence, isImeCompositionKey, isSendEnter } from '../../../utils/commentSubmitKey';
 import { useReplyHasWords, useReplyTextStore } from '../field/replyText';
 import { NO_DRAFTS, NO_FILES } from './engines';
 import { pastedSignature } from './fileSignature';
@@ -137,8 +137,8 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
   const [mentions] = useState(() => wiring?.mentions ?? made!.mentions);
   const [page] = useState(() => wiring?.page ?? made!.page);
   const replyText = useReplyTextStore();
-  const hasWords = useReplyHasWords(replyText);
   const draft = page.useReplyDraft(threadId, wiring ? wiring.draft : seams!.store ? { store: seams!.store } : {});
+  const hasWords = useReplyHasWords(replyText, draft.failed); // Only a failed save has a line that depends on the words.
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [open, setOpen] = useState(true);
@@ -319,6 +319,8 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
 
   const send = async (): Promise<void> => {
     const thread = threadRef.current;
+    const next = wiredView()?.sendNext;
+    if (next) return next();
     // (4) One Send at a time.
     if (out.current.has(thread)) return;
     if ('wiring' in hostRef.current) return sendWired(hostRef.current, thread);
@@ -441,6 +443,14 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       // The chord is spent here: the host's own Send key (a window listener) never sees it.
       event.stopPropagation();
       if (!wiredView()?.chord()) void send();
+    } else if (isSendEnter(event)) {
+      const ready = wiredView()?.enterSends;
+      if (!ready || inOpenCodeFence(event.currentTarget.value, event.currentTarget.selectionStart)) return;
+      // Spent here whatever it does, so a second Enter right after a Send adds no line and reaches no shortcut.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || !ready()) return;
+      if (!wiredView()?.chord()) void send();
     } else if (event.key === 'Escape') {
       event.stopPropagation();
       // An input method's Escape ends its composition, never the box.
@@ -454,9 +464,9 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
 
   /** The box shows a Send out (a wired host's own `sending`: read as the box is drawn, never as the hook is called). */
   const sendingNow = () => wiredView()?.sending ?? outFor.includes(threadId);
-  // While a Send is out the field takes no keys (as the Inbox's, Thread.tsx): nothing typed is accepted, then lost.
+  // Only a separate draft can take edits while the outgoing one is claimed.
   useEffect(() => {
-    if (textRef.current) textRef.current.readOnly = sendingNow();
+    if (textRef.current) textRef.current.readOnly = sendingNow() && !wiredView()?.nextText;
   });
   // Opened through the handle: the field takes focus once it is drawn.
   useEffect(() => {
@@ -552,15 +562,16 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       // What the controller owns comes last: a slot never stands in for it.
       threadId,
       mentions,
-      replyText,
-      sendingWords: view?.sendingWords ?? false,
+      replyText: view?.nextText ?? replyText,
+      sendingWords: !view?.nextText && (view?.sendingWords ?? false),
       textRef,
       voice: view ? view.voice : plain().voice,
       skills: view ? view.skills : plain().skills,
       recipients: view ? view.recipients : recipients,
-      onChange: change,
+      onChange: view?.nextText?.set ?? change,
       onFieldKeyDown,
-      files: files.files,
+      enterPicks: !!view?.enterSends,
+      files: view?.nextText ? files.files.filter(f => view.nextFiles?.has(f.key)) : files.files,
       onRemoveFile: (key) => {
         if (!filesBusy()) files.remove(key);
       },
@@ -583,7 +594,7 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       },
       dropOver: drop.over,
       dropHandlers: drop.handlers,
-      sending: sendingNow(),
+      sending: sendingNow() && !view?.sendNext,
       sendRef,
       onSend: () => void send(),
       onSendWhileUploading: () => void send(),

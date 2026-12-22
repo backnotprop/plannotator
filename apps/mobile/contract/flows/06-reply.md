@@ -18,8 +18,8 @@ Differs from the window: no paste-a-picture into the text (iOS cannot), so the p
 
 ## Checks
 
-- [reply-01] A `run` command is offered only for a session whose last list names it as `run`. Sending it to a session whose list lacks it is refused with `409 command_unavailable`, nothing written. The person is told to send it as words or pick another session. (packages/server/inbox.ts:9913)
-- [reply-02] A command reply sends only its words, and uploads are refused (`422 validation_error`, field `uploads`). (packages/server/inbox.ts:9908)
-- [reply-03] A command reply is handed only to a connection that lists the command, and never as Send now. (packages/server/inbox.ts:5405)
-- [reply-04] The command's output comes back as the session's message, with `command_result` `{ name, reply, ok }` naming the reply it answers. (packages/shared/inbox/store.ts:7908)
-- [reply-05] An Inbox without the linked mark `agent-commands` doesn't take `command` or list `commands`. The phone hides the slash list for a thread on such a computer. (packages/core/inbox-types.ts:4238)
+- [reply-01] A `run` command is offered only for a session whose last list names it as `run`. Sending it to a session whose list lacks it is refused with `409 command_unavailable`, nothing written. The person is told to send it as words or pick another session. (packages/server/inbox.ts:12740)
+- [reply-02] A command reply sends only its words, and uploads are refused (`422 validation_error`, field `uploads`). (packages/server/inbox.ts:12734)
+- [reply-03] A command reply is handed only to a connection that lists the command, and never as Send now. (packages/server/inbox.ts:6241)
+- [reply-04] The command's output comes back as the session's message, with `command_result` `{ name, reply, ok }` naming the reply it answers. (packages/shared/inbox/store.ts:11423)
+- [reply-05] An Inbox without the linked mark `agent-commands` doesn't take `command` or list `commands`. The phone hides the slash list for a thread on such a computer. (packages/core/inbox-types.ts:4996)

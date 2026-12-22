@@ -1,0 +1,76 @@
+.ib-look {
+  container: look / inline-size; display: flex; flex-direction: column; flex: 1;
+  min-width: 0; min-height: 0; overflow: hidden; background: var(--card); color: var(--foreground);
+  font-size: var(--ib-fs-15, 15px); line-height: 1.5;
+}
+.ib-look-body { display: grid; grid-template-columns: clamp(280px, 24%, 348px) minmax(0, 1fr); flex: 1; min-height: 0; padding: 26px 28px 20px; gap: 32px; }
+.ib-look-context { overflow: auto; min-width: 0; }
+.ib-look-copy { display: flex; flex-direction: column; gap: 20px; overflow-wrap: anywhere; }
+.ib-look-copy h2 { margin: 0; font-size: var(--ib-fs-20, 20px); letter-spacing: -.015em; font-weight: 620; line-height: 1.28; text-wrap: balance; }
+.ib-look-copy p { margin: 0; white-space: pre-wrap; text-wrap: pretty; }
+.ib-look-copy small, .ib-look-words, .ib-look-why, .ib-look-foot, .ib-look-status { color: var(--muted-foreground); }
+.ib-look-copy small { display: block; font-size: var(--ib-fs-13, 13px); margin-bottom: 3px; }
+.ib-look-copy .ib-look-why { margin-top: 6px; font-size: var(--ib-fs-14, 14px); }
+.ib-look-status { display: flex; flex-direction: column; align-items: start; gap: 12px; font-size: var(--ib-fs-14, 14px); }
+.ib-look-status[data-waiting] > div { color: var(--ib-st-amber, var(--warning)); }
+.ib-look-result { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 10px; }
+.ib-look-controls { display: flex; gap: 5px; align-items: center; }
+.ib-look-spacer { flex: 1; }
+:is(.ib-look, .ib-goal) .ib-goal-switch { display: flex; gap: 4px; overflow-x: auto; min-width: 0; }
+:is(.ib-look, .ib-goal) .ib-co-btn { display: inline-flex; align-items: center; flex: none; min-height: 34px; gap: 6px; padding: 5px 10px; font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; }
+.ib-look-media, .ib-look-view { display: grid; min-height: 0; min-width: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.ib-look-media { position: relative; flex: 1; }
+.ib-look-view { place-items: center; }
+.ib-look-view > :is(button,video,.ib-dm-look-page) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ib-look-view > button { position: relative; cursor: crosshair; }
+.ib-look-view > button img { width: 100%; height: 100%; object-fit: contain; object-position: center top; }
+.ib-look-pin { position: absolute; width: 15px; height: 15px; border-radius: 50%; background: var(--primary); border: 2px solid var(--card); transform: translate(-50%, -50%); }
+.ib-look[data-zoom] .ib-look-body { grid-template-columns: 100%; grid-template-rows: minmax(0,1fr); padding: 6px; }
+.ib-look[data-zoom] .ib-look-context { display: none; }
+.ib-look[data-text] .ib-look-body { display: flex; flex-direction: column; gap: 12px; width: min(100%, 760px); margin: 0 auto; }
+.ib-look[data-text] .ib-look-result { flex: 1; min-height: 185px; }
+.ib-look[data-text] .ib-look-spacer { flex: 0; }
+.ib-look .ib-look-foot { position: absolute; z-index: 1; top: 0; right: 0; width: min(100%, 330px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-radius: 14px; background: var(--card); box-shadow: 0 4px 28px #0003, 0 0 0 1px var(--ib-hair); }
+.ib-look .ib-look-field { flex: 0 0 100%; position: relative; min-width: 0; }
+.ib-look .ib-look-field textarea { width: 100%; display: block; padding: 6px 42px 6px 8px; border-radius: 8px; background: transparent; color: var(--foreground); resize: none; font-size: var(--ib-fs-14,14px); line-height: 22px; field-sizing: content; max-height: 10dvh; }
+.ib-look .ib-look-foot .ib-look-go { margin-left: auto; }
+.ib-look-error { color: var(--destructive); padding: 0 16px; }
+.pn-inbox .ib-look-go { padding: 0 20px; min-height: 44px; border-radius: 24px; background: var(--primary); color: var(--primary-foreground); font-size: var(--ib-fs-14, 14px); font-weight: 600; transition: transform 140ms ease-out; }
+.pn-inbox .ib-look-go:disabled { opacity: .6; }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .ib-look-go:hover:enabled { background: color-mix(in oklab, var(--primary) 92%, var(--foreground)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox .ib-look-go:active:enabled { transform: scale(.97); }
+}
+@container look (max-width: 1120px) {
+  .ib-look-body { grid-template-columns: 100%; grid-template-rows: auto minmax(210px,1fr); gap: 14px; padding: 20px; overflow-y: auto; }
+  .ib-look-context { overflow: visible; }
+  .ib-look-copy { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 22px; }
+  .ib-look-copy > div, .ib-look-copy section:only-of-type { grid-column: 1/-1; }
+  .ib-look-status { flex-direction: row; align-items: center; flex-wrap: wrap; }
+}
+@container look (max-width: 620px) {
+  .ib-look-body { padding: 14px; gap: 6px; }
+  .ib-look-copy { display: flex; gap: 10px; }
+  .ib-look-copy h2 { font-size: var(--ib-fs-17, 17px); }
+  .ib-look .ib-co-btn { min-height: 42px; padding-inline: 7px; }
+  .ib-look-field textarea { font-size: 16px; }
+  .ib-look .ib-look-foot { bottom: 0; top: auto !important; }
+}
+.pn-inbox :is(.ib-look, .ib-goal) .ib-co-btn { border: none; background-color: transparent; color: var(--muted-foreground); }
+.pn-inbox :is(.ib-look, .ib-goal) .ib-goal-switch button[aria-pressed=true] { background: var(--muted); color: var(--foreground); }
+.ib-look-foot[data-decision-nav] { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px; }
+[data-decision-nav] .ib-look-field { flex: 1; position: relative; min-width: 0; }
+[data-decision-nav] .ib-look-field textarea { width: 100%; display: block; padding: 11px 42px 11px 18px; border-radius: 22px; background: var(--ib-ground, var(--background)); color: var(--foreground); resize: none; font-size: var(--ib-fs-14, 14px); line-height: 22px; field-sizing: content; max-height: 18dvh; }
+@container look (max-width: 560px) {
+  .ib-look-foot[data-decision-nav] { flex-wrap: wrap; padding: 9px; }
+  [data-decision-nav] .ib-look-field { order: -1; flex-basis: 100%; }
+  [data-decision-nav] .ib-look-field textarea { font-size: 16px; }
+  [data-decision-nav] .ib-look-go { flex: 1; }
+  [data-decision-nav] .ib-co-btn { min-height: 44px; }
+}
+.pn-inbox a.ib-review-thread { align-self: start; color: var(--primary); font-size: var(--ib-fs-13-5, 13.5px); overflow-wrap: anywhere; text-decoration: none; }
+.pn-inbox .ib-look-copy h2 a.ib-review-thread { font: inherit; color: inherit; }
+.ib-review-thread svg { display: inline; vertical-align: baseline; color: var(--primary); }
+.pn-inbox a.ib-review-thread:hover { text-decoration: underline; text-underline-offset: 3px; }

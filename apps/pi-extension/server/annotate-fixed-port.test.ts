@@ -5,15 +5,12 @@ import { startServerWithSelfPreemption } from "../plannotator-browser.ts";
 import { startAnnotateServer } from "./serverAnnotate.ts";
 
 // With PLANNOTATOR_PORT set, Pi binds every review on the same port.
-// Bun disables the embedded terminal but must still handle occupied ports
-// and self-preemption. Regression #1733: attaching the terminal WebSocket
-// server before listen re-emitted EADDRINUSE as an unhandled error.
+// A busy port must report EADDRINUSE so self-preemption can retry (#1733).
 
 const envKeys = [
 	"PLANNOTATOR_PORT",
 	"PLANNOTATOR_REMOTE",
 	"PLANNOTATOR_DATA_DIR",
-	"PLANNOTATOR_AGENT_TERMINAL_REMOTE",
 ] as const;
 const environment = createTestEnvironment(envKeys, "plannotator-pi-annotate-fixed-port-");
 
@@ -44,9 +41,6 @@ describe("Pi annotate on a fixed local port", () => {
 
 		const first = await startAnnotateServer(annotateOptions("first"));
 		try {
-			const plan = await fetch(`${first.url}/api/plan`).then((res) => res.json());
-			expect(plan.agentTerminal).toMatchObject({ enabled: false, reason: "pty-unavailable" });
-
 			await expect(startAnnotateServer(annotateOptions("second"))).rejects.toThrow(
 				`Port ${process.env.PLANNOTATOR_PORT} in use`,
 			);
@@ -81,7 +75,6 @@ describe("Pi annotate on a fixed local port", () => {
 			expect(second.port).toBe(port);
 			const plan = await fetch(`${second.url}/api/plan`).then((res) => res.json());
 			expect(plan.plan).toBe("# second");
-			expect(plan.agentTerminal).toMatchObject({ enabled: false, reason: "pty-unavailable" });
 		} finally {
 			second.stop();
 			first.stop();

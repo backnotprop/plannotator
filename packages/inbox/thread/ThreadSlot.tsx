@@ -12,13 +12,14 @@ import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
 import { fullExitFile, fullFromSide } from '../fullScreenOrigin';
 import { useHeldThread } from '../data/queries/thread';
-import type { HeldThread } from '../data/apply/record';
+import { useSkillScope } from '../data/skillScope';
 import { drawnSection } from '../held';
 import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
 import { useFarStepsReread } from './useFarStepsReread';
 import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
-import { MAIN_PANE, type PaneId } from '../panes/model';
+import { VISIT_PANE } from '../panes/coordinatorPane';
+import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { priorityAction } from '../priority';
@@ -29,27 +30,20 @@ import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
-import type { ThreadSlotHost } from './slotHost';
-import { projectPlusOn } from '../compose/model';
-
-export interface ThreadSlotProps {
-  paneId: PaneId;
-  /** The thread this pane shows (panes/model.ts), or null. */
-  threadId: string | null;
-  /** Only the active pane takes the thread keys and counts messages as seen. */
-  active: boolean;
-  /** On the page; false: mounted off it (panes/paneKeeper.tsx), so its thread is not on screen. Default true. */
-  shown?: boolean;
-  /** The thread as the window holds it for this pane; absent, the slot reads it from the cache itself. */
-  held?: HeldThread | null;
-  host: ThreadSlotHost;
-}
+import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
+import type { ThreadSlotProps } from './slotHost';
+import { useThreadSpace } from '../spaces/ThreadSpaceLink';
+import { projectPlusOn } from '../compose/model'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
+export type { ThreadSlotProps } from './slotHost';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
  * and its place on screen are its own, keyed by `paneId`; what it reads from the window it reads by thread id.
  */
-export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
+// A scheduled New message (Send later): its own quiet page until its time, then the thread it became.
+export const ThreadSlot = (props: ThreadSlotProps) => (isInboxLaterId(props.threadId) ? <LaterSlot threadId={props.threadId} host={props.host} /> : <ThreadSlotOf {...props} />);
+
+function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
   const { route, routeRef, phone, stack, full, fromCard, fileOpen, settings, machines, go, leave, close, listTitle } = host;
   // A pane that stops being the active one reads its thread itself and keeps showing what it showed.
   const shown = useRef<string | null>(null);
@@ -62,10 +56,12 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const owner = threadId ? machines.linked.find((m) => m.id === machineOf(threadId)) : undefined;
   const away = owner ? threadAwayLine(owner) : null;
   const awayWait = !!load && !(thread && thread.thread_id === threadId) && (((!!away || !!load.waiting) && load.state === 'failed') || load.state === 'refused');
-  const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending;
-  useEffect(() => {
-    if (ready) shown.current = threadId;
-  });
+  const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, markedCoordinatorChat(thread, threadId, settings));
+  const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending && coordinatorReady;
+  useEffect(() => void (ready && (shown.current = threadId)));
+  useEffect(() => laterOnEditedReply((id) => (host.setReplyFor(id), setTimeout(() => host.draftSignals.emit(id), 100))), [host]);
+  // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
+  useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -75,13 +71,11 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const reportScreen = () => {
     const state = onPage ? screen.current : null;
     host.panesOnScreen.set(paneId, state);
-    if (paneId === MAIN_PANE) host.setOpenThreadCovered(state?.covered ?? false);
+    if (onPage && (paneId === MAIN_PANE || paneId === VISIT_PANE)) host.setOpenThreadCovered(state?.covered ?? false);
   };
   const pageRef = useRef(onPage);
   useEffect(() => {
-    if (pageRef.current === onPage) return;
-    pageRef.current = onPage;
-    reportScreen();
+    if (pageRef.current !== onPage) (pageRef.current = onPage), reportScreen();
   });
   const onClose = fromCard ? host.backToCard : () => close({ ...route, thread: null, file: null });
   const side = threadId === route.thread && !machineOf(threadId) && !phone ? host.ask.side : undefined;
@@ -89,7 +83,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   useFarStepsReread(thread?.thread_id, (id) => host.stepsBus.emit(id));
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;
   // The thread's canvas (canvas/useThreadCanvas.tsx): over the whole window while open; its pens only while it is on.
-  const canvas = useThreadCanvas(thread, host);
+  // Beside its pen, Open space (spaces/ThreadSpaceLink.tsx).
+  const canvas = useThreadSpace(useThreadCanvas(thread, host), thread?.thread_id ?? null, settings, leave);
   // A thread that throws while it draws says so in the pane; the sidebar and the list stay (ui's RegionBoundary). Try
   // again mounts the pane afresh, which reads its reply draft back from the server (replyDraft.ts flushes on unmount).
   // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
@@ -99,7 +94,12 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
       {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
           and a stacked window keep the list until there is a thread to show, or the thread's machine is away. */}
-      {threadId && !ready && ((!phone && !stack.thread) || awayWait) && (
+      {onPage && threadId && !ready && host.chatPage && !load && (
+        <section className="ib-pane ib-pempty" aria-busy="true" data-co-opening="">
+          <span role="status">Opening coordinator…</span>
+        </section>
+      )}
+      {onPage && threadId && !ready && (host.chatPage ? !!load : (!phone && !stack.thread) || awayWait) && (
         <ThreadWait
           key={threadId}
           load={load}
@@ -115,7 +115,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onClose={onClose}
         />
       )}
-      {threadId && thread && ready && withCoordinator({ thread, phone, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
+      {threadId && thread && ready && withCoordinator({ thread, phone, host, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
         <ThreadPane
           notice={
             <>
@@ -162,16 +162,16 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
               ? {
                   on: stepsRead,
                   subscribe: host.stepsBus.subscribe,
-                  // The checklist head's Board icon (part 4): the card that links this thread, while the Board is on.
-                  boardCard: (() => {
-                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id) : null;
+                  // The checklist head's Board icon (part 4): the card of the checklist's session that links this thread, while the Board is on.
+                  boardCard: (session: string | null) => {
+                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id, session) : null;
                     if (!card) return null;
                     return {
                       title: card.title,
                       onOpen: () =>
                         fromCard === card.id ? host.backToCard() : go({ page: 'board', project: null, thread: null, board: 'lanes', card: card.id }),
                     };
-                  })(),
+                  },
                 }
               : null
           }
@@ -180,7 +180,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           snoozeBack={host.snoozeBack?.until ?? null}
           run={held && held.run !== undefined ? held.run : undefined}
           attachCommand={held && held.run !== undefined ? (held.attach_command ?? null) : null}
-          onRunChanged={() => void host.refreshThread(thread.thread_id)}
+          loadHistory={() => host.refreshThread(thread.thread_id, undefined, 'history')} onRunChanged={() => void host.refreshThread(thread.thread_id)}
           openedWith={open.openedWith?.threadId === thread.thread_id ? open.openedWith.ids : null}
           drawn={drawnSection(host.shown, thread.thread_id)}
           onMarkRead={(read) => void host.markRead(thread.thread_id, read)}
@@ -209,12 +209,12 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onMachineUpdate={pageOffersUpdates(settings) ? (id) => host.setMachineUpdateOpen({ id, snooze: false }) : undefined}
           outbox={threadOutbox(host.outbox, thread)}
           outboxAll={host.outbox}
-          onDismissOutbox={host.dismissOutbox}
+          onDismissOutbox={host.dismissOutbox} gone={!!load?.gone}
           replyRequest={host.replyFor}
           draftSignal={host.draftSignals.of(thread.thread_id)}
           filesSignal={host.filesSignals.of(thread.thread_id)}
           onReplyOpened={() => host.setReplyFor(null)}
-          onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} onReplyPartOutcome={canvas.outcome}
+          onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} sketchHeaderKey={canvas.headerKey} onReplyPartOutcome={canvas.outcome}
           replyPart={host.canvasReply?.threadId === thread.thread_id ? host.canvasReply : null}
           onReplyPartTaken={() => host.setCanvasReply(null)}
           onSide={side}
@@ -224,7 +224,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onQuestions={host.patchQuestions}
           onPickSaves={(ids, paneClosed) => host.onPickSaves(ids, paneClosed, threadId)}
           onChanged={host.afterWrite}
-          onTakenBack={(draft) => openTakenBack(draft, host.openCompose, host.afterWrite)}
+          onTakenBack={(draft) => (onClose(), openTakenBack(draft, host.openCompose, host.afterWrite))}
           onSentRead={async (model) => {
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
@@ -245,7 +245,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           links={route.artifacts === true && route.links === true}
           // Between the view's two sides: the same screen, so Back still returns to the thread.
           onLinks={(on) => writeRoute({ ...routeRef.current, links: on }, { replace: true })}
-          // Decision mode's one way in (thread only): from two of this thread's decisions up, and not while a
+          // Decision mode's one way in (thread only): from one of this thread's decisions up, and not while a
           // sitting is tucked into its pill (the pill's Resume is the way back to it).
           decide={host.decideInThread(thread.thread_id)}
           landing={

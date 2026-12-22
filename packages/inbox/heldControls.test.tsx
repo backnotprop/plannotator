@@ -15,7 +15,7 @@
  * is stubbed, no Inbox server. DOM-gated (DOM_TESTS=1), listed in tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, type ReactNode } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxPermissionQuestion, inboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { InboxMessageWire, InboxQuestion, InboxRun } from '@plannotator/core/inbox-types';
@@ -26,6 +26,7 @@ import { outboxRead } from './machines';
 
 const hasDom = typeof document !== 'undefined';
 const { PermissionCard, ARM_MS } = (hasDom ? await import('./components/PermissionCard') : {}) as typeof import('./components/PermissionCard');
+const { RunStopPlace, RunStopSlot } = (hasDom ? await import('./components/RunStop') : {}) as typeof import('./components/RunStop');
 const { RunLine } = (hasDom ? await import('./components/RunLine') : {}) as typeof import('./components/RunLine');
 const { SendToAnotherSession } = (hasDom ? await import('./compose/SendToAnotherSession') : {}) as typeof import('./compose/SendToAnotherSession');
 const { SavedLine } = (hasDom ? await import('./compose/ResumeSession') : {}) as typeof import('./compose/ResumeSession');
@@ -300,6 +301,32 @@ test.skipIf(!hasDom)("permission card's own Stop, held: a status (not \"Stop did
   outbox = new Map(outbox);
   await redraw();
   expect(changed).toBe(1);
+});
+
+test.skipIf(!hasDom)("a coordinator chat keeps Stop busy in its slot while the run line reports a held write for Laptop", async () => {
+  heldRoutes.set('/stop', 'ks');
+  function Chat() {
+    const [slot, setSlot] = useState<HTMLElement | null>(null);
+    return (
+      <>
+        <RunStopPlace value={slot}>
+          <div data-line="">
+            <RunLine coordinatorChat run={WORKING} canOpen={false} machine={LAPTOP_ID} machineName="Laptop" onChanged={() => void changed++} />
+          </div>
+        </RunStopPlace>
+        <RunStopSlot slot={setSlot} />
+      </>
+    );
+  }
+  changed = 0;
+  await mount(() => scoped(new Map(), <Chat />));
+  expect(document.querySelector('[data-line] [data-run-stop]')).toBeNull();
+  expect(document.querySelector('[data-run-stop-slot] [data-run-stop]')?.getAttribute('aria-label')).toBe('Stop');
+  await click('[data-run-stop]');
+  expect(postsTo('/stop').length).toBe(1);
+  expect(disabled('[data-run-stop-slot] [data-run-stop]')).toBe(true);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(document.querySelector('[data-line]')?.textContent).toContain(SENDING);
 });
 
 test.skipIf(!hasDom)("permission card's own Stop refused on Laptop: said once in red, Stop usable again", async () => {

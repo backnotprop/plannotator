@@ -87,7 +87,7 @@ test('the reply never reaches the Inbox: Send ends with the failure line, the wo
     // Never answered and never passed on: the connection died on the way.
     await page.route(REPLY, (_route: Route) => void (held += 1));
     await send(page).tap();
-    await expect(send(page)).toBeDisabled();
+    await expect(send(page)).toBeHidden(); // the box is away until the Send ends
     // Given up with no answer, the request may still be on its way: "may not have gone", never "was not sent".
     await expect(failure(page)).toHaveText(/^The reply may not have gone\. Send again: it looks for this one first, so it is not sent twice\./, { timeout: SEND_ENDS_MS });
     await expect(pane(page).locator('textarea')).toHaveValue(WORDS);
@@ -96,8 +96,8 @@ test('the reply never reaches the Inbox: Send ends with the failure line, the wo
     expect(await personReplies(thread)).toEqual([]);
     await page.unroute(REPLY);
     await send(page).tap();
-    await expect(pane(page).locator('textarea')).toHaveCount(0, { timeout: 15_000 });
-    expect(await personReplies(thread)).toEqual([WORDS]);
+    await expect.poll(() => personReplies(thread), { timeout: 15_000 }).toEqual([WORDS]);
+    await expect(pane(page).locator('textarea')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -115,8 +115,9 @@ test('the reply reaches the Inbox and only its answer is lost: Send ends, the re
       landed += 1; // and the phone never hears back
     });
     await send(page).tap();
-    await expect(send(page)).toBeDisabled();
-    await expect(pane(page).locator('textarea')).toHaveCount(0, { timeout: SEND_ENDS_MS });
+    await expect(send(page)).toBeHidden(); // the box is away until the Send ends
+    await expect(pane(page).locator('.ib-pfoot[data-sending-reply]')).toHaveCount(0, { timeout: SEND_ENDS_MS });
+    await expect(pane(page).locator('textarea')).toHaveCount(0);
     await expect(failure(page)).toHaveCount(0);
     expect(landed).toBe(1);
     expect(await personReplies(thread)).toEqual([WORDS]);

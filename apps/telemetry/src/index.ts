@@ -6,7 +6,6 @@ import { handleRequest } from "./handler";
 
 export default {
   fetch(req: Request, env: { DB: D1Database }): Promise<Response> {
-    // GET /totals is answered from the Cache API for 5 minutes (handler.ts).
-    return handleRequest(req, env, Date.now(), caches.default);
+    return handleRequest(req, env);
   },
 } satisfies ExportedHandler<{ DB: D1Database }>;

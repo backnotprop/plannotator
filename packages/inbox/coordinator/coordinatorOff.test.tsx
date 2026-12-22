@@ -10,7 +10,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { act, type ReactElement } from 'react';
+import { act, Profiler, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -77,8 +77,7 @@ test.skipIf(!hasDom)('off: no window piece asks for the record, not on a record 
   }
   await render(
     <>
-      <CoordinatorNav />
-      <CoordinatorNav place="group" />
+      <CoordinatorNav wrap={(fn) => fn} header={null} labelId="label" bodyId="body" closed={false} />
       {withCoordinator({ thread: thread('msg_chat'), phone: false, open: () => {} }, <Pane notice={null} />)}
     </>,
   );
@@ -147,10 +146,10 @@ test('the window loads no clear rules: the store takes them from the presence, w
     .filter((chain) => chain)
     .map((chain) => chain!.map((f) => relative(root, f)).join(' -> '));
   expect(reached).toEqual([]);
-  // The walk is real: the store and the sidebar's entry load with the window; the presence that clears does not.
+  // The walk is real: the store and the sidebar's entry load with the window; the chunk's own parts do not.
   expect(graph.has(join(import.meta.dir, 'coordinatorStore.ts'))).toBe(true);
   expect(graph.has(join(import.meta.dir, 'CoordinatorNav.tsx'))).toBe(true);
-  expect(graph.has(join(import.meta.dir, 'PresenceLines.tsx'))).toBe(false);
+  expect(graph.has(join(import.meta.dir, 'CoordinatorParts.tsx'))).toBe(false);
 });
 
 test.skipIf(!hasDom)('an ordinary thread pane is drawn once: no coordinator clock, and a record change elsewhere does not draw it again', async () => {
@@ -222,4 +221,31 @@ test.skipIf(!hasDom)('the page hides its own chat only; another chat closing its
   await nextFrame();
   expect(document.querySelector('[data-coordinator-page]')).toBeNull();
   expectFocusOn(more, 'the chat\'s "…", after Stop coordinator');
+});
+
+test.skipIf(!hasDom)("an ordinary thread's real pane is not drawn again when a coordinator's record changes", async () => {
+  const { resetCoordinatorsForTest, setCoordinatorsForTest } = await import('./coordinatorStore');
+  const { ThreadPane } = await import('../components/Thread');
+  resetCoordinatorsForTest();
+  watchRequests();
+  setCoordinatorsForTest(true, [coordinator()]);
+  const plain: InboxThread = {
+    thread_id: 'msg_plain', subject: 'Release notes', thread_name: 'Notes', resolved_at: null,
+    project: { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-11-01T10:00:00.000Z' },
+    messages: [{ id: 'msg_plain', project_id: 'prj_1', thread_id: 'msg_plain', reply_to: null, author: { kind: 'agent', host: 'claude-code', session: 'ses_plain', name: null }, subject: 'Release notes', body: 'The notes are ready.', created_at: '2026-11-01T10:10:00.000Z', resolved_at: null, idempotency_key: null, wakes: true }],
+  };
+  let draws = 0;
+  await render(
+    <Profiler id="pane" onRender={() => void draws++}>
+      <ThreadPane thread={plain} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+    </Profiler>,
+  );
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+  const before = draws;
+  expect(before).toBeGreaterThan(0);
+  await act(async () => setCoordinatorsForTest(true, [{ ...coordinator(), name: 'Night desk' }]));
+  expect(draws).toBe(before);
+  act(() => root?.unmount());
+  root = null;
+  resetCoordinatorsForTest();
 });

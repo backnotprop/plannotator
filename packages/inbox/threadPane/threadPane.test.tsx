@@ -246,8 +246,8 @@ test.skipIf(!hasDom)('the header button: none on a thread with nothing for the p
   await render(THREAD);
   const button = paneButton()!;
   expect(button).not.toBeNull();
-  // One open question (Codex's); the permission prompt is not counted.
-  expect(button.querySelector('[data-thread-pane-count]')?.textContent).toBe('1');
+  // One open question (Codex's); the permission prompt is not counted. The count rides the icon and its name.
+  expect(button.querySelector('[data-thread-pane-count]')!.textContent).toBe('1');
   expect(button.getAttribute('aria-label')).toBe('Work and decisions, 1 waiting on you');
   expect(button.getAttribute('aria-pressed')).toBe('false');
   expect(button.hasAttribute('aria-keyshortcuts')).toBe(false);
@@ -265,6 +265,20 @@ test.skipIf(!hasDom)('the header button: none on a thread with nothing for the p
   // Pressed again, it closes.
   await press(button);
   expect(pane()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a prompt written in markdown reads as its plain words in Waiting on you and Decided, never its marks', async () => {
+  const boldPick = (prompt: string) => [':::question', prompt, '', '- [ ] **Oldest** first', '- [ ] Newest first', ':::'].join('\n');
+  const boldAnswered = (q: InboxQuestion): InboxQuestion => ({ ...answered(q), answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['**Oldest** first'] } });
+  await render({
+    ...THREAD,
+    messages: [message(1, CLAUDE, boldPick('**Replay the `oldest` writes first?**'), boldAnswered), message(2, { kind: 'person' }, 'Oldest first.'), message(3, CODEX, pick('**Which [fixtures](docs/fixtures.md) ship?**'))],
+  } as InboxThread);
+  await press(paneButton());
+  expect(q('[data-thread-pane-list="waiting"] .ib-tp-prompt')?.textContent).toBe('Which fixtures ship?');
+  await press(q('[data-thread-pane-tab="decided"]'));
+  expect(q('[data-thread-pane-list="decided"] .ib-tp-q')?.textContent).toBe('Replay the oldest writes first?');
+  expect(q('[data-thread-pane-list="decided"] .ib-tp-a')?.textContent).toBe('Oldest first');
 });
 
 test.skipIf(!hasDom)('a tab past 99 draws "99+" (a row\'s rule), its name keeps the exact count; each label holds its own words, the width it takes when chosen', async () => {
@@ -548,7 +562,7 @@ test.skipIf(!hasDom)('a question picked in the draft stays listed as Draft but i
   const foot = q('section.ib-pane [data-open-questions]')!;
   // The foot: Codex's open question and the permission prompt; the draft pick is the draft's.
   expect(Number(foot.getAttribute('data-oq-n')) + Number(foot.getAttribute('data-oq-actions'))).toBe(2);
-  expect(paneButton()!.querySelector('[data-thread-pane-count]')?.textContent).toBe('1');
+  expect(paneButton()!.getAttribute('aria-label')).toBe('Work and decisions, 1 waiting on you');
   await press(paneButton());
   expect(q('[data-thread-pane-tab="waiting"] .ib-tp-n')?.textContent).toBe('1');
   const rows = [...document.querySelectorAll('[data-thread-pane-list="waiting"] [data-thread-pane-item]')].map((el) => el.textContent ?? '');
@@ -743,7 +757,7 @@ test.skipIf(!hasDom)('a phone\'s bar short of room gives the button to the ⋯ s
   escape(q('[data-thread-menu]')!);
   await settle();
   // The bar gave it away (headFit.ts `pane`; happy-dom lays nothing out, so the step is set by hand).
-  head.setAttribute('data-fit', 'tight count pane');
+  head.setAttribute('data-fit', 'tight pane');
   await press(more());
   const item = q('[data-thread-pane-menu-item]')!;
   expect(item).not.toBeNull();
@@ -760,7 +774,7 @@ test.skipIf(!hasDom)('the sheet closing on a phone whose bar gave the button awa
   document.head.appendChild(style);
   try {
     await render(THREAD, { phone: true });
-    q('section.ib-pane .ib-phead')!.setAttribute('data-fit', 'tight count pane');
+    q('section.ib-pane .ib-phead')!.setAttribute('data-fit', 'tight pane');
     await press(q('section.ib-pane [data-thread-more]'));
     await press(q('[data-thread-pane-menu-item]'));
     expectFocusOn(q('[data-thread-pane-tab="waiting"]'), 'Waiting on you, opened from the ⋯ sheet');
@@ -829,7 +843,7 @@ test.skipIf(!hasDom)("switched off on a phone: no item in the ⋯ sheet, even on
   await render(THREAD, { phone: true });
   expect(anyOfThePane()).toBeNull();
   // As a narrow bar's fit would have it with the switch on (happy-dom lays nothing out, so it is set by hand).
-  q('section.ib-pane .ib-phead')!.setAttribute('data-fit', 'tight count pane');
+  q('section.ib-pane .ib-phead')!.setAttribute('data-fit', 'tight pane');
   await press(q('section.ib-pane [data-thread-more]'));
   expect(q('[data-thread-menu]')).not.toBeNull();
   expect(anyOfThePane()).toBeNull();

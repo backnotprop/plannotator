@@ -35,10 +35,9 @@ import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts
 import { createRequestHostGuard } from "./request-host-guard.ts";
 import { refuseCrossOriginWrite } from "./request-origin-guard.ts";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "../generated/review-draft.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGuideSharingEnabled, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "../generated/feedback-archive.ts";
-import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
 import { getExtraMarkdownExtensions } from "../generated/resolve-file.ts";
 
 export type {
@@ -267,10 +266,12 @@ import { CallFlowInstallCoordinator, callFlowInstallOriginAllowed } from "../gen
 import type { CallFlowInstallCoordinatorOptions } from "../generated/call-flow-install.ts";
 import { parseCallFlowInstallRequest, resolveCallFlowInstallTargets } from "../generated/call-flow-languages.ts";
 import type { CallFlowResponse } from "../generated/call-flow-types.ts";
-import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill } from "../generated/review-skill-loader.ts";
+import { describeEnableSkillError, resolveRequestedReviewProfile, listAllSkills, listReviewProfiles, enableReviewSkill, repoKeyOf } from "../generated/review-skill-loader.ts";
+import { decodeSkillId, NO_REVIEW_SUBJECT, type ReviewSubject } from "../generated/skill-sources.ts";
 import { readGuideInstructions, writeGuideInstructions } from "../generated/guide-instructions-store.ts";
 import {
 	BUILTIN_DEFAULT_PROFILE,
+	profileHasCustomSection,
 	type ReviewProfilesResponse,
 } from "../generated/review-profiles.ts";
 import {
@@ -299,9 +300,7 @@ import {
 
 // Node equivalent of Bun.which(cmd) — used to pick a guide repair engine
 // (prefer whichever schema-enforced CLI is on PATH). Imported as
-// `commandExists` from agent-jobs.ts's `whichCmd` (single source of truth;
-// the other pre-existing copies in ai-runtime.ts / agent-terminal are left
-// alone — out of scope here).
+// `commandExists` from agent-jobs.ts's `whichCmd`.
 
 /** Detect if running inside WSL (Windows Subsystem for Linux) */
 function detectWSL(): boolean {
@@ -1040,6 +1039,14 @@ export async function startReviewServer(options: {
 		if (workspace) return workspace.root;
 		return resolveVcsCwd(currentDiffType as DiffType, options.gitContext?.cwd) ?? options.gitContext?.cwd ?? undefined;
 	}
+	function skillSubject(): ReviewSubject {
+		const git = options.gitContext;
+		if (isPRMode || isStaticPatchMode || workspace || !git) return NO_REVIEW_SUBJECT;
+		const tree = resolveVcsCwd(currentDiffType as DiffType, git.cwd);
+		if (!tree) return NO_REVIEW_SUBJECT;
+		const repo = tree === git.cwd ? git.root ?? tree : tree;
+		return { kind: "local", repo, key: repoKeyOf(repo) };
+	}
 	function resolveAgentCwd(): string {
 		if (workspace) return workspace.root;
 		if (options.worktreePool && prMeta) {
@@ -1413,7 +1420,7 @@ export async function startReviewServer(options: {
 			// non-default id (renamed/removed skill, stale cookie, malformed request)
 			// never silently downgrades to the default — explicit selection is
 			// authoritative at this boundary.
-			const reviewProfile = resolveRequestedReviewProfile(requestedProfileId);
+			const reviewProfile = resolveRequestedReviewProfile(requestedProfileId, skillSubject());
 
 			const diffContext: AgentJobInfo["diffContext"] | undefined = workspacePrompt
 				? { mode: String(launchDiffType), worktreePath: null }
@@ -1619,7 +1626,7 @@ export async function startReviewServer(options: {
 			// A custom review skill carries its own instructions and becomes the whole
 			// prompt; strip the default framing prose from the user message so only the
 			// git/PR context remains. The default review keeps today's message verbatim.
-			const isCustomReview = reviewProfile.source === "user";
+			const isCustomReview = profileHasCustomSection(reviewProfile);
 			const userMessage = workspacePrompt
 				? buildAgentReviewUserMessageForTarget({
 						kind: "workspace",
@@ -1853,8 +1860,7 @@ export async function startReviewServer(options: {
 			}
 		},
 	});
-	const sharingEnabled =
-		options.sharingEnabled ?? resolveSharingEnabled(loadConfig());
+	const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled);
 	// Session-constant capability advert; rides every diff payload (see the
 	// option's doc). Absent option = false, so old callers advertise honestly.
 	const approvalNotesSupported = options.approvalNotesSupported === true;
@@ -2019,10 +2025,8 @@ export async function startReviewServer(options: {
 	const sourceKindAdvert = isStaticPatchMode
 		? ({ sourceKind: "patch" } as const)
 		: ({} as Record<string, never>);
-	const shareBaseUrl =
-		(options.shareBaseUrl ?? process.env.PLANNOTATOR_SHARE_URL) || undefined;
-	const pasteApiUrl =
-		(options.pasteApiUrl ?? process.env.PLANNOTATOR_PASTE_URL) || undefined;
+	const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
+	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 	let reviewDecided = false;
 	const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
 	let resolveDecision!: (result: {
@@ -2397,7 +2401,7 @@ export async function startReviewServer(options: {
 			const config = loadConfig();
 			const existing = (await guideStore.locateEnvelope(jobId))?.envelope.share;
 			json(res, {
-				enabled: resolveSharingEnabled(config),
+				enabled: resolveGuideSharingEnabled(config),
 				serviceUrl: resolveGuideShareUrl(config),
 				...(existing ? { existing: { url: existing.url, createdAt: existing.createdAt } } : {}),
 			});
@@ -2416,7 +2420,7 @@ export async function startReviewServer(options: {
 			const config = loadConfig();
 			const serviceUrl = resolveGuideShareUrl(config);
 			if (req.method === "POST") {
-				if (!resolveSharingEnabled(config)) {
+				if (!resolveGuideSharingEnabled(config)) {
 					json(res, { error: "sharing disabled" }, 403);
 					return;
 				}
@@ -3945,7 +3949,7 @@ export async function startReviewServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; reviewDefaults?: Record<string, { defaultDiffType?: string }>; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; reviewAnalysis?: Record<string, unknown>; packageChanges?: unknown; conventionalComments?: boolean };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; reviewDefaults?: Record<string, { defaultDiffType?: string }>; theme?: Record<string, unknown>; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; reviewAnalysis?: Record<string, unknown>; packageChanges?: unknown; conventionalComments?: boolean };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -3961,7 +3965,6 @@ export async function startReviewServer(options: {
 				}
 				if (body.reviewDefaults !== undefined) toSave.reviewDefaults = body.reviewDefaults;
 				if (body.theme !== undefined) toSave.theme = body.theme;
-				if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
 				if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
 				if (typeof body.updateCheck === "boolean") toSave.updateCheck = body.updateCheck;
 				// The agent tool switch: boolean only; it applies to the next session.
@@ -4022,46 +4025,30 @@ export async function startReviewServer(options: {
 			// Custom reviews discovery. Reloaded per request, no file watching.
 			// Catalog only — directory listing, no SKILL.md bodies read here.
 			// Bodies are read at launch, for the one selected skill.
-			const body: ReviewProfilesResponse = {
-				profiles: [
-					{
-						id: BUILTIN_DEFAULT_PROFILE.id,
-						label: BUILTIN_DEFAULT_PROFILE.label,
-						source: BUILTIN_DEFAULT_PROFILE.source,
-						default: BUILTIN_DEFAULT_PROFILE.default,
-					},
-					...discoverCuratedSkills().map((s) => ({
-						id: `skill:${s.name}`,
-						label: s.name,
-						source: "user" as const,
-						sourcePath: s.sourcePath,
-					})),
-				],
-			};
+			const body: ReviewProfilesResponse = { profiles: listReviewProfiles(skillSubject()) };
 			json(res, body);
 		} else if (url.pathname === "/api/agents/skills" && req.method === "GET") {
 			// All discovered skills for the "add a review" picker, each flagged
 			// with whether it is already enabled.
-			json(res, { skills: listAllSkills() });
+			json(res, { skills: listAllSkills(skillSubject()) });
 		} else if (url.pathname === "/api/agents/review-skills" && req.method === "POST") {
 			// Enable a skill as a review (curation write to review-skills.json).
-			let name: unknown;
+			let id: unknown;
 			try {
 				const body = await parseBody(req);
-				name = body.name;
+				id = body.id;
 			} catch {
 				json(res, { error: "Invalid JSON" }, 400);
 				return;
 			}
-			if (typeof name !== "string" || name.length === 0) {
-				json(res, { error: "`name` is required." }, 400);
+			const decoded = typeof id === "string" ? decodeSkillId(id) : null;
+			if (!decoded?.ok) {
+				json(res, { error: "`id` must be a skill id from /api/agents/skills." }, 400);
 				return;
 			}
-			try {
-				json(res, enableReviewSkill(name));
-			} catch (err) {
-				json(res, { error: err instanceof Error ? err.message : "Could not enable review." }, 400);
-			}
+			const result = enableReviewSkill(decoded.id, skillSubject());
+			if (result.ok) json(res, { enabled: result.enabled });
+			else json(res, { error: describeEnableSkillError(result.error) }, 400);
 		} else if (url.pathname === "/api/agents/guide-instructions" && req.method === "GET") {
 			// Guided Review standing instructions (#1265) — server-owned, stored in
 			// the data dir like review-skills.json. Guide launches apply the stored

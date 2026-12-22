@@ -141,7 +141,15 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       }
     : null;
   const chosen = cards.filter((card) => picked.has(card.id));
-  const focusSelect = () => requestAnimationFrame(() => page.current?.querySelector<HTMLElement>('[data-board-select]')?.focus());
+  // A frame requested from the network callback can beat the commit and try
+  // to focus the disabled Done button. Wait until Select is back in the header.
+  const returnToSelect = useRef(false);
+  useEffect(() => {
+    if (selecting || !returnToSelect.current) return;
+    returnToSelect.current = false;
+    const frame = requestAnimationFrame(() => page.current?.querySelector<HTMLElement>('[data-board-select="select"]')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [selecting, page]);
   /** The toast says it where there is one (its live region, with Undo); the Board's own live region only otherwise. */
   const tell = (toast: Omit<InboxToastModel, 'id'>, said: string) => (input.onToast ? input.onToast(toast) : input.setSaid(said));
 
@@ -152,8 +160,8 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     const refused = bulkMoveRefusal(chosen, input.machineNames);
     if (refused) return input.setFailed(refused);
     const finish = () => {
+      returnToSelect.current = true;
       leave();
-      focusSelect();
     };
     // One computer holds them all (bulkMoveRefusal): this one, or a linked one through its forward.
     const machine = chosen.length > 0 ? farMachine(chosen[0]!) : null;

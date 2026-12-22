@@ -53,3 +53,11 @@ test('a working agent works on the thread it moved in last, not on every thread 
   expect(agentWorksHere(older, [older, newer], agents, session)).toBe(false);
   expect(agentWorksHere(newer, [older, newer], [{ session: 'ses_a', state: 'idle' }], session)).toBe(false);
 });
+
+test('an agent at rest that still waits on background work it started: the chip says Waiting, in full what and how long; Working wins while it works, what waits on the person wins over both', () => {
+  const waiting_on = { what: 'Run the boat tests', since: '2026-12-05T09:52:00.000Z', more: 1 };
+  expect(threadRefState(row('a', { section: 'sent', waiting_on }), NOW)).toEqual({ kind: 'background', short: 'Waiting', words: 'Waiting on Run the boat tests and 1 more · 8 min' });
+  expect(threadRefState(row('a', { section: 'sent', waiting_on: { ...waiting_on, since: '2026-12-05T09:59:30.000Z', more: 0 } }), NOW).words).toBe('Waiting on Run the boat tests');
+  expect(threadRefState(row('a', { run: 'working', waiting_on }), NOW).short).toBe('Working');
+  expect(threadRefState(row('a', { section: 'waiting', questions: asks(1), waiting_on }), NOW).kind).toBe('wait');
+});

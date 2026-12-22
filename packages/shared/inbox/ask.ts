@@ -164,6 +164,7 @@ const threadOfFile = (name: string): string => name.split(".", 1)[0]!;
 
 /** What the chat list needs of a conversation: the agent of its last turn, when anything last happened, a new answer. */
 export interface InboxAskSummary {
+  session: string;
   host: string | null;
   at: string;
   unread: boolean;
@@ -178,6 +179,7 @@ export function inboxAskSummary(conversation: InboxAskConversation | null): Inbo
   const seen = Date.parse(conversation.seen_at ?? "");
   return {
     host: last.host,
+    session: last.session,
     at: new Date(newest(conversation.turns.flatMap(times))).toISOString(),
     unread: Number.isFinite(answered) && (!Number.isFinite(seen) || answered > seen),
   };

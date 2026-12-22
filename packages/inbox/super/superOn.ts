@@ -5,7 +5,7 @@
  * thread's top line, the row menu's items and the dialog. Off, none of them draws, reads or listens, and the
  * window is as it was, even for rows a server still marks with `super`.
  */
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import type { SettingsModel } from '../api';
 
 let on = false;
@@ -28,7 +28,8 @@ export const superOnNow = (): boolean => on;
 /** App: the settings read's switch, adopted after the draw; and whether this page reached the Inbox over the tailnet. */
 export function useSuperOnFromSettings(settings: Pick<SettingsModel, 'experimental' | 'via'> | null): void {
   const next = settings?.experimental?.super?.on === true;
-  useEffect(() => adoptSuperOn(next), [next]);
+  // Before paint: the Routines slot draws the group, never a frame of the Routines row.
+  useLayoutEffect(() => adoptSuperOn(next), [next]);
   const far = settings?.via === 'tailnet';
   useEffect(() => adoptSuperTailnet(far), [far]);
 }

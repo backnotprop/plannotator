@@ -15,6 +15,7 @@
  * takes the Full screen button, by Tab, which is a choice that is saved.
  */
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { createKeyboardWorld, type KeyboardWorld } from './inbox-keyboard-world';
@@ -314,12 +315,9 @@ test('S1: deep work in one thread, a detour, and back', async () => {
   await expect(messageOf(4)).not.toHaveAttribute('data-open', /.*/);
   await at('Enter folds 4', { focus: headOf(4), address: addr(rollout), view: 'thread' });
 
-  const expandAll = page.locator('section.ib-pane [data-expand-all]');
-  await tabTo(expandAll, { back: true });
-  await press('Enter');
+  await openEveryMessage(page.locator('section.ib-pane'));
   await expect.poll(foldedCount).toBe(0);
   await expect(articles()).toHaveCount(8);
-  await at('Expand all', { focus: expandAll, address: addr(rollout), view: 'thread' });
 
   await moveTo(headOf(7));
   await at('back on 7', { focus: headOf(7), address: addr(rollout), view: 'thread' });
@@ -600,11 +598,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Escape');
   await at('map closed', { focus: pane(), address: addr(checkout, { view: 'side' }), view: 'side' });
 
-  // Show keys on buttons off, then Single-key shortcuts off, in Settings; Escape comes back each time.
+  // Show keys on buttons is off by default; Single-key shortcuts off in Settings; Escape comes back each time.
   await press('g', 's');
   await at('G S', { focus: settingsHeading(), address: /^#settings/, view: 'settings' });
   await tabTo(page.locator('[data-settings-key-hints]'));
-  await press('Space');
   await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'false');
   await tabTo(page.locator('[data-settings-single-keys]'), { back: true });
   await press('Space');
@@ -653,9 +650,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Space');
   await tabTo(page.locator('[data-settings-key-hints]'));
   await press('Space');
+  // On: no button here draws a keycap now (Search is an icon, its keys in its tip), so the switch is the proof.
+  await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await focusHeld();
-  await expect(keycaps().first()).toBeVisible();
   await press('g', 'i');
   await at('G I works again', { focus: firstRow(), address: addr(null), view: 'list' });
 
@@ -825,18 +823,16 @@ test('J2: read a thread and its files, and come back to exactly where you were',
   await press('f');
   await at('F', { focus: pane(), address: addr(checkout, { view: 'full' }), view: 'full' });
   expect(await fileName()).toBe(stepped);
-  // The tooltips name F once, where it does the same: full screen came from beside the thread, so Side by side, not ×.
+  // The exit now carries both shortcuts when it returns to side by side.
   const fHint = page.locator('[data-shortcut-hint="inbox-thread.fullScreen"]').filter({ visible: true });
-  await tabTo(page.locator('[data-full-view-exit="exit"]'));
-  await expect(fHint).toHaveCount(1);
   await tabTo(page.locator('[data-full-view-close]'));
   await expect(page.locator('[data-shortcut-hint$=".escape"]').filter({ visible: true })).toHaveCount(1);
-  await expect(fHint).toHaveCount(0);
+  await expect(fHint).toHaveCount(1);
   await press('f');
-  // Back beside the thread as Escape comes back (#2245): focus on the file's Side by side.
-  await at('F again', { focus: pane().locator('[data-view-side]'), address: addr(checkout, { view: 'side' }), view: 'side' });
+  // Back beside the thread as Escape comes back (#2245): focus on Full screen.
+  await at('F again', { focus: pane().locator('[data-full-screen-toggle]'), address: addr(checkout, { view: 'side' }), view: 'side' });
   expect(await fileName()).toBe(stepped);
-  // The view switch's Full screen tooltip names F.
+  // The Full screen tooltip names F.
   await tabTo(pane().locator('[data-full-screen-toggle]'));
   await expect(fHint).toHaveCount(1);
 
@@ -892,8 +888,20 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   await at('draft kept', { focus: page.locator('section.ib-pane [data-edit-draft]'), address: addr(stopped), view: 'thread' });
   await press('r');
   await expect(box).toHaveValue('e r o j k n ? / g i');
-  await press('ControlOrMeta+Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  const compose = page.getByRole('dialog', { name: /New message/ });
+  await page.keyboard.type('abc');
+  await expect(compose).toBeHidden();
+  // A `/` inside words that go on is one of them.
+  await page.keyboard.type('a/b');
+  await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
+  // Even unbound letters keep shortcuts quiet when typing outlasts the initial pause.
+  await page.keyboard.type('xxxxxxc', { delay: 130 });
+  await expect(compose).toBeHidden();
   await at('sent', { focus: articles().last().locator('[data-fold-head]'), address: addr(stopped), view: 'thread' });
+  await page.waitForTimeout(750);
+  await press('c');
+  await expect(compose).toBeVisible();
 });
 
 test('J4: search with / and open a result', async () => {
@@ -1018,12 +1026,15 @@ test('J7: the shortcut map, from anywhere', async () => {
   await expect(item).toBeFocused();
   await press('Enter');
   await expect(map()).toBeVisible();
+  // Show keys on buttons starts off (its default); the map's switch turns it on, and the keycaps appear.
   await tabTo(map().locator('[data-map-hints]'));
-  await press('Space');
   await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'false');
+  await expect(keycaps()).toHaveCount(0);
+  await press('Space');
+  await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await at('map closed', { focus: button, address: addr(checkout), view: 'thread' });
-  await expect(keycaps()).toHaveCount(0);
+  await expect(keycaps().first()).toBeVisible();
   expect(await page.evaluate(() => history.length), 'the map from the Help menu adds no history').toBe(beforeButton);
 });
 
@@ -1048,8 +1059,9 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   await expect(map()).toHaveCount(0);
   await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
   await expect(page.locator('[data-toast-undo]')).toHaveCount(0);
-  // Single-key keycaps are not drawn; ⌘K's still is.
+  // Single-key keycaps are not drawn; the Search entry names only its chord now (`/` is a single key).
   expect(await keycaps().evaluateAll((caps) => caps.map((c) => c.getAttribute('data-keycap')).filter((k) => k && /^[A-Z?/[\]]$/.test(k)))).toEqual([]);
+  await expect(page.locator('.ib-side [data-open-search]')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
   await press('ControlOrMeta+k');
   await expect(searchInput()).toBeFocused();
   await press('Escape');
@@ -1147,7 +1159,7 @@ async function singleKeysDoNothing(p: Page): Promise<void> {
   await expect(map, '? opens the map').toBeVisible();
   await expect(map.locator('[data-map-row="inbox-app.openMap"]'), 'the map lists ?').toHaveCount(1);
   const caps = await map.locator('[data-map-row] kbd').allInnerTexts();
-  expect(caps.filter((cap) => /^[^\s⌘]$/.test(cap.trim()) && !['?', '↑', '↓', '←', '→', '↵'].includes(cap.trim())), 'the map lists no single key that does nothing here').toEqual([]);
+  expect(caps.filter((cap) => /^[^\s⌘]$/.test(cap.trim()) && !['?', '1', '9', '↑', '↓', '←', '→', '↵'].includes(cap.trim())), 'the map lists no single key that does nothing here (1–9 pick in decision mode)').toEqual([]);
   for (const action of ['inbox-thread.reply', 'inbox-thread.markRead', 'inbox-thread.undo', 'inbox-thread.nextThread']) {
     await expect(map.locator(`[data-map-row="${action}"]`), `no ${action} row`).toHaveCount(0);
   }

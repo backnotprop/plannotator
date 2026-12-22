@@ -1,5 +1,5 @@
 /**
- * Syntax highlighting, made ready in idle time after the window's first paint
+ * Syntax highlighting, made ready in idle time once the window has settled (its list and open thread drawn, the line quiet)
  * (#2593). The window's scripts are code-split (build/pack-inbox.ts): Pierre's
  * shared highlighter, its themes and each grammar are chunks the Inbox serves.
  * A thread read waits for its fences' grammars before it draws
@@ -19,6 +19,7 @@ import { useFenceTheme } from '@plannotator/ui/hooks/useFenceTheme';
 import { ensureHighlight } from '@plannotator/ui/utils/codeHighlight';
 import { resolveFenceTheme, resolveSyntaxTheme } from '@plannotator/ui/utils/syntaxTheme';
 import { setDiffThemes, setThreadFenceTheme } from '../threadDrawReady';
+import { windowSettled } from '../lazyParts';
 
 /** The grammar attached with the themes: small, and common in agents' messages. */
 const WARM_LANG = 'json';
@@ -40,12 +41,22 @@ export function WarmCodeHighlight() {
         for (const mode of ['light', 'dark'] as const) void ensureHighlight(WARM_LANG, resolveFenceTheme(colorTheme, mode));
       });
     };
-    if (typeof requestIdleCallback === 'function') {
-      const id = requestIdleCallback(warm, { timeout: 2000 });
-      return () => cancelIdleCallback(id);
-    }
-    const id = setTimeout(warm, 500);
-    return () => clearTimeout(id);
+    let cancel = () => {};
+    let live = true;
+    void windowSettled().then(() => {
+      if (!live) return;
+      if (typeof requestIdleCallback === 'function') {
+        const id = requestIdleCallback(warm, { timeout: 2000 });
+        cancel = () => cancelIdleCallback(id);
+        return;
+      }
+      const id = setTimeout(warm, 500);
+      cancel = () => clearTimeout(id);
+    });
+    return () => {
+      live = false;
+      cancel();
+    };
   }, [theme, colorTheme]);
   return null;
 }

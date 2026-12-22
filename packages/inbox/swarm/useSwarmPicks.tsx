@@ -56,6 +56,8 @@ export function useSwarmPicks(input: {
   nameOf: (target: ComposeTarget) => string | null;
   /** Swarm is on (swarmOn.ts); off, nothing is drawn and Send adds nothing. */
   on: boolean;
+  /** New message's Coordinator is ticked: drawn and sent as off, the other agents kept for when it is unticked. */
+  held?: boolean;
   /** The first pick in To, if it is a running session (and the linked computer's name it is on, if it is). */
   first: { session: string; machineKey: string; target: ComposeTarget; machineName: string | null } | null;
   /** A new session To starts at Send, on that computer: its agent's name, and the agent (its mark). */
@@ -78,16 +80,17 @@ export function useSwarmPicks(input: {
   const [picks, setPicks] = useState<SwarmPick[]>([]);
   const [open, setOpen] = useState(false);
   const firstSession = input.first?.session ?? null;
-  const anchor = input.on && (!!input.first || !!input.starting);
+  const keeps = input.on && (!!input.first || !!input.starting);
+  const anchor = keeps && !input.held;
   const on = carriesSwarm(input.words);
 
   // To emptied, or its pick is one of the others now: that one leaves the others.
   useEffect(() => {
     setPicks((had) => {
-      const kept = anchor ? had.filter((p) => p.target.session !== firstSession) : [];
+      const kept = keeps ? had.filter((p) => p.target.session !== firstSession) : [];
       return kept.length === had.length ? had : kept;
     });
-  }, [firstSession, anchor]);
+  }, [firstSession, keeps]);
 
   // The Gather once for a second agent added, and once for a new agent being started; then the badge rests. A phone's
   // To list changes its one agent too (a new session among them): only a second agent plays it there.
@@ -186,13 +189,8 @@ export function useSwarmPicks(input: {
     </span>
   );
 
-  /** A computer: after To's button, in To's row: Add an agent, then the badge. */
-  const row: ReactNode = input.phone ? null : (
-    <>
-      {add}
-      {badge}
-    </>
-  );
+  /** A computer: the badge, in To's row after To and its `+` (`deskTo`). */
+  const row: ReactNode = input.phone ? null : badge;
   /**
    * A phone's list. One agent in To and Swarm off: a row is To's own list's, a tap puts it in To and closes the list
    * (a `+` at a row's end adds it instead). Swarm on, or two or more agents: a tap adds or takes out, the list stays
@@ -233,7 +231,15 @@ export function useSwarmPicks(input: {
    * the stack after it on the same line.
    */
   const deskTo = (button: ReactNode): ReactNode => {
-    if (input.phone || picks.length === 0) return button;
+    if (input.phone) return button;
+    // To and its `+` are one piece of the row: a row too narrow for one line wraps around it, never between them.
+    const who = (to: ReactNode) => (
+      <span className="ib-swarm-who">
+        {to}
+        {add}
+      </span>
+    );
+    if (picks.length === 0) return who(button);
     const said = (target: ComposeTarget, machineKey: string) => {
       const name = input.nameOf(target);
       const words = toNamedWords(target, name, machineNameOf(machineKey));
@@ -274,13 +280,15 @@ export function useSwarmPicks(input: {
         ariaLabel={`To: ${words.slice(0, -1).join(', ')} and ${words.at(-1)}. Change`}
       />
     );
-    return input.first ? (
-      stack
-    ) : (
-      <>
-        {button}
-        {stack}
-      </>
+    return who(
+      input.first ? (
+        stack
+      ) : (
+        <>
+          {button}
+          {stack}
+        </>
+      ),
     );
   };
   /** The list closed (Escape, Back or a press outside): focus back on what opened it (the `+` or the stack), as To's own list does. */

@@ -51,6 +51,8 @@ import {
   worldEnv,
   type InboxWorld,
 } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -490,6 +492,28 @@ describe("linked machines, on three real Inboxes", () => {
       expect((await getJson(B, "/api/inbox/threads")).cursor).toBe(cursor);
     } finally {
       await agent.client.close().catch(() => {});
+    }
+  }, 60_000);
+
+  test("2c. the skill list's project skills come from the machine the thread's agent runs on, both ways (#3112)", async () => {
+    const put = (m: Machine, dir: string, name: string) => {
+      mkdirSync(join(m.w.project, dir, name), { recursive: true });
+      writeFileSync(join(m.w.project, dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${m.name}'s project.\n---\n\n# ${name}\n`);
+    };
+    put(A, ".claude/skills", "a-project-skill");
+    put(B, ".agents/skills", "b-project-skill");
+    const onA = await agentOn(A);
+    const onB = await agentOn(B);
+    try {
+      const fromA = await onA.send("Skills check on A.", { thread: "skills-a" });
+      const fromB = await onB.send("Skills check on B.", { thread: "skills-b" });
+      const names = async (m: Machine, path: string) => ((await getJson(m, path)).project_skills as Json[]).map((s) => s.name);
+      expect(await names(A, `/api/inbox/m/${B.id}/skills?thread=${fromB.thread_id}`)).toEqual(["b-project-skill"]);
+      expect(await names(B, `/api/inbox/m/${A.id}/skills?thread=${fromA.thread_id}`)).toEqual(["a-project-skill"]);
+      expect(await names(A, `/api/inbox/skills?thread=${fromA.thread_id}`)).toEqual(["a-project-skill"]);
+    } finally {
+      await onA.client.close().catch(() => {});
+      await onB.client.close().catch(() => {});
     }
   }, 60_000);
 
@@ -1712,8 +1736,9 @@ describe("an agent's snooze_thread of a linked machine's thread", () => {
       const onA = await mcp(a.port);
       clients.push(onA);
 
-      // A message that is not the thread's own id, on another machine: the refusal says which id it needs.
-      expect((await call(onA, reply.structuredContent.message_id, inSoon())).content[0]!.text).toContain("use the thread's id, not a message's");
+      // A message that is not the thread's own id, on another machine: its thread there, as send_message finds it.
+      expect((await call(onA, reply.structuredContent.message_id, inSoon())).content[0]!.text).toMatch(new RegExp(`^Thread ${reply.structuredContent.message_id} on .+ is snoozed until `));
+      expect((await call(onA, thread, null)).content[0]!.text).not.toStartWith("thread_not_found");
 
       // Away, a time that runs out before it is back: the person's own snooze and the agent's both end quietly.
       b.stop();
@@ -1940,9 +1965,10 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
   const list = async (port: number) => (await (await fetch(`${at(port)}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1`)).json()) as Json;
   /** The Starred rows of a merged list, each with the machine that holds it. */
   const starred = async (port: number) => ((await list(port)).pins as Json[]).map((row) => [row.thread_id, row.machine]);
+  // A's window: its Origin and the page's session (a bare call is an agent's).
   const post = async (port: number, path: string, body: Json) => {
     const health = (await (await fetch(`${at(port)}/api/inbox/health`)).json()) as Json;
-    return fetch(`${at(port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: health.serverSession, ...body }) });
+    return fetch(`${at(port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(port) }, body: JSON.stringify({ serverSession: health.serverSession, ...body }) });
   };
   let keys = 0;
   /** A's window writing to B through the forward, with the key the window adds. */
@@ -2850,13 +2876,14 @@ describe("linked machines through the forward, over the tailnet", () => {
       const again = await fetch(`${base}${route}`, { method: "POST", body: JSON.stringify({ serverSession: await w.sessionOf(w.a.port) }) });
       expect(await again.json()).toEqual({ ok: true, outcome: "joined" });
       expect(launches).toHaveLength(1);
-      // The binary is swapped and the install script runs on (skills, plugins): that machine reads ready, this window still says Updating, and nothing restarts.
+      // The binary is swapped and the install script runs on (skills, plugins): both machines still say Updating past the
+      // far machine's 2 s look at the binary, and nothing restarts.
       onDisk = "0.28.42";
       writeFileSync(binary, "new");
-      await waitFor("the far machine ready", async () => ((await (await fetch(`http://127.0.0.1:${w.b.port}/api/inbox/health`)).json()) as Json).update?.state === "ready", 6_000);
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 25; i++) {
+        expect(((await (await fetch(`http://127.0.0.1:${w.b.port}/api/inbox/health`)).json()) as Json).update?.state).toBe("updating");
         expect((await row()).update).toMatchObject({ phase: "updating", target: "0.28.42", from: "0.28.40" });
-        await Bun.sleep(50);
+        await Bun.sleep(100);
       }
       expect(restarts).toBe(0);
       // The install ends: the far Inbox restarts itself, once, with no window of its own open, and this window says so.

@@ -398,6 +398,7 @@ test('side by side at 1440: the closed rail draws no dot; the open panel\'s rows
       return Math.abs(box.y + box.height / 2 - (scroller.y + scroller.height / 2)) < 40;
     }).toBe(true);
     await expect(rail.locator('.pn-contents-rail-mark[data-mark-id="c2"]')).toHaveAttribute('data-selected', '');
+    await expect(pane.locator('[data-annotations-sheet]')).toHaveAttribute('aria-expanded', 'true');
     await expect(pane.locator('.ib-apanel [data-annotation-id="c2"]')).toBeVisible();
     await shot(page, 'final-side-1440-marks-jump-light');
   });
@@ -488,7 +489,10 @@ test('side by side: a table popout covers the rail, which is neither on top nor 
     // What is on top where the tick was: the popout (its scrim or dialog), never the rail.
     const onTop = await page.evaluate(({ x, y }) => {
       const el = document.elementFromPoint(x, y);
-      return { inRail: !!el?.closest('.pn-contents-rail'), inPopout: !!el?.closest('[data-popout]') };
+      // The scrim is the dialog's sibling. With comments closed the tick sits
+      // farther right and can fall on the scrim instead of the table itself.
+      const portal = el?.closest('[data-pn-portal]');
+      return { inRail: !!el?.closest('.pn-contents-rail'), inPopout: !!portal?.querySelector('[data-popout]') };
     }, point);
     expect(onTop.inRail).toBe(false);
     expect(onTop.inPopout).toBe(true);

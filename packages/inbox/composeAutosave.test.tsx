@@ -8,7 +8,7 @@
  * fetch. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, Fragment, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DraftView, StartThreadInput } from './api';
 import type { ComposeRequest } from './compose/ComposeDialog';
@@ -111,12 +111,14 @@ const wait = (ms: number) =>
     await new Promise((r) => setTimeout(r, ms));
   });
 
-async function open(request: ComposeRequest = {}) {
+async function open(request: ComposeRequest = {}, strict = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
+    const Wrap = strict ? StrictMode : Fragment;
     root.render(
+      <Wrap>
       <ComposeDialog
         request={request}
         phone={false}
@@ -145,7 +147,8 @@ async function open(request: ComposeRequest = {}) {
           drafts: true,
           uploads: false,
         }}
-      />,
+      />
+      </Wrap>,
     );
   });
   await until(() => dialog()?.querySelector('button[data-compose-to]:not([data-loading])') != null, 'To');
@@ -227,6 +230,17 @@ test.skipIf(!hasDom)('the words emptied after a pause saved them: the draft the 
   await until(() => saves.length === 1, 'the draft saved', COMPOSE_AUTOSAVE_MS + 1500);
   await type('');
   await until(() => deletes.length === 1, 'the draft deleted', COMPOSE_AUTOSAVE_MS + 1500);
+  expect(deletes[0]).toBe(saves[0]!.id);
+});
+
+test.skipIf(!hasDom)('emptied and closed at once, before the pause runs out: the draft the dialog made goes all the same', async () => {
+  await open();
+  await type('Second thoughts.');
+  await until(() => saves.length === 1, 'the draft saved', COMPOSE_AUTOSAVE_MS + 1500);
+  await type('');
+  await escape();
+  act(() => root?.unmount());
+  await until(() => deletes.length === 1, 'the draft deleted', COMPOSE_AUTOSAVE_MS / 2);
   expect(deletes[0]).toBe(saves[0]!.id);
 });
 
@@ -348,3 +362,64 @@ test.skipIf(!hasDom)('a Send after a pause save that landed without its answer s
   await until(() => sent.length === 1, 'the Send');
   expect(sent[0]!.draft_id).toBe(saves[0]!.id);
 });
+
+const kept = () => [...drafts.values()].map((d) => d.body);
+const close = async () => {
+  act(() => root?.unmount());
+  root = null;
+  await wait(COMPOSE_AUTOSAVE_MS + 100);
+};
+
+for (const strict of [false, true]) {
+  test.skipIf(!hasDom)(`unmounted after a save (a view switch${strict ? ', StrictMode' : ''}): the words stay`, async () => {
+    await open({}, strict);
+    await type('Keep me.');
+    await until(() => kept().includes('Keep me.'), 'the draft saved', COMPOSE_AUTOSAVE_MS + 1500);
+    await close();
+    expect([deletes, kept()]).toEqual([[], ['Keep me.']]);
+  }, 10_000);
+}
+
+test.skipIf(!hasDom)('unmounted with a save on its way: the words land and stay', async () => {
+  let letGo!: () => void;
+  savesHeld = new Promise<void>((done) => (letGo = done));
+  await open();
+  await type('On its way.');
+  await until(() => saves.length === 1, 'the save on its way', COMPOSE_AUTOSAVE_MS + 1500);
+  act(() => root?.unmount());
+  root = null;
+  savesHeld = null;
+  letGo();
+  await wait(COMPOSE_AUTOSAVE_MS + 100);
+  expect([deletes, kept()]).toEqual([[], ['On its way.']]);
+}, 10_000);
+
+test.skipIf(!hasDom)('typed and the page went at once: the words are kept after the dialog goes', async () => {
+  await open();
+  await type('Typed, then reload.');
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  await close();
+  expect([deletes, kept()]).toEqual([[], ['Typed, then reload.']]);
+}, 10_000);
+
+test.skipIf(!hasDom)('typed, emptied after a pause, typed again and closed at once: the new words are kept', async () => {
+  await open();
+  await type('First.');
+  await until(() => drafts.size === 1, 'the draft saved', COMPOSE_AUTOSAVE_MS + 1500);
+  await type('');
+  await until(() => drafts.size === 0, 'the draft deleted', COMPOSE_AUTOSAVE_MS + 1500);
+  await type('Second.');
+  await escape();
+  await close();
+  expect([deletes.length, kept()]).toEqual([1, ['Second.']]);
+}, 10_000);
+
+test.skipIf(!hasDom)('a reopened draft emptied and closed at once stays as it was', async () => {
+  drafts.set('drf_old', { v: 1, id: 'drf_old', created_at: 'x', updated_at: 'x', body: 'Older words.', to: null, project: null, files: [], status: 'none' } as unknown as DraftView);
+  await open({ draft: drafts.get('drf_old')! });
+  await type('');
+  await close();
+  expect([deletes, kept()]).toEqual([[], ['Older words.']]);
+}, 10_000);

@@ -9,6 +9,11 @@
 export const COORDINATOR_NOT_RUNNING_NAV = 'Not running';
 /** The first sentence of the line at the top of its chat. */
 export const COORDINATOR_NOT_RUNNING = "This coordinator isn't running.";
+/**
+ * After the first sentence, for a coordinator whose agent the Inbox did not launch (a session already running, an
+ * agent's own thread) and that ended: the Inbox cannot start it, the person can. DRAFT, awaiting the owner (2026-12-11).
+ */
+export const COORDINATOR_AGENT_ENDED = 'Its agent ended. Start that session again and it carries on here.';
 /** The button that starts its session again, where the run line offers nothing (the person's Stop, a note not taken, it kept ending). */
 export const COORDINATOR_RESTART = 'Restart';
 

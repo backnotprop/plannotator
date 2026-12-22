@@ -1,0 +1,31 @@
+/*
+ * An open message's head, outside the coordinator's chat (which draws its own): one row whose time ends where every
+ * folded row's time ends, with Reply, the react face and ⋯ as one group right after the head's words. The face and ⋯
+ * show on hover or keyboard focus and keep their room, so nothing moves (room kept right of the time ended it short
+ * of the folded rows' times).
+ */
+.pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm { display: contents; }
+.pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > * { position: relative; }
+.pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-chips:empty { display: none; }
+@container ib-thread (min-width: 561px) {
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open { display: flex; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > :is(.ib-fl-tm, .ib-a11y-skip) > * { flex: none; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 1; margin-inline-start: auto; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: 0 1 auto; min-width: 0; max-width: 118px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody[data-session-labels] .ib-fline.ib-is-open > .ib-fl-nm { max-width: min(34cqi, 288px); }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { flex: 0 1 auto; }
+  /* Its words all left to a screen reader ("to you", the thread's own folder): no room of its own, Reply follows the name. */
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta:not(:has(> :not([data-quiet]))) { margin-inline-end: -10px; }
+  /* 26 px buttons on the 24 px line, side by side */
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > :not([data-full-when]) { margin: -1px -5px; }
+}
+/* Narrow (beside a file, a phone): the name, the group and the time on the first line, the head's words under them. A
+   4 px gap, so a missing face (a phone) leaves no hole between Reply and ⋯. */
+@container ib-thread (max-width: 560px) {
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open { grid-template-columns: 24px minmax(0, max-content) auto auto auto minmax(0, 1fr) auto; grid-template-areas: "mk nm rp rf mm . tm" ". sn sn sn sn sn sn"; column-gap: 4px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { margin-inline-start: 6px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-message-reply] { grid-area: rp; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-rface-slot { grid-area: rf; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore { grid-area: mm; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { grid-area: tm; }
+}

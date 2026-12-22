@@ -32,7 +32,8 @@ import { viewerCopy } from './fittedImage';
 import { askPicture } from './pictureNow';
 export { viewerImageUrl } from './fittedImage';
 import { isPhone } from './phone';
-import { attachmentDrawReady } from './threadDrawReady';
+import { codeFileReady } from './lazyParts';
+import { attachmentDrawReady, rehearseCode } from './threadDrawReady';
 
 export type StageVersion = 'current' | 'sent';
 
@@ -228,18 +229,55 @@ export function viewKey(view: AttachmentView, version: StageVersion): string {
 const sameFileVersion = (a: string, b: string) => a.slice(0, a.lastIndexOf(':')) === b.slice(0, b.lastIndexOf(':'));
 
 function drawReadyDefault(attachment: InboxAttachmentState, view: AttachmentView): Promise<void> {
-  return attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, view.text), attachment.name, view.text, view.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
+  const kind = inboxViewKind(attachment.kind, attachment.name, view.text);
+  const ready = attachmentDrawReady(kind, attachment.name, view, view.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
+  return kind === 'code' ? Promise.all([ready, codeFileReady()]).then(() => {}) : ready;
+}
+
+/**
+ * Starts what a code file needs to draw besides its text (the code view, its language's grammar), known from its name:
+ * asked for with the file instead of after it, so the pane's first code file is not empty for both waits in turn.
+ */
+function startCodeDraw(attachment: InboxAttachmentState): Promise<void> | null {
+  if (inboxViewKind(attachment.kind, attachment.name) !== 'code') return null;
+  void codeFileReady();
+  const highlight = (attachment.current?.size ?? attachment.size) <= CODE_HIGHLIGHT_MAX_CHARS;
+  const ready = attachmentDrawReady('code', attachment.name, { text: '' }, highlight);
+  return highlight ? ready : null;
+}
+
+/**
+ * A message shows code files: once the window is idle, what they draw with is loaded and has run once, so the first
+ * one opened has only its text to wait for. Once per language in a window; nothing when the browser asks to save data.
+ */
+export function useCodeFilesWarm(attachments: readonly InboxAttachmentState[]): void {
+  const code = attachments.filter((attachment) => inboxViewKind(attachment.kind, attachment.name) === 'code');
+  const key = code.map((attachment) => attachment.id).join('|');
+  useEffect(() => {
+    if (!key || savingData()) return;
+    let live = true;
+    const cancel = whenIdle(() => {
+      for (const file of code) void startCodeDraw(file)?.then(() => live && rehearseCode(file.name, whenIdle));
+    });
+    return () => {
+      live = false;
+      cancel();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 }
 
 /** Stops a picture's load and lets its decoded copy go. */
 function unload(img: HTMLImageElement): void {
-  img.removeAttribute('src');
+  // Removing the attribute leaves a broken-image shadow tree and its
+  // viewport listener alive in Chromium, even after the stage is gone.
+  img.src = '';
 }
 
 interface TextRead {
   promise: Promise<AttachmentView>;
-  abort: AbortController | null;
-  /** The pane waits on it: never cancelled by a change of neighbours. */
+  abort: AbortController;
+  /** The pane waits on it until another file takes its place. */
   claimed: boolean;
   /** Ends its wait for idle time at once (the pane claimed it, or it was cancelled). */
   wake: (() => void) | null;
@@ -256,6 +294,8 @@ export class FileStage {
   private neighbours: StagedFile[] = [];
   /** Kept pictures asked about again since the neighbours last changed (askAgain). */
   private readonly asked = new Set<string>();
+  /** One speculative attempt per neighbour until the selection or its neighbours change. */
+  private readonly started = new Set<string>();
   private openKey: string | null = null;
   private painted = false;
   private cancelWait: (() => void) | null = null;
@@ -297,7 +337,7 @@ export class FileStage {
       running.wake?.();
       return running.promise;
     }
-    return this.startRead(key, attachment, version, null).promise;
+    return this.startRead(key, attachment, version, true).promise;
   }
 
   /**
@@ -305,8 +345,10 @@ export class FileStage {
    * new starts until the open file has painted (`shown`).
    */
   open(attachment: InboxAttachmentState, version: StageVersion, neighbours: readonly StagedFile[]): void {
-    this.openKey = stageKey(attachment, version);
+    const next = stageKey(attachment, version);
     this.painted = false;
+    this.started.clear();
+    this.openKey = next;
     this.asked.clear();
     this.cancelWait?.();
     this.cancelWait = null;
@@ -314,7 +356,7 @@ export class FileStage {
     const asked = [this.openKey, ...this.neighbours.map((file) => stageKey(file.attachment, file.version))];
     const keep = new Set([...asked, ...asked.flatMap((key) => this.newer.get(key) ?? [])]);
     for (const [key, read] of this.reads) {
-      if (keep.has(key) || read.claimed || !read.abort) continue;
+      if (key === next || (!read.claimed && keep.has(key))) continue;
       read.abort.abort();
       read.wake?.();
       this.reads.delete(key);
@@ -346,7 +388,7 @@ export class FileStage {
     this.cancelWait?.();
     this.cancelWait = null;
     for (const read of this.reads.values()) {
-      read.abort?.abort();
+      read.abort.abort();
       read.wake?.();
     }
     this.reads.clear();
@@ -356,6 +398,7 @@ export class FileStage {
     this.newer.clear();
     this.pictures.clear();
     this.neighbours = [];
+    this.started.clear();
     this.openKey = null;
     this.painted = false;
   }
@@ -428,7 +471,7 @@ export class FileStage {
 
   private inFlight(): number {
     let n = this.loading.size;
-    for (const read of this.reads.values()) if (read.abort) n++;
+    for (const read of this.reads.values()) if (!read.claimed) n++;
     return n;
   }
 
@@ -455,8 +498,11 @@ export class FileStage {
       const key = stageKey(file.attachment, file.version);
       if (this.pictures.has(key) && key !== this.openKey) this.askAgain(key, file);
       if (key === this.openKey || this.kept(key) || this.pictures.has(key) || this.reads.has(key) || this.loading.has(key)) continue;
+      // A failed or uncacheable result must not retry every time the browser goes idle.
+      if (this.started.has(key)) continue;
+      this.started.add(key);
       if (file.attachment.kind === 'image') this.startPicture(key, file);
-      else this.startRead(key, file.attachment, file.version, new AbortController()).promise.catch(() => {});
+      else this.startRead(key, file.attachment, file.version, false).promise.catch(() => {});
     }
   }
 
@@ -477,6 +523,7 @@ export class FileStage {
         const drawn = this.deps.fitted?.(file.attachment, file.version)?.src ?? this.deps.imageUrl(file.attachment, file.version);
         if (img.src && !img.src.endsWith(drawn)) {
           this.pictures.delete(key);
+          this.started.delete(key);
           this.schedule();
         }
       });
@@ -487,10 +534,13 @@ export class FileStage {
     if (this.painted) this.schedule();
   }
 
-  private startRead(key: string, attachment: InboxAttachmentState, version: StageVersion, abort: AbortController | null): TextRead {
+  private startRead(key: string, attachment: InboxAttachmentState, version: StageVersion, claimed: boolean): TextRead {
+    const abort = new AbortController();
     const generation = this.generation;
-    const entry: TextRead = { promise: Promise.resolve(null as unknown as AttachmentView), abort, claimed: abort === null, wake: null };
-    const promise = this.deps.read(attachment, version, abort?.signal).then(async (view) => {
+    const entry: TextRead = { promise: Promise.resolve(null as unknown as AttachmentView), abort, claimed, wake: null };
+    if (entry.claimed) void startCodeDraw(attachment);
+    const promise = this.deps.read(attachment, version, abort.signal).then(async (view) => {
+      abort.signal.throwIfAborted();
       // Read ahead: what its draw needs is worked out in idle time too, never in the way of a click (unless the
       // person has stepped to it and the pane waits on it).
       if (!entry.claimed) {
@@ -503,9 +553,9 @@ export class FileStage {
         });
       }
       entry.wake = null;
+      abort.signal.throwIfAborted();
       await (this.deps.drawReady ?? drawReadyDefault)(attachment, view);
-      if (abort?.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-      // Only text is kept: a page, a diagram or a drawing reads again as it always did.
+      abort.signal.throwIfAborted();
       if (generation === this.generation) this.keep(view, version, key);
       return view;
     });
@@ -514,7 +564,7 @@ export class FileStage {
     const settle = () => {
       if (this.reads.get(key) !== entry) return;
       this.reads.delete(key);
-      if (abort) this.done();
+      if (!claimed) this.done();
     };
     promise.then(settle, settle);
     return entry;
@@ -546,6 +596,7 @@ export class FileStage {
           unload(img);
         } else if (this.pictures.has(key) && this.pictures.get(key) === img) this.pictures.delete(key);
         else return;
+        this.started.delete(key);
         this.schedule();
       });
   }

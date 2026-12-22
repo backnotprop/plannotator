@@ -9,7 +9,7 @@ import {
 } from './diagramAskAI';
 
 // Failure to catch: an Ask AI question asked from a diagram comment reaching
-// the model (SDK provider, "Ask this session", the agent terminal: all three
+// the model (SDK provider or "Ask this session": both
 // send buildDefaultPrompt's output as the user message) without saying WHICH
 // part of WHICH diagram it is about, or flooding the turn with a huge source.
 

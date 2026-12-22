@@ -3,8 +3,8 @@
  * - The run line's Stop and the ⋯'s Stop go to that machine (`/api/inbox/m/<machine>/launch/…`), never to this one,
  *   which has no such launch; Open in Terminal is not offered (that Terminal is on the other machine).
  * - The header says which machine started it, when that was not this one.
- * - A prompt only Claude Code's own dialog can approve says so with that machine's name, offers Copy attach command,
- *   and no Approve in Terminal (it would open a Terminal here, where the session isn't).
+ * - A prompt only Claude Code's own dialog can approve hands off to that machine, and its window opens there; where
+ *   that Inbox can't open it (or is too old to say), the button never promises a window.
  *
  * The failure this catches: a Stop pressed here answered by this machine's 404, or a button that opens a Terminal
  * on the wrong computer.
@@ -14,13 +14,14 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { inboxPermissionQuestion, inboxPermissionSession } from '@plannotator/core/inbox-permission';
+import { INBOX_PERMISSION_TERMINAL, inboxPermissionQuestion, inboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { InboxMessageWire, InboxProject, InboxQuestion, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView } from './api';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
-const { setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
+const { setSelfMachine, rememberMachine, resetMachineRoutes } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
+const { ARM_MS } = (hasDom ? await import('./components/PermissionCard') : {}) as typeof import('./components/PermissionCard');
 
 const SELF = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 const MINI = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAW';
@@ -96,17 +97,26 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: string[] = [];
+let picked: string[] = [];
+let shown: string[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
   setSelfMachine(SELF);
   posts = [];
+  picked = [];
+  shown = [];
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST') {
       posts.push(path);
-      return Response.json({ run: null });
+      if (path.endsWith('/picks')) picked.push(...JSON.parse(String(init.body)).questions[0].answer.selected);
+      if (path.endsWith('/rex/show')) {
+        shown.push(JSON.parse(String(init.body)).session);
+        return Response.json({ shown: true });
+      }
+      return Response.json({ run: null, questions: [] });
     }
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] });
@@ -120,6 +130,7 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  resetMachineRoutes();
   globalThis.fetch = savedFetch;
 });
 
@@ -131,15 +142,16 @@ async function settle(turns = 4) {
   }
 }
 
-async function draw(thread: InboxThread, machine: MachineView | null, run: InboxRun = RUN) {
+const pane = (thread: InboxThread, machine: MachineView | null, run: InboxRun = RUN, coordinatorChat = false) =>
+  <ThreadPane coordinatorChat={coordinatorChat} thread={thread} machine={machine} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={run} remote={false} />;
+
+async function draw(thread: InboxThread, machine: MachineView | null, run: InboxRun = RUN, coordinatorChat = false) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(
-      <ThreadPane thread={thread} machine={machine} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={run} remote={false} />,
-    );
+    root.render(pane(thread, machine, run, coordinatorChat));
   });
   await settle();
 }
@@ -253,16 +265,189 @@ test.skipIf(!hasDom)("an agent started in T3 Code: Rex's words with T3 Code's na
   expect(host!.querySelector('[data-run-retry]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)("a prompt only Claude Code's own dialog can approve: on another machine it says where, offers Copy attach command, never Approve in Terminal", async () => {
-  await draw(threadOf({ machine: SELF, name: 'MacBook' }, terminalOnlyCard()), MINI_VIEW);
-  expect(host!.querySelector('[data-perm-elsewhere]')!.textContent).toBe("Only Claude Code can approve this, on Mini's screen. Deny it here, or approve it at Mini.");
-  expect(host!.querySelector('[data-perm="terminal"]')).toBeNull();
-  expect(host!.querySelector('[data-perm="copy-attach"]')).not.toBeNull();
-  expect(host!.querySelector('[data-perm="deny"]')).not.toBeNull();
-  act(() => root!.unmount());
-  host!.remove();
+for (const destination of ['Terminal', 'Rex']) {
+  test.skipIf(!hasDom)(`a protected prompt hands off to ${destination} on the linked host without approving, and the window opens there`, async () => {
+    const prompt = terminalOnlyCard();
+    const thread = { ...threadOf({ machine: SELF, name: 'MacBook' }, prompt), agent_opens: true as const };
+    const rex = destination === 'Rex';
+    if (rex) thread.messages[0]!.launch!.rex = { line: 'Rex · billing / Claude Code' };
+    rememberMachine([prompt.id], MINI);
+    await draw(thread, MINI_VIEW, { ...RUN, state: 'waiting_answer', attach_command: rex ? null : RUN.attach_command });
+    const handoff = host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!;
+    expect(handoff.textContent).toContain(MINI_VIEW.name);
+    expect(handoff.textContent).toContain(destination);
+    expect(host!.querySelector('[data-perm="once"]')).toBeNull();
+    expect(host!.querySelector('[data-perm="copy-attach"]')).toBeNull();
+    expect(host!.querySelector('[data-perm="deny"]')).not.toBeNull();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
+    await act(async () => handoff.click());
+    await settle();
+    expect(picked).toEqual([INBOX_PERMISSION_TERMINAL]);
+    expect(shown).toEqual(rex ? ['ses_a'] : []);
+    const owner = `/api/inbox/m/${MINI}`;
+    expect(posts).toEqual([`${owner}/messages/${prompt.id}/picks`, `${owner}/messages/${prompt.id}/reply`, rex ? `${owner}/rex/show` : `${owner}/launch/lch_a/open`]);
+  });
+}
 
-  await draw(threadOf(null, terminalOnlyCard()), null);
-  expect(host!.querySelector('[data-perm-elsewhere]')).toBeNull();
-  expect(host!.querySelector('[data-perm="terminal"]')).not.toBeNull();
+test.skipIf(!hasDom)('where the linked host cannot open the window, the button says so and only releases the prompt', async () => {
+  const prompt = terminalOnlyCard();
+  rememberMachine([prompt.id], MINI);
+  await draw(threadOf({ machine: SELF, name: 'MacBook' }, prompt), MINI_VIEW, { ...RUN, state: 'waiting_answer' });
+  const handoff = host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!;
+  expect(handoff.textContent).not.toContain('Terminal');
+  expect(host!.querySelector('[data-perm-note]')!.textContent).toContain(`can't open Terminal on ${MINI_VIEW.name}`);
+  expect(host!.querySelector('[data-perm="copy-attach"]')).not.toBeNull();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
+  await act(async () => handoff.click());
+  await settle();
+  const owner = `/api/inbox/m/${MINI}`;
+  expect(posts).toEqual([`${owner}/messages/${prompt.id}/picks`, `${owner}/messages/${prompt.id}/reply`]);
+});
+
+for (const destination of ['Terminal', 'Rex']) {
+  for (const step of ['picks', 'reply']) {
+    test.skipIf(!hasDom)(`a handoff to ${destination} whose ${step} was held opens nothing when it arrives`, async () => {
+      const { publishWindowOutbox } = await import('./windowOutbox');
+      const rex = destination === 'Rex';
+      const prompt = terminalOnlyCard();
+      const thread = { ...threadOf({ machine: SELF, name: 'MacBook' }, prompt), agent_opens: true as const };
+      if (rex) thread.messages[0]!.launch!.rex = { line: 'Rex · billing / Claude Code' };
+      rememberMachine([prompt.id], MINI);
+      const fetchNow = globalThis.fetch;
+      const outbox: import('./api').OutboxView = {
+        key: 'k-handoff', machine: MINI, route: `messages/${prompt.id}/${step}`, state: 'queued',
+        queued_at: prompt.created_at, settled_at: null, status: null, answer: null, notice: null, dismissed: false,
+      };
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).endsWith(`/${step}`) ? Response.json({ outbox, machine: MINI_VIEW }, { status: 202 }) : fetchNow(input, init)) as typeof fetch;
+      const opens = () => posts.filter((path) => path.endsWith('/open') || path.endsWith('/rex/show'));
+      const run = { ...RUN, state: 'waiting_answer', attach_command: rex ? null : RUN.attach_command } as InboxRun;
+      try {
+        await draw(thread, MINI_VIEW, run);
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
+        await act(async () => host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!.click());
+        await settle();
+        act(() => publishWindowOutbox(new Map([[outbox.key, { ...outbox, state: 'delivered' as const }]])));
+        await settle();
+        const asked = prompt.questions![0]!;
+        const answered = { ...prompt, questions: [{ ...asked, state: 'sent', sent_reply_id: 'msg_R1', answer: { v: 1, key: asked.key, kind: 'single', prompt: asked.prompt, selected: [INBOX_PERMISSION_TERMINAL] } }] } as unknown as InboxMessageWire;
+        act(() => root!.render(pane({ ...thread, messages: [thread.messages[0]!, answered] }, MINI_VIEW, run)));
+        await settle();
+        expect(host!.querySelector('[data-perm-record="terminal"]')).not.toBeNull();
+        expect(opens()).toEqual([]);
+      } finally {
+        act(() => publishWindowOutbox(undefined));
+        globalThis.fetch = fetchNow;
+      }
+    });
+  }
+}
+
+test.skipIf(!hasDom)('a local protected prompt keeps its Terminal action', async () => {
+  await draw({ ...threadOf(null, terminalOnlyCard()), agent_opens: true }, null);
+  expect(host!.querySelector('[data-perm="terminal"]')!.textContent).toContain('Terminal');
+});
+
+test.skipIf(!hasDom)('a linked coordinator swaps Stop and Send without carrying a press across the swap', async () => {
+  await draw(threadOf({ machine: SELF, name: 'MacBook' }), MINI_VIEW, { ...RUN, state: 'working' }, true);
+  const button = () => host!.querySelector<HTMLButtonElement>('[data-chat-action] button')!;
+  const down = () => button().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 3 }));
+  const release = () => {
+    button().dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3 }));
+    button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  };
+  expect(button().getAttribute('aria-label')).toBe('Stop');
+  expect(host!.querySelector('[data-work-strip] [data-run-stop]')).toBeNull();
+  await act(async () => host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.focus());
+  await settle();
+  const field = host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+  const change = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(button().getAttribute('aria-label')).toBe('Stop');
+  act(() => { down(); });
+  change('Review the notes');
+  expect(button().getAttribute('aria-label')).toBe('Send');
+  expect(host!.querySelector('[data-run-stop]')).toBeNull();
+  act(release);
+  expect(field.value).toBe('Review the notes');
+  act(() => { down(); });
+  change('');
+  expect(button().getAttribute('aria-label')).toBe('Stop');
+  act(release);
+  await settle();
+  expect(posts.some(p => p.endsWith('/stop') || p.endsWith('/reply'))).toBe(false);
+  await act(async () => { down(); release(); });
+  await settle();
+  expect(posts.filter(p => p.endsWith('/stop'))).toEqual([`/api/inbox/m/${MINI}/launch/lch_a/stop`]);
+});
+
+test.skipIf(!hasDom)('a coordinator session the Inbox cannot stop has a disabled Send in the empty slot', async () => {
+  const thread = threadOf(null);
+  const first = thread.messages[0]!;
+  thread.messages[0] = { ...first, to: { host: 't3', session: 'thread:project:a:b' }, launch: { ...first.launch!, t3: {} } };
+  await draw(thread, null, { ...RUN, state: 'working', t3: { started: true }, attach_command: null }, true);
+  const empty = () => {
+    expect(host!.querySelector('[data-run-stop]')).toBeNull();
+    const send = host!.querySelector<HTMLButtonElement>('[data-chat-action] button')!;
+    expect(send.getAttribute('aria-label')).toBe('Send');
+    expect(send.disabled).toBe(true);
+  };
+  empty();
+  await act(async () => host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.focus());
+  await settle();
+  empty();
+});
+
+test.skipIf(!hasDom)('a linked chat keeps one strip from Send through a late work update, then releases it when the turn ends', async () => {
+  const { useSendsDrawn } = await import('./data/actions/sendDraw');
+  const { resetLoneInboxQueryClientForTests } = await import('./data/client');
+  const message = {
+    ...rootMessage(null), id: 'reply', reply_to: ROOT, launch: undefined,
+    started_by_person: undefined, idempotency_key: 'send-export', body: 'Export the results.',
+  } satisfies InboxMessageWire;
+  let send!: ReturnType<typeof useSendsDrawn>['drawSend'];
+  function Chat({ landed, working }: { landed: boolean; working: boolean }) {
+    const thread = threadOf(null, ...(landed ? [message] : []));
+    send = useSendsDrawn(ROOT, thread.messages, []).drawSend;
+    return <ThreadPane coordinatorChat thread={thread} machine={MINI_VIEW} sent={null} onQuestions={() => {}} onChanged={async () => {}}
+      onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} run={working ? { ...RUN, state: 'working' } : null} />;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const render = (landed: boolean, working: boolean) => act(() => root!.render(<Chat landed={landed} working={working} />));
+  const strip = () => host!.querySelector('[data-work-strip]');
+  const press = () => send({ key: message.idempotency_key, words: message.body, message, answers: [], writing: new Set() });
+  try {
+    render(false, false);
+    expect(strip()).toBeNull();
+    let first!: ReturnType<typeof press>;
+    act(() => { first = press(); });
+    expect(strip()?.textContent).toContain('Sending');
+    act(() => first.stopped());
+    expect(strip()).toBeNull();
+    act(() => { first = press(); });
+    const line = strip();
+    expect(line).not.toBeNull();
+    act(() => first.held({
+      key: message.idempotency_key, machine: MINI, route: 'messages/' + ROOT + '/reply', state: 'sending',
+      queued_at: message.created_at, settled_at: null, status: null, answer: null, notice: null, dismissed: false,
+    }));
+    expect(strip()).toBe(line);
+    expect(line?.textContent).toContain('Mini');
+    render(true, false);
+    expect(strip()).toBe(line);
+    expect(line?.textContent).not.toContain('Working');
+    render(true, true);
+    expect(strip()).toBe(line);
+    expect(line?.textContent).toContain('Working');
+    render(true, false);
+    expect(strip()).toBeNull();
+  } finally {
+    act(() => root?.unmount());
+    root = null;
+    resetLoneInboxQueryClientForTests();
+  }
 });

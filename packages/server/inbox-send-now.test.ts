@@ -146,9 +146,27 @@ describe("Send now through the server", () => {
     // Delivered: the poll stops handing it out, and Send now is refused.
     expect((await bridge(server, INBOX_BRIDGE_EVENT_PATH, { session: "ses-a", host: "claude-code", type: "delivered", id: sent.id })).status).toBe(200);
     expect(await poll(server, "ses-a", project)).toEqual([]);
+    // A press after that asks for what already happened: the delivered message, nothing written (next test).
     const late = await sendNow(server, sent.id);
-    expect(late.status).toBe(409);
-    expect(((await late.json()) as { code: string }).code).toBe("already_delivered");
+    expect(late.status).toBe(200);
+    expect(((await late.json()) as { message: { deliver_now_at: string } }).message.deliver_now_at).toBe(marked.deliver_now_at);
+  });
+
+  test("a Send now retried after the first press landed and the session took it (its answer lost on a flaky link) is not refused", async () => {
+    const { server, client, project } = await setup();
+    const asked = await agentSends(client, project, "ses-a", "Two questions for you.");
+    await poll(server, "ses-a", project, { busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true });
+    const sent = await reply(server, asked.message_id, "Answers to both.");
+    // The first press reaches the server; its answer never makes it back.
+    expect((await sendNow(server, sent.id)).status).toBe(200);
+    // Meanwhile the session takes the reply.
+    await poll(server, "ses-a", project, { busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true });
+    expect((await bridge(server, INBOX_BRIDGE_EVENT_PATH, { session: "ses-a", host: "claude-code", type: "delivered", id: sent.id })).status).toBe(200);
+    // The retry: the same request again.
+    const retry = await sendNow(server, sent.id);
+    expect(retry.status).toBe(200);
+    expect(((await retry.json()) as { message: { delivery: { state: string } | null } }).message.delivery).toMatchObject({ state: "delivered" });
+    expect((await thread(server, asked.thread_id)).messages.at(-1)?.delivery).toMatchObject({ state: "delivered" });
   });
 
   test("`now` goes only to a connection that said it can; one that cannot take it mid-turn says so and the mark goes (the line reads queued again)", async () => {

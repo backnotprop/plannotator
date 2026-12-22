@@ -7,13 +7,14 @@
  * the commands and the window share it.
  *
  * Same words: the line's text after the record's cleaning (`cleanLine`: control characters out, line breaks and runs of
- * space folded to one space, trimmed), Unicode NFC, every run of white space as one space, and letter case folded.
- * Nothing else: a changed number or word is a new line.
+ * space folded to one space, trimmed), without a leading list marker (`withoutListMarker`: "- Merged #212" is
+ * "Merged #212"), Unicode NFC, every run of white space as one space, and letter case folded. Nothing else: a changed
+ * number or word is a new line.
  *
  * Bounded at `COORDINATOR_CLEARED_MAX`: past it, the oldest clears whose line is no longer in the summary go first. A
  * clear that hides a line in the summary now is never dropped (the summary has at most 8 lines).
  */
-import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
+import { cleanLine, COORDINATOR_CAPS, withoutListMarker } from "./coordinator-fields";
 import type { InboxCoordinatorCleared } from "./coordinator-types";
 
 /** Clears kept per coordinator. */
@@ -25,10 +26,11 @@ export const clearedText = (value: unknown): string | null => cleanLine(value, C
 /** What two lines are compared by: cleaned, white space folded, case folded. */
 export function clearedKey(value: unknown): string | null {
   const text = clearedText(value);
-  return text ? text.normalize("NFC").replace(/\s+/g, " ").toLowerCase() : null;
+  const words = text ? withoutListMarker(text) : "";
+  return words ? words.normalize("NFC").replace(/\s+/g, " ").toLowerCase() : null;
 }
 
-/** The summary's lines, blank ones skipped. */
+/** Keep the original Markdown for display. Only clear comparisons ignore list markers. */
 export const summaryLinesOf = (summary: { text: string } | null | undefined): string[] => (summary?.text ?? "").split("\n").filter((line) => line.trim());
 
 /** The summary's lines the person did not clear, in order. */

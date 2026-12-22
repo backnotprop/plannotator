@@ -346,7 +346,11 @@ test('notifications once and the sound once across the tabs; a follower in front
     await setFront(page, true, true);
     await setFront(page, false, false);
   }
-  const notices = async () => (await Promise.all(w.pages.map((p) => p.evaluate(() => window.__notified.length)))).reduce((a, b) => a + b, 0);
+  const calls = async () => (await Promise.all(w.pages.map((p) => p.evaluate(() => window.__noticeCalls)))).flat();
+  // The first banner is silent when the Inbox bell rings. Only a silent, same-tag
+  // replacement without renotify is a count update on that existing banner.
+  const queueTag = 'plannotator-inbox-decisions';
+  const alerts = async () => (await calls()).filter((n) => n.tag !== queueTag || n.renotify || !n.silent).length;
   const rings = async () => (await Promise.all(w.pages.map((p) => p.evaluate(() => window.__sound.oscillators / 4)))).reduce((a, b) => a + b, 0);
   const sim = w.agents[0]!;
   const pi = await agent(w, 'Pi', 'pi');
@@ -355,43 +359,49 @@ test('notifications once and the sound once across the tabs; a follower in front
 
   // (a) Every tab in the background: one notice and one ring between them.
   await new Promise((done) => setTimeout(done, 400));
-  const n0 = await notices();
+  const n0 = (await calls()).length;
   const r0 = await rings();
   const first = await pi.send({ project_path: w.project, body: question('Pause the nightly import?') });
   await expectEveryRecordOnce(w);
-  await expect.poll(notices).toBe(n0 + 1);
+  await expect.poll(async () => (await calls()).length).toBe(n0 + 1);
   await expect.poll(rings).toBe(r0 + 1);
   await new Promise((done) => setTimeout(done, 1500));
-  expect(await notices()).toBe(n0 + 1);
+  const initial = await calls();
+  expect(initial).toHaveLength(n0 + 1);
+  expect(initial.at(-1)).toMatchObject({ tag: queueTag, renotify: true, silent: true });
   expect(await rings()).toBe(r0 + 1);
 
   // (b) A follower in front (the leader in the background): it raises the notice itself; nothing rings.
   await setFront(follower, true, true);
   await new Promise((done) => setTimeout(done, 600));
-  const n1 = await notices();
+  const n1 = await alerts();
   const r1 = await rings();
-  const frontBefore = await follower.evaluate(() => window.__notified.length);
+  const frontBefore = await follower.evaluate(() => window.__noticeCalls.length);
   const second = await sim.send({ project_path: w.project, body: question('Ship it behind a flag?'), thread: 'flag rollout' });
   await expectEveryRecordOnce(w);
-  await expect.poll(notices).toBe(n1 + 1);
+  await expect.poll(alerts).toBe(n1 + 1);
   await new Promise((done) => setTimeout(done, 1500));
-  expect(await notices()).toBe(n1 + 1);
-  expect(await follower.evaluate(() => window.__notified.length)).toBe(frontBefore + 1);
+  expect(await alerts()).toBe(n1 + 1);
+  const inFront = await follower.evaluate((from) => window.__noticeCalls.slice(from), frontBefore);
+  expect(inFront).toEqual([expect.objectContaining({ tag: queueTag, renotify: true, silent: false })]);
   expect(await rings()).toBe(r1);
 
-  // (c) The front tab has that thread open: a question in it raises nothing anywhere.
+  // (c) A question in the open thread updates the existing count without alerting or ringing.
   // (Its row may wait behind "N new · Show": the thread's own link opens it, as an agent's link does.)
   await follower.evaluate((id) => {
     location.hash = `thread=${id}`;
   }, second.thread_id as string);
   await expect(follower.locator('.ib-pbody').first()).toBeVisible();
   await new Promise((done) => setTimeout(done, 600));
-  const n2 = await notices();
+  const n2 = await alerts();
   const r2 = await rings();
   await sim.send({ project_path: w.project, body: question('And the EU region too?'), reply_to: second.message_id });
   await expectEveryRecordOnce(w);
   await new Promise((done) => setTimeout(done, 2000));
-  expect(await notices()).toBe(n2);
+  expect(await alerts()).toBe(n2);
+  expect(await follower.evaluate(() => window.__noticeCalls.at(-1))).toMatchObject({
+    title: expect.stringMatching(/^3 /), tag: queueTag, silent: true, renotify: false,
+  });
   expect(await rings()).toBe(r2);
   results.notifications = { background: { notices: 1, rings: 1 }, followerInFront: { notices: 1, raisedByFront: true, rings: 0 }, openThread: { notices: 0, rings: 0 }, firstThread: first.thread_id };
 });

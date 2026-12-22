@@ -662,6 +662,14 @@ export function projectFileAnnotations(
   return [...hostNotes, ...projectFileContextNotes(contextNotes, filePath), ...reviewAnnotations, ...markers];
 }
 
+function withUnplacedFiles(order: number[], count: number): number[] {
+  if (order.length === count) return order;
+  const placed = new Set(order);
+  const rest: number[] = [];
+  for (let index = 0; index < count; index += 1) if (!placed.has(index)) rest.push(index);
+  return rest.length === 0 ? order : [...order, ...rest];
+}
+
 function buildItemIdentity(
   files: DiffFile[],
   visualOrder: number[],
@@ -1301,9 +1309,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   );
   const visualOrder = useMemo(() => {
     if (fileOrder === 'list') return files.map((_, index) => index);
-    if (fileOrder === 'kind') return getFileKindOrder(files, kindOrderGenerated);
-    const tree = buildFileTree(files);
-    return getVisualFileOrder(tree);
+    if (fileOrder === 'kind') return withUnplacedFiles(getFileKindOrder(files, kindOrderGenerated), files.length);
+    return withUnplacedFiles(getVisualFileOrder(buildFileTree(files)), files.length);
     // The generated set is content-keyed (kindOrderKey): an equal set from a
     // refreshed payload must not reorder or remount anything.
     // eslint-disable-next-line react-hooks/exhaustive-deps

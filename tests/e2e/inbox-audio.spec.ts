@@ -220,6 +220,7 @@ test('the dot on the bar and the panel time pill seek back to the comment; a pre
   const bar = (await pane.locator('[data-audio-scrub]').boundingBox())!;
   await page.mouse.click(bar.x + bar.width * 0.9, bar.y + bar.height / 2);
   await expect.poll(() => currentTime(page)).toBeGreaterThan(1.6);
+  await expect(pane.locator('[data-annotations-sheet]')).toHaveAttribute('aria-expanded', 'true');
   await pane.locator('.ib-apanel [data-video-card-time]').click();
   await expect.poll(() => currentTime(page)).toBeCloseTo(world.pinnedAt, 2);
 });

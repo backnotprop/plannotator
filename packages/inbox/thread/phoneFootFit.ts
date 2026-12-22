@@ -1,13 +1,13 @@
 /**
  * A phone's closed thread foot on one line when the session that asked has ended (no stacked button rows): Reply,
- * then Send to another session and Archive (parts/EndedActions.tsx), then the open questions. Until 2026-12-08 a
+ * the open questions, then Send to another session and Archive (parts/EndedActions.tsx). Until 2026-12-08 a
  * phone gave that pair a line of its own under the row, two rows of buttons. Now the row gives way, one step at a
- * time, until its buttons share one line (the first way that fits is kept; none does: the last):
+ * time, until its buttons share one line (the first way that fits, with the step line's words whole, is kept; else
+ * the first whose buttons fit; none does: the last):
  *   short    "2 open questions" → "2 open" (as the button shortens itself on any foot, footFit.ts)
  *   count    → "2", the question icon and the count
  *   archive  Archive leaves the foot: the thread's ⋯ sheet holds it on a phone (approval "inbox-thread-header")
  *   tight    the buttons' side padding and the gaps get smaller (the computer's foot's `tight`, inbox.css)
- *   ack      "👍 Looks good" → "👍", still 44 px wide; its name stays whole (hidden text)
  *   send     "Send to another session" → "Send to…"; its name stays whole (hidden text)
  *   nosend   Send to another session leaves the foot: Reply opens the box with the recipient pill, and a draft's
  *            Send asks who takes the reply, so nothing is out of reach
@@ -15,11 +15,11 @@
  * Heights never change, so every button keeps its 44 px.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { drawOpenQuestionsForm, laidOutChildren, onOneRow, type OpenQuestionsLabelForm } from '../footFit';
+import { drawOpenQuestionsForm, laidOutChildren, markFootWraps, onOneRow, type OpenQuestionsLabelForm } from '../footFit';
 
-export type PhoneFootStep = 'short' | 'count' | 'archive' | 'tight' | 'ack' | 'send' | 'nosend';
+export type PhoneFootStep = 'short' | 'count' | 'archive' | 'tight' | 'send' | 'nosend';
 
-export const PHONE_FOOT_STEPS: readonly PhoneFootStep[] = ['short', 'count', 'archive', 'tight', 'ack', 'send', 'nosend'];
+export const PHONE_FOOT_STEPS: readonly PhoneFootStep[] = ['short', 'count', 'archive', 'tight', 'send', 'nosend'];
 
 /** One way to draw the row: its `data-fit` tokens ("" for none) and the open questions' form. */
 export interface PhoneFootFit {
@@ -51,15 +51,27 @@ export function fitPhoneFootRow(row: HTMLElement): PhoneFootFit | null {
   const width = buttons?.getBoundingClientRect();
   if (!buttons || !width || width.width <= 0) return null;
   const oq = buttons.querySelector<HTMLElement>('[data-open-questions]');
-  let fit = phoneFootFitAt(0);
-  for (let level = 0; level <= PHONE_FOOT_STEPS.length; level++) {
-    fit = phoneFootFitAt(level);
+  const draw = (level: number) => {
+    const fit = phoneFootFitAt(level);
     if (fit.tokens) row.setAttribute('data-fit', fit.tokens);
     else row.removeAttribute('data-fit');
     if (oq) drawOpenQuestionsForm(oq, { form: fit.form, tight: false });
+    return fit;
+  };
+  let first = -1;
+  let kept = -1;
+  for (let level = 0; level <= PHONE_FOOT_STEPS.length && kept < 0; level++) {
+    draw(level);
     const boxes = lineBoxes(buttons);
-    if (onOneRow(boxes.map((r) => r.top + r.height / 2)) && boxes.every((r) => r.right <= width.right + 1 && r.left >= width.left - 1)) return fit;
+    if (!onOneRow(boxes.map((r) => r.top + r.height / 2)) || !boxes.every((r) => r.right <= width.right + 1 && r.left >= width.left - 1)) continue;
+    // The checklist's line is sized as if empty (inbox.css `.ib-st-edge`): its words should all stay on it too ("· as
+    // of 2:40 PM"; what does not fit goes to a hidden second line), but a long step name may end in "…" rather than
+    // cost the row its buttons: then the first level whose buttons fit is kept.
+    if ([...buttons.querySelectorAll<HTMLElement>('.ib-st-words')].every((w) => w.scrollWidth <= w.clientWidth + 1 && w.scrollHeight <= w.clientHeight + 1)) kept = level;
+    else if (first < 0) first = level;
   }
+  const fit = draw(kept >= 0 ? kept : first >= 0 ? first : PHONE_FOOT_STEPS.length);
+  markFootWraps(row);
   return fit;
 }
 

@@ -209,37 +209,22 @@ describe("which rules an MCP session follows", () => {
   });
 });
 
-describe("Settings → Prompts: the room and the note for agents connected through MCP", () => {
+describe("Settings → Prompts: the note for agents connected through MCP", () => {
   const ROOMS = { ...INBOX_MCP_RULES_ROOMS };
   const mcpOf = (config: object) => inboxRulesModel(config, WAKES).mcp;
 
-  test("the count is current Claude Code's room; rules that fit everywhere: nothing left out", () => {
-    expect(mcpOf({ prompts: { inbox: { rules: "Ask before deleting any file." } } })).toEqual({ room: ROOMS.claude_code, rooms: ROOMS, dropped: [], reminder_dropped: [] });
-  });
-
-  test("rules past old Claude Code's room: left out there only", () => {
-    expect(mcpOf({ prompts: { inbox: { rules: "r".repeat(ROOMS.claude_code_old + 1) } } })?.dropped).toEqual(["claude_code_old"]);
-  });
-
-  test("rules past current Claude Code's room but within the terminal room: saved, sent to the terminal hosts and other MCP clients, left out for Claude Code", () => {
-    const model = inboxRulesModel({ prompts: { inbox: { rules: "r".repeat(ROOMS.claude_code + 1) } } }, WAKES);
-    expect(model.dropped).toEqual([]);
-    expect(model.mcp?.dropped).toEqual(["claude_code_old", "claude_code"]);
-  });
-
   test("a reminder that does not fit beside the rules is marked for the tiers it misses; one agent's own rules never count", () => {
     const model = mcpOf({ prompts: { inbox: { rules: "Ask first.", reminder: "c".repeat(ROOMS.claude_code), runtimes: { pi: { rules: "p".repeat(2000) } } } } });
-    expect(model?.dropped).toEqual([]);
     expect(model?.reminder_dropped).toEqual(["claude_code_old", "claude_code"]);
   });
 
   test("the reminder switched off: no MCP note (nothing is sent), as the rules section says nothing of the switch on the terminal path", () => {
     const off = { "claude-code": false, pi: false, opencode: false };
-    expect(mcpOf({ inboxReminder: off, prompts: { inbox: { rules: "r".repeat(ROOMS.claude_code + 1), reminder: "c".repeat(2000) } } })).toEqual({ room: ROOMS.claude_code, rooms: ROOMS, dropped: [], reminder_dropped: [] });
+    expect(mcpOf({ inboxReminder: off, prompts: { inbox: { rules: "r".repeat(ROOMS.claude_code + 1), reminder: "c".repeat(2000) } } })).toEqual({ reminder_dropped: [] });
   });
 
   test("nothing set: nothing marked", () => {
-    expect(mcpOf({})).toEqual({ room: ROOMS.claude_code, rooms: ROOMS, dropped: [], reminder_dropped: [] });
+    expect(mcpOf({})).toEqual({ reminder_dropped: [] });
   });
 });
 

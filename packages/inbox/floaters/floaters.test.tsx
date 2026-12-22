@@ -61,6 +61,8 @@ interface Fake {
   refuseSaves: boolean;
   /** The reply POST waits for this. */
   holdReply: Promise<void> | null;
+  /** A Send is refused (after `holdReply`), and draft saves compare their base as the server does. */
+  refuseReply: boolean;
 }
 let fake: Fake;
 let root: Root | null = null;
@@ -110,7 +112,7 @@ const json = (value: unknown) => Response.json(value);
 
 beforeEach(() => {
   if (!hasDom) return;
-  fake = { drafts: new Map(), threads: new Map(), posts: [], saves: 0, refuseSaves: false, holdReply: null };
+  fake = { drafts: new Map(), threads: new Map(), posts: [], saves: 0, refuseSaves: false, holdReply: null, refuseReply: false };
   toasts = [];
   opened = [];
   window.localStorage.clear();
@@ -132,6 +134,8 @@ beforeEach(() => {
       if (init?.method === 'POST') {
         fake.saves += 1;
         if (fake.refuseSaves) return Response.json({ code: 'draft_conflict', error: 'The draft changed.' }, { status: 409 });
+        const now = fake.drafts.get(id) ?? null;
+        if (fake.refuseReply && (now?.updated_at ?? null) !== (body.base ?? null)) return Response.json({ code: 'draft_conflict', error: 'The draft changed.' }, { status: 409 });
         const words = String(body.body ?? '');
         if (!words) {
           fake.drafts.delete(id);
@@ -146,6 +150,7 @@ beforeEach(() => {
     m = path.match(/\/messages\/([^/]+)\/reply$/);
     if (m) {
       if (fake.holdReply) await fake.holdReply;
+      if (fake.refuseReply) return Response.json({ code: 'down', error: 'That did not go.' }, { status: 500 });
       const owner = [...fake.threads.values()].find((t) => t.messages.some((msg) => msg.id === decodeURIComponent(m![1]!)));
       // The server's compare-and-set clear: the draft named by `clear_draft` goes.
       if (owner && fake.drafts.get(owner.thread_id)?.updated_at === body.clear_draft) fake.drafts.delete(owner.thread_id);
@@ -234,6 +239,43 @@ function Harness({ start, rows: first, ask, floatDrafts: firstFloat = true }: { 
 
 const card = (id: string) => document.querySelector<HTMLElement>(`[data-rf-card="${id}"] .ib-rf-cardopen`);
 const floating = () => mods.floatEntries().map((entry) => entry.id);
+
+test('the corner measures the reply bar only while a draft can use it', async () => {
+  if (!hasDom) return;
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  const foot = document.createElement('div');
+  foot.className = 'ib-pfoot';
+  pane.append(foot);
+  document.body.append(pane);
+  let reads = 0;
+  foot.getBoundingClientRect = () => {
+    reads++;
+    return new DOMRect(0, 600, 800, 60);
+  };
+  try {
+    fake.drafts.set('thr_a', draft('thr_a', 'Check the totals'));
+    await act(async () => root!.render(<Harness start={null} rows={[row('thr_a')]} ask={fakeAsk()} />));
+    expect(reads).toBe(0);
+    act(() => mods.floatThread('thr_a'));
+    await until(() => card('thr_a') !== null, 'the draft beside the reply bar');
+    expect(reads).toBeGreaterThan(0);
+    expect(host!.hasAttribute('data-rf-room')).toBe(true);
+    act(() => mods.unfloatThread('thr_a'));
+    expect(host!.hasAttribute('data-rf-room')).toBe(false);
+    reads = 0;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    await wait(50);
+    expect(reads).toBe(0);
+    // The foot disappeared while nothing was watching. The next draft must start in the window corner.
+    foot.hidden = true;
+    act(() => mods.floatThread('thr_a'));
+    expect(document.querySelector('[data-rf-corner]')?.getAttribute('data-rf-spot')).toBe('corner');
+    expect(host!.hasAttribute('data-rf-room')).toBe(false);
+  } finally {
+    pane.remove();
+  }
+});
 
 test('a draft floats once its thread is left after typing, or its box closed; a thread only read floats nothing', async () => {
   if (!hasDom) return;
@@ -528,6 +570,16 @@ test('Discard while a file still uploads: the upload stops and no draft comes ba
   }
 });
 
+test('a floating reply ignores other threads and catches up on changes missed offline', async () => {
+  if (!hasDom) return;
+  await openFloating('thr_a', 'Before the trip');
+  fake.drafts.set('thr_a', draft('thr_a', 'Changed on the phone', '2026-11-07T10:01:00.000Z'));
+  await act(async () => mods.emitFloaterEvent('draft', 'thr_b'));
+  expect(field('thr_a')!.value).toBe('Before the trip');
+  act(() => mods.emitFloaterEvent('reconnect', null));
+  await until(() => field('thr_a')?.value === 'Changed on the phone', 'the missing draft after reconnect');
+});
+
 test('emptying the words to rewrite them keeps the window open; Escape does not minimize it; minimized empty, it stops floating', async () => {
   if (!hasDom) return;
   await openFloating('thr_a', 'Key the retry on invoice_id alone');
@@ -770,6 +822,27 @@ test('the bin is off while a Send is on its way', async () => {
   expect(fake.posts.some((p) => p.path.endsWith('/draft/delete'))).toBe(false);
   release();
   await until(() => toasts.some((t) => t.lead === 'Sent to Claude Code'), 'the sent toast');
+});
+
+test('a floating Send that is refused, another window wrote meanwhile: both texts are kept, as a conflict', async () => {
+  if (!hasDom) return;
+  await openFloating('thr_a', 'Words of A');
+  await until(() => document.querySelector('[data-rf-box="thr_a"] [data-rf-peek]') !== null, 'the thread read');
+  let release!: () => void;
+  fake.holdReply = new Promise((done) => (release = done));
+  fake.refuseReply = true;
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_a"] [data-rf-send]')!.click());
+  await until(() => fake.posts.some((post) => post.path.endsWith('/reply')), 'the Send');
+  fake.drafts.set('thr_a', draft('thr_a', 'Words of B, newer', new Date(Date.parse(T0) + ++stamp * 1000).toISOString()));
+  act(() => mods.emitFloaterEvent('draft', 'thr_a'));
+  await wait(100);
+  release();
+  const choice = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-rf-box="thr_a"] button')].find((b) => b.textContent === label);
+  await until(() => choice('Keep mine') !== undefined, 'the conflict');
+  await wait(700);
+  expect([fake.drafts.get('thr_a')?.body, field('thr_a')?.value]).toEqual(['Words of B, newer', 'Words of A']);
+  act(() => choice('Discard mine')!.click());
+  await until(() => field('thr_a')?.value === 'Words of B, newer', "the other window's words");
 });
 
 test('"Float reply drafts" off (the default): typing and leaving floats nothing, a draft that floated stops, and Ask has no corner row', async () => {

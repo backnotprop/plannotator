@@ -10,9 +10,10 @@
  *               never the person's way to a release this machine knows of.
  *   updating    the install script runs (update.lock is held): the person
  *               pressed Update now, ran `plannotator update`, or auto-update
- *               started it.
+ *               started it. Also once the new binary is on disk, until the
+ *               script's later steps finish.
  *   ready       the binary on disk is another version than this Inbox runs
- *               (the existing restart-to-update signal).
+ *               and no install is running (the restart-to-update signal).
  *   failed      an install the PERSON started exited non-zero
  *               (update-result.json); a background failure stays out of the
  *               sidebar.
@@ -42,6 +43,8 @@ import {
   isSnoozed,
   knownLatestRelease,
   normalizeStableVersion,
+  isUpdatableVersion,
+  parseCandidateVersion,
   patchUpdateState,
   plainCheckError,
   readInstallFlags,
@@ -70,7 +73,9 @@ import {
   type InstallerLaunch,
   type ManualUpdateOutcome,
   UPDATE_PREPARE_FAILED,
+  updatePrepareInvocation,
 } from "./auto-update";
+import { readStaged, spawnStager, stageDue, stopStaging, sweepStaged } from "./update-stage";
 import { listSessions as defaultListSessions, type SessionInfo } from "./sessions";
 import { syncSection } from "./inbox-perf";
 import { lastRunLog, stagingFailureIn, tlsFailureIn, type UpdateTlsFailure } from "./update-log";
@@ -84,8 +89,8 @@ import {
   type WhatsNewReleases,
 } from "./inbox-whats-new-releases";
 
-/** While an install runs, the binary is probed this often (the design's 2 s). */
-export const INBOX_UPDATING_TICK_MS = 2_000;
+/** While an install runs, the binary is probed this often: a staged update is in within a second or two, and the restart follows it. */
+export const INBOX_UPDATING_TICK_MS = 500;
 
 /** The failure dialog's facts; a failed download also says whether it failed at TLS (update.log). */
 export function failureDetails(
@@ -203,6 +208,10 @@ export interface InboxUpdatesOptions {
   /** The fetch the release notes' images go through (inbox-whats-new-images.ts). Default: global fetch. */
   fetchImage?: typeof fetch;
   launchInstaller?: (launch: InstallerLaunch) => void;
+  /** Start the background download of `version` (update-stage.ts). Default: this binary as `update-stage`, at background priority. */
+  startStager?: (version: string) => void;
+  /** Tests: the platform staging runs on (none on Windows). */
+  platform?: NodeJS.Platform;
   /**
    * Folders the installer gets after this process's PATH (the last login
    * shell's, from the launcher), so an Inbox started without the person's
@@ -315,8 +324,11 @@ export function deriveInboxUpdate(input: {
   state: ReturnType<typeof readUpdateState>;
   result: { version: string; exitCode: number } | null;
   now: number;
+  /** The release staged in the background (update-stage.ts), complete and checked. */
+  staged?: string | null;
 }): InboxUpdate | null {
-  const current = normalizeStableVersion(input.current);
+  // A candidate (vX.Y.Z-rc.N) is offered its release X.Y.Z, or any newer one, like a release is.
+  const current = normalizeStableVersion(input.current) ?? (parseCandidateVersion(input.current) ? input.current.replace(/^v/, "") : null);
   if (!current) return null;
   const latest = knownLatestRelease(input.state);
   const base = (version: string, state: InboxUpdateState): InboxUpdate => ({
@@ -328,13 +340,12 @@ export function deriveInboxUpdate(input: {
     releaseUrl: releaseUrlFor(version),
     ...(latest?.version === version && latest.publishedAt ? { publishedAt: latest.publishedAt } : {}),
   });
-  // Ready: today's signal, a different binary on disk than this process runs.
-  if (input.onDisk && input.onDisk !== input.current) {
-    return base(normalizeStableVersion(input.onDisk) ?? input.onDisk, "ready");
-  }
   const pending = input.state.pending;
   const pendingVersion = normalizeStableVersion(pending?.version);
-  if (input.lockHeld) return base(pendingVersion ?? latest?.version ?? current, "updating");
+  const onDiskVersion = input.onDisk && input.onDisk !== input.current ? (normalizeStableVersion(input.onDisk) ?? input.onDisk) : null;
+  // The binary is swapped before install.sh's skills, hooks and Pi extension steps: ready, and so the restart, waits for the lock.
+  if (input.lockHeld) return base(pendingVersion ?? onDiskVersion ?? latest?.version ?? current, "updating");
+  if (onDiskVersion) return base(onDiskVersion, "ready");
   if (
     pending?.by === "person" &&
     pendingVersion &&
@@ -351,12 +362,14 @@ export function deriveInboxUpdate(input: {
   // left a person no way to update from the Inbox.
   if (!latest || !isNewerStableVersion(latest.version, current)) return null;
   if (isSnoozed(input.state, latest.version, input.now)) return null;
-  return base(latest.version, "available");
+  return input.staged === latest.version ? { ...base(latest.version, "available"), staged: true } : base(latest.version, "available");
 }
 
 export function createInboxUpdates(options: InboxUpdatesOptions) {
   const now = options.now ?? Date.now;
-  const release = normalizeStableVersion(options.version) !== null;
+  // What's new counts from releases only; updates also run on a candidate (plannotator update --candidate).
+  const stable = normalizeStableVersion(options.version) !== null;
+  const release = isUpdatableVersion(options.version);
   const isManaged = options.isManaged ?? (() => (options.binaryPath ? isManagedBinary(options.binaryPath) : false));
   const listSessions = options.listSessions ?? defaultListSessions;
   const probe = options.probeVersion ?? probeBinaryVersion;
@@ -371,6 +384,8 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
   let restartWanted = false;
   /** That Update ended with no error and the same binary: the version it was for, until the next press or restart. */
   let noChange: string | null = null;
+  /** This start is installing the staged release (applyStagedOnStart): restart onto it once it is in, say nothing otherwise. */
+  let applyingOnStart = false;
 
   // "Just updated": this Inbox runs a newer version than the one that ran
   // before it, or a later start on that version whose link was not yet
@@ -382,7 +397,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
   // across restarts until the next update: What's new counts the releases a
   // person skipped from it, not from the version they now run.
   let previous: string | null = null;
-  if (release) {
+  if (stable) {
     try {
       const state = readUpdateState(options.dataDir);
       const before = state.inboxVersion;
@@ -425,7 +440,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
    */
   const knownVersions = (state: ReturnType<typeof readUpdateState>) => [options.version, knownLatestRelease(state)?.version, onDisk, state.pending?.version];
   const fetchableVersion = (version: string): boolean => {
-    if (!release) return false;
+    if (!stable) return false;
     const known = knownVersions(readUpdateState(options.dataDir));
     return known.some((v) => normalizeStableVersion(v) === version) || releaseListNames(options.dataDir, version);
   };
@@ -473,7 +488,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
   let listInFlight: Promise<void> | null = null;
   const ensureList = (force = false): Promise<void> => {
     if (listInFlight) return listInFlight;
-    if (!release) return Promise.resolve();
+    if (!stable) return Promise.resolve();
     const job = refreshReleaseList({
       dataDir: options.dataDir,
       now,
@@ -585,7 +600,41 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
       state: readUpdateState(options.dataDir),
       result: readAutoUpdateResult(options.dataDir),
       now: now(),
+      staged: stagingAllowed() ? (readStaged(options.dataDir)?.manifest.version ?? null) : null,
     });
+  };
+
+  const platform = options.platform ?? process.platform;
+  // Only the compiled binary stages itself: a source run (a test, `bun dev`) would start its script as the stager.
+  const defaultStartStager = (version: string) => {
+    const invocation = updatePrepareInvocation();
+    if (!invocation.entry) spawnStager(version, invocation);
+  };
+  /** Background staging: a release build the install script owns, on macOS or Linux. */
+  const stagingAllowed = () => release && platform !== "win32" && isManaged();
+  /** The release worth staging: the newest known, newer than what runs and what is on disk. */
+  const stageTarget = (): string | null => {
+    const latest = knownLatestRelease(readUpdateState(options.dataDir))?.version;
+    if (!latest || !isNewerStableVersion(latest, options.version)) return null;
+    const disk = normalizeStableVersion(onDisk);
+    if (disk && !isNewerStableVersion(latest, disk)) return null;
+    return latest;
+  };
+  /**
+   * On each tick: drop stages nothing can use (an older release, one already
+   * installed), and start one background download for the newest release when
+   * none is there, none runs and the back-off after a failure has passed.
+   * Never while update checks are off (that asks GitHub on its own) or while
+   * an install runs.
+   */
+  const maintainStage = () => {
+    if (!stagingAllowed()) return;
+    const target = stageTarget();
+    try {
+      sweepStaged(options.dataDir, target, now());
+      if (!target || !checksOn() || isUpdateLockHeld(options.dataDir) || !stageDue(options.dataDir, target, now())) return;
+      (options.startStager ?? defaultStartStager)(target);
+    } catch {}
   };
 
   const refresh = () => {
@@ -598,7 +647,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
       failingModel = failingNext;
       options.onChange();
     }
-    // While an install runs, look at the binary every 2 s.
+    // While an install runs, look at the binary every INBOX_UPDATING_TICK_MS.
     if (!stopped && (next?.state === "updating" || restartWanted) && !fastTimer) {
       fastTimer = setTimeout(() => {
         fastTimer = null;
@@ -637,7 +686,13 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
     restartWanted = false;
     const state = compute();
     if (state?.state === "ready") {
+      applyingOnStart = false;
       options.onRestartWanted?.();
+      return;
+    }
+    if (applyingOnStart) {
+      // It did not install: the release is offered again, and staged again after the back-off.
+      applyingOnStart = false;
       return;
     }
     if (state?.state === "failed") return;
@@ -687,6 +742,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
         for (const version of new Set([knownLatestRelease(readUpdateState(options.dataDir))?.version, updated])) {
           if (version && hasReleaseNotesContent(readReleaseNotes(version, options.dataDir))) void ensureImages(version);
         }
+        maintainStage();
       }
       // Named in the Inbox debug log's loop_stall line, like the other timers.
       syncSection("timer:update", () => {
@@ -700,8 +756,11 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
     }
   };
 
-  const launch = (): ManualUpdateOutcome => {
+  const launch = (by: "person" | "start" = "person"): ManualUpdateOutcome => {
+    // A foreground install downloads itself when nothing is staged: the background download stops for it.
+    if (stagingAllowed() && !readStaged(options.dataDir, knownLatestRelease(readUpdateState(options.dataDir))?.version)) stopStaging(options.dataDir);
     const outcome = startManualUpdate({
+      by,
       currentVersion: release ? options.version : undefined,
       dataDir: options.dataDir,
       now,
@@ -711,6 +770,26 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
     });
     refresh();
     return outcome;
+  };
+
+  /**
+   * A release staged in the background that the person never pressed for is
+   * installed the next time the Inbox starts (Sparkle's install on quit): the
+   * same install as Update now, then the restart onto it. Not while that
+   * release is snoozed, or an install runs.
+   */
+  const applyStagedOnStart = () => {
+    if (!stagingAllowed()) return;
+    try {
+      const staged = readStaged(options.dataDir)?.manifest.version;
+      const state = readUpdateState(options.dataDir);
+      if (!staged || !isNewerStableVersion(staged, options.version) || knownLatestRelease(state)?.version !== staged) return;
+      if (isSnoozed(state, staged, now()) || isUpdateLockHeld(options.dataDir)) return;
+      if (launch("start").outcome !== "launched") return;
+      applyingOnStart = true;
+      restartWanted = true;
+      refresh();
+    } catch {}
   };
 
   const details = (): InboxUpdateDetails => {
@@ -775,6 +854,7 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
       model = compute();
       updatedLink = computeUpdatedLink();
       failingModel = JSON.stringify(failingWire());
+      applyStagedOnStart();
       // Every start asks (unless someone asked in the last minute): a restart
       // never waits out an old answer.
       void tick(RELEASE_CHECK_ON_START_MS);

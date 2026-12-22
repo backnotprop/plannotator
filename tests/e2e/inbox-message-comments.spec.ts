@@ -275,6 +275,43 @@ test("the person's own message and a question card's words open the toolbar (app
   await page.keyboard.press('Escape');
 });
 
+test("words marked in the person's own message while it is still sending offer no comment; once it is sent, the comment stays on it", async () => {
+  const { page, claude, project } = world;
+  const sent = await claude.send({ project_path: project, subject: 'Slow line', thread: 'slow-line', body: 'The invoice job is ready to merge.' });
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
+  let go!: () => void;
+  const gate = new Promise<void>((done) => (go = done));
+  await page.route('**/api/inbox/messages/*/reply', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  try {
+    await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+    await page.locator('.ib-rbox textarea').fill('Merge it after the Friday release.');
+    await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
+    const sending = page.locator('article[data-sending] .ib-body');
+    await expect(sending).toContainText('Friday release');
+    await sending.getByText('Merge it after').dblclick();
+    await page.waitForTimeout(500);
+    await expect(toolbar(page)).toHaveCount(0);
+  } finally {
+    go();
+  }
+  const mine = page.locator('article[data-author="person"]:not([data-sending]) [data-message-id]');
+  await expect(mine).toContainText('Friday release');
+  const id = (await mine.getAttribute('data-message-id'))!;
+  await dragSelect(page, id, 'Friday release');
+  await toolbar(page).getByRole('button', { name: 'Comment' }).click();
+  const composer = page.locator('[data-comment-popover] textarea');
+  await composer.fill('This Friday, not the next.');
+  await composer.press('ControlOrMeta+Enter');
+  const mark = page.locator(`[data-message-id="${id}"] mark.annotation-highlight`);
+  await expect(mark).toHaveText('Friday release');
+  await page.reload();
+  await expect(mark).toHaveText('Friday release');
+  await page.unroute('**/api/inbox/messages/*/reply');
+});
+
 test('on a phone-wide window: the same toolbar, composer, highlight and chip, inside the window', async ({ browser }) => {
   const { claude, project } = world;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });

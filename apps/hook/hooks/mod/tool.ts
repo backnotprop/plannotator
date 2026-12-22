@@ -5,7 +5,7 @@
  * A COPY of packages/shared/plannotator-tool.ts: a hooks module may import
  * only its own folder. Everything below the CONTRACT marker must stay byte
  * for byte the same as there; `tool.test.ts` fails when they differ. Edit the
- * shared file, then paste its contract section here.
+ * shared file, then run `bun scripts/regen.ts`.
  */
 
 // --- CONTRACT (copied verbatim into apps/hook/hooks/mod/tool.ts) ---

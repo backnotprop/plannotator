@@ -19,11 +19,12 @@
 import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
 import { isInboxAssistantRelay, type InboxMessage } from '@plannotator/core/inbox-types';
-import { inboxUrl, machineOf } from './inboxUrl';
+import { hasMachineMark, inboxUrl, machineOf } from './inboxUrl';
 import { commentPictureUrl } from './commentPictureFiles';
 import type { ImageSrcResolver } from '@plannotator/ui/configure';
 import type { ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
 import { tourAssetUrl, tourMarkupUrl } from './tour/assets';
+import { fileAwayOf } from './data/artifactMarks';
 
 const MESSAGE_BASE_PREFIX = 'inbox-message:';
 const ATTACHMENT_BASE_PREFIX = 'inbox-markdown:';
@@ -156,20 +157,57 @@ export const inboxImageSrcResolver: ImageSrcResolver = (path, base) => {
  */
 export const MESSAGE_IMAGE_WIDTH = 1600;
 export const GALLERY_IMAGE_WIDTH = 800;
+/** One more than four times as wide as tall is drawn the message's whole width, on a sharp screen too. */
+export const WIDE_GALLERY_IMAGE_WIDTH = 1600;
 export const TILE_IMAGE_WIDTH = 128;
+
+/** Match the CSS card size and screen density without requesting the original screenshot. */
+export function artifactImageUrl(url: string, width: number | undefined, size: 'mini' | 'standard' | 'large', id: string): string {
+  const dense = typeof window !== 'undefined' && window.devicePixelRatio > 1;
+  if (size === 'mini') {
+    const wide = dense && hasMachineMark(machineOf(id), 'artifact-thumbnails');
+    return drawnImageUrl(url, width, wide ? 320 : TILE_IMAGE_WIDTH);
+  }
+  // Older hosts ignore unknown widths and would send the whole screenshot.
+  const limit = size === 'large'
+    ? (dense ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH)
+    : (dense || !hasMachineMark(machineOf(id), 'artifact-thumbnails') ? GALLERY_IMAGE_WIDTH : 320);
+  return drawnImageUrl(url, width, limit);
+}
 
 /**
  * An Inbox image route's URL asking for the picture at most `width` wide. Any other URL (a tour's asset, a
  * `blob:`, a remote picture) comes back as it is.
  */
 export function scaledImageUrl(url: string, width: number): string {
-  if (!/\/(?:messages|attachments)\/[A-Za-z0-9_%]+\/image$/.test(url.split('?', 1)[0]!)) return url;
+  if (!IMAGE_ROUTE_RE.test(url.split('?', 1)[0]!)) return url;
   return `${url}${url.includes('?') ? '&' : '?'}w=${width}`;
 }
 
 /** The URL a picture of `width` pixels is drawn from where it shows at most `drawn` wide: a smaller copy when it is wider. */
 export function drawnImageUrl(url: string, width: number | undefined, drawn: number): string {
   return typeof width === 'number' && width > drawn ? scaledImageUrl(url, drawn) : url;
+}
+
+const IMAGE_ROUTE_RE = /\/(?:messages|attachments)\/[A-Za-z0-9_%]+\/image$/;
+
+/**
+ * An Inbox image route's URL naming the bytes it draws (`h`, their sha256, replacing any): when the Inbox serves
+ * those bytes it lets the browser keep them for good, so a reload asks nothing; other bytes (the file changed) are
+ * revalidated as before, and a changed file's own hash is another address. An Inbox that does not know `h` ignores it.
+ * A file in the trash or removed (`fileId`) is never named: its address is another, so the Inbox is asked and refuses it.
+ */
+export function namedImageUrl(url: string, sha256: string | null | undefined, fileId?: string): string {
+  const [path, query] = url.split('?', 2) as [string, string | undefined];
+  if (!IMAGE_ROUTE_RE.test(path)) return url;
+  const kept = (query ?? '').split('&').filter((part) => part !== '' && !part.startsWith('h='));
+  if (sha256 && !(fileId && fileAwayOf(fileId))) kept.push(`h=${sha256}`);
+  return kept.length > 0 ? `${path}?${kept.join('&')}` : path;
+}
+
+/** An image address handed outside the window (the clipboard, a new tab, another device): names the file, never kept bytes. */
+export function outsideImageUrl(url: string): string {
+  return namedImageUrl(url, null);
 }
 
 /** Whether a URL asks for a smaller copy (`scaledImageUrl`). */

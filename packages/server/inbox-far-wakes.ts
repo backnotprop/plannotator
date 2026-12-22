@@ -77,8 +77,8 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   const tagged = c.tagged as { owner?: unknown } | undefined;
   if (tagged && named(tagged.owner)) out.tagged = { owner: named(tagged.owner)! };
   if (flag(c.added)) out.added = true;
-  const handoff = c.handoff as { from?: unknown } | undefined;
-  if (handoff && named(handoff.from)) out.handoff = { from: named(handoff.from)! };
+  const handoff = c.handoff as { from?: unknown; no_note?: unknown } | undefined;
+  if (handoff && named(handoff.from)) out.handoff = { from: named(handoff.from)!, ...(flag(handoff.no_note) ? { no_note: true as const } : {}) };
   const away = c.handed_away as { to?: unknown } | undefined;
   if (away && named(away.to)) out.handed_away = { to: named(away.to)! };
   if (Array.isArray(c.also_tagged)) {
@@ -196,6 +196,8 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     return { kept: true };
   };
 
+  /** The linked computers' threads of `session`'s own that woke it, as far back as the file keeps them: not ones it was only tagged in. */
+  const threadsOf = (session: string): { machine: string; thread_id: string }[] => [...wakes.values()].filter((w) => w.session === session && !w.withdrawn && !w.command.tagged).map(({ machine, thread_id }) => ({ machine, thread_id }));
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] =>
     [...wakes.values()].filter((w) => w.session === session && !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
@@ -238,6 +240,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   return {
     receive,
     pendingFor,
+    threadsOf,
     delivered,
     placeOf,
     find,

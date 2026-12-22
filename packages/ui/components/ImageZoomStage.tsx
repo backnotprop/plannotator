@@ -114,6 +114,8 @@ export interface ImageZoomStageHandle {
   zoomTo(box: NaturalBox, animate?: boolean): void;
   /** The part of the image on screen now, in its own pixels; null before it loads. */
   visibleBox(): NaturalBox | null;
+  /** Take the view of another stage of the same size (two pictures side by side that move as one). Reports no mode of its own. */
+  follow(view: ZoomViewport, animate?: boolean): void;
 }
 
 /** One arrow key's travel, as a browser scrolls a page by a line. */
@@ -199,12 +201,13 @@ function prefersReducedMotion(): boolean {
  * stays aligned at any zoom), `clear` (rows the host floats things over: Fit
  * and the pan's limits work between them, the image still slides under them
  * when zoomed, and those rows still take the fingers), and `onImageLoad` /
- * `onImageError`. `clear` and Region mode do not go together: `children` and
- * `onViewChange` speak of the stage without it.
+ * `onImageError`. `children` and `onViewChange` speak of the part between the
+ * clear rows, where the viewport's 0, 0 is.
  *
  * Region comments (#2100) add three more, also optional: `drawing` (a
- * primary press and drag draws a box, reported through `onDraw` in the
- * image's own pixels, instead of panning; two fingers still pinch and pan,
+ * primary press on the image and drag draws a box, clamped to the image,
+ * reported through `onDraw` in the image's own pixels, instead of panning; a
+ * press beside the image draws nothing; two fingers still pinch and pan,
  * and a second finger cancels the box), `onViewChange` (every viewport, so a
  * host can draw boxes in stage pixels at a constant stroke), and `children`
  * (drawn over the stage, untransformed). The handle's `zoomTo` shows a box
@@ -654,6 +657,12 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
         if (!ready() || !viewRef.current) return null;
         return visibleNaturalBox(viewRef.current, dimsRef.current!, boxRef.current!);
       },
+      follow(view: ZoomViewport, animate = false) {
+        measure();
+        if (!ready() || (viewRef.current && sameViewport(viewRef.current, view))) return;
+        apply(view, animate);
+        reportedRef.current = modeRef.current = atFit(view, fitNow()) ? 'fit' : 'zoom';
+      },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [measure],
@@ -678,19 +687,19 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     callbacks.current.onModeChange('zoom');
   };
 
-  const tap = (clientX: number, clientY: number) => {
+  const onImageAt = (clientX: number, clientY: number) => {
     const box = boxRef.current;
     const view = viewRef.current;
     const image = dimsRef.current;
-    if (!box || !view || !image) {
-      lastTap.current = null;
-      closeArmed.current = Date.now();
-      return;
-    }
+    if (!box || !view || !image) return false;
     const px = clientX - box.left;
     const py = clientY - box.top;
-    const onImage = px >= view.x && px <= view.x + image.width * view.scale && py >= view.y && py <= view.y + image.height * view.scale;
-    if (!onImage) {
+    return px >= view.x && px <= view.x + image.width * view.scale && py >= view.y && py <= view.y + image.height * view.scale;
+  };
+
+  const tap = (clientX: number, clientY: number) => {
+    const box = boxRef.current;
+    if (!box || !onImageAt(clientX, clientY)) {
       lastTap.current = null;
       closeArmed.current = Date.now();
       return;
@@ -699,7 +708,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     const prev = lastTap.current;
     if (prev && now - prev.t <= DOUBLE_TAP_MS && Math.hypot(clientX - prev.x, clientY - prev.y) <= DOUBLE_TAP_SLOP_PX) {
       lastTap.current = null;
-      toggleZoomAt(px, py);
+      toggleZoomAt(clientX - box.left, clientY - box.top);
       return;
     }
     lastTap.current = { t: now, x: clientX, y: clientY };
@@ -744,7 +753,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       lastY: event.clientY,
       slop: event.pointerType === 'touch' ? TAP_SLOP_TOUCH_PX : TAP_SLOP_MOUSE_PX,
       moved: false,
-      draw: drawingRef.current,
+      draw: drawingRef.current && onImageAt(event.clientX, event.clientY),
     };
   };
 
@@ -910,7 +919,13 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
           {overlay}
         </div>
       )}
-      {children}
+      {clearTop || clearBottom ? (
+        <div style={{ position: 'absolute', left: 0, right: 0, top: clearTop, bottom: clearBottom, pointerEvents: 'none' }}>
+          {children}
+        </div>
+      ) : (
+        children
+      )}
       {hint && (
         <div
           className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-black/75 px-4 py-2 text-sm font-medium text-white shadow-lg motion-safe:transition-opacity motion-reduce:transition-none"

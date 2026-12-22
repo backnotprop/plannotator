@@ -26,6 +26,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
@@ -122,6 +123,7 @@ interface World {
   csp: string[];
   threadId: string;
   ids: Record<string, string>;
+  shas: Record<string, string>;
   zipBytes: Buffer;
 }
 
@@ -219,6 +221,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     csp,
     threadId: '',
     ids: {},
+    shas: {},
     zipBytes,
   };
 });
@@ -260,7 +263,7 @@ test('an agent attaches screenshots (one from outside the project), an SVG, a PD
     'refund-fixtures.zip': 'file',
     'Screen Shot 2026-10-10 at 4.12.png': 'image',
   });
-  for (const a of sent.attachments as { name: string; id: string; path: string }[]) world.ids[a.name] = a.id;
+  for (const a of sent.attachments as { name: string; id: string; path: string }[]) (world.ids[a.name] = a.id), (world.shas[a.name] = createHash('sha256').update(readFileSync(a.path)).digest('hex'));
   expect((sent.attachments as { path: string }[]).at(-1)!.path).toBe(world.outsidePng);
 });
 
@@ -283,12 +286,12 @@ test('the thread shows the images inline and as tiles with thumbnails; the PDF a
   );
   const byName = (name: string) => frames.find((frame) => frame.id === world.ids[name])!;
   for (const name of ['retry-policy-desktop.png', 'Screen Shot 2026-10-10 at 4.12.png']) {
-    expect(byName(name).src).toBe(`/api/inbox/attachments/${world.ids[name]}/image?w=800`);
+    expect(byName(name).src).toBe(`/api/inbox/attachments/${world.ids[name]}/image?h=${world.shas[name]}&w=800`);
     expect(byName(name).naturalWidth).toBe(800);
   }
-  expect(byName('retry-policy-phone.png').src).toBe(`/api/inbox/attachments/${world.ids['retry-policy-phone.png']}/image`);
+  expect(byName('retry-policy-phone.png').src).toBe(`/api/inbox/attachments/${world.ids['retry-policy-phone.png']}/image?h=${world.shas['retry-policy-phone.png']}`);
   expect(byName('retry-policy-phone.png').naturalWidth).toBe(390);
-  expect(byName('refund-states.svg').src).toBe(`/api/inbox/attachments/${world.ids['refund-states.svg']}/image`);
+  expect(byName('refund-states.svg').src).toBe(`/api/inbox/attachments/${world.ids['refund-states.svg']}/image?h=${world.shas['refund-states.svg']}`);
   // An SVG drawn by <img> runs no script.
   expect(await page.title()).not.toContain('svg script ran');
   // Downloads, never opened in the window.
@@ -352,6 +355,7 @@ test('an image opens beside the thread; it is marked up with the image annotator
   await pane.locator('[data-image-comment-save]').click();
   await expect(pane.locator('.ib-apanel')).toContainText('The on-call note wraps');
   // Selecting the comment shows the marked-up copy on the stage.
+  await pane.locator('[data-annotations-sheet]').click();
   await pane.locator('.ib-apanel').getByText('The on-call note wraps').click();
   await expect(pane.locator('[data-showing-markup]')).toBeVisible();
   await shot('6-image-comment-selected-shows-markup');
@@ -369,6 +373,32 @@ test('the code file opens in the code view and takes a line comment', async () =
   await page.locator('[data-comment-popover]').getByRole('button', { name: 'Comment', exact: true }).click();
   await expect(pane.locator('.ib-apanel')).toContainText('Three is enough');
   await shot('7-code-line-comment');
+});
+
+test('a code file opened before its viewer has loaded waits for it: the pane never shows its bar over nothing', async () => {
+  const page = await world.context.newPage();
+  let held = 0;
+  // The viewer's own script comes late, as on a slow link; the file's read does not.
+  await page.route(/CodeFilePopout[^/]*\.js/, async (route) => {
+    held += 1;
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    const seen = window as unknown as { blankFrames: number };
+    seen.blankFrames = 0;
+    const look = () => {
+      const code = document.querySelector('[data-code-view]');
+      if (code && code.children.length < 2) seen.blankFrames += 1;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.goto(world.page.url());
+  await expect(page.locator('[data-code-view] [data-line="4"]').first()).toBeVisible({ timeout: 20_000 });
+  expect(held).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as unknown as { blankFrames: number }).blankFrames)).toBe(0);
+  await page.close();
 });
 
 test('Send carries the image comment with its marked-up copy and the code comment with its lines; the agent reads both', async () => {

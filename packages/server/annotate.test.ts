@@ -115,7 +115,7 @@ describe("annotate server: /api/save-notes wiring", () => {
   });
 });
 
-describe("annotate server: /api/config favicon persistence", () => {
+describe("annotate server: /api/config and the retired favicon choice", () => {
   let savedPort: string | undefined;
   let savedRemote: string | undefined;
   let savedDataDir: string | undefined;
@@ -141,7 +141,7 @@ describe("annotate server: /api/config favicon persistence", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("persists the yellow favicon via POST /api/config and ignores unknown values", async () => {
+  test("an older page posting its favicon pick to /api/config is answered 200 and nothing is written", async () => {
     const server = await startAnnotateServer({
       markdown: "# Test",
       filePath: join(tmpdir(), "test.md"),
@@ -149,24 +149,13 @@ describe("annotate server: /api/config favicon persistence", () => {
     });
 
     try {
-      const validResponse = await fetch(`${server.url}/api/config`, {
+      const response = await fetch(`${server.url}/api/config`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ favicon: "yellow" }),
       });
-      expect(validResponse.status).toBe(200);
-      expect(loadConfig().favicon).toBe("yellow");
-      expect(getServerConfig(null).favicon).toBe("yellow");
-
-      const invalidResponse = await fetch(`${server.url}/api/config`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ favicon: "unknown" }),
-      });
-      expect(invalidResponse.status).toBe(200);
-      // "unknown" was not written into config, so "yellow" is retained
-      expect(loadConfig().favicon).toBe("yellow");
-      expect(getServerConfig(null).favicon).toBe("yellow");
+      expect(response.status).toBe(200);
+      expect(loadConfig().favicon).toBeUndefined();
     } finally {
       server.stop();
     }
@@ -2256,8 +2245,6 @@ describe("annotate server: live app mode (annotate-app)", () => {
       expect(plan.previousPlan).toBeUndefined();
       expect(plan.versionInfo).toBeUndefined();
       expect(plan.diffCurrent).toBeUndefined();
-      // Agent terminal stays unavailable for live sessions.
-      expect((plan.agentTerminal as { enabled: boolean }).enabled).toBe(false);
 
       // The proxy serves the composed bridge body: config prelude with the
       // session token and both editor origin forms (localhost first), then
@@ -2474,28 +2461,23 @@ describe("annotate server: live app mode (annotate-app)", () => {
 });
 
 describe("annotate server: guarded shutdown (runGuardedShutdown)", () => {
-  // The live-proxy leak this guards: stop() disposes the agent terminal
-  // BEFORE the live proxy, and agent-terminal teardown is historically
-  // fragile (#1314). In a flat sequence a throw there orphaned the proxy's
-  // listener and upstream WebSockets. Each step must run even when an
-  // earlier one throws, and the listener close must run regardless.
   test("a throwing disposer does not skip later steps or the listener close", () => {
     const ran: string[] = [];
     const logged: string[] = [];
     runGuardedShutdown(
       [
-        ["agent terminal", () => {
-          ran.push("agent terminal");
-          throw new Error("pty teardown exploded");
+        ["AI runtime", () => {
+          ran.push("AI runtime");
+          throw new Error("dispose failed");
         }],
         ["live proxy", () => ran.push("live proxy")],
       ],
       () => ran.push("listener"),
       (message) => logged.push(message),
     );
-    expect(ran).toEqual(["agent terminal", "live proxy", "listener"]);
+    expect(ran).toEqual(["AI runtime", "live proxy", "listener"]);
     // The failure is reported, named after the step that threw.
-    expect(logged.some((line) => line.includes("agent terminal"))).toBe(true);
+    expect(logged.some((line) => line.includes("AI runtime"))).toBe(true);
   });
 
   test("all steps clean: everything runs once in order, nothing is logged", () => {

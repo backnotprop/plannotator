@@ -1,3 +1,4 @@
+import { throughDraftChanges, applyDraftReply } from '../apply/draft';
 import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { InboxReplyDraftRow } from '@plannotator/core/inbox-types';
 import { inboxApi, type DraftView } from '../../api';
@@ -12,7 +13,7 @@ const repliesAskedAt = new WeakMap<QueryClient, number>();
 
 export async function readDrafts(client: QueryClient): Promise<void> {
   const asked = Date.now();
-  const next = await inboxApi.drafts();
+  const next = await throughDraftChanges(client, inboxApi.drafts, applyDraftReply);
   client.setQueryData<DraftsModel>(inboxKeys.drafts(), next);
   repliesAskedAt.set(client, Math.max(asked, repliesAskedAt.get(client) ?? 0));
 }

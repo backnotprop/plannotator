@@ -463,7 +463,7 @@ describe("a Claude thread in T3 Code", () => {
     expect(mcp.turns.map((turn) => turn.clientRequestId)).toEqual([`plannotator-inbox-${reply.id}`]);
     expect(w.store.message(reply.id)?.delivery).toMatchObject({ host: "t3", session: CLAUDE_T3 });
     expect(w.claimsIn("t3-send")).toEqual([]);
-    expect(w.routes).toEqual([{ route: "grant", agent: "claude", thread: reply.thread_id, reply: reply.id }]);
+    expect(w.routes).toEqual([{ route: "grant", agent: "t3", thread: reply.thread_id, reply: reply.id }]);
   });
 
   test("a T3 still starting that says 'not found' does not end the thread: it goes in once T3 has settled", async () => {
@@ -497,7 +497,7 @@ describe("a Claude thread in T3 Code", () => {
     expect(await until(() => w.store.message(reply.id)?.delivery?.state === "delivered")).toBe(true);
     expect(w.sends()).toHaveLength(1);
     // The debug log: one line when it starts to wait, one when it goes, by id only.
-    const ids = { agent: "claude", thread: reply.thread_id, reply: reply.id };
+    const ids = { agent: "t3", thread: reply.thread_id, reply: reply.id };
     expect(w.routes).toEqual([{ route: "waiting", ...ids, reason: "closed" }, { route: "t3_send", ...ids }]);
   });
 

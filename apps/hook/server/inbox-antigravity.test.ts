@@ -90,10 +90,10 @@ describe("plannotator inbox antigravity", () => {
     expect(told).toEqual([{ conversation: CONVERSATION, written: true }]);
     expect(r.out).toEqual([INBOX_ANTIGRAVITY_LINKED_TEXT]);
 
-    // Outside a Rex pane (or a terminal inside it that sets its own TERM_PROGRAM): no place.
+    // In a terminal inside the Rex pane that sets its own TERM_PROGRAM: that terminal, never the pane.
     const plain = run({ ...cliEnv, ...rex, TERM_PROGRAM: "tmux" }, AGY, undefined, { cwd: "/work/ledger" });
     expect(await plain.code).toBe(0);
-    expect(JSON.parse(readFileSync(plain.linkPath, "utf8")).place).toBeUndefined();
+    expect(JSON.parse(readFileSync(plain.linkPath, "utf8")).place).toEqual({ kind: "terminal", app: "tmux" });
   });
 
   test("an Inbox that cannot be told changes nothing for the agent: the same words, exit 0", async () => {

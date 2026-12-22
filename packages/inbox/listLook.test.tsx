@@ -487,7 +487,7 @@ describe.if(hasDom)('the ⋮ menu', () => {
     expect(items.map((i) => [i.getAttribute('role'), i.textContent, i.getAttribute('aria-checked')])).toEqual([
       ['menuitem', 'Tidy', null],
       ['menuitem', 'Refresh', null],
-      ['menuitemradio', 'Smart groups', 'true'],
+      ['menuitemradio', 'Smart groupsExperimental', 'true'],
       ['menuitemradio', 'Simple list', 'false'],
       ['menuitemradio', 'Agents', 'false'],
       // The agent status switch (owner, 2026-11-18): its own item after the View group, off by default, the same as Settings' row.
@@ -500,21 +500,25 @@ describe.if(hasDom)('the ⋮ menu', () => {
     expect(lookClasses(el)).toEqual(['ib-lk-small']);
   });
 
-  test('Refresh carries Shift+R’s keycap and key name (approval "inbox-refresh-key"), both gone with single keys off', async () => {
+  test('Refresh carries Shift+R’s keycap (Show keys on buttons on) and key name (approval "inbox-refresh-key"), both gone with single keys off', async () => {
     const prefs = await import('./shortcuts/prefs');
     const refresh = () => document.querySelector<HTMLElement>('[data-tidy-menu-popup] [data-tidy-refresh]')!;
-    let el = render('narrow');
-    await openMenu(el);
-    expect(refresh().getAttribute('aria-keyshortcuts')).toBe('Shift+R');
-    expect(refresh().querySelector('kbd[data-shortcut-hint="inbox-app.refresh"]')).not.toBeNull();
-    act(() => prefs.setSingleKeys(false));
+    act(() => prefs.setKeyHints(true));
     try {
+      let el = render('narrow');
+      await openMenu(el);
+      expect(refresh().getAttribute('aria-keyshortcuts')).toBe('Shift+R');
+      expect(refresh().querySelector('kbd[data-shortcut-hint="inbox-app.refresh"]')).not.toBeNull();
+      act(() => prefs.setSingleKeys(false));
       el = remount('narrow');
       await openMenu(el);
       expect(refresh().hasAttribute('aria-keyshortcuts')).toBe(false);
       expect(refresh().querySelector('kbd[data-shortcut-hint]')).toBeNull();
     } finally {
-      act(() => prefs.setSingleKeys(true));
+      act(() => {
+        prefs.setSingleKeys(true);
+        prefs.setKeyHints(false);
+      });
     }
   });
 

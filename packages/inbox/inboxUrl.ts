@@ -204,6 +204,11 @@ export function rememberLocal(ids: Iterable<string>): void {
   }
 }
 
+/** Side chat belongs only to a confirmed local thread. An unseen id may still be on a linked machine. */
+export function isKnownLocal(id: string): boolean {
+  return local.has(id);
+}
+
 /** The machine that owns `id`, or null for this Inbox (and for a contested id, which `isContested` tells). */
 export function machineOf(id: string | null | undefined): string | null {
   return (id && owners.get(id)) ?? null;
@@ -243,6 +248,11 @@ export function inboxUrl(path: string, query?: string, machine?: string | null):
 
 /** `/threads/<id><rest>` on the machine that owns the thread. */
 export const threadUrl = (threadId: string, rest = '', query?: string) => inboxUrl(`/threads/${encodeURIComponent(threadId)}${rest}`, query, machineOf(threadId));
+/** A link opened before the list named its owner: resolve and read in one request. */
+export function threadReadUrl(id: string): string {
+  return threadUrl(id, '', !isKnownLocal(id) && !machineOf(id) ? 'machines=1' : undefined);
+}
+
 /** `/messages/<id><rest>` on the machine that owns the message. */
 export const messageUrl = (messageId: string, rest = '', query?: string) => inboxUrl(`/messages/${encodeURIComponent(messageId)}${rest}`, query, machineOf(messageId));
 /** `/attachments/<id><rest>` on the machine that owns the file. */

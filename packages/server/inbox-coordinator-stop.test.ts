@@ -11,7 +11,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage, InboxRun } from "@plannotator/core/inbox-types";
-import { COORDINATOR_AGENT_RATES, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { oneAgentEach } from "../../tests/helpers/thread-agents";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxCoordinators } from "./inbox-coordinators";
@@ -41,10 +42,13 @@ function setup() {
   const asked: { stop: string[]; retry: string[] } = { stop: [], retry: [] };
   const told: { thread: string; input: Record<string, any> }[] = [];
   const names: Record<string, string> = { msg_ledger: "Ledger rounding bug", msg_harbor: "Migration dry run" };
+  const given = new Set<string>();
   const run = createCoordinatorRun({
     coordinators,
     root: (id) => ({ id, thread_id: id, thread_name: names[id] ?? null }) as unknown as InboxMessage,
     threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : id === "msg_chat2" ? { host: "codex", session: "ses_coord2" } : { host: "codex", session: `ses_${id}` }),
+    agents: oneAgentEach((id) => ({ host: "codex", session: `ses_${id}` })),
+    handedOn: (id) => given.has(id),
     projects: () => [],
     trusts: () => true,
     home: "/home/charlie",
@@ -80,6 +84,7 @@ function setup() {
     threadOfMessage: () => null,
     list: () => ({ rows: [], agents: [] }),
     steps: () => null,
+    projects: () => [],
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     run,
     now: () => state.now,
@@ -90,7 +95,7 @@ function setup() {
     return { status: res!.status, json: (await res!.json()) as Record<string, any> };
   };
   const activity = () => (coordinators.get(c.id)!.activity ?? []).map((a) => [a.kind, a.thread_id, a.text]);
-  return { state, coordinators, id: c.id, runs, roots, asked, told, call, activity };
+  return { state, coordinators, id: c.id, runs, roots, asked, told, given, call, activity };
 }
 
 test("stop: only a thread it started and holds; the engine's own Stop; logged; an agent not running is left as it is", async () => {
@@ -114,6 +119,27 @@ test("stop: only a thread it started and holds; the engine's own Stop; logged; a
   expect(w.activity().length).toBe(1);
 });
 
+test("a thread the person gave to an agent already running: restart and stop name it and leave the first agent alone", async () => {
+  const w = setup();
+  w.runs.msg_ledger = { run: runOf("stopped") };
+  w.given.add("msg_ledger");
+  for (const verb of ["restart", "stop"]) expect(await w.call({ verb, thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code: "person_took_over", error: expect.stringContaining("gave msg_ledger to codex") } });
+  expect([w.asked.stop, w.told]).toEqual([[], []]);
+});
+
+test("stop of an agent whose last turn failed ends its session, so a restart goes on in a new process; a start that never ran has nothing to stop", async () => {
+  const w = setup();
+  w.runs.msg_ledger = { run: runOf("failed", { turn_error: true, cause: "The model is not supported." }) };
+  expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { stopped: true, run: "stopped" } } });
+  expect(w.asked.stop).toEqual(["msg_ledger"]);
+  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { restarted: true, how: "note" } } });
+  for (const run of [runOf("failed"), runOf("clone_failed"), runOf("missing")]) {
+    w.runs.msg_ledger = { run };
+    expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { stopped: false, run: run.state } } });
+  }
+  expect(w.asked.stop).toEqual(["msg_ledger"]);
+});
+
 test("restart of a stopped agent goes on in the same thread and session, by its note; never while it runs", async () => {
   const w = setup();
   // Running, or live and idle: refused, nothing written.
@@ -131,16 +157,13 @@ test("restart of a stopped agent goes on in the same thread and session, by its 
   // a start, and never to the thread's owner now.
   expect(w.told).toEqual([{ thread: "msg_ledger", input: { body: RESTART_WORDS, to: { host: "codex", session: "ses_root_msg_ledger" }, coordinator_note: { coordinator: w.id, name: "Release week", host: "claude-code", kind: "tell" } } }]);
   expect(w.asked.retry).toEqual([]);
-  // The restart's note is a tell: logged as told, and the next note to that thread waits out the minute.
+  // The restart's note is a tell: logged as told.
   expect(w.activity().filter((a) => a[0] === "told")).toEqual([["told", "msg_ledger", RESTART_WORDS]]);
   w.runs.msg_ledger = { run: runOf("stopped") };
-  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
-  expect(await w.call({ verb: "tell", thread: "msg_ledger", text: "Go on." })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
-  expect(w.told.length).toBe(1);
-  w.state.now += 61_000;
-  // Its own words, cleaned.
-  await w.call({ verb: "restart", thread: "msg_ledger", text: "  Fix only the rounding.‮ " });
+  // Its own words, cleaned, in the same instant (once one note a minute, 429 rate_limited).
+  expect((await w.call({ verb: "restart", thread: "msg_ledger", text: "  Fix only the rounding.‮ " })).status).toBe(200);
   expect(w.told[1]!.input.body).toBe("Fix only the rounding.");
+  expect(w.activity().filter((a) => a[0] === "told")).toHaveLength(2);
   expect(w.activity().filter((a) => a[0] === "restarted")).toEqual([["restarted", "msg_ledger", "Started Ledger rounding bug again"], ["restarted", "msg_ledger", "Started Ledger rounding bug again"]]);
 });
 
@@ -205,7 +228,7 @@ test("an agent the person stopped stays stopped: no restart, no tell; after thei
   expect((await w.call({ verb: "tell", thread: "msg_ledger", text: "Go on." })).status).toBe(200);
 });
 
-test("only the chat's agent, only while on and while it lives; the cap", async () => {
+test("only the chat's agent, only while on and while it lives; no cap", async () => {
   const w = setup();
   expect((await w.call({ verb: "stop", thread: "msg_ledger" }, "ses_msg_ledger")).status).toBe(403);
   // Another coordinator's agent cannot stop this one's thread either.
@@ -214,10 +237,9 @@ test("only the chat's agent, only while on and while it lives; the cap", async (
   expect((await w.call({ verb: "stop", thread: "msg_ledger" })).status).toBe(404);
   w.state.on = true;
   expect(w.asked.stop).toEqual([]);
-  for (let i = 0; i < COORDINATOR_AGENT_RATES.stop; i++) expect((await w.call({ verb: "stop", thread: "msg_ledger" })).status).toBe(200);
-  expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
+  // Once 10 a minute (429 rate_limited): 15 in the same instant all go through.
+  for (let i = 0; i < 15; i++) expect((await w.call({ verb: "stop", thread: "msg_ledger" })).status).toBe(200);
   w.coordinators.end(w.id);
-  w.state.now += 61_000;
   expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 403, json: { code: "not_a_coordinator" } });
   expect(w.told).toEqual([]);
 });

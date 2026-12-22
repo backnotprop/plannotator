@@ -10,18 +10,21 @@
  * spine lives in @plannotator/shared/review-profiles; this file only does disk
  * I/O + curation, then hands a ResolvedReviewProfile to that composer.
  *
- * Trust model (v1): global, user-owned roots only (`~/.claude/skills`,
+ * Trust model: the person's own skills (`~/.claude/skills`,
  * `~/.codex/skills`, `~/.config/opencode/skills`, `~/.config/agents/skills`,
  * the claude.ai-synced `~/.claude/skills/synced/<account>/`) plus skills from
  * user-installed harness plugins (plugin-skills.ts), honoring
  * the standard env overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
- * `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`). Project/repo skills are NOT
- * discovered (the fork-trust problem). See docs/custom-reviews.md.
+ * `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`). A local code review also reads the
+ * repository's skills from its working tree; nothing else reads a repository
+ * (@plannotator/shared/skill-sources decides). See docs/custom-reviews.md.
  *
  * Skip-and-log discipline: an unreadable dir / file is skipped with one log
- * line and never throws. Read on each request — no file watching, no cache.
+ * line and never throws. Read on each request — no file watching, no cache,
+ * except which clone a working tree belongs to (repoKeyOf), asked of git once.
  */
 
+import { execFileSync } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -34,29 +37,48 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
+import { access, open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { discoverPluginSkills } from "./plugin-skills";
+import { basename, dirname, join } from "node:path";
+import { discoverPluginSkills, discoverPluginSkillsAsync } from "./plugin-skills";
 import { opencodeConfigDir } from "./plugin-skills-opencode";
 import {
   type DiscoveredSkill,
   isDir,
+  isDirAsync,
   isScratchDir,
+  isScratchDirAsync,
   listSubdirs,
+  listSubdirsAsync,
   sandboxAllows,
+  sandboxAllowsAsync,
   type SkillRoot,
   skillsInside,
+  skillsInsideAsync,
 } from "./skill-dirs";
 import {
+  enabledFor,
+  type EnabledSkills,
+  encodeSkillId,
+  NO_ENABLED_SKILLS,
   NO_REVIEW_SUBJECT,
+  REPO_SKILL_DIRS,
+  type RepoKey,
+  repoKey,
   type ReviewSubject,
+  type SkillId,
+  type SkillOrigin,
+  type SkillPlace,
+  skillPlace,
   type SkillSource,
   sourcesFor,
+  withEnabled,
 } from "@plannotator/shared/skill-sources";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import {
   BUILTIN_DEFAULT_PROFILE,
   type ResolvedReviewProfile,
+  type ReviewProfilesResponse,
 } from "@plannotator/shared/review-profiles";
 
 /**
@@ -70,6 +92,11 @@ import {
 export const MAX_SKILL_BODY_LEN = 20_000;
 
 export type { DiscoveredSkill, SkillRoot } from "./skill-dirs";
+
+/** A discovered skill and whose it is: the person's own or the repository's. */
+export interface SkillWithOrigin extends DiscoveredSkill {
+  origin: SkillOrigin;
+}
 
 // ---------------------------------------------------------------------------
 // Root resolution
@@ -140,9 +167,10 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
 
 /**
  * Discover skills from the sources a review of `subject` may read
- * (@plannotator/shared/skill-sources decides which; this only reads them). Today that is the
- * global roots, then skills from installed harness plugins, for every subject.
- * A skill is any directory containing a SKILL.md. A global skill's
+ * (@plannotator/shared/skill-sources decides which; this only reads them):
+ * for a local review, the repository's skill folders in its working tree, then
+ * the global roots, then skills from installed harness plugins.
+ * A skill is any directory containing a SKILL.md. A folder skill's
  * `name` is its directory name. A plugin skill's is spelled the way its
  * harness invokes it (plugin-skills.ts).
  *
@@ -151,36 +179,176 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
  * A child dir that itself holds a SKILL.md is taken as the skill and not
  * descended into.
  *
- * Dedup by skill `name`: first-seen wins, ordered Claude → Codex → OpenCode →
- * universal → claude.ai-synced → plugins, so a person's own skill hides a plugin skill of the
- * same plain name.
+ * Dedup by skill id (skillIdOf): first-seen wins, ordered repository → Claude →
+ * Codex → OpenCode → universal → claude.ai-synced → plugins. A repository's
+ * skill and the person's own of the same name are two skills, both listed;
+ * among the person's own, their folders hide a plugin skill of the same name.
  */
-export function discoverSkills(subject: ReviewSubject): DiscoveredSkill[] {
-  return firstByName(sourcesFor(subject, resolveGlobalSkillRoots()).flatMap(skillsFrom));
+export function discoverSkills(subject: ReviewSubject): SkillWithOrigin[] {
+  return firstById(sourcesFor(subject, resolveGlobalSkillRoots()).flatMap(skillsFrom));
 }
 
-/** Keep the first skill of each name, in order: an earlier source wins a clash. */
-function firstByName(skills: readonly DiscoveredSkill[]): DiscoveredSkill[] {
-  const byName = new Map<string, DiscoveredSkill>();
-  for (const skill of skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
-  return [...byName.values()];
+/** Which skill `skill` is, as the picker and a launch name it. */
+export function skillIdOf(skill: SkillWithOrigin): SkillId {
+  return { origin: skill.origin.kind, name: skill.name };
+}
+
+/** Keep the first skill of each id, in order: an earlier source wins a clash. */
+function firstById(skills: readonly SkillWithOrigin[]): SkillWithOrigin[] {
+  const byId = new Map<string, SkillWithOrigin>();
+  for (const skill of skills) {
+    const id = encodeSkillId(skillIdOf(skill));
+    if (!byId.has(id)) byId.set(id, skill);
+  }
+  return [...byId.values()];
 }
 
 /** Read the skills in one source. A missing or unreadable source has none. */
-function skillsFrom(source: SkillSource): DiscoveredSkill[] {
+function skillsFrom(source: SkillSource): SkillWithOrigin[] {
   switch (source.kind) {
-    case "root": {
-      if (!existsSync(source.dir)) return [];
-      return skillsInside(source.dir).map((dir) => ({
-        name: dir.replace(/^.*[\\/]/, ""),
-        sourcePath: dir,
-        skillMdPath: join(dir, "SKILL.md"),
-        root: source.root,
-      }));
-    }
+    case "root":
+      return skillsInFolder(source.dir, source.root, PERSONAL);
     case "plugins":
-      return discoverPluginSkills();
+      return discoverPluginSkills().map((skill) => ({ ...skill, origin: PERSONAL }));
+    case "worktree": {
+      const origin: SkillOrigin = { kind: "repo", key: source.key };
+      return REPO_SKILL_DIRS.flatMap(({ path, root }) => skillsInFolder(join(source.repo, path), root, origin));
+    }
   }
+}
+
+const PERSONAL: SkillOrigin = { kind: "personal" };
+
+const repoKeys = new Map<string, RepoKey>();
+
+/**
+ * The clone the working tree at `tree` belongs to: the main folder of its git
+ * common dir, so every worktree of one clone shares a key and a skill enabled
+ * in one is enabled in all. Asked of git once per working tree per process, as
+ * a synchronous `git rev-parse`: the review servers build a review's subject
+ * inside request handlers that snapshot their state before any await. A tree
+ * git cannot place (a jj repository without git, git before 2.31) is keyed by
+ * its own folder, remembered the same way, so it logs once.
+ */
+export function repoKeyOf(tree: string): RepoKey {
+  const known = repoKeys.get(tree);
+  if (known) return known;
+  const key = repoKey(cloneMainFolder(tree) ?? tree);
+  repoKeys.set(tree, key);
+  return key;
+}
+
+function cloneMainFolder(tree: string): string | null {
+  try {
+    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: tree,
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+      windowsHide: true,
+    }).trim();
+    if (common) return basename(common) === ".git" ? dirname(common) : common;
+    throw new Error("git printed no common dir");
+  } catch (err) {
+    console.error(
+      `[plannotator] Could not tell which clone ${tree} belongs to (git rev-parse --git-common-dir: ${
+        err instanceof Error ? err.message.trim() : String(err)
+      }); its repository skills are enabled for this folder alone.`,
+    );
+    return null;
+  }
+}
+
+/** The skills in one skills folder, each named after its directory. */
+function skillsInFolder(folder: string, root: SkillRoot, origin: SkillOrigin): SkillWithOrigin[] {
+  if (!existsSync(folder)) return [];
+  return skillsInside(folder).map((dir) => ({
+    name: dir.replace(/^.*[\\/]/, ""),
+    sourcePath: dir,
+    skillMdPath: join(dir, "SKILL.md"),
+    root,
+    origin,
+  }));
+}
+
+/** Async counterpart of `resolveGlobalSkillRoots` for non-blocking discovery. */
+export async function resolveGlobalSkillRootsAsync(): Promise<Array<{ dir: string; root: SkillRoot }>> {
+  const home = process.env.HOME?.trim() || homedir();
+  const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude");
+  const codexHome = process.env.CODEX_HOME?.trim() || join(home, ".codex");
+  const configHome = process.env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
+  const opencodeConfig = opencodeConfigDir(home);
+
+  const candidates: Array<{ dir: string; root: SkillRoot }> = [
+    { dir: join(claudeHome, "skills"), root: "claude" },
+    { dir: join(codexHome, "skills"), root: "codex" },
+    { dir: join(opencodeConfig, "skills"), root: "opencode" },
+    { dir: join(opencodeConfig, "skill"), root: "opencode" },
+    { dir: join(home, ".agents", "skills"), root: "universal" },
+    { dir: join(configHome, "agents", "skills"), root: "universal" },
+  ];
+  const synced = join(claudeHome, "skills", "synced");
+  if ((await sandboxAllowsAsync(synced)) && (await isDirAsync(synced))) {
+    for (const account of await listSubdirsAsync(synced)) candidates.push({ dir: join(synced, account), root: "claude" });
+  }
+
+  const seen = new Set<string>();
+  const roots: Array<{ dir: string; root: SkillRoot }> = [];
+  for (const candidate of candidates) {
+    let key: string;
+    try {
+      key = await realpath(candidate.dir);
+    } catch {
+      key = candidate.dir;
+    }
+    if (process.env.PLANNOTATOR_TEST_SANDBOX && !(await isScratchDirAsync(key))) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    roots.push(candidate);
+  }
+  return roots;
+}
+
+async function skillsInFolderAsync(folder: string, root: SkillRoot, origin: SkillOrigin): Promise<SkillWithOrigin[]> {
+  try {
+    await access(folder);
+  } catch {
+    return [];
+  }
+  return (await skillsInsideAsync(folder)).map((dir) => ({
+    name: dir.replace(/^.*[\\/]/, ""),
+    sourcePath: dir,
+    skillMdPath: join(dir, "SKILL.md"),
+    root,
+    origin,
+  }));
+}
+
+async function skillsFromAsync(source: SkillSource): Promise<SkillWithOrigin[]> {
+  switch (source.kind) {
+    case "root":
+      return skillsInFolderAsync(source.dir, source.root, PERSONAL);
+    case "plugins":
+      return (await discoverPluginSkillsAsync()).map((skill) => ({ ...skill, origin: PERSONAL }));
+    case "worktree": {
+      const origin: SkillOrigin = { kind: "repo", key: source.key };
+      const out: SkillWithOrigin[] = [];
+      for (const { path, root } of REPO_SKILL_DIRS) {
+        out.push(...(await skillsInFolderAsync(join(source.repo, path), root, origin)));
+      }
+      return out;
+    }
+  }
+}
+
+/** Async counterpart of `discoverSkills` for non-blocking discovery. */
+export async function discoverSkillsAsync(subject: ReviewSubject): Promise<SkillWithOrigin[]> {
+  const roots = await resolveGlobalSkillRootsAsync();
+  const found: SkillWithOrigin[] = [];
+  for (const source of sourcesFor(subject, roots)) {
+    found.push(...(await skillsFromAsync(source)));
+  }
+  return firstById(found);
 }
 
 // ---------------------------------------------------------------------------
@@ -418,10 +586,24 @@ export function parseSkillFrontmatterMeta(
  * A skill whose SKILL.md cannot be read is skipped; this never throws.
  */
 export function listReferenceSkills(): ReferenceSkill[] {
+  return referenceSkillsOf(discoverSkills(NO_REVIEW_SUBJECT));
+}
+
+/**
+ * The skills in the repository at `repo` alone (`.claude/skills`, then `.agents/skills`), as the reference catalog
+ * lists them: the sources a local review of that working tree trusts (`sourcesFor`), without the person's own. The
+ * Inbox's picker adds them for a thread's project (#3112).
+ */
+export function listRepoReferenceSkills(repo: string): ReferenceSkill[] {
+  const worktrees = sourcesFor({ kind: "local", repo, key: repoKey(repo) }, []).filter((source) => source.kind === "worktree");
+  return referenceSkillsOf(firstById(worktrees.flatMap(skillsFrom)));
+}
+
+function referenceSkillsOf(found: SkillWithOrigin[]): ReferenceSkill[] {
   const skills: ReferenceSkill[] = [];
   // Sort BEFORE capping: readdir order is filesystem-dependent, so slicing
   // first would make which 500 survive nondeterministic across machines.
-  const discovered = discoverSkills(NO_REVIEW_SUBJECT)
+  const discovered = found
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, MAX_REFERENCE_SKILLS);
   for (const skill of discovered) {
@@ -431,6 +613,67 @@ export function listReferenceSkills(): ReferenceSkill[] {
     skills.push({ name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath });
   }
   return skills;
+}
+
+const REFERENCE_SKILL_HEAD_CONCURRENCY = 16;
+
+async function readFileHeadAsync(
+  path: string,
+  maxBytes: number,
+): Promise<{ text: string; truncated: boolean } | null> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buf, 0, maxBytes, 0);
+    const truncated = (await handle.stat()).size > bytesRead;
+    return { text: buf.subarray(0, bytesRead).toString("utf-8"), truncated };
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+async function referenceSkillsOfAsync(found: SkillWithOrigin[]): Promise<ReferenceSkill[]> {
+  const discovered = found
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, MAX_REFERENCE_SKILLS);
+  const skills: ReferenceSkill[] = [];
+  for (let i = 0; i < discovered.length; i += REFERENCE_SKILL_HEAD_CONCURRENCY) {
+    const chunk = discovered.slice(i, i + REFERENCE_SKILL_HEAD_CONCURRENCY);
+    const results = await Promise.all(
+      chunk.map(async (skill): Promise<ReferenceSkill | null> => {
+        const head = await readFileHeadAsync(skill.skillMdPath, SKILL_META_HEAD_BYTES);
+        if (head === null) return null;
+        const meta = parseSkillFrontmatterMeta(head.text, { truncated: head.truncated });
+        return { name: skill.name, root: skill.root, ...meta, dir: skill.sourcePath };
+      }),
+    );
+    for (const item of results) {
+      if (item !== null) skills.push(item);
+    }
+  }
+  return skills;
+}
+
+/** Non-blocking async counterpart of `listReferenceSkills` for the Inbox server. */
+export async function listReferenceSkillsAsync(): Promise<ReferenceSkill[]> {
+  return referenceSkillsOfAsync(await discoverSkillsAsync(NO_REVIEW_SUBJECT));
+}
+
+/** Non-blocking async counterpart of `listRepoReferenceSkills`: scans only `repo`'s worktree skill folders. */
+export async function listRepoReferenceSkillsAsync(repo: string): Promise<ReferenceSkill[]> {
+  const worktrees = sourcesFor({ kind: "local", repo, key: repoKey(repo) }, []).filter((source) => source.kind === "worktree");
+  const found: SkillWithOrigin[] = [];
+  for (const source of worktrees) {
+    found.push(...(await skillsFromAsync(source)));
+  }
+  return referenceSkillsOfAsync(firstById(found));
 }
 
 // ---------------------------------------------------------------------------
@@ -494,17 +737,10 @@ export interface ReferenceSkillContent {
  * file cannot be read, or the body is empty — the client then falls back to
  * naming the skill plus its directory.
  */
-export function readReferenceSkillContent(name: string): ReferenceSkillContent | null {
-  if (!name || name === "." || name === "..") return null;
-  const skill = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === name);
-  if (!skill) return null;
-
-  const head = readFileHead(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);
-  if (head === null) {
-    console.error(`[plannotator] Could not read skill "${name}" for reference injection.`);
-    return null;
-  }
-
+function buildReferenceSkillContent(
+  skill: SkillWithOrigin,
+  head: { text: string; truncated: boolean },
+): ReferenceSkillContent | null {
   // Frontmatter is metadata (name, description, invocation flags), not
   // instruction — strip it, matching how review profiles consume skills.
   const meta = parseSkillFrontmatterMeta(head.text, { truncated: head.truncated });
@@ -538,23 +774,54 @@ export function readReferenceSkillContent(name: string): ReferenceSkillContent |
   };
 }
 
+export function readReferenceSkillContent(name: string): ReferenceSkillContent | null {
+  if (!name || name === "." || name === "..") return null;
+  const skill = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === name);
+  if (!skill) return null;
+
+  const head = readFileHead(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);
+  if (head === null) {
+    console.error(`[plannotator] Could not read skill "${name}" for reference injection.`);
+    return null;
+  }
+  return buildReferenceSkillContent(skill, head);
+}
+
+/** Non-blocking async counterpart of `readReferenceSkillContent` for the Inbox server. */
+export async function readReferenceSkillContentAsync(name: string): Promise<ReferenceSkillContent | null> {
+  if (!name || name === "." || name === "..") return null;
+  const skill = (await discoverSkillsAsync(NO_REVIEW_SUBJECT)).find((s) => s.name === name);
+  if (!skill) return null;
+
+  const head = await readFileHeadAsync(skill.skillMdPath, SKILL_CONTENT_HEAD_BYTES);
+  if (head === null) {
+    console.error(`[plannotator] Could not read skill "${name}" for reference injection.`);
+    return null;
+  }
+  return buildReferenceSkillContent(skill, head);
+}
+
 // ---------------------------------------------------------------------------
 // Curation
 // ---------------------------------------------------------------------------
 
+const ENABLED_SKILLS_FILE = "review-skills.json";
+
 /**
- * Read the curated skill names from `${dataDir}/review-skills.json`.
+ * Read the enabled skills from `${dataDir}/review-skills.json`.
  *
- * Schema (v1): `{ version: 1, enabled: string[] }`. `enabled` may be empty.
- * Anything that fails these checks — missing/non-1 `version`, `enabled` not an
- * array of strings, or unparseable JSON — is treated as no curation (zero
- * custom reviews), logged once. Absent file → no curation, silent.
- *
- * Returns the set of enabled names, or `null` when there is no valid curation.
+ * Schema (v1): `{ version: 1, enabled: string[], repos?: { [mainFolder]: string[] } }`.
+ * `enabled` names the person's own skills; `repos` names each clone's
+ * repository skills under the clone's main folder (repoKeyOf). `repos` is
+ * written only once a repository skill is enabled, and an older Plannotator
+ * ignores it, so it still reads `enabled`. Anything that fails these checks
+ * (missing/non-1 `version`, a list that is not an array of strings, or
+ * unparseable JSON) is treated as nothing enabled, logged once. Absent file:
+ * nothing enabled, silent.
  */
-export function readCuratedSkillNames(): Set<string> | null {
-  const path = join(getPlannotatorDataDir(), "review-skills.json");
-  if (!existsSync(path)) return null;
+function readEnabledSkills(): EnabledSkills {
+  const path = join(getPlannotatorDataDir(), ENABLED_SKILLS_FILE);
+  if (!existsSync(path)) return NO_ENABLED_SKILLS;
 
   let parsed: unknown;
   try {
@@ -565,75 +832,122 @@ export function readCuratedSkillNames(): Set<string> | null {
         err instanceof Error ? err.message : String(err)
       }`,
     );
-    return null;
+    return NO_ENABLED_SKILLS;
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     console.error("[plannotator] Ignoring review-skills.json: not an object.");
-    return null;
+    return NO_ENABLED_SKILLS;
   }
-  const { version, enabled } = parsed as Record<string, unknown>;
+  const { version, enabled, repos } = parsed;
   if (version !== 1) {
     console.error("[plannotator] Ignoring review-skills.json: version must be 1.");
-    return null;
+    return NO_ENABLED_SKILLS;
   }
-  if (!Array.isArray(enabled) || !enabled.every((n) => typeof n === "string")) {
+  if (!isNameList(enabled)) {
     console.error(
       "[plannotator] Ignoring review-skills.json: `enabled` must be an array of strings.",
     );
-    return null;
+    return NO_ENABLED_SKILLS;
   }
-  return new Set(enabled as string[]);
+  const badRepos =
+    "[plannotator] Ignoring review-skills.json: `repos` must map each repository folder to an array of strings.";
+  if (repos !== undefined && !isRecord(repos)) {
+    console.error(badRepos);
+    return NO_ENABLED_SKILLS;
+  }
+  const repoLists = new Map<RepoKey, readonly string[]>();
+  for (const [folder, names] of Object.entries(repos ?? {})) {
+    if (!isNameList(names)) {
+      console.error(badRepos);
+      return NO_ENABLED_SKILLS;
+    }
+    repoLists.set(repoKey(folder), names);
+  }
+  return { personal: enabled, repos: repoLists };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNameList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((name) => typeof name === "string");
+}
+
+function writeEnabledSkills(enabled: EnabledSkills): void {
+  const dir = getPlannotatorDataDir();
+  mkdirSync(dir, { recursive: true });
+  const file = {
+    version: 1,
+    enabled: enabled.personal,
+    ...(enabled.repos.size > 0 && { repos: Object.fromEntries(enabled.repos) }),
+  };
+  writeFileSync(join(dir, ENABLED_SKILLS_FILE), JSON.stringify(file, null, 2) + "\n");
 }
 
 /** A discovered skill plus whether it is currently enabled as a review. */
 export interface CatalogSkill {
+  /** The skill's review id (encodeSkillId): what the picker sends to enable it. */
+  id: string;
   name: string;
   root: SkillRoot;
+  origin: SkillOrigin["kind"];
+  /** The tag the picker shows: `repo`, or the harness folder of the person's own skill. */
+  from: SkillPlace;
   sourcePath: string;
   enabled: boolean;
 }
 
 /**
- * Every discovered skill, each flagged with whether it is enabled as a review.
- * Drives the "add a review" picker: the user sees all their skills and turns one
- * on.
+ * Every skill a review of `subject` may use, each flagged with whether it is
+ * enabled as a review. Drives the "add a review" picker: the user sees all
+ * their skills (and the repository's, on a local review) and turns one on.
  */
-export function listAllSkills(): CatalogSkill[] {
-  const enabled = readCuratedSkillNames() ?? new Set<string>();
-  return discoverSkills(NO_REVIEW_SUBJECT).map((s) => ({
+export function listAllSkills(subject: ReviewSubject): CatalogSkill[] {
+  const enabled = readEnabledSkills();
+  return discoverSkills(subject).map((s) => ({
+    id: encodeSkillId(skillIdOf(s)),
     name: s.name,
     root: s.root,
+    origin: s.origin.kind,
+    from: skillPlace(s.origin, s.root),
     sourcePath: s.sourcePath,
-    enabled: enabled.has(s.name),
+    enabled: enabledFor(enabled, s.origin).includes(s.name),
   }));
 }
 
+/** Why a skill could not be enabled. */
+export type EnableSkillError = { kind: "not-available"; id: SkillId };
+
 /**
- * Enable a skill as a review by adding its name to
- * `${dataDir}/review-skills.json`. Creates the file (and the data dir) if absent,
- * keeps `version: 1`, and dedupes. Returns the updated enabled list.
+ * Enable the skill `id` that a review of `subject` would use, in
+ * `${dataDir}/review-skills.json`: a personal skill everywhere, a repository
+ * skill in its clone. Creates the file (and the data dir) if absent, keeps
+ * `version: 1`, and dedupes. Returns the review ids now enabled for `subject`.
  *
- * Only a name that matches a real discovered skill is accepted, so curation never
+ * Only a skill a review of `subject` can use is accepted, so curation never
  * points at something that is not there. A malformed existing file is replaced
  * with a clean one (it was already being ignored).
  */
-export function enableReviewSkill(name: string): { enabled: string[] } {
-  const known = new Set(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name));
-  if (!known.has(name)) {
-    throw new Error(`No skill named "${name}" found in any global skill root.`);
-  }
-  const current = readCuratedSkillNames() ?? new Set<string>();
-  current.add(name);
-  const enabled = [...current];
+export function enableReviewSkill(
+  id: SkillId,
+  subject: ReviewSubject,
+): { ok: true; enabled: string[] } | { ok: false; error: EnableSkillError } {
+  const skills = discoverSkills(subject);
+  const skill = skills.find((s) => s.name === id.name && s.origin.kind === id.origin);
+  if (!skill) return { ok: false, error: { kind: "not-available", id } };
+  const enabled = withEnabled(readEnabledSkills(), skill.origin, skill.name);
+  writeEnabledSkills(enabled);
+  return { ok: true, enabled: curated(skills, enabled).map((s) => encodeSkillId(skillIdOf(s))) };
+}
 
-  const dir = getPlannotatorDataDir();
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "review-skills.json"),
-    JSON.stringify({ version: 1, enabled }, null, 2) + "\n",
-  );
-  return { enabled };
+/** What the picker shows for an EnableSkillError. */
+export function describeEnableSkillError(error: EnableSkillError): string {
+  switch (error.kind) {
+    case "not-available":
+      return `No ${error.id.origin === "repo" ? "repository" : "personal"} skill named "${error.id.name}" is available to this review.`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -642,14 +956,15 @@ export function enableReviewSkill(name: string): { enabled: string[] } {
 
 /**
  * Map a discovered skill into the existing ResolvedReviewProfile contract so
- * nothing downstream learns the word "skill". The id is built inline as
- * `skill:<name>` (an id-string convention; `source` stays `"user"` and adds no
- * ReviewProfileSource variant). The body is read live at this call.
+ * nothing downstream learns the word "skill". The id is the skill's review id
+ * (encodeSkillId) and `source` says whose it is (`"user"` or `"repo"`), so two
+ * skills of one name stay apart in the review dropdown. The body is read live
+ * at this call.
  *
  * Returns `null` when SKILL.md is unreadable or its body empty. A body over
  * MAX_SKILL_BODY_LEN is kept: the instructions tell the agent to read the file.
  */
-export function resolveSkillProfile(skill: DiscoveredSkill): ResolvedReviewProfile | null {
+export function resolveSkillProfile(skill: SkillWithOrigin): ResolvedReviewProfile | null {
   let raw: string;
   try {
     raw = readFileSync(skill.skillMdPath, "utf-8");
@@ -681,40 +996,70 @@ export function resolveSkillProfile(skill: DiscoveredSkill): ResolvedReviewProfi
       : body;
 
   return {
-    id: `skill:${skill.name}`,
+    id: encodeSkillId(skillIdOf(skill)),
     label: skill.name,
     instructions,
-    source: "user",
+    source: profileSource(skill.origin),
     sourcePath: skill.sourcePath,
   };
 }
 
+function profileSource(origin: SkillOrigin): "user" | "repo" {
+  switch (origin.kind) {
+    case "personal":
+      return "user";
+    case "repo":
+      return "repo";
+  }
+}
+
 /**
- * Discover global skills and filter to the curated set.
- *
- * A discovered skill becomes a curated review iff its `name` is in
- * `review-skills.json.enabled`. Names in `enabled` with no matching discovered
- * skill are dropped with one log line. Absent/malformed curation → empty.
+ * The reviews a review of `subject` offers, for `GET /api/agents/review-profiles`:
+ * the built-in default, then each enabled skill. A catalog only: no SKILL.md
+ * body is read here; the one picked is read at launch.
  */
-export function discoverCuratedSkills(): DiscoveredSkill[] {
-  const enabled = readCuratedSkillNames();
-  if (!enabled || enabled.size === 0) return [];
+export function listReviewProfiles(subject: ReviewSubject): ReviewProfilesResponse["profiles"] {
+  const { id, label } = BUILTIN_DEFAULT_PROFILE;
+  return [
+    { id, label, source: "builtin", default: BUILTIN_DEFAULT_PROFILE.default },
+    ...discoverCuratedSkills(subject).map((s) => ({
+      id: encodeSkillId(skillIdOf(s)),
+      label: s.name,
+      source: profileSource(s.origin),
+      from: skillPlace(s.origin, s.root),
+      sourcePath: s.sourcePath,
+    })),
+  ];
+}
 
-  const discovered = discoverSkills(NO_REVIEW_SUBJECT);
-  const byName = new Map(discovered.map((s) => [s.name, s]));
-
-  const curated: DiscoveredSkill[] = [];
-  for (const name of enabled) {
-    const skill = byName.get(name);
-    if (skill) {
-      curated.push(skill);
-    } else {
+/**
+ * Discover the skills a review of `subject` may use and filter to the curated set.
+ *
+ * A discovered skill becomes a curated review when its name is enabled for its
+ * origin: the person's own list, or its clone's list for a repository skill.
+ * Enabled personal names with no personal skill here are dropped with one log
+ * line. Absent/malformed curation → empty.
+ */
+export function discoverCuratedSkills(subject: ReviewSubject): SkillWithOrigin[] {
+  const skills = discoverSkills(subject);
+  const enabled = readEnabledSkills();
+  for (const name of enabled.personal) {
+    if (!skills.some((s) => s.name === name && s.origin.kind === "personal")) {
       console.error(
-        `[plannotator] Curated review skill "${name}" not found in any global skill root; skipping.`,
+        `[plannotator] Curated review skill "${name}" is not available to this review; skipping.`,
       );
     }
   }
-  return curated;
+  return curated(skills, enabled);
+}
+
+/** The enabled ones of `skills`, in the order they were enabled; a tie keeps discovery order. */
+function curated(skills: readonly SkillWithOrigin[], enabled: EnabledSkills): SkillWithOrigin[] {
+  return skills
+    .map((skill) => ({ skill, at: enabledFor(enabled, skill.origin).indexOf(skill.name) }))
+    .filter(({ at }) => at >= 0)
+    .sort((a, b) => a.at - b.at)
+    .map(({ skill }) => skill);
 }
 
 /**
@@ -728,11 +1073,12 @@ export function discoverCuratedSkills(): DiscoveredSkill[] {
  */
 export function resolveRequestedReviewProfile(
   requestedProfileId: string | undefined,
+  subject: ReviewSubject,
 ): ResolvedReviewProfile {
   if (!requestedProfileId || requestedProfileId === BUILTIN_DEFAULT_PROFILE.id) {
     return BUILTIN_DEFAULT_PROFILE;
   }
-  const skill = discoverCuratedSkills().find((s) => `skill:${s.name}` === requestedProfileId);
+  const skill = discoverCuratedSkills(subject).find((s) => encodeSkillId(skillIdOf(s)) === requestedProfileId);
   if (!skill) {
     throw new Error(
       `Review "${requestedProfileId}" is not available — it may have been renamed or removed. Pick another review.`,
@@ -756,9 +1102,9 @@ export function resolveRequestedReviewProfile(
  * this is harmless (it only reads `id`/`label`/`source`/`sourcePath`); a future
  * catalog-only path can swap in `discoverCuratedSkills()` directly.
  */
-export function loadReviewProfiles(): ResolvedReviewProfile[] {
+export function loadReviewProfiles(subject: ReviewSubject): ResolvedReviewProfile[] {
   const profiles: ResolvedReviewProfile[] = [BUILTIN_DEFAULT_PROFILE];
-  for (const skill of discoverCuratedSkills()) {
+  for (const skill of discoverCuratedSkills(subject)) {
     const profile = resolveSkillProfile(skill);
     if (profile) profiles.push(profile);
   }

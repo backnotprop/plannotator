@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, HUNT_TITLE, OLD_BLAME_JOB, PARTIAL_TITLE, PICK_JOB, RANGE_LIMIT, SHARD_JOB, failedSuites, huntLines, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const SHA = 'a'.repeat(40);
@@ -32,6 +32,8 @@ describe('the release gate', () => {
       ['a light push run', run(5, { event: 'push' })],
       ['another workflow', run(5, { path: '.github/workflows/test.yml' })],
     ] as const) expect(gateRun([r], SHA, jobsOf, TAG), why).toBeNull();
+    const partial = (): Job[] => [{ name: PICK_JOB, status: 'completed', conclusion: 'success' }, { name: HEAVY_GATE, status: 'completed', conclusion: 'success' }];
+    expect(gateRun([run(5, { event: 'workflow_dispatch' })], SHA, partial, TAG), 'a partial run, even one whose check kept the full name').toBeNull();
   });
 
   test('a heavy run dispatched on the release tag itself counts, so a tag whose commit main has left can still pass', () => {
@@ -52,6 +54,15 @@ describe('the release gate', () => {
     expect(gateVerdict([run(7, { ...going, head_sha: 'b'.repeat(40) })], SHA, jobsOf, TAG)).toEqual({ none: true });
     expect(gateVerdict([run(3)], SHA, jobsOf, TAG), 'a finished run that skipped is not waited for').toEqual({ none: true });
   });
+
+  test('the hunt for the breaking merge (a run of e2e-blame.yml on the same commit) never makes it green, red or waited for', () => {
+    const hunt = (conclusion: string | null) => run(8, { event: 'workflow_run', path: '.github/workflows/e2e-blame.yml', status: conclusion ? 'completed' : 'in_progress', conclusion });
+    expect(gateVerdict([hunt(null), run(5, { conclusion: 'failure' })], SHA, jobsOf, TAG), 'a red run whose hunt is still going: refused at once').toEqual({ none: true });
+    for (const conclusion of ['success', 'failure', 'skipped']) {
+      expect(gateVerdict([hunt(conclusion), run(5)], SHA, jobsOf, TAG), `a green run beside a hunt that ended ${conclusion}`).toEqual({ green: run(5) });
+      expect(gateVerdict([hunt(conclusion)], SHA, () => [{ name: HEAVY_GATE, status: 'completed', conclusion: 'success' }], TAG), 'a hunt alone').toEqual({ none: true });
+    }
+  });
 });
 
 describe('the heavy run summary', () => {
@@ -64,7 +75,7 @@ describe('the heavy run summary', () => {
     const needs = Object.fromEntries(order.map((id) => [id, { result: 'success' }]));
     expect(failedSuites({ ...needs, head: { result: 'skipped' } }, order)).toEqual([]);
     expect(failedSuites({ ...needs, dast: { result: 'failure' }, windows: { result: 'cancelled' } }, order)).toEqual(['windows', 'dast']);
-    expect(failedSuites({ ...needs, relay: { result: 'skipped' } }, order), 'a suite that did not run is not green').toEqual(['relay']);
+    expect(failedSuites({ ...needs, 'inbox-pi': { result: 'skipped' } }, order), 'a suite that did not run is not green').toEqual(['inbox-pi']);
     const { windows: _left, ...withoutWindows } = needs;
     expect(failedSuites(withoutWindows, order), 'a suite heavy-ci does not need is not green').toEqual(['windows']);
     expect(resultOf(withoutWindows, 'windows')).toBe('missing');
@@ -121,6 +132,25 @@ describe('the heavy run summary', () => {
     expect(broken[0]).toContain('could not be listed (git: fatal: bad object');
     expect(broken[0]).not.toStartWith('No commits');
   });
+
+  test('on main it points to the hunt only when a browser suite shard failed or timed out, not its build or plan job', () => {
+    const ref = process.env.GITHUB_REF;
+    process.env.GITHUB_REF = 'refs/heads/main';
+    try {
+      const needs = { 'inbox-e2e': { result: 'failure' } };
+      const e2e = (name: string, conclusion: string): Job => ({ name: `Inbox window e2e / ${name}`, status: 'completed', conclusion });
+      const shard = (conclusion: string) => e2e(`${SHARD_JOB}3/16)`, conclusion);
+      expect(huntLines(needs, [shard('failure')]).join('\n')).toContain(HUNT_TITLE);
+      expect(huntLines(needs, [shard('timed_out')]).join('\n')).toContain(HUNT_TITLE);
+      expect(huntLines(needs, [e2e('Inbox window (build the apps)', 'failure'), shard('skipped')]), 'only the build failed: nothing to hunt').toEqual([]);
+      expect(huntLines({ 'inbox-e2e': { result: 'success' } }, [shard('failure')])).toEqual([]);
+      process.env.GITHUB_REF = 'refs/heads/feat';
+      expect(huntLines(needs, [shard('failure')]), 'never off main').toEqual([]);
+    } finally {
+      if (ref === undefined) delete process.env.GITHUB_REF;
+      else process.env.GITHUB_REF = ref;
+    }
+  });
 });
 
 describe('the jobs a heavy run must not skip', () => {
@@ -136,12 +166,17 @@ describe('the jobs a heavy run must not skip', () => {
       .toEqual(['Windows / install.cmd (Windows integration)', "Test / Website (the site's build and its own checks)"]);
   });
 
-  test('the expected skips are the real names of the head check and the e2e blame, as the jobs API shows them', () => {
+  test('the expected skips are the real names of the head check and the pick job, as the jobs API shows them, and the e2e blame as older runs show it', () => {
     const jobsOf = (file: string) => (Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows', file), 'utf8')) as { jobs: Record<string, { name?: string }> }).jobs;
     const heavy = jobsOf('heavy.yml');
     expect(EXPECTED_SKIPS).toContain(heavy.head!.name!);
-    expect(EXPECTED_SKIPS).toContain(`${heavy['inbox-e2e']!.name} / ${jobsOf('inbox-e2e.yml').blame!.name}`);
-    expect(EXPECTED_SKIPS).toHaveLength(2);
+    expect(EXPECTED_SKIPS).toContain(heavy.pick!.name!);
+    expect(PICK_JOB).toBe(heavy.pick!.name!);
+    const runName = (Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/heavy.yml'), 'utf8')) as { 'run-name': string })['run-name'];
+    expect(runName, 'a partial run is known by its title before its pick job ends').toContain(`format('${PARTIAL_TITLE}{0})', inputs.lanes)`);
+    expect(jobsOf('inbox-e2e.yml').blame, 'the hunt runs beside the heavy run, never in it').toBeUndefined();
+    expect(OLD_BLAME_JOB, 'heavy runs from before the move show the blame job by this name').toBe(`${heavy['inbox-e2e']!.name} / ${jobsOf('e2e-blame.yml').blame!.name}`);
+    expect(EXPECTED_SKIPS).toEqual([heavy.head!.name!, PICK_JOB, OLD_BLAME_JOB]);
   });
 
   test('a jobs list over 100 is read to its last page', () => {
@@ -150,9 +185,10 @@ describe('the jobs a heavy run must not skip', () => {
     const got = pagedJobs((n) => (pages.push(n), { jobs: all.slice((n - 1) * 100, n * 100), total_count: all.length }));
     expect(got).toHaveLength(230);
     expect(pages).toEqual([1, 2, 3]);
-    const exact: number[] = [];
-    expect(pagedJobs((n) => (exact.push(n), { jobs: all.slice((n - 1) * 100, n * 100).slice(0, 100), total_count: 100 }))).toHaveLength(100);
-    expect(exact, 'a full page that is the last one stops by the count').toEqual([1]);
+    const low: number[] = [];
+    expect(pagedJobs((n) => (low.push(n), { jobs: all.slice((n - 1) * 100, n * 100), total_count: 100 })), 'a count that is too low hides no job').toHaveLength(230);
+    expect(low, 'only a short page ends the list').toEqual([1, 2, 3]);
+    expect(() => pagedJobs(() => ({ jobs: all.slice(0, 100) })), 'more pages than it reads throws rather than hide a job').toThrow('too many to read');
   });
 });
 
@@ -162,8 +198,8 @@ describe('heavy.yml', () => {
 
   test('its check needs every suite it calls, and never runs in a cancelled run', () => {
     const suites = Object.entries(wf.jobs).filter(([, j]) => j.uses).map(([id]) => id);
-    expect(suites.length).toBeGreaterThanOrEqual(9);
-    expect([...(wf.jobs['heavy-ci']!.needs ?? [])].filter((id) => id !== 'head').sort()).toEqual(suites.sort());
+    expect(suites.length).toBeGreaterThanOrEqual(7);
+    expect([...(wf.jobs['heavy-ci']!.needs ?? [])].filter((id) => id !== 'head' && id !== 'pick').sort()).toEqual(suites.sort());
     expect(wf.jobs['heavy-ci']!.if).not.toContain('always()');
     expect(wf.jobs['heavy-ci']!.if).toContain('!cancelled()');
   });

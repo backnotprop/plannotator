@@ -316,6 +316,13 @@ test("an agent's cards appear live as it makes and moves them, bold until opened
   expect(await page.locator('.ib-blanes').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await blur(page);
   await both(page, 'board-1440');
+  // Only the first hover mounts a card's time tip. Arming its text must leave the button focused.
+  const open = card(page, ids.vite).locator('[data-card-open]');
+  await open.focus();
+  await card(page, ids.vite).locator('.ib-bc-age').hover();
+  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Last heard /);
+  await expect(open).toBeFocused();
+  await blur(page);
   // The mark's component tooltip: the link, its title and its state.
   await card(page, ids.vite).locator('[data-card-mark]').hover();
   await expect(page.locator('[data-side].bg-popover')).toHaveText('#12 vite 8 for the review app · Merged', { timeout: 2000 });

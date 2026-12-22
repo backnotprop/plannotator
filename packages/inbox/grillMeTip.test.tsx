@@ -75,6 +75,20 @@ function loaded(threadId: string, answer: 'sent' | 'skipped' | 'none') {
   reveal.noteRevealThread({ thread_id: threadId, messages: [{ author: { kind: 'agent', host: 'claude-code', session: 's1' }, body: 'Which way?', questions: [question] }] } as unknown as InboxThread);
 }
 
+test.skipIf(!hasDom)('an earlier answer counts but the reading length comes only from the last agent post', () => {
+  const agent = { kind: 'agent', host: 'claude-code', session: 's1' };
+  const answered = { kind: 'single', answer: { skipped: false }, revision: 1, sent_revision: 1 };
+  reveal.noteRevealThread({
+    thread_id: 'multi',
+    messages: [
+      { author: agent, body: 'Earlier message '.repeat(200), questions: [answered] },
+      { author: agent, body: '  Latest\n update   ' },
+      { author: { kind: 'person' }, body: 'Thank you for that' },
+    ],
+  } as unknown as InboxThread);
+  expect(reveal.revealThreadFactsOf('multi')).toEqual({ lastAgentWords: 2, answered: 1 });
+});
+
 interface State {
   due: boolean;
   thread: string | null;

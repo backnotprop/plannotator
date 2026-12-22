@@ -29,6 +29,10 @@ const job = (over: Partial<AgentJobInfo>): AgentJobInfo => ({
   ...over,
 }) as AgentJobInfo;
 
+const DEFAULT_PROFILE = { id: 'builtin:default', label: 'Default', source: 'builtin' };
+let reviewProfiles: unknown[] = [DEFAULT_PROFILE];
+let catalogSkills: unknown[] = [];
+
 let root: Root | null = null;
 let host: HTMLDivElement;
 const realFetch = globalThis.fetch;
@@ -42,6 +46,8 @@ beforeEach(() => {
     removeItem: (k) => void memory.delete(k),
   });
   catalogModule!.__resetModelCatalogsForTests();
+  reviewProfiles = [DEFAULT_PROFILE];
+  catalogSkills = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/api/ai/capabilities')) {
@@ -56,7 +62,8 @@ beforeEach(() => {
         }],
       });
     }
-    if (url === '/api/agents/review-profiles') return Response.json({ profiles: [{ id: 'builtin:default', label: 'Default' }] });
+    if (url === '/api/agents/review-profiles') return Response.json({ profiles: reviewProfiles });
+    if (url === '/api/agents/skills') return Response.json({ skills: catalogSkills });
     if (url === '/api/agents/guide-instructions') return Response.json({ instructions: '' });
     return new Response('{}', { status: 404 });
   }) as typeof fetch;
@@ -117,6 +124,69 @@ describe.if(hasDom)('Agents tab launch pad', () => {
     await render();
     expect(q('[data-launch-details="review"]')).not.toBeNull();
     expect(q('[data-launch-details="guide"]')).toBeNull();
+  });
+
+  // The server's order, deliberately mixed: a person's own skill first, repository skills between.
+  const MIXED_PROFILES = [
+    DEFAULT_PROFILE,
+    { id: 'skill:style-nits', label: 'style-nits', source: 'user', from: 'codex', sourcePath: '/home/.codex/skills/style-nits/SKILL.md' },
+    { id: 'repo-skill:security-pass', label: 'security-pass', source: 'repo', from: 'repo', sourcePath: '/shop/.claude/skills/security-pass/SKILL.md' },
+    { id: 'skill:pr-review', label: 'pr-review', source: 'user', from: 'claude', sourcePath: '/home/.claude/skills/pr-review/SKILL.md' },
+    { id: 'repo-skill:pr-review', label: 'pr-review', source: 'repo', from: 'repo', sourcePath: '/shop/.agents/skills/pr-review/SKILL.md' },
+  ];
+  const SKILL_ORDER = [['pr-review', 'Repo'], ['security-pass', 'Repo'], ['pr-review', 'Claude'], ['style-nits', 'Codex']];
+  /** Each row as [name, tag]; a row with no tag gives [name, null]. */
+  const rowWords = (rows: Element[]) =>
+    rows.map((row) => {
+      const tag = row.querySelector('[data-option-tag], [data-skill-place]');
+      return [tag ? row.textContent!.slice(0, row.textContent!.length - tag.textContent!.length) : row.textContent, tag?.textContent ?? null];
+    });
+  const openFocus = async () => {
+    const focus = [...host.querySelectorAll<HTMLElement>('[data-launch-details="review"] button[aria-expanded]')].at(-1)!;
+    await act(async () => focus.click());
+  };
+
+  test('the review focus tags each skill with where it comes from, repository skills first, each by name', async () => {
+    reviewProfiles = MIXED_PROFILES;
+    await render();
+    await act(async () => q('[data-launch-row="review"] [aria-expanded]')!.click());
+    await openFocus();
+    const offered = rowWords([...host.querySelectorAll('[data-launch-details="review"] button[aria-pressed]')]);
+    expect(offered).toEqual([['Default', null], ...SKILL_ORDER]);
+  });
+
+  test('a chosen skill shows its name and tag on the closed focus button', async () => {
+    reviewProfiles = MIXED_PROFILES;
+    await render();
+    await act(async () => q('[data-launch-row="review"] [aria-expanded]')!.click());
+    await openFocus();
+    const pick = [...host.querySelectorAll<HTMLElement>('[data-launch-details="review"] button[aria-pressed]')].find((b) => b.textContent === 'security-passRepo')!;
+    await act(async () => pick.click());
+    const focus = [...host.querySelectorAll<HTMLElement>('[data-launch-details="review"] button[aria-expanded]')].at(-1)!;
+    expect(focus.getAttribute('aria-expanded')).toBe('false');
+    expect(rowWords([focus])).toEqual([['security-pass', 'Repo']]);
+  });
+
+  test('"Add a review" lists the skills left to add in the focus order, with the same tags', async () => {
+    reviewProfiles = [DEFAULT_PROFILE];
+    catalogSkills = [
+      { id: 'skill:style-nits', name: 'style-nits', root: 'codex', origin: 'personal', from: 'codex', sourcePath: '/home/.codex/skills/style-nits/SKILL.md', enabled: false },
+      { id: 'repo-skill:security-pass', name: 'security-pass', root: 'claude', origin: 'repo', from: 'repo', sourcePath: '/shop/.claude/skills/security-pass/SKILL.md', enabled: false },
+      { id: 'skill:pr-review', name: 'pr-review', root: 'claude', origin: 'personal', from: 'claude', sourcePath: '/home/.claude/skills/pr-review/SKILL.md', enabled: false },
+      { id: 'skill:old-review', name: 'old-review', root: 'claude', origin: 'personal', from: 'claude', sourcePath: '/home/.claude/skills/old-review/SKILL.md', enabled: true },
+      { id: 'repo-skill:pr-review', name: 'pr-review', root: 'universal', origin: 'repo', from: 'repo', sourcePath: '/shop/.agents/skills/pr-review/SKILL.md', enabled: false },
+    ];
+    await render();
+    await act(async () => q('[data-launch-row="review"] [aria-expanded]')!.click());
+    await openFocus();
+    const add = [...host.querySelectorAll<HTMLElement>('[data-launch-details="review"] button')].find((b) => b.textContent === 'Add a review skill')!;
+    await act(async () => add.click());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const rows = [...dialog.querySelectorAll('button')].filter((b) => b.querySelector('[data-skill-place]'));
+    expect(rowWords(rows)).toEqual(SKILL_ORDER);
   });
 
   test('a finished review shows its findings by severity and a click jumps to the most severe one', async () => {

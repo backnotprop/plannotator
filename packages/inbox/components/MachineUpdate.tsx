@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { INBOX_HOST_NAMES, inboxAgentRuntimeOf } from '@plannotator/core/inbox-types';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { inboxApi, InboxApiError, InboxHeldError, type ComposeSessionsModel, type MachineUpdateDetails, type MachineView } from '../api';
 import { COMPOSE_SESSIONS_REFRESH_MS } from '../compose/useComposeSessions';
 import { Icon } from '../icons';
@@ -376,7 +377,7 @@ export function MachineUpdateDialog({ machine, snooze, onClose, onStartAgent }: 
         {status}
         {there.error && <div className="ib-error">{there.error}</div>}
         <details className="ib-mhand" open={byHandOpen || undefined}>
-          <summary>{byHandOpen ? 'Update it yourself' : 'Or update it yourself'}</summary>
+          <summary data-fold-row="">{byHandOpen ? 'Update it yourself' : 'Or update it yourself'}<FoldChev /></summary>
           <p className="ib-sum">On {name}, in a terminal:</p>
           <Command text={UPDATE_BY_HAND} />
           <p className="ib-sum ib-quietline">If that says command not found (SSH can skip your PATH), use the full path:</p>

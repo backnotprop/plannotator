@@ -244,13 +244,15 @@ async function tapProblems(page: Page, scope = 'body'): Promise<string[]> {
   return out;
 }
 
-/** Pin every card under `scope` to `width` px (a column that wide), or back to its column (null). */
-async function cardWidth(page: Page, width: number | null, scope = 'body'): Promise<void> {
-  await page.evaluate(({ width, scope, card }) => {
+/** Pin every card under `scope` to `width` px (a column that wide), or back to its column (null). `column` pins the
+ *  card's column too: the Inbox card's side inset follows its column's width. */
+async function cardWidth(page: Page, width: number | null, scope = 'body', column = false): Promise<void> {
+  await page.evaluate(({ width, scope, card, column }) => {
     document.querySelectorAll<HTMLElement>(`${scope} ${card}`).forEach((el) => {
       el.style.width = width === null ? '' : `${width}px`;
+      if (column) el.parentElement!.style.width = el.style.width;
     });
-  }, { width, scope, card: CARD });
+  }, { width, scope, card: CARD, column });
   await page.waitForTimeout(60);
 }
 
@@ -554,16 +556,17 @@ test('the Inbox: a thread full width, beside a file, on a phone, and the Decide 
       check(await footerProblems(page, { scope: pane }), 'Inbox thread, full width').toEqual([]);
       await page.locator(`${pane} ${CARD}`).first().scrollIntoViewIfNeeded();
       await shot(page, `inbox-full-${value}`, `${pane} ${CARD} >> nth=0`);
-      // The thread's cards in narrow columns. At 300 px the footer fits and keeps one row. At 280 px it does not:
-      // the Inbox's own footer wraps in reverse (#2206), so Accept recommended goes above Add note and Skip there,
-      // as on main; the reading-order check is off for that.
-      for (const width of [300, 280]) {
-        await cardWidth(page, width, pane);
-        check(await footerProblems(page, { scope: pane, oneRow: width >= 300, order: false }), `Inbox thread, cards ${width} px wide`).toEqual([]);
+      // The thread's cards in narrow columns. At 320 px the footer fits and keeps one row (on a computer Add note and
+      // Skip are filled 28 px pills: the footer's parts need 287 px, a 300 px card holds 270). At 300 and 280 px it does not: the
+      // Inbox's own footer wraps in reverse (#2206), so Accept recommended goes above Add note and Skip there, whole;
+      // the reading-order check is off for that.
+      for (const width of [320, 300, 280]) {
+        await cardWidth(page, width, pane, true);
+        check(await footerProblems(page, { scope: pane, oneRow: width >= 320, order: false }), `Inbox thread, cards ${width} px wide`).toEqual([]);
         await page.locator(`${pane} ${CARD}`).first().scrollIntoViewIfNeeded();
         await shot(page, `inbox-card-${width}-${value}`, `${pane} ${CARD} >> nth=0`);
       }
-      await cardWidth(page, null, pane);
+      await cardWidth(page, null, pane, true);
       // A touch screen outside the Inbox's phone layout (a tablet), cards narrow enough to wrap: a tap inside a
       // drawn footer button reaches that button.
       {

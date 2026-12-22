@@ -53,7 +53,7 @@ function world(over: Partial<InboxAssistantDeps> = {}, { notes }: { notes?: stri
     ...over,
   };
   const assistant = createInboxAssistant(deps);
-  assistant.save({ on: true, agent: "claude-code" });
+  assistant.save({ agent: "claude-code" });
   return { assistant, calls, dataDir, deps };
 }
 
@@ -287,7 +287,7 @@ describe("Inbox assistant, written to a real store", () => {
     const s = stage();
     const asked = s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-1" }, body: "Which log?" }).message;
     const assistant = wired(s);
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const log = await upload(s, "pasted-text-1.txt", "a long pasted log");
     const draftId = inboxId("drf");
     saveInboxDraft(s.store.dir, draftId, { body: "why does this fail?", to: null, project: null, files: [log], base: null });
@@ -313,7 +313,7 @@ describe("Inbox assistant, written to a real store", () => {
     const s = stage();
     const asked = s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-gone" }, body: "Which branch?" }).message;
     const assistant = wired(s, { reaches: (_thread, session) => session !== "ses-gone" });
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const { ticket } = assistant.route({ text: ODD });
     await settled();
     const answer = await assistant.decide({ ticket, thread: asked.thread_id, why: "Same bug" });
@@ -335,7 +335,7 @@ describe("Inbox assistant, written to a real store", () => {
         ephemeralSessions: () => new Set(["run-reader"]),
       },
     });
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const { ticket } = assistant.route({ text: ODD });
     await settled();
     expect(prompts.at(-1)).toContain("ses-person");
@@ -347,7 +347,7 @@ describe("Inbox assistant, written to a real store", () => {
     const s = stage();
     const asked = s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-1" }, body: "Which branch?" }).message;
     const assistant = wired(s);
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const { ticket } = assistant.route({ text: ODD });
     await settled();
     const answer = await assistant.decide({ ticket, thread: asked.thread_id, why: "Same bug" });
@@ -361,7 +361,7 @@ describe("Inbox assistant, written to a real store", () => {
   test("not placed: a thread of its own with the person's words, waiting on a session that never takes it", async () => {
     const s = stage();
     const assistant = wired(s);
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const { ticket } = assistant.route({ text: ODD });
     await settled();
     const answer = await assistant.decide({ ticket, session: "nobody", why: "guess" });
@@ -378,7 +378,7 @@ describe("Inbox assistant, written to a real store", () => {
   test("its files are kept from the sweep while it waits; one gone anyway never stops the words: the thread says a file could not be attached", async () => {
     const s = stage();
     const assistant = wired(s);
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const log = await upload(s, "old.log", "a log from yesterday");
     const shot = await upload(s, "screen.png", "png bytes");
     const { ticket } = assistant.route({ text: "why does this fail?", uploads: [log, shot] });
@@ -402,7 +402,7 @@ describe("Inbox assistant, written to a real store", () => {
     // As inbox.ts wires it: a normal reply's own test, with this agent not polling but its launch resuming on a reply.
     const launch = { resumes: (thread: string, session: string) => thread === asked.thread_id && session === "ses-launched", gone: () => false };
     const assistant = wired(s, { reaches: (thread, session) => thereInThread({ askerLive: () => false }, launch, thread).askerLive(session) });
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const { ticket } = assistant.route({ text: ODD });
     await settled();
     expect((await assistant.decide({ ticket, thread: asked.thread_id, why: "Same bug" })).placed).toBe(true);
@@ -415,7 +415,7 @@ describe("Inbox assistant, written to a real store", () => {
     // The newest thread is in harbor; the person pressed Send while looking at ledger.
     s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-1" }, body: "Busy here" });
     const assistant = wired(s);
-    assistant.save({ on: true, agent: "claude-code" });
+    assistant.save({ agent: "claude-code" });
     const { ticket } = assistant.route({ text: ODD, project_id: other.id });
     await settled();
     const answer = await assistant.decide({ ticket, session: "nobody", why: "guess" });
@@ -440,8 +440,8 @@ describe("Inbox assistant, its notes are the agent's own", () => {
     let starts = 0;
     const w = world({ timeoutMs: 15, start: async ({ promptText }) => (++starts === 1 ? { ok: false, code: "untrusted", error: "/w/scratch isn't a trusted folder yet." } : (w.calls.started.push(promptText), { ok: true, launchId: "lch_m", session: "run-m", deliveredFirstTurn: true })) });
     await settled();
-    // Settings is told only the switch and who it runs as.
-    expect(Object.keys(w.assistant.state()).sort()).toEqual(["agent", "notes", "on"]);
+    // Settings is told only who it runs as (the Experimental switch is the on/off).
+    expect(Object.keys(w.assistant.state()).sort()).toEqual(["agent", "notes"]);
     const { ticket } = w.assistant.route({ text: ODD });
     await settled();
     expect(ticketOf(w.calls.started.at(-1)!)).toBe(ticket);
@@ -461,27 +461,104 @@ describe("Inbox assistant, its notes are the agent's own", () => {
   });
 
   test("on, off, on again quickly starts one run with no message, not one per toggle", async () => {
-    const w = world();
-    w.assistant.save({ on: false });
-    w.assistant.save({ on: true });
-    w.assistant.save({ on: false });
-    w.assistant.save({ on: true });
+    let on = true;
+    const w = world({ on: () => on });
+    const flip = (next: boolean) => ((on = next), w.assistant.switched());
+    flip(false);
+    flip(true);
+    flip(false);
+    flip(true);
     await settled();
     expect(w.calls.started).toHaveLength(1);
     expect(w.calls.stopped).toEqual([]);
   });
 
   test("turning it off stops the run with no message, also one still starting", async () => {
-    const w = world();
+    let on = true;
+    const w = world({ on: () => on });
+    const flip = (next: boolean) => ((on = next), w.assistant.switched());
     await settled();
-    w.assistant.save({ on: false });
+    flip(false);
     expect(w.calls.stopped).toEqual(["lch_1"]);
     // Off while the start has not answered: stopped once it does.
-    w.assistant.save({ on: true });
-    w.assistant.save({ on: false });
+    flip(true);
+    flip(false);
     await settled();
     expect(w.calls.started).toHaveLength(2);
     expect(w.calls.stopped).toEqual(["lch_1", "lch_2"]);
+  });
+
+  test("one switch: the Experimental switch is the on/off; an older saved `on: false` reads as on, and an `on` saved now changes nothing", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-"));
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    writeFileSync(join(dataDir, "inbox", "assistant.json"), JSON.stringify({ on: false, agent: "claude-code" }));
+    let on = false;
+    const started: string[] = [];
+    const assistant = createInboxAssistant({
+      ...world().deps,
+      dataDir,
+      on: () => on,
+      start: async ({ promptText }) => (started.push(promptText), { ok: true, launchId: `lch_${started.length}`, session: "run", deliveredFirstTurn: true }),
+    });
+    expect(() => assistant.route({ text: "hello" })).toThrow(InboxError);
+    // Turned on in Experimental, with an agent saved before: one run with no message, and a Send is taken.
+    on = true;
+    assistant.switched();
+    await settled();
+    expect(started).toHaveLength(1);
+    expect(assistant.route({ text: "hello" }).ticket).toMatch(/^ast_/);
+    assistant.save({ on: false });
+    expect(assistant.route({ text: "again" }).ticket).toMatch(/^ast_/);
+  });
+
+  test("the switch saved again while it is already on starts no second run", async () => {
+    let on = false;
+    const w = world({ on: () => on, notesRunMs: 5 });
+    await settled();
+    expect(w.calls.started).toEqual([]);
+    on = true;
+    w.assistant.switched();
+    await settled();
+    expect(w.calls.started).toHaveLength(1);
+    // The run with no message ends (its time runs out), then `assistant: true` is posted again.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(w.calls.stopped).toEqual(["lch_1"]);
+    w.assistant.switched();
+    w.assistant.switched();
+    await settled();
+    expect(w.calls.started).toHaveLength(1);
+  });
+
+  test("on with no agent yet: the first agent chosen starts one run with no message", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-"));
+    const started: string[] = [];
+    const assistant = createInboxAssistant({ ...world().deps, dataDir, on: () => true, start: async ({ promptText }) => (started.push(promptText), { ok: true, launchId: "lch_1", session: "run", deliveredFirstTurn: true }) });
+    assistant.switched();
+    await settled();
+    expect(started).toEqual([]);
+    assistant.save({ agent: "codex" });
+    await settled();
+    expect(started).toHaveLength(1);
+  });
+
+  test("the Experimental switch turned off stops every run: the one with no message, and a message's, whose words go to the person", async () => {
+    let on = true;
+    const w = world({ on: () => on });
+    await settled();
+    w.assistant.route({ text: ODD });
+    await settled();
+    expect(w.calls.started).toHaveLength(2);
+    // Turned on again, or saved with it still on: nothing stops.
+    w.assistant.switched();
+    expect(w.calls.stopped).toEqual([]);
+    on = false;
+    w.assistant.switched();
+    await settled();
+    expect([...w.calls.stopped].sort()).toEqual(["lch_1", "lch_2"]);
+    expect(w.calls.waiting).toHaveLength(1);
+    expect(w.calls.waiting[0]!.text).toBe(ODD);
+    expect(w.calls.waiting[0]!.routed.placed).toBe(false);
+    expect(w.calls.newThread).toEqual([]);
   });
 
   test("the run with no message is stopped after its time, so it is not left running", async () => {

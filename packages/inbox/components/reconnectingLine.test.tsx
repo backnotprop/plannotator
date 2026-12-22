@@ -168,8 +168,8 @@ test.skipIf(!hasDom)('keyboard focus on Reload as the line goes under the list m
     return (
       <section className="ib-listcol">
         <button type="button" className="ib-row" data-thread-id="msg_1">Retry worker</button>
-        <button type="button" className="ib-row" data-thread-id="msg_2" aria-current={selected ? 'true' : undefined}>Ledger export</button>
-        <button type="button" className="ib-row" data-thread-id="msg_3">Fern docs</button>
+        <button type="button" className="ib-nrow" data-thread-id="msg_2" aria-current={selected ? 'true' : undefined}>Ledger export</button>
+        <button type="button" className="ib-nrow" data-thread-id="msg_3">Fern docs</button>
         {dead ? <ReconnectingLine busy={false} onReload={() => {}} /> : null}
       </section>
     );

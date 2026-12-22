@@ -5,12 +5,19 @@
  * tooltip is the thread's line word for word (`deliveryText`); the row's
  * accessible name carries the state in words. Pure, for the tests.
  */
-import { inboxAgentName, inboxNotTakenYet, inboxT3WaitLine, type InboxListRow, type InboxListSection, type InboxRowDelivery } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxNotTakenYet, inboxT3WaitLine, type InboxListRow, type InboxListSection, type InboxRowDelivery, type InboxDeliveryState } from '@plannotator/core/inbox-types';
 import { deliveryText, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, type DeliveryLine } from './deliveryLine';
 import { whenTime } from './format';
 import { deliveryAgentName } from './scriptAuthor';
 
 /** Whom it goes to, as the thread names it ("Claude Code", "Claude Code (another session)", an MCP agent's own name). */
+const KNOWN_STATES: Record<InboxDeliveryState, true> = { delivered: true, undelivered: true, saved: true, queued: true, sending: true };
+
+/** A delivery whose state this window knows. A newer Inbox (a linked computer) may send one it does not: then the row shows and says nothing of it. */
+export function rowDeliveryKnown(d: InboxRowDelivery | null | undefined): d is InboxRowDelivery {
+  return !!d && Object.hasOwn(KNOWN_STATES, d.state);
+}
+
 export function rowDeliveryName(d: InboxRowDelivery): string {
   const name = deliveryAgentName(d);
   return d.another_session ? `${name} (another session)` : name;

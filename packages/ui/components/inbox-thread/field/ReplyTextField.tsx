@@ -12,5 +12,5 @@ export type ReplyTextFieldProps<Scope extends ReplyMentionsScope = ReplyMentions
  */
 export function ReplyTextField<Scope extends ReplyMentionsScope = ReplyMentionsScope>({ replyText, sendingWords = false, ...props }: ReplyTextFieldProps<Scope>) {
   const text = useReplyText(replyText);
-  return <ComposerFieldBase<Scope> {...props} value={sendingWords ? '' : text} />;
+  return <ComposerFieldBase<Scope> {...props} value={sendingWords ? '' : text} wordsAway={sendingWords} />;
 }

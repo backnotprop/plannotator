@@ -4,11 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Plannotator</title>
-    <!-- No type: /favicon.ico is served by the Plannotator server, which picks the
-         bytes from the persisted favicon style (Glass and Yellow are multi-size .ico
-         files, Face is a PNG), so the response Content-Type is the truthful
-         declaration. The sizes let the tab take Glass's hand-pixelled 16 or
-         32 frame instead of a resample. See handleFavicon(). -->
+    <!-- /favicon.ico is served by the Plannotator server: Tater sitting, one
+         multi-size .ico (16, 32, 48) for everybody (packages/core/favicon.ts).
+         The sizes let the tab take the 16 or 32 frame. See handleFavicon(). -->
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
     <!-- The person's own themes (plannotator theme add): the server answers this from its data
          dir with their stylesheet and registry entries. A classic script, so it runs before the

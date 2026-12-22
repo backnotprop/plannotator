@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { createInboxListBatch } from "./inbox-list-delta";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -78,4 +79,43 @@ test("a message, a reply and an archive each show in the very next list and tag 
 
   server.store.resolveThread(first.message.id, true, "person");
   expect((await rowOf())?.resolved_at).not.toBeNull();
+});
+
+test("windows with different list versions share the read, get their own changes and see the next write", async () => {
+  const { server, project } = await setup();
+  const send = (body: string) => server.store.sendMessage({ project_id: project.id, author: agent("ses_a"), body, thread: body });
+  const read = async (version = "") => (await (await get(server, "/api/inbox/threads?same=1&apart=1&since=" + version)).json()) as {
+    list_version: string;
+    delta: { since: string; rows: { thread_id: string }[] };
+  };
+  send("First");
+  const a = await read();
+  const second = send("Second");
+  const b = await read();
+  const third = send("Third");
+  const [older, newer] = await Promise.all([read(a.list_version), read(b.list_version)]);
+  expect(older.delta.since).toBe(a.list_version);
+  expect(older.delta.rows.map(row => row.thread_id).sort()).toEqual([second.message.id, third.message.id].sort());
+  expect(newer.delta.rows.map(row => row.thread_id)).toEqual([third.message.id]);
+  const fourth = send("Fourth");
+  expect((await read(newer.list_version)).delta.rows.map(row => row.thread_id)).toEqual([fourth.message.id]);
+});
+
+test("one snapshot per concurrent window query, with no reuse after the read", async () => {
+  const read = createInboxListBatch();
+  let snapshots = 0;
+  let answers = 0;
+  const build = () => {
+    const snapshot = ++snapshots;
+    return (base: string) => {
+      answers++;
+      return { snapshot, base };
+    };
+  };
+  const views = await Promise.all(["a", "a", "b", "b", "b"].map(base => read("here", base, build)));
+  expect(snapshots).toBe(1);
+  expect(answers).toBe(2);
+  expect(views[0]).toBe(views[1]);
+  expect(views[0]).not.toBe(views[2]);
+  expect(await read("here", "a", build)).not.toBe(views[0]);
 });

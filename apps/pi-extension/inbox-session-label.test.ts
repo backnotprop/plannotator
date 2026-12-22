@@ -12,7 +12,7 @@ import { join } from "node:path";
 import plannotator from "./index.ts";
 import { setPiHost } from "./pi-host.ts";
 import { readPiSessionClaims } from "./generated/inbox/pi-session-claim.ts";
-import { INBOX_BRIDGE_POLL_PATH } from "./generated/inbox/connection.ts";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_STEPS_WANTED_FIELD } from "./generated/inbox/connection.ts";
 
 const ENV_KEYS = ["HOME", "PI_CODING_AGENT_DIR", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AGENT_TOOL", "PLANNOTATOR_INBOX_TOOL"] as const;
 const saved: Record<string, string | undefined> = {};
@@ -51,10 +51,12 @@ async function until(what: string, check: () => boolean): Promise<void> {
 }
 
 /** The real extension on a fake Pi whose session manager the test controls, polling a recorder. `isStale`: reading the ctx throws, as a stale Pi ctx does. */
-async function startPi(sessionManager: Record<string, unknown>, isStale: () => boolean = () => false, omp = false, getCommands: () => unknown[] = () => []) {
+async function startPi(sessionManager: Record<string, unknown>, isStale: () => boolean = () => false, omp = false, over: Record<string, unknown> = {}, getCommands: () => unknown[] = () => []) {
 	const dataDir = process.env.PLANNOTATOR_DATA_DIR!;
 	mkdirSync(join(dataDir, "inbox"), { recursive: true });
 	const bodies: Record<string, unknown>[] = [];
+	/** Whether the Inbox asks for its steps (a window shows its thread), and the steps it sent. */
+	const steps = { wanted: false, sent: [] as Record<string, unknown>[] };
 	const inbox = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -62,7 +64,12 @@ async function startPi(sessionManager: Record<string, unknown>, isStale: () => b
 			const url = new URL(req.url);
 			if (url.pathname === INBOX_BRIDGE_POLL_PATH) {
 				bodies.push((await req.json()) as Record<string, unknown>);
-				return Response.json({ commands: [] });
+				return Response.json({ commands: [], ...(steps.wanted ? { [INBOX_STEPS_WANTED_FIELD]: true } : {}) });
+			}
+			if (url.pathname === INBOX_BRIDGE_EVENT_PATH) {
+				const body = (await req.json()) as { type?: unknown; events?: Record<string, unknown>[] };
+				if (body.type === "steps") steps.sent.push(...(body.events ?? []));
+				return Response.json({ ok: true });
 			}
 			if (url.pathname === "/mcp") {
 				return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "send_message", description: "Send.", inputSchema: { type: "object", properties: {} } }] } });
@@ -87,6 +94,7 @@ async function startPi(sessionManager: Record<string, unknown>, isStale: () => b
 		modelRegistry: { find: () => undefined },
 		sessionManager: { getBranch: () => [], getEntries: () => [], getSessionId: () => "ses-pi-label", getSessionFile: () => null, ...sessionManager },
 		ui: { notify: () => undefined, setStatus: () => undefined, setWidget: () => undefined, theme: { bold: (t: string) => t, fg: (_c: string, t: string) => t, strikethrough: (t: string) => t } },
+		...over,
 	};
 	const pi = {
 		...(omp ? { arktype: {}, pi: {} } : {}),
@@ -113,7 +121,10 @@ async function startPi(sessionManager: Record<string, unknown>, isStale: () => b
 		for (const handler of handlers.get("session_shutdown") ?? []) await handler({ reason: "quit" }, ctx);
 		await inbox.stop(true);
 	});
-	return { bodies, switchSession: async (id: string) => {
+	const emit = async (event: string, payload: unknown = {}) => {
+		for (const handler of handlers.get(event) ?? []) await handler(payload, ctx);
+	};
+	return { bodies, steps, emit, switchSession: async (id: string) => {
 		const next = { ...ctx, sessionManager: { ...ctx.sessionManager, getSessionId: () => id } };
 		for (const handler of handlers.get("session_switch") ?? []) await handler({ reason: "new" }, next);
 	} };
@@ -181,12 +192,64 @@ describe("Pi's session name", () => {
 	}, 30_000);
 });
 
+describe("what a Pi session's model runs on", () => {
+	const over = {
+		model: { provider: "openai-codex", id: "gpt-6-sol" },
+		modelRegistry: {
+			find: () => undefined,
+			getProviderDisplayName: () => "ChatGPT Codex",
+			isUsingOAuth: (model: { provider: string }) => model.provider === "openai-codex",
+			getApiKeyForProvider: () => {
+				throw new Error("never asked");
+			},
+		},
+	};
+
+	test("a poll says the provider, and signed in or a key", async () => {
+		const { bodies } = await startPi({ getSessionName: () => undefined }, undefined, false, over);
+		await until("a poll with the provider", () => bodies.at(-1)?.runs_on !== undefined);
+		expect(bodies.at(-1)!.runs_on).toEqual({ provider: "openai-codex", name: "ChatGPT Codex", signed_in: true });
+	}, 30_000);
+
+	for (const [what, omp, given] of [["with no model", false, {}], ["in Oh My Pi", true, over]] as const) {
+		test(`${what} it says nothing`, async () => {
+			const { bodies } = await startPi({ getSessionName: () => undefined }, undefined, omp, given);
+			await until("two polls", () => bodies.length >= 2);
+			expect(bodies.some((body) => "runs_on" in body)).toBe(false);
+		}, 30_000);
+	}
+});
+
+test("a session opened by hand sends its steps only once a poll says a window wants them, in the words a launched Pi's feed reads", async () => {
+	const { bodies, steps, emit } = await startPi({ getSessionName: () => undefined });
+	await until("a poll", () => bodies.length > 0);
+	await emit("tool_execution_start", { type: "tool_execution_start", toolCallId: "t0", toolName: "read", args: { path: "/w/early.ts" } });
+	steps.wanted = true;
+	const seen = bodies.length;
+	await until("a poll that says so", () => bodies.length > seen + 1);
+	await emit("agent_start", { type: "agent_start" });
+	await emit("message_update", { type: "message_update", message: { content: "x".repeat(10_000) }, assistantMessageEvent: { type: "thinking_delta", delta: "Hm" } });
+	await emit("tool_execution_start", { type: "tool_execution_start", toolCallId: "t1", toolName: "edit", args: { path: "/w/sync.ts", edits: [{ oldText: "a", newText: "b" }] } });
+	await emit("tool_execution_end", { type: "tool_execution_end", toolCallId: "t1", toolName: "edit", isError: false, result: { content: [{ type: "text", text: "x".repeat(10_000) }], details: { diff: "-a\n+b" } } });
+	await emit("agent_end", { type: "agent_end", messages: [] });
+	await emit("agent_settled", { type: "agent_settled", aborted: false });
+	await until("its end", () => steps.sent.some((event) => event.type === "agent_settled"));
+	expect(steps.sent).toEqual([
+		{ type: "agent_start" },
+		{ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "Hm" } },
+		{ type: "tool_execution_start", toolCallId: "t1", toolName: "edit", args: { path: "/w/sync.ts" } },
+		{ type: "tool_execution_end", toolCallId: "t1", isError: false, result: { details: { diff: "-a\n+b" } } },
+		{ type: "agent_end" },
+		{ type: "agent_settled" },
+	]);
+}, 30_000);
+
 test("Pi's poll lists its skills for the Inbox's / list and leaves out its own commands", async () => {
 	const listed = [
 		{ name: "skill:review", description: "Review a diff", source: "skill" },
 		{ name: "plannotator-inbox", description: "Open the Inbox", source: "extension" },
 	];
-	const { bodies } = await startPi({ getSessionName: () => undefined }, undefined, false, () => listed);
+	const { bodies } = await startPi({ getSessionName: () => undefined }, undefined, false, {}, () => listed);
 	await until("a poll with commands", () => bodies.some((body) => Array.isArray(body.commands)));
 	expect(bodies.find((body) => Array.isArray(body.commands))?.commands).toEqual([{ name: "review", description: "Review a diff", kind: "skill" }]);
 }, 30_000);

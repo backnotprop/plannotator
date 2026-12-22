@@ -21,9 +21,10 @@ export interface DecisionDataInput {
   headOf: (projectId: string) => string;
   /** A project's id -> the name the person sees, or null for a project no longer stored. */
   labelOf: (projectId: string) => string | null;
-  messages: readonly InboxMessage[];
-  /** The store's own map, read only, so a calculation adds no copy of it. */
-  byId: ReadonlyMap<string, InboxMessage>;
+  /** Every message, read thread by thread as it is walked (`InboxStore.streamMessages`), in no promised order. */
+  messages: Iterable<InboxMessage>;
+  /** The store's own lookup, read only, so a calculation adds no copy of it. */
+  byId: Pick<ReadonlyMap<string, InboxMessage>, "get">;
   /** The Inbox's own rule: the archive closed this message's questions. One an agent sent after the archive line stays live. */
   closedByArchive: (message: InboxMessage) => boolean;
   /** The Inbox's own rule: the questions (`<message id>/<key>`) of a thread that a still-waiting Re-ask note lists, about to be asked again. */
@@ -69,7 +70,7 @@ function isReadableRow(row: Partial<Record<keyof DecisionRow, unknown>> | null |
 }
 
 /** A stored record's row, or null for one that can't be read: it costs its own number, never the count, the CSV or a delete. */
-function readableRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
+function readableRowOf(question: InboxQuestionRecord, byId: Pick<ReadonlyMap<string, InboxMessage>, "get">, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
   try {
     const row = decisionRowOf(question, byId, headOf, closedByArchive);
     return isReadableRow(row) ? row : null;
@@ -87,7 +88,7 @@ export const DECISION_LINES_FILE = "decision-lines.jsonl";
  * The lines a deletion keeps: no prompt, choice, answer or note. A question nobody answered no longer waits on anyone
  * once its thread is gone, so it stays in the totals as closed, not as waiting forever.
  */
-export function decisionLinesOf(questions: Iterable<InboxQuestionRecord>, byId: ReadonlyMap<string, InboxMessage>, labelOf: (projectId: string) => string | null, closedByArchive: (message: InboxMessage) => boolean): string {
+export function decisionLinesOf(questions: Iterable<InboxQuestionRecord>, byId: Pick<ReadonlyMap<string, InboxMessage>, "get">, labelOf: (projectId: string) => string | null, closedByArchive: (message: InboxMessage) => boolean): string {
   let out = "";
   for (const question of questions) {
     const row = readableRowOf(question, byId, (id) => id, closedByArchive);
@@ -258,6 +259,26 @@ export function trendsOf(rows: readonly DecisionRow[], now: number, earliest: nu
   return out;
 }
 
+/**
+ * The Inbox's own rule: whether a still-waiting Re-ask lists this question (`<message id>/<key>`), so it is the
+ * agent's to ask again and not waiting on the person. Each thread's list is read once, and only when asked for.
+ */
+export function reaskedLookup(input: Pick<DecisionDataInput, "reaskListedIds">): (threadId: string, questionId: string) => boolean {
+  const byThread = new Map<string, ReadonlySet<string>>();
+  return (threadId, questionId) => {
+    let listed = byThread.get(threadId);
+    if (!listed) {
+      try {
+        listed = input.reaskListedIds(threadId);
+      } catch {
+        listed = new Set(); // A record that can't be read costs its own number.
+      }
+      byThread.set(threadId, listed);
+    }
+    return listed.has(questionId);
+  };
+}
+
 // ── The summary ──
 
 /** Answers with under this between them are one sitting. */
@@ -274,20 +295,8 @@ function* summarySteps(input: DecisionDataInput, query: DecisionQuery): Generato
   // The whole history, whatever range is showing: enough to say "too early" and "nothing yet" with one request.
   const history = { asked: 0, answered: 0, earliest: null as number | null };
   let waiting = 0;
-  // Read once per thread, and only for a thread with an open question.
-  const reaskedByThread = new Map<string, ReadonlySet<string>>();
-  const reasked = (row: DecisionRow): boolean => {
-    let listed = reaskedByThread.get(row.thread_id);
-    if (!listed) {
-      try {
-        listed = input.reaskListedIds(row.thread_id);
-      } catch {
-        listed = new Set(); // A record that can't be read costs its own number.
-      }
-      reaskedByThread.set(row.thread_id, listed);
-    }
-    return listed.has(row.id);
-  };
+  const isReasked = reaskedLookup(input);
+  const reasked = (row: DecisionRow): boolean => isReasked(row.thread_id, row.id);
   for (const row of rows) {
     if (++tick % EVERY === 0) yield;
     history.asked++;

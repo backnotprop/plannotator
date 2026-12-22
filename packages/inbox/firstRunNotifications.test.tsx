@@ -24,13 +24,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxAgentRow, InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
+const { readSettingsAtLoad } = (hasDom ? await import('./settingsAtLoad') : {}) as typeof import('./settingsAtLoad');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let childOut: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -317,26 +317,27 @@ test.skipIf(!hasDom)('blocked: the first-run screen says the first question cann
   expect(buttonIn(firstRunAsk(el)!, 'How to allow')).toBeDefined();
 }, 30_000);
 
-test.skipIf(!hasDom)('the ask above the list waits for the note dialog too, and comes back on the same load once it closes', async () => {
+test.skipIf(!hasDom)('the ask above the list comes with the rows; the note dialog opens over it, and it is still there once the dialog closes', async () => {
   // An Inbox that already has a thread: the list, not the first-run screen.
   await firstMessage('Hello from Claude Code.');
   host = document.createElement('div');
   document.body.appendChild(host);
+  // As the page does (apps/inbox/index.tsx): the settings read goes out before the window's first list read.
+  readSettingsAtLoad();
   act(() => {
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
   const el = host;
   await until(() => el.querySelector('.ib-lbody [data-thread-id]') !== null, 'the list');
-  let askBeforeDialog = false;
+  expect(listAsk(el)).not.toBeNull();
+  let askGone = false;
   await until(() => {
-    if (listAsk(el) !== null) askBeforeDialog = true;
+    if (listAsk(el) === null) askGone = true;
     return noteDialog() !== null;
   }, 'the agent-note dialog');
-  expect(askBeforeDialog).toBe(false);
-  expect(listAsk(el)).toBeNull();
+  expect(askGone).toBe(false);
   await act(async () => document.querySelector<HTMLButtonElement>('[data-anote-notnow]')!.click());
-  await until(() => listAsk(el) !== null, 'the ask above the list after the dialog');
   expect(listAsk(el)!.getAttribute('data-notification-ask')).toBe('ask');
 }, 30_000);
 

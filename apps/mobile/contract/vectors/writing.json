@@ -984,6 +984,28 @@
         "state": "pending",
         "text": "You, T(2026-11-23T10:00:00.000Z) · goes to Pi in a few seconds"
       }
+    },
+    {
+      "agent": "Pi",
+      "wakes": true,
+      "shipping": true,
+      "ack": {
+        "label": "Looks good",
+        "at": "2026-11-23T10:00:00.000Z",
+        "read_seq": 4,
+        "settled_seq": 9,
+        "settled_at": "2026-11-23T10:00:10.000Z",
+        "not_sent": "shipping",
+        "seen_at": null,
+        "reaction": {
+          "emoji": "🚢",
+          "label": "Ship it"
+        }
+      },
+      "line": {
+        "state": "not-sent",
+        "text": "Shipping"
+      }
     }
   ],
   "takeBack": [

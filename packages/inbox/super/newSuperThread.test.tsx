@@ -10,9 +10,10 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
-const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
+const { SuperDialogHost } = (hasDom ? await import('./SuperDialogHost') : {}) as typeof import('./SuperDialogHost');
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
@@ -60,12 +61,18 @@ async function settle(ms = 30) {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
 }
+/** The dialog is its own chunk, drawn once it has arrived after the press (SuperDialogHost): waits for that chunk. */
+async function dialogDrawn() {
+  await import('./SuperDialog');
+  await settle();
+}
 async function openNew() {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(<SuperDialogHost />));
   await act(async () => openSuperDialog({ kind: 'new' }));
+  await dialogDrawn();
   await settle();
 }
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
@@ -179,7 +186,7 @@ test.skipIf(!hasDom)('a ready-made one fills the second step: its name, what it 
   adoptSuperOn(true);
   await openNew();
   // Only what the back end watches today is offered.
-  expect([...document.querySelectorAll('[data-super-source]')].map((b) => b.getAttribute('data-super-source'))).toEqual(['github']);
+  expect([...document.querySelectorAll('[data-super-source]')].map((b) => b.getAttribute('data-super-source'))).toEqual(['github', 'local']);
   expect([...document.querySelectorAll('[data-super-starter]')].map((b) => b.getAttribute('data-super-starter'))).toEqual(['reviews', 'checks', 'daily']);
   await click($('[data-super-starter="checks"]'));
   expect($<HTMLInputElement>('[data-super-name]')?.value).toBe('Checks');
@@ -206,6 +213,28 @@ test.skipIf(!hasDom)('Listen for: its menu ticks and unticks kinds, the value sa
   expect(value('listen')).toBe(W.allEvents);
   await click(item('ci_activity'));
   expect(value('listen')).toBe('Checks');
+});
+
+test.skipIf(!hasDom)('Listen for’s menu is held to the room left and scrolls inside, so its last item is reachable', async () => {
+  adoptSuperOn(true);
+  const style = document.createElement('style');
+  style.textContent = await Bun.file(new URL('./super.css', import.meta.url)).text();
+  document.head.appendChild(style);
+  try {
+    await openNew();
+    await click($('[data-super-source="github"]'));
+    await click($('[data-super-value="listen"]'));
+    const menu = $('[data-super-menu="listen"]')!;
+    menu.style.setProperty('--available-height', '240px');
+    expect(getComputedStyle(menu).maxHeight).toBe('240px');
+    expect(getComputedStyle(menu).overflowY).toBe('auto');
+    const items = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    await act(async () => void menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    await settle();
+    expectFocusOn(items.at(-1), 'the last item of the Listen for menu');
+  } finally {
+    style.remove();
+  }
 });
 
 test.skipIf(!hasDom)('Start watching sends what the rows show: name, repos added, kinds, grouping', async () => {

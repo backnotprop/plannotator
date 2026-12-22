@@ -1,0 +1,63 @@
+/* A goal's page, in the same dock as a thread: what they asked, what was done, its pictures, its links (GoalPage.tsx). */
+.ib-goal { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; container: goal / inline-size; }
+.ib-goal-page { display: flex; flex-direction: column; gap: 28px; height: 100%; padding: 24px 28px 0; font-size: var(--ib-fs-15, 15px); line-height: 1.55; overflow-wrap: anywhere; }
+/* One reading column; a picture alone takes the pane's width. */
+.ib-goal-page > :not(.ib-goal-show) { max-width: 720px; }
+/* The picture alone gives way when the page is short, so the links stay in sight. */
+.ib-goal-page > * { flex-shrink: 0; }
+.ib-goal-page h2 { margin: 0 0 -10px; font-size: var(--ib-fs-22, 22px); line-height: 1.28; font-weight: 620; letter-spacing: -.015em; text-wrap: balance; }
+.ib-goal-page p { margin: 0; white-space: pre-wrap; text-wrap: pretty; }
+.ib-goal-page small { margin: 0; font-size: var(--ib-fs-13, 13px); font-weight: 400; color: var(--muted-foreground); }
+/* Their words, then what came of the talk: one statement to a line, each ending in where it was said. */
+.ib-goal-talk, .ib-goal-news { display: flex; flex-direction: column; gap: 8px; }
+.pn-inbox .ib-goal-asked { display: block; width: 100%; text-align: start; font: inherit; white-space: normal; color: inherit; }
+/* A whole message can be long, and the press shows all of it in the chat. */
+.ib-goal-asked p { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
+.ib-goal-asked small { margin-inline-start: 4px; white-space: nowrap; }
+.ib-goal-lead { margin-inline-end: 8px; color: var(--muted-foreground); }
+.ib-goal-page small svg, .ib-goal-cite svg, .ib-goal-release svg, .ib-goal-answer svg { display: inline; vertical-align: -2px; }
+.pn-inbox button.ib-goal-answer { display: flex; align-items: center; gap: 4px; color: var(--primary); font: inherit; font-size: var(--ib-fs-14, 14px); }
+.pn-inbox a.ib-goal-release { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; color: var(--primary); font-size: var(--ib-fs-14, 14px); text-decoration: none; }
+.ib-goal-who { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
+.ib-goal-line > span[dir] { margin-inline-end: 8px; }
+.pn-inbox .ib-goal-cite { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
+.ib-goal-page > .ib-goal-show { flex: 0 1 auto; min-height: min(340px, var(--names) + min(var(--tall, 0px), (100cqw - 56px) * var(--shape, 1))); display: flex; flex-direction: column; gap: 10px; }
+.ib-goal .ib-goal-switch { flex: none; margin-inline-start: -10px; scrollbar-width: none; }
+.ib-goal-media { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.ib-goal-media > a { display: flex; flex-direction: column; align-items: flex-start; flex: 0 1 auto; min-height: 0; cursor: zoom-in; }
+.ib-goal-media :is(img, video) { display: block; flex: 0 1 auto; min-height: 0; max-width: 100%; object-fit: contain; object-position: left top; border-radius: 6px; }
+.ib-goal-page::after { content: ''; flex: none; height: 4px; }
+.ib-goal-links { display: flex; flex-direction: column; margin-top: -6px; }
+.pn-inbox .ib-goal-link { display: flex; align-items: center; gap: 10px; min-height: 33px; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; border-radius: 8px; color: inherit; font-size: var(--ib-fs-14-5, 14.5px); font-weight: 400; text-align: start; text-decoration: none; }
+.ib-goal-link > :is(svg, .pn-space-mark) { flex: none; }
+.ib-goal-link > :is(.ib-ic, .pn-space-mark) { width: 16px; height: 16px; color: var(--muted-foreground); }
+.ib-goal-link > span[dir] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-goal-mark { flex: none; display: flex; justify-content: center; width: 17px; }
+.ib-goal-link i { font-style: normal; color: var(--muted-foreground); font-variant-numeric: tabular-nums; margin-inline-end: 3px; }
+.ib-goal-link em { flex: none; font-style: normal; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); white-space: nowrap; }
+.ib-goal-link[data-pull-state="open"] em { color: var(--ib-ref-open); }
+.ib-goal-link[data-pull-state="merged"] em { color: var(--ib-ref-merged); }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .ib-goal-link:hover { background: var(--muted); }
+  .pn-inbox .ib-goal-cite:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+  .pn-inbox button.ib-goal-asked:hover small { color: var(--foreground); }
+  .pn-inbox a.ib-goal-release:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .pn-inbox button.ib-goal-answer:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@container goal (max-width: 620px) {
+  .ib-goal-page { height: auto; gap: 24px; padding: 14px 16px 0; }
+  .ib-goal-page::after { height: calc(10px + env(safe-area-inset-bottom)); }
+  .ib-goal-page h2 { font-size: var(--ib-fs-21, 21px); }
+  .ib-goal-page > .ib-goal-show { flex: none; min-height: 0; }
+  .ib-goal-page p, .pn-inbox .ib-goal-link { font-size: var(--ib-fs-16, 16px); }
+  .ib-goal-talk, .ib-goal-news { gap: 10px; }
+  /* A finger's height, without moving the lines apart. */
+  .pn-inbox .ib-goal-cite { padding-block: 11px; margin-block: -11px; font-size: var(--ib-fs-14, 14px); }
+  .ib-goal .ib-goal-switch .ib-co-btn { min-height: 42px; }
+  .pn-inbox .ib-goal-asked, .pn-inbox a.ib-goal-release, .pn-inbox button.ib-goal-answer { min-height: 44px; }
+  .pn-inbox a.ib-goal-release { margin-top: 0; }
+  .pn-inbox .ib-goal-link { min-height: 46px; align-items: flex-start; padding-block: 11px; }
+  .ib-goal-link > :is(svg, .ib-goal-mark), .ib-goal-link > .pn-space-mark > svg { margin-top: 3px; }
+  .ib-goal-link > span[dir] { white-space: normal; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .ib-goal-link em { line-height: 22px; }
+}

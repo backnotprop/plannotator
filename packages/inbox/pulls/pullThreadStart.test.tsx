@@ -396,6 +396,7 @@ test.skipIf(!hasDom)("the thread's first message shows the person's words, and t
   expect(host.textContent!.includes('Pull request')).toBe(false);
   const toggle = host.querySelector<HTMLButtonElement>('[data-pull-details-toggle]')!;
   expect(toggle.textContent).toBe('Sent with: this PR’s details');
+  expect(toggle.lastElementChild?.classList.contains('ib-fold-chev')).toBe(true);
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   await act(async () => toggle.click());
   expect(host.querySelector('[data-pull-details-text]')!.textContent).toBe(pullHandoffMessage(inboxPullStacks([single])[0]!, { kind: 'thread' }));

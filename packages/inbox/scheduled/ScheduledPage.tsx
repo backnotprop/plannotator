@@ -10,9 +10,9 @@ import type { Route } from '../app/route';
 import { writeRoute } from '../app/writeRoute';
 import type { InboxToastModel } from '../components/Toast';
 import { errorText, errorToast } from '../toastError';
-import { linkedMachineFacts, machineOf, selfMachineId } from '../inboxUrl';
+import { machineOf, selfMachineId } from '../inboxUrl';
 import { lastLaunchAgent } from '../compose/model';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { InboxApiError } from '../apiError';
 import { onRoutineHeld, runShown, scheduledApi } from './client';
 import { useEditorKey } from './editorKey';
@@ -20,14 +20,14 @@ import { ScheduledEditor } from './ScheduledEditor';
 import type { RoutineTab } from './RoutineTabs';
 import { THIS_COMPUTER, type RoutineHome } from './RunsOn';
 import { ScheduledTable, type RowActs } from './ScheduledTable';
-import { farRoutinesOn, putScheduled, readScheduled, rowAway, useScheduledPage } from './store';
+import { computerName, farRoutinesOn, putScheduled, readScheduled, routineComputer, rowAway, useScheduledPage } from './store';
 import { timeFrom } from './words';
 
-export { useScheduledOn } from './store';
+export { useRoutinesRow } from './ScheduledNav';
 export { RoutineChangedLine } from './ChangedLine';
 
-/** The capability switch: `loading` until the settings are read; `unsupported` where launch is not (Windows). */
-export type ScheduledSwitch = 'on' | 'off' | 'loading' | 'unsupported';
+/** The capability switch: `loading` until the settings are read. */
+export type ScheduledSwitch = 'on' | 'off' | 'loading';
 
 type Toast = (toast: Omit<InboxToastModel, 'id'>) => void;
 
@@ -53,7 +53,7 @@ export interface ScheduledPageProps {
 /** The page at its address, from the window's settings and route. */
 export function ScheduledRoute(props: { route: Route; settings: Pick<SettingsModel, 'scheduled_threads'> | null; rows: readonly InboxListRow[]; phone: boolean; stacked: boolean; onToast: Toast }) {
   const { settings } = props;
-  const state = settings === null ? 'loading' : !settings.scheduled_threads ? 'unsupported' : settings.scheduled_threads.on ? 'on' : 'off';
+  const state = settings === null ? 'loading' : settings.scheduled_threads?.on ? 'on' : 'off';
   return (
     <ScheduledPage
       openId={props.route.scheduled ?? null}
@@ -84,7 +84,7 @@ function lastProject(rows: readonly InboxListRow[], machine: string | null): str
 }
 
 /** A linked computer by its name as the merged list says it. */
-const homeOf = (machine: string | null): RoutineHome => (machine ? { id: machine, name: linkedMachineFacts(machine)?.name ?? 'another computer' } : { id: null, name: THIS_COMPUTER });
+const homeOf = (machine: string | null): RoutineHome => (machine ? { id: machine, name: computerName(machine) } : { id: null, name: THIS_COMPUTER });
 
 export function ScheduledPage(props: ScheduledPageProps) {
   const snap = useScheduledPage();
@@ -131,7 +131,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
     props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', detail: row.name, onUndo: () => void undo() });
   };
   const acts: RowActs = {
-    computer: (row) => (row.machine ? (rowAway(snap, row) ? `${homeOf(row.machine).name} · away` : homeOf(row.machine).name) : null),
+    computer: (row) => routineComputer(snap, row),
     away: (row) => rowAway(snap, row),
     open: (row) => props.onOpen(row.id),
     run: (row) => void settle(scheduledApi.run(row.id)),
@@ -174,7 +174,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
     <>
       <section className={`ib-listcol st-list${openId ? ' st-list-split' : ''}`} aria-label="Routines" data-scheduled-page="">
         <div className="ib-lhead">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 tabIndex={-1}>Routines</h1>
           {on && (
             <button type="button" className="ib-btn st-new" aria-label="New routine" onClick={() => props.onOpen('new')} data-scheduled-new="">
@@ -186,11 +186,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
           {props.switch === 'loading' ? null : (
             <>
               {/* This computer's own: said above a linked computer's routines too, which list and run as ever. */}
-              {props.switch === 'unsupported' ? (
-                <p className="st-note" data-scheduled-off-note="">
-                  Routines aren't available on Windows.
-                </p>
-              ) : props.switch === 'off' ? (
+              {props.switch === 'off' ? (
                 <p className="st-note" data-scheduled-off-note="">
                   Routines are off on this computer.{' '}
                   <button type="button" className="st-link" onClick={() => props.onSettings('capabilities')}>

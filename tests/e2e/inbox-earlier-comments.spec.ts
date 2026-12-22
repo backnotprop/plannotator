@@ -65,6 +65,14 @@ test('earlier comments never ride a Send: the reply carries the new comment alon
   const t = await cameBack(3);
   await comment(t.plan, 'new-one', 'A new thought on the second pass.');
   await page.goto(fileUrl(world, t, t.plan, 'side'));
+  const comments = page.locator('[data-annotations-sheet]');
+  for (const width of [1000, 1240, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(comments).toBeInViewport();
+    await expect(comments).toHaveText('1· 3');
+    await expect(comments).toHaveAttribute('aria-expanded', 'false');
+  }
+  await comments.click();
   await expect(page.locator('[data-earlier-row]')).toContainText('3');
   const sending = page.waitForRequest((request) => request.method() === 'POST' && /\/messages\/[^/]+\/reply$/.test(new URL(request.url()).pathname));
   await pane(page).locator('.ib-footrow').getByRole('button', { name: 'Send' }).click();
@@ -72,6 +80,12 @@ test('earlier comments never ride a Send: the reply carries the new comment alon
   expect(body.annotation_ids).toEqual(['new-one']);
   expect(body.feedback).toContain('A new thought on the second pass.');
   expect(body.feedback).not.toContain(OLD_WORDS);
+  await expect(comments).toHaveAccessibleName('Comments, 4 earlier');
+  await expect(earlierOf(page)).toHaveCount(4);
+  await page.reload();
+  await expect(comments).toHaveAttribute('aria-expanded', 'false');
+  await expect(comments).toHaveText('4');
+  await expect(comments).toHaveAccessibleName('Comments, 4 earlier');
   await context.close();
 });
 
@@ -80,6 +94,7 @@ test('a list too long for the side-by-side column scrolls inside it, down to its
   const page = await context.newPage();
   const t = await cameBack(40);
   await page.goto(fileUrl(world, t, t.plan, 'side'));
+  await page.locator('[data-annotations-sheet]').click();
   await expect(earlierOf(page)).toHaveCount(40);
   const column = page.locator('.ib-apanel');
   const panel = column.locator('[data-annotation-panel]');
@@ -101,7 +116,11 @@ test('a phone: opening the list at the foot of the sheet shows its first comment
   const t = await cameBack(3);
   for (let i = 0; i < 6; i++) await comment(t.plan, `current-${t.thread}-${i}`, `A current thought, number ${i}.`);
   await page.goto(fileUrl(world, t, t.plan, 'full'));
-  await page.locator('[data-full-view-comments]').first().tap();
+  const comments = page.locator('[data-full-view-comments]').first();
+  await expect(comments).toBeInViewport();
+  await expect(comments).toHaveText('9');
+  await expect(comments).toHaveAccessibleName('Comments, 6, 3 earlier');
+  await comments.tap();
   const row = page.locator('[data-earlier-row]');
   await expect(row).toHaveAttribute('aria-expanded', 'false');
   await row.tap();

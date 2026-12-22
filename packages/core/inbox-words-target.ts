@@ -13,6 +13,7 @@
  * An agent the person removed from the thread is never the answer (core inbox-removed.ts). `messages`: the thread's
  * messages in thread order, its root first, none taken back. Pure.
  */
+import { isPersonAuthor } from "./inbox-author";
 import { isInboxPermissionSession } from "./inbox-permission";
 import { inboxRemovedFrom, inboxRemovedNow, type RemovalMessage } from "./inbox-removed";
 import { inboxWordsDefault } from "./inbox-delivery";
@@ -23,8 +24,13 @@ export interface WordsTargetMessage extends RemovalMessage {
   to?: { host?: string | null; session: string } | null;
   wakes?: boolean;
   scheduled_change?: unknown;
-  handoff?: { undone_at?: string | null } | null;
+  handoff?: { undone_at?: string | null; as?: { host: string | null; session: string } } | null;
   took_over?: boolean;
+}
+
+/** The session a hand-off gave the thread to, by the id it goes by now (`InboxHandoff.as`). */
+export function inboxHandoffOwner(message: Pick<WordsTargetMessage, "handoff" | "to">): { host?: string | null; session: string } | null {
+  return message.handoff?.as ?? message.to ?? null;
 }
 
 /** The person's hand-off that holds the thread now; null when none does (undone, its new owner removed, or a later takeover). */
@@ -33,7 +39,7 @@ export function inboxActiveHandoff<M extends WordsTargetMessage>(messages: reado
   const removed = inboxRemovedNow(messages);
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
-    if (message.author.kind === "person" && message.handoff && !message.handoff.undone_at && message.to) return removed.has(message.to.session) ? null : message;
+    if (isPersonAuthor(message.author) && message.handoff && !message.handoff.undone_at && message.to) return removed.has(inboxHandoffOwner(message)!.session) ? null : message;
     // A later reply took over from the session that ended: the thread is no longer that hand-off's.
     if (message.took_over) return null;
   }
@@ -49,7 +55,7 @@ export function inboxTookOverReply<M extends WordsTargetMessage>(messages: reado
   if (inboxActiveHandoff(messages)) return null;
   for (let index = messages.length - 1; index >= 0; index--) {
     const m = messages[index]!;
-    if (m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change) return null;
+    if (m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !m.coordinator_guest) return null;
     if (!m.took_over || !m.to) continue;
     // A session the person removed from the thread since holds it no more.
     if (inboxRemovedFrom(messages, m.to.session)) return null;
@@ -66,7 +72,7 @@ export function inboxWordsMessage<M extends WordsTargetMessage>(messages: readon
   if (tookOver) return tookOver;
   const handoff = inboxActiveHandoff(messages);
   if (handoff) {
-    const owner = handoff.to!.session;
+    const owner = inboxHandoffOwner(handoff)!.session;
     const after = messages.slice(messages.indexOf(handoff) + 1).filter((m) => m.author.kind === "agent" && m.author.session === owner);
     return after.at(-1) ?? handoff;
   }
@@ -76,5 +82,6 @@ export function inboxWordsMessage<M extends WordsTargetMessage>(messages: readon
 /** The session a reply to `message` reaches: an agent's own session, or the session a message of the person's is addressed to. */
 export function inboxWordsRecipient(message: WordsTargetMessage): { host: string | null; session: string } | null {
   if (message.author.kind === "agent") return message.author.session ? { host: message.author.host ?? null, session: message.author.session } : null;
-  return message.to ? { host: message.to.host ?? null, session: message.to.session } : null;
+  const to = inboxHandoffOwner(message);
+  return to ? { host: to.host ?? null, session: to.session } : null;
 }

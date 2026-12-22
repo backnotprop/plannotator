@@ -8,7 +8,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
@@ -46,8 +46,12 @@ let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 let askerLive = true;
 
+/** The clock, pinned days after the fixtures in the same year: a later year would add the year to every time shown. */
+const NOW = new Date('2026-10-20T12:00:00.000Z');
+
 beforeEach(() => {
   if (!hasDom) return;
+  setSystemTime(NOW);
   savedFetch = globalThis.fetch;
   posted = [];
   askerLive = true;
@@ -79,6 +83,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  setSystemTime();
 });
 
 async function settle() {

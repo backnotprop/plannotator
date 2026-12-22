@@ -94,9 +94,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   )) as Sent;
   for (const topic of ['the changelog', 'the docs site', 'the smoke tests']) await agent.send({ project_path: project, reply_to: onlyFirst.message_id, body: prose(topic) }, { wakes: true });
 
-  // Both kinds: an action item early, two questions at the end.
+  // Both kinds: an action item early, two questions at the end. Nothing in it stops or holds up work, so the button
+  // carries no urgency words and the phone cases below pin the count's own forms.
   const bothFirst = (await agent.send(
-    { project_path: project, subject: 'Billing retry worker', thread: 'billing', body: ['The retry worker runs in staging.', '', action('Rotate the Stripe test key in the dashboard', ['Holds up: the staging run'])].join('\n') },
+    { project_path: project, subject: 'Billing retry worker', thread: 'billing', body: ['The retry worker runs in staging.', '', action('Rotate the Stripe test key in the dashboard')].join('\n') },
     { wakes: true },
   )) as Sent;
   for (const topic of ['the retry worker', 'the admin page']) await agent.send({ project_path: project, reply_to: bothFirst.message_id, body: prose(topic) }, { wakes: true });
@@ -204,7 +205,9 @@ test('only action items: "2 open action items", the list holds both, and an entr
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await openThread(page, world.only.thread);
   const button = page.locator('section.ib-pane .ib-pfoot [data-open-questions]');
-  await expect(button).toHaveText('2 open action items');
+  // The deploy stopped the agent: the button says so beside the count, and its name too.
+  await expect(button).toHaveText('2 open action items· Stopped');
+  await expect(button).toHaveAccessibleName('2 open action items, Stopped');
   await expectOneRow(page);
   await scrollToEnd(page);
   const target = page.locator(`section.ib-pane [data-message-id="${world.only.message}"] [data-action-card="${world.only.keys[1]}"]`);

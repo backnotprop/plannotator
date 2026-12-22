@@ -2,7 +2,7 @@
  * Antigravity through the real launch engine (inbox-launch.ts with its own hosts) and the real wake
  * (inbox-vibe-wake.ts, Antigravity's claim folder), against the fake `agy` (tests/helpers/fake-agy-launch.ts), never
  * the real one. What each test guards: To offers Antigravity by default when `agy` is there, and with the off switch
- * set every refusal and list reads as the other agents' only; a routine never names it; a coordinator's start does
+ * set every refusal and list reads as the other agents' only; a routine and a coordinator's start name it
  * unless it is switched off, and then runs `agy acp` as a Send does; a session started while it was offered
  * is still woken, stopped and resumed after it goes off, and its line never reads missing; a Send runs `agy acp` in the
  * folder, makes a session with the Inbox MCP server named for the Inbox's own id, and the root is its first prompt; a
@@ -33,8 +33,11 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
 import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxAntigravityStarted, inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxScheduled } from "./inbox-scheduled";
+import { oneAgentEach } from "../../tests/helpers/thread-agents";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -112,7 +115,8 @@ function setup(options: { state?: FakeAgyLaunchState; withAgy?: boolean; switchV
   const wake = createInboxVibeWake({
     store,
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
-    deliver: (session, text) => launch.deliver("antigravity", session, text),
+    deliver: (session, text, item, how) => launch.deliver("antigravity", session, text, item, how),
+    steerable: (session) => launch.steerable("antigravity", session),
     launched,
     agent: { host: "antigravity", name: "Antigravity", claimDir: "antigravity-deliver" },
     log: () => {},
@@ -150,7 +154,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     for (const switchValue of [undefined, "1", "on", ""]) {
       const on = setup({ switchValue });
       expect((await on.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("antigravity");
-      expect(() => on.launch.target({ launch: { agent: "nobody", project_id: on.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse", project_id }');
+      expect(() => on.launch.target({ launch: { agent: "nobody", project_id: on.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse" | "grok" | "kiro" | "copilot" | "devin" | "droid", project_id }');
       expect(on.launch.offers("antigravity")).toBe(true);
     }
   });
@@ -160,7 +164,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       const off = setup({ switchValue });
       // Not even a not_ready entry: a linked machine's window never gets the kind.
       expect(JSON.stringify(await off.launch.composeBlock())).not.toContain("antigravity");
-      const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe" | "muse"';
+      const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe" | "muse" | "grok" | "kiro" | "copilot" | "devin" | "droid"';
       const others = `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
       await expect(off.send("Hello")).rejects.toThrow(others);
       expect(() => off.launch.target({ launch: { agent: "nobody", project_id: off.project.id } })).toThrow(others);
@@ -173,8 +177,8 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     }
   });
 
-  test("a routine never names Antigravity, offered or switched off: the agent refusal, also when the agent comes from an Antigravity session's host", async () => {
-    for (const switchValue of ["0", undefined]) {
+  test("a routine names Antigravity while it is offered, also as the default from an Antigravity session's host; switched off, the agent refusal", async () => {
+    for (const switchValue of [undefined, "0"]) {
       const t = setup({ switchValue });
       const scheduled = createInboxScheduled({
         store: t.store,
@@ -187,15 +191,22 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
         log: () => {},
       });
       cleanup.push(() => scheduled.stop());
-      const mains = "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.";
+      const refusal = "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.";
       const direct = scheduled.create({ name: "Daily", prompt: "Check.", schedule: null, folder: { project_id: t.project.id }, agent: "antigravity" }, { kind: "person" });
-      await expect(direct).rejects.toThrow(mains);
       const tools: Record<string, (input: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
       const server = { registerTool: (name: string, _config: unknown, handler: (input: Record<string, unknown>) => Promise<never>) => void (tools[name] = handler) } as unknown as McpServer;
       registerInboxScheduledTool(server, { scheduledOn: () => true, scheduled: () => scheduled });
+      if (switchValue === undefined) {
+        expect((await direct).record.agent).toBe("antigravity");
+        const made = await tools.routine!({ op: "create", name: "Weekly", prompt: "Check.", folder: { scratch: true }, agent_host: "antigravity", agent_session: "0b3e5c1a-2f4d-4e6b-8a9c-1d2e3f4a5b6c", agent_name: "Antigravity" });
+        expect(made.isError).toBeUndefined();
+        expect(scheduled.list().map((r) => r.agent)).toEqual(["antigravity", "antigravity"]);
+        continue;
+      }
+      await expect(direct).rejects.toThrow(refusal);
       const made = await tools.routine!({ op: "create", name: "Daily", prompt: "Check.", folder: { scratch: true }, agent_host: "antigravity", agent_session: "0b3e5c1a-2f4d-4e6b-8a9c-1d2e3f4a5b6c", agent_name: "Antigravity" });
       expect(made.isError).toBe(true);
-      expect(made.content[0]!.text).toContain(`validation_error: ${mains}`);
+      expect(made.content[0]!.text).toContain(`validation_error: ${refusal}`);
       expect(scheduled.list()).toHaveLength(0);
     }
   });
@@ -210,6 +221,8 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
         coordinators,
         root: (id) => t.store.message(id),
         threadOwner: () => null,
+        agents: oneAgentEach(() => null),
+        handedOn: () => false,
         projects: () => [{ id: t.project.id, name: "harbor", root: t.folder }],
         trusts: (agent, folder) => t.launch.trustsFolder(agent, folder),
         offered: (agent) => t.launch.offers(agent),
@@ -229,7 +242,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       expect(t.launch.offers("antigravity")).toBe(switchOn);
       expect(t.launch.offers("codex")).toBe(true);
       if (!switchOn) {
-        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, muse.");
+        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, muse, grok, kiro, copilot, devin, droid.");
         expect(t.fake.starts()).toHaveLength(0);
         expect(coordinators.get(c.id)!.managed).toEqual([]);
         continue;
@@ -244,6 +257,27 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       await until("the goal went in as a prompt", () => t.fake.promptTexts().some((text) => text.includes("Tidy the changelog.")));
     }
   });
+
+  test("a coordinator's other projects go with the session and with every load of it, to an agy that takes them only", async () => {
+    for (const takesFolders of [true, false]) {
+      const t = setup({ state: { takesFolders } });
+      const ledger = join(t.folder, "..", "ledger");
+      mkdirSync(ledger);
+      const also = [{ project_id: t.store.ensureProject({ name: "ledger", root: ledger }).id }];
+      const prepared = await t.launch.prepare(t.launch.target({ launch: { agent: "antigravity", project_id: t.project.id, also } })!, { name: "Desk", body: "First job.", resolveProject: async () => t.project });
+      const root = t.store.startPersonThread({ project_id: t.project.id, body: "First job.", to: prepared.to, idempotency_key: "send-also", thread_name: "Desk", launch: prepared.launch }).message;
+      t.launch.begin(root);
+      await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+      const sent = takesFolders ? [ledger] : undefined;
+      expect(t.fake.rpc("session/new")[0]!.params.additionalDirectories).toEqual(sent);
+
+      await t.stopRoute(t.store.message(root.id)!.launch!.id);
+      await until("the process ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
+      t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-also" });
+      const loaded = await until("it loaded the session", () => t.fake.rpc("session/load")[0]);
+      expect(loaded.params.additionalDirectories).toEqual(sent);
+    }
+  }, 30_000);
 
   test("a session started while offered is still woken, stopped and resumed once switched off, and its line never reads missing", async () => {
     const t = setup();
@@ -335,6 +369,33 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     expect(antigravityAttachCommand("/w/harbor", ref)).toBe(`cd '/w/harbor' && agy --conversation '${ref}'`);
   });
 
+  test("model and thinking: agy's own lists from a session it makes and never prompts; a pick is set on the session before its first prompt, and again on a load that lost it", async () => {
+    const configOptions = [
+      { id: "model", name: "Model", category: "model", type: "select" as const, currentValue: "gemini-4-neon-high", options: [{ value: "gemini-4-neon-high", name: "Gemini Neon (High)" }, { value: "gemini-4-neon-low", name: "Gemini Neon (Low)" }, { value: "gemini-4-carbon", name: "Gemini Carbon" }] },
+      { id: "thought_level", name: "Thinking Level", category: "thought_level", type: "select" as const, currentValue: "high", options: ["low", "medium", "high"].map((value) => ({ value, name: value })) },
+    ];
+    const t = setup({ state: { configOptions } });
+    const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "antigravity")?.choices);
+    expect(choices).toMatchObject({ models: ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-carbon"], efforts: ["low", "medium", "high"], effort_word: "Thinking" });
+    const [read] = t.fake.listReads();
+    expect(read!.filter((c) => c.event === "call").map((c) => (c as { method: string }).method)).toEqual(["initialize", "session/new"]);
+    expect(t.fake.starts()).toHaveLength(0);
+
+    const target = t.launch.target({ launch: { agent: "antigravity", project_id: t.project.id, model: "gemini-4-carbon", effort: "low" } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "A SLOW job.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "A SLOW job.", to: prepared.to, idempotency_key: "send-pick", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    await until("the first prompt", () => t.fake.rpc("session/prompt")[0]);
+    const order = t.fake.rpc().filter((c) => c.method !== "initialize").map((c) => [c.method, c.params.configId ?? null, c.params.value ?? null]);
+    expect(order.slice(0, 4)).toEqual([["session/new", null, null], ["session/set_config_option", "model", "gemini-4-carbon"], ["session/set_config_option", "thought_level", "low"], ["session/prompt", null, null]]);
+
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    t.store.sendReply(root.id, { words: "Go on.", idempotency_key: "reply-pick" });
+    const again = await until("a second agy acp", () => t.fake.starts()[1]);
+    await until("its prompt", () => t.fake.rpc("session/prompt").find((c) => c.pid === again.pid));
+    expect(t.fake.rpc("session/set_config_option").filter((c) => c.pid === again.pid).map((c) => [c.params.configId, c.params.value])).toEqual([["model", "gemini-4-carbon"], ["thought_level", "low"]]);
+  }, 30_000);
+
   test("a reply during a turn waits; Stop cancels then closes stdin; the next reply loads the session again with the same identity", async () => {
     const t = setup();
     const root = await t.send("First SLOW job.");
@@ -365,6 +426,96 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     const onSecond = t.fake.rpc("session/prompt").filter((call) => call.pid === again.pid).map((call) => JSON.stringify(call.params.prompt));
     expect(onSecond.findIndex((text) => text.includes("Also check the links."))).toBe(0);
     expect(t.fake.rpc("session/new")).toHaveLength(1);
+  }, 30_000);
+
+  test("Send now puts a reply into the running turn, its thread's older one with it; the work goes on under it, and what came after the press waits for the end", async () => {
+    const t = setup();
+    const root = await t.send("First SLOW job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    const session = t.store.message(root.id)!.to!.session;
+    const reply = (words: string) => t.store.sendReply(root.id, { words, idempotency_key: words }).reply!.id;
+    const older = reply("Also check the links.");
+    const pressed = reply("Skip the changelog.");
+    await until("both wait, Send now offered", () => {
+      const waits = t.wake.waits(session);
+      return waits?.steerable && Object.keys(waits.items).length === 2;
+    });
+    expect(t.fake.rpc("session/prompt")).toHaveLength(1);
+
+    t.store.requestDeliverNow(pressed);
+    const later = reply("And one more thing.");
+    await until("delivered", () => t.store.message(pressed)!.delivery && t.store.message(older)!.delivery);
+    expect(t.store.message(pressed)!.delivery).toMatchObject({ session, together: 2 });
+    expect(t.fake.rpc("session/prompt")).toHaveLength(2);
+    expect(t.fake.promptTexts()[1]).toContain("Also check the links.");
+    expect(t.fake.promptTexts()[1]).toContain("Skip the changelog.");
+
+    // agy answered the first prompt as it took this one: that is not the turn's end, so it still works and the later one waits.
+    await Bun.sleep(300);
+    expect((await t.launch.runOf(root.id))?.state).toBe("working");
+    expect(t.store.message(later)!.delivery ?? null).toBeNull();
+    expect(t.fake.promptTexts().some((text) => text.includes("And one more thing."))).toBe(false);
+  }, 30_000);
+
+  test("an agy that refuses a prompt during its turn: the press is undone, Send now is not offered again, and the reply goes in once when the turn ends", async () => {
+    const t = setup({ state: { secondPrompt: "refuse", turnMs: 2_500 } });
+    const root = await t.send("First job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    const session = t.store.message(root.id)!.to!.session;
+    const id = t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" }).reply!.id;
+    await until("Send now offered", () => t.wake.waits(session)?.steerable);
+    t.store.requestDeliverNow(id);
+    await until("the press undone", () => !t.store.message(id)!.deliver_now_at);
+    expect(t.store.message(id)!.delivery ?? null).toBeNull();
+    expect(t.wake.waits(session)?.steerable).toBe(false);
+    await until("it went in when the turn ended", () => t.store.message(id)!.delivery);
+    // The refused one and the one that went in, never a third.
+    await Bun.sleep(300);
+    expect(t.fake.promptTexts().filter((text) => text.includes("Also check the links."))).toHaveLength(2);
+    expect((await t.launch.runOf(root.id))?.state).not.toBe("failed");
+  }, 30_000);
+
+  for (const [what, secondPrompt] of [["agy ends as it is sent", "exit"], ["the person stops agy before it took it", "ignore"]] as const) {
+    test(`Send now, and ${what}: never recorded as delivered, so it still waits for the next start`, async () => {
+      const t = setup({ state: { secondPrompt } });
+      const root = await t.send("First SLOW job.");
+      await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+      const session = t.store.message(root.id)!.to!.session;
+      const id = t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" }).reply!.id;
+      await until("Send now offered", () => t.wake.waits(session)?.steerable);
+      t.store.requestDeliverNow(id);
+      await until("sent to agy", () => t.fake.rpc("session/prompt").length === 2);
+      if (secondPrompt === "ignore") {
+        await Bun.sleep(300);
+        expect(t.store.message(id)!.delivery ?? null).toBeNull();
+        expect((await t.stopRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+      }
+      const pid = t.fake.starts()[0]!.pid;
+      await until("the process ended", () => !t.fake.alive(pid));
+      await until("the press undone", () => !t.store.message(id)!.deliver_now_at);
+      expect(t.store.message(id)!.delivery ?? null).toBeNull();
+
+      expect(t.store.pendingReplies(session).map((m) => m.id)).toEqual([id]);
+      // One that ends in its first minute is not started again until that minute is over: only the stopped one goes on here.
+      if (secondPrompt === "exit") return;
+
+      t.fake.set({});
+      t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-2" });
+      await until("delivered on the next start", () => t.store.message(id)!.delivery);
+      const again = t.fake.rpc("session/prompt").filter((call) => call.pid !== pid && JSON.stringify(call.params.prompt).includes("Also check the links."));
+      expect(again).toHaveLength(1);
+    }, 30_000);
+  }
+
+  test("while its approval waits for the person, Send now is not offered", async () => {
+    const t = setup();
+    const root = await t.send("Please APPROVE the touch.");
+    await until("the card", () => t.card(root.id));
+    const session = t.store.message(root.id)!.to!.session;
+    t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" });
+    const waits = await until("it waits", () => t.wake.waits(session));
+    expect(waits.steerable).toBe(false);
+    expect(Object.values(waits.items)[0]!.autoSince).toBeNull();
   }, 30_000);
 
   /** The person's own `plannotator-inbox` entry in their Antigravity config. */

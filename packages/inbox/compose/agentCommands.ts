@@ -146,3 +146,9 @@ export function commandAtSend(input: { thread: string; words: string; tail: Send
   const onlyWords = input.plain && tail.target.questions.length === 0 && tail.target.skip.length === 0 && tail.target.actions.length === 0;
   return commandToSend({ mark: commandMarks.atSend(input.thread, words, recipient, runNames), words, recipient, runNames, onlyWords });
 }
+
+/** `commandAtSend` as the reply's body carries it. */
+export function commandPart(input: Parameters<typeof commandAtSend>[0]): { command?: { name: string; args: string } } {
+  const command = commandAtSend(input);
+  return command ? { command } : {};
+}

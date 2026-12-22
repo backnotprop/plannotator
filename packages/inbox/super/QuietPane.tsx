@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
 import { HostMark, Icon } from '../icons';
+import { ContextMarkdown } from '../components/ContextMarkdown';
 import { shortTime } from '../format';
 import { recordApp, SuperMark } from './rowLook';
 import { useSuperRecord } from './superStore';
@@ -65,12 +66,10 @@ function QuietPaneOf({ open }: { open: NonNullable<QuietOpen> }) {
           </span>
           <span className="sp-dim sp-qat">{shortTime(entry.at)}</span>
         </div>
-        <p className="sp-qbody" dir="auto">
-          {entry.body || entry.title}
-        </p>
+        <ContextMarkdown className="ib-body sp-qbody" markdown={entry.body || entry.title} data-super-quiet-body="" />
         <p className="sp-qwhy" data-super-quiet-why="">
-          <span className="sp-qmk" aria-hidden="true">
-            {host ? <HostMark host={host} /> : null}
+          <span className="sp-qmk">
+            {host ? <HostMark host={host} agent={entry.by?.agent ? entry.by.session : pick?.kind === 'session' ? pick.session : null} /> : null}
           </span>
           <span className="sp-qwhy-t">
             <b>{W.leftQuiet(open.by)}</b>

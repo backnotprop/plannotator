@@ -14,14 +14,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_TIDY_INSTRUCTION, type InboxThread, type InboxTidyPlan } from "@plannotator/core/inbox-types";
-import { INBOX_WAKE_INSTRUCTION } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKE_INSTRUCTION } from "@plannotator/shared/inbox/connection";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { windowPress } from "../../tests/helpers/window-press";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT } from "./inbox-mcp";
 import { ensureQwenTrust, qwenWakeToken, readQwenTrust, setQwenTrust } from "./inbox-qwen-trust";
 import { qwenRecordLive, qwenSettingsKeepOut, type QwenAgentsSettings } from "./inbox-qwen-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SESSION = "8e016be8-5b48-4c13-ad22-1f5326ae64ac";
 
@@ -582,7 +585,7 @@ describe("a Tidy through the Qwen wake", () => {
     const asked = await qwenSends(w.client, w.project, ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::");
     clock.behind = options.tidyAgo ?? 0;
     w.session.answer = answer;
-    const startTidy = (key: string) => fetch(`${base(w.server)}/api/inbox/tidy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: w.server.serverSession, sessions: [SESSION], idempotency_key: key }) });
+    const startTidy = (key: string) => fetch(`${base(w.server)}/api/inbox/tidy`, windowPress(base(w.server), w.server.serverSession, { sessions: [SESSION], idempotency_key: key }));
     expect((await startTidy("t1")).status).toBe(200);
     await w.server.qwenWake.sweep();
     if (!options.knobs) await until(() => w.session.received.length > 0);

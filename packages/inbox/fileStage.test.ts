@@ -46,7 +46,7 @@ const at = (attachment: InboxAttachmentState): StagedFile => ({ attachment, vers
 interface FakePicture {
   src: string;
   decoding: string;
-  removed: boolean;
+  requested: string;
   /** Decoded, at `natural` (its naturalWidth and naturalHeight) when given. */
   finish(natural?: { width: number; height: number }): void;
 }
@@ -83,16 +83,18 @@ function world(options: { budget?: StageBudget; saveData?: boolean; fitted?: Sta
     image: () => {
       let done: () => void = () => {};
       const decoded = new Promise<void>((resolve) => (done = resolve));
+      let url = '';
       const picture = {
-        src: '',
+        requested: '',
+        get src() { return url; },
+        set src(value: string) {
+          url = value;
+          if (value) this.requested = value;
+        },
         decoding: '',
-        removed: false,
         naturalWidth: 0,
         naturalHeight: 0,
         decode: () => decoded,
-        removeAttribute(name: string) {
-          if (name === 'src') picture.removed = true;
-        },
         finish: (natural?: { width: number; height: number }) => {
           if (natural) Object.assign(picture, { naturalWidth: natural.width, naturalHeight: natural.height });
           done();
@@ -171,6 +173,32 @@ test('a file whose version changed is read again, never drawn as it was', async 
   expect(w.stage.ready(changed, 'current')?.text).toBe('# Plan v2');
 });
 
+test('a rapid step and closing the pane stop unfinished foreground reads', async () => {
+  const w = world();
+  const first = w.stage.read(notes, 'current').catch((e) => e.name);
+  w.stage.open(notes, 'current', []);
+  const second = w.stage.read(plan, 'current').catch((e) => e.name);
+  w.stage.open(plan, 'current', [at(notes)]);
+  expect(await first).toBe('AbortError');
+  expect(w.requests[1]!.signal?.aborted).toBe(false);
+  w.stage.release();
+  expect(await second).toBe('AbortError');
+});
+
+test('an oversized result never starts an idle retry loop and a later press can still read it', async () => {
+  const w = world({ budget: { ...DESKTOP_BUDGET, viewBytes: 100 } });
+  w.stage.open(notes, 'current', [at(plan)]);
+  w.stage.shown();
+  await w.idleTime();
+  w.requests[0]!.answer('x'.repeat(200));
+  await w.idleTime();
+  await w.idleTime();
+  expect(w.requests).toHaveLength(1);
+  const pressed = w.stage.read(plan, 'current');
+  w.requests[1]!.answer('ready');
+  expect((await pressed).text).toBe('ready');
+});
+
 test('a page is never read ahead or kept: it reads again as before', async () => {
   const w = world();
   const page = file('att_page', 'mock.html', 'html');
@@ -230,7 +258,7 @@ test('work for a file that is no longer a neighbour stops, and never more than t
   // The person steps far away: the plan's read is aborted and the picture's load stopped.
   w.stage.open(code, 'current', [at(fourth)]);
   expect(w.requests[0]!.signal?.aborted).toBe(true);
-  expect(w.pictures[0]!.removed).toBe(true);
+  expect(w.pictures[0]!.src).toBe('');
   expect(w.stage.state.inFlight).toBe(0);
   // Its new neighbour starts once it has painted.
   w.stage.shown();
@@ -281,7 +309,8 @@ test('a picture is counted at the size actually decoded, and one past the per-pi
   await w.idleTime();
   expect(w.stage.state.pictures).toBe(1);
   expect(w.stage.state.pictureBytes).toBe(800 * 500 * 4);
-  expect(w.pictures[1]!.removed).toBe(true);
+  expect(w.pictures[1]!.src).toBe('');
+  expect(w.pictures).toHaveLength(2); // No second download of the oversized original.
 });
 
 test('a kept view of the file as it is now is drawn at once, then read again in idle time and redrawn only if the Inbox\'s hash changed', async () => {
@@ -372,8 +401,8 @@ test('a neighbour is asked about before it is read ahead: a file changed on disk
     // other bytes that one is let go and the new one read ahead in its place.
     const stale = `/attachments/att_big/image?w=1600&h=${'s'.repeat(64)}`;
     const drawn = `/attachments/att_big/image?w=800&h=${NEW}`;
-    expect(w.pictures.map((p) => p.src)).toEqual([stale, drawn]);
-    expect(w.pictures[0]!.removed).toBe(true);
+    expect(w.pictures.map((p) => p.requested)).toEqual([stale, drawn]);
+    expect(w.pictures[0]!.src).toBe('');
     // The step: the viewer chooses that same decoded copy, laid out at the new size, with no request of its own.
     expect(viewerCopy('/attachments/att_big/image', big, 'current', box, 2, false)?.src).toBe(drawn);
     expect(pictureNow(big, 'current')).toEqual({ sha256: NEW, width: 2000, height: 3000 });
@@ -389,7 +418,7 @@ test('a neighbour is asked about before it is read ahead: a file changed on disk
     w.stage.shown();
     await w.idleTime();
     expect(asked).toHaveLength(2);
-    expect(w.pictures.map((p) => p.src)).toEqual([stale, drawn, `/attachments/att_big/image?w=800&h=${'m'.repeat(64)}`]);
+    expect(w.pictures.map((p) => p.requested)).toEqual([stale, drawn, `/attachments/att_big/image?w=800&h=${'m'.repeat(64)}`]);
   } finally {
     globalThis.fetch = realFetch;
     forgetPictures();
@@ -481,7 +510,7 @@ test('releasing the stage (the pane closed) aborts what is in flight and keeps n
   expect(w.stage.state.inFlight).toBe(2);
   w.stage.release();
   expect(w.requests[1]!.signal?.aborted).toBe(true);
-  expect(w.pictures[0]!.removed).toBe(true);
+  expect(w.pictures[0]!.src).toBe('');
   expect(w.stage.state).toEqual({ views: 0, viewBytes: 0, pictures: 0, pictureBytes: 0, inFlight: 0 });
   // A late answer keeps nothing, and no idle callback is left waiting.
   w.pictures[0]!.finish();

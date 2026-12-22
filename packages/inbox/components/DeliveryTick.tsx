@@ -10,7 +10,7 @@
 import type { ReactNode } from 'react';
 import type { InboxRowDelivery } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { rowDeliveryAt, rowDeliveryLine, rowDeliverySpoken, rowWait } from '../rowDelivery';
+import { rowDeliveryAt, rowDeliveryKnown, rowDeliveryLine, rowDeliverySpoken, rowWait } from '../rowDelivery';
 import { RowTip } from './RowTip';
 import { useMinuteClock } from './Undelivered';
 
@@ -44,6 +44,7 @@ function Glyph({ state }: { state: InboxRowDelivery['state'] }) {
 }
 
 export function DeliveryTick({ delivery }: { delivery: InboxRowDelivery }) {
+  if (!rowDeliveryKnown(delivery)) return null;
   // Sending on a clock: the tick turns with the badge, by the same minute clock (only such rows keep one).
   return delivery.state === 'sending' && rowWait(delivery)?.sending ? <TimedTick delivery={delivery} /> : <DrawTick delivery={delivery} />;
 }
@@ -64,7 +65,7 @@ function DrawTick({ delivery }: { delivery: InboxRowDelivery }) {
 
 /** The row's time cell: the glyph, then the time (the delivery time once delivered). */
 export function TimeWithTick({ delivery, time }: { delivery: InboxRowDelivery | null | undefined; time: ReactNode }) {
-  if (!delivery) return <>{time}</>;
+  if (!rowDeliveryKnown(delivery)) return <>{time}</>;
   return (
     <span className="ib-tickt">
       <DeliveryTick delivery={delivery} />

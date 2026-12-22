@@ -52,11 +52,16 @@ export function markerModelInUse(saved: string, choices: LaunchChoice[]): string
   return choices.some((c) => c.value === saved) ? saved : (choices[0]?.value ?? saved);
 }
 
-export interface LaunchProfile {
+/**
+ * One review the dropdown offers (the server's ReviewProfileEntry): the built-in
+ * default, or a skill (the person's own or the repository's) with the tag `from`
+ * that says where it comes from.
+ */
+export type LaunchProfile = {
   id: string;
   label: string;
   default?: boolean;
-}
+} & ({ source: 'builtin' } | { source: 'user' | 'repo'; from: string });
 
 export interface LaunchSide {
   kind: LaunchKind;
@@ -90,7 +95,7 @@ export interface LaunchConfig {
   profileId: string;
   setProfileId: (id: string) => void;
   refreshProfiles: () => void;
-  addProfile: (id: string, label: string) => void;
+  addProfile: (profile: LaunchProfile) => void;
 }
 
 const BUILTIN_PROFILE = 'builtin:default';
@@ -126,7 +131,7 @@ export function useLaunchConfig(
   useEffect(() => loadCatalog(reviewEngine), [loadCatalog, reviewEngine]);
   useEffect(() => loadCatalog(guideEngine), [loadCatalog, guideEngine]);
 
-  const [profiles, setProfiles] = useState<LaunchProfile[]>([{ id: BUILTIN_PROFILE, label: 'Default', default: true }]);
+  const [profiles, setProfiles] = useState<LaunchProfile[]>([{ id: BUILTIN_PROFILE, label: 'Default', source: 'builtin', default: true }]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
   const refreshProfiles = useCallback(() => {
     fetch('/api/agents/review-profiles')
@@ -140,8 +145,8 @@ export function useLaunchConfig(
   useEffect(() => {
     if (capabilities?.available) refreshProfiles();
   }, [capabilities?.available, refreshProfiles]);
-  const addProfile = useCallback((id: string, label: string) => {
-    setProfiles((prev) => (prev.some((p) => p.id === id) ? prev : [...prev, { id, label }]));
+  const addProfile = useCallback((profile: LaunchProfile) => {
+    setProfiles((prev) => (prev.some((p) => p.id === profile.id) ? prev : [...prev, profile]));
   }, []);
   const profileId = profiles.some((p) => p.id === s.reviewProfileId) ? s.reviewProfileId : BUILTIN_PROFILE;
   const profileReady = profilesLoaded || s.reviewProfileId === BUILTIN_PROFILE;

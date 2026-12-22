@@ -190,3 +190,19 @@ export function optionAnnouncement(set: OptionSet, index: number, otherFiles?: n
   if (otherFiles === 0) return `${said}. ${LAST_OPTION_NOTE}`;
   return `${said}. ${LAST_OPTION_NOTE}. ${otherFiles} other ${otherFiles === 1 ? 'file' : 'files'} under the ${index + 1}/${set.steps.length} button`;
 }
+
+/**
+ * The `set=` of a waiting question whose choice shows this captured picture, on that choice; null when none does. Where
+ * no thread's steps are at hand (a passed-up card, Decide): the viewer's thread still checks it is a set.
+ */
+export function choiceSetOfPicture(messages: readonly InboxMessageWire[], attachmentId: string): string | null {
+  for (const message of messages) {
+    const ref = message.inline_images?.find((image) => image.id === attachmentId)?.ref;
+    if (!ref) continue;
+    for (const question of message.questions ?? []) {
+      const choice = inboxQuestionWaitsOnPerson(question) ? question.choices.findIndex((c) => c.image?.src === ref) : -1;
+      if (choice >= 0) return `${optionSetId(message.id, question.key)}@${choice}`;
+    }
+  }
+  return null;
+}

@@ -9,7 +9,7 @@ section: "Guides"
 Plannotator has three components. Only the hook is required.
 
 > [!NOTE]
-> Open source asynchronous link sharing is moving to deprecated support. Workspaces is the primary direction for team sharing. The self-hosted portal and paste service remain documented for compatibility, with no announced removal date.
+> Open source asynchronous link sharing is moving to deprecated support. Spaces is the primary direction for team sharing. The self-hosted portal and paste service remain documented for compatibility, with no announced removal date.
 
 ## Components
 

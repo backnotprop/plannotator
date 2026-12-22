@@ -242,7 +242,8 @@ export function selectSlice(input: SliceInput): Slice {
       unmatched.push(file);
       continue;
     }
-    if (!closer.length) smokeOnly.push(file);
+    // Only smoke sets cover it: no rule that names specs of its own matched (a shared UI path with no closer rule, say).
+    if (!closer.some((r) => r.specs?.length)) smokeOnly.push(file);
     for (const rule of hits) {
       for (const spec of bySpecGlob(rule.specs ?? [])) if (!close.has(spec)) close.set(spec, rule.name);
       if (rule.smoke) addSmoke(rule.smoke, rule.name);

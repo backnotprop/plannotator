@@ -22,6 +22,7 @@ import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { useHeldWrite, type HeldMachine } from './heldWrite';
 import { guideCommentOf } from '../attachments';
 import { readsServedFor } from '../linkedReads';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 /**
  * The review's state: the snapshot, the reviewed ticks, and the person's comments on its diffs as the store keeps
@@ -29,6 +30,8 @@ import { readsServedFor } from '../linkedReads';
  * on the save line (`held`) until that computer confirms it.
  */
 export function useGuideState(thread: InboxThread, message: InboxMessageWire, outbox?: ReadonlyMap<string, OutboxView>) {
+  // The review is a whole-window layer with its own back and close: the strip goes while it is open.
+  useCoversStrip(true);
   const [snapshot, setSnapshot] = useState<GuideSnapshot | null>(null);
   /** The Code review switch of the Inbox that holds the message, as it answered with the snapshot (null: not said). */
   const [codeReviewThere, setCodeReviewThere] = useState<boolean | null>(null);

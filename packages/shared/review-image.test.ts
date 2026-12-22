@@ -17,6 +17,7 @@ import {
   handleReviewImageRequest,
   readImageDimensions,
   readPRImageSide,
+  reviewImageSizesAdvert,
   sniffImageContentType,
 } from "./review-image";
 import { isImagePreviewCandidate, MAX_REVIEW_IMAGE_PREVIEW_BYTES } from "./diff-paths";
@@ -165,6 +166,60 @@ describe("findPatchFileEntry (only files that are really in the patch are servab
     expect(findPatchFileEntry(PATCH, "img/old.png")).toBeNull();
     expect(findPatchFileEntry(PATCH, "elsewhere.png")).toBeNull();
     expect(findPatchFileEntry(PATCH, "notes.md")?.hasHunks).toBe(true);
+  });
+});
+
+describe("image sizes with the diff (#4949: read the patch once, not once per file)", () => {
+  const text = (path: string) => `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`;
+  const binary = (path: string) => `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\nBinary files a/${path} and b/${path} differ\n`;
+  const readsOf = async (patch: string) => {
+    const reads: string[] = [];
+    await reviewImageSizesAdvert({
+      available: true,
+      patch,
+      readSide: async (side, filePath, oldPath) => {
+        reads.push(`${side} ${filePath}${oldPath ? ` from ${oldPath}` : ""}`);
+        return { kind: "missing" };
+      },
+    });
+    return reads;
+  };
+
+  test("only the image files are read, in patch order", async () => {
+    const patch = [
+      text("src/a.ts"),
+      "diff --git a/img/old.png b/img/new.png\nsimilarity index 90%\nrename from img/old.png\nrename to img/new.png\nindex 111..222 100644\nBinary files a/img/old.png and b/img/new.png differ\n",
+      "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-diff --git a/secret.png b/secret.png\n+Binary files a/secret.png and b/secret.png differ\n",
+      "diff --git a/gone.png b/gone.png\ndeleted file mode 100644\nindex 444..000\nBinary files a/gone.png and /dev/null differ\n",
+      "diff --git \"a/my pics/shot 1.png\" \"b/my pics/shot 1.png\"\nnew file mode 100644\nindex 000..333\nBinary files /dev/null and \"b/my pics/shot 1.png\" differ\n",
+      text("icons/logo.svg"),
+      text("drawn.png"),
+      binary("data.bin"),
+      binary("photo.JPG"),
+    ].join("");
+    expect(await readsOf(patch)).toEqual([
+      "old img/new.png from img/old.png",
+      "new img/new.png from img/old.png",
+      "old gone.png from gone.png",
+      "new my pics/shot 1.png",
+      "old icons/logo.svg from icons/logo.svg",
+      "new icons/logo.svg from icons/logo.svg",
+      "old photo.JPG from photo.JPG",
+      "new photo.JPG from photo.JPG",
+    ]);
+  });
+
+  test("a 10,000-file diff reads its first 48 images and answers fast", async () => {
+    const parts: string[] = [];
+    for (let i = 0; i < 10_000; i++) {
+      parts.push(text(`src/f${i}.ts`));
+      if (i % 150 === 0) parts.push(binary(`img/i${i}.png`));
+    }
+    const started = performance.now();
+    const reads = await readsOf(parts.join(""));
+    const elapsed = performance.now() - started;
+    expect(reads).toEqual(Array.from({ length: 48 }, (_, k) => [`old img/i${k * 150}.png from img/i${k * 150}.png`, `new img/i${k * 150}.png from img/i${k * 150}.png`]).flat());
+    expect(elapsed).toBeLessThan(2000);
   });
 });
 

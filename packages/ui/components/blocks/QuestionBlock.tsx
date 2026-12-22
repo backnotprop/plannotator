@@ -1,6 +1,8 @@
+import { FoldChev } from '../inbox-thread/FoldChev';
 import { QuestionOtherToolsContext } from '../QuestionOtherTools';
 import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { QuestionFilesContext, type QuestionFilesTake } from './questionAnswerFiles';
 import {
   canonicalQuestionAnswer,
   contextTheCardDraws,
@@ -12,6 +14,7 @@ import {
   type IndexedQuestion,
   type ParsedQuestion,
   type QuestionAnswer,
+  type QuestionAnswerFile,
   type QuestionStatus,
 } from '@plannotator/core/question-block';
 import { InlineMarkdown } from '../InlineMarkdown';
@@ -19,8 +22,10 @@ import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
+import { QuestionSeen, questionSeen, seenContext } from './QuestionSeen';
+import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
-import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
+import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
 import { getImageSrc } from '../ImageThumbnail';
@@ -141,15 +146,15 @@ const CheckGlyph = () => (
   </svg>
 );
 
-const ChevronRightGlyph = () => (
-  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" className="shrink-0 transition-transform duration-150 ease-out group-aria-expanded:rotate-90 motion-reduce:transition-none">
-    <path d="m6 3.5 4.5 4.5L6 12.5" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
 const DiamondGlyph = () => (
   <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="shrink-0">
     <path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41l-7.59-7.59a2.41 2.41 0 0 0-3.41 0Z" strokeLinejoin="round" />
+  </svg>
+);
+
+const ViewGlyph = () => (
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <path d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
@@ -306,8 +311,12 @@ export interface QuestionBlockProps {
   /** The zoom button on a picture tile, told which question and which choice
    *  (its index in the question's choices) as well as the picture: a host can
    *  open a gallery of that question's choices (the Plannotator Inbox's option
-   *  sets). Absent: the zoom calls `onImageClick(url, alt)` as before. */
-  onZoomChoice?: (key: string, index: number, url: string, alt: string) => void;
+   *  sets). Absent: the zoom calls `onImageClick(url, alt)` as before. `card`:
+   *  given for every picture of a question that shows a before and after in
+   *  two pictures (index -1 for the question's own places). */
+  onZoomChoice?: (key: string, index: number, url: string, alt: string, card?: QuestionPictureSet) => void;
+  /** A host's second way to open a picture tile (the Plannotator Inbox's file viewer), on hover beside the zoom. Absent: none. */
+  onViewChoice?: (key: string, index: number, url: string, alt: string) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (the Plannotator Inbox
    *  records it when the message is sent); null or absent: unknown. The tiles
@@ -316,7 +325,35 @@ export interface QuestionBlockProps {
   pictureSize?: (url: string) => QuestionPictureSize | null;
   /** Accept recommended, gentler (opt-in; the Plannotator Inbox). Absent: today's button. */
   acceptBehavior?: QuestionAcceptBehavior;
+  /** A one-tap form (opt-in). Absent: today's card. */
+  compact?: QuestionCompact;
+  /** The host's words over the full card's prompt, in sentence case, in place of "Question N of M". Absent:
+   *  `compact.eyebrow`, else "Question N of M". */
+  eyebrow?: string;
+  /** Ledger keeps the facts flat and puts the recommendation beside its reason. */
+  layout?: 'ledger';
 }
+
+/**
+ * `QuestionBlockProps.compact`: the eyebrow, the prompt, the host's `renderBelowPrompt`, and two buttons in one row.
+ * The first answers with the recommended choice exactly as Accept recommended does; the second opens today's full
+ * card in place, focus on its first choice. Drawn only for an open question that recommends exactly one choice and
+ * has no picture choices, context, `Shows:`, choice descriptions or Why; any other question (and any once answered
+ * or opened) is the full card.
+ */
+export interface QuestionCompact {
+  /** The small label over the prompt, on the full card too. Absent: "Question N of M". */
+  eyebrow?: string;
+  /** The first button's words, given the recommended choice's label. Absent: "Accept recommended". */
+  accept?: (pick: React.ReactNode) => React.ReactNode;
+  /** The second button's words. */
+  expand: string;
+}
+
+/** The card's own eyebrow ("Question N of M"). */
+const EYEBROW = 'text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
+/** A host's compact eyebrow: sentence case, as a group caption (QuestionGroupCaption). */
+const COMPACT_EYEBROW = 'text-[12px] font-medium leading-4 text-muted-foreground';
 
 /** `QuestionBlockProps.acceptBehavior`. Each part is off when absent. */
 export interface QuestionAcceptBehavior {
@@ -333,6 +370,9 @@ export interface QuestionAcceptBehavior {
    *  answer the tap set, so a host can tell when it is no longer current. */
   onAccepted?: (undo: () => void, accepted: { key: string; answer: QuestionAnswer }) => void;
 }
+
+/** A question card's text field, for another card of questions to look the same (the Inbox's coordinator). */
+export const QUESTION_FIELD = 'block w-full rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring';
 
 /** A field a person types in: a textarea or a text input (not a choice's radio or checkbox). */
 const isTypingField = (el: EventTarget | null): boolean =>
@@ -364,6 +404,8 @@ const PICTURE_BADGE_STYLE: React.CSSProperties = {
 export interface QuestionStatusLabel {
   label: string;
   tone?: 'ok' | 'open' | 'skip';
+  /** The card ended without an answer and takes none: why, in the host's words, under the prompt; the rest draws quiet. */
+  ended?: string;
 }
 
 /** The choices as they are, or (a host's `renderAfterChoices` drew something) in a tray box with that content right after it. */
@@ -422,8 +464,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   pictureChoices = true,
   pictureBadge,
   onZoomChoice,
+  onViewChoice,
   pictureSize,
   acceptBehavior,
+  layout,
+  compact,
+  eyebrow: hostEyebrow = compact?.eyebrow,
 }) => {
   const { question, number } = indexed;
   const resolveImage = useImageResolver();
@@ -475,6 +521,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const [draft, setDraft] = useState<{ answer: QuestionAnswer | null } | null>(null);
   // The Trade-offs table (option lines' Pros and Cons): closed until the person opens it.
   const [tradeoffsOpen, setTradeoffsOpen] = useState(false);
+  // Compact: either button opens the full card for good.
+  const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const answer: QuestionAnswer | undefined = saveMode && draft ? draft.answer ?? undefined : savedAnswer;
   const dirty = saveMode && !!draft && !sameAnswer(draft.answer, savedAnswer);
@@ -490,6 +538,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const OtherTools = useContext(QuestionOtherToolsContext);
   const [otherRevision, setOtherRevision] = useState(0);
   const supersedeOther = () => { if (OtherTools) setOtherRevision((n) => n + 1); };
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  // Words on their way into a field: this card's own Save waits for them.
+  const [answerBusy, setAnswerBusy] = useState(false);
+  const [noteBusy, setNoteBusy] = useState(false);
 
   const save = () => {
     if (!onSaveAnswer || !draft || saving) return;
@@ -532,6 +584,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const contextId = `q-context-${uid}`;
   const stakesId = `q-stakes-${uid}`;
   const whyId = `q-why-${uid}`;
+  const endedId = `q-ended-${uid}`;
   const whereId = `q-where-${uid}`;
   const suggestId = `q-suggest-${uid}`;
   const noteLabelId = `q-note-${uid}`;
@@ -577,7 +630,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // A note alone does not change a settled choice: the [x] stays drawn (and
   // the status stays Settled) until the reviewer picks, fills Other or skips.
   const status = questionStatus(question, answer);
-  const hostStatus = statusTag === 'none' ? undefined : statusLabel?.(indexed, status);
+  const hostLabel = statusLabel?.(indexed, status);
+  const hostStatus = statusTag === 'none' ? undefined : hostLabel;
+  const ended = readOnly ? hostLabel?.ended : undefined;
   const answered = status === 'answered';
   const skipped = status === 'skipped';
   const settled = status === 'settled';
@@ -602,6 +657,16 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ))
   );
   const showAccept = offerAccept && !(acceptBehavior?.asideWhileTyping && typing);
+  const recommendedChoices = question.choices.filter((c) => c.recommended);
+  const compactPick = compact && !expanded && status === 'open' && offerAccept && question.kind !== 'text'
+    && recommendedChoices.length === 1 && !question.choices.some((c) => c.image)
+    // A warning (Can't be undone, Stakes) or the person's note shows only on the full card.
+    && !question.reversible && !question.stakes && !answer?.note?.trim()
+    // So does what the agent wrote to decide by: context, things to look at, choice descriptions, a Why.
+    && !question.context.trim() && !question.shows && !question.looks?.length && !question.why
+    && !question.choices.some((c) => c.description?.trim())
+    ? recommendedChoices[0]!.label
+    : null;
   const selected = answered || skipped ? answer!.selected : settledLabels;
   const base = answer ?? emptyQuestionAnswer(indexed);
 
@@ -609,6 +674,24 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     if (!onAnswer) return;
     onAnswer(blockId, isQuestionAnswerEmpty(next) ? null : next, question.key);
   };
+
+  // A host's files in the answer (QuestionFilesContext): a paste or drop into the card's fields goes to them.
+  const AnswerFiles = useContext(QuestionFilesContext);
+  const filesTake = useRef<QuestionFilesTake | null>(null);
+  // A skipped question carries no files: a paste into its note pastes as anywhere else.
+  const takesFiles = !!AnswerFiles && !readOnly && !answer?.skipped;
+  const setFiles = (images: QuestionAnswerFile[]) => {
+    // `[]` when the last one goes: a host that keeps files for an answer without the field must hear it.
+    const next = { ...(answerRef.current ?? emptyQuestionAnswer(indexed)), images };
+    // Two uploads landing before the host draws the first: the second builds on it.
+    answerRef.current = next;
+    commit(next);
+  };
+  const addFile = (file: QuestionAnswerFile) => {
+    const now = answerRef.current?.images ?? [];
+    if (!now.some((f) => f.path === file.path)) setFiles([...now, file]);
+  };
+  const removeFile = (path: string) => setFiles((answerRef.current?.images ?? []).filter((f) => f.path !== path));
 
   const pick = (label: string, checked: boolean) => {
     lastPickRef.current = { label, before: answer, at: now() };
@@ -683,8 +766,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       commit(rest);
       return;
     }
-    const { other: _o, text: _t, ...rest } = base;
-    commit({ ...rest, selected: [], skipped: true });
+    // A skip carries no files: any on the card go with the words.
+    const { other: _o, text: _t, images, ...rest } = base;
+    commit({ ...rest, selected: [], skipped: true, ...(images?.length ? { images: [] } : {}) });
   };
 
   const acceptRecommended = () => {
@@ -723,6 +807,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     const target = card.querySelector<HTMLElement>('input:checked:not(:disabled)')
       ?? card.querySelector<HTMLElement>('textarea:not(:disabled), input[type="text"]:not(:disabled)');
     target?.focus({ preventScroll: true });
+  });
+  // Compact's second button: focus goes to the first choice of the card it opened.
+  const focusFirstChoiceRef = useRef(false);
+  useEffect(() => {
+    if (!focusFirstChoiceRef.current) return;
+    focusFirstChoiceRef.current = false;
+    cardRef.current?.querySelector<HTMLElement>('input[data-question-control]:not(:disabled)')?.focus({ preventScroll: true });
   });
 
   const toggleNote = () => {
@@ -794,7 +885,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     otherWidthRef.current = field ? field.clientWidth : -1;
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => fitOther(), [other, readOnly, otherOn]);
+  useLayoutEffect(() => fitOther(), [other, readOnly, otherOn, compactPick === null]);
   useEffect(() => {
     const field = otherRef.current;
     if (!field || typeof ResizeObserver === 'undefined') return;
@@ -818,7 +909,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     };
     // fitOther reads only refs; the field is new when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readOnly, otherOn]);
+  }, [readOnly, otherOn, compactPick === null]);
   // Picture choices: each choice's picture URL (null: none, or not shown).
   const pictures = question.choices.map((c) => (c.image ? pictureSrc(c.image.src) : null));
   const showTiles = pictureChoices
@@ -853,8 +944,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
   // A question that proposes a change (change lines): its Where, its places, and the pictures they open.
   const change = question.change;
-  const changeHost: QuestionChangeHost | null = change || question.choices.some((c) => c.before || c.after || c.places)
-    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick }
+  const changes = !!change || question.choices.some((c) => c.before || c.after || c.places);
+  // With a before and after in two pictures, every picture of the card opens in one set, in the card's order.
+  const pictureSteps = onZoomChoice && changes ? questionPictureSteps(question, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }) : [];
+  const paired = pictureSteps.some((s) => s.before);
+  const openStep = (choice: number, place: number) => {
+    const index = pictureSteps.findIndex((s) => s.choice === choice && s.place === place);
+    const step = pictureSteps[index];
+    if (step) onZoomChoice!(question.key, choice, step.url, step.alt, { steps: pictureSteps, index, labels: question.choices.map((c) => c.label) });
+  };
+  const changeHost: QuestionChangeHost | null = changes
+    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick, ...(paired ? { onOpenPair: openStep } : {}) }
     : null;
   // The `Shows:` picture is the place: with a Where it opens from "See it" there (with its `Source:`), not from the chip.
   const firstWhere = change ? change.where ?? change.groups.find((g) => g.where !== undefined)?.where : undefined;
@@ -874,7 +974,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const heldChip = !place && singleHeld && showsHeld !== '';
   // A held picture with nothing to show ('' placeholder): its reason still shows.
   const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;
+  const { seen, skip, below: belowLooks } = questionSeen(basedOnLooks, !showTiles, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; });
   const ridesOn = questionRidesOn(question);
+  const ledger = layout === 'ledger';
   const grouped = ridesOn || !!basedOnLooks || heldChip || heldWhyOnly || !!question.details;
   const whyLabel = recommendedLabels.length > 0
     ? <>Why {recommendedLabels.map((label, i) => <React.Fragment key={label}>{i > 0 ? ', ' : ''}{inline(label)}</React.Fragment>)}:</>
@@ -919,22 +1021,18 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     waits: question.waits,
     scenarios: question.kind !== 'text' ? question.scenarios : undefined,
   });
-  const contextNode = context ? (
-    <QuestionContext
-      id={contextId}
-      markdown={context}
-      imageBaseDir={imageBaseDir}
-      onImageClick={onImageClick}
-      onOpenLinkedDoc={onOpenLinkedDoc}
-      onOpenCodeFile={onOpenCodeFile}
-      onNavigateAnchor={onNavigateAnchor}
-      githubRepo={githubRepo}
-      repoHost={repoHost}
-    />
+  const [contextFirst, contextRest] = seenContext(context, seen.length > 0);
+  const contextOf = (markdown: string | null | undefined, id: string) => markdown ? (
+    <QuestionContext id={id} markdown={markdown} imageBaseDir={imageBaseDir} onImageClick={onImageClick} onOpenLinkedDoc={onOpenLinkedDoc}
+      onOpenCodeFile={onOpenCodeFile} onNavigateAnchor={onNavigateAnchor} githubRepo={githubRepo} repoHost={repoHost} />
   ) : null;
+  const contextNode = seen.length
+    ? <>{contextOf(contextFirst, contextId)}<QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} onFailed={markPictureFailed} />{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
+    : contextOf(context, contextId);
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions
       items={question.assumes}
+      labeled={ledger}
       note={answer?.note ?? ''}
       readOnly={readOnly}
       inline={inline}
@@ -945,10 +1043,28 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       }}
     />
   );
-  // Under the recommended row, lined up with the choice's words (the row's 9 px, the control's 15 px and its 10 px gap).
+  // With a reason, describe only its own input. Keep the reason outside the clickable label so its
+  // links and text selection never pick the option. Without a reason the cue stays in the label.
+  const ledgerRecommendation = ledger && reasoningUnder !== null && (
+    <span className="annotation-exclude select-none text-[12px] font-semibold text-primary" data-pinpoint-ignore="" data-question-recommendation="">
+      Recommended
+    </span>
+  );
+  const choiceTag = ended ? null : ledgerRecommendation
+    ? !question.why && <span className="mt-0.5 block">{ledgerRecommendation}</span>
+    : <> <Tag tone="rec">Recommended</Tag></>;
   const reasoning = reasoningUnder !== null && (question.why || assumptions) && (
     <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px]" data-question-reasoning="">
-      {question.why && <QuestionWhyLine why={question.why} inline={inline} id={whyId} />}
+      {question.why && (ledgerRecommendation ? (
+        <p id={whyId} className="m-0 text-[13px] leading-[19px] text-foreground/90" data-question-part="why" dir="auto">
+          <span className="annotation-exclude select-none" data-pinpoint-ignore="" dir="auto">
+            {ledgerRecommendation}
+            <span className="mx-1.5 text-muted-foreground" aria-hidden="true">·</span>
+            <span className="sr-only"> Why: </span>
+          </span>
+          {inline(question.why)}
+        </p>
+      ) : <QuestionWhyLine why={question.why} inline={inline} id={whyId} />)}
       {assumptions}
     </div>
   );
@@ -960,14 +1076,18 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const irreversibleTag = question.reversible && (
     <HostTitle title={question.reversible.why ? `Can't be undone: ${question.reversible.why}` : "Can't be undone"}>
       <span className="inline-flex" data-question-irreversible="">
-        <Tag tone="warn">Can&rsquo;t be undone</Tag>
+        {ledger && question.stakes
+          ? <span className="annotation-exclude inline-flex select-none items-center gap-1 whitespace-nowrap text-[12px] font-medium" data-pinpoint-ignore="">
+              <Icon name="lock" size={12} />Can&rsquo;t be undone
+            </span>
+          : <Tag tone="warn">Can&rsquo;t be undone</Tag>}
         {question.reversible.why && <span className="sr-only">: {question.reversible.why}</span>}
       </span>
     </HostTitle>
   );
   // With a Stakes line, "Can't be undone" ends it; otherwise it stays in the eyebrow.
   const irreversibleInStakes = ridesOn && !!question.stakes;
-  const describedBy = [question.stakes ? stakesId : null, change?.where ? whereId : null, context ? contextId : null, question.kind === 'text' && question.suggestedText && !answered ? suggestId : null]
+  const describedBy = [question.stakes ? stakesId : null, change?.where ? whereId : null, context ? contextId : null, question.kind === 'text' && question.suggestedText && !answered ? suggestId : null, ended ? endedId : null]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -980,9 +1100,69 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     </div>
   );
 
+  if (compactPick !== null && compact) {
+    return (
+      <fieldset
+        ref={cardRef}
+        className="question-block @container/qcard relative my-5 min-w-0 rounded-[10px] border border-border/85 bg-[color-mix(in_oklab,var(--background)_35%,var(--card))] px-3.5 pb-3 pt-3"
+        data-block-id={blockId}
+        data-block-type="directive"
+        data-directive-kind={question.directiveKind}
+        data-question-key={question.key}
+        data-question-status={status}
+        data-question-compact=""
+        aria-labelledby={promptId}
+        {...sourceLineAttrs(sourceBlock)}
+      >
+        {/* The full card's eyebrow row height, so the prompt stays put when it opens. */}
+        <p className={cx('annotation-exclude m-0 mb-1.5 flex h-[18px] select-none items-center', compact.eyebrow ? COMPACT_EYEBROW : EYEBROW)} data-pinpoint-ignore="">{compact.eyebrow ?? eyebrow}</p>
+        <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
+          {inline(question.prompt)}
+        </p>
+        {renderBelowPrompt?.(indexed)}
+        <div className="annotation-exclude select-none mt-3 flex flex-wrap items-center gap-1.5 pointer-coarse:gap-y-5" data-pinpoint-ignore="">
+          <button
+            type="button"
+            onClick={() => { setExpanded(true); acceptRecommended(); }}
+            className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md bg-primary px-2.5 py-[3px] text-[12.5px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
+            data-question-compact-accept=""
+          >
+            {compact.accept ? compact.accept(inline(compactPick)) : 'Accept recommended'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { focusFirstChoiceRef.current = true; setExpanded(true); }}
+            className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md border border-border px-2.5 py-[3px] text-[12.5px] font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
+            data-question-compact-expand=""
+          >
+            {compact.expand}
+          </button>
+        </div>
+      </fieldset>
+    );
+  }
+
+  const statusNode = statusTag !== 'none' && (hostStatus
+    ? <Tag tone={hostStatus.tone ?? 'open'}>{hostStatus.label}</Tag>
+    : <>
+        {status === 'answered' && <Tag tone="ok"><CheckGlyph />Answered</Tag>}
+        {status === 'settled' && <Tag tone="ok"><CheckGlyph />Settled</Tag>}
+        {status === 'skipped' && <Tag tone="skip">Skipped</Tag>}
+        {status === 'open' && <Tag tone="open">Open</Tag>}
+      </>);
+  // Each prompt keeps its own direction, independent of the card's frame.
+  const promptNode = (
+    <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
+      {inline(question.prompt)}
+    </p>
+  );
+  const showEyebrow = !ledger || total > 1 || question.kind === 'multi' || compact?.eyebrow
+    || question.decision || decisionCapable || (irreversibleTag && !irreversibleInStakes);
+
   return (
     <fieldset
       ref={cardRef}
+      data-question-layout={layout}
       className={cx(
         'question-block relative my-5 min-w-0 rounded-[10px] border px-3.5 pb-2.5 pt-3',
         // A size container: the card's own width lays out its footer (FOOT_BUTTON).
@@ -992,24 +1172,31 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         // keeps the page's own color-scheme.
         '[:root[class*=theme-]:not(.light)_&]:[color-scheme:dark]',
         'bg-[color-mix(in_oklab,var(--background)_35%,var(--card))]',
-        answered ? 'border-primary/45' : 'border-border/85',
+        answered && !ended ? 'border-primary/45' : 'border-border/85',
       )}
       data-block-id={blockId}
       data-block-type="directive"
       data-directive-kind={question.directiveKind}
       data-question-key={question.key}
       data-question-status={status}
+      data-question-ended={ended ? '' : undefined}
       onFocus={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.target)) : undefined}
       onBlur={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.relatedTarget) && !!cardRef.current?.contains(event.relatedTarget as Node)) : undefined}
+      // Files pasted or dropped into the card's fields go with this answer, not to any box around the card.
+      onPaste={takesFiles ? (event) => { if (isTypingField(event.target) && filesTake.current?.paste(event)) event.stopPropagation(); } : undefined}
+      // A drop on one of those fields too; anywhere else on the card stays the host's (the Inbox: its pane-wide drop to the reply).
+      onDragOver={takesFiles ? (event) => { if (filesTake.current && isTypingField(event.target) && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); } } : undefined}
+      onDrop={takesFiles ? (event) => { if (!isTypingField(event.target) || event.dataTransfer.files.length === 0 || !filesTake.current) return; event.preventDefault(); event.stopPropagation(); filesTake.current.drop(event.dataTransfer.files); } : undefined}
       aria-labelledby={promptId}
       aria-describedby={describedBy}
-      aria-disabled={readOnly || undefined}
       data-question-decision={question.decision ? 'recorded' : question.decisionOnAnswer ? 'on-answer' : undefined}
       data-question-decision-recording={recordingAttr}
       {...sourceLineAttrs(sourceBlock)}
     >
-      <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{eyebrow}</span>
+      {showEyebrow && <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
+        {hostEyebrow
+          ? <span className={COMPACT_EYEBROW}>{hostEyebrow}</span>
+          : <span className={EYEBROW}>{eyebrow}</span>}
         <span className="ml-auto inline-flex items-center gap-1">
           {question.decision && <><Tag tone="rec"><DiamondGlyph />Decision</Tag>{' '}</>}
           {decisionCapable && (decisionOpenable ? (
@@ -1063,31 +1250,26 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             <><Tag tone="rec" style={DECISION_OFF_STYLE}><DiamondGlyph />Records a decision</Tag>{' '}</>
           ))}
           {irreversibleTag && !irreversibleInStakes && <>{irreversibleTag}{' '}</>}
-          {statusTag !== 'none' && hostStatus && <Tag tone={hostStatus.tone ?? 'open'}>{hostStatus.label}</Tag>}
-          {statusTag !== 'none' && !hostStatus && (
-            <>
-              {status === 'answered' && <Tag tone="ok"><CheckGlyph />Answered</Tag>}
-              {status === 'settled' && <Tag tone="ok"><CheckGlyph />Settled</Tag>}
-              {status === 'skipped' && <Tag tone="skip">Skipped</Tag>}
-              {status === 'open' && <Tag tone="open">Open</Tag>}
-            </>
-          )}
+          {!ledger && statusNode}
         </span>
-      </div>
+      </div>}
 
-      {/* The card's words take their own direction (`dir="auto"`: Hebrew or Arabic from the right); its frame does not. */}
-      <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
-        {inline(question.prompt)}
-      </p>
+      {ledger ? (
+        <div className="flex items-start justify-between gap-2" data-question-heading="">
+          {promptNode}
+          {statusNode}
+        </div>
+      ) : promptNode}
       {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
       {grouped && contextNode}
-      {ridesOn && <QuestionRidesOn question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
+      {ridesOn && <QuestionRidesOn flat={ledger} question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} roomy={seen.length > 0} />}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
       {/* No Shows row (its picture opens from "See it"): its reason still shows. */}
       {question.shows?.why && place && (
         <p className="m-0 mt-1 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-shows-why="">{inline(question.shows.why)}</p>
       )}
       {renderBelowPrompt?.(indexed)}
+      {ended && <p id={endedId} className="m-0 mt-1.5 select-text text-[13px] leading-[1.45] text-foreground" data-question-ended-reason="">{ended}</p>}
       {(question.decision || (decisionCapable && recordingOn)) && (
         <div
           className="annotation-exclude mt-2 mb-0.5 flex items-center gap-2 rounded-lg bg-primary/8 px-[9px] py-1.5 text-[12.5px] leading-[18px] text-foreground [&>svg]:text-primary"
@@ -1120,11 +1302,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {question.kind === 'text' ? (
         <>
           {suggestedLine}
+          <div className="relative mt-2.5">
+          {/* Ended: the words kept are text to select and copy, not a field. */}
+          {ended ? !!answer?.text && (
+            <p className="annotation-exclude m-0 select-text whitespace-pre-wrap break-words text-[13.5px] leading-normal text-foreground" dir="auto" data-question-kept-words="">{answer.text}</p>
+          ) : (
           <textarea
+            ref={textRef}
             className={cx(
               // annotation-exclude: typed text is not document text, so a
               // text-search restore of another annotation never lands in it.
-              'annotation-exclude mt-2.5 block min-h-[74px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring disabled:cursor-default',
+              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default', readOnly && (answer?.text ? 'field-sizing-content min-h-0! resize-none! border-transparent! bg-transparent! px-0! py-0!' : 'hidden'),
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
@@ -1134,19 +1322,28 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setText(e.target.value)}
             disabled={readOnly}
           />
+          )}
+          {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={textRef} onBusyChange={setAnswerBusy} />}
+          </div>
         </>
       ) : (
         <>
-          {/* A card with groups names its choices quietly, as "Based on" names what it rests on; a plain card does not. */}
-          {grouped && <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>}
+          {grouped && (ledger
+            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider={showTiles ? 'tiles' : ''} />
+            : <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>)}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
             className={cx(hasAfterChoices ? 'grid gap-0.5' : grouped ? 'mt-1 grid gap-0.5' : 'mt-2.5 grid gap-0.5', skipped && 'opacity-55')}
+            data-question-rows={ledger && !showTiles ? '' : undefined}
             role={choicesRole}
             aria-labelledby={promptId}
+            // On the choices, not the card: a locked card's foot (the Inbox's Undo of a skip) still takes a press.
+            aria-disabled={readOnly || undefined}
           >
             {showTiles ? (
               <QuestionPictureTiles
+                // A fresh grid when the card ends: Chromium left the locked tiles without a layout box (0 px) when they ended live.
+                key={ended ? 'ended' : 'live'}
                 choices={question.choices}
                 urls={question.choices.map((_c, index) => {
                   const url = pictures[index];
@@ -1159,9 +1356,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 onPick={pick}
                 onZoom={
                   onZoomChoice
-                    ? (url, alt, index) => onZoomChoice(question.key, index, url, alt)
+                    ? (url, alt, index) => (paired ? openStep(index, -1) : onZoomChoice(question.key, index, url, alt))
                     : onImageClick
                 }
+                onView={onViewChoice ? (url, alt, index) => onViewChoice(question.key, index, url, alt) : undefined}
                 onPictureError={markPictureFailed}
                 heldTitle={pictureHeldTitle}
                 renderText={inline}
@@ -1213,9 +1411,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                       <span className="font-[550]">{inline(choice.label)}</span>
                       {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt === choice.label ? '' : choice.image.alt, choice.label)}</>}
                       {choice.description && (
-                        <span className="text-muted-foreground"> — {inline(choice.description)}</span>
+                        <span className="text-muted-foreground" data-question-description={ledger ? '' : undefined}>
+                          {ledger ? <span> — </span> : ' — '}{inline(choice.description)}
+                        </span>
                       )}
-                      {choice.recommended && <> <Tag tone="rec">Recommended</Tag></>}
+                      {choice.recommended && choiceTag}
                     </span>
                   </label>
                 );
@@ -1257,7 +1457,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 />
                 <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" dir="auto" data-question-part="choice">
                   <span className="font-[550]">{inline(question.suggestedText!)}</span>
-                  {' '}<Tag tone="rec">Recommended</Tag>
+                  {choiceTag}
                 </span>
               </label>
             )}
@@ -1280,7 +1480,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 </span>
                 {/* One line tall, as the one-line field it replaced; it grows with its lines (wrapped or typed:
                     Enter makes a new line, as in the note) up to a cap, then scrolls. A read-only card shows it whole. */}
-                {/* The host's tools (the Inbox's mic) draw inside this box: over the field's right edge, and below it. */}
+                {/* The host's tools (the Inbox's mic) draw inside this box, as in the note's and the free text's: over the field's right edge, and below it. */}
                 <div className="relative flex min-w-0 flex-1 flex-col">
                 <textarea
                   ref={otherRef}
@@ -1304,7 +1504,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     !readOnly && 'max-h-48',
                   )}
                 />
-                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} />}
+                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} onBusyChange={setAnswerBusy} />}
                 </div>
               </div>
             )}
@@ -1343,9 +1543,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             aria-controls={tradeoffsId}
             onClick={() => setTradeoffsOpen((open) => !open)}
             data-question-tradeoffs-toggle=""
+            data-fold-row=""
           >
-            <ChevronRightGlyph />
             Trade-offs
+            <FoldChev open={tradeoffsOpen} />
           </button>
           <div
             id={tradeoffsId}
@@ -1387,10 +1588,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       )}
 
       {/* "Based on" only with something to look at or a Details fold; otherwise nothing at the bottom. */}
-      {grouped && (basedOnLooks || heldChip || heldWhyOnly || question.details) && (
-        <QuestionBasedOn>
-          {basedOnLooks && (
-            <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
+      {grouped && (belowLooks?.length || heldChip || heldWhyOnly || question.details) && (
+        <QuestionBasedOn caption={!ledger || !!belowLooks?.length || !!heldChip || !!heldWhyOnly}>
+          {!!belowLooks?.length && (
+            <QuestionLooks looks={basedOnLooks!} skip={skip} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
           )}
           {heldChip && (
             // One held picture: the host's placeholder, as the Shows chip has always drawn it.
@@ -1412,9 +1613,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           <p id={noteLabelId} data-question-note-label="" className="annotation-exclude select-none mb-1 ml-0.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-muted-foreground">
             Note
           </p>
+          <div className="relative">
           <textarea
             ref={noteRef}
-            className="annotation-exclude block min-h-[54px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring"
+            className={cx(QUESTION_FIELD, 'annotation-exclude min-h-[54px] resize-y')}
             aria-labelledby={noteLabelId}
             dir="auto"
             placeholder="Context for the agent…"
@@ -1422,6 +1624,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setNote(e.target.value)}
             disabled={readOnly}
           />
+          {OtherTools && !readOnly && <OtherTools textareaRef={noteRef} onBusyChange={setNoteBusy} />}
+          </div>
         </div>
       )}
 
@@ -1429,7 +1633,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {(!readOnly || hasHostFooter || footStart !== null) && (
         <div
           className="annotation-exclude select-none mt-2 flex flex-wrap items-center gap-1 pointer-coarse:gap-y-5 border-t border-border/55 pt-1.5"
-          data-pinpoint-ignore=""
+          data-pinpoint-ignore="" data-question-foot=""
         >
           {!readOnly && (
             <button
@@ -1466,7 +1670,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           {!hasHostFooter && !dirty ? (
             showAccept && (
               <button
-                type="button"
+                type="button" data-question-accept=""
                 onClick={acceptRecommended}
                 className={cx(FOOT_BUTTON, FOOT_FIT, FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
               >
@@ -1477,7 +1681,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             <div className={cx(FOOT_OWN_ROW, 'ml-auto rtl:ml-0 rtl:mr-auto flex min-w-0 flex-wrap items-center justify-end gap-1')}>
               {showAccept && (
                 <button
-                  type="button"
+                  type="button" data-question-accept=""
                   onClick={acceptRecommended}
                   className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md border border-primary/45 bg-primary/10 px-2.5 py-[3px] text-[12.5px] font-medium text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
                 >
@@ -1498,7 +1702,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   <button
                     type="button"
                     onClick={save}
-                    disabled={saving}
+                    disabled={saving || answerBusy || noteBusy}
                     aria-busy={saving || undefined}
                     className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md bg-primary px-2.5 py-[3px] text-[12.5px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60')}
                   >
@@ -1511,6 +1715,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </div>
       )}
       {footBelow}
+      {/* Last in the card: a file added while typing moves nothing of the card the person is using. */}
+      {/* Kept through a Skip, so the host stops that answer's uploads rather than handing them on. */}
+      {AnswerFiles && (takesFiles || !!answer?.images?.length || !!answer?.skipped) && (
+        <AnswerFiles
+          questionKey={question.key}
+          files={answer?.images ?? []}
+          add={takesFiles ? addFile : null}
+          remove={takesFiles ? removeFile : null}
+          take={filesTake}
+        />
+      )}
     </fieldset>
   );
 };
@@ -1536,6 +1751,8 @@ export interface QuestionPictureTilesProps {
   onPick: (label: string, checked: boolean) => void;
   /** The separate zoom button (absent: no zoom button). Never picks. `index`: the choice's place in `choices`. */
   onZoom?: (url: string, alt: string, index: number) => void;
+  /** A second way to open the picture, shown on the tile's hover beside the zoom (absent: none). Never picks. */
+  onView?: (url: string, alt: string, index: number) => void;
   onPictureError?: (url: string) => void;
   /** The host's reason a picture is held (its image resolver's `unavailable` title). */
   heldTitle?: (src: string) => string | null;
@@ -1573,6 +1790,7 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
   readOnly = false,
   onPick,
   onZoom,
+  onView,
   onPictureError,
   heldTitle,
   renderText,
@@ -1612,7 +1830,7 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
           <div
             key={choice.label}
             className={cx(
-              'relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
+              'group/tile relative flex min-w-0 flex-col overflow-hidden rounded-[9px] border transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
               checked ? 'border-primary/70 bg-primary/10' : 'border-border/80 bg-background/40',
               !readOnly && !checked && 'hover:border-foreground/30',
             )}
@@ -1699,7 +1917,11 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
             {shown && onZoom && (
               <button
                 type="button"
-                onClick={() => onZoom(shown, alt, index)}
+                onClick={(event) => {
+                  // Safari does not focus a pressed button: without this the viewer, once closed, has no place to give focus back to.
+                  event.currentTarget.focus({ preventScroll: true });
+                  onZoom(shown, alt, index);
+                }}
                 aria-label={`Zoom: ${alt}`}
                 className="annotation-exclude absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-md bg-background/85 text-foreground shadow-sm ring-1 ring-border/70 before:absolute before:-inset-2 before:content-[''] hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
                 data-pinpoint-ignore=""
@@ -1707,6 +1929,21 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
               >
                 <ZoomGlyph />
               </button>
+            )}
+            {shown && onView && (<HostTitle title="Open in viewer">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  onView(shown, alt, index);
+                }}
+                aria-label={`Open in viewer: ${alt}`}
+                className="annotation-exclude absolute right-[38px] top-1.5 grid h-7 w-7 place-items-center rounded-md bg-background/85 text-foreground opacity-0 shadow-sm ring-1 ring-border/70 transition-opacity duration-150 before:absolute before:-inset-2 before:content-[''] hover:bg-background focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none"
+                data-pinpoint-ignore=""
+                data-question-view=""
+              >
+                <ViewGlyph />
+              </button></HostTitle>
             )}
           </div>
         );

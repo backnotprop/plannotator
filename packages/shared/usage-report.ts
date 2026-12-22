@@ -21,9 +21,9 @@
  * sent only by the Inbox process, which works its facts out from its store at
  * send time (`inboxFacts`); any process sends the tool groups from the counts.
  *
- * Off (any one): DO_NOT_TRACK (`doNotTrackSet`), NO_ANON_PING or a CI variable
- * (the ping's `parseTelemetryEnvOff`), config.json `usageMetrics: false` (the
- * Settings switch), or a build that is not a release (the ping's own gate,
+ * Off (any one): managed `telemetry: false`, DO_NOT_TRACK (`doNotTrackSet`),
+ * NO_ANON_PING or a CI variable (the ping's `parseTelemetryEnvOff`), config.json
+ * `usageMetrics: false` (the Settings switch), or a build that is not a release (the ping's own gate,
  * `dailyPingEndpoint`: under the test sandbox only a loopback
  * PLANNOTATOR_TELEMETRY_URL). Off: nothing is counted, nothing is sent, counts
  * still in memory are dropped before they are written (the gate is asked again
@@ -52,7 +52,10 @@
  * returns quietly (one debug line under PLANNOTATOR_DEBUG). Counting is an
  * in-memory add; the disk is written by a debounced, unref'd timer. The send
  * runs on an unref'd timer, never awaited, with a short timeout per report.
- * A 404, 5xx, timeout or no network keeps the counts for the next day.
+ * A 404, 5xx, timeout or no network keeps the counts for the next day. A
+ * report the Worker answers 400 (a Worker not yet deployed with a new report
+ * version) is sent once more at the version before (`fallback`); if that is
+ * answered 400 too, it is kept and tried again the next day (`notYet`).
  */
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
@@ -61,6 +64,7 @@ import {
   USAGE_FACTS,
   USAGE_GROUPS,
   USAGE_MAX_DAYS_BACK,
+  USAGE_SHARE_MIN,
   USAGE_TOOL_ACTIONS,
   type UsageFacts,
   type UsageGroup,
@@ -70,6 +74,8 @@ import {
   usageFact,
   usageFactGroup,
   usageReportBody,
+  usageValueOf,
+  usageVersionFor,
 } from "@plannotator/core/usage-metrics";
 import { doNotTrackSet, loadConfig, parseTelemetryEnvOff, type PlannotatorConfig } from "./config";
 import { type DailyPingTool, dailyPingEndpoint, isMarkedReleaseBuild, utcDay } from "./daily-ping";
@@ -99,15 +105,16 @@ const WRITE_LOCK_STALE_MS = 10_000;
 const DAY_MS = 86_400_000;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.txt$/;
 
-export type UsageOff = "dev" | "DO_NOT_TRACK" | "NO_ANON_PING" | "CI" | "setting";
+export type UsageOff = "dev" | "managed" | "DO_NOT_TRACK" | "NO_ANON_PING" | "CI" | "setting";
 
 /**
  * Why the environment or the setting turns usage totals off, or null. The build gate is `usageReportEndpoint`.
- * DO_NOT_TRACK is `doNotTrackSet`; NO_ANON_PING and the CI variables are the ping's own `parseTelemetryEnvOff`.
+ * Managed `telemetry: false`, NO_ANON_PING and the CI variables are the ping's own `parseTelemetryEnvOff`; DO_NOT_TRACK is `doNotTrackSet`.
  */
 export function usageMetricsOff(env: NodeJS.ProcessEnv, config: Pick<PlannotatorConfig, "usageMetrics"> | null | undefined): Exclude<UsageOff, "dev"> | null {
-  if (doNotTrackSet(env)) return "DO_NOT_TRACK";
   const envOff = parseTelemetryEnvOff(env);
+  if (envOff === "managed") return envOff;
+  if (doNotTrackSet(env)) return "DO_NOT_TRACK";
   if (envOff) return envOff;
   if (config?.usageMetrics === false) return "setting";
   return null;
@@ -522,15 +529,27 @@ export type UsageRawFacts = Record<string, number>;
  * facts the Inbox worked out. Every fact in the carried groups is bucketed;
  * nothing outside the fixed list can get in (usageReportBody throws on it).
  */
-export function buildUsageReport(day: string, groups: readonly UsageGroup[], counts: Map<string, number>, inboxFacts: UsageRawFacts | null): UsageReport {
+export function buildUsageReport(day: string, groups: readonly UsageGroup[], counts: Map<string, number>, inboxFacts: UsageRawFacts | null, version?: number): UsageReport {
   const facts: UsageFacts = {};
+  // A fact worked out whole (the Inbox's version-4 facts) that is missing sends the version before: never a made-up zero.
+  const worked = usageVersionFor(groups, (path) => typeof inboxFacts?.[path] === "number" && Number.isFinite(inboxFacts[path]));
+  const v = Math.min(version ?? worked, worked);
   for (const def of USAGE_FACTS) {
     const group = usageFactGroup(def.path);
-    if (!groups.includes(group)) continue;
+    if (!groups.includes(group) || def.since > v) continue;
+    if (def.computed) {
+      facts[def.path] = usageValueOf(def, inboxFacts![def.path]!);
+      continue;
+    }
+    if (def.share) {
+      const part = counts.get(def.share[0]) ?? 0, whole = counts.get(def.share[1]) ?? 0;
+      facts[def.path] = usageValueOf(def, whole >= USAGE_SHARE_MIN ? (Math.min(part, whole) * 100) / whole : -1);
+      continue;
+    }
     const raw = (counts.get(def.path) ?? 0) + (group === "inbox" ? Number(inboxFacts?.[def.path] ?? 0) || 0 : 0);
     facts[def.path] = def.kind === "switch" ? (raw > 0 ? 1 : 0) : usageBucket(raw);
   }
-  return usageReportBody(day, groups, facts);
+  return usageReportBody(day, groups, facts, v);
 }
 
 /** The days a check looks at: from USAGE_MAX_DAYS_BACK days ago to yesterday, oldest first. */
@@ -546,6 +565,12 @@ export interface PendingUsageReport {
   day: string;
   group: UsageGroup;
   body: string;
+  /**
+   * The same report at the version before (the facts that version had, unchanged), when the body is newer than
+   * version 1: sent once in its place if the Worker refuses the body (a Worker not yet deployed with the new
+   * version answers 400), so a release that reaches people before the Worker loses nothing it sent before.
+   */
+  fallback?: string;
 }
 
 /**
@@ -571,7 +596,9 @@ export async function* pendingUsageReports(dataDir: string, today: string, sent:
           continue;
         }
       }
-      yield { day, group, body: JSON.stringify(buildUsageReport(day, [group], usage.counts, facts)) };
+      const report = buildUsageReport(day, [group], usage.counts, facts);
+      const before = report.v > 1 ? buildUsageReport(day, [group], usage.counts, facts, report.v - 1) : null;
+      yield { day, group, body: JSON.stringify(report), ...(before ? { fallback: JSON.stringify(before) } : {}) };
     }
   }
 }
@@ -718,18 +745,23 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
       for await (const report of pendingUsageReports(dataDir, today, state.sent, deps.inboxFacts)) {
         // Still ours? (A process paused past the stale time may have lost it: then it stops.)
         if (!(await refreshUsageLock(lock))) break;
-        let status = 0;
-        try {
-          const response = await (deps.fetch ?? fetch)(endpoint, {
-            method: "POST",
-            headers: { "content-type": "application/json", "user-agent": "plannotator" },
-            body: report.body,
-            signal: AbortSignal.timeout(USAGE_SEND_TIMEOUT_MS),
-          });
-          status = response.status;
-        } catch {
-          status = 0;
-        }
+        const post = async (body: string): Promise<number> => {
+          try {
+            const response = await (deps.fetch ?? fetch)(endpoint, {
+              method: "POST",
+              headers: { "content-type": "application/json", "user-agent": "plannotator" },
+              body,
+              signal: AbortSignal.timeout(USAGE_SEND_TIMEOUT_MS),
+            });
+            return response.status;
+          } catch {
+            return 0;
+          }
+        };
+        let status = await post(report.body);
+        // A 400: maybe a Worker that does not know this version yet. The version before goes once in its place; if
+        // that is refused too, the report is kept for tomorrow (notYet).
+        if (notYet(status) && report.fallback) status = await post(report.fallback);
         // Lost the lock while waiting (paused past the stale time): the new holder owns the state now.
         if (!(await refreshUsageLock(lock))) break;
         const ok = status >= 200 && status < 300;

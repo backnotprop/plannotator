@@ -28,6 +28,7 @@
  * Pure: no I/O, no clock. Never throws on any input.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "./inbox-author";
 import { findDirectiveBlocks } from "./question-block";
 import { cutText } from "./text-cut";
 import { readInboxPlanPreamble, type InboxPlanDecisionChange, type InboxPlanPreamble } from "./inbox-plan-decisions";
@@ -141,7 +142,8 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
   // A phase caption waiting for the step it goes above: its words, its line, and where the lines under it start in
   // the step before (with no step after it, it and those lines are the block's closing words).
   let caption: { words: string; raw: string; from: number } | null = null;
-  // The lines between the summary and the first step: the goal, the not-doing line and the key decisions.
+  // The lines between the summary and the first step: the goal, the not-doing line, the key decisions and the plan's
+  // own text (a fence there included, word for word).
   const preamble: string[] = [];
   for (const raw of lines) {
     const marker = FENCE_RE.exec(raw)?.[1] ?? null;
@@ -150,11 +152,13 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
       // Inside a fence: the step's detail word for word; a `1.` or `Full plan:` there is code.
       if (marker && marker[0] === fence[0] && marker.length >= fence.length && raw.trim().slice(marker.length).trim() === "") fence = null;
       if (current) current.detail.push(raw);
+      else if (summary !== null) preamble.push(raw);
       continue;
     }
     if (marker) {
       fence = marker;
       if (current) current.detail.push(raw);
+      else if (summary !== null) preamble.push(raw);
       continue;
     }
     const full = FULL_PLAN_RE.exec(raw);
@@ -290,6 +294,8 @@ export interface InboxPlanMessageLike {
   author: { kind: string; session?: string | null; host?: string | null };
   body: string;
   plan_result?: InboxPlanResult | null;
+  /** The person's coordinator answered for them (`answer` / `plan`): not a reply of the person's to the plan. */
+  coordinator_note?: { kind: string } | null;
 }
 
 export type InboxPlanStateName = "open" | "started" | "sent_back" | "superseded";
@@ -320,7 +326,7 @@ export function inboxPlanStates(
   const versions = new Map<string, number>();
   const plans: { message: InboxPlanMessageLike; index: number }[] = [];
   messages.forEach((message, index) => {
-    if (message.author.kind !== "agent" || !parseInboxPlanBlock(message.body)) return;
+    if (!isAgentAuthor(message.author) || !parseInboxPlanBlock(message.body)) return;
     const session = sessionOf(message);
     const version = (versions.get(session) ?? 0) + 1;
     versions.set(session, version);
@@ -330,10 +336,12 @@ export function inboxPlanStates(
   for (const { message, index } of plans) {
     const state = out.get(message.id)!;
     const later = messages.slice(index + 1);
-    const result = later.find((m) => m.author.kind === "person" && m.plan_result?.message_id === message.id)?.plan_result ?? null;
+    const result = later.find((m) => isPersonAuthor(m.author) && m.plan_result?.message_id === message.id)?.plan_result ?? null;
     const newer = plans.some((p) => p.index > index && sessionOf(p.message) === sessionOf(message));
     state.result = result;
-    state.replied = later.some((m) => m.author.kind === "person" && !isNote(m));
+    // The person's own reply since answers it in words; their coordinator's answer to a question does not (its plan
+    // press is the result above).
+    state.replied = later.some((m) => isPersonAuthor(m.author) && !isNote(m) && m.coordinator_note?.kind !== "answer" && m.coordinator_note?.kind !== "plan");
     state.state = result ? (result.outcome === "send_back" ? "sent_back" : "started") : newer ? "superseded" : "open";
   }
   return out;

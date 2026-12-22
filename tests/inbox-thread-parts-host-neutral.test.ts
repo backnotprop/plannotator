@@ -13,7 +13,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
 const UI = join(root, 'packages/ui');
-const PARTS = join(UI, 'components/inbox-thread');
+// The space panel (components/space) is held to the same rules: the Inbox and the Spaces app both draw it.
+const FOLDERS = ['components/inbox-thread', 'components/space'];
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -45,8 +46,8 @@ const REACHES_THE_HOST: readonly [RegExp, string][] = [
   [/\bdocument\.cookie\b|\blocalStorage\b|\bsessionStorage\b/, "the browser's storage"],
 ];
 
-describe('the Inbox thread parts stay host-neutral', () => {
-  const files = sourceFiles(PARTS);
+describe.each(FOLDERS)('the parts in %s stay host-neutral', (folder) => {
+  const files = sourceFiles(join(UI, folder));
 
   test('the folder has parts to check', () => {
     expect(files.length).toBeGreaterThan(0);

@@ -68,6 +68,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { PrototypeAppTarget } from "@plannotator/core/inbox-questions";
 import { checkWebPrototypeUrl, defaultWebFraming, isWebPrototype, webFramePage, type WebFraming } from "./inbox-web-prototypes";
+import { syncSection } from "./inbox-perf";
 
 /** The live bridge's sources. The CLI passes them as it does for annotate, so the server never imports ui. */
 export interface InboxLiveBridgeSources {
@@ -182,6 +183,23 @@ export function checkInboxLiveUrl(raw: unknown, reservedPorts: Iterable<number>)
   return url;
 }
 
+/**
+ * A site the person opens in Plannotator Desktop's browser panel: http or https, any host, no credentials. Its
+ * comments are kept by origin, so the site is the origin's root.
+ */
+export function checkBrowserSiteUrl(raw: unknown): string {
+  if (typeof raw !== "string" || raw.trim() === "" || raw.length > INBOX_LIVE_URL_MAX) refuse(`a web address, at most ${INBOX_LIVE_URL_MAX} characters.`);
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    refuse(`${raw.trim()} is not an address.`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") refuse("only an http:// or https:// address.");
+  if (url.username || url.password) refuse("no user name or password in the address.");
+  return `${url.origin}/`;
+}
+
 interface ProxyEntry {
   origin: string;
   proxy: LiveAppProxy;
@@ -265,7 +283,7 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
       }
     }
   };
-  const timer = setInterval(sweep, Math.max(25, Math.min(idleMs, 60_000)));
+  const timer = setInterval(() => syncSection("timer:live-sweep", sweep), Math.max(25, Math.min(idleMs, 60_000)));
   (timer as { unref?: () => void }).unref?.();
 
   const proxyFor = (url: URL): ProxyEntry => {
@@ -419,8 +437,12 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
     try {
       const root = store.message(threadId);
       if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
-      // No list and no open of the person's own (#2258's screens): only a site a prototype named.
-      if (!siteId) return json({ error: "Not found", code: "not_found" }, 404);
+      if (!siteId) {
+        // The browser panel names the site it shows (no proxy, nothing stored until a comment is).
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const url = checkBrowserSiteUrl((await options.readBody(req)).url);
+        return json({ site: { id: inboxLiveSiteId(url), url } });
+      }
       if (!action) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         const site = siteOf(threadId, siteId);
@@ -445,7 +467,12 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
       }
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-      return json({ annotation: store.saveLiveAnnotation(threadId, siteId, body.annotation) });
+      let opened: string | undefined;
+      if (body.url !== undefined) {
+        opened = checkBrowserSiteUrl(body.url);
+        if (inboxLiveSiteId(opened) !== siteId) throw new InboxError("validation_error", "url: not this site's address.", { field: "url" });
+      }
+      return json({ annotation: store.saveLiveAnnotation(threadId, siteId, body.annotation, opened) });
     } catch (error) {
       return errorResponse(error);
     }

@@ -202,6 +202,13 @@ describe('a reply another agent read', () => {
   });
 });
 
+test('a reaction named Ship it is a reaction like any other, even while the thread ships; one settled before /ship still reads as it was', () => {
+  const ack = { at: '2026-12-13T10:40:00.000Z', settled_seq: null, reaction: { emoji: '🚢', label: 'Ship it' } } as unknown as Parameters<typeof ackPillLine>[0];
+  const line = (a: typeof ack, shipping: boolean) => ackPillLine(a, 'Claude Code', true, () => '10:40 AM', undefined, Date.now(), shipping);
+  expect(line(ack, true).text).toContain('goes to Claude Code');
+  expect(line({ ...ack, settled_seq: 7, not_sent: 'shipping' }, false)).toEqual({ state: 'not-sent', text: 'Ship it sent' });
+});
+
 describe('an agy conversation not linked yet (`link`): every line carries its command', () => {
   const link = { busy: null, idle_since: null, send_now: false, link_command: INBOX_ANTIGRAVITY_LINK_COMMAND };
   const plain = `Saved for Antigravity. To wake it, ask the agent to run: ${INBOX_ANTIGRAVITY_LINK_COMMAND}`;

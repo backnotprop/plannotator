@@ -164,7 +164,7 @@ export function mergeWall(
 /** The door's search for one machine's part of a merged ask: the same filters, its own offset, `limit` rows. */
 export function farWallSearch(url: URL, offset: number, limit: number): string {
   const search = new URLSearchParams();
-  for (const name of ["pinned", "type", "archived"]) {
+  for (const name of ["pinned", "type", "archived", "view", "threads"]) {
     const value = url.searchParams.get(name);
     if (value !== null) search.set(name, value);
   }

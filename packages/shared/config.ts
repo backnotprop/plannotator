@@ -27,13 +27,11 @@ import { execSync } from "child_process";
 import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
-import { isFaviconStyle, type FaviconStyle } from './favicon';
-import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './agent-terminal';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
 import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, parsePermissionMode, type AnnotateView, type FirstRunSeen, type PermissionMode } from '@plannotator/core/config-types';
-export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
+export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig };
 
 /** Single conventional comment label entry stored in config.json */
 export interface CCLabelConfig {
@@ -67,7 +65,8 @@ export type PromptRuntime =
   | "mistral-vibe"
   | "qwen-code"
   | "dsh"
-  | "zcode";
+  | "zcode"
+  | "antigravity";
 
 interface PromptSectionConfig {
   [key: string]: string | Partial<Record<PromptRuntime, PromptSectionOverrides>> | undefined;
@@ -232,24 +231,6 @@ export interface PlannotatorConfig {
    * browser's own choice (its cookie) still wins there. packages/ui/utils/permissionMode.ts.
    */
   permissionMode?: PermissionMode;
-  /**
-   * Where the annotate-mode Agent TUI docks: "left" (the historic default),
-   * "right", or "hidden" to keep it out of the layout until the user opens it
-   * for a session. Written by the UI through POST /api/config, because every
-   * annotate session runs on its own random port — a cookie alone would make
-   * the choice per-session rather than per-user.
-   *
-   * Typed from @plannotator/core rather than restating the union, so this
-   * field and `isAgentTerminalSide` cannot disagree with the client-side
-   * placement logic about which sides exist.
-   */
-  agentTerminalSide?: AnnotateAgentTerminalSide;
-  /**
-   * Which agent the annotate-mode Agent TUI preselects (an agent id such as
-   * "claude"). Unset means the first available agent wins. Persisted here for
-   * the same random-port reason as agentTerminalSide.
-   */
-  agentTerminalDefaultAgent?: string;
   /**
    * OpenCode: which agent the session switches to after a plan is approved or
    * review feedback is sent: "disabled", an agent name, or
@@ -508,6 +489,19 @@ export interface PlannotatorConfig {
    */
   inboxReactionsSynced?: boolean;
   /**
+   * The person's rules for agents (`prompts.inbox` rules) as this Inbox and each linked machine last agreed on them,
+   * by link: the base of the three-way merge when their lists meet (server/inbox-rules-shared.ts).
+   */
+  inboxRulesBases?: Record<string, { shared: string | null; runtimes: Record<string, string | null>; stamp?: number; own?: number; kinds?: true }>;
+  /** Moves forward with each change of the rules here; a linked machine merges no list older than one it merged. */
+  inboxRulesStamp?: number;
+  /** The rules as they were before the last merge with a linked machine that took any out, so none is lost for good. */
+  inboxRulesPrevious?: { rules: { shared: string | null; runtimes: Record<string, string | null> }; at: string };
+  /** Who saved each rule an agent saved through `add_rule`, by the rule's text; synced with the rules (server/inbox-rules-shared.ts). */
+  inboxRulesSavedBy?: { text: string; session: string; host: string | null; at: string }[];
+  /** A mark for each time a rule was typed or saved, `gone` once taken out, so no linked machine's old copy brings it back (server/inbox-rules-shared.ts). */
+  inboxRulesMarks?: { slot: "shared" | "claude-code" | "pi" | "opencode"; text: string; id: string; gone?: true }[];
+  /**
    * How the Inbox list's rows look: the names of the row options that are on
    * (core `INBOX_ROWS_OPTIONS`), every other one off. Unset: none written yet
    * (a window adopts its browser's old cookies once). Written by the Inbox's ⋮
@@ -580,7 +574,7 @@ export interface PlannotatorConfig {
    * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one. `threadPane`: the thread's side
    * pane, "Work and decisions" (docs/agent-guides/inbox-window.md), named `thread-pane` in PLANNOTATOR_EXPERIMENTAL.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean; super?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean; super?: boolean; cloudAgents?: boolean; subagents?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -603,12 +597,21 @@ export interface PlannotatorConfig {
    * "inbox-list-options-intro") moves under `before`. `shownAt` once a page on this computer claimed it
    * (`POST /api/inbox/list-intro`, a compare-and-set): once per machine and version. No `version`: version 1.
    */
+  /**
+   * The Inbox's start view (packages/inbox/simpleIntro.ts): "list" for an Inbox new when it was stamped, "grouped" for
+   * one already in use. Written once by the Inbox; a browser that picked no view draws it.
+   */
+  inboxListStart?: "list" | "grouped";
   inboxListIntro?: { dueAt?: string; shownAt?: string; version?: number; before?: { dueAt?: string; shownAt?: string } };
   /**
    * Inbox voice dictation (approval "inbox-voice"), off unless turned on. Written by Settings → Voice and the
    * announcement (`POST /api/inbox/settings` `{ voice }`).
    */
-  inboxVoice?: { on?: boolean; phonesOnly?: boolean; engine?: "codex" | "api" };
+  /**
+   * `serverUrl`: the `server` engine's OpenAI-compatible address, set in Settings → Voice (`apiUrl`: the same, from an
+   * earlier build, with `engine: "api"`). `apiModel`: its model, config only (packages/server/inbox-voice-endpoint.ts).
+   */
+  inboxVoice?: { on?: boolean; phonesOnly?: boolean; engine?: "codex" | "api" | "server"; serverUrl?: string; apiUrl?: string; apiModel?: string };
   /** The voice announcement: the list intro's rule (`dueAt`, or `shownAt` on a fresh install), claimed with `POST /api/inbox/voice/intro`. `skippedAt`: the check found no ChatGPT login, so it never asks again. */
   inboxVoiceIntro?: { dueAt?: string; shownAt?: string; skippedAt?: string };
   /**
@@ -694,9 +697,16 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
-   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
-   * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
-   * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
+   * Settings → General → When an agent sends you something → "Put new messages straight into the list" (the owner,
+   * 2026-12-09). Off unless true: off, new agent activity waits behind the list's "N new · Show" line as it always has;
+   * on, it comes straight into the list as Show brings it in. Written by that switch and by the line's one-time tip
+   * (`POST /api/inbox/settings` `{ straight_in: { on } }`), read on every request.
+   */
+  inboxStraightIn?: boolean;
+  /**
+   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): off unless true. True once the person showed
+   * it from the thread's ⋯ menu (or Undo on a hide); false once they hid it (its right-click menu, the ⋯ menu). Written
+   * by those (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
    */
   inboxThreadTicks?: boolean;
   /**
@@ -784,27 +794,6 @@ export interface PlannotatorConfig {
    */
   inboxCanvas?: boolean;
   /**
-   * Plans in the Inbox (packages/shared/plans/switch.ts): the plan library of every plan plan review handled. Off
-   * unless the person turns it on (`plannotator plans`, or `POST /api/inbox/settings` `{ plans: { on } }` from the
-   * window); `plannotator plans off` turns it off and keeps the library. Off: no `/api/plans` route, no import and
-   * no read of the library. Read on every request.
-   */
-  inboxPlans?: boolean;
-  /** The Spaces home's view, the person's choice (`POST /api/plans/view`): "cards" unless they chose "list". */
-  inboxSpacesView?: "cards" | "list";
-  /**
-   * Share this space (packages/shared/spaces/): the Share button on a plan's page in the Inbox, which puts a copy of
-   * the plan in a hosted space. Off unless set to `true` here (config only: no Settings row, no command); it also
-   * needs `inboxPlans`, and `PLANNOTATOR_SHARE=disabled` (or `share: "disabled"`) turns it off with every other
-   * share. Off: no share route, no button, no call to any host.
-   */
-  inboxSpaceShare?: boolean;
-  /**
-   * The Spaces origin a plan is shared to (`resolveSpacesUrl` in packages/shared/spaces/url.ts). Overridden by the
-   * PLANNOTATOR_SPACES_URL env var. `https`, or `http` on this computer only.
-   */
-  spacesUrl?: string;
-  /**
    * System in the Inbox (approval "system-inbox"): a drawing of each project's code, kept current by an agent.
    * Shown only while Code review is on. Off unless turned on; config only until Settings → Capabilities' switch
    * lands. Read on every request.
@@ -858,7 +847,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
+    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; smart_suggest?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -894,6 +883,10 @@ export interface PlannotatorConfig {
     list_view?: { shownAt?: string; key?: string };
     /** "Which view do you prefer?" (reveals.ts `view_choice`): claimed once, as the Board's; a pick sets the browser's view. */
     view_choice?: { shownAt?: string; key?: string };
+    /** Simple list's dialogs (reveals.ts `simple_intro`, `smart_suggest`, `deep_inbox`): each claimed once per Inbox. */
+    simple_intro?: { shownAt?: string; key?: string };
+    smart_suggest?: { shownAt?: string; key?: string };
+    deep_inbox?: { shownAt?: string; key?: string };
     /**
      * The tab icon dialog (an update-day dialog): `dueAt` for someone who used an earlier Inbox, `freshAt` for a fresh
      * install (never due), both written at the first release start of the version that ships it; then claimed once.
@@ -905,17 +898,19 @@ export interface PlannotatorConfig {
     launch_tip?: { shownAt?: string; key?: string; launchedAt?: string };
     /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): held while unseen, stamped once seen, outside the line. */
     sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
-    /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
-    band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
     swarm_tip?: { shownAt?: string; key?: string };
+    /** The "straight into the list" tip (packages/shared/inbox/held-tip.ts): stamped once when shown, outside the line. */
+    held_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**
-     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
-     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     * The message rail pointer at the thread's ⋯ (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside
+     * the line. (An earlier tip beside the rail kept `ticks_tip`, read by nothing now.)
      */
-    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string; holds?: number };
+    rail_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
+    /** The Refresh tip at the Inbox control (packages/shared/inbox/refresh-tip.ts): seen once, or not needed (`refreshedAt`). */
+    refresh_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number; refreshedAt?: string };
     /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
     old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };
@@ -986,6 +981,12 @@ export interface PlannotatorConfig {
    * when the Inbox starts. Default: unset.
    */
   inboxPublicUrl?: string;
+  /**
+   * The Plannotator Inbox's own port on 127.0.0.1 (#4148), so its address stays the same across restarts and
+   * updates. A start that finds it busy runs on another port that once and tries this one again at the next start.
+   * PLANNOTATOR_INBOX_PORT wins over this key. Default: unset (the port the Inbox last wanted, else a free one).
+   */
+  inboxPort?: number;
   inboxCloudflareAccess?: {
     on?: boolean;
     host?: string;
@@ -1033,7 +1034,7 @@ export interface PlannotatorConfig {
    * can run as a thread of T3 Code when T3 Code is open on this computer; anything else (the default) runs it in
    * the background.
    */
-  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" };
+  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" | "boat" };
   /**
    * New message's own start commands (issue #4209, config only): `[{ name, start, stop? }]`, each command a list of
    * strings run without a shell. Read and checked by packages/server/inbox-own-start.ts `readInboxStarts`.
@@ -1191,12 +1192,10 @@ export interface PlannotatorConfig {
    */
   todoProvider?: "auto" | "off";
   /**
-   * Selected favicon style for Plannotator application surfaces:
-   * 'glass' (the goggles in glass, the default), 'totman' (the Face icon, the
-   * goggles face that was the default before PR 2975) or 'classic' (the P
-   * icon: dark tile, cream P, yellow stripe; it replaced the old navy P).
+   * The favicon style older releases let people pick ('glass', 'yellow', 'totman'). No longer read or written: there
+   * is one favicon for everybody (core/favicon.ts). A value already in config.json stays there, untouched.
    */
-  favicon?: FaviconStyle;
+  favicon?: unknown;
 }
 
 /** Parse the only server-writable call-review analysis flags. */
@@ -2096,16 +2095,15 @@ export function getServerConfig(
   displayOptions?: DisplayOptions;
   reviewDefaults?: ReviewDefaults;
   theme?: ThemeConfig;
-  favicon?: FaviconStyle;
   reviewAnalysis: NonNullable<PlannotatorConfig["reviewAnalysis"]>;
   gitUser?: string;
   conventionalComments?: boolean;
   conventionalLabels?: CCLabelConfig[] | null;
   quickLabels?: QuickLabelConfig[] | null;
   firstRunSeen?: FirstRunSeen;
+  /** Present (true) only under managed `server` / `offline`: the page loads nothing from the web. */
+  managedOffline?: true;
   permissionMode?: PermissionMode;
-  agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
-  agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
   annotateView?: AnnotateView;
   autoUpdate: boolean;
@@ -2135,7 +2133,6 @@ export function getServerConfig(
     ...displayOptionsAdvert(cfg.displayOptions),
     ...(cfg.reviewDefaults !== undefined && { reviewDefaults: cfg.reviewDefaults }),
     ...(cfg.theme !== undefined && { theme: cfg.theme }),
-    ...(isFaviconStyle(cfg.favicon) && { favicon: cfg.favicon }),
     // These values gate server-side work, so always make the resolved defaults
     // explicit. The client must not revive a stale cookie that disagrees with
     // the server when the config leaves either optional leaf unset.
@@ -2148,12 +2145,8 @@ export function getServerConfig(
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
     ...(firstRunSeen && { firstRunSeen }),
+    ...(managedOffline() && { managedOffline: true as const }),
     ...(permissionMode && { permissionMode }),
-    ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
-    ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
-      cfg.agentTerminalDefaultAgent !== "" && {
-        agentTerminalDefaultAgent: cfg.agentTerminalDefaultAgent,
-      }),
     ...agentSwitchAdvert(cfg.agentSwitch),
     // Only a known view is advertised; a typo leaves the page on today's default.
     ...(annotateView !== undefined && { annotateView }),
@@ -2247,25 +2240,6 @@ function agentToolAdvert(
 }
 
 /**
- * Guard for the annotate Agent TUI placement. config.json is hand-editable, so
- * a bogus value must simply not be advertised — the client then keeps its own
- * resolved default instead of adopting a side that does not exist.
- *
- * The set of sides has exactly one definition, `AnnotateAgentTerminalSide` in
- * @plannotator/core: `PlannotatorConfig.agentTerminalSide` IS that type and
- * this predicate delegates to that module's guard, so neither the union nor
- * its membership test can drift on one side of the boundary. Direct import
- * rather than a duplicated literal check: the Pi vendor step rewrites the
- * relative specifier to the flat `./agent-terminal.ts` it already vendors
- * from core, so both runtimes end up on the same implementation.
- */
-export function isAgentTerminalSide(
-  value: unknown,
-): value is NonNullable<PlannotatorConfig["agentTerminalSide"]> {
-  return isAnnotateAgentTerminalSide(value);
-}
-
-/**
  * Read the user's preferred default diff type from config, falling back to
  * 'since-base' (the composite "what would GitHub show" view). Users with an
  * explicit defaultDiffType keep their choice.
@@ -2306,31 +2280,32 @@ function parseLaunchFlag(value: unknown): boolean | undefined {
 
 /**
  * config.inboxLaunch, coerced. `enabled`: Settings → Agents' "Start agents from New message" switch writes it. Absent,
- * on, but off on Windows, where launch has no support (Claude Code's mod, which carries the messages, stands down
- * there): only an explicit true turns it on. Any false-like value (`false`, `0`, `"false"`, `"0"`, `"off"`, `"no"`),
+ * on. Any false-like value (`false`, `0`, `"false"`, `"0"`, `"off"`, `"no"`),
  * in `enabled` or as `inboxLaunch` itself, is off. A config.json that does not parse reads as `{}` (`loadConfig`),
  * so as the default. `model` only when it is a plain model name;
  * `settingsFile` (Claude settings file) as typed, read at each start;
  * `scratchDir` only when it is an absolute path other than `/` (null: the default, `<dataDir>/scratch`);
- * `startIn` `rex`, `t3` or `orca` only when it says exactly that (anything else: `inbox`).
+ * `startIn` `rex`, `t3`, `orca` or `boat` only when it says exactly that (anything else: `inbox`).
  */
-export function resolveInboxLaunch(
-  config: PlannotatorConfig,
-  platform: NodeJS.Platform = process.platform,
-): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" } {
+export function resolveInboxLaunch(config: PlannotatorConfig): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" | "boat" } {
   const raw: unknown = config.inboxLaunch;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as NonNullable<PlannotatorConfig["inboxLaunch"]>) : {};
   // `"inboxLaunch": false` (or "off") by hand: the whole feature off.
   const whole = raw === undefined || (typeof raw === "object" && raw !== null) ? undefined : parseLaunchFlag(raw);
   return {
-    enabled: whole ?? parseLaunchFlag(value.enabled) ?? platform !== "win32",
+    enabled: whole ?? parseLaunchFlag(value.enabled) ?? true,
     // null: the person never set the switch (a launch follows their login shell).
     fullPermissions: parseConfigBoolean(value.fullPermissions) ?? null,
     model: typeof value.model === "string" && LAUNCH_MODEL.test(value.model) ? value.model : null,
     settingsFile: typeof value.settingsFile === "string" && value.settingsFile.trim() ? value.settingsFile.trim() : null,
     scratchDir: typeof value.scratchDir === "string" && isAbsolute(value.scratchDir) && resolve(value.scratchDir) !== resolve("/") ? resolve(value.scratchDir) : null,
-    startIn: value.startIn === "rex" || value.startIn === "t3" || value.startIn === "orca" ? value.startIn : "inbox",
+    startIn: value.startIn === "rex" || value.startIn === "t3" || value.startIn === "orca" || value.startIn === "boat" ? value.startIn : "inbox",
   };
+}
+
+export function inboxLaunchSetOn(config: PlannotatorConfig): boolean {
+  const raw: unknown = config.inboxLaunch;
+  return parseLaunchFlag(raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { enabled?: unknown }).enabled : raw) === true;
 }
 
 /**
@@ -2482,19 +2457,21 @@ export function resolveUpdateCheck(
   return coerceConfigBoolean(config.updateCheck, true);
 }
 
-/** What in the environment turns the daily ping off (it can only turn it off). */
-export type TelemetryEnvOff = "NO_ANON_PING" | "CI";
+/** What outside Settings turns the daily ping off (it can only turn it off): managed settings, or the environment. */
+export type TelemetryEnvOff = "managed" | "NO_ANON_PING" | "CI";
 
 /** The CI variables that turn the daily ping off when set (CI itself: unless "0" or "false"). */
 export const TELEMETRY_CI_VARS = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD", "CODEBUILD_BUILD_ID"] as const;
 
 /**
- * The environment's hard off for the daily ping, or undefined. In order:
- * NO_ANON_PING set to any non-empty value other than "0" (the NO_COLOR
- * convention); a CI variable. No value turns the ping on. DO_NOT_TRACK is not
- * read here: the ping's one off switch is NO_ANON_PING (see doNotTrackSet).
+ * The hard off for the daily ping, or undefined. In order: managed
+ * `telemetry: false`; NO_ANON_PING set to any non-empty value other than "0"
+ * (the NO_COLOR convention); a CI variable. Nothing here turns the ping on.
+ * DO_NOT_TRACK is not read here: the ping's one environment switch is
+ * NO_ANON_PING (see doNotTrackSet).
  */
 export function parseTelemetryEnvOff(env: NodeJS.ProcessEnv = process.env): TelemetryEnvOff | undefined {
+  if (loadManagedSettings().telemetry === false) return "managed";
   const noPing = env.NO_ANON_PING;
   if (noPing !== undefined && noPing !== "" && noPing.trim() !== "0") return "NO_ANON_PING";
   for (const name of TELEMETRY_CI_VARS) {
@@ -2671,7 +2648,7 @@ export function resolvePlanReview(config: PlannotatorConfig, env: NodeJS.Process
  * `dsh` is the DeepSeek Harness plugin (`@plannotator/dsh`), `cline` the
  * Cline plugin (`@plannotator/cline`).
  */
-export type InboxToolHost = "claude-code" | "pi" | "opencode" | "dsh" | "cline" | "openclaw" | "hermes";
+export type InboxToolHost = "claude-code" | "pi" | "opencode" | "dsh" | "cline" | "openclaw" | "hermes" | "amp";
 
 /**
  * Whether each host registers the Inbox's `plannotator_inbox` tool when
@@ -2690,9 +2667,10 @@ export const INBOX_TOOL_DEFAULTS: Readonly<Record<InboxToolHost, boolean>> = {
   cline: false,
   openclaw: false,
   hermes: false,
+  amp: false,
 };
 
-export const INBOX_TOOL_HOSTS: readonly InboxToolHost[] = ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes"];
+export const INBOX_TOOL_HOSTS: readonly InboxToolHost[] = ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes", "amp"];
 
 /**
  * The hosts that give a session the Inbox reminder (INBOX_REMINDER_TEXT) with
@@ -3064,6 +3042,37 @@ export function resolveInboxPublicUrl(
   return undefined;
 }
 
+const warnedInvalidInboxPorts = new Set<string>();
+
+/** Ports browsers refuse to open (the Fetch standard's "bad port" list), from 1024 up. */
+const BROWSER_BLOCKED_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+/** Ports the Inbox keeps for Plannotator itself: remote sessions' 19432 and the phones' door, 8443 to 8450. */
+const INBOX_OWN_PORTS = new Set([19432, 8443, 8444, 8445, 8446, 8447, 8448, 8449, 8450]);
+
+/**
+ * The Inbox port the person set: PLANNOTATOR_INBOX_PORT, else config.inboxPort; an empty variable turns the key
+ * off. A whole number from 1024 to 65535 that a browser opens and Plannotator does not keep for itself; anything
+ * else warns once on stderr, naming why, and counts as unset.
+ */
+export function resolveInboxPort(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const envVal = env.PLANNOTATOR_INBOX_PORT;
+  const raw = envVal !== undefined ? envVal.trim() : config.inboxPort;
+  if (raw === undefined || raw === "") return undefined;
+  const port = typeof raw === "number" ? raw : /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  const valid = Number.isInteger(port) && port >= 1024 && port <= 65535;
+  const why = !valid ? "expected a whole number from 1024 to 65535"
+    : BROWSER_BLOCKED_PORTS.has(port) ? "browsers refuse to open that port"
+    : INBOX_OWN_PORTS.has(port) ? "Plannotator keeps that port for itself"
+    : null;
+  if (!why) return port;
+  const text = String(raw).slice(0, 40);
+  if (!warnedInvalidInboxPorts.has(text)) {
+    warnedInvalidInboxPorts.add(text);
+    process.stderr.write(`[plannotator] Warning: Inbox port ${JSON.stringify(text)} is not used: ${why}. The Inbox keeps the port it last used, else a free one.\n`);
+  }
+  return undefined;
+}
+
 /** The longest address `resolveInboxPublicUrl` takes. */
 export const INBOX_PUBLIC_URL_MAX = 2048;
 
@@ -3088,11 +3097,27 @@ export const EXPERIMENTAL_FEATURES = {
   coordinator: "coordinator",
   "thread-pane": "threadPane",
   super: "super",
-  // The Inbox assistant (docs/agent-guides/inbox-assistant.md): env or config.json only, no Settings row of its own.
+  // The Inbox assistant (docs/agent-guides/inbox-assistant.md): Settings → Capabilities → Experimental, this computer's own.
   assistant: "assistant",
+  // Local spaces (docs/agent-guides/inbox-spaces.md): hidden, no Settings row; this computer's own.
+  spaces: "spaces",
+  // A person's clicks in an agent's html block reach its thread and its agent (inbox-artifact-actions.ts, #4904): hidden, no Settings row.
+  views: "views",
+  // Agents in the cloud on the person's boat and Conductor accounts (docs/agent-guides/inbox-notifications-and-agents.md,
+  // "Start agents in the cloud"): on by default, no Settings row; this computer's own.
+  "cloud-agents": "cloudAgents",
+  // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
+  // this computer's own.
+  subagents: "subagents",
+  // Agents rank what waits on the person (docs/agent-guides/inbox-messages.md, "Priority ranking"):
+  // hidden, no Settings row, until its screen ships.
+  "priority-ranking": "priorityRanking",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
+
+/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it
@@ -3116,7 +3141,7 @@ export function parseExperimentalEnv(name: ExperimentalFeature, env: NodeJS.Proc
  * Whether an experimental feature is on.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default false
+ *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default false (`ON_BY_DEFAULT`: true)
  */
 export function resolveExperimental(
   config: PlannotatorConfig,
@@ -3125,7 +3150,7 @@ export function resolveExperimental(
 ): boolean {
   const fromEnv = parseExperimentalEnv(name, env);
   if (fromEnv !== undefined) return fromEnv;
-  return savedExperimental(config, name) ?? false;
+  return savedExperimental(config, name) ?? ON_BY_DEFAULT.has(name);
 }
 
 /** The person's saved choice for an experimental feature (config.json `experimental`), or undefined at its default. */
@@ -3272,8 +3297,324 @@ export function parseAutoUpdateEnv(env: NodeJS.ProcessEnv = process.env): boolea
   return undefined;
 }
 
+// --- Managed settings (#4804) -------------------------------------------------
+//
+// An organization's values for the settings that control calls out of the
+// computer, in a file only an administrator can write. Each resolver below asks
+// it first: a managed value wins over the environment, config.json, a CLI flag
+// and the Settings page. The words a locked setting shows a person:
+// packages/core/managed-settings.ts.
+//
+// Example file, and what each key locks:
+//
+//   {
+//     "share": "disabled",                           // every share link, Guided Review links included (PLANNOTATOR_SHARE)
+//     "shareUrl": "https://share.example.com",       // the share portal (PLANNOTATOR_SHARE_URL)
+//     "pasteUrl": "https://paste.example.com",       // the paste service short links use (PLANNOTATOR_PASTE_URL)
+//     "guideShareUrl": "https://guides.example.com", // the Guided Review host (PLANNOTATOR_GUIDE_SHARE_URL)
+//     "telemetry": false,                            // the daily ping and usage totals (NO_ANON_PING, DO_NOT_TRACK)
+//     "jina": false                                  // Jina Reader for URL annotation (PLANNOTATOR_JINA)
+//   }
+
+export interface ManagedSettings {
+  share?: "disabled" | "enabled";
+  shareUrl?: string;
+  pasteUrl?: string;
+  guideShareUrl?: string;
+  /** Only `false` can be managed: an organization can turn the anonymous ping and usage totals off, never on. */
+  telemetry?: false;
+  jina?: boolean;
+  /** The company's own server: share, paste, guides, relay, sign-in, feedback and updates go to it, and every other connection of ours is off. */
+  server?: string;
+  /** Only `true` can be managed: nothing of ours and no third party is contacted; sharing stays off unless a share and paste address is given. */
+  offline?: true;
+  /** Set by `withManagedImplications` only, never read from the file: Guided Review sharing is off (no `guideShareUrl`, or `share: "disabled"`). */
+  guideShare?: "disabled";
+}
+
+/**
+ * Parse the managed settings file. Never throws: invalid JSON, a value of the
+ * wrong type or an unknown key is left out and named in `problems`, for one
+ * warning, and what is valid still applies.
+ *
+ *   '{"share":"disabled","jina":false}'  → { settings: { share: "disabled", jina: false }, problems: [] }
+ *   '{"telemetry":true,"theme":"dark"}'  → { settings: {}, problems: ['"telemetry" can only be false', 'unknown key "theme"'] }
+ *   'not json'                           → { settings: {}, problems: ["not valid JSON"] }
+ */
+export function parseManagedSettings(text: string): { settings: ManagedSettings; problems: string[] } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { settings: {}, problems: ["not valid JSON"] };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { settings: {}, problems: ["not a JSON object"] };
+
+  const settings: ManagedSettings = {};
+  const problems: string[] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    switch (key) {
+      case "share":
+        if (value === "disabled" || value === "enabled") settings.share = value;
+        else problems.push('"share" must be "disabled" or "enabled"');
+        break;
+      case "shareUrl":
+      case "pasteUrl":
+      case "guideShareUrl": {
+        // The same rules as PLANNOTATOR_GUIDE_SHARE_URL: http(s), no credentials, query or fragment.
+        const url = typeof value === "string" ? normalizeGuideShareUrl(value) : null;
+        if (url) settings[key] = url;
+        else problems.push(`"${key}" must be an http(s) URL`);
+        break;
+      }
+      case "telemetry":
+        if (value === false) settings.telemetry = false;
+        else problems.push('"telemetry" can only be false');
+        break;
+      case "jina":
+        if (typeof value === "boolean") settings.jina = value;
+        else problems.push('"jina" must be true or false');
+        break;
+      case "server": {
+        const url = typeof value === "string" ? normalizeGuideShareUrl(value) : null;
+        if (url) settings.server = url;
+        else problems.push('"server" must be an http(s) URL');
+        break;
+      }
+      case "offline":
+        if (value === true) settings.offline = true;
+        else problems.push('"offline" can only be true');
+        break;
+      default:
+        problems.push(`unknown key ${JSON.stringify(key)}`);
+    }
+  }
+  return { settings, problems };
+}
+
+/**
+ * Where the managed settings file lives on each platform, in a folder only an
+ * administrator can write. Windows follows `%ProgramData%` (normally
+ * `C:\\ProgramData`), so a Windows installed on another drive finds it there,
+ * and also reads the fixed `C:\\ProgramData` file when the variable points
+ * elsewhere, so changing the variable cannot hide a deployed file.
+ */
+export function managedSettingsPaths(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (platform === "darwin") return ["/Library/Application Support/Plannotator/managed-settings.json"];
+  if (platform !== "win32") return ["/etc/plannotator/managed-settings.json"];
+  const fixed = "C:\\ProgramData\\Plannotator\\managed-settings.json";
+  // Unset only in a stripped environment: Windows always sets it.
+  const fromEnv = `${(env.ProgramData || "C:\\ProgramData").replace(/\\+$/, "")}\\Plannotator\\managed-settings.json`;
+  return fromEnv.toLowerCase() === fixed.toLowerCase() ? [fixed] : [fromEnv, fixed];
+}
+
+/** Larger than this, the file locks nothing: no real managed file comes close. */
+export const MANAGED_SETTINGS_MAX_BYTES = 64 * 1024;
+
+/**
+ * On Windows any user can create files under `C:\\ProgramData`, so a file
+ * there may have been planted rather than deployed: only the values that turn
+ * something off are honoured. The addresses, `share: "enabled"` and
+ * `jina: true` are left out and named in `problems`.
+ */
+function onlyTurningOff(settings: ManagedSettings, problems: string[]): ManagedSettings {
+  const kept: ManagedSettings = {};
+  if (settings.share === "disabled") kept.share = "disabled";
+  else if (settings.share !== undefined) problems.push('"share": "enabled" is not honoured on Windows');
+  if (settings.telemetry === false) kept.telemetry = false;
+  if (settings.jina === false) kept.jina = false;
+  else if (settings.jina !== undefined) problems.push('"jina": true is not honoured on Windows');
+  if (settings.offline) kept.offline = true;
+  for (const key of ["shareUrl", "pasteUrl", "guideShareUrl", "server"] as const) {
+    if (settings[key] !== undefined) problems.push(`"${key}" is not honoured on Windows`);
+  }
+  return kept;
+}
+
+/**
+ * The file's text: UTF-8 with or without a byte-order mark, or UTF-16 with
+ * one. Windows PowerShell 5.1 writes both marked forms.
+ */
+export function decodeManagedSettings(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    const body = Buffer.from(bytes.subarray(2, bytes.length - (bytes.length % 2)));
+    return body.swap16().toString("utf16le");
+  }
+  return bytes.toString("utf-8").replace(/^\uFEFF/, "");
+}
+
+/**
+ * Read the managed settings files at `paths`, each warning once on stderr when
+ * it is unreadable, too large or partly ignored; a missing file is silent. On
+ * Windows only the values that turn something off apply, from every file, so
+ * after that filter the files can simply be combined: a later file wins only
+ * on a key both set, and there both hold the same "off" value. Also on
+ * Windows, a file that is there but cannot be read turns off everything that
+ * can be turned off, so holding it open cannot lift the lock.
+ */
+export function readManagedSettings(
+  paths: string[],
+  platform: NodeJS.Platform,
+  read: (path: string) => Buffer = (path) => readFileSync(path),
+): ManagedSettings {
+  const combined: ManagedSettings = {};
+  for (const path of paths) {
+    try {
+      if (statSync(path).size > MANAGED_SETTINGS_MAX_BYTES) {
+        process.stderr.write(`[plannotator] Warning: managed settings ${path} is larger than 64 KB; nothing in it is locked\n`);
+        continue;
+      }
+      const parsed = parseManagedSettings(decodeManagedSettings(read(path)));
+      const settings = platform === "win32" ? onlyTurningOff(parsed.settings, parsed.problems) : parsed.settings;
+      if (parsed.problems.length > 0) {
+        process.stderr.write(`[plannotator] Warning: managed settings ${path}: ignored ${parsed.problems.join("; ")}\n`);
+      }
+      Object.assign(combined, settings);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      const reason = code ?? String(err);
+      if (platform === "win32") {
+        Object.assign(combined, { share: "disabled", telemetry: false, jina: false, offline: true } satisfies ManagedSettings);
+        process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${reason}); sharing, telemetry and Jina Reader are turned off\n`);
+      } else {
+        process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${reason}); nothing in it is locked\n`);
+      }
+    }
+  }
+  return withManagedImplications(combined);
+}
+
+/**
+ * What `server` and `offline` imply for the keys that already exist, so every
+ * resolver below and in the OpenCode plugin and Pi extension reads one answer.
+ * The company's server serves sign-in, the Inbox and release files, not share,
+ * paste or guide hosting, so those are off unless the file names an address:
+ * plan sharing needs both `shareUrl` and `pasteUrl` (a short link would
+ * otherwise go to the default paste service), Guided Review sharing needs
+ * `guideShareUrl`. An explicit `share: "disabled"` turns both off.
+ */
+export function withManagedImplications(settings: ManagedSettings): ManagedSettings {
+  const out: ManagedSettings = { ...settings };
+  if (!out.server && !out.offline) return out;
+  out.telemetry = false;
+  out.jina ??= false;
+  if (out.share === "disabled" || !out.guideShareUrl) out.guideShare = "disabled";
+  if (out.share === undefined && !(out.shareUrl && out.pasteUrl)) out.share = "disabled";
+  return out;
+}
+
+/** Whether the managed settings say this computer contacts nothing of ours: `server` or `offline` is set. */
+export function managedOffline(settings: ManagedSettings = loadManagedSettings()): boolean {
+  return settings.offline === true || settings.server !== undefined;
+}
+
+/** The company server's address from the managed settings, or null. */
+export function managedServer(settings: ManagedSettings = loadManagedSettings()): string | null {
+  return settings.server ?? null;
+}
+
+/**
+ * Where each service lives under the company's `server`. A guess until the rebuilt server's routes are named:
+ * this table is the one place to change (environment.md, "Managed settings").
+ */
+export const MANAGED_SERVER_ROUTES = {
+  latestRelease: "/releases/latest",
+  releaseDownload: "/releases/download",
+  releasePage: (version: string) => `/releases/tag/v${version}`,
+  installSh: "/install.sh",
+  installPs1: "/install.ps1",
+} as const;
+
+/**
+ * The environment the managed settings imply for the switches that are read
+ * from it (update check, install script, release downloads, launch switch,
+ * icon sets, relay, sign-in, feedback). Applied over the real environment at
+ * startup (`applyManagedEnv`), so a person's own value cannot undo it and every
+ * child process inherits it. Empty when nothing is managed.
+ */
+export function managedEnvAssignments(settings: ManagedSettings, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (!managedOffline(settings)) return {};
+  const env: Record<string, string> = {
+    PLANNOTATOR_LAUNCH_URL: "off",
+    PLANNOTATOR_ICON_SETS_URL: "off",
+    PLANNOTATOR_UPDATE_CHECK: "0",
+    PLANNOTATOR_AUTO_UPDATE: "0",
+  };
+  const server = settings.server;
+  env.PLANNOTATOR_RELAY_URL = "off";
+  env.PLANNOTATOR_FEEDBACK_URL = "off";
+  if (!server) return { ...env, PLANNOTATOR_ACCOUNT_URL: "off" };
+  const secure = server.startsWith("https:") || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(server);
+  if (secure) {
+    env.PLANNOTATOR_UPDATE_CHECK = "1";
+    env.PLANNOTATOR_UPDATE_API_URL = `${server}${MANAGED_SERVER_ROUTES.latestRelease}`;
+    env.PLANNOTATOR_RELEASE_DOWNLOAD_URL = `${server}${MANAGED_SERVER_ROUTES.releaseDownload}`;
+    env.PLANNOTATOR_INSTALL_SCRIPT_URL = `${server}${platform === "win32" ? MANAGED_SERVER_ROUTES.installPs1 : MANAGED_SERVER_ROUTES.installSh}`;
+    delete env.PLANNOTATOR_AUTO_UPDATE;
+  }
+  env.PLANNOTATOR_ACCOUNT_URL = server;
+  return env;
+}
+
+/** Put the managed settings' environment over `env` (default: this process's). A no-op without a managed file. */
+export function applyManagedEnv(env: NodeJS.ProcessEnv = process.env): void {
+  for (const [key, value] of Object.entries(managedEnvAssignments(loadManagedSettings()))) env[key] = value;
+}
+
+/**
+ * The test seam, on globalThis so the Pi extension's vendored copy of this
+ * module shares it: the test preload points it at a missing file, so no test
+ * reads the real system path, and a test points it at its own file.
+ */
+const MANAGED_SETTINGS_TEST_KEY = Symbol.for("plannotator.managedSettings.test");
+type ManagedSettingsTestState = { path?: string; platform?: NodeJS.Platform; cache?: ManagedSettings };
+function managedSettingsState(): ManagedSettingsTestState {
+  const g = globalThis as unknown as Record<symbol, ManagedSettingsTestState | undefined>;
+  return (g[MANAGED_SETTINGS_TEST_KEY] ??= {});
+}
+
+/**
+ * Tests only: read managed settings from `path` (null: the platform's paths) as `platform` would (default: this
+ * one), and forget what was read. Returns the path it replaces, for the test to put back.
+ */
+export function __setManagedSettingsPathForTest(path: string | null, platform?: NodeJS.Platform): string | null {
+  const state = managedSettingsState();
+  const previous = state.path ?? null;
+  if (path === null) delete state.path;
+  else state.path = path;
+  if (platform) state.platform = platform;
+  else delete state.platform;
+  delete state.cache;
+  return previous;
+}
+
+/**
+ * The managed settings, read once per process: a change takes effect at the
+ * next start. No file is the usual case and locks nothing, silently. Invalid
+ * JSON locks nothing either, nor does an unreadable file except on Windows
+ * (see readManagedSettings), and a value of the
+ * wrong type or an unknown key is ignored while the rest applies; each of those
+ * warns once on stderr. A broken file never stops Plannotator from starting.
+ */
+export function loadManagedSettings(): ManagedSettings {
+  const state = managedSettingsState();
+  state.cache ??= readManagedSettings(state.path ? [state.path] : managedSettingsPaths(), state.platform ?? process.platform);
+  return state.cache;
+}
+
+/**
+ * Resolve whether URL annotation goes through Jina Reader.
+ *
+ * Priority (highest wins):
+ *   managed `jina`  →  --no-jina CLI flag  →  PLANNOTATOR_JINA env var  →  config.jina  →  default true
+ */
 export function resolveUseJina(cliNoJina: boolean, config: PlannotatorConfig): boolean {
-  // CLI flag has highest priority
+  const managed = loadManagedSettings().jina;
+  if (managed !== undefined) return managed;
+
+  // CLI flag
   if (cliNoJina) return false;
 
   // Environment variable
@@ -3290,13 +3631,46 @@ export function resolveUseJina(cliNoJina: boolean, config: PlannotatorConfig): b
  * Resolve whether URL sharing is enabled.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_SHARE env var  →  config.share  →  default true
+ *   managed `share`  →  `requested` (a host's own share setting, e.g. OpenCode's)  →  PLANNOTATOR_SHARE env var  →  config.share  →  default true
  */
-export function resolveSharingEnabled(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+export function resolveSharingEnabled(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env, requested?: boolean): boolean {
+  const managed = loadManagedSettings().share;
+  if (managed !== undefined) return managed !== "disabled";
+  if (requested !== undefined) return requested;
   const envVal = env.PLANNOTATOR_SHARE;
   if (envVal !== undefined) return envVal !== "disabled";
   if (config.share !== undefined) return config.share !== "disabled";
   return true;
+}
+
+/**
+ * Resolve the share portal's base URL, or undefined for the default
+ * (share.plannotator.ai).
+ *
+ * Priority (highest wins):
+ *   managed `shareUrl`  →  `requested` (passed by a host or a bridge)  →  PLANNOTATOR_SHARE_URL env var
+ */
+export function resolveShareBaseUrl(requested?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return loadManagedSettings().shareUrl ?? (requested || env.PLANNOTATOR_SHARE_URL || undefined);
+}
+
+/**
+ * Resolve the paste service short links are stored on, or undefined for the
+ * default.
+ *
+ * Priority (highest wins):
+ *   managed `pasteUrl`  →  `requested` (passed by a host or a bridge)  →  PLANNOTATOR_PASTE_URL env var
+ */
+export function resolvePasteApiUrl(requested?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return loadManagedSettings().pasteUrl ?? (requested || env.PLANNOTATOR_PASTE_URL || undefined);
+}
+
+/** Whether Guided Review sharing is on: the managed settings' own answer for guides, else `resolveSharingEnabled`. */
+export function resolveGuideSharingEnabled(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  const managed = loadManagedSettings();
+  if (managed.guideShare === "disabled") return false;
+  if (managed.guideShareUrl) return true;
+  return resolveSharingEnabled(config, env);
 }
 
 /** Where shared Guided Reviews are uploaded by default (guide share hosting contract, §7). */
@@ -3325,7 +3699,7 @@ const warnedInvalidGuideShareUrls = new Set<string>();
  * Resolve the guide host that guide share links are created on.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_GUIDE_SHARE_URL env var  →  config.guideShareUrl  →  https://guides.show
+ *   managed `guideShareUrl`  →  PLANNOTATOR_GUIDE_SHARE_URL env var  →  config.guideShareUrl  →  https://guides.show
  *
  * An empty (but set) env var counts as unset. A value that is not an http(s)
  * URL warns once per value on stderr and falls back to the default: a share
@@ -3333,6 +3707,8 @@ const warnedInvalidGuideShareUrls = new Set<string>();
  * allowed at all is a separate question (`resolveSharingEnabled`).
  */
 export function resolveGuideShareUrl(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): string {
+  const managed = loadManagedSettings().guideShareUrl;
+  if (managed) return managed;
   const envVal = env.PLANNOTATOR_GUIDE_SHARE_URL;
   const raw = envVal !== undefined && envVal.trim() !== "" ? envVal : config.guideShareUrl;
   if (typeof raw !== "string" || raw.trim() === "") return DEFAULT_GUIDE_SHARE_URL;
@@ -3755,6 +4131,23 @@ export function resolveForgejoToken(
     }
   }
   return null;
+}
+
+/**
+ * The hosts (`host`, or `host:port`) of the https Forgejo / Gitea origins a token is configured for, the same
+ * sources `resolveForgejoToken` reads: the only Forgejo hosts the Inbox ever asks about a pull request (#4700). An
+ * http origin is left out: a pull request's link, and so its key, is always https.
+ */
+export function forgejoTokenHosts(config: PlannotatorConfig, env: Record<string, string | undefined> = process.env): Set<string> {
+  const hosts = new Set<string>();
+  const add = (origin: string | undefined) => {
+    const normalized = origin ? normalizeForgejoOrigin(origin) : null;
+    if (normalized?.startsWith("https://") && resolveForgejoToken(config, normalized, env)) hosts.add(normalized.slice("https://".length));
+  };
+  add(env.PLANNOTATOR_FORGEJO_URL?.trim());
+  const tokens = config.forgejoTokens;
+  if (tokens && typeof tokens === "object" && !Array.isArray(tokens)) for (const key of Object.keys(tokens)) add(key);
+  return hosts;
 }
 
 /**

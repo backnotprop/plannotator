@@ -25,15 +25,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxCardWire } from '@plannotator/core/inbox-types';
 import type { BoardPageProps } from './board/BoardPage';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { setPageSession } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 type World = { project: string; stopped: string };
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -55,7 +56,8 @@ let sessionsAnswered = false;
 
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
-    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}` } }, (res) => {
+    // A browser adds the page's Origin to every POST (the window's press: isWindowRequest).
+    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}`, ...(method === 'POST' ? { Origin: `http://127.0.0.1:${port}` } : {}) } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => done({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
@@ -102,6 +104,8 @@ beforeAll(async () => {
   const started = (await readLine()) as { port: number; worlds: World[] };
   port = started.port;
   worlds = started.worlds;
+  // The page session App's first list read sets: the Board is drawn here without App.
+  setPageSession((await get<{ serverSession: string }>('/api/inbox/health')).serverSession);
 });
 
 afterAll(async () => {

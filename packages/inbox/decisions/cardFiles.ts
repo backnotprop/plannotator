@@ -27,10 +27,12 @@ export function cardFilesLine(count: number): string | null {
 export interface DecisionCardPlace {
   root?: string | null;
   base?: string | null;
+  /** What the card brings from around the block (core inbox-question-alone.ts): drawn in place too. */
+  around?: readonly string[];
 }
 
 /** The srcs the question draws in place: its `Shows:` lines, its picture choices, its `Prototype:` pages. */
-function drawnInPlace(question: InboxDecision['question']): string[] {
+export function drawnInPlace(question: InboxDecision['question']): string[] {
   return [
     question.shows?.src,
     // Every thing to look at: the card lists them, so they are not counted again.
@@ -50,7 +52,7 @@ export function decisionCardFiles(decision: Pick<InboxDecision, 'question' | 'pi
     .map((file) => ({ id: file.attachment_id, path: file.paths![0]!, named_path: file.paths![1], name: file.name, kind: file.kind as InboxAttachment['kind'] }));
   // Shown in place: every record of that file, so a second copy of it is not left as a chip.
   const seen = new Set<string>();
-  for (const src of drawnInPlace(decision.question)) {
+  for (const src of [...drawnInPlace(decision.question), ...(place.around ?? [])]) {
     const hit = attachmentForLink(src, { attachments: linkable, root: place.root ?? '', base: place.base ?? null });
     const file = hit ? all.find((f) => f.attachment_id === hit.id) : undefined;
     if (file) seen.add(keyOf(file));

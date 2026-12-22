@@ -15,6 +15,8 @@
  */
 
 import type { QuestionAnswer } from "./question-block";
+import { inboxCommandPreview } from "./inbox-command-preview";
+import { cutText } from "./text-cut";
 
 export const INBOX_PERMISSION_ALLOW_ONCE = "Allow once";
 export const INBOX_PERMISSION_DENY = "Deny";
@@ -410,6 +412,10 @@ export const INBOX_PERMISSION_FULL = "Allow and switch to Full permissions";
 /** Hand the prompt to the host's own dialog (the hook says nothing): for a prompt the host takes only a deny for from here. */
 export const INBOX_PERMISSION_TERMINAL = "Approve in Terminal";
 
+/** A terminal handoff releases the hook without sending an approval. */
+export const inboxPermissionHandoffWords = (who: string, rex: boolean) =>
+  `${who} continued in ${rex ? "Rex" : "Terminal"}`;
+
 export interface InboxPermissionOptions {
   /** A path as the person reads it (`~/…`). */
   shownPath?: (path: string) => string;
@@ -433,6 +439,8 @@ export interface InboxPermissionOptions {
   linksTo?: string;
   /** False when the host cannot say where the call runs (Oh My Pi's bash takes its own `cwd`): no "in" line, never a wrong folder. */
   folderLine?: boolean;
+  /** "Always allow … in <repo>": the person's own rule for this command's scope (inbox-permission-scope.ts); offered after Allow once, answered as once. */
+  always?: string;
 }
 
 /** The line under a file's path when the path is a symbolic link. */
@@ -509,6 +517,7 @@ export function inboxPermissionChoices(event: InboxPermissionEvent, options: Inb
   const session = inboxPermissionSessionChoice(event, options.shownPath);
   return [
     INBOX_PERMISSION_ALLOW_ONCE,
+    ...(options.always ? [options.always] : []),
     ...(session ? [session.label] : []),
     INBOX_PERMISSION_DENY,
     ...(options.full || options.modes === false ? [] : [INBOX_PERMISSION_AUTO, ...(options.fullPermissions ? [INBOX_PERMISSION_FULL] : [])]),
@@ -579,6 +588,151 @@ export function readInboxPermissionBody(body: string): InboxPermissionBody {
   return out;
 }
 
+/**
+ * A command's visible clues, across the entire script, including nested shells and heredocs.
+ * These are reading aids, never a decision or a claim that an unmarked script is safe.
+ * Keep them separate from the agent's own words so a long purpose cannot push them out of view.
+ */
+export function inboxPermissionCommandSummary(body: InboxPermissionBody) {
+  const command = body.detail?.text ?? "";
+  const purpose = body.purpose && cutText(body.purpose, 80);
+  const effects: string[] = [];
+  // Join continuations and argv lists (e.g. subprocess.run(["git", "push"])) in embedded scripts.
+  const operands: string[] = [];
+  const script = commandClues(command, operands).replace(/["'],\s*["']/g, " ");
+  // A single matching part cannot account for the other commands in a pipeline or script.
+  // Folder, sandbox and hidden-character hints alone don't describe what a command does.
+  let deletes = false;
+  let sends = false;
+  let pushes = false;
+  let partial = /\$\(|`|[<>]\(/.test(script);
+  for (const part of script.split("\n")) {
+    if (!part.trim()) continue;
+    // A quoted program in another language or several delegated commands can
+    // contain more actions than the hints recognize. Don't claim full coverage.
+    if (/(?:^|\s)-[ce]\s+['"][^\n]*;|\s-exec(?:dir)?\s.*\s-exec(?:dir)?\s/.test(part)) partial = true;
+    const action = commandActions(part);
+    deletes ||= action.deletes;
+    sends ||= action.sends;
+    pushes ||= action.pushes;
+    if (!action.deletes && !action.sends && !action.pushes) partial = true;
+  }
+  if (deletes) effects.push("Deletes files");
+  if (sends) effects.push("Sends data");
+  if (pushes) effects.push("Pushes changes");
+  if (outsideFolder([script, ...operands].join("\n"), body.folder)) effects.push("Outside project");
+  if (body.unsandboxed) effects.push("Outside sandbox");
+  if (/⟨U\+[0-9A-F]{4,6}⟩/.test(command)) effects.push("Hidden characters");
+  const uncertainty = !effects.length ? "Effects unknown" : partial ? "more unknown" : "";
+  const effectLine = [...effects, uncertainty].filter(Boolean).join(" · ");
+  return { ...inboxCommandPreview(command), purpose, effects, uncertainty, effectLine };
+}
+
+function commandActions(script: string) {
+  const deletes =
+    /\b(?:rm|rmdir|unlink|shred|trash|Remove-Item|del|erase)\s|(?:^|\s)-delete\b/i.test(script) ||
+    /\b(?:rmSync|rmdirSync|unlinkSync|remove|unlink|rm|rmtree)\s*\(/i.test(script) ||
+    /\bgit\s+(?:clean\b|reset\s+--hard\b)/i.test(script);
+  const sends =
+    /\b(?:curl|wget|scp|sftp|rsync|ssh|nc|ncat|mailx?|sendmail|Invoke-WebRequest|Invoke-RestMethod)\s/i.test(script) ||
+    /\b(?:fetch|send|sendmail|post|put|upload|request|urlopen)\s*\(/i.test(script) ||
+    /\b(?:gh\s+(?:api|(?:pr|issue)\s+(?:create|edit|comment))|(?:npm|pnpm|bun)\s+publish|aws\s+s3\s+(?:cp|sync))\b/i.test(script);
+  const pushes = /\b(?:git|docker|podman|boat)\b[^\n;&|]*?\spush\b/i.test(script);
+  return { deletes, sends, pushes };
+}
+
+/** Only look for clues where the words can have that effect. A tool's path isn't
+ * a file operand, and printed text and search patterns aren't instructions.
+ * Keep unknown arguments intact: interpreters take scripts as arguments.
+ * This only narrows the display hints, it doesn't parse or evaluate the shell. */
+function commandClues(command: string, operands: string[]): string {
+  const script = command.replace(/\\\n/g, "");
+  let role: "program" | "search" | "data" | "git" | "shell" | "script" | "args" | "other" = "program";
+  let pattern = false;
+  // Keep quotes together, including embedded spaces and command separators.
+  const words = /#[^\n]*|[;&|\n<>]|(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;&|<>'"\\])+/g;
+  return script.replace(words, (word, offset: number) => {
+    if (word.startsWith("#")) return "";
+    if (/^[;&|\n]$/.test(word)) {
+      role = "program";
+      return "\n"; // A command boundary outside quotes.
+    } else if (word === ">" || word === "<") {
+      role = "other"; // Even after echo, the redirection target is a path.
+    } else if (role === "program") {
+      if (/^\w+=/.test(word)) return word;
+      const executable = word.replace(/^(['"])([^'"]+)\1$/, "$2");
+      const program = executable.replace(/^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?s?bin\/([^/]+)$/, "$1");
+      role = "other";
+      if (/^(?:[ef]?grep|rg)$/.test(program)) {
+        role = "search";
+        pattern = true;
+      } else if (/^(?:sh|bash|dash|zsh|ksh)$/.test(program)) role = "shell";
+      else if (program === "git") role = "git";
+      // Printed text fed into another program can itself be a script.
+      else if ((program === "echo" || program === "printf") && !/^[^;&|\n]*\|/.test(script.slice(offset))) role = "data";
+      return program;
+    } else {
+      const literal = word.startsWith("'") || !/\$\(|`/.test(word);
+      if (role === "shell") {
+        if (/^-[A-Za-z]*c[A-Za-z]*$/.test(word)) role = "script";
+        else if (!word.startsWith("-") || word === "--") role = "other";
+      } else if (role === "script") {
+        // In sh -c only this word is shell code. Its separators belong to the
+        // nested shell, while the following words supply $0, $1, …
+        role = "args";
+        if (/^'[^']*'$/.test(word)) return commandClues(word.slice(1, -1), operands);
+        if (/^"(?:[^"\\]|\\.)*"$/.test(word)) return commandClues(word.slice(1, -1).replace(/\\(["\\$`])/g, "$1"), operands);
+      } else if (role === "data" || role === "args") {
+        if (literal) {
+          if (role === "args") operands.push(word);
+          return "";
+        }
+        role = "other"; // The following words can be inside a substitution.
+      } else if (role === "search") {
+        if (word === "-e") pattern = true;
+        if (word === "-f" || word.startsWith("--file")) pattern = false;
+        if (word.startsWith("--regexp=") || (pattern && !word.startsWith("-"))) {
+          pattern = false;
+          if (literal) return "";
+        }
+      } else if (role === "git" && word.startsWith("--grep=") && literal) return "";
+    }
+    return word;
+  });
+}
+
+/** Use the same folder spelling the card has, including older cards with a shortened home directory.
+ * Look for parent paths and explicit paths outside it. URLs are not filesystem paths. */
+function outsideFolder(script: string, folder: string | null): boolean {
+  const root = folder?.replaceAll("\\", "/").replace(/\/$/, "");
+  const paths = script
+    .replace(/(?:[a-z]:|\.\.|~|\$HOME)\\[^\s"']*/gi, (path) => path.replaceAll("\\", "/"))
+    .replace(/\$(?:HOME\b|\{HOME\})/g, "~");
+  if (/\$(?:\{?TMPDIR\b|\{?TEMP\b)|%USERPROFILE%/i.test(paths)) return true;
+  if (/(?:^|[\s"'=/<>;(])\.\.(?=[\s"'/;)]|$)/.test(paths)) return true;
+  for (const match of paths.matchAll(/(?:^|[\s"'=<>;(,|&])((?:~|[a-z]:)?\/[^\s"'<>;),|&]*)/gi)) {
+    const path = match[1]!;
+    if (path === "//" || path === "/dev/null" || path === "/dev/stdout" || path === "/dev/stderr") continue;
+    if (root != null && (path === root || path.startsWith(`${root}/`))) continue;
+    return true;
+  }
+  return false;
+}
+
+/** The first command line is always the first thing shown, even in a narrow list. */
+export function inboxPermissionCommandPreview(body: string, prompt: string): { text: string; start: string } | null {
+  if (!prompt.endsWith(" wants to run a command")) return null;
+  const read = readInboxPermissionBody(body);
+  if (read.detail?.on !== "block") return null;
+  const { start, summary, effectLine } = inboxPermissionCommandSummary(read);
+  const text = [summary, read.folder, effectLine].filter(Boolean).join(" · ");
+  return { text, start };
+}
+
+export function inboxPermissionCommandLine(body: string, prompt: string): string | null {
+  return inboxPermissionCommandPreview(body, prompt)?.text ?? null;
+}
+
 /** Claude Code's PermissionRequest decision (`hookSpecificOutput.decision`). */
 export type InboxPermissionDecision =
   | { behavior: "allow"; updatedPermissions?: Record<string, unknown>[] }
@@ -623,7 +777,7 @@ export function inboxPermissionAnswer(answer: QuestionAnswer | null, event: Inbo
     return picked !== undefined && allows.includes(picked) ? { choice: "terminal", reason: null } : { choice: "deny", reason };
   }
   if (picked === INBOX_PERMISSION_TERMINAL && options.terminal) return { choice: "terminal", reason: null };
-  if (picked === INBOX_PERMISSION_ALLOW_ONCE) return { choice: "once", reason: null };
+  if (picked === INBOX_PERMISSION_ALLOW_ONCE || (options.always !== undefined && picked === options.always)) return { choice: "once", reason: null };
   if (picked === INBOX_PERMISSION_AUTO) return { choice: options.full || options.modes === false ? "once" : "auto", reason: null };
   if (picked === INBOX_PERMISSION_FULL) return { choice: options.fullPermissions && options.modes !== false ? "full" : "once", reason: null };
   const session = inboxPermissionSessionChoice(event, options.shownPath);

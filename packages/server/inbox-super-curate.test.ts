@@ -153,7 +153,7 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(store.listRows().length).toBe(1);
       const threadMsgs = store.threadMessages(brought.thread_id!);
       expect(threadMsgs[0]!.super_event?.curated_reason).toBe("Directly requests your review on checkout perf.");
-      expect(threadMsgs[0]!.super_event?.brought?.by).toEqual({ agent: "claude-code", name: "Claude Code" });
+      expect(threadMsgs[0]!.super_event?.brought?.by).toEqual({ agent: "claude-code", name: "Claude Code", session: "ses-live-1" });
       expect(threadMsgs[0]!.super_event?.brought?.why).toBe("Directly requests your review on checkout perf.");
       expect(threadMsgs[0]!.body).toContain("Draft reply (not sent):");
 
@@ -179,7 +179,7 @@ describe("Super Threads 'An agent curates' unit guarantees", () => {
       expect(quietPage.items[0]!.who).toBe("alice");
       expect(quietPage.items[0]!.where).toBe("acme/web");
       expect(quietPage.items[0]!.why).toBe("Routine dependency bump from bot.");
-      expect(quietPage.items[0]!.by).toEqual({ agent: "claude-code", name: "Claude Code" });
+      expect(quietPage.items[0]!.by).toEqual({ agent: "claude-code", name: "Claude Code", session: "ses-live-1" });
       expect(quietPage.items[0]!.body).toContain("PR #102");
 
       // 7. Window "Bring to Inbox" promotes the quiet entry into a real Inbox thread (with NO `brought`), removes it from `/quiet`, idempotently.

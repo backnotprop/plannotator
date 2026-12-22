@@ -22,6 +22,8 @@ import {
   reduceMarkerStream,
   type MarkerReviewOutput,
 } from "./marker-review";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const posix = process.platform !== "win32";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-agy-review-")));
@@ -695,5 +697,25 @@ describe.if(posix)("acp-review: the review job's environment", () => {
     const text = JSON.stringify(agy);
     for (const secret of ["bridge-canary-token", "pn-canary"]) expect(text).not.toContain(secret);
     expect(Object.keys(agy).filter((k) => /^PLANNOTATOR_(SESSION_BRIDGE|HOST_REVIEW|HOST_RESULT|HOST_MESSAGES)/.test(k))).toEqual([]);
+  });
+
+  // Plannotator run from a command inside an Antigravity session: the review's agy
+  // must not reach the parent's language server with its address and token.
+  test("agy gets none of an enclosing Antigravity session's variables; the person's own ANTIGRAVITY_* stay", async () => {
+    set("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:43210");
+    set("ANTIGRAVITY_CSRF_TOKEN", "parent-secret");
+    set("ANTIGRAVITY_CONVERSATION_ID", "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b");
+    set("ANTIGRAVITY_USER_CUSTOM", "keep-me");
+    const nonce = makeMarkerNonce();
+    useFake({ configOptions: [MODELS], reply: replyFor(nonce), recordEnv: true });
+    const h = handler(nonce, new Map());
+    expect((await choices(h)).status).toBe(200);
+    expect((await terminal(h, (await launch(h)).id)).status).toBe("done");
+    const starts = fake.starts();
+    expect(starts.length).toBe(2);
+    for (const { env } of starts) {
+      expect([env.ANTIGRAVITY_LS_ADDRESS, env.ANTIGRAVITY_CSRF_TOKEN, env.ANTIGRAVITY_CONVERSATION_ID]).toEqual([undefined, undefined, undefined]);
+      expect(env.ANTIGRAVITY_USER_CUSTOM).toBe("keep-me");
+    }
   });
 });

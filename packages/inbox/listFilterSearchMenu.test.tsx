@@ -212,7 +212,7 @@ const rowEl = (label: string) => [...menu()!.querySelectorAll<HTMLElement>('.ib-
 const status = () => $('[data-list-filter-find-status]')!.textContent;
 /** The count is said once typing pauses (saidAfterPause.ts `STATUS_WAIT_MS`); wait that out. */
 const pause = () => wait(450);
-const PLAIN = [TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today', 'Last 3 days', 'Last 7 days', 'Last 30 days', 'Custom range…'];
+const PLAIN = [TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Needs you', 'Today', 'Last 3 days', 'Last 7 days', 'Last 30 days', 'Custom range…'];
 
 describe.skipIf(!hasDom)('short sections', () => {
   test('eight projects: no field, no scroll box, nothing at the top; the plain menu', async () => {
@@ -223,7 +223,7 @@ describe.skipIf(!hasDom)('short sections', () => {
     expect(menu()!.hasAttribute('data-list-filter-fields')).toBe(false);
     expect(menu()!.getAttribute('role')).toBe('menu');
     expect(groups()).toEqual(['Updated', 'Project']);
-    expect(rowWords()).toEqual([...PLAIN, ...LONG.slice(0, 8)]);
+    expect(rowWords()).toEqual([...PLAIN, ...LONG.slice(0, 8), 'Filter row']);
   });
 
   test('Escape closes it and puts focus back on the funnel; aria-expanded follows the menu', async () => {

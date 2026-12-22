@@ -23,13 +23,28 @@ export function firstRunGate(key: string, version: string): { seen: () => boolea
   return {
     // A read writes nothing (`peek` seeds no defaults): before the store is resolved the server has said nothing.
     // The server may keep a higher version, seen by a newer install on this machine: that covers this one.
-    seen: () => storage.getItem(key) === version || firstRunSeenCovers(configStore.peek('firstRunSeen')?.[key], version),
+    seen: () => configStore.peek('managedOffline') === true || storage.getItem(key) === version || firstRunSeenCovers(configStore.peek('firstRunSeen')?.[key], version),
     mark: () => {
       storage.setItem(key, version);
       const kept = configStore.get('firstRunSeen');
       if (!firstRunSeenCovers(kept[key], version)) configStore.set('firstRunSeen', { ...kept, [key]: version });
     },
   };
+}
+
+/**
+ * The version the server keeps for a key whose seen value is not a counted version (the update toast's
+ * `<version>@<ms>` rhythm, the update dot's dismissed version): read once the store is resolved, else undefined,
+ * so a read before the server answered says nothing either way.
+ */
+export function keptFirstRunSeen(key: string): string | undefined {
+  return configStore.peek('firstRunSeen')?.[key];
+}
+
+/** Keep `version` for `key` on the server (one write), unless the server already keeps that exact value. */
+export function keepFirstRunSeen(key: string, version: string): void {
+  const kept = configStore.get('firstRunSeen');
+  if (kept[key] !== version) configStore.set('firstRunSeen', { ...kept, [key]: version });
 }
 
 /**

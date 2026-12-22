@@ -64,3 +64,86 @@ test.each(["2026-07-28", "2025-06-18"])("%s handshakes, lists tools and reads th
   expect(replies[2]!.result?.isError).toBeFalsy();
   expect(replies[2]!.result?.structuredContent?.threads).toEqual([]);
 });
+
+// Claude Code 2.1.347 asks for updates when the server says it has some, and holds its first message until that is
+// answered, up to about 27 seconds. Asked anyway, as an Inbox still running from before this fix makes it: told no.
+test.each([false, true])("an agent that waits for its updates before it starts is ready at once (asks although there are none: %p)", async (asksAnyway) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "inbox-shim-updates-"));
+  roots.push(dataDir);
+  markInboxTurnedOn(dataDir);
+  const server = await startInboxServer({ dataDir });
+  servers.push(server);
+  const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "test" } };
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const waiting = new Map<number, (reply: any) => void>();
+  const ask = (id: number, method: string, params: object = {}) =>
+    new Promise<any>((resolve) => {
+      waiting.set(id, resolve);
+      controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta } })}\n`));
+    });
+  const bridge = runInboxMcpShim({
+    dataDir,
+    cwd: dataDir,
+    ensureRunning: async () => server.registry,
+    input: new ReadableStream<Uint8Array>({ start: (value) => void (controller = value) }),
+    write: (line) => {
+      const reply = JSON.parse(line);
+      waiting.get(reply.id)?.(reply);
+    },
+  });
+  const began = Date.now();
+  const offers = (await ask(1, "server/discover")).result.capabilities;
+  const tools = ask(2, "tools/list");
+  if (asksAnyway || offers.tools?.listChanged) await Promise.race([ask(3, "subscriptions/listen", { notifications: { toolsListChanged: true } }), Bun.sleep(27_000)]);
+  expect((await tools).result.tools.length).toBeGreaterThan(5);
+  expect(Date.now() - began).toBeLessThan(5_000);
+  expect(offers.tools?.listChanged ?? false).toBe(false);
+  controller.close();
+  await bridge;
+}, 40_000);
+
+// An update restarts the Inbox under every agent's open `inbox mcp`: the same process reaches the new Inbox on its next
+// message (no exit, so its host never re-runs the binary), and a send made once is stored once.
+test("one bridge process outlives an Inbox restart and sends once on each side of it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "inbox-shim-restart-"));
+  roots.push(dataDir);
+  markInboxTurnedOn(dataDir);
+  let server = await startInboxServer({ dataDir });
+  servers.push(server);
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const waiting = new Map<number, (reply: any) => void>();
+  const ask = (id: number, method: string, params: object = {}) =>
+    new Promise<any>((resolve) => {
+      waiting.set(id, resolve);
+      controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`));
+    });
+  let ended = false;
+  const bridge = runInboxMcpShim({
+    dataDir,
+    cwd: dataDir,
+    ensureRunning: async () => server.registry,
+    input: new ReadableStream<Uint8Array>({ start: (value) => void (controller = value) }),
+    write: (line) => {
+      const reply = JSON.parse(line);
+      waiting.get(reply.id)?.(reply);
+    },
+  }).finally(() => (ended = true));
+  const clientInfo = { name: "codex-mcp-client", version: "test" };
+  const send = (id: number, subject: string) => ask(id, "tools/call", { name: "send_message", arguments: { subject, body: subject, agent_name: "restart-proof" } });
+  expect((await ask(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo })).error).toBeUndefined();
+  expect((await send(2, "before the restart")).result?.isError).toBeFalsy();
+  const before = server.registry.serverSession;
+  server.stop();
+  servers.splice(servers.indexOf(server), 1);
+  server = await startInboxServer({ dataDir });
+  servers.push(server);
+  expect(server.registry.serverSession).not.toBe(before);
+  expect(ended).toBe(false);
+  expect((await send(3, "after the restart")).result?.isError).toBeFalsy();
+  const read = await ask(4, "tools/call", { name: "read_thread", arguments: {} });
+  const subjects = (read.result?.structuredContent?.threads ?? []).map((thread: { subject: string }) => thread.subject).sort();
+  expect(subjects).toEqual(["after the restart", "before the restart"]);
+  expect(ended).toBe(false);
+  controller.close();
+  await bridge;
+}, 30_000);

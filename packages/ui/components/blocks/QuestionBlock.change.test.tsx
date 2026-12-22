@@ -16,6 +16,7 @@
  *
  * DOM-gated (DOM_TESTS=1).
  */
+import type { QuestionPictureSet } from './QuestionChange';
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { useState } from 'react';
 import { act } from 'react';
@@ -99,8 +100,9 @@ const loads: ImageResolver = (src) => ({ kind: 'src', src: `data:image/gif;name=
 
 let latest: Annotation[] = [];
 const opened: Array<[string, string]> = [];
+let handed: QuestionPictureSet | null = null;
 
-function Harness({ markdown, changeLines = true, opens = true }: { markdown: string; changeLines?: boolean; opens?: boolean }) {
+function Harness({ markdown, changeLines = true, opens = true, sets = false }: { markdown: string; changeLines?: boolean; opens?: boolean; sets?: boolean }) {
   const blocks = parseMarkdownToBlocks(markdown);
   const index = indexQuestionBlocks(blocks, { contractLines: true, optionLines: true, ...(changeLines ? { changeLines: true } : {}) });
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -120,6 +122,7 @@ function Harness({ markdown, changeLines = true, opens = true }: { markdown: str
               questionAnswer={question ? answers.get(question.question.key) : undefined}
               onAnswerQuestion={(blockId, answer, key) => setAnnotations((current) => upsertQuestionAnswerAnnotation(current, blockId, answer, key))}
               onImageClick={opens ? (src, alt) => opened.push([src, alt]) : undefined}
+              onQuestionPictureZoom={sets ? (_key, _index, _url, _alt, card) => void (handed = card ?? null) : undefined}
               questionPictureChoices
             />
           );
@@ -171,8 +174,8 @@ describe('a card without change lines', () => {
     await unmount();
     const on = markup(await mount(<Harness markdown={PLAIN} />));
     expect(on).toBe(off);
-    // The Shows picture is a preview under "Based on" (no Where to open it from).
-    expect(on).toContain('data-question-look="picture"');
+    // The Shows picture is drawn above the choices (no Where to open it from).
+    expect(on).toContain('data-question-seen-frame');
     expect(on).not.toContain('qc-');
   });
 });
@@ -237,6 +240,14 @@ describe('the Versions card', () => {
     // A link in the words shows as one, never as a live link.
     expect(groups[1]!.querySelector('a')).toBeNull();
     expect(text(groups[1]!.querySelector('.qc-link'))).toBe('Open the file as it is now');
+  });
+
+  test.skipIf(!hasDom)('an alt that starts with its side\'s name (Before, After, Now: …) shows the label once, never a stray comma', async () => {
+    const md = (before: string, after: string) => `:::question\nShip the shorter header?\n\nWhere: the header at the top of every thread\nBefore:\n![${before}](before.png)\nAfter:\n![${after}](after.png)\n\n- [ ] Yes\n- [ ] Not yet\n:::`;
+    const captions = async (before: string, after: string) => [...(await mount(<Harness markdown={md(before, after)} />)).querySelectorAll('figcaption')].map(text);
+    expect(await captions('Before, header', 'After, header')).toEqual(['Now · header', 'After · header']);
+    expect(await captions('Now: the row jumps', 'After — the row stays')).toEqual(['Now · the row jumps', 'After · the row stays']);
+    expect(await captions('Old', 'Afterglow')).toEqual(['Now · Old', 'After · Afterglow']);
   });
 
   test.skipIf(!hasDom)('pick any: each choice\'s own Now and After pictures sit under its row, outside its label; a picture opens and never picks', async () => {
@@ -312,6 +323,38 @@ Before: we used cron, which missed runs.
   test.skipIf(!hasDom)('a Source with no place picture to open shows as written under the Where', async () => {
     const el = await mount(<Harness opens={false} markdown={AGENT_LINE} />);
     expect(text(el.querySelector('[data-question-change-source]'))).toBe('Source: packages/server/claude-review.ts:180');
+  });
+});
+
+describe('a before and after in two pictures', () => {
+  test.skipIf(!hasDom)('either picture hands the host the whole card in its order: each pair one stop, a place with one side a picture, the choices, then what it is based on', async () => {
+    const el = await mount(
+      <Harness
+        sets
+        markdown={[
+          ':::question', 'Use the new header?', '',
+          'Where: Homepage, the **header**.', 'Before: ![The header today](a.png)', 'After: ![The new header](b.png)',
+          'Where: Homepage, the banner', 'Before: none', 'After: ![The new banner](c.png)',
+          'Shows: ![The docs page](e.png)', 'Shows: ![Still the docs page](f.png)', '',
+          '- [ ] Only on phones', '  Before: ![Phone today](p.png)', '  After: ![Phone after](q.png)', '- [ ] No', ':::',
+        ].join('\n')}
+      />,
+    );
+    const names = (url: string | undefined) => (url ? decodeURIComponent(/name=([^;]+)/.exec(url)![1]!) : undefined);
+    const press = async (label: string) => act(async () => el.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+    await press('Open the picture: Now, The header today');
+    expect(handed!.index).toBe(0);
+    expect(handed!.steps.slice(0, 3).map((s) => [s.where, s.choice, names(s.before), names(s.url)])).toEqual([
+      ['Homepage, the header', -1, 'a.png', 'b.png'],
+      ['Homepage, the banner', -1, undefined, 'c.png'],
+      ['Homepage, the header', 0, 'p.png', 'q.png'],
+    ]);
+    expect(handed!.steps.slice(3).map((s) => names(s.url))).toEqual(['e.png', 'f.png']);
+    expect(handed!.labels).toEqual(['Only on phones', 'No']);
+    await press('Open the picture: After, Only on phones');
+    expect(handed!.index).toBe(2);
+    // Without such a host a picture opens on its own, as before.
+    expect(opened).toEqual([]);
   });
 });
 

@@ -31,6 +31,8 @@ export function approveThereWhy(machine: string): string {
 
 /** Why a picked open PR is not approved from here; null when it is. */
 export function cantApproveWhy(pull: InboxPull, machines: Readonly<Record<string, { name?: string }>> | undefined): string | null {
+  // Bitbucket's reviews are posted on Bitbucket (the server refuses them here).
+  if (pull.platform === 'bitbucket') return approveThereWhy('Bitbucket');
   if (pull.mine && getPRPlatformCapabilities({ platform: pull.platform }).selfReviewBlocked) return ownApproveWhy(pull);
   if (pull.machine) return approveThereWhy(machines?.[pull.machine]?.name ?? 'Another machine');
   return null;
