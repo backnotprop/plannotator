@@ -239,6 +239,9 @@ jobs:
       - name: Run Inbox launch Windows tests
         run: bun test packages/server/inbox-launch-windows.test.ts packages/server/inbox-launch-windows-native.test.ts
 
+      - name: Run the Rex, Orca and T3 Code command and process list tests
+        run: bun test packages/server/inbox-process-windows.test.ts packages/server/inbox-windows-app-cli.test.ts packages/server/inbox-rex-program.test.ts
+
       - name: Run the old-process check of a turn an Inbox restart cut
         run: bun test packages/server/inbox-windows-process.test.ts
 

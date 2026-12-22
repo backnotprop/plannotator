@@ -875,7 +875,7 @@ export function createInboxLaunch(options: {
    * refusals that list the agents) goes through these. `hosts`, `hostList` and `hostOf` stay whole, for the sessions
    * already started (wake, resume, Stop, their line).
    */
-  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "pi", "codex", INBOX_ANTIGRAVITY_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_VIBE_HOST, ...INBOX_ACP_TABLE_HOSTS] : null);
+  const windowsLaunchAgents = () => (options.platform === "win32" && !readConfig().setOn ? ["claude-code", "codex", "opencode", "pi", "oh-my-pi", INBOX_VIBE_HOST, INBOX_ANTIGRAVITY_HOST, INBOX_MUSE_HOST, INBOX_GROK_HOST, ...INBOX_ACP_TABLE_HOSTS] : null);
   const supportedHere = (host: AgentHost): boolean => windowsLaunchAgents()?.includes(host.agent) ?? true;
   const settingsHosts = (): AgentHost[] => hostList.filter(supportedHere);
   const offeredHere = (host: AgentHost): boolean => supportedHere(host) && host.offered?.() !== false;

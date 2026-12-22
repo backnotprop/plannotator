@@ -207,17 +207,16 @@ describe("a Codex thread T3 Code runs", () => {
     expect(wake.uncertain(IN_T3, reply.id)).toBe(false);
   });
 
-  test("no T3 here, or Windows: saved for the agent's next read, never 'Open T3', not promised, never queued", async () => {
-    for (const w of [world({ t3Home: false }), world({ platform: "win32" })]) {
-      const wake = w.startCodex();
-      expect(await wake.wakes("codex", IN_T3, meta(IN_T3))).toBe(false);
-      const reply = w.reply(w.ask(IN_T3, "Codex from T3"), "Yes, ship it.", "k1");
-      await wake.sweep();
-      expect(w.queues()).toEqual([]);
-      expect(w.sends()).toEqual([]);
-      expect(w.store.message(reply.id)?.t3_wait ?? null).toBeNull();
-      expect(wake.uncertain(IN_T3, reply.id)).toBe(true);
-    }
+  test("no T3 here: saved for the agent's next read, never 'Open T3', not promised, never queued", async () => {
+    const w = world({ t3Home: false });
+    const wake = w.startCodex();
+    expect(await wake.wakes("codex", IN_T3, meta(IN_T3))).toBe(false);
+    const reply = w.reply(w.ask(IN_T3, "Codex from T3"), "Yes, ship it.", "k1");
+    await wake.sweep();
+    expect(w.queues()).toEqual([]);
+    expect(w.sends()).toEqual([]);
+    expect(w.store.message(reply.id)?.t3_wait ?? null).toBeNull();
+    expect(wake.uncertain(IN_T3, reply.id)).toBe(true);
   });
 
   test("T3's state in a shape this build does not know names no thread: nothing is sent, the reply is saved", async () => {
@@ -593,15 +592,14 @@ describe("a Claude thread in T3 Code", () => {
     expect(w.turnsOf(CLAUDE_T3)).toEqual([reply.id]);
   });
 
-  test("no T3 on this machine, or Windows: the sign-in wait, exactly as before, and not promised", async () => {
-    for (const w of [world({ t3Home: false }), world({ platform: "win32" })]) {
-      const wake = w.startT3();
-      expect(await wake.wakes("t3", CLAUDE_T3)).toBe(false);
-      const reply = w.reply(w.ask(CLAUDE_T3, "Claude", "t3"), "Yes, ship it.", "k1");
-      await wake.sweep();
-      expect(w.store.message(reply.id)?.t3_wait).toBe("sign_in");
-      expect(w.sends()).toEqual([]);
-    }
+  test("no T3 on this machine: the sign-in wait, exactly as before, and not promised", async () => {
+    const w = world({ t3Home: false });
+    const wake = w.startT3();
+    expect(await wake.wakes("t3", CLAUDE_T3)).toBe(false);
+    const reply = w.reply(w.ask(CLAUDE_T3, "Claude", "t3"), "Yes, ship it.", "k1");
+    await wake.sweep();
+    expect(w.store.message(reply.id)?.t3_wait).toBe("sign_in");
+    expect(w.sends()).toEqual([]);
   });
 
   test("two threads whose ids differ only past a long common start keep their own claims", () => {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { stopInboxesUnderWhenGone } from "../../tests/helpers/inbox-process";
+import { removeOnceFree } from "../../tests/helpers/fake-program";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { startScriptedAgentModel } from "../../tests/helpers/scripted-agent-model";
 
@@ -171,12 +172,13 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
     log(`windows shown: ${JSON.stringify(windows().filter((one) => one.class))}`);
     for (const m of [a, b]) if (m?.pid) await kill(m).catch(() => undefined);
     watcher?.kill();
+    await watcher?.exited;
     model.stop();
     if (proof) for (const m of [a, b]) for (const name of ["inbox.log", "opencode-server.log"]) {
       const file = join(m.data, "inbox", name);
       if (existsSync(file)) writeFileSync(join(proof, `${m.name}-${name}`), readFileSync(file));
     }
-    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeOnceFree(root);
   }, 60_000);
 
   for (const agent of agents) {
@@ -236,9 +238,9 @@ describe.skipIf(!binary || agents.length === 0)("the makers' real agents, starte
       test.skipIf(agent === "pi")("its permission question is a card in the thread, and Allow once runs the command", async () => {
         started();
         await reply(a, id, `RUN-A-COMMAND MARK-sixth-${agent}`);
-        const card = await until("the card", async () => (await thread(a, id)).thread.messages.flatMap((message) => message.questions.map((question) => ({ message, question }))).find(({ question }) => /allow|run|command/i.test(question.prompt)));
-        log(`  card: ${card.question.prompt} ${JSON.stringify(card.question.options?.map((one: { label: string }) => one.label))}`);
-        const label = card.question.options!.find((one: { label: string }) => /allow once|^allow$/i.test(one.label))!.label;
+        const card = await until("the card", async () => (await thread(a, id)).thread.messages.flatMap((message) => (message.questions ?? []).map((question) => ({ message, question }))).find(({ question }) => /allow|run|command/i.test(question.prompt)));
+        log(`  card: ${card.question.prompt} ${JSON.stringify(card.question.choices.map((one) => one.label))}`);
+        const label = card.question.choices.find((one) => one.label === "Allow once")!.label;
         const t = await thread(a, id);
         await post(a, `/api/inbox/messages/${card.message.id}/reply`, { idempotency_key: `allow-${agent}`, words: "", seen_through_seq: t.cursor, questions: [{ key: card.question.key, revision: card.question.revision ?? 0, answer: { v: 1, key: card.question.key, kind: "single", prompt: card.question.prompt, selected: [label] } }] });
         await answered(a, id, `MARK-sixth-${agent}`);
