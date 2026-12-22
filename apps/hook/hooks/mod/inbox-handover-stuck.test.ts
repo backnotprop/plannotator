@@ -332,8 +332,8 @@ describe('slash commands across a hand-over that never lands', () => {
   // lands late and nothing runs.
   test('two slash commands, the first stuck: each runs after its own turn, the late one too', async () => {
     const slash = (id: string, body: string): InboxReplyCommand => ({ ...reply(id, body), words_length: body.length }) as InboxReplyCommand
-    const first = slash('msg_slash1', '/grill-me the plan')
-    const second = slash('msg_slash2', '/grill-me the rollout')
+    const first = slash('msg_slash1', '/mattpocock-skills:grill-me the plan')
+    const second = slash('msg_slash2', '/mattpocock-skills:grill-me the rollout')
     const { host, link, delivered } = world([first, second])
     const ran: { command: string; args: string }[] = []
     host.listCommands = async () => [{ name: 'mattpocock-skills:grill-me', source: 'plugin' }]

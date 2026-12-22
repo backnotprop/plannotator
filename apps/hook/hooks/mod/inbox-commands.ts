@@ -31,13 +31,11 @@ export interface CommandRun {
   args: string
 }
 
-export type ResolvedCommand ={ command: string } | { ambiguous: string[] } | null
-
 /** One delivery's view of the session's commands, read once (`InboxSlashCommands.forDelivery`); every call is sync. */
 export interface InboxSlashReader {
   /** It needs a turn of its own: it starts a command, which runs when that turn ends (`inboxTogether`'s `alone`). */
   alone(command: InboxReplyCommand): boolean
-  /** The command as it goes in: a note in place of the words it runs, or the words with a note when the name is ambiguous. */
+  /** The command as it goes in: a note in place of the words it runs. */
   worded(command: InboxReplyCommand): InboxReplyCommand
   /** The command it runs once its turn ends, or null. */
   runOf(command: InboxReplyCommand): CommandRun | null
@@ -111,9 +109,8 @@ export class InboxSlashCommands {
 
 /**
  * The command as it goes in, and the slash command it starts: the person's words start with `/name` and `name` is
- * one of this session's skills or plugin or user commands. Then the words make way for a one-line note, and the
- * command runs when that turn ends. A short name several commands end in keeps the words, with a note to ask which.
- * Anything else: the command as it came.
+ * one of this session's skills or plugin or user commands, by its exact name. Then the words make way for a one-line
+ * note, and the command runs when that turn ends. Anything else: the command as it came.
  */
 function withSlashCommand(command: InboxReplyCommand, listed: readonly ListedCommand[]): { command: InboxReplyCommand; run: CommandRun | null } {
   const unchanged = { command, run: null }
@@ -128,9 +125,6 @@ function withSlashCommand(command: InboxReplyCommand, listed: readonly ListedCom
   const after = wake.body.slice(end).replace(/^\n+/, '')
   const slash = inboxSlashOf(words, listed)
   if (!slash) return unchanged
-  if (slash.kind === 'ambiguous') {
-    return { command: { ...wake, body: [words, ambiguousCommandNote(slash.name, slash.candidates), after].filter(Boolean).join('\n\n') }, run: null }
-  }
   return {
     command: { ...wake, body: [commandStartsNote(slash.command), slash.rest, after].filter(Boolean).join('\n\n') },
     run: { command: slash.command, args: slash.args },
@@ -144,19 +138,9 @@ export function parseSlashLine(words: string): SlashLine | null {
   return { name: match[1] ?? '', args: (match[2] ?? '').trim() }
 }
 
-/**
- * The command `name` runs: an allowed command of that exact name, else (a
- * name without a plugin prefix) the one allowed command ending in `:name`.
- * Several: ambiguous. None: null, and the words go in as words.
- */
-export function resolveCommand(name: string, listed: readonly ListedCommand[]): ResolvedCommand {
-  const allowed = listed.filter((command) => ALLOWED_SOURCES.includes(command.source))
-  if (allowed.some((command) => command.name === name)) return { command: name }
-  if (name.includes(':')) return null
-  const matches = [...new Set(allowed.filter((command) => command.name.endsWith(`:${name}`)).map((command) => command.name))].sort()
-  if (matches.length === 1) return { command: matches[0]! }
-  if (matches.length > 1) return { ambiguous: matches }
-  return null
+/** Whether `name` is an allowed command of the session, by its exact name: a short name never runs a plugin's `x:name`. */
+export function isRunnable(name: string, listed: readonly ListedCommand[]): boolean {
+  return listed.some((command) => command.name === name && ALLOWED_SOURCES.includes(command.source))
 }
 
 /** The note the wake turn carries in place of the person's command (clean-room tested: one line, no tool calls). */
@@ -164,39 +148,29 @@ export function commandStartsNote(command: string): string {
   return `[Plannotator Inbox: the person's /${command} runs as a slash command right after this turn, as if they typed it. Reply with one line saying it starts; no tool calls, no Inbox message now.]`
 }
 
-/** The note under the person's words when a short name fits several commands: none ran, Claude asks which. */
-export function ambiguousCommandNote(name: string, candidates: readonly string[]): string {
-  return `[Plannotator Inbox: /${name} matches several commands (${candidates.map((candidate) => `/${candidate}`).join(', ')}), so none ran. Ask the person in this Inbox thread which one they mean; they can send it again with the full name.]`
-}
-
 /**
- * The person's words as a command: `run` with its arguments and `rest`, what
- * of the words still goes in the wake turn (the composer's skills block
- * without the skill that runs); `ambiguous` for a short name several
- * commands end in; null when the words are not a command this session runs.
+ * The person's words as a command: what runs, with its arguments, and `rest`,
+ * what of the words still goes in the wake turn (the composer's skills block
+ * without the skill that runs); null when the words are not a command this
+ * session runs.
  */
-export type InboxSlash = ({ kind: 'run'; rest: string } & CommandRun) |{ kind: 'ambiguous'; name: string; candidates: string[] }
+export type InboxSlash = { rest: string } & CommandRun
 
 export function inboxSlashOf(words: string, listed: readonly ListedCommand[]): InboxSlash | null {
   // The composer's block goes after the words (Skill references, inbox-compose.md): never part of the arguments.
   const split = splitSkillsBlock(words)
   const slash = parseSlashLine(split ? split.before : words)
-  if (!slash) return null
-  const resolved = resolveCommand(slash.name, listed)
-  if (!resolved) return null
-  if ('ambiguous' in resolved) return { kind: 'ambiguous', name: slash.name, candidates: resolved.ambiguous }
-  // The block names the skill in full; the person may have typed its short name.
-  const namesToDrop = new Set([slash.name, resolved.command])
-  return { kind: 'run', command: resolved.command, args: slash.args, rest: split ? blockWithout(split.block, namesToDrop) : '' }
+  if (!slash || !isRunnable(slash.name, listed)) return null
+  return { command: slash.name, args: slash.args, rest: split ? blockWithout(split.block, slash.name) : '' }
 }
 
 /**
- * The block without the skills in `names`: their list lines and their
+ * The block without the skill `name`: its list line and its
  * instructions, which the command now carries itself. The Inbox's notes stay
  * (the grill-me note says where the interview asks). With no skill left, the
  * notes alone.
  */
-function blockWithout(block: string, names: ReadonlySet<string>): string {
+function blockWithout(block: string, name: string): string {
   const lines = block.split('\n').map((line) => line.replace(/\r$/, ''))
   const heading = lines[0] ?? ''
   const listed: string[] = []
@@ -207,14 +181,14 @@ function blockWithout(block: string, names: ReadonlySet<string>): string {
       open.lines.push(line)
       const end = (open.note ? NOTE_END_RE : END_RE).exec(line)
       if (end && end[1] === open.name) {
-        if (open.note || !names.has(open.name)) sections.push(open.lines)
+        if (open.note || open.name !== name) sections.push(open.lines)
         open = null
       }
       continue
     }
     const item = LIST_LINE_RE.exec(line)
     if (item) {
-      if (!names.has(item[1]!)) listed.push(line)
+      if (item[1] !== name) listed.push(line)
       continue
     }
     const begin = BEGIN_RE.exec(line)

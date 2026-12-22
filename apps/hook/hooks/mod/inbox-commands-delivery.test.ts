@@ -18,8 +18,6 @@ import { fakeHost } from './testing/fake-host'
 const SESSION = 'session-commands'
 const COMMANDS = [
   { name: 'mattpocock-skills:grill-me', source: 'plugin' },
-  { name: 'mattpocock-skills:implement', source: 'plugin' },
-  { name: 'agentlake-skills:implement', source: 'plugin' },
   { name: 'clear', source: 'builtin' },
 ]
 
@@ -131,7 +129,7 @@ describe('a slash command sent from the Inbox', () => {
     const { session, reply, delivery } = await world()
     await session.startTurn('a long tool call')
     const before = await reply('k1', 'Use Parquet.')
-    const slash = await reply('k2', '/grill-me the plan')
+    const slash = await reply('k2', '/mattpocock-skills:grill-me the plan')
     const after = await reply('k3', 'Keep a CSV too.')
     await Bun.sleep(1_000)
     expect(session.host.submits).toEqual([])
@@ -148,10 +146,12 @@ describe('a slash command sent from the Inbox', () => {
     expect(turnOf(after)[0]).toContain('Keep a CSV too.')
   }, 40_000)
 
-  // Catches: a short name making the person type the plugin prefix.
-  test('a short name runs the one command it ends', async () => {
+  // Catches: a short name falling through to a plugin's command (`/review` running some plugin's `x:review`).
+  test("a plugin's command runs by its full name only; its short name goes in as words", async () => {
     const { session, reply } = await world()
-    await reply('k1', '/grill-me now')
+    const short = await reply('k1', '/grill-me now')
+    expect(await wakeOf(session, short)).toContain('\n\n/grill-me now\n\n')
+    await reply('k2', '/mattpocock-skills:grill-me now')
     await until('the run', () => session.host.ran.length > 0)
     expect(session.host.ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'now' }])
   }, 40_000)
@@ -160,7 +160,7 @@ describe('a slash command sent from the Inbox', () => {
   test('the note turn is stopped: nothing runs, and a toast says so', async () => {
     const { session, reply } = await world()
     session.holdPluginTurns = true
-    const id = await reply('k1', '/grill-me now')
+    const id = await reply('k1', '/mattpocock-skills:grill-me now')
     await wakeOf(session, id)
     await until('the note turn', () => session.running !== null)
     session.endTurn('', true)
@@ -176,22 +176,10 @@ describe('a slash command sent from the Inbox', () => {
     session.host.onRunCommand = async () => {
       throw new Error('unknown command')
     }
-    await reply('k1', '/grill-me now')
+    await reply('k1', '/mattpocock-skills:grill-me now')
     await until('the toast', () => session.host.toasts.length > 0)
     expect(session.host.toasts[0]).toContain('/mattpocock-skills:grill-me')
     expect(session.host.toasts[0]).toContain('unknown command')
-  }, 40_000)
-
-  // Catches: one of two same-named commands started on a guess, or the person's words lost.
-  test('an ambiguous short name runs nothing; the words go in with a note naming the candidates', async () => {
-    const { session, reply } = await world()
-    const id = await reply('k1', '/implement 55')
-    const wake = await wakeOf(session, id)
-    expect(wake).toContain('/implement 55')
-    expect(wake).toContain('/agentlake-skills:implement')
-    expect(wake).toContain('/mattpocock-skills:implement')
-    await Bun.sleep(500)
-    expect(session.host.ran).toEqual([])
   }, 40_000)
 
   // Catches: an Inbox message resetting or reconfiguring the session.
@@ -208,7 +196,7 @@ describe('a slash command sent from the Inbox', () => {
   test('Send now with a command waits for the session to be idle, then goes in as a turn and runs', async () => {
     const { session, reply, sendNow } = await world()
     await session.startTurn('Refactor the handler.')
-    const id = await reply('k1', '/grill-me now')
+    const id = await reply('k1', '/mattpocock-skills:grill-me now')
     await sendNow(id)
     await Bun.sleep(2_500)
     expect(session.host.appended).toEqual([])
@@ -244,7 +232,7 @@ describe('a slash command sent from the Inbox', () => {
     const sent = await fetch(`${origin}/api/inbox/m/${machine}/messages/${asked.message_id}/reply`, {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ serverSession: far.serverSession, seen_through_seq: Number.MAX_SAFE_INTEGER, idempotency_key: 'far-1', words: '/grill-me the release plan', questions: [] }),
+      body: JSON.stringify({ serverSession: far.serverSession, seen_through_seq: Number.MAX_SAFE_INTEGER, idempotency_key: 'far-1', words: '/mattpocock-skills:grill-me the release plan', questions: [] }),
     })
     expect(sent.status).toBe(200)
     const id = ((await sent.json()) as { reply: { id: string } }).reply.id
@@ -256,9 +244,9 @@ describe('a slash command sent from the Inbox', () => {
   // Catches: an engine without `$.command.run` (or the switch off) losing the person's words.
   test('a session that cannot run commands gets the words as before', async () => {
     const { session, reply } = await world({ runs: false })
-    const id = await reply('k1', '/grill-me now')
+    const id = await reply('k1', '/mattpocock-skills:grill-me now')
     const wake = await wakeOf(session, id)
-    expect(wake).toContain('\n\n/grill-me now\n\n')
+    expect(wake).toContain('\n\n/mattpocock-skills:grill-me now\n\n')
   }, 40_000)
 })
 
@@ -325,18 +313,18 @@ describe('next to replies for a subagent', () => {
 
   // Catches: the session running a command the person wrote to one of its subagents.
   test('a command for a subagent that could not be handed to it is passed on as words, never run by the session', async () => {
-    const reply = said('msg_r1', '/grill-me now', FOR_ONE)
+    const reply = said('msg_r1', '/mattpocock-skills:grill-me now', FOR_ONE)
     const { submits, ran } = await linkWorld([reply], [reply], false)
     expect(submits).toHaveLength(1)
     expect(submits[0]).toContain('[This is for your subagent "Job 1" (agent a1)')
-    expect(submits[0]).toContain('\n\n/grill-me now\n\n')
+    expect(submits[0]).toContain('\n\n/mattpocock-skills:grill-me now\n\n')
     expect(ran).toEqual([])
   })
 
   // Catches: a group that swallows the subagent's reply, or the command, that came in while it was put together.
   test('a group leaves out the reply for a subagent and stops before the command', async () => {
     const plain = said('msg_r1', 'Use Parquet.')
-    const { submits, told, ran } = await linkWorld([plain], [plain, said('msg_r2', 'Use Fastnet.', FOR_ONE), said('msg_r3', 'Keep a CSV too.'), said('msg_r4', '/grill-me the plan')], true)
+    const { submits, told, ran } = await linkWorld([plain], [plain, said('msg_r2', 'Use Fastnet.', FOR_ONE), said('msg_r3', 'Keep a CSV too.'), said('msg_r4', '/mattpocock-skills:grill-me the plan')], true)
     expect(submits).toHaveLength(2)
     expect(submits[0]).toContain('(msg_r1)')
     expect(submits[0]).toContain('(msg_r3)')
