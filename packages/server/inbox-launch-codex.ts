@@ -40,7 +40,7 @@ import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-lau
 import { readAgentFile } from "./agent-files";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
-import { powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
+import { powerShellInFolder, powerShellOnceEnded, powerShellQuote } from "./inbox-launch-windows";
 import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
@@ -1517,12 +1517,14 @@ export function createCodexLaunchHost(
       // The thread is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
       clearAcpTurn(ctx.launchDir(launch.id));
       if (thread) goOn.delete(thread);
-      if (!thread) return `cd ${shellQuote(launch.folder)} && codex`;
+      if (!thread) return ctx.platform === "win32" ? powerShellInFolder(launch.folder, "codex") : `cd ${shellQuote(launch.folder)} && codex`;
       const mark = spawning.get(thread);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const p = running(thread);
-      if (!p) return codexAttachCommand(launch.folder, thread);
+      const attach = codexAttachCommand(launch.folder, thread, ctx.platform);
+      if (!p) return attach;
       void end(p, "handoff");
+      if (ctx.platform === "win32") return powerShellOnceEnded(p.proc.pid!, attach);
       return codexHandoffCommand(launch.folder, thread, p.proc.pid!);
     },
 

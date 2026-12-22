@@ -17,6 +17,7 @@ import { claudeAttachCommand, claudeReadRule, claudeTrustCommand } from "./inbox
 import { launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { launchPlainEnv, launchSpawnEnv } from "./inbox-launch-env";
 import { piAttachCommand } from "./inbox-launch-pi";
+import { spawnVaultRun, systemSecretVault } from "./inbox-secret-vault";
 import { listHomeFolders, resolveHomeFolder } from "./inbox-home-folders";
 import {
   claudeRulePathOf,
@@ -27,6 +28,8 @@ import {
   hiddenByAttributes,
   powerShellCommandLine,
   powerShellInFolder,
+  powerShellLiteral,
+  powerShellOnceEnded,
   windowsAttributesOf,
   windowsFolderHidden,
   windowsFolderRefusal,
@@ -193,6 +196,41 @@ describe("a Windows .cmd CLI starts through cmd.exe", () => {
 });
 
 describe.skipIf(!WINDOWS)("on Windows, for real", () => {
+  test("a key is saved and read back when the Inbox was started from PowerShell 7", async () => {
+    const dir = tempDir("vault");
+    const security = join(dir, "ps7", "Microsoft.PowerShell.Security");
+    mkdirSync(security, { recursive: true });
+    writeFileSync(join(security, "Microsoft.PowerShell.Security.psd1"), "@{ ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.0'; CompatiblePSEditions = @('Core'); CmdletsToExport = @('ConvertTo-SecureString', 'ConvertFrom-SecureString') }");
+    const before = process.env.PSModulePath;
+    process.env.PSModulePath = `${join(dir, "ps7")};${before ?? ""}`;
+    try {
+      const vault = systemSecretVault({ platform: "win32", dir: join(dir, "secrets"), run: spawnVaultRun, env: process.env, which: () => null });
+      await vault.set("prj_1:API_KEY", 'k_"100%" é');
+      expect(await vault.get("prj_1:API_KEY")).toBe('k_"100%" é');
+    } finally {
+      if (before === undefined) delete process.env.PSModulePath;
+      else process.env.PSModulePath = before;
+    }
+  }, 120_000);
+
+  test("an npm CLI gets a message cmd.exe can't carry, as long as a wake may be, whole", async () => {
+    const dir = tempDir("npm cli");
+    const bin = join(dir, "node_modules", "codex", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "codex.js"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));");
+    writeFileSync(join(dir, "codex.cmd"), [
+      "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0", "",
+      'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ") ELSE (", '  SET "_prog=node"', "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")", "",
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\codex\\bin\\codex.js" %*', "",
+    ].join("\r\n"));
+    const environment = createAgentEnvironmentFor({ platform: "win32", homeDir: dir, env: { ...process.env } });
+    const said = `He said "100% done!" ^&| it's\nC:\\x\\ é ${'"word" '.repeat(3_300)}`;
+    const args = ["queue", "--thread=1", `--message=${said}`];
+    const run = await environment.run([join(dir, "codex.cmd"), ...args], { timeoutMs: 60_000 });
+    expect(run.stderr).toBe("");
+    expect(JSON.parse(run.stdout)).toEqual(args);
+  }, 120_000);
+
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const ps = (line: string, cwd?: string) =>
     spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", line], { encoding: "utf8", timeout: 60_000, windowsHide: true, ...(cwd ? { cwd } : {}) });
@@ -207,6 +245,20 @@ describe.skipIf(!WINDOWS)("on Windows, for real", () => {
     expect(existsSync(join(dir, "ran"))).toBe(false);
     expect(missing.stderr).toContain("nope");
   }, 120_000);
+
+  test("Open in Terminal waits for the Inbox's process to end before the session opens, and marks that its window came up", async () => {
+    const dir = join(tempDir("once-ended"), "it's here");
+    mkdirSync(dir);
+    const held = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", "Start-Sleep -Seconds 4"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+    const line = powerShellOnceEnded(held.pid, `Set-Content -LiteralPath ${powerShellLiteral(join(dir, "ran"))} -Value 1`, join(dir, "opened"));
+    const window = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", line], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+    while (!existsSync(join(dir, "opened")) && window.exitCode === null) await Bun.sleep(50);
+    expect(existsSync(join(dir, "opened"))).toBe(true);
+    expect(existsSync(join(dir, "ran"))).toBe(false);
+    expect(await window.exited).toBe(0);
+    expect(held.exitCode).toBe(0);
+    expect(existsSync(join(dir, "ran"))).toBe(true);
+  }, 60_000);
 
   test("copying a Pi attach command does not change the parent shell's Inbox environment", () => {
     const dir = join(tempDir("pi-attach"), "it's here");

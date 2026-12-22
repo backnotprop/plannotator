@@ -61,6 +61,7 @@ import { hasHelpFlag, INBOX_CALL_ACTIONS, INBOX_CALL_USAGE, INBOX_PAIRED_CALL_US
 import { fetchPairedFile, type PairedCall } from "./inbox-call-fetch";
 import { fetchFarFile } from "./inbox-call-far-fetch";
 import { pairedAttachments } from "./inbox-call-pieces";
+import { readTextFile } from "./text-file";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
 
@@ -172,15 +173,21 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
 const INBOX_LOCAL_CALL_ACTIONS: readonly string[] = [...INBOX_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE];
 
 export type ParsedCallCommand =
-  | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null }
+  | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null; file?: string }
   | { ok: false; code: string; error: string };
 
 /** `hidden`: actions taken but named in no usage or refusal (local spaces' tools, while experimental.spaces is on). */
 export function parseCallCommand(argv: readonly string[], actions: readonly string[] = INBOX_CALL_ACTIONS, hidden: readonly string[] = []): ParsedCallCommand {
   const positional: string[] = [];
   let session: string | null = null;
+  let file: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    if (arg === "--file") {
+      file = argv[++i] ?? "";
+      if (!file.trim()) return { ok: false, code: "usage", error: "--file takes a path." };
+      continue;
+    }
     if (arg === "--session") {
       const value = argv[++i];
       if (value === undefined) return { ok: false, code: "invalid_session", error: "--session takes a value." };
@@ -200,7 +207,8 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
     return { ok: false, code: "unknown_action", error: `${action} is not an Inbox action. Actions: ${named.join(", ")}.` };
   }
   if (more.length > 0) return { ok: false, code: "usage", error: "inbox call takes one JSON argument (quote it), or - to read it from stdin." };
-  return { ok: true, action, json: json === "-" ? null : (json ?? null), stdin: json === "-", session };
+  if (file !== null && json !== undefined) return { ok: false, code: "usage", error: "inbox call takes its JSON once: in quotes, - for stdin, or --file <path>." };
+  return { ok: true, action, json: json === "-" ? null : (json ?? null), stdin: json === "-", session, ...(file !== null ? { file } : {}) };
 }
 
 /** The tool's arguments from the JSON text, or why they are not. PowerShell's pipe may start with a BOM. */
@@ -267,8 +275,9 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
   const caller = inboxCallerOf(parsed.session, deps.env);
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
   if (caller.caller && deps.dataDir && inboxOffRefuses({ action: parsed.action }) && isInboxSessionOffOnFile(deps.dataDir, caller.caller.session)) return refused("inbox_off", INBOX_OFF_TOOL_TEXT);
-  const text = parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}");
-  const input = argumentsOf(text, deps.cwd);
+  const read = parsed.file === undefined ? { text: parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}") } : await readTextFile(parsed.file, deps.cwd);
+  if ("error" in read) return refused("invalid_file", read.error, 2);
+  const input = argumentsOf(read.text, deps.cwd);
   if ("error" in input) return refused(input.code, input.error, 2);
   if (parsed.action === INBOX_AGENT_FETCH_FILE) {
     let running: InboxRegistryEntry;
@@ -436,8 +445,10 @@ async function runPairedCall(
   if (!link.ok) return refused(link.code, link.message, link.exit);
   if (parsed.session !== null) return refused("invalid_session", "--session is not taken with PLANNOTATOR_PAIRING: the pairing names the agent.", 2);
   let args: Record<string, unknown>;
+  const read = parsed.file === undefined ? { text: parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}") } : await readTextFile(parsed.file, deps.cwd);
+  if ("error" in read) return refused("invalid_file", read.error, 2);
   try {
-    const value = JSON.parse((parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}")).replace(/^\uFEFF/, "")) as unknown;
+    const value = JSON.parse(read.text.replace(/^\uFEFF/, "")) as unknown;
     if (!value || typeof value !== "object" || Array.isArray(value)) return refused("invalid_json", "The arguments are not one JSON object, so nothing was sent.", 2);
     args = value as Record<string, unknown>;
   } catch (error) {

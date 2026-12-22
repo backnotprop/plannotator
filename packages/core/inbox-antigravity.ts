@@ -17,10 +17,11 @@
  * The Inbox puts a reply in with `agentapi send-message <conversation id>
  * <text>`, which needs the conversation's language server
  * (`ANTIGRAVITY_LS_ADDRESS`) and its token (`ANTIGRAVITY_CSRF_TOKEN`). The App
- * and the IDE publish both in `<data folder>/daemon/hub_<port>.json`. The CLI
- * does not: they exist only in the environment of a command the agent runs,
- * so the agent hands them over once per agy launch with
- * `plannotator inbox antigravity` (INBOX_ANTIGRAVITY_LINK_COMMAND).
+ * and the IDE publish both in `<data folder>/daemon/hub_<port>.json`, and the
+ * CLI in `daemon/cli_<port>.json` (seen on agy 1.6.1). An older CLI does not:
+ * there they exist only in the environment of a command the agent runs, so the
+ * agent hands them over once per agy launch with `plannotator inbox
+ * antigravity` (INBOX_ANTIGRAVITY_LINK_COMMAND).
  */
 import { INBOX_RUN_OUTPUT_MAX } from "./inbox-run-steps";
 
