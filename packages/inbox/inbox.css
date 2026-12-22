@@ -8694,7 +8694,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-crdp-who .ib-tipwrap:has(> .ib-crdp-aw) { min-width: 0; }
 .ib-crdp-aw { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-crdp-agent ~ [data-compose-choice] { margin-left: -8px; }
-.pn-inbox .ib-crdp-has .ib-lnk { height: auto; padding: 0; font-size: inherit; line-height: inherit; }
+.pn-inbox .ib-crdp-has .ib-lnk { height: auto; margin-top: 0; padding: 0; font-size: inherit; line-height: inherit; }
 .ib-crdp-aa { color: var(--muted-foreground); }
 /* The agent line's lists open under it, over the card; New message's own size and look. */
 .ib-crdp-pick { position: relative; height: 0; margin: 0; }
