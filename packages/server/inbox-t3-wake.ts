@@ -665,7 +665,7 @@ export function createInboxT3Wake(options: {
         await sendInOrder(todo, { retries: retryAt, keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) });
         if (stopped) return recordWaits();
         // Not sent, and known not to be: a grant may send them, all due with the first.
-        const rest = localSaid === null ? [] : todo.filter((item) => !isHeld(item) && !done.has(item.id));
+        const rest = localSaid === null ? [] : todo.filter((item) => !claims.has(store.deliveryIdOf(item, session), session) && !done.has(item.id));
         for (const item of rest) {
           const retry = retryAt.get(keyOf(item, session));
           if (retry && retry.at > now()) retryAt.set(keyOf(item, session), { ...retry, at: now() });
