@@ -9,7 +9,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { envPathOf, foldEnvPath, joinPathFolders, pathFoldersOf, withEnvPath } from "./env-path";
 import { createAgentEnvironmentFor, windowsShimOf } from "./inbox-agents";

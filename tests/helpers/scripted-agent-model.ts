@@ -2,7 +2,7 @@
 
 type Json = Record<string, any>;
 interface Tool { name: string; namespace?: string }
-export interface AgentTurn { user: string; tools: Tool[]; results: string[]; model: string; effort: string | null }
+export interface AgentTurn { user: string; tools: Tool[]; results: string[]; model: string; effort: string | null; system: string }
 type Reply = { text: string } | { call: Tool; args: Json };
 
 const words = (content: unknown): string =>
@@ -27,6 +27,7 @@ function turnOf(body: Json): AgentTurn {
     tools: toolsOf(body.tools),
     results: after.filter((item) => item.role === "tool" || item.type === "function_call_output").map((item) => words(item.content ?? item.output?.content ?? item.output)),
     model: String(body.model),
+    system: [body.instructions ?? "", ...items.filter((item) => item.role === "system" || item.role === "developer").map((item) => words(item.content))].join("\n"),
     effort: body.reasoning_effort ?? body.reasoning?.effort ?? null,
   };
 }
@@ -48,6 +49,8 @@ function replyTo(turn: AgentTurn): Reply {
   const own = turn.tools.find((tool) => tool.name === "plannotator_inbox");
   const mcp = turn.tools.find((tool) => /send_message$/.test(tool.name));
   const body = `Done ${mark}`;
+  const write = turn.tools.find((tool) => tool.name === "write");
+  if (!own && write && turn.system.includes("xd://plannotator_inbox")) return { call: write, args: { path: "xd://plannotator_inbox", content: JSON.stringify({ action: "send_message", body, reply_to: item }) } };
   if (own) return { call: own, args: { action: "send_message", body, reply_to: item } };
   if (mcp) return { call: mcp, args: { body, reply_to: item } };
   return { text: `No Inbox tool among ${turn.tools.map((tool) => tool.name).join(", ")}` };
@@ -72,6 +75,8 @@ export function startScriptedAgentModel(log: (line: string) => void = () => {}) 
       const reply = replyTo(turn);
       const n = ++calls;
       log(`model ${n} ${turn.model} effort=${turn.effort} results=${turn.results.length} user=${JSON.stringify(turn.user.slice(0, 160))} -> ${JSON.stringify(reply).slice(0, 200)}`);
+      const at = turn.system.indexOf("xd://");
+      if (at >= 0 && n < 3) log(`  xd: ${turn.system.slice(Math.max(0, at - 800), at + 1500)}`);
       if (turn.results.length) log(`  result: ${turn.results.at(-1)!.slice(0, 300)}`);
       const wait = held && turn.user.includes("HOLD") ? held : null;
       const encoder = new TextEncoder();
