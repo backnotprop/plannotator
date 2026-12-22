@@ -248,7 +248,7 @@ test("a click opens the thread and keeps the filter; the header ⋯ menu pins an
   await (await openThreadMenu(page)).click();
   await expect(pinned(page, threads.board)).toHaveCount(0);
   await expect(page.locator('[data-inbox-toast]')).toContainText('Unstarred');
-  await expect(page.locator('[data-inbox-toast]')).toContainText('Still in Waiting on you');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Still in the Inbox');
   const again = await openThreadMenu(page);
   await expect(again).toHaveText('Star thread');
   await again.click();

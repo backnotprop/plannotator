@@ -181,7 +181,7 @@
         "actions": 0,
         "threads": 1
       },
-      "unpinned_where": "Still in Stopped on you",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -215,7 +215,7 @@
         "actions": 1,
         "threads": 1
       },
-      "unpinned_where": "Still in Holding up work",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -249,7 +249,7 @@
         "actions": 0,
         "threads": 1
       },
-      "unpinned_where": "Still in Waiting on you",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -283,7 +283,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in New since you looked",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -317,7 +317,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in New since you looked",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -350,7 +350,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in Sent",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -384,7 +384,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in Quiet",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -448,7 +448,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in New since you looked",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -483,7 +483,7 @@
         "actions": 0,
         "threads": 1
       },
-      "unpinned_where": "Still in Waiting on you",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -516,7 +516,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in New since you looked",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -551,7 +551,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in New since you looked",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -617,7 +617,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in Quiet",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -652,7 +652,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in New since you looked",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -686,7 +686,7 @@
         "actions": 0,
         "threads": 1
       },
-      "unpinned_where": "Still in Holding up work",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -721,7 +721,7 @@
         "actions": 0,
         "threads": 0
       },
-      "unpinned_where": "Still in Quiet",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -787,7 +787,7 @@
         "actions": 0,
         "threads": 1
       },
-      "unpinned_where": "Still in Waiting on you",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -821,7 +821,7 @@
         "actions": 0,
         "threads": 1
       },
-      "unpinned_where": "Still in Stopped on you",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
@@ -855,7 +855,7 @@
         "actions": 0,
         "threads": 1
       },
-      "unpinned_where": "Still in Stopped on you",
+      "unpinned_where": "Still in the Inbox",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
