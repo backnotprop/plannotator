@@ -209,7 +209,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onMachineUpdate={pageOffersUpdates(settings) ? (id) => host.setMachineUpdateOpen({ id, snooze: false }) : undefined}
           outbox={threadOutbox(host.outbox, thread)}
           outboxAll={host.outbox}
-          onDismissOutbox={host.dismissOutbox}
+          onDismissOutbox={host.dismissOutbox} gone={!!load?.gone}
           replyRequest={host.replyFor}
           draftSignal={host.draftSignals.of(thread.thread_id)}
           filesSignal={host.filesSignals.of(thread.thread_id)}
