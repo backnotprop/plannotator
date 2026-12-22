@@ -70,6 +70,8 @@ const strip = (page: Page) => page.locator('section.ib-pane [data-react-strip] b
 
 /** By keyboard: focus the newest message's face, Enter, then Enter on the 👍 it lands on. */
 async function looksGoodByKeys(page: Page): Promise<void> {
+  // A person gets there by key, and the focus the window places after an address change yields to a key.
+  await page.keyboard.press('Shift');
   await face(page).focus();
   await page.keyboard.press('Enter');
   await expect(strip(page).first()).toBeFocused();
