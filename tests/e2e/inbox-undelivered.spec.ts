@@ -490,3 +490,34 @@ test('several waiting (approval "inbox-send-all"): one line counts them, Take ba
   await expect(pane.locator('[data-delivery="delivered"]').last()).toContainText(/Delivered to Claude Code, .+ · 3 messages together/);
   await shot(page, '11-several-delivered');
 });
+
+test('Take back on a thread\'s first message closes the thread it deleted: the words are back in a draft, and no "not in the Inbox" is left', async () => {
+  const { page } = world;
+  const words = 'Pack the van for the offsite';
+  const a = await agent();
+  const seen = await a.send({ project_path: world.billing, subject: 'Billing notes', body: 'The billing notes are written.' }, { wakes: true });
+  const session = await sessionOf(seen.thread_id);
+  world.connections.push(new Connection(session, world.billing, { busy: true, sendNow: true }));
+  await page.clock.setFixedTime(new Date());
+  await page.goto(world.url);
+  await page.reload();
+  await page.getByRole('button', { name: /^New message/ }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'New message' });
+  await dialog.locator('[data-compose-to]').first().click();
+  await page.locator(`[data-compose-session="${session}"]`).click();
+  await dialog.locator('textarea').first().fill(words);
+  await dialog.locator('[data-compose-send]').click();
+  await expect(dialog).toBeHidden();
+  const row = page.locator('[data-row]', { hasText: words });
+  await row.click();
+  const pane = page.locator('section.ib-pane');
+  await pane.getByRole('button', { name: 'Take back', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Draft' }).getByRole('textbox', { name: 'Message' })).toHaveValue(words);
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText('This thread is not in the Inbox')).toHaveCount(0);
+  expect(new URL(page.url()).hash).not.toContain('thread=');
+  await shot(page, '12-first-taken-back');
+  await page.reload();
+  await expect(page.locator('[data-row]').first()).toBeVisible();
+  await expect(page.getByText('This thread is not in the Inbox')).toHaveCount(0);
+});
