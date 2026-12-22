@@ -1,5 +1,6 @@
 import type { LightboxPictures } from '../../choicePictures';
 /** What one message's body draws from: its message, its answers and cards, its comments, and the host's handlers. */
+import type { PrototypeQuestion } from '../../prototypes';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -25,7 +26,7 @@ export interface MessageBodyProps {
   /** A host's own way to open a question's things to look at (Decision mode's viewer); absent: the thread's. */
   looksHost?: QuestionLooksHostValue;
   /** A question with a prototype (an option's, or one for all) was asked to open it (its key). Absent: no "Try prototype" tab. */
-  onTryPrototype?: (key: string) => void;
+  onTryPrototype?: (key: string, question: PrototypeQuestion) => void;
   /**
    * Context notes (Code review on; approval "inbox-context-notes"): an agent's `:::note path#L…` block shows as a
    * chip naming its file and lines, with its words; `onOpen` opens the review at them. Absent: the text as it is.
