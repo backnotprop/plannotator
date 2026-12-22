@@ -157,6 +157,15 @@ test.skipIf(!hasDom)('a message with no stored questions: the press still opens 
   expect(window!.getAttribute('data-prototype-kind')).toBe('web');
 });
 
+test.skipIf(!hasDom)('a question stored under its own key but without the prototype lines: the window draws the tab\'s pages, with Pick', async () => {
+  const bare = stored(parseInboxQuestionBlocks(BODY)[0]!.key);
+  bare.choices = bare.choices.map(({ prototype: _prototype, ...choice }) => choice);
+  const window = await pressTab([bare]);
+  expect(window).not.toBeNull();
+  expect(window!.getAttribute('data-prototype-kind')).toBe('web');
+  expect(window!.querySelector('[data-prototype-pick]')).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('a question stored under its own key: the window opens with Pick', async () => {
   const window = await pressTab([stored(parseInboxQuestionBlocks(BODY)[0]!.key)]);
   expect(window).not.toBeNull();
