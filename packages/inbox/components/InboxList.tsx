@@ -66,6 +66,8 @@ import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
 import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, PreviewLine, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
+import { BareRow } from './BareRow';
+import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
 import { useShowArchived } from '../showArchived';
@@ -887,7 +889,7 @@ export function InboxList(props: InboxListProps) {
   const scheduledRows = useScheduled().rows, superOn = useSuperOn(); // A super thread's row look reads its own row (super/rowLook.tsx).
   /** One row, the same in both views; `drawn` is the group the held list draws it in. */
   const infos = props.sort?.priority;
-  const WindowRow = asAgents || infos || props.phone ? ListRow : DesktopListRow;
+  const WindowRow = asAgents || infos || props.phone ? SafeListRow : SafeDesktopListRow;
   const renderRow = (row: InboxListRow, drawn: InboxListGroupId) => (
     <WindowRow skipped={skipped?.has(row.thread_id)}
       {...rowTintOf(props.tagColours, row)}
@@ -1146,3 +1148,14 @@ export const ListRow = memo(
   sameListRow,
 );
 
+/** A row that cannot be drawn costs that row alone. Inside the comparison: a row that did not change runs none of this. */
+const safeRow = (Row: typeof ListRow | typeof DesktopListRow) =>
+  memo(function SafeRow(props: ListRowProps & { skipped?: boolean }) {
+    // Tried again on each change of the row or of how it is drawn: the comparison gives new props only then.
+    return (
+      <RegionBoundary name="List row" resetKey={props} instead={(failed) => <BareRow {...props} {...failed} />}>
+        <Row {...props} />
+      </RegionBoundary>
+    );
+  }, sameListRow);
+const SafeListRow = safeRow(ListRow), SafeDesktopListRow = safeRow(DesktopListRow);
