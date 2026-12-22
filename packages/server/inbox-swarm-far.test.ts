@@ -134,6 +134,18 @@ test("a far say while the thread's computer is away waits, and is written once w
   expect(a.store.ghostMessages(ghost)).toHaveLength(2);
 });
 
+test("a far member that joined from a shell naming no agent is known on the thread's computer by the host its own computer knows", async () => {
+  const a = threadComputer();
+  const b = askingComputer(temp(), a, () => true);
+  const project = b.store.ensureProject({ name: "dock", root: "/work/dock" });
+  b.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session: "ses_far_codex", name: null }, body: "Dock survey done.", subject: "Survey" });
+  expect((await run(b.ctx, { action: "join", thread: a.thread, as: "surveyor", by: { session: "ses_far_codex" } })).status).toBe(200);
+  const said = saySwarm(a.store, a.thread, { session: AGENT.session, host: "claude-code", name: null }, "Surveyor: which berths?").message;
+  expect(said.tags).toMatchObject([{ session: "ses_far_codex", host: "codex", machine: MACHINE_B }]);
+  // What its computer is sent the wake with: a Codex wake there takes only its own host's.
+  expect(a.store.farSessions(said.thread_id).get("ses_far_codex")).toEqual({ machine: MACHINE_B, host: "codex" });
+});
+
 test("a far join survives the asking Inbox's restart: say, doing and leave need no --thread", async () => {
   const a = threadComputer();
   const dir = temp();

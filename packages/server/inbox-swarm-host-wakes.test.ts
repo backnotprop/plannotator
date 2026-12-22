@@ -5,14 +5,15 @@
  *
  * The failures these guard: a member woken only at that host's next sweep (or never), woken twice, worded as the
  * person's reply, its author or a non-member woken, words woken while the switch is off, and a second cloud member
- * never woken because the first one's wake was recorded on the same message.
+ * never woken because the first one's wake was recorded on the same message; and a member that joined from a shell that
+ * names no agent never woken, though its own messages say which agent it is.
  */
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { SWARM_WORDS, joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
+import { SWARM_WORDS, joinSwarm, proposeSwarm, saySwarm, startSwarm, swarmWire } from "@plannotator/shared/inbox/swarm";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
@@ -91,6 +92,38 @@ test("Antigravity: a member is woken at once, once, as a notice; never the autho
   await Bun.sleep(150);
   await stops.at(-1)!.sweep();
   expect(fake.sends()).toHaveLength(1);
+});
+
+test("a member stored without a host shows and wakes as the agent its messages name; a session nothing names stays unknown", async () => {
+  const fake = createFakeAgy();
+  fakes.push(fake);
+  fake.server("localhost:57930", { up: true, token: TOKEN, product: "app", conversations: [MEMBER] });
+  fake.hub("app", 57930, TOKEN);
+  const store = InboxStore.open(join(fake.root, "data", "inbox"));
+  const thread = swarmIn(store);
+  const bare = { session: MEMBER, host: null, name: null };
+  joinSwarm(store, thread, bare, { as: "importer" });
+  joinSwarm(store, thread, { session: OUTSIDER, host: null, name: null }, { as: "stranger" });
+  const hosts = () => Object.fromEntries(swarmWire(store, thread, () => null)!.members.map((m) => [m.name, m.host]));
+  expect(hosts()).toEqual({ "Claude Code": "claude-code", importer: null, stranger: null });
+  store.sendMessage({ project_id: store.message(thread)!.project_id, author: { kind: "agent", host: "antigravity", session: MEMBER, name: null }, body: "Importer: started.", reply_to: thread });
+  expect(hosts()).toEqual({ "Claude Code": "claude-code", importer: "antigravity", stranger: null });
+
+  const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { PATH: "/usr/bin:/bin", HOME: fake.home } });
+  const wake = createInboxAntigravityWake({ store, environment, commandOf: commandOf(store), log: () => {}, appClients: [], waitCheckMs: 50 });
+  stops.push(wake);
+  await wake.sweep();
+  saySwarm(store, thread, CLAUDE, "Importer: which table first?");
+  expect(await waitFor(() => fake.sends().length === 1)).toBe(true);
+
+  // Its own words and its plan, sent from that same shell, carry its host: the person's reply to the plan wakes it.
+  expect(saySwarm(store, thread, bare, "Ledger first.").message.author).toMatchObject({ host: "antigravity" });
+  const plan = proposeSwarm(store, thread, bare, "- importer: the ledger table", true).plan.message_id;
+  store.sendMessage({ project_id: store.message(thread)!.project_id, author: { kind: "person" }, body: "Go ahead.", reply_to: plan });
+  expect(await waitFor(() => fake.sends().length === 2)).toBe(true);
+  expect(fake.sends().map((s) => s.args[1])).toEqual([MEMBER, MEMBER]);
+  // Joining again from that shell keeps the host it is known by.
+  expect(joinSwarm(store, thread, bare).member.host).toBe("antigravity");
 });
 
 test("cloud: every cloud member is woken once with the notice first; the author is not", async () => {
