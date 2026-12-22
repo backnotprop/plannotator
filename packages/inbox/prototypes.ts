@@ -120,6 +120,19 @@ export function questionPrototypePages(question: PrototypeQuestion, message: Pro
   return { pages: question.choices.map(() => shared), shared: shared !== null };
 }
 
+/**
+ * What a pressed tab's window draws: the stored question with its pages while it has any (it follows the agent's
+ * edits), else the question the tab drew. Null only when neither has a page.
+ */
+export function pressedPages<Q extends PrototypeQuestion>(stored: Q | undefined, press: PrototypePress, message: PrototypeMessage, root: string) {
+  for (const shown of [stored, press.question]) {
+    if (!shown) continue;
+    const { pages, shared } = questionPrototypePages(shown, message, root);
+    if (pages.some(Boolean)) return { shown, pages, shared };
+  }
+  return null;
+}
+
 /** Whether a question has a page to try (its "Try prototype" tab is drawn). */
 export function hasPrototype(question: PrototypeQuestion, message: PrototypeMessage, root: string): boolean {
   return prototypePageCount(question, message, root) > 0;
