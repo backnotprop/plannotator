@@ -70,6 +70,7 @@ import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { createWakeWaits, nextWakeRetry, sendInOrder, startNoLater, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 /** The T3 client loads only once a grant exists: every other CLI start skips the MCP client. */
@@ -413,7 +414,8 @@ export function createInboxT3Wake(options: {
     return asked?.author.kind === "agent" && asked.author.host === INBOX_T3_HOST && isT3ThreadId(asked.author.session);
   };
 
-  const retryAt = new Map<string, { at: number; wait: number }>();
+  const retryAt = new Map<string, WakeRetry>();
+  const behind = createWakeWaits(join(store.dir, "t3-send-waits.json"));
   const failuresSaid = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const retryClock = createWakeRetryClock(now);
@@ -447,9 +449,8 @@ export function createInboxT3Wake(options: {
     log(line);
   };
 
-  const backOff = (key: string) => {
-    const wait = Math.min((retryAt.get(key)?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
-    retryAt.set(key, { at: now() + wait, wait });
+  const backOff = (key: string, reached = true) => {
+    retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), RETRY_FIRST_MS, RETRY_MAX_MS, reached));
   };
 
   const keyOf = (item: InboxMessage, session: string) => `${store.deliveryIdOf(item, session)}.${session}`;
@@ -466,8 +467,7 @@ export function createInboxT3Wake(options: {
   };
   /** A retry soon after a send that may have gone: the thread is read back then. */
   const checkSoon = (key: string) => {
-    const wait = Math.min(Math.max((retryAt.get(key)?.wait ?? 0) * 2, INBOX_T3_READ_BACK_AFTER_MS), RETRY_MAX_MS);
-    retryAt.set(key, { at: now() + wait, wait });
+    retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), INBOX_T3_READ_BACK_AFTER_MS, RETRY_MAX_MS));
   };
 
   /** One item through `t3 thread send` (`tryThroughT3`): the claim, the send, and the read-back of one that may have gone. */
@@ -507,8 +507,6 @@ export function createInboxT3Wake(options: {
   const deliverOne = async (link: Link, item: InboxMessage, session: string): Promise<InboxT3WaitReason | null | undefined> => {
     const id = store.deliveryIdOf(item, session);
     const key = `${id}.${session}`;
-    const retry = retryAt.get(key);
-    if (retry && retry.at > now()) return undefined;
     const text = codexQueueMessage(options.commandOf(item, session));
     const [, { T3Delivery, T3DeliveryRefused }, { T3Thread }] = await loadT3();
     if (id === item.id && !store.handover.hand(item, session, "t3")) return null;
@@ -641,39 +639,38 @@ export function createInboxT3Wake(options: {
       // T3 here, closed: nothing to try on it until it runs again, looked for every few seconds.
       const localClosed = local?.installed() === true && !local.running();
       if (localClosed) awaitLocal();
+      startNoLater(todo.map((item) => keyOf(item, session)), retryAt, behind, now());
       // Every item still inside its backoff: kept, and T3 is not asked until one comes due.
       if (todo.every((item) => (retryAt.get(keyOf(item, session))?.at ?? 0) > now())) {
         for (const item of todo) sendable.add(keyOf(item, session));
         continue;
       }
       // What T3 here said of the items it did not take: none of them sent, so a grant may.
-      let localSaid: "closed" | "gone" | "failed" | null = localClosed ? "closed" : null;
+      let localSaid = (localClosed ? "closed" : null) as "closed" | "gone" | "failed" | null;
       const isHeld = (item: InboxMessage) => held.includes(item);
       if (local?.installed() && (!localClosed || held.length > 0) && !localGone.has(session)) {
-        const rest: InboxMessage[] = [];
-        let stop = false;
-        for (const item of todo) {
-          if (stopped) return recordWaits();
-          const key = keyOf(item, session);
-          sendable.add(key);
-          // In order: once one does not go, the later ones wait for it (a held one is never anyone else's).
-          if (stop || (retryAt.get(key)?.at ?? 0) > now()) {
-            stop = true;
-            if (!isHeld(item) && localSaid !== null) rest.push(item);
-            continue;
-          }
+        for (const item of todo) sendable.add(keyOf(item, session));
+        /** What a grant must not send as well: it went, may have gone, or another way has it. */
+        const done = new Set<string>();
+        const sendHere = async (item: InboxMessage): Promise<boolean> => {
           const tried = await tryLocal(item, session);
-          if (tried === "held") continue;
-          if (tried === "delivered" || tried === "checking") {
+          if (tried === "held" || tried === "delivered" || tried === "checking") {
+            done.add(item.id);
+            if (tried === "held") return true;
             taken.add(item.id);
             waitOf(item, session, null);
-            if (tried === "checking") stop = true;
-            continue;
+            return tried === "delivered";
           }
-          // Not sent, and known not to be: a grant may send it.
-          stop = true;
           localSaid = tried === "retry" ? "failed" : tried;
-          rest.push(item);
+          return false;
+        };
+        await sendInOrder(todo, { session: true, retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) });
+        if (stopped) return recordWaits();
+        // Not sent, and known not to be: a grant may send them, all due with the first.
+        const rest = localSaid === null ? [] : todo.filter((item) => !claims.has(store.deliveryIdOf(item, session), session) && !done.has(item.id));
+        for (const item of rest) {
+          const retry = retryAt.get(keyOf(item, session));
+          if (retry && retry.at > now()) retryAt.set(keyOf(item, session), { ...retry, at: now() });
         }
         todo = rest;
         if (todo.length === 0) continue;
@@ -692,7 +689,7 @@ export function createInboxT3Wake(options: {
         for (const item of todo) {
           const key = keyOf(item, session);
           sendable.add(key);
-          if ((retryAt.get(key)?.at ?? 0) <= now()) backOff(key);
+          if ((retryAt.get(key)?.at ?? 0) <= now()) backOff(key, false);
           waitOf(item, session, "closed");
         }
         sayOnce(`T3 could not be reached for thread ${session}. Trying again later.`);
@@ -726,19 +723,21 @@ export function createInboxT3Wake(options: {
       if (!deniedNow(session, link) && !covers(link, session)) {
         sayOnce(t3NotCoveredLine(session, ceilingOf(link) ?? "its mode", threadModes.get(session) ?? null, link.credentials.endpoint.href));
       }
-      for (const item of todo) {
-        if (stopped) return recordWaits();
-        if (takenElsewhere(item, session)) continue;
+      for (const item of todo) sendable.add(keyOf(item, session));
+      const send = async (item: InboxMessage): Promise<boolean> => {
+        if (takenElsewhere(item, session)) return true;
         // Denied for the grant's mode, or a mode it does not cover: kept for the agent's next read, never sent under this grant.
         if (!sendsInto(session, link)) {
           refuseUnder(keyOf(item, session), link);
           waitOf(item, session, "access");
-          continue;
+          return true;
         }
-        sendable.add(keyOf(item, session));
         taken.add(item.id);
         waitOf(item, session, await deliverOne(link, item, session));
-      }
+        return !retryAt.has(keyOf(item, session));
+      };
+      await sendInOrder(todo, { retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send, stopped: () => stopped });
+      if (stopped) return recordWaits();
       } finally {
         working.delete(session);
         // Not taken up this pass: back to the Inbox, so the line reads as it waits and the mod may take it.
@@ -747,6 +746,7 @@ export function createInboxT3Wake(options: {
     }
     recordWaits();
     for (const key of [...retryAt.keys()]) if (!sendable.has(key)) retryAt.delete(key);
+    behind.keep(pendingKeys);
     for (const key of [...refused.keys()]) if (!pendingKeys.has(key)) refused.delete(key);
     // A claim whose item no longer waits (delivered, read, deleted) is done with; one transiently hidden is kept.
     for (const key of claims.keys()) {

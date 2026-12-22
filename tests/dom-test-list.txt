@@ -1350,6 +1350,7 @@ packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/inbox/subagents.test.tsx
+packages/inbox/listRowFields.test.tsx
 packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
 packages/inbox/views/pageDrawnFold.test.tsx
@@ -1357,3 +1358,4 @@ packages/inbox/newMessageProjectSkills.test.tsx
 packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/compose/laterPage.test.tsx
 packages/inbox/priorityView/priorityOrder.test.tsx
+packages/inbox/listBareRow.test.tsx

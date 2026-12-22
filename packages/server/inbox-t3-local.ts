@@ -40,9 +40,9 @@
  * (inbox-windows-app-cli.ts); a `t3.cmd` of another shape is not used.
  */
 
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { inboxT3ClaimName } from "@plannotator/shared/inbox/claims";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { appCliOf, type AppCli } from "./inbox-windows-app-cli";
 import { envPathOf } from "./env-path";
@@ -406,7 +406,7 @@ export interface T3Claims {
 
 export function createT3Claims(root: string, now: () => number = Date.now): T3Claims {
   // A session id is opaque and may be long: two T3 threads must never share a folder.
-  const dirOf = (itemId: string, session: string) => join(root, `${itemId}.${createHash("sha256").update(session).digest("hex").slice(0, 32)}`);
+  const dirOf = (itemId: string, session: string) => join(root, inboxT3ClaimName(itemId, session));
   return {
     has: (itemId, session) => existsSync(dirOf(itemId, session)),
     madeAt: (itemId, session) => {

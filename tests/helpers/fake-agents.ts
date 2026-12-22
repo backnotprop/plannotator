@@ -132,7 +132,8 @@ function main() {
     // As Codex says it: the queued item's own id (what thread/queue/delete takes).
     if (code === 0) process.stdout.write("Queued message fq-" + process.pid + " for thread " + thread + ".\n");
     // FAKE_CODEX_QUEUE_DELAY_MS: the call takes that long (a thread's turn can start before it returns).
-    const delay = Number(process.env.FAKE_CODEX_QUEUE_DELAY_MS || 0);
+    // FAKE_CODEX_QUEUE_DELAY_FILE: the same, changed while the test runs.
+    const delay = Number(read(process.env.FAKE_CODEX_QUEUE_DELAY_FILE) || process.env.FAKE_CODEX_QUEUE_DELAY_MS || 0);
     if (delay > 0) setTimeout(() => process.exit(code), delay);
     else process.exit(code);
     return;
