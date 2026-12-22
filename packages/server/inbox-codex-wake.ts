@@ -122,6 +122,7 @@ export const INBOX_CODEX_QUEUE_TIMEOUT_MS = 30_000;
  * a line saying where the rest is.
  */
 export const INBOX_CODEX_MESSAGE_MAX_BYTES = 100_000;
+export const INBOX_CODEX_WINDOWS_MESSAGE_MAX_BYTES = 24_000;
 
 /** The folder of claims under `inbox/`. */
 const QUEUE_DIR = "codex-queue";
@@ -373,12 +374,12 @@ export function codexWakeTogetherText(commands: readonly InboxReplyCommand[]): s
   return inboxWakeTogetherText(commands, Date.now(), codexWakeText);
 }
 
-/** The wake text, cut to INBOX_CODEX_MESSAGE_MAX_BYTES with a pointer to the thread when the reply is longer. */
-export function codexQueueMessage(command: InboxReplyCommand): string {
+/** The wake text, cut to `maxBytes` with a pointer to the thread when the reply is longer. */
+export function codexQueueMessage(command: InboxReplyCommand, maxBytes = INBOX_CODEX_MESSAGE_MAX_BYTES): string {
   const clean = (text: string) => text.replace(/\u0000/g, "");
   const whole = clean(command.body);
   const full = codexWakeText({ ...command, body: whole });
-  if (Buffer.byteLength(full) <= INBOX_CODEX_MESSAGE_MAX_BYTES) return full;
+  if (Buffer.byteLength(full) <= maxBytes) return full;
   // The Board request (compose's chip) or a Decision data Ask's instructions end the body: only the words before them
   // are cut, and they stay whole after the note.
   const closing = whole.endsWith(INBOX_ROWS_ASK_CLOSE) ? INBOX_ROWS_ASK_OPEN : whole.endsWith(INBOX_DECISION_ASK_CLOSE) ? INBOX_DECISION_ASK_OPEN : whole.endsWith(INBOX_BOARD_REQUEST_CLOSE) ? INBOX_BOARD_REQUEST_OPEN : null;
@@ -389,7 +390,7 @@ export function codexQueueMessage(command: InboxReplyCommand): string {
   const overhead = Buffer.byteLength(codexWakeText({ ...command, body: note }));
   // The person's assistant's passed-on words: cut, then their fence closed before the note (core inbox-assistant-fence.ts).
   const fenced = hasAssistantRelayFence(body);
-  const room = Math.max(0, INBOX_CODEX_MESSAGE_MAX_BYTES - overhead - 16 - (fenced ? ASSISTANT_RELAY_FENCE_END_ROOM : 0));
+  const room = Math.max(0, maxBytes - overhead - 16 - (fenced ? ASSISTANT_RELAY_FENCE_END_ROOM : 0));
   // Cut on a character, never inside one.
   const bytes = Buffer.from(body);
   let cut = body;
@@ -710,7 +711,8 @@ export function createInboxCodexWake(options: {
       return false;
     }
     // `--name=value`: a value that starts with "-" would be read as a flag.
-    const run = await environment.run([path, "queue", `--thread=${session}`, `--message=${text}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
+    const message = environment.platform === "win32" ? codexQueueMessage(options.commandOf(item, session), INBOX_CODEX_WINDOWS_MESSAGE_MAX_BYTES) : text;
+    const run = await environment.run([path, "queue", `--thread=${session}`, `--message=${message}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
     inFlight.delete(key);
     if (stopping.signal.aborted && run.exitCode !== 0) {
       // Stopped mid-call: it may have queued, so it stays claimed (no queued.json: uncertain after a restart).
