@@ -231,23 +231,23 @@ export function CardPanel(props: CardPanelProps) {
         <div className="ib-crdp-who">
           {props.who}
           {(props.agent ? !props.agent.startsHere : !agent) && (
-            <>
+            <span className="ib-crdp-wg ib-crdp-prj">
               {props.who && <span className="ib-tdot" aria-hidden="true" />}
               <Icon name="folder" size={15} />
               <span dir="auto">{props.projectName}</span>
-            </>
+            </span>
           )}
           {props.onInitiative && card.column !== 'dropped' && (liveInitiatives.length > 0 || card.initiative) && (
-            <>
+            <span className="ib-crdp-wg">
               <span className="ib-tdot" aria-hidden="true" />
               <CardInitiativeMenu initiatives={liveInitiatives} value={card.initiative ?? null} onPick={props.onInitiative} />
-            </>
+            </span>
           )}
           {props.onPriority && (
-            <>
+            <span className="ib-crdp-wg">
               <span className="ib-tdot" aria-hidden="true" />
               <CardPriorityMenu card={card} onPick={props.onPriority} />
-            </>
+            </span>
           )}
         </div>
         {props.under}

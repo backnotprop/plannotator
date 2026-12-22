@@ -63,12 +63,12 @@ async function started(input: StartCardInput): Promise<InboxCardWire> {
 
   // A folder the other Inbox has not seen has no project until its first message: the message goes first there.
   const id = across && project === null ? route.card! : card.id;
-  const thread = await send(input, agent, inboxCardStartBody({ ...card, id }), route.key);
+  const thread = await send(input, agent, inboxCardStartBody({ ...card, id }), card.title, route.key);
   if (across && project === null) return carry(input, card.id, route, { thread_id: thread });
   return (await inboxApi.editCard(card.id, { op: 'send', thread_id: thread })).card;
 }
 
-async function send(input: StartCardInput, agent: CardAgent, body: string, key: string): Promise<string> {
+async function send(input: StartCardInput, agent: CardAgent, body: string, title: string, key: string): Promise<string> {
   const idempotency_key = `card-start:${key}`;
   try {
     if (agent.kind === 'session' && input.thread) {
@@ -77,7 +77,7 @@ async function send(input: StartCardInput, agent: CardAgent, body: string, key: 
       return sent.message.id;
     }
     const to: StartThreadInput['to'] = agent.kind === 'session' ? { host: agent.host, session: agent.session } : { launch: launchOf(agent, input.trust) };
-    return (await inboxApi.startThread({ to, body, idempotency_key }, agent.machine)).thread_id;
+    return (await inboxApi.startThread({ to, body, idempotency_key, thread_name: title, thread_name_auto: true }, agent.machine)).thread_id;
   } catch (cause) {
     // Sent under this key before the card's words changed: that message is the one.
     if (cause instanceof InboxApiError && cause.code === 'idempotency_key_reused' && cause.messageId) return cause.messageId;

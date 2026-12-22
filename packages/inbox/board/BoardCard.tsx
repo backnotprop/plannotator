@@ -100,7 +100,7 @@ export function CardStateLine({ card, rowOf, onOpenThread }: { card: InboxCardWi
       {sent ? (
         <span className="ib-bc-sent">
           {delivery ? <DeliveryTick delivery={delivery} /> : <Icon name="clock" size={13} />}
-          <span className="ib-bc-sentt">Sent to {sent}</span>
+          <span className="ib-bc-sentt">{delivery?.state === 'undelivered' ? 'Not delivered' : `Sent to ${sent}`}</span>
         </span>
       ) : waiting ? (
         <button type="button" className="ib-bc-youlink" data-card-waiting={waiting} aria-label={waitingLinkLabel(waitingSubject)} onClick={() => onOpenThread(card, waiting)}>

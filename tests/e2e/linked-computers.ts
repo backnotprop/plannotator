@@ -19,10 +19,11 @@ export interface Computer { name: string; root: string; dataDir: string; env: Re
 export interface Session { session: string; host: string; project: string; label: string }
 
 const running: { stop: () => Promise<void> }[] = [];
-/** A live session on `computer`: the bridge's own long-poll, until `stop` or `stopComputers`. `deliver`: it takes that message. */
-export function poll(computer: Computer, one: Session, minutes: number): { stop: () => Promise<void>; deliver: (id: string) => Promise<number>; now: { busy: boolean } } {
+/** A live session on `computer`: the bridge's own long-poll, until `stop` or `stopComputers`. `deliver`: it takes that message; `got`: every message offered to it. */
+export function poll(computer: Computer, one: Session, minutes: number): { stop: () => Promise<void>; deliver: (id: string) => Promise<number>; now: { busy: boolean }; got: Map<string, string> } {
   let stopped = false;
   const now = { busy: false };
+  const got = new Map<string, string>();
   const startedAt = Date.now() - minutes * 60_000;
   const projectPath = scratchProject(join(computer.root, 'code'), one.project);
   const loop = (async () => {
@@ -33,7 +34,8 @@ export function poll(computer: Computer, one: Session, minutes: number): { stop:
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ session: one.session, host: one.host, waitMs: 1_000, [INBOX_TAGS_POLL_FIELD]: true, project_path: projectPath, label: one.label, started_at: startedAt, ...now, ...(now.busy ? {} : { idle_since: startedAt }) }),
       }).catch(() => null);
-      await response?.text().catch(() => '');
+      const answer = (await response?.json().catch(() => null)) as { commands?: { id: string; body?: string }[] } | null;
+      for (const command of answer?.commands ?? []) got.set(command.id, command.body ?? '');
       if (!response) await new Promise((done) => setTimeout(done, 200));
     }
   })();
@@ -44,7 +46,7 @@ export function poll(computer: Computer, one: Session, minutes: number): { stop:
     const body = JSON.stringify({ session: one.session, host: one.host, type: 'delivered', id });
     return (await fetch(`http://127.0.0.1:${port}${INBOX_BRIDGE_EVENT_PATH}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body })).status;
   };
-  return { stop, deliver, now };
+  return { stop, deliver, now, got };
 }
 
 export const base = (c: Computer) => new URL(c.url).origin;

@@ -19,14 +19,11 @@ const TIDES: Session = { session: 'ses-laptop-tides', host: 'codex', project: 'f
 interface Card { id: string; title: string; notes: string | null; column: string; threads: string[]; machine?: string; route?: unknown; sent?: { thread_id: string; to: { session?: string } } | null }
 interface Seed { title: string; project: string; notes?: string; by?: Session }
 
-const cards = async (c: Computer) => (await read<{ cards: Card[] }>(c, '/api/inbox/cards')).cards;
+const cards = async (c: Computer) => (await read<{ cards: Card[] }>(c, '/api/inbox/cards?machines=1')).cards;
 const titled = async (c: Computer, title: string) => (await cards(c)).filter((one) => one.title === title);
-/** The messages for `title` on `c`, by the session each went to. */
-async function told(c: Computer, title: string): Promise<string[]> {
-  const { threads } = await read<{ threads: { thread_id: string }[] }>(c, '/api/inbox/threads?limit=100');
-  const all = await Promise.all(threads.map((t) => read<{ messages: { body: string; author: { kind: string }; to?: { session: string }; taken_back_at?: string | null }[] }>(c, `/api/inbox/threads/${t.thread_id}`)));
-  return all.flatMap((t) => t.messages ?? []).filter((m) => m.author.kind === 'person' && !m.taken_back_at && m.body.includes(title)).map((m) => m.to?.session ?? '');
-}
+type Agent = ReturnType<typeof poll>;
+/** How many messages about `title` each agent was given. */
+const given = (title: string, agents: Agent[]) => agents.map((agent) => [...agent.got.values()].filter((body) => body.includes(title)).length);
 
 const board = (seeds: Seed[]) => (c: { root: string; dataDir: string }) => {
   const store = InboxStore.open(c.dataDir, { now: () => new Date(Date.now() - 3 * 3600_000) });
@@ -98,6 +95,8 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   ]));
   const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue backs off twice after a 409', body: 'Fixed, with a test for each case.' });
   await ready(studio, laptop);
+  await starting(studio, true);
+  await starting(laptop, true);
   await link(studio, laptop);
   const importPage = poll(studio, IMPORT, 20);
   poll(studio, TOTALS, 35);
@@ -128,12 +127,11 @@ test('the card’s line, from choosing to who has it', async ({ browser }) => {
   await fresh.click();
   await expect(line(page)).toHaveAttribute('data-compose-to', 'start');
   await picture(page, '04-start-new');
-  const model = panel(page).locator('.ib-cp-lchb, [data-launch-choice]').first();
-  if (await model.count()) {
-    await model.click();
-    await picture(page, '05-start-new-model');
-    await page.keyboard.press('Escape');
-  }
+  const model = panel(page).locator('[data-compose-choice]');
+  await model.click();
+  await expect(page.locator('[data-compose-choices]')).toBeVisible();
+  await picture(page, '05-start-new-model');
+  await page.keyboard.press('Escape');
   await choose(page, RETRY, laptop);
   await picture(page, '06-chosen-on-another-computer');
   await page.reload();
@@ -175,12 +173,13 @@ test('a card goes to an agent on another computer, both ways, and to nobody else
   const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' }, board(seeds('fern-api')));
   await ready(studio, laptop);
   await link(studio, laptop);
+  const agents: Agent[] = [];
   for (const [c, one] of [[studio, IMPORT], [studio, TOTALS], [laptop, RETRY], [laptop, TIDES]] as const) {
-    poll(c, one, 20);
+    agents.push(poll(c, one, 20));
     await listed(c, one);
   }
   const page = await wide(browser);
-  for (const [from, to, one, project] of [[studio, laptop, RETRY, 'ledger'], [laptop, studio, TOTALS, 'fern-api']] as const) {
+  for (const [from, to, one, project, only] of [[studio, laptop, RETRY, 'ledger', [0, 0, 1, 0]], [laptop, studio, IMPORT, 'fern-api', [1, 0, 0, 0]]] as const) {
     await page.goto(from.url);
     for (const on of [true, false]) {
       await starting(from, on);
@@ -196,11 +195,11 @@ test('a card goes to an agent on another computer, both ways, and to nobody else
       expect(more).toEqual([]);
       expect({ notes: there!.notes, column: there!.column }).toEqual({ notes: 'Three at most.', column: 'todo' });
       expect(await titled(from, title)).toHaveLength(1);
-      expect(await told(to, title)).toEqual([one.session]);
-      expect(await told(from, title)).toEqual([]);
+      await expect.poll(() => given(title, agents)).toEqual(only);
       // The old address opens the card where it is now.
       await page.goto('about:blank');
-      await page.goto(`${base(from)}/#board?card=${was!.id}`);
+      await page.goto(`${base(from)}/#board&card=${was!.id}`);
+      await expect(panel(page)).toContainText(title);
       await expect(page.locator('.ib-bcard', { hasText: title })).toHaveCount(1);
     }
   }
@@ -213,9 +212,9 @@ test('its agent went before it took the card: Start takes the message back, and 
   const studio = await computer('Studio', { project: 'harbor', subject: 'Berths', body: 'Done.' }, board([{ title: LATE, project: 'harbor', by: BERTH }, { title: RACE, project: 'harbor', by: BERTH }]));
   await ready(studio);
   const first = poll(studio, BERTH, 50);
-  poll(studio, TOTALS, 20);
+  const second = poll(studio, IMPORT, 20);
   await listed(studio, BERTH);
-  await listed(studio, TOTALS);
+  await listed(studio, IMPORT);
   const page = await wide(browser);
   await page.goto(studio.url);
   const ids: string[] = [];
@@ -231,17 +230,97 @@ test('its agent went before it took the card: Start takes the message back, and 
   await open(page, studio, LATE);
   await expect(start(page)).toBeVisible({ timeout: 90_000 });
   await picture(page, '14-its-agent-is-gone');
-  await choose(page, TOTALS);
+  await choose(page, IMPORT);
   await start(page).click();
-  await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', TOTALS.session);
-  expect(await told(studio, LATE)).toEqual([TOTALS.session]);
+  await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', IMPORT.session);
+  await expect.poll(() => given(LATE, [second])).toEqual([1]);
 
   // The first one is back and takes the other card while the person sends it on: one of the two has it, never both.
   await open(page, studio, RACE);
-  await choose(page, TOTALS);
+  await choose(page, IMPORT);
   const back = poll(studio, BERTH, 1);
   await Promise.all([start(page).click(), back.deliver(ids[1]!)]);
   await expect(start(page)).toHaveCount(0, { timeout: 20_000 });
-  expect(await told(studio, RACE)).toHaveLength(1);
-  expect(await told(studio, LATE)).toEqual([TOTALS.session]);
+  const holder = (await titled(studio, RACE))[0]!.sent?.to.session;
+  const { thread } = await read<{ thread?: { messages: { id: string; delivery?: unknown; taken_back_at?: string | null }[] } }>(studio, `/api/inbox/threads/${ids[1]}`);
+  const message = thread?.messages.find((m) => m.id === ids[1]);
+  console.log('the race went to', holder);
+  expect({ first: !!message?.delivery && !message.taken_back_at, second: holder === IMPORT.session }).toEqual({ first: holder === BERTH.session, second: holder !== BERTH.session });
+  await page.waitForTimeout(3_000);
+  expect(given(RACE, [second])).toEqual([holder === IMPORT.session ? 1 : 0]);
+  // Back for good, it is never given the card that went on without it.
+  expect(given(LATE, [back])).toEqual([0]);
+});
+
+test('nobody runs: Start opens the menu, and a new session with a model gets the card once', async ({ browser }) => {
+  test.setTimeout(400_000);
+  const TITLE = 'Berths by draught';
+  const studio = await computer('Studio', { project: 'harbor', subject: 'Berths', body: 'Done.' }, board([{ title: TITLE, project: 'harbor', notes: 'Deepest first.' }]));
+  await ready(studio);
+  await starting(studio, true);
+  const page = await wide(browser);
+  await page.goto(studio.url);
+  await open(page, studio, TITLE);
+  await expect(line(page)).toHaveAttribute('data-compose-to', 'choose');
+  await start(page).click();
+  await picker(page).locator('[data-compose-start="claude-code"]').first().click();
+  await panel(page).locator('[data-compose-choice]').click();
+  await page.locator('[data-compose-choices] [data-compose-choice-value="opus"]').click();
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(panel(page).locator('[data-compose-choice]')).toContainText(/opus/i, { timeout: 30_000 });
+  await start(page).dblclick();
+  await expect(panel(page).locator('[data-card-holder]')).toBeVisible({ timeout: 60_000 });
+  await picture(page, '15-new-session-starting');
+  await expect(panel(page).locator('[data-card-holder]')).not.toHaveAttribute('data-card-holder', /^launch:/, { timeout: 60_000 });
+  await picture(page, '16-new-session-has-it');
+  const begun = studio.fake.calls().filter((call) => call.argv.includes('--bg'));
+  expect(begun).toHaveLength(1);
+  expect(begun[0]!.argv.join(' ')).toContain('--model opus');
+});
+
+test('on its way to another computer: a change is carried, a failed send leaves it there to start, and it can come back', async ({ browser }) => {
+  test.setTimeout(400_000);
+  const TITLE = 'Cap the retries';
+  const LATER = 'Cap the retries at three';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board([{ title: TITLE, project: 'ledger' }]));
+  const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' });
+  await ready(studio, laptop);
+  await link(studio, laptop);
+  const here = poll(studio, IMPORT, 20);
+  const there = poll(laptop, RETRY, 20);
+  await listed(studio, IMPORT);
+  await listed(laptop, RETRY);
+  const [was] = await titled(studio, TITLE);
+  const page = await wide(browser);
+  await page.goto(studio.url);
+  await open(page, studio, TITLE);
+  await choose(page, RETRY, laptop);
+
+  // Another window renames it once the copy is made there, before it is let go here; then the message cannot be sent.
+  await page.route(`**/api/inbox/m/${laptop.id}/cards`, async (route) => {
+    const response = await route.fetch();
+    if ((await titled(studio, TITLE)).length > 0) await press(studio, `/api/inbox/cards/${was!.id}`, { op: 'edit', title: LATER });
+    await route.fulfill({ response });
+  });
+  await page.route(`**/api/inbox/m/${laptop.id}/messages`, (route) => route.abort());
+  await start(page).click();
+  await expect(panel(page).locator('[data-card-start-error]')).toBeVisible({ timeout: 30_000 });
+  await picture(page, '17-send-failed-after-the-move');
+  const all = (await cards(studio)).filter((c) => c.title.startsWith(TITLE));
+  expect(all.map((c) => [c.title, c.machine, c.sent ?? null])).toEqual([[LATER, laptop.id, null]]);
+  await expect(line(page)).toHaveAttribute('data-compose-to', RETRY.session);
+  await expect(start(page)).toBeEnabled();
+  expect(given(TITLE, [here, there])).toEqual([0, 0]);
+
+  // Not sent yet, so it can go back: here again, and the first address still opens it.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await choose(page, IMPORT, studio);
+  await start(page).click();
+  await expect(panel(page).locator('[data-card-holder]')).toHaveAttribute('data-card-holder', IMPORT.session, { timeout: 30_000 });
+  await expect.poll(() => given(LATER, [here, there])).toEqual([1, 0]);
+  expect((await cards(studio)).filter((c) => c.title === LATER).map((c) => c.machine ?? null)).toEqual([null]);
+  await page.goto('about:blank');
+  await page.goto(`${base(studio)}/#board&card=${was!.id}`);
+  await expect(panel(page)).toContainText(LATER);
 });
