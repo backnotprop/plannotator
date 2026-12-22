@@ -144,7 +144,7 @@ export function useQuestionCards({
     (indexed: IndexedQuestion) => {
       // "Try prototypes" when the window steps between several options' pages.
       const pages = prototypePageCount(indexed.question, message, projectRoot);
-      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key)} /> : null;
+      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key, indexed.question)} /> : null;
     },
     [message, projectRoot],
   );

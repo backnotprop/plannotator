@@ -40,19 +40,19 @@
  * starts for it: the engine settles it on its thread (`adopt`, `wrote`).
  *
  * The run line's "not connected" (`connectWaitMs`) shows only once `t3 thread show` says the thread's run is over
- * (`turnEnded`), so a long first turn is never called not connected. Not on Windows, where the T3 wake does not run
- * `t3` either.
+ * (`turnEnded`), so a long first turn is never called not connected.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_T3_DRIVERS, inboxLaunchTokenOk, t3AgentName, t3ListedModelOf, t3NewestModelOf, type T3ModelPick } from "@plannotator/core/inbox-launch-choice";
 import { INBOX_T3_HOST, INBOX_T3_NAME, isT3ThreadId, type InboxLaunchInner, type InboxLaunchRecord, type InboxMessage, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
-import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
+import type { AgentEnvironment } from "./inbox-agents";
 import { shellQuote } from "./inbox-launch-claude";
+import { powerShellLiteral } from "./inbox-launch-windows";
 import type { LaunchEnv } from "./inbox-launch-env";
 import type { LaunchAvailability, LaunchHost, LaunchHostContext, LaunchHostResult, LaunchLive, LaunchStartAway } from "./inbox-launch-host";
-import { INBOX_T3_SEND_TIMEOUT_MS, t3ChildEnv, t3CommandOf, t3HomeOf, t3ServerOf } from "./inbox-t3-local";
+import { INBOX_T3_SEND_TIMEOUT_MS, t3CallOf, t3HomeOf, t3ServerOf, t3UsableCommandOf } from "./inbox-t3-local";
 import { connectT3 } from "./inbox-t3-wake";
 import { T3_NOT_RUNNING, t3LastLine, t3ProjectAdded } from "./inbox-launch-t3-ready";
 import { startPlaceBranchOk } from "@plannotator/core/inbox-start-place";
@@ -227,9 +227,7 @@ export function t3LaunchWriterOf(messages: readonly Written[], at: { threadId: s
  * never a `t3` on the person's PATH, so no test can start a thread in their real T3 Code.
  */
 export function t3For(e: AgentEnvironment): string | null {
-  const command = t3CommandOf(e);
-  if (!command || !agentHomeAllowed(e)) return null;
-  return agentHomeAllowed({ homeDir: command, env: e.env }) ? command : null;
+  return t3UsableCommandOf(e);
 }
 
 /** The run line's cause for a `t3 thread start` that may have made its thread without saying so: Try again takes it. */
@@ -317,14 +315,16 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
 
   type Found = { e: AgentEnvironment; t3: string };
   const command = async (): Promise<Found | null> => {
-    if (ctx.platform === "win32") return null;
     const e = await ctx.environment();
     const t3 = t3For(e);
     return t3 ? { e, t3 } : null;
   };
 
   /** A `t3` call in `cwd`, with the T3 wake's env (no stdin). */
-  const runT3 = (found: Found, args: string[], cwd?: string) => found.e.run([found.t3, ...args], { timeoutMs: T3_READ_TIMEOUT_MS, ...(cwd ? { cwd } : {}), env: t3ChildEnv(found.e), cleanEnv: true });
+  const runT3 = (found: Found, args: string[], cwd?: string) => {
+    const call = t3CallOf(found.e, found.t3);
+    return found.e.run([...call.argv, ...args], { timeoutMs: T3_READ_TIMEOUT_MS, ...(cwd ? { cwd } : {}), env: call.env, cleanEnv: true });
+  };
 
   /**
    * T3's first model for this agent, from `orchestrator_capabilities`, under a token the person's own T3 issues for
@@ -462,7 +462,6 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
     connectWaitMs: T3_CONNECT_WAIT_MS,
 
     async available(): Promise<LaunchAvailability> {
-      // Not on Windows: `t3.cmd` goes through cmd.exe, which the T3 wake does not trust with a message either.
       // A test run uses T3 only in a scratch home, never the person's own ~/.t3 or a `t3` on their PATH.
       if (!(await command())) return { ok: false, missing: true, reason: T3_LAUNCH_MISSING, code: "missing" };
       return { ok: true, version: "" };
@@ -558,19 +557,20 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
       let pick: T3StartPick | null = picked ?? (newest ? { ...newest, options: [] } : null) ?? (await ask().then((m) => (m ? { ...m, options: [] } : null)));
       if (!pick) return { ...away("refused", "T3 Code has no model for this agent."), why: "no_model" as const };
 
-      const env = { ...t3ChildEnv(found.e), ...(input.login.PATH ? { PATH: input.login.PATH } : {}) };
+      const call = t3CallOf(found.e, found.t3);
+      const env = { ...call.env, ...(input.login.PATH ? { PATH: input.login.PATH } : {}) };
       /** One `t3 thread start` on `on`, noted before and after (`t3-start.json`), with the command and T3's words in start.log. */
       const attempt = async (on: T3StartPick) => {
         const worktree = startPlaceBranchOk(launch.t3?.worktree) ? [`--worktree=${launch.t3!.worktree}`] : [];
-        const argv = [found.t3, "thread", "start", ".", "-", ...(title ? [`--title=${title}`] : []), ...worktree, `--provider=${on.provider}`, `--model=${on.model}`, ...on.options.map((o) => `--option=${o}`), "--json"];
+        const args = ["thread", "start", ".", "-", ...(title ? [`--title=${title}`] : []), ...worktree, `--provider=${on.provider}`, `--model=${on.model}`, ...on.options.map((o) => `--option=${o}`), "--json"];
         const startedAt = Date.now();
         // T3 didn't list the title's threads first (`listed` false): only T3's own times then tell a thread this start
         // made from an older one.
         const noted = { title, before: (titled ?? []).map((t) => t.threadId), listed: titled !== null, at: startedAt };
         writeAttempt(launch.id, { ...noted, outcome: "running" });
-        const result = await found.e.run(argv, { timeoutMs: startTimeoutMs, cwd: launch.folder, env, cleanEnv: true, stdin: message });
+        const result = await found.e.run([...call.argv, ...args], { timeoutMs: startTimeoutMs, cwd: launch.folder, env, cleanEnv: true, stdin: message });
         // The message is never written down here: only the command and what T3 said.
-        ctx.startLog(launch.id, `${shown(argv.slice(1))} (in ${launch.folder}, the message on stdin)\nexit ${result.timedOut ? "timed out" : result.exitCode}\n${said(result).trim().slice(-2000)}`);
+        ctx.startLog(launch.id, `${shown(args)} (in ${launch.folder}, the message on stdin)\nexit ${result.timedOut ? "timed out" : result.exitCode}\n${said(result).trim().slice(-2000)}`);
         const thread = !result.timedOut && result.exitCode === 0 ? t3StartedThreadOf(result.stdout) : null;
         // How it ended decides whether a later Try again may take a thread it made: only when T3 didn't say.
         writeAttempt(launch.id, { ...noted, outcome: thread ? "started" : result.timedOut || result.exitCode === 0 ? "uncertain" : "refused", ...(result.timedOut ? { timedOut: true } : {}) });
@@ -663,7 +663,7 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
     remove: async (): Promise<LaunchHostResult> => nothing("T3 Code keeps its threads"),
     purge: async (): Promise<LaunchHostResult & { skipped?: string }> => ({ exitCode: 0, text: "", skipped: "T3 Code keeps its threads in its own state" }),
     attach: (): string | null => null,
-    terminal: (launch: InboxLaunchRecord): string => `cd ${shellQuote(launch.folder)}`,
+    terminal: (launch: InboxLaunchRecord): string => (ctx.platform === "win32" ? `Set-Location -LiteralPath ${powerShellLiteral(launch.folder)}` : `cd ${shellQuote(launch.folder)}`),
     // Its prompts wait in T3's own app.
     permissions: () => ({ sweep() {}, withdrawAll() {} }),
   } satisfies LaunchHost & { here(): Promise<{ installed: boolean; open: boolean }>; adopt(launch: InboxLaunchRecord, name: string, writer?: string): Promise<string | null>; settle(thread: string): Promise<"settled" | "refused" | "no_answer"> };

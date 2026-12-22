@@ -303,7 +303,7 @@ test("a home folder with non-ASCII letters, and an older server file left at a r
 /** The words each send carried, in the order they went. */
 const sentWords = (w: ReturnType<typeof world>) => w.fake.sends().map((call) => /reply-[\w]+/.exec(call.args[2]!)![0]);
 
-test("a reply still backing off is not passed, and hidden, by a later one in its thread", async () => {
+test("a reply still backing off goes before a later one in its thread, at once", async () => {
   let can = false;
   const w = world({ read: async (pids) => (can ? new Map(pids.map((pid) => [pid, new Set([A])])) : null) });
   const message = w.wrote(A);
@@ -315,10 +315,7 @@ test("a reply still backing off is not passed, and hidden, by a later one in its
   w.clock.t += 2_000;
   w.reply(message, "reply-second");
   await run.wake.sweep();
-  // Not one alone: both wait for the first one's turn.
-  expect(sentWords(w)).toEqual([]);
-  w.clock.t += 30_000;
-  await run.wake.sweep();
+  // The new one has the first tried again at once, before it.
   expect(sentWords(w)).toEqual(["reply-first", "reply-second"]);
 });
 

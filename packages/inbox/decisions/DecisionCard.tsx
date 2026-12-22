@@ -10,6 +10,7 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
+import type { PrototypeQuestion } from '../prototypes';
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
@@ -128,7 +129,7 @@ export interface DecisionCardProps {
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
   onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
-  onTryPrototype: (key: string) => void;
+  onTryPrototype: (key: string, question: PrototypeQuestion) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */
   fieldOpenRef: { current: (() => boolean) | null };
   /** A reply already took this answer (Previous reached it): drawn read only. */

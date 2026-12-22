@@ -168,6 +168,47 @@ describe("tags in a reply", () => {
     expect(wrong.status).toBe(422);
   });
 
+  test("the thread's own agent picked with @ too: the reply keeps whom the label names, and it is still one delivery, worded as without the pick", async () => {
+    const { server, client, project, infra } = await setup();
+    const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);
+    await poll(server, "ses-pi", "pi", infra);
+    const words = "@Fix login ship it.";
+    const picked = { host: "claude-code", session: "ses-owner", label: "Fix login" };
+    const send = async (body: Record<string, unknown>) => {
+      const answer = await reply(server, asked.message_id, { words, ...body });
+      expect(answer.status).toBe(200);
+      return ((await answer.json()) as { reply: InboxThread["messages"][number] }).reply;
+    };
+    const plain = await send({ idempotency_key: "k1" });
+    const [plainWake] = await poll(server, "ses-owner", "claude-code", project);
+    await delivered(server, "ses-owner", "claude-code", plain.id);
+    const sent = await send({ idempotency_key: "k2", recipient_tag: picked });
+    expect(plain).not.toHaveProperty("recipient_tag");
+    expect(sent.recipient_tag).toEqual(picked);
+    expect(sent.tags).toBeUndefined();
+
+    const wakes = await poll(server, "ses-owner", "claude-code", project);
+    expect(wakes).toHaveLength(1);
+    expect(inboxWakeText(wakes[0]!).replaceAll(sent.id, plain.id).replace(": 3 messages", ": 2 messages")).toBe(inboxWakeText(plainWake!));
+    await delivered(server, "ses-owner", "claude-code", sent.id);
+    expect(await poll(server, "ses-owner", "claude-code", project)).toEqual([]);
+    expect((await thread(server, asked.thread_id)).messages.at(-1)!.recipient_tag).toEqual(picked);
+    const read = await client.callTool({ name: "read_thread", arguments: { thread_id: asked.thread_id, agent_session: "ses-owner", format: "full" } });
+    expect(JSON.stringify(read)).not.toContain("recipient_tag");
+
+    // Named among `tags` by another client; and beside an agent that is tagged.
+    const both = await send({ idempotency_key: "k3", tags: [picked, { host: "pi", session: "ses-pi", label: "Pi" }] });
+    expect(both.recipient_tag).toEqual(picked);
+    expect(both.tags).toEqual([{ host: "pi", session: "ses-pi", label: "Pi", wakes: true }]);
+    // Another session's, or a label no message can keep: the reply goes without it.
+    expect(await send({ idempotency_key: "k4", recipient_tag: { ...picked, session: "ses-pi" } })).not.toHaveProperty("recipient_tag");
+    expect(await send({ idempotency_key: "k5", recipient_tag: { ...picked, label: "a\nb" } })).not.toHaveProperty("recipient_tag");
+    // Handed off: the words still name the agent it was taken from.
+    const handed = await send({ idempotency_key: "k6", recipient_tag: picked, tags: [{ host: "pi", session: "ses-pi", label: "Pi", mode: "handoff" }] });
+    expect(handed.to?.session).toBe("ses-pi");
+    expect(handed.recipient_tag).toEqual(picked);
+  });
+
   test("without tags, only the owner's read settles a plain reply (handoff \"multi-agent-thread-model\", failure 1)", async () => {
     const { server, client, project } = await setup();
     const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);

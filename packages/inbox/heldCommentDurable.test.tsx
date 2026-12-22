@@ -951,7 +951,7 @@ for (const arrives of [true, false]) {
       },
     });
     const wait = globalThis.setTimeout;
-    stub(globalThis, 'setTimeout', { value: (run: () => void, ms?: number) => wait(run, ms === 1000 ? 0 : ms), writable: true });
+    stub(globalThis, 'setTimeout', { value: (run: () => void, ms?: number) => wait(run, ms === 15_000 ? 0 : ms), writable: true });
     await typeInto(FILM_OTHER);
     await press();
     const second = posts[1]!.body.annotation as { images?: { path: string }[]; inboxVideo?: { time: number } };

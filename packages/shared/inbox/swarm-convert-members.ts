@@ -46,7 +46,8 @@ export function convertedSwarmWaiting(store: InboxStore, threadId: string): Swar
     if (author?.kind === "agent" && author.session && author.name && !wrote.has(author.session)) wrote.set(author.session, author.name);
   }
   const out = new Map<string, SwarmWaitingAgent>();
-  const add = (session: string, host: string | null, name: string | null | undefined, machine: string | null | undefined) => {
+  const add = (session: string, named: string | null, name: string | null | undefined, machine: string | null | undefined) => {
+    const host = named ?? store.hostOfSession(session);
     if (!out.has(session)) out.set(session, { session, host, name: name || wrote.get(session) || inboxAgentName({ kind: "agent", host, name: null }), machine: machine ?? null });
   };
   for (const id of ids.slice(from)) {

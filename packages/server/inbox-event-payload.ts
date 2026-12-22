@@ -1,9 +1,13 @@
 import { displayInboxSubject, type InboxLine, type InboxMessage } from "@plannotator/core/inbox-types";
 import { isStoredMessageLine, type InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
+import { withoutInboxStoreOnlyFields } from "@plannotator/shared/inbox/supersede-skips";
 
-// A message line as served: its subject as shown (one line, no leaked tool-call text), never as stored.
-const shownSubject = (record: InboxMessage): InboxMessage =>
-  record.subject ? { ...record, subject: displayInboxSubject(record.subject) } : record;
+// A message line as served: its subject as shown (one line, no leaked tool-call text), never as stored, and none of
+// the store's own fields: a window holds this record in place of a read, which leaves them out.
+const served = (record: InboxMessage): InboxMessage => {
+  const sent = withoutInboxStoreOnlyFields(record);
+  return sent.subject ? { ...sent, subject: displayInboxSubject(sent.subject) } : sent;
+};
 
 /** A store line as the event stream and the phone get it (`event: record`). */
 export function inboxEventPayload(store: InboxStore, line: InboxLine) {
@@ -18,7 +22,7 @@ export function inboxEventPayload(store: InboxStore, line: InboxLine) {
       // Its alert waits (do-it.ts): the thread is read again, and nothing rings until the line that lets it go.
       if (line.record.alert_held_until) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: line.record.thread_id };
       // `first` (additive): this line is the message's first, not a later rewrite (a look, a resolve, an Unarchive).
-      return { seq: line.seq, kind: line.kind, id: line.id, first: store.alertsOn(line), message: shownSubject(line.record) };
+      return { seq: line.seq, kind: line.kind, id: line.id, first: store.alertsOn(line), message: served(line.record) };
     }
     case "question":
       if (store.alertHeld(line.record.message_id)) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: store.threadOfMessage(line.record.message_id)! };

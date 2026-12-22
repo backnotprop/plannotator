@@ -564,7 +564,7 @@ describe('an agent the Inbox launched', () => {
     const { PLANNOTATOR_DATA_DIR: dataDir, ...plain } = flag.env
     const named = { ...plain, PLANNOTATOR_LAUNCH_DATA_DIR: dataDir }
     expect(await removalPrompt({ ...launched(), flag: { ...flag, env: named } })).toEqual(ALLOWED)
-    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: { ...named, PLANNOTATOR_DATA_DIR: '/other' } } })).toEqual(ALLOWED)
+    expect(await removalPrompt({ ...launched(), flag: { ...flag, env: { ...named, PLANNOTATOR_DATA_DIR: '/other', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' } } })).toEqual(ALLOWED)
     expect(await removalPrompt({ ...launched(), env: named, settings: { env: named }, flag: { ...flag, env: plain } })).toEqual(BENEATH)
     expect(await removalPrompt({ ...launched(), flag: { ...flag, env: { ...named, PLANNOTATOR_LAUNCH_DATA_DIR: 'relative/data' } } })).toEqual(BENEATH)
   })
