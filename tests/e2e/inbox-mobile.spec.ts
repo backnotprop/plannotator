@@ -415,7 +415,6 @@ for (const phone of [
       expect(await page.evaluate(() => window.location.hash)).toBe('');
 
       // The browser's own back (the iOS swipe, Android's back) does the same.
-      // (A thread with an open question: the ones read without one are folded under Quiet by now.)
       await page.locator(`.ib-mrow[data-thread-id="${world.threads.holding}"]`).click();
       await expect(page.locator('section.ib-pane')).toBeVisible();
       await page.goBack();

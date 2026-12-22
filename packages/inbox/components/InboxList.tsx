@@ -1,11 +1,10 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { GivenRowMarks, RowAvatar, RowProjectMark, useAvatarRow, useListAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { useQueueBar, type ListQueue } from '../decisions/useQueueBar';
 import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
@@ -77,7 +76,7 @@ export interface InboxListProps {
   /** Beside an open thread, a click on the list's edge hides the list (the thread in full screen); drag still resizes. Absent: the edge only resizes. */
   onHide?: () => void;
   title: string;
-  decisionQueue?: ListQueue;
+  decisionQueue?: ComponentProps<typeof QueueStart>;
   /** A tag shows its # before the title and its thread and project totals after it. */
   titleMark?: ReactNode;
   titleNote?: string | null;
@@ -99,10 +98,8 @@ export interface InboxListProps {
   selectedThreadId: string | null;
   /**
    * The held list's line (HeldNoticeLine.tsx `ListNotice`): how many (held.ts `heldNotice`) and what came (newsWords.ts),
-   * one line each, a long name cut with "…", the whole line then in a tooltip. `lands`: the
-   * groups its rows land in (held.ts `showLandsIn`); Show opens each one closed, as a click on its header does, so
-   * the rows it brings in are on screen (List has no groups to open). The line sticks to the list's top while
-   * it shows (listNewState.ts): held news has no other sign, and no pill.
+   * one line each, a long name cut with "…", the whole line then in a tooltip. The line sticks to the list's
+   * top while it shows (listNewState.ts): held news has no other sign, and no pill.
    */
   notice: ListNotice | null;
   /** The line for news outside a project or filter view: Show all goes to the whole Inbox (newsWords.ts). */
@@ -649,11 +646,11 @@ export function InboxList(props: InboxListProps) {
   const groups = useListGroups(props.rememberLook !== false);
   // The list's look options in its ⋮ menu (listLook.ts): smaller thread names on by default, the others off.
   const [look, setLook] = useListLook(props.rememberLook !== false);
-  // Grouped (the default) or List (listView.ts), this browser's choice in the same ⋮ menu; Recent activity (`sort.by`) draws List's one list whatever it is.
+  // Simple list or Agents (listView.ts), this browser's choice in the same ⋮ menu; Recent activity (`sort.by`) draws the one list whatever it is.
   const [view, setView] = useListView(props.rememberLook !== false);
   const asList = view === 'list' || props.sort?.by !== undefined;
   // Agents (agentsView/): its drawn rows (Select all picks only those), its Shows (each opens the agents rows land under).
-  const asAgents = view === 'agents' && !asList, [agentRows, setAgentRows] = useState<readonly string[] | null>(null), [shows, setShows] = useState(0);
+  const asAgents = !asList, [agentRows, setAgentRows] = useState<readonly string[] | null>(null), [shows, setShows] = useState(0);
   // The starred threads as pills above the list, or (off, the default) the sidebar's Starred section (starredPills.ts).
   const [starredAbove, setStarredAbove] = useStarredAbove(props.rememberLook !== false);
   const showArchived = useShowArchived();
@@ -669,7 +666,7 @@ export function InboxList(props: InboxListProps) {
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ tag: !!props.titleNote, sections, isOpen: (id) => (asList && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
-  const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: props.sort?.priority ? 'priority' : asList ? 'list' : asAgents ? 'agents' : 'groups', filter: titleQuery, picks: props.listFilter?.filter }); // A phone draws rows as they are scrolled to; a computer its first rows, then the rest.
+  const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: props.sort?.priority ? 'priority' : asList ? 'list' : 'agents', filter: titleQuery, picks: props.listFilter?.filter }); // A phone draws rows as they are scrolled to; a computer its first rows, then the rest.
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
     when: (event: KeyboardEvent) => {
@@ -776,8 +773,8 @@ export function InboxList(props: InboxListProps) {
   useLayoutEffect(() => {
     places.current = flat?.places ?? null;
   }, [flat]);
-  // List draws the Snoozed and Done bands as the groups do: folded, under the rows. Agents keeps Done rows under their agent.
-  const listBands = asList || asAgents ? visible.filter((s) => (asList ? foldedBand(s.id) : s.id === 'snoozed')) : null;
+  // List draws the Snoozed and Done bands folded, under the rows. Agents keeps Done rows under their agent.
+  const listBands = visible.filter((s) => (asList ? foldedBand(s.id) : s.id === 'snoozed'));
   // The band comes back folded: it shows only while something is snoozed, and each time it is new.
   const bandShown = visible.some((s) => s.id === 'snoozed');
   const resetGroup = groups.reset;
@@ -797,7 +794,7 @@ export function InboxList(props: InboxListProps) {
   // and width, whatever the row's state (hovered, its tooltip open or not yet mounted). A change inside `.ib-cq` that
   // breaks it must add what it depends on to `fitKey`, or the column keeps a stale width.
   const settled = besideThread === props.narrow;
-  const queueBar = useQueueBar(bodyRef, pick.on ? undefined : props.decisionQueue, sections, id => !asList && !asAgents && groups.state(id).open);
+  const queueBar = !pick.on && props.decisionQueue?.count ? props.decisionQueue : null;
   const closedKey = sections.map((section) => (groups.state(section.id).open ? '' : section.id)).join(',');
   // List draws every row but the Snoozed and Done bands' (no groups to close); the bands fold in both views.
   const counts = useMemo(() => openCountsOf(pinColumn && settled ? sections.filter((section) => !(asList ? foldedBand(section.id) && !groups.state(section.id).open : !groups.state(section.id).open)) : []),
@@ -829,12 +826,10 @@ export function InboxList(props: InboxListProps) {
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
   const holdShow = useShowHold(bodyRef); // Show never moves the reader (holdView.ts).
-  useStraightInShow(bodyRef, props.sections, asList || asAgents ? null : groups, () => asAgents && setShows((n) => n + 1)); // So does a straight-in arrival.
+  useStraightInShow(bodyRef, () => asAgents && setShows((n) => n + 1)); // So does a straight-in arrival.
   const showNew = () => {
     holdShow();
-    // The groups the rows land in open with the press (the owner, 2026-11-08), in the same render as the rows: closed, they would come in out of sight and Show would seem to do nothing.
-    const lands = props.notice?.lands;
-    if (lands && !asList && !asAgents) groups.open(lands); else if (asAgents) setShows((n) => n + 1);
+    if (asAgents) setShows((n) => n + 1);
     props.onShowNew();
   };
   // The row whose right-click menu is open: a muted background, as the project row's.
@@ -1081,8 +1076,8 @@ export function InboxList(props: InboxListProps) {
             </div>
           )}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
-          {/* List and Agents draw only the folded bands (Agents: Snoozed alone), under the rows as the groups draw them. */}
-          {(listBands ?? visible).map((section) => {
+          {/* List and Agents draw only the folded bands (Agents: Snoozed alone), under the rows. */}
+          {listBands.map((section) => {
             const state = groups.state(section.id);
             const open = state.open;
             // Closed, with something new inside since: the count goes bold. The group never opens by itself.
@@ -1101,7 +1096,7 @@ export function InboxList(props: InboxListProps) {
                     groups.toggle(section.id);
                   }}
                 >
-                  {section.id === 'waiting' && queueBar ? 'Threads waiting' : section.label}{' '}
+                  {section.label}{' '}
                   <span className="ib-n" data-new={fresh ? '' : undefined}>
                     <BandCount section={section} flat={asList} />
                     {fresh && <span className="ib-sr">, new since closed</span>}

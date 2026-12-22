@@ -357,10 +357,10 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   change(
     "read",
     "threads/:id/read",
-    "Mark read: it leaves the top for Quiet. Its questions stay open for the person. --undo moves it back.",
+    "Mark read. Its questions stay open for the person. --undo marks it unread again.",
     "read msg_01JZ…",
     () => ({}),
-    (ref, a) => (a.flags.has("--undo") ? `Moved ${labelOf(ref)} back.` : `Marked ${labelOf(ref)} read.`),
+    (ref, a) => (a.flags.has("--undo") ? `Marked ${labelOf(ref)} unread.` : `Marked ${labelOf(ref)} read.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? line(ctx, `read ${id(ref)}`) : line(ctx, `read ${id(ref)} --undo`)),
     (_t, a) => ({ unread: a.flags.has("--undo") }),
     (ref, a) => (a.flags.has("--undo") ? (ref.row.read_at ? null : `${labelOf(ref)} is not marked read.`) : ref.row.read_at ? `${labelOf(ref)} is already marked read.` : null),

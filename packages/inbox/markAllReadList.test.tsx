@@ -1,5 +1,5 @@
 /**
- * Mark all as read and Archive all on the window's own InboxList (markAllRead.ts): a group band's menu (a right-click,
+ * Mark all as read and Archive all on the window's own InboxList (markAllRead.ts): a folded band's menu (a right-click,
  * Shift+F10 on the focused band, a finger held on it; a sheet on a phone) offers them for that band's rows only, never
  * a snoozed one, each only where it has something to take; a band with nothing to take keeps the browser's own menu;
  * neither the right-click nor the hold toggles the band; no band menu while picking. The list's ⋮ offers "Mark all as
@@ -69,8 +69,10 @@ function row(id: string, over: Partial<InboxListRow> = {}): InboxListRow {
 const SNOOZED = { until: '2099-01-01T00:00:00.000Z', at: AGO } as InboxListRow['snoozed'];
 const SECTIONS: InboxListSection[] = [
   { id: 'waiting', label: 'Waiting on you', threads: [row('w1', { section: 'waiting', unseen: 0, questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 } })] },
-  { id: 'new', label: 'New since you looked', threads: [row('n1'), row('n2', { snoozed: SNOOZED }), row('n3')] },
+  { id: 'new', label: 'New since you looked', threads: [row('n1')] },
   { id: 'snoozed', label: 'Snoozed', threads: [row('z1', { snoozed: SNOOZED })] },
+  { id: 'shipping', label: 'Shipping', threads: [row('s1')] },
+  { id: 'done', label: 'Done', threads: [row('d1'), row('d2', { snoozed: SNOOZED }), row('d3')] },
 ];
 
 const calls: { via: 'all' | 'picks' | 'archive'; ids: string[] }[] = [];
@@ -139,25 +141,25 @@ test.skipIf(!hasDom)('a right-click on a band: Mark all as read and Archive all 
   if (!hasDom) return;
   calls.length = 0;
   draw();
-  const expanded = band('new').getAttribute('aria-expanded');
-  const event = await rightClick(band('new').querySelector('.ib-n')!);
+  const expanded = band('done').getAttribute('aria-expanded');
+  const event = await rightClick(band('done').querySelector('.ib-n')!);
   expect(event.defaultPrevented).toBe(true);
-  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('new');
-  expect(bandMenu()?.getAttribute('aria-label')).toBe('New since you looked');
+  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('done');
+  expect(bandMenu()?.getAttribute('aria-label')).toBe('Done');
   expect(bandItems()).toEqual(['Mark all as read', 'Archive all']);
-  expect(band('new').getAttribute('aria-expanded')).toBe(expanded);
+  expect(band('done').getAttribute('aria-expanded')).toBe(expanded);
   // The band keeps its look while its menu is open, as a row does.
-  expect(band('new').hasAttribute('data-menu')).toBe(true);
+  expect(band('done').hasAttribute('data-menu')).toBe(true);
   act(() => bandMenu()!.querySelector<HTMLElement>('[data-band-action="read"]')!.click());
   await settle();
-  expect(calls).toEqual([{ via: 'all', ids: ['n1', 'n3'] }]);
-  expect(band('new').hasAttribute('data-menu')).toBe(false);
+  expect(calls).toEqual([{ via: 'all', ids: ['d1', 'd3'] }]);
+  expect(band('done').hasAttribute('data-menu')).toBe(false);
   // Another band's menu is its own rows'.
-  await rightClick(band('waiting'));
+  await rightClick(band('shipping'));
   act(() => bandMenu()!.querySelector<HTMLElement>('[data-band-action="archive"]')!.click());
   await settle();
-  expect(calls).toEqual([{ via: 'all', ids: ['n1', 'n3'] }, { via: 'archive', ids: ['w1'] }]);
-  expect(band('waiting').getAttribute('aria-expanded')).toBe('true');
+  expect(calls).toEqual([{ via: 'all', ids: ['d1', 'd3'] }, { via: 'archive', ids: ['s1'] }]);
+  expect(band('shipping').getAttribute('aria-expanded')).toBe('false');
 });
 
 test.skipIf(!hasDom)('a band with nothing to take (Snoozed) has no menu: the browser keeps its own; it names no menu key; no band says it opens a menu (Enter toggles it)', async () => {
@@ -167,47 +169,47 @@ test.skipIf(!hasDom)('a band with nothing to take (Snoozed) has no menu: the bro
   expect(event.defaultPrevented).toBe(false);
   expect(bandMenu()).toBeNull();
   expect(band('snoozed').hasAttribute('aria-keyshortcuts')).toBe(false);
-  expect(band('new').getAttribute('aria-keyshortcuts')).toBe('Shift+F10');
-  expect([band('new'), band('waiting'), band('snoozed')].some((el) => el.hasAttribute('aria-haspopup'))).toBe(false);
+  expect(band('done').getAttribute('aria-keyshortcuts')).toBe('Shift+F10');
+  expect([band('done'), band('shipping'), band('snoozed')].some((el) => el.hasAttribute('aria-haspopup'))).toBe(false);
 });
 
 test.skipIf(!hasDom)('Shift+F10 on the focused band opens its menu; Escape puts focus back on the band', async () => {
   if (!hasDom) return;
   draw();
-  act(() => band('new').focus());
-  act(() => void band('new').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })));
+  act(() => band('done').focus());
+  act(() => void band('done').dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })));
   await settle();
-  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('new');
+  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('done');
   await closeMenu();
   expect(bandMenu()).toBeNull();
-  expectFocusOn(band('new'), 'the New band');
+  expectFocusOn(band('done'), 'the Done band');
 });
 
 test.skipIf(!hasDom)('a finger held on a band opens its menu as a sheet on a phone; the lift neither toggles the band nor picks an item', async () => {
   if (!hasDom) return;
   calls.length = 0;
   draw(false, SECTIONS, true);
-  const expanded = band('new').getAttribute('aria-expanded');
-  touch(band('new'), 'touchstart');
+  const expanded = band('done').getAttribute('aria-expanded');
+  touch(band('done'), 'touchstart');
   await act(async () => void (await new Promise((r) => setTimeout(r, LONG_PRESS_MS + 80))));
-  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('new');
+  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('done');
   expect(bandMenu()!.closest('[data-phone]')).not.toBeNull();
-  expect(bandMenu()!.querySelector('.ib-pm-title')?.textContent).toBe('New since you looked');
-  const lift = touch(band('new'), 'touchend');
+  expect(bandMenu()!.querySelector('.ib-pm-title')?.textContent).toBe('Done');
+  const lift = touch(band('done'), 'touchend');
   expect(lift.defaultPrevented).toBe(true);
   // The click a browser sends after the lift, on the band: swallowed.
   const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
-  act(() => void band('new').dispatchEvent(click));
+  act(() => void band('done').dispatchEvent(click));
   expect(click.defaultPrevented).toBe(true);
-  expect(band('new').getAttribute('aria-expanded')).toBe(expanded);
+  expect(band('done').getAttribute('aria-expanded')).toBe(expanded);
   expect(calls).toEqual([]);
   // A tap is a tap: once the hold is over, a tap on the band toggles it.
   await act(async () => void (await new Promise((r) => setTimeout(r, 450))));
   await closeMenu();
-  touch(band('new'), 'touchstart');
-  touch(band('new'), 'touchend');
-  act(() => band('new').click());
-  expect(band('new').getAttribute('aria-expanded')).not.toBe(expanded);
+  touch(band('done'), 'touchstart');
+  touch(band('done'), 'touchend');
+  act(() => band('done').click());
+  expect(band('done').getAttribute('aria-expanded')).not.toBe(expanded);
   expect(bandMenu()).toBeNull();
 });
 
@@ -216,12 +218,12 @@ test.skipIf(!hasDom)('while picking a band has no menu (its box is the picks’)
   draw();
   act(() => void rowEl('n1').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
   expect(host!.querySelector('[data-pick-bar]')).not.toBeNull();
-  const event = await rightClick(band('new'));
+  const event = await rightClick(band('done'));
   expect(event.defaultPrevented).toBe(false);
   expect(bandMenu()).toBeNull();
   act(() => host!.querySelector<HTMLButtonElement>('[data-pick-done]')!.click());
-  await rightClick(band('new'));
-  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('new');
+  await rightClick(band('done'));
+  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('done');
 });
 
 /** Waits in real time (the hold's timers are real ones). */
@@ -292,19 +294,19 @@ async function fingerOn(el: Element, holdMs: number, { moveTo, click = !moveTo }
 test.skipIf(!hasDom)('a right-click anywhere on a band (the band itself, its count, its chevron) opens its menu and never toggles it; a left click anywhere on it toggles it', async () => {
   if (!hasDom) return;
   draw();
-  for (const [part, el] of bandParts('new')) {
-    const expanded = band('new').getAttribute('aria-expanded');
+  for (const [part, el] of bandParts('done')) {
+    const expanded = band('done').getAttribute('aria-expanded');
     const event = mouseRight(el);
     await settle();
-    expect([part, event.defaultPrevented, bandMenu()?.getAttribute('data-band-menu')]).toEqual([part, true, 'new']);
-    expect([part, band('new').getAttribute('aria-expanded')]).toEqual([part, expanded]);
+    expect([part, event.defaultPrevented, bandMenu()?.getAttribute('data-band-menu')]).toEqual([part, true, 'done']);
+    expect([part, band('done').getAttribute('aria-expanded')]).toEqual([part, expanded]);
     await closeMenu();
   }
-  for (const [part, el] of bandParts('new')) {
-    const expanded = band('new').getAttribute('aria-expanded');
+  for (const [part, el] of bandParts('done')) {
+    const expanded = band('done').getAttribute('aria-expanded');
     mouseLeft(el);
     await settle();
-    expect([part, band('new').getAttribute('aria-expanded')]).toEqual([part, expanded === 'true' ? 'false' : 'true']);
+    expect([part, band('done').getAttribute('aria-expanded')]).toEqual([part, expanded === 'true' ? 'false' : 'true']);
     expect(bandMenu()).toBeNull();
   }
 });
@@ -314,19 +316,19 @@ test.skipIf(!hasDom)('a phone: a tap on a band toggles it at its click, with not
   draw(false, SECTIONS, true);
   // The rows and the bands share one menu and one hold: the trigger's LONG_PRESS_MS (450 ms).
   expect(LONG_PRESS_MS).toBe(450);
-  const expanded = band('new').getAttribute('aria-expanded');
-  const tap = await fingerOn(band('new'), 90);
+  const expanded = band('done').getAttribute('aria-expanded');
+  const tap = await fingerOn(band('done'), 90);
   // Nothing cancels the browser's own click (a cancelled touchstart or touchend would), and the click toggles at once.
   expect(tap.start.defaultPrevented).toBe(false);
   expect(tap.end.defaultPrevented).toBe(false);
   expect(tap.clicked!.defaultPrevented).toBe(false);
-  expect(band('new').getAttribute('aria-expanded')).not.toBe(expanded);
+  expect(band('done').getAttribute('aria-expanded')).not.toBe(expanded);
   await wait(LONG_PRESS_MS + 100);
   expect(bandMenu()).toBeNull();
   // Just short of the hold: still a tap.
-  const short = await fingerOn(band('new'), LONG_PRESS_MS - 120);
+  const short = await fingerOn(band('done'), LONG_PRESS_MS - 120);
   expect(short.clicked!.defaultPrevented).toBe(false);
-  expect(band('new').getAttribute('aria-expanded')).toBe(expanded);
+  expect(band('done').getAttribute('aria-expanded')).toBe(expanded);
   await wait(200);
   expect(bandMenu()).toBeNull();
 });
@@ -335,12 +337,12 @@ test.skipIf(!hasDom)('a phone: a hold opens the sheet and its lift does not togg
   if (!hasDom) return;
   calls.length = 0;
   draw(false, SECTIONS, true);
-  const expanded = band('new').getAttribute('aria-expanded');
-  const hold = await fingerOn(band('new'), LONG_PRESS_MS + 120);
-  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('new');
+  const expanded = band('done').getAttribute('aria-expanded');
+  const hold = await fingerOn(band('done'), LONG_PRESS_MS + 120);
+  expect(bandMenu()?.getAttribute('data-band-menu')).toBe('done');
   expect(bandMenu()!.closest('[data-phone]')).not.toBeNull();
   expect(hold.clicked!.defaultPrevented).toBe(true);
-  expect(band('new').getAttribute('aria-expanded')).toBe(expanded);
+  expect(band('done').getAttribute('aria-expanded')).toBe(expanded);
   expect(calls).toEqual([]);
   // A tap outside the sheet (on the page under its scrim) closes it.
   await wait(150);
@@ -349,25 +351,25 @@ test.skipIf(!hasDom)('a phone: a hold opens the sheet and its lift does not togg
   expect(bandMenu()).toBeNull();
   expect(calls).toEqual([]);
   // The very next tap on the band is a tap again.
-  const tap = await fingerOn(band('new'), 80);
+  const tap = await fingerOn(band('done'), 80);
   expect(tap.clicked!.defaultPrevented).toBe(false);
-  expect(band('new').getAttribute('aria-expanded')).not.toBe(expanded);
+  expect(band('done').getAttribute('aria-expanded')).not.toBe(expanded);
   expect(bandMenu()).toBeNull();
 });
 
 test.skipIf(!hasDom)('a phone: a finger that moves (a scroll) opens nothing and toggles nothing, however long it stays; a quick double tap opens no sheet', async () => {
   if (!hasDom) return;
   draw(false, SECTIONS, true);
-  const expanded = band('new').getAttribute('aria-expanded');
+  const expanded = band('done').getAttribute('aria-expanded');
   // Down on the band, then the list scrolls under it: past the slop, held well past the hold's time.
-  await fingerOn(band('new'), LONG_PRESS_MS + 300, { moveTo: [40, 60] });
+  await fingerOn(band('done'), LONG_PRESS_MS + 300, { moveTo: [40, 60] });
   expect(bandMenu()).toBeNull();
-  expect(band('new').getAttribute('aria-expanded')).toBe(expanded);
+  expect(band('done').getAttribute('aria-expanded')).toBe(expanded);
   // Two quick taps: each is a tap (as on main, the band toggles twice), and no sheet comes after.
-  await fingerOn(band('new'), 70);
+  await fingerOn(band('done'), 70);
   await wait(60);
-  await fingerOn(band('new'), 70);
-  expect(band('new').getAttribute('aria-expanded')).toBe(expanded);
+  await fingerOn(band('done'), 70);
+  expect(band('done').getAttribute('aria-expanded')).toBe(expanded);
   await wait(LONG_PRESS_MS + 100);
   expect(bandMenu()).toBeNull();
 });
@@ -381,7 +383,7 @@ test.skipIf(!hasDom)('the list ⋮: "Mark all as read" right after "Select threa
   expect(labels.indexOf('Mark all as read')).toBe(labels.indexOf('Select threads') + 1);
   act(() => menu.querySelector<HTMLElement>('[data-list-mark-all-read]')!.click());
   await settle();
-  expect(calls).toEqual([{ via: 'all', ids: ['w1', 'n1', 'n3'] }]);
+  expect(calls).toEqual([{ via: 'all', ids: ['w1', 'n1', 's1', 'd1', 'd3'] }]);
 });
 
 test.skipIf(!hasDom)('the picks’ bar: Mark read is its own button and not in its ⋯; beside an open thread it stays in the ⋯', async () => {
@@ -437,7 +439,7 @@ test.skipIf(!hasDom)('the picks’ bar with no room for the whole line (measured
     await settle();
     // Wider: the next pick measures again and Mark read is the bar's own button.
     column = 640;
-    act(() => void rowEl('n3').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
+    act(() => void rowEl('w1').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
     expect(host!.querySelector('[data-pick-bar] > [data-bulk-action="read"]')).not.toBeNull();
   } finally {
     if (sw) Object.defineProperty(proto, 'scrollWidth', sw);

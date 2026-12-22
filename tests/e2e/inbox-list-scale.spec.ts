@@ -230,9 +230,6 @@ test('every one of the 1,500 rows is in the document in the list’s order, so f
   await expect(row(1400)).not.toBeInViewport();
   expect(await body().evaluate((el, words) => el.textContent?.includes(words) ?? false, subjectOf(1400))).toBe(true);
   await expect(row(1400)).toContainText(subjectOf(1400));
-  // Quiet is folded: its band is drawn, its rows are not.
-  await expect(page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band')).toHaveCount(1);
-  await expect(page.locator('.ib-lbody [data-section-id="quiet"] [data-thread-id]')).toHaveCount(0);
 });
 
 // Before any thread opens. Home and End go to the first and last row that has a box (listKeys.ts `listStops`

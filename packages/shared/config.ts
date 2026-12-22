@@ -597,11 +597,6 @@ export interface PlannotatorConfig {
    * "inbox-list-options-intro") moves under `before`. `shownAt` once a page on this computer claimed it
    * (`POST /api/inbox/list-intro`, a compare-and-set): once per machine and version. No `version`: version 1.
    */
-  /**
-   * The Inbox's start view (packages/inbox/simpleIntro.ts): "list" for an Inbox new when it was stamped, "grouped" for
-   * one already in use. Written once by the Inbox; a browser that picked no view draws it.
-   */
-  inboxListStart?: "list" | "grouped";
   inboxListIntro?: { dueAt?: string; shownAt?: string; version?: number; before?: { dueAt?: string; shownAt?: string } };
   /**
    * Inbox voice dictation (approval "inbox-voice"), off unless turned on. Written by Settings → Voice and the
@@ -623,8 +618,8 @@ export interface PlannotatorConfig {
    */
   inboxSnoozeIntro?: { firstUseAt?: string; snoozedAt?: string; shownAt?: string };
   /**
-   * The one-time Priority dialog (reveals.ts `priority`; packages/server/inbox-priority-intro.ts). `usedAt`: the person
-   * added a thread to Priority on this machine, so the dialog never shows; inbox/priority.json cannot say so, it deletes
+   * Retired with the one-time Priority dialog (2026-12-21), kept for older builds on the same data. `usedAt`: the person
+   * added a thread to Priority on this machine; inbox/priority.json cannot say so, it deletes
    * itself with its last entry. Its claim is the line's (`inboxReveals.priority`).
    */
   inboxPriorityIntro?: { usedAt?: string };
@@ -864,7 +859,7 @@ export interface PlannotatorConfig {
     personal_agents?: { shownAt?: string; key?: string };
     /**
      * The Priority dialog (reveals.ts `priority`): claimed once, as the Board's; nothing to turn on. `dueAt`: the first
-     * release start that knew it; it is never due on that local day (packages/server/inbox-priority-intro.ts).
+     * release start that knew it; it is never due on that local day (retired 2026-12-21).
      */
     priority?: { shownAt?: string; key?: string; dueAt?: string };
     /** The Bro mode offer (approval "bro-mode"): claimed once, as the Board's. */

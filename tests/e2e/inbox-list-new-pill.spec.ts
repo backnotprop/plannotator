@@ -312,7 +312,7 @@ test('at rest the bar covers no row and shows no pill; it stays stuck while the 
   }
 });
 
-test('a 390 px phone: the bar sticks above the sticky group header; after Show the pill is above the bottom edge with a 44 px target, and a tap brings the row into view', async ({ browser }: { browser: Browser }) => {
+test('a 390 px phone: the bar sticks; after Show the pill is above the bottom edge with a 44 px target, and a tap brings the row into view', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ ...devices['iPhone 15'], viewport: { width: 390, height: 844 } });
   try {
     const page = await context.newPage();
@@ -321,15 +321,6 @@ test('a 390 px phone: the bar sticks above the sticky group header; after Show t
     await expect(line(page)).toContainText(/^New from Claude Code: “Fresh update \d+”/);
     await barStuck(page);
     await expect(pill(page)).toHaveAttribute('data-off', '');
-    // The group header stuck at the top sits under the bar, not behind it.
-    const bar = await placeIn(page, '[data-held-bar]');
-    const stuckBand = await page.evaluate(() => {
-      const box = document.querySelector('.ib-listcol .ib-lbody')!.getBoundingClientRect();
-      const tops = [...document.querySelectorAll<HTMLElement>('.ib-lbody .ib-band')].map((band) => band.getBoundingClientRect().top - box.top).filter((top) => top >= 0);
-      return Math.min(...tops);
-    });
-    expect(stuckBand).toBeGreaterThanOrEqual(bar.top + bar.height - 1);
-
     await line(page).tap();
     await expect(line(page)).toHaveCount(0);
     await expect(pill(page)).not.toHaveAttribute('data-off', '');

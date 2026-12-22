@@ -13,7 +13,7 @@ import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/c
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
 import { appliedFilter, filterListSections, localDay, pickCount, useListFilter } from '../listFilter';
-import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, showLandsIn, waitingCount, type OpenThread } from '../held';
+import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
@@ -216,13 +216,11 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const heldNews = shown && latest ? heldNotice(filterShown(shown), filterLatest(noticeGroups), openedHere.current, heldOpen(), projectNames) : null;
   // What the line says (heldLines.ts): what came here, and in a project or filter view what came elsewhere.
   const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, viewLatest: filterLatest, scope: scoped ? filterList : null, openedHere: openedHere.current, open: heldOpen(), names: projectNames }) : null;
-  // Show opens the groups the rows it brings in land in (held.ts showLandsIn), so they are on screen.
   const notice =
     shown && ((heldNews?.text && lines?.here) || lines?.elsewhere)
       ? {
           count: heldNews?.text ? heldNews.count : 0,
           project: heldNews?.project ?? null,
-          lands: showLandsIn(filterShown(shown), filterLatest(noticeGroups)),
           here: heldNews?.text ? (lines?.here ?? null) : null,
           elsewhere: lines?.elsewhere ?? null,
         }

@@ -195,7 +195,7 @@ test('the list edges: shown only while a row is carried; Priority, Archive and Q
   await carryTo(page, centre(await settledBox(place(page, 'quiet'))));
   await expect(place(page, 'quiet')).toHaveAttribute('data-hot', '');
   await page.mouse.up();
-  await expect(toast(page)).toContainText(/Marked read|Moved to Quiet/);
+  await expect(toast(page)).toContainText('Marked read');
   await expect.poll(async () => (await onServer(page, off, first))?.read ?? false).toBe(true);
   await toast(page).locator('[data-toast-undo]').click();
   await expect.poll(async () => (await onServer(page, off, first))?.read ?? true).toBe(false);
