@@ -263,13 +263,20 @@ function layOut(body: HTMLElement): { scrollTop: () => number } {
 
 const placeOf = (el: HTMLElement, id: string) => el.querySelector(`[data-thread-id="${id}"]`)!.getBoundingClientRect().top;
 
-test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no row; a second line neither; at the top it takes its place above the rows', () => {
+/** The person's scroll is over: until then a held shift is not written to the scroll position. */
+async function still(body: HTMLElement) {
+  body.dispatchEvent(new Event('scroll'));
+  await act(async () => void (await new Promise((done) => setTimeout(done, 200))));
+}
+
+test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no row; a second line neither; at the top it takes its place above the rows', async () => {
   const el = render({ sections: ROWS });
   const body = el.querySelector<HTMLElement>('.ib-lbody')!;
   const box = layOut(body);
   // Drawn once more now that the page has sizes, as a browser's first draw does.
   act(() => draw({ sections: ROWS.map((s) => ({ ...s, threads: [...s.threads] })) }));
   body.scrollTop = 300;
+  await still(body);
   const before = placeOf(el, 't5');
   act(() => draw({ sections: ROWS, here: REPLY, onShowAll: () => {} }));
   expect(el.querySelector('[data-held-bar]')).not.toBeNull();
@@ -285,6 +292,7 @@ test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no 
 
   // At the very top the bar is drawn above the rows, covering none: the rows move down by its height.
   body.scrollTop = 0;
+  await still(body);
   act(() => draw({ sections: ROWS, here: REPLY }));
   expect(box.scrollTop()).toBe(0);
   expect(placeOf(el, 't0')).toBe(50);

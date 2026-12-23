@@ -153,20 +153,20 @@ const around = (on: Page) =>
   on.evaluate(() => {
     const el = document.querySelector('.ib-listcol .ib-lbody')!;
     const box = el.getBoundingClientRect();
-    const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('.ib-group [data-row]')!;
-    const above = [...el.querySelectorAll('.ib-group [data-row]')].filter((r) => r.getBoundingClientRect().bottom < box.top).map((r) => r.getAttribute('data-row')!);
-    return { id: row.getAttribute('data-row')!, top: row.getBoundingClientRect().top - box.top, above: above.slice(1).slice(-3) };
+    const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('.ib-group [data-item]')!;
+    const above = [...el.querySelectorAll('.ib-group [data-item]')].filter((r) => r.getBoundingClientRect().bottom < box.top).map((r) => r.getAttribute('data-item')!);
+    return { id: row.getAttribute('data-item')!, top: row.getBoundingClientRect().top - box.top, above: above.slice(1).slice(-3) };
   });
 const topIn = (on: Page, id: string) => on.evaluate((id) => {
   const el = document.querySelector('.ib-listcol .ib-lbody')!;
-  return (el.querySelector(`.ib-group [data-row="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top;
+  return (el.querySelector(`.ib-group [data-item="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top;
 }, id);
 /** Where the first row sits with the list at its top. */
 const firstTop = (on: Page) => on.evaluate(async () => {
   const el = document.querySelector('.ib-listcol .ib-lbody')!;
   el.scrollTop = 0;
   await new Promise((done) => setTimeout(done, 500));
-  return el.querySelector('.ib-group [data-row]')!.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  return el.querySelector('.ib-group [data-item]')!.getBoundingClientRect().top - el.getBoundingClientRect().top;
 });
 /** A finger's event on the middle row, sent by script: both engines, and on that row even once it left the page. */
 const finger = (on: Page, type: 'touchstart' | 'touchend') =>
@@ -179,14 +179,19 @@ const finger = (on: Page, type: 'touchstart' | 'touchend') =>
     const down = type === 'touchstart' ? [touch] : [];
     target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: down, targetTouches: down, changedTouches: [touch] }));
   }, type);
-/** Safari's bounce past the top: the page reads a scroll position under 0 until it ends. */
-const bounce = (on: Page, past: number) =>
-  on.evaluate((past) => {
+/** Safari's bounce past the top: until it ends the page hears scroll after scroll at a position under 0. */
+const bounce = (on: Page, going: boolean) =>
+  on.evaluate((going) => {
+    const w = window as unknown as { __bounce?: ReturnType<typeof setInterval> };
     const el = document.querySelector('.ib-listcol .ib-lbody') as HTMLElement;
-    if (past) Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => -past, set: () => {} });
-    else delete (el as { scrollTop?: number }).scrollTop;
+    let past = 60;
+    clearInterval(w.__bounce);
+    if (going) {
+      Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => -past, set: () => {} });
+      w.__bounce = setInterval(() => ((past = past === 60 ? 59 : 60), el.dispatchEvent(new Event('scroll'))), 30);
+    } else delete (el as { scrollTop?: number }).scrollTop;
     el.dispatchEvent(new Event('scroll'));
-  }, past);
+  }, going);
 
 test('the list is as tall in its first frame as it stays, and holds a few screens of rows', async () => {
   await open();
@@ -405,11 +410,11 @@ test('another view starts at its top', async () => {
 });
 
 test('on a phone, threads leaving above a finger move no row and leave no hole at the top', async ({ browser }) => {
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 3, reducedMotion: 'reduce' });
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, reducedMotion: 'reduce' });
   try {
     const on = await phone.newPage();
     await on.goto(world.url + '/');
-    await expect(on.locator('.ib-lbody .ib-group [data-row]').first()).toBeVisible({ timeout: 30_000 });
+    await expect(on.locator('.ib-lbody .ib-group [data-item]').first()).toBeVisible({ timeout: 30_000 });
     await on.waitForTimeout(400);
     const errors: string[] = [];
     on.on('pageerror', (error) => errors.push(error.message));
@@ -457,9 +462,10 @@ test('a change while the list bounces past its top leaves it at its top', async 
   await rested();
   const top = await firstTop(page);
   const far = (await body().evaluate((el) => [...el.querySelectorAll('.ib-group [data-row]')].at(-3)!.getAttribute('data-row')))!;
-  await bounce(page, 60);
+  await bounce(page, true);
+  await page.waitForTimeout(100);
   await leave(page, [far]);
-  await bounce(page, 0);
+  await bounce(page, false);
   await rested();
   expect(await body().evaluate((el) => el.scrollTop)).toBe(0);
   const first = await body().evaluate((el) => el.querySelector('.ib-group [data-row]')!.getBoundingClientRect().top - el.getBoundingClientRect().top);
@@ -523,7 +529,8 @@ test('random steps: never a blank, never more than a few screens, and the row be
       if (does === 'scroll') await body().evaluate((el, share) => void (el.scrollTop = el.clientHeight + share * (el.scrollHeight - 3 * el.clientHeight)), share);
       else if (does === 'news') {
         await agent.send({ project_path: project, subject: `Fresh update ${step}`, body: 'Finished. Nothing to answer.' });
-        holds = true;
+        // At the very top the bar takes its place above the rows.
+        holds = (await body().evaluate((el) => el.scrollTop)) > 0;
       } else if (does === 'show') {
         if ((await bar.count()) === 0) continue;
         // The mouse itself: Playwright's click first scrolls its target into view, which moves WebKit's list under a stuck bar.
@@ -547,20 +554,23 @@ test('random steps: never a blank, never more than a few screens, and the row be
         await expect(pane, at).toHaveCount(1);
         holds = true;
       } else if (does === 'finger') {
+        // Beside an open thread nothing leaves the list.
         const { above } = await around(page);
-        if (!above.length) continue;
+        if (!above.length || (await pane.count()) > 0) continue;
         await finger(page, 'touchstart');
         await leave(page, above);
         await finger(page, 'touchend');
         holds = true;
       } else if (does === 'bounce') {
+        if ((await pane.count()) > 0) continue;
         await body().evaluate((el) => void (el.scrollTop = 0));
         await rested();
         from = (await reading())!;
         const far = (await body().evaluate((el) => [...el.querySelectorAll('.ib-group [data-row]')].at(-3)!.getAttribute('data-row')))!;
-        await bounce(page, 60);
+        await bounce(page, true);
+        await page.waitForTimeout(100);
         await leave(page, [far]);
-        await bounce(page, 0);
+        await bounce(page, false);
         holds = true;
       } else if (does === 'back') {
         if ((await pane.count()) === 0) continue;
