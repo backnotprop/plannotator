@@ -10,8 +10,8 @@ const agent = new Agent({ keepAlive: true });
 const later = (fn: () => void) => void setTimeout(fn, half);
 const server = createSecureServer({ key: readFileSync(`${dir}/key.pem`), cert: readFileSync(`${dir}/cert.pem`), allowHTTP1: true, ...(h1 ? { ALPNProtocols: ["http/1.1"] } : {}) }, (req, res) => {
   const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith(":") && name !== "connection"));
-  headers.host = to.host;
-  if (headers.origin) headers.origin = to.origin;
+  headers.host = `localhost:${to.port}`;
+  if (headers.origin) headers.origin = `http://localhost:${to.port}`;
   if (headers.referer) headers.referer = `${to.origin}/`;
   const body: Buffer[] = [];
   req.on("data", (chunk: Buffer) => body.push(chunk));

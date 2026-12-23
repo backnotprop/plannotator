@@ -15,6 +15,8 @@ jobs:
           - { name: fair, args: "--agents 5,20 --views list --kinds 10 --agents-in-view", preset: small }
           - { name: fair-status, args: "--agents 5,20 --views list --kinds 10 --agents-in-view --status", preset: small }
           - { name: fair-started, args: "--agents 5 --kinds 10 --agents-in-view --status --launch --started", preset: medium }
+          - { name: tls-h2, args: "--agents 5,20 --seconds 90 --tls .local/tls --rtt 6" }
+          - { name: tls-h1, args: "--agents 5,20 --seconds 90 --tls .local/tls --rtt 6 --h1" }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45

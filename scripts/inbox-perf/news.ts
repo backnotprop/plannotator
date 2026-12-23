@@ -65,7 +65,8 @@ return { proc, ...(JSON.parse(readFileSync(`${ready}.ready`, "utf8")) as { port:
 const { proc, port, token } = await serve(dataDir, "loop", why);
 const base = `http://127.0.0.1:${port}`;
 const node = Bun.which("node")!;
-let origin = base;
+// The Inbox sends 127.0.0.1 on to localhost.
+let origin = `http://localhost:${port}`;
 let proxy: ReturnType<typeof Bun.spawn> | null = null;
 if (flag("--tls")) {
   proxy = Bun.spawn([node, "--no-warnings", join(import.meta.dir, "news-proxy.ts"), base, resolve(flag("--tls")!), flag("--rtt") ?? "0", ...(has("--h1") ? ["h1"] : [])], { stdout: "pipe", stderr: "inherit" });
@@ -123,7 +124,10 @@ interface Worker { at: Place; session: string; host: string; folder: string; thr
 const startedRows = own.filter((row) => row.launch !== undefined || row.thread_name?.startsWith("task-")).filter((row) => row.addressee?.host === "claude-code" && !row.addressee.session.startsWith("launch:"));
 const startWorker = async (n: number, at: Place = here, name = "news"): Promise<Worker> => {
   const { tool, bridge } = at;
-  const session = `${name}-agent-${n}`;
+  // `--started`: the agents are ones the Inbox started, each in its own thread, so a row and the thread say Working.
+  const started = has("--started") && name === "news" ? startedRows[n] : undefined;
+  if (has("--started") && name === "news" && !started) throw new Error("no started thread for this agent");
+  const session = started?.addressee?.session ?? `${name}-agent-${n}`;
   const real = manifest.projects.filter((p) => p.exists);
   const project = real[n % real.length]!;
   const w: Worker = { at, session, host: "claude-code", folder: project.root, thread: "", busy: false, context: 20, started: Date.now(), stop: new AbortController() };
