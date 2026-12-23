@@ -5273,12 +5273,13 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 .ib-sp-foot > .ib-sp-foot-end { margin-left: auto; }
 .ib-sp-foot kbd { font-family: var(--font-sans), system-ui, sans-serif; font-size: var(--ib-fs-12, 12px); font-weight: 500; min-width: 20px; height: 20px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; border: 1px solid color-mix(in oklch, var(--foreground) 16%, transparent); color: var(--foreground); }
 .ib-sp-foot kbd + kbd { margin-left: -2px; }
-/* The query's words in the message a result landed on (CSS Custom Highlight API: no DOM change). */
-::highlight(ib-search-hit) { background-color: color-mix(in oklch, var(--primary) 30%, transparent); color: var(--foreground); }
+/* The query's words in the message a result landed on (CSS Custom Highlight API: no DOM change). A ::highlight() rule
+   names the place it is painted in: a bare one has Chromium work out its style for every element of the window. */
+:is(.ib-message, .ib-message *)::highlight(ib-search-hit) { background-color: color-mix(in oklch, var(--primary) 30%, transparent); color: var(--foreground); }
 /* A skill reference in the person's sent message (skillHighlight.ts), the composer's token look: the
    primary on a light wash, a human-only one also underlined dotted. */
-::highlight(ib-skill-ref) { color: var(--primary); background-color: color-mix(in oklch, var(--primary) 10%, transparent); }
-::highlight(ib-skill-ref-human) { color: var(--primary); background-color: color-mix(in oklch, var(--primary) 10%, transparent); text-decoration: underline dotted color-mix(in oklch, var(--primary) 60%, transparent); }
+:is(.ib-body, .ib-body *)::highlight(ib-skill-ref) { color: var(--primary); background-color: color-mix(in oklch, var(--primary) 10%, transparent); }
+:is(.ib-body, .ib-body *)::highlight(ib-skill-ref-human) { color: var(--primary); background-color: color-mix(in oklch, var(--primary) 10%, transparent); text-decoration: underline dotted color-mix(in oklch, var(--primary) 60%, transparent); }
 
 /* A phone (PHONE_QUERY): a full-screen sheet; the input row pinned at the top with Cancel, the chips scroll sideways. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
@@ -6666,7 +6667,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 /* A tag in the composer's highlight layer: colour, background, radius and box-shadow only (ui's metric rule). */
 .pn-inbox .ib-tg-tok, [data-comment-popover] .ib-tg-tok { color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); border-radius: 3px; box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 13%, transparent); }
 /* A tag in a sent reply, painted from the labels it carries (tagHighlight.ts). */
-::highlight(ib-tag-ref) { color: var(--primary); background-color: color-mix(in oklch, var(--primary) 12%, transparent); }
+:is(.ib-body, .ib-body *)::highlight(ib-tag-ref) { color: var(--primary); background-color: color-mix(in oklch, var(--primary) 12%, transparent); }
 
 /* The @ picker: a listbox grouped by agent, the skill picker's place above the field. */
 .ib-tg-menu { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 8px; z-index: 110; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.16), 0 2px 8px rgb(0 0 0 / 0.08); padding: 6px; max-height: min(430px, 62vh, var(--ib-tg-room, 100vh)); overflow-y: auto; overscroll-behavior: contain; font-size: var(--ib-fs-13, 13px); text-align: left; }
@@ -6918,7 +6919,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-rw-steps .ib-rw-warn { margin: 6px 0 0; color: var(--muted-foreground); }
 
 /* A sent reply's tag chip carries its agent's mark over the `@` (approved shot 5): the `@` is drawn clear and the mark sits in its place, in a layer of the message's own (tagHighlight.ts). */
-::highlight(ib-tag-at) { color: transparent; }
+:is(.ib-body, .ib-body *)::highlight(ib-tag-at) { color: transparent; }
 .ib-tg-marks { position: relative; height: 0; z-index: 51; pointer-events: none; }
 .ib-tg-mark { position: absolute; display: inline-flex; align-items: center; justify-content: center; }
 .ib-tg-mark .ib-mk, .ib-tg-mark .ib-mk > svg, .ib-tg-mark .ib-mk > img { width: 100%; height: 100%; }
@@ -9108,7 +9109,7 @@ dialog.ib-dlg.ib-thc[open] { animation: ib-thc-in 240ms cubic-bezier(0.23, 1, 0.
 .ib-tour-also li { display: grid; grid-template-columns: 22px 1fr; gap: 2px 8px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.4; }
 .ib-tour-also li b { color: var(--foreground); font-weight: 600; }
 .ib-tour-also li > span:first-child { grid-row: span 2; text-align: center; font-size: var(--ib-fs-14, 14px); }
-::highlight(ib-tour-phrase) { background-color: color-mix(in oklch, var(--primary) 22%, transparent); }
+:is(.ib-body, .ib-body *, .ib-docscroll, .ib-docscroll *)::highlight(ib-tour-phrase) { background-color: color-mix(in oklch, var(--primary) 22%, transparent); }
 .pn-inbox [data-tour-phrase-host] { scroll-margin: 80px; }
 .ib-tour-filenote { margin: 4px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-tour-sentcomments { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
@@ -12437,7 +12438,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-sreply-more:hover { color: var(--foreground); }
 .ib-sreply-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 /* The quoted words in the original, tinted for a moment after that press (replyQuote.ts `flashQuoteWords`). */
-::highlight(ib-quote-words) { background-color: color-mix(in oklch, var(--primary) 24%, transparent); }
+:is(.ib-message, .ib-message *)::highlight(ib-quote-words) { background-color: color-mix(in oklch, var(--primary) 24%, transparent); }
 /* "Not saved …" on its own line over the row, in full, wrapping inside the box (a computer). */
 .ib-rnote { padding: 2px 16px 0; font-size: var(--ib-fs-12-5, 12.5px); overflow-wrap: anywhere; transition: opacity 160ms ease-out; }
 /* Fades in when it comes. */

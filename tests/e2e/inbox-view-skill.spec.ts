@@ -20,6 +20,7 @@
  */
 
 import { expect, test, type Browser, type Locator, type Page } from './inbox-test';
+import { expectPaintedHighlight } from './painted-highlights';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -134,6 +135,7 @@ test('a computer: the chip and the skills line each open the skill beside the th
     const chip = page.locator('[data-skill-chips] [data-skill-open="picture-it"]').last();
     await expect(chip).toHaveCount(1);
     await line.scrollIntoViewIfNeeded();
+    await expectPaintedHighlight(page, 'ib-skill-ref');
     await shot(page, '1-sent-chip-and-skills-line');
     const pane = page.locator('[data-skill-file="picture-it"]');
 

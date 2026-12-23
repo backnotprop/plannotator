@@ -19,6 +19,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectPaintedHighlight } from './painted-highlights';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -340,6 +341,8 @@ test('the sent reply shows one line per agent (Lines): delivered, queued with it
     expect(box.width).toBeGreaterThanOrEqual(10);
     expect(box.width).toBeLessThanOrEqual(14);
   }
+  await expectPaintedHighlight(page, 'ib-tag-ref');
+  await expectPaintedHighlight(page, 'ib-tag-at');
   await shot(page, '5-sent-lines-desktop', { clip: { selector: 'article.ib-message[data-author="person"]' } });
   // Pi's own Send now hands Pi its copy with `now`.
   await lines.nth(1).locator('[data-send-now]').click();

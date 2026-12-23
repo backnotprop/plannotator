@@ -13,6 +13,7 @@
  */
 
 import { expect, test, type Page } from './inbox-test';
+import { expectPaintedHighlight } from './painted-highlights';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -164,6 +165,9 @@ test('reply with a quote: the line in the box, the lead the agent reads, the sen
     expect(selected.quote).toEqual({ of: second.message_id, words: 'linked the terms page' });
     expect(selected.body).toContain(`Replying to these words in your message from `);
     expect(selected.body).toContain('\n> linked the terms page\n\nWhich terms?');
+    // A press on the sent line tints those words in the original.
+    await page.locator(`[data-message-article="${selected.id}"] [data-sent-quote]`).click();
+    await expectPaintedHighlight(page, 'ib-quote-words');
 
     // × takes it away: the reply is the words typed, nothing more.
     await openMessage(page, first.message_id);

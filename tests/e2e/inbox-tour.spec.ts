@@ -27,6 +27,7 @@
  * Shots and the video go to PLANNOTATOR_TOUR_SHOTS (default .local/proof/tour).
  */
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectPaintedHighlight } from './painted-highlights';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -337,6 +338,7 @@ async function walk(page: Page, to: number, options: WalkOptions = {}): Promise<
   if (to === 3) return;
   await page.locator('[data-tour-message="ask"] input[type=radio]').first().click({ force: true });
   await at('4');
+  await expectPaintedHighlight(page, 'ib-tour-phrase');
   await shot('04-words');
   if (to === 4) return;
   await selectWords(page, '[data-tour-message="ask"] .ib-body', PHRASE);
@@ -350,6 +352,7 @@ async function walk(page: Page, to: number, options: WalkOptions = {}): Promise<
   if (to === 5) return;
   await press('[data-tour-thread] .ib-attachments:not(.ib-hatts-tiles) [data-attachment-name="EVALUATION.md"]');
   await at('5-file');
+  await expectPaintedHighlight(page, 'ib-tour-phrase');
   await shot('05-file');
   await selectWords(page, '[data-attachment-pane] .ib-docscroll', EV_LINE);
   await page.locator(toolbarComment).first().click();

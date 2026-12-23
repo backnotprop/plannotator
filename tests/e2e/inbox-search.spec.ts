@@ -34,6 +34,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectPaintedHighlight } from './painted-highlights';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -188,6 +189,7 @@ test('↓ moves the highlight; Enter on a message lands on it with the words hig
     return h ? [...h].map((r) => r.toString()) : [];
   });
   expect(hits.map((h) => h.toLowerCase())).toEqual(expect.arrayContaining(['retry', 'budget']));
+  await expectPaintedHighlight(page, 'ib-search-hit');
   await expect(article.locator('mark')).toHaveCount(0);
   await shot(page, '05-landed-on-message');
   // The first click in the thread clears the highlight.
