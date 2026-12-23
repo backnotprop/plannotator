@@ -373,6 +373,71 @@ describe("the card is with whoever has the message that gave it", () => {
     expect(w.store.cardHistory(card.id)[0]!.kind).toBe("taken_back");
   });
 
+  /** A at work on a card, which is then given on to B; B has not taken it. */
+  function givenOn() {
+    const w = world();
+    const live = new Set(["ses_a", "ses_b"]);
+    const heirs: Record<string, string[]> = {};
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: (session) => live.has(session), standsInFor: (session) => heirs[session] ?? [] });
+    const { id } = made(w);
+    send(w, id, "ses_a", "k1");
+    takes(w.store, "ses_a");
+    w.store.updateCard(id, { by: AGENT, say: "Halfway" });
+    give(w.store, id, "ses_b", w.project.id);
+    const by = (session: string): InboxAuthor => ({ ...AGENT, session }) as InboxAuthor;
+    const ends = () => (live.delete("ses_b"), w.store.returnUnsentCards(() => null));
+    return { ...w, id, heirs, by, ends };
+  }
+
+  for (const [what, write, column] of [
+    ["a word", { say: "Tests next" }, "in_progress"],
+    ["a move to In review", { column: "in_review", you: "Merge it", say: "Tests next" }, "in_review"],
+  ] as const) {
+    test(`given on, and the first agent writes ${what} before the second takes it and ends: it is the first one's again, and its history says it could not be sent`, () => {
+      const w = givenOn();
+      w.store.updateCard(w.id, { by: AGENT, ...write });
+      expect(w.store.cardWire(w.store.card(w.id)!).picked_up).toBe(false);
+      expect(w.ends()).toBe(1);
+      expect(w.open().card(w.id)).toMatchObject({ column, agent: { session: "ses_a" }, said: "Tests next", you: "you" in write ? write.you : null, sent: { to: { session: "ses_a" } }, unsent: "you" in write ? null : { to: { session: "ses_b" } } });
+      expect(w.store.cardHistory(w.id)[0]).toMatchObject({ kind: "unsent", to: { session: "ses_b" } });
+      expect(owes(w.store, "ses_b")).toBe(0);
+    });
+  }
+
+  test("the word of the one it was given to counts, also under the session its conversation goes on under, and stays counted when others write", () => {
+    for (const session of ["ses_b", "ses_b2"]) {
+      const w = givenOn();
+      w.heirs.ses_b2 = ["ses_b"];
+      w.store.updateCard(w.id, { by: w.by(session), say: "On it" });
+      w.store.updateCard(w.id, { by: AGENT, say: "Mine was halfway" });
+      w.store.updateCard(w.id, { by: PERSON, title: "Cap them" });
+      expect(w.store.cardWire(w.store.card(w.id)!).picked_up).toBe(true);
+      expect(w.ends()).toBe(0);
+      expect(w.store.card(w.id)).toMatchObject({ agent: { session: "ses_b" }, sent: { to: { session: "ses_b" } } });
+    }
+  });
+
+  test("a failed give is over once the first agent writes under the session its conversation goes on under", () => {
+    const w = givenOn();
+    w.ends();
+    w.heirs.ses_a2 = ["ses_a"];
+    w.store.updateCard(w.id, { by: w.by("ses_c"), say: "Not mine" });
+    expect(w.store.card(w.id)!.unsent).toBeTruthy();
+    w.store.updateCard(w.id, { by: w.by("ses_a2"), say: "Tests next" });
+    expect(w.store.card(w.id)!.unsent).toBeNull();
+  });
+
+  test("a card given before the Inbox kept whose word it was: a word it had still counts, a later one only from its agent", () => {
+    for (const spoke of [true, false]) {
+      const w = givenOn();
+      const { spoken: _spoken, ...sent } = w.store.card(w.id)!.sent!;
+      const raw = w.store as unknown as { cards: { set(id: string, card: InboxCard): void } };
+      raw.cards.set(w.id, { ...w.store.card(w.id)!, sent, ...(spoke ? { said: "On it" } : {}) });
+      w.store.updateCard(w.id, { by: AGENT, say: "Tests next" });
+      expect(w.store.cardWire(w.store.card(w.id)!).picked_up).toBe(spoke);
+    }
+  });
+
   test("a window that still shows it as not picked up cannot give it to a second agent; one that saw it picked up can, and so can an older window", () => {
     const w = world();
     const card = made(w);

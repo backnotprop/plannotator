@@ -46,6 +46,7 @@ import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shar
 import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
+import { inboxCardStartTitle } from "@plannotator/core/inbox-types";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
@@ -3355,6 +3356,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return first;
       },
       threadNameOf: (threadId) => store.threadShortName(threadId) ?? store.threadSubject(threadId),
+      cardTitleOf: (threadId) => inboxCardStartTitle(store.message(threadId)?.body ?? ""),
       // A started Antigravity session named by its own title (ACP's title update), as an agentapi one is.
       launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
@@ -7182,6 +7184,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     waitOf: live.waitOf,
     // A reply to a T3 thread or a cloud agent waits for it, against other agents' reads, until that wake knows it gone.
     wakeGone: (session) => t3Wake.gone(session) || cloudWake.status(session) === "dead",
+    standsInFor: live.inheritedBy,
   });
   // A session's turn starting or ending, its connection going away, or an asker grace running out moves a
   // row's delivery without writing a store line. The sessions' delivery signature is compared on a short

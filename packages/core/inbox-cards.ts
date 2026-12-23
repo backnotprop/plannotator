@@ -379,7 +379,7 @@ export interface InboxCard {
   priority_at?: string | null;
   /** The card is on its way to an agent (InboxCardRoute), until the send that gives it clears it. Only the person's window reads or sets it. */
   route?: InboxCardRoute | null;
-  /** It was given to an agent that never got it, so it is back in its column. Cleared by the next give or move, or once the agent that has it still writes on it. */
+  /** It was given to an agent that never got it, so it is back. Stands until the next give or move, a write of the agent that has it, or not at all when that agent asked the person something since that give. */
   unsent?: InboxCardUnsent | null;
   /** The message that gave it, still in its thread and still owed to that agent though the card went back: the card is that agent's again once it takes it. */
   owed?: { thread_id: string; message_id: string } | null;
@@ -748,6 +748,8 @@ export interface InboxCardSent {
   thread_id: string;
   /** The message that gave it, whatever session that message goes to since (absent: an older Inbox wrote it). */
   message_id?: string;
+  /** The agent the card was last given to has written on it since then (absent: an older Inbox wrote it). */
+  spoken?: boolean;
   /** The route it was sent by. */
   key?: string;
   /** The new session it started, for Try again when that did not start. */
@@ -985,7 +987,7 @@ export function inboxCardStartBody(card: { id: string; title: string; notes: str
 const CARD_SENT = /^([\s\S]*)\n\n\(This is “([^\n]*)” on my Board(?:, card [A-Za-z0-9_-]+)?\. It is yours now: move it there as the work goes\.\)$/;
 const CARD_ASK = /^Where is “[^\n]*”\? \(Board card [A-Za-z0-9_-]+\) Move the card, or say where it stands with the card action\.$/;
 // Its links may be an agent's, so they are never the person's words; a paragraph of URLs ending the notes is read as links too.
-const CARD_START = /^Please start on “[^\n]*” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n([\s\S]*?))??(?:\n\nhttps?:\/\/\S+(?:\nhttps?:\/\/\S+)*)?\n\nMove the card as the work goes\.$/;
+const CARD_START = /^Please start on “([^\n]*)” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n([\s\S]*?))??(?:\n\nhttps?:\/\/\S+(?:\nhttps?:\/\/\S+)*)?\n\nMove the card as the work goes\.$/;
 
 /**
  * Of a person's message the Board wrote from a card (the three above), the card's notes in it: the person's own words
@@ -998,5 +1000,10 @@ export function inboxCardMessageNotes(body: string): string | null {
   if (sent) return sent[1] === sent[2] ? "" : sent[1]!;
   if (CARD_ASK.test(text)) return "";
   const start = CARD_START.exec(text);
-  return start ? (start[1] ?? "") : null;
+  return start ? (start[2] ?? "") : null;
+}
+
+/** The title of the card a message gave to its agent (`inboxCardStartBody`); null for any other message. */
+export function inboxCardStartTitle(body: string): string | null {
+  return CARD_START.exec(body.trim())?.[1]?.trim() || null;
 }
