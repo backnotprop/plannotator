@@ -139,7 +139,7 @@ export const ACTIONS: Action[] = [
   { id: "filter-menu", says: "The list's filter menu", group: "menu", from: "list", press: click("[data-list-filter]"), done: shown("[data-list-filter-menu]") },
   { id: "tidy-menu", says: "The list's options menu", group: "menu", from: "list", press: click("[data-tidy-menu]"), done: shown("[data-tidy-menu-popup]") },
   { id: "shortcuts", says: "Keyboard shortcuts", group: "menu", from: "list", on: "computer", press: key("?"), done: shown("dialog[open]") },
-  { id: "open-questions", says: "The list of open questions", group: "menu", from: "questions", press: click(".ib-pfoot [data-open-questions]"), done: shown("[data-open-questions-list]") },
+  { id: "questions-list", says: "The list of open questions", group: "menu", from: "questions", press: click(".ib-pfoot [data-open-questions]"), done: shown("[data-open-questions-list]") },
   { id: "artifacts-thread", says: "The thread's files (Shift+O)", group: "menu", from: "files", on: "computer", press: key("Shift+O"), done: shown("[data-artifacts-view], [data-links-view], [data-artifacts-panel], .ib-apanel, [role=grid]") },
 
   { id: "settings", says: "Open Settings", group: "place", from: "list", on: "computer", press: click(".ib-setrow .ib-nav"), done: `location.hash.startsWith("#settings") && ${shown("[data-settings-back]")}` },
