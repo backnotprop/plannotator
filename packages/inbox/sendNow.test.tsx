@@ -251,17 +251,57 @@ test.skipIf(!hasDom)('taken with no turn started: "Not delivered", and Try again
   expect(posted.filter((p) => p.path.endsWith('/send-now')).map((p) => p.path)).toEqual([`/api/inbox/messages/${REPLY}/send-now`]);
 });
 
-test.skipIf(!hasDom)('a reply that never ran, with a later one past it that went: its own line says so, with Try again for it', async () => {
-  askerMore = { no_turn: [REPLY] };
-  const value = thread();
-  const later: InboxMessageWire = { ...value.messages[1]!, id: 'msg_01M4XXVG0ZCPSD10B1KPG7DPMD', body: 'Any news?', created_at: '2026-10-16T17:09:00.000Z', idempotency_key: 'k2', delivery: { at: '2026-10-16T17:09:05.000Z', host: 'claude-code', session: 'ses_a', name: null } as never };
-  const el = await render({ ...value, messages: [...value.messages, later] }, { at: later.created_at, checked_at: later.delivery!.at });
-  expect([...el.querySelectorAll('[data-delivery]')].map((one) => one.getAttribute('data-delivery'))).toEqual(['undelivered', 'delivered']);
-  const buttons = [...el.querySelectorAll('[data-try-again]')] as HTMLButtonElement[];
-  expect(buttons).toHaveLength(1);
-  await act(async () => buttons[0]!.click());
+/** The reply, never run, with `later` under it, as `GET /api/inbox/threads/:id` serves them: each with its `seq`. */
+function lostThread(later: Partial<InboxMessageWire>[], reply: Partial<InboxMessageWire> = {}, lost: string[] | null = ['ses_a']): InboxThread {
+  const value = thread({ reply });
+  const [asked, sent] = value.messages as [InboxMessageWire, InboxMessageWire];
+  const under = later.map((one, i) => ({ ...asked, id: `msg_01M4XXVG0ZCPSD10B1KPG7DPN${i}`, body: `Later ${i}.`, created_at: '2026-10-16T17:09:00.000Z', reply_to: ASKED, ...one }) as InboxMessageWire);
+  const messages = [{ ...asked, person_seen_seq: 100 } as InboxMessageWire, { ...sent, ...(lost ? { no_turn: lost } : {}) }, ...under];
+  return { ...value, messages: messages.map((m, i) => ({ ...m, seq: i + 1 })) };
+}
+const PERSON = { author: { kind: 'person' } } as Partial<InboxMessageWire>;
+const WENT = { ...PERSON, delivery: { at: '2026-10-16T17:09:05.000Z', host: 'claude-code', session: 'ses_a', name: null } as never };
+
+for (const [what, value, body] of [
+  ['the agent wrote after it', () => lostThread([{}, {}, {}, {}]), {}],
+  ['a later one went past it', () => lostThread([{}, {}, WENT]), {}],
+  ['the last message waits for another session', () => lostThread([{}, { ...PERSON, to: { host: 'pi', session: 'ses_b' } as never }]), {}],
+  ['its agent runs in T3 Code', () => { const t = lostThread([{}, {}]); return { ...t, messages: t.messages.map((m) => (m.author.kind === 'agent' ? { ...m, author: { ...m.author, host: 't3' } } : m)) as InboxMessageWire[] }; }, {}],
+  ['it is a tagged agent\'s copy and the owner answered', () => lostThread([{}, {}], { ...WENT, tags: [{ host: 'claude-code', session: 'ses_b', name: null, wakes: true }] as never }, ['ses_b']), { session: 'ses_b' }],
+] as const) {
+  test.skipIf(!hasDom)(`a reply that never ran keeps its line and Try again when ${what}`, async () => {
+    const el = await render(value());
+    const buttons = [...el.querySelectorAll(`[data-message-article="${REPLY}"] [data-try-again]`)] as HTMLButtonElement[];
+    expect(buttons).toHaveLength(1);
+    await act(async () => buttons[0]!.click());
+    await settle();
+    const sent = posted.filter((p) => p.path.endsWith('/send-now'));
+    expect(sent.map((p) => p.path)).toEqual([`/api/inbox/messages/${REPLY}/send-now`]);
+    expect(sent[0]!.body).toMatchObject(body);
+  });
+}
+
+test.skipIf(!hasDom)('a reply said not run while its thread is open: the row has the thread read again, and the folded reply opens with its line', async () => {
+  const pane = (value: InboxThread, lost: string[] | null) => (
+    <ThreadPane thread={value} sent={null} onQuestions={() => {}} onChanged={async () => void (reads += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}}
+      row={{ thread_id: ASKED, delivery: lost && { reason: 'no_turn', message_id: REPLY, lost } } as never} />
+  );
+  let reads = 0;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const four = [{}, {}, {}, {}];
+  await act(async () => root!.render(pane(lostThread(four, {}, null), null)));
   await settle();
-  expect(posted.filter((p) => p.path.endsWith('/send-now')).map((p) => p.path)).toEqual([`/api/inbox/messages/${REPLY}/send-now`]);
+  expect(host.querySelector('[data-try-again]')).toBeNull();
+  expect(reads).toBe(0);
+  await act(async () => root!.render(pane(lostThread(four, {}, null), [`${REPLY} ses_a`])));
+  await settle();
+  expect(reads).toBe(1);
+  await act(async () => root!.render(pane(lostThread(four), [`${REPLY} ses_a`])));
+  await settle();
+  expect(host.querySelectorAll(`[data-message-article="${REPLY}"] [data-try-again]`)).toHaveLength(1);
+  expect(reads).toBe(1);
 });
 
 test.skipIf(!hasDom)('a reply that also tags an agent and never ran: the owner\'s line has Try again', async () => {

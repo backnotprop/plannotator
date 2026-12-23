@@ -337,6 +337,90 @@ describe("a reply its session's wake took and never delivered", () => {
     expect(w.store.listRow(root.thread_id)!.delivery).toMatchObject({ reason: "delivered", message_id: later.id });
   });
 
+  describe("a lost reply under later messages: its row and its thread say so", () => {
+    const T3 = { host: "t3", session: "ses-t3" };
+    const said = (w: ReturnType<typeof world>, thread: string) => ({
+      row: w.store.listRow(thread)!.delivery,
+      thread: w.store.windowThread(thread)!.messages.filter((m) => m.no_turn).map((m) => [m.id, m.no_turn]),
+    });
+    const lose = (w: ReturnType<typeof world>, id: string, session: string) => w.modClaim(id, session, { by: "i", no_turn: `${Date.now()} 0` });
+    const agentSays = (w: ReturnType<typeof world>, body: string, from: { host: string; session: string }, reply_to?: string) =>
+      w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: from.host, session: from.session, name: null }, body, wakes: true, ...(reply_to ? { reply_to } : {}) }).message;
+
+    for (const agent of [CC, T3]) {
+      test(`the agent wrote last (${agent.host})`, async () => {
+        const w = world();
+        await w.poll(agent.session, agent.host, Date.now());
+        const asked = agentSays(w, "CSV or Parquet?", agent);
+        const reply = w.store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "r1" }).reply!;
+        agentSays(w, "Still there?", agent, asked.id);
+        expect(said(w, asked.thread_id)).toEqual({ row: null, thread: [] });
+        const claim = lose(w, reply.id, agent.session);
+        expect(said(w, asked.thread_id)).toEqual({ row: expect.objectContaining({ reason: "no_turn", message_id: reply.id, host: agent.host, lost: [`${reply.id} ${agent.session}`] }), thread: [[reply.id, [agent.session]]] });
+        rmSync(claim, { recursive: true });
+        expect(said(w, asked.thread_id)).toEqual({ row: null, thread: [] });
+      });
+    }
+
+    test("a tagged agent's copy, and the owner answered", async () => {
+      const w = world();
+      await w.poll("ses-a", "pi", Date.now());
+      await w.poll("ses-cc", "claude-code", Date.now());
+      const asked = agentSays(w, "Ship it?", PI_A);
+      const reply = w.store.sendReply(asked.id, { words: "Yes, both of you.", idempotency_key: "r1", tags: [{ ...CC, wakes: true }] }).reply!;
+      lose(w, reply.id, "ses-cc");
+      w.store.recordDelivery(reply.id, PI_A);
+      agentSays(w, "Shipped.", PI_A, asked.id);
+      expect(said(w, asked.thread_id)).toEqual({ row: expect.objectContaining({ reason: "no_turn", message_id: reply.id, host: "claude-code" }), thread: [[reply.id, ["ses-cc"]]] });
+    });
+
+    test("the last message waits for another session; for the same one, that message's line speaks for both", async () => {
+      const w = world();
+      await w.poll("ses-cc", "claude-code", Date.now());
+      await w.poll("ses-b", "pi", Date.now());
+      const root = w.sendTo(CC, "root");
+      w.store.recordDelivery(root.id, CC);
+      const send = (body: string, to: typeof CC) => w.store.sendNewMessage(root.thread_id, { body, to, idempotency_key: body } as never).message;
+      const lost = send("First.", CC);
+      lose(w, lost.id, "ses-cc");
+      send("For Pi.", PI_B);
+      expect(said(w, root.thread_id)).toEqual({ row: expect.objectContaining({ reason: "no_turn", message_id: lost.id }), thread: [[lost.id, ["ses-cc"]]] });
+      const last = send("Second.", CC);
+      expect(said(w, root.thread_id)).toEqual({ row: expect.objectContaining({ message_id: last.id }), thread: [] });
+    });
+
+    test("a row asks only about its own thread's waiting messages", async () => {
+      const w = world();
+      await w.poll("ses-cc", "claude-code", Date.now());
+      const asked: string[] = [];
+      w.store.setDeliveryPresence({ connection: w.live.deliveryConnectionOf, askerLive: w.live.askerLive, noTurn: (_session, id) => (asked.push(id), false) });
+      const pending = w.store.pendingFor.bind(w.store);
+      const walked: string[] = [];
+      w.store.pendingFor = ((message, ...rest) => (walked.push(message.thread_id), pending(message, ...rest))) as typeof w.store.pendingFor;
+      const mine = w.sendTo(CC, "mine");
+      for (let i = 0; i < 50; i++) w.sendTo(CC, `other-${i}`);
+      const next = w.store.sendNewMessage(mine.thread_id, { body: "Next.", to: CC, idempotency_key: "next" } as never).message;
+      w.store.recordDelivery(next.id, CC);
+      asked.length = walked.length = 0;
+      w.store.listRow(mine.thread_id);
+      expect(new Set(walked)).toEqual(new Set([mine.thread_id]));
+      expect(new Set(asked)).toEqual(new Set([mine.id]));
+    });
+  });
+
+  test("the Inbox's own note in the thread is no newer reply of the person's: a lost reply stays held back", async () => {
+    const w = world();
+    await w.poll("ses-cc", "claude-code", Date.now());
+    const reply = w.sendTo(CC, "note");
+    w.modClaim(reply.id, "ses-cc", { by: "i", no_turn: `${Date.now()} 0` });
+    w.later(10 * 60_000);
+    (await w.live.pollStarted("ses-2", "claude-code", { continues: ["ses-cc"] }))();
+    const pending = w.store.pendingReplies.bind(w.store);
+    const note = { ...reply, id: "msg_note", set_aside: ["q1"] } as never;
+    w.store.pendingReplies = ((...args: Parameters<typeof pending>) => [...pending(...args), note]) as typeof w.store.pendingReplies;
+    expect(w.live.pendingOf("ses-2").map((item) => item.message.id)).not.toContain(reply.id);
+  });
+
   test("a delivery heard after \"busy\" still ties the turn to its reply when the connection says it began with it", async () => {
     const w = world();
     await w.poll("ses-cc", "claude-code", Date.now());

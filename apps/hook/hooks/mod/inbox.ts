@@ -1465,6 +1465,9 @@ async function mcpCall(host: Host, port: number, method: string, params: Record<
   return mcpAnswerOfResponse(response.status, response.text)
 }
 
+/** The Inbox's own words, not the person's. */
+const isOwnNote = (one: InboxReplyCommand): boolean => !!(one.note || one.ack_of || one.moved || one.tidy || one.handed_away)
+
 /** `work`'s answer, or null once `ms` passed first; the bounding sleep is aborted as soon as `work` settles. */
 async function within<T>(host: Host, ms: number, work: Promise<T>): Promise<T | null> {
   const stop = new AbortController()
@@ -1777,6 +1780,7 @@ export class InboxLink {
   private readonly stuckHandovers = new Map<string, number>()
   /** Wakes Claude Code took whose turn has not started, oldest first (inbox-taken-wake.ts). Their claims stay held. */
   private readonly taken: TakenWake[] = []
+  private counting = false
   /** The reply that keeps failing before its claim (`notDelivering`), said on the poll once past its bound. */
   private readonly failing = new RepeatedFailure()
   /** The always-on breadcrumbs (inbox-handover-watch.ts). */
@@ -2238,7 +2242,10 @@ export class InboxLink {
       const step = idleStepOf(now - wake.seenAt)
       wake.seenAt = now
       wake.idleMs = quiet ? wake.idleMs + step : 0
-      if (wake.idleMs < INBOX_TAKEN_NO_TURN_MS) continue
+      if (wake.idleMs < INBOX_TAKEN_NO_TURN_MS) {
+        this.countBefore(wake)
+        continue
+      }
       const read = await this.ranOf(wake.group)
       if (this.disposed) continue
       const ran = (read ?? wake.group).filter((one) => wake.group.includes(one))
@@ -2263,11 +2270,19 @@ export class InboxLink {
     return rows && ids.map((id) => rows.filter((row) => namesReply(row.text, id)).length)
   }
 
+  /** The count a wake went in without, taken as soon as the conversation can be read: one read at a time, never waited for. */
+  private countBefore(wake: TakenWake): void {
+    if (this.counting || wake.group.every((one) => one.before !== null)) return
+    this.counting = true
+    void this.ranOf(wake.group).finally(() => (this.counting = false))
+  }
+
   /** Those of a taken wake the conversation shows ran; null: it cannot be told (not readable, or another conversation by now). */
   private async ranOf(group: readonly TakenReply[]): Promise<TakenReply[] | null> {
     const rows = await this.rowsNaming(group.map((one) => one.command.id))
-    if (!rows || group.some((one, i) => rows[i]! < one.before)) return null
-    return group.filter((one, i) => rows[i]! > one.before)
+    if (!rows) return null
+    group.forEach((one, i) => (one.before ??= rows[i]!))
+    return group.some((one, i) => rows[i]! < one.before!) ? null : group.filter((one, i) => rows[i]! > one.before!)
   }
 
   /** These of a taken wake ran: delivered, each once. The others go on waiting for a turn that names them. */
@@ -2281,7 +2296,7 @@ export class InboxLink {
     for (const { command, before } of wake.group) {
       const dir = this.claimDir(command.id)
       // Gone: the Inbox took it back meanwhile.
-      if (await this.host.exists(dir)) await this.host.writeFile(`${dir}/no_turn`, `${wake.since} ${before}`).catch(() => undefined)
+      if (await this.host.exists(dir)) await this.host.writeFile(`${dir}/no_turn`, `${wake.since} ${before ?? ''}`).catch(() => undefined)
     }
   }
 
@@ -2303,9 +2318,9 @@ export class InboxLink {
       const dir = this.claimDir(one.id)
       const said = await this.host.readFile(`${dir}/no_turn`).catch(() => null)
       if (said === null || (await this.host.exists(`${dir}/delivered`))) continue
-      const [at, before] = said.split(' ').map(Number)
-      since ||= at || 0
-      group.push({ command: one, before: before || 0 })
+      const [at, before] = said.split(' ')
+      since ||= Number(at) || 0
+      group.push({ command: one, before: before ? Number(before) : null })
     }
     if (!group.some((one) => one.command.id === command.id)) return false
     const now = await this.host.now()
@@ -2321,15 +2336,15 @@ export class InboxLink {
   }
 
   /**
-   * The person wrote again in the thread of a reply that never ran: it goes in with that one, first. Its claim is given
-   * back, so it is new here. Asked before each delivery, the one place a reply goes in as a turn.
+   * The person wrote again (never a note of the Inbox's own) in the thread of a reply that never ran: it goes in with
+   * that one, first. Its claim is given back, so it is new here. Asked before each delivery, the one place a reply goes in as a turn.
    */
   private async takeAlong(): Promise<void> {
     for (const wake of this.taken.filter((one) => one.flagged)) {
       const thread = wake.group[0]?.command.thread_id
       let next = false
       for (const one of this.pending.values()) {
-        if (one.thread_id === thread && !this.goesDirect(one)) next ||= !(await this.host.exists(this.claimDir(one.id)))
+        if (one.thread_id === thread && !this.goesDirect(one) && !isOwnNote(one)) next ||= !(await this.host.exists(this.claimDir(one.id)))
       }
       if (!next) continue
       const back: TakenReply[] = []
@@ -2929,7 +2944,7 @@ export class InboxLink {
           .catch(() => undefined)
       } else {
         if (this.options.turnStarts) {
-          taken = { group: group.map((one, i) => ({ command: one, before: before?.[i] ?? 0 })), since, seenAt: since, idleMs: 0, submitting: true, ran: new Set(), flagged: false, claimed }
+          taken = { group: group.map((one, i) => ({ command: one, before: before?.[i] ?? null })), since, seenAt: since, idleMs: 0, submitting: true, ran: new Set(), flagged: false, claimed }
           this.taken.push(taken)
         }
         // Resolves once Claude is idle and took the turn; the turn itself starts just after (or just before).

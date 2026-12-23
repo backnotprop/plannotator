@@ -489,4 +489,33 @@ describe('a wake is delivered when its turn starts', () => {
     expect(next.wakes()).toEqual([])
     next.link.dispose()
   })
+
+  test('sent again while the conversation cannot be read, then lost: the old row is no proof that it ran', async () => {
+    const w = world()
+    w.host.transcript = [row(`Plannotator Inbox: Runner (${REPLY.id})`)]
+    const read = w.host.messages
+    w.host.messages = async () => {
+      w.host.messages = read
+      throw new Error('busy')
+    }
+    w.link.start()
+    await ticks(w.host, 73)
+    expect(w.wakes()).toHaveLength(1)
+    expect(w.delivered).toEqual([])
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    w.link.dispose()
+  })
+
+  test('the Inbox\'s own note in the thread does not send a reply that never ran again', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    const note = { ...REPLY, id: 'msg_note', body: 'Set aside.', note: true } as InboxReplyCommand
+    w.waiting.set(note.id, note)
+    await ticks(w.host, 6)
+    expect(w.host.submits.at(-1)).toContain(note.body)
+    expect(w.wakes()).toHaveLength(1)
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    w.link.dispose()
+  })
 })

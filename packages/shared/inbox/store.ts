@@ -1600,6 +1600,8 @@ export class InboxStore {
   // Only a missing owner delivery or a missing tag delivery can still wake a session.
   // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
   private readonly deliveryCandidates = new Map<string, InboxMessage>();
+  /** Their ids by thread, so a row reads only its own. */
+  private readonly candidatesByThread = new Map<string, Set<string>>();
   /** Each delivery candidate's owner by reply (the session of the agent message it answers), read once: a poll reads no thread. */
   private readonly candidateAsked = new Map<string, string | null>();
   /** Messages taken back (the start's check of sent answers reads only these). */
@@ -2584,10 +2586,15 @@ export class InboxStore {
     this.candidateAsked.delete(record.id);
     if ((isPersonAuthor(record.author) && !record.delivery) || record.tags?.some((tag) => !tag.delivery)) {
       this.deliveryCandidates.set(record.id, record);
+      const inThread = this.candidatesByThread.get(record.thread_id);
+      if (inThread) inThread.add(record.id);
+      else this.candidatesByThread.set(record.thread_id, new Set([record.id]));
       const asked = record.reply_to ? this.messages.peek(record.reply_to) : undefined;
       if (asked) this.candidateAsked.set(record.id, asked.author.kind === "agent" ? (asked.author.session ?? null) : null);
     } else if (!first) {
       this.deliveryCandidates.delete(record.id);
+      const inThread = this.candidatesByThread.get(record.thread_id);
+      if (inThread?.delete(record.id) && inThread.size === 0) this.candidatesByThread.delete(record.thread_id);
     }
     if (record.taken_back_at) this.takenBackIds.add(record.id);
     else if (!first) this.takenBackIds.delete(record.id);
@@ -4611,6 +4618,8 @@ export class InboxStore {
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
     const approvals = new Set(this.approvalWaitIds(threadId));
+    const lost = new Map<string, string[]>();
+    for (const { message, session } of this.lostReplies(threadId, lastNonNote(thread.messages)?.id ?? null)) lost.set(message.id, [...(lost.get(message.id) ?? []), session]);
     return {
       ...thread,
       archive_seq: this.archiveSeq(threadId),
@@ -4620,6 +4629,7 @@ export class InboxStore {
           ...message,
           ...(seq === undefined ? {} : { seq }),
           ...(approvals.has(message.id) ? { approval_waits: true as const } : {}),
+          ...(lost.has(message.id) ? { no_turn: lost.get(message.id)! } : {}),
           ...(isPersonAuthor(message.author) ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(isPersonAuthor(message.author) && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
@@ -5219,11 +5229,27 @@ export class InboxStore {
     return last.to ?? (startedTo && last.reply_to && !otherSessionThan(askedBy, startedTo) ? startedTo : null);
   }
 
-  private lostBefore(last: InboxRowMessage, session: string, noTurn: (session: string, itemId: string) => boolean): InboxMessage | null {
-    for (const message of this.deliveryCandidates.values()) {
-      if (message.thread_id === last.thread_id && message.id !== last.id && this.pendingFor(message, session, { tags: false }) && noTurn(session, message.id)) return message;
+  /**
+   * The thread's messages Claude Code took for a session and never ran, oldest first, each with that session. Not while
+   * the thread's last message (`lastId`) still waits for it too: they go in together, and that one's line speaks for both.
+   */
+  private lostReplies(threadId: string, lastId: string | null): { message: InboxMessage; session: string; host: string | null }[] {
+    const noTurn = this.deliveryPresence?.noTurn;
+    const ids = this.candidatesByThread.get(threadId);
+    if (!noTurn || !ids) return [];
+    const last = lastId === null ? undefined : this.deliveryCandidates.get(lastId);
+    const found: { message: InboxMessage; session: string; host: string | null }[] = [];
+    for (const id of ids) {
+      const message = this.deliveryCandidates.get(id);
+      if (!message || message.thread_id !== threadId || !isPersonAuthor(message.author) || isInboxNote(message)) continue;
+      const waits = (one: InboxMessage, session: string) => this.pendingFor(one, session, { tags: true });
+      for (const session of new Set([message.to?.session ?? this.askedSession(message), ...(message.tags ?? []).map((tag) => tag.session)])) {
+        if (!session || !waits(message, session) || (last && waits(last, session)) || !noTurn(session, id)) continue;
+        const asked = message.to || !message.reply_to ? null : this.messages.get(message.reply_to)?.author;
+        found.push({ message, session, host: tagOf(message, session)?.host ?? message.to?.host ?? (asked?.kind === "agent" ? asked.host : null) });
+      }
     }
-    return null;
+    return found.length < 2 ? found : found.sort((a, b) => (this.messageSeq.get(a.message.id) ?? 0) - (this.messageSeq.get(b.message.id) ?? 0));
   }
 
   /**
@@ -5273,6 +5299,11 @@ export class InboxStore {
       ...(decision.turnEnded ? { turn_ended: true } : {}),
     });
 
+    // One that Claude Code never ran, whatever came after it: the row says so.
+    const all = this.lostReplies(root.id, lastReal.id);
+    const [lost] = all;
+    if (lost) return { kind: lost.message.reply_to ? "reply" : "message", state: "undelivered", reason: "no_turn", send_now: false, message_id: lost.message.id, at: null, host: lost.host, name: null, lost: all.map((one) => `${one.message.id} ${one.session}`) };
+
     if (isPersonAuthor(lastReal.author)) {
       // Only its tags get it (`inboxTagsOnly`): no owner's delivery to show.
       if (isInboxNote(lastReal) || lastReal.passed_on || inboxTagsOnly(lastReal, askedBy)) return null;
@@ -5286,9 +5317,6 @@ export class InboxStore {
       const replyWaiting = !!replySession && !last.delivery && !(lastTo === null && sent?.checked_at);
       const connection = replyWaiting ? connectionOf(replySession!) : undefined;
       const kind = last.reply_to ? "reply" : "message";
-      // One before it that Claude Code never ran still waits: the row says so, not that the last one went.
-      const lost = last.delivery && replySession ? this.lostBefore(last, replySession, noTurn) : null;
-      if (lost) return { kind: lost.reply_to ? "reply" : "message", state: "undelivered", reason: "no_turn", send_now: false, message_id: lost.id, at: null, host: last.delivery!.host ?? null, name: null };
       // The T3 wake says why it cannot go in now: the row waits on T3, as the thread's line does.
       const t3Wait = !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) ? last.t3_wait : null;
       if (lastTo) {
@@ -11143,7 +11171,10 @@ export class InboxStore {
         this.records.forget("question", id);
       }
     }
-    for (const { id: threadId } of threads) this.forgetThread(threadId);
+    for (const { id: threadId } of threads) {
+      this.forgetThread(threadId);
+      this.candidatesByThread.delete(threadId);
+    }
     for (const { id } of messages) {
       for (const kept of [this.messageQuestions, this.deliveryCandidates, this.candidateAsked, this.takenBackIds, this.tidyWakes, this.resolvedSeq, this.unarchivedSeq, this.readdressed, this.openPageRows, this.launchedRootIds, this.shipItRoots, this.firstSessionAt, this.firstAddressed, this.latestAgentOwners, this.personTagsByMessage, this.ghostParents, this.routedRoots]) kept.delete(id);
     }
@@ -11494,6 +11525,7 @@ export class InboxStore {
     this.dontAskByReply.clear();
     this.oddQuestionMessages.clear();
     this.deliveryCandidates.clear();
+    this.candidatesByThread.clear();
     this.candidateAsked.clear();
     this.takenBackIds.clear();
     this.questionsOpenOrPicked.clear();

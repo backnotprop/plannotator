@@ -20,8 +20,11 @@ export const namesReply = (text: string, id: string): boolean => text.includes(`
 
 export interface TakenReply {
   readonly command: InboxReplyCommand
-  /** Rows of the conversation that named it before it went in: one sent again after a turn that failed has some. */
-  readonly before: number
+  /**
+   * Rows of the conversation that named it before it went in: one sent again after a turn that failed has some. Null:
+   * the conversation could not be read then; the first read that works counts them.
+   */
+  before: number | null
 }
 
 /** Replies handed to `$.prompt.submit` together, as a turn of their own: those of them not known to have run. */

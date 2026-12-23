@@ -1,35 +1,36 @@
-import { type InboxMessageWire, isPersonAuthor } from '@plannotator/core/inbox-types';
-import { isDelivered } from '@plannotator/core/inbox-folding';
-import { useLiveSessions } from '../components/NewMessage';
+import { useEffect } from 'react';
+import type { InboxListRow, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { deliveryLine } from '../deliveryLine';
 import { useSendNow } from '../useSendNow';
 import { ReplyDelivery } from './ReplyDelivery';
 
 /**
- * A reply Claude Code took and never ran, with later messages past it: the last message's line says nothing of it.
- * `waiting`: the last message waits too, so the ones before it go in with it.
+ * A reply becomes, or stops being, one that never ran with no record written. The list row hears it (`lost`); the
+ * thread, whose messages carry the mark (`no_turn`), is read again when the two differ. One marked while the thread is
+ * open unfolds.
  */
-export function useLostReplies(threadId: string, messages: readonly InboxMessageWire[], last: InboxMessageWire, waiting: boolean, parked: boolean) {
-  const sessionOf = (m: InboxMessageWire) => {
-    if (m.to) return m.to.host === 'claude-code' ? m.to.session : null;
-    const asked = m.reply_to ? messages.find((one) => one.id === m.reply_to)?.author : undefined;
-    return asked?.kind === 'agent' && asked.host === 'claude-code' ? (asked.session ?? null) : null;
-  };
-  const open = waiting ? [] : messages.filter((m) => m !== last && isPersonAuthor(m.author) && !isDelivered(m, messages[0]!) && !m.taken_back_at && sessionOf(m));
-  const session = open.length > 0 ? sessionOf(open.at(-1)!) : null;
-  const { model, load } = useLiveSessions(threadId, session, session !== null, 3_000, parked);
-  const said = model?.asker?.session === session ? (model?.asker?.no_turn ?? []) : [];
-  return { ids: new Set(open.filter((m) => said.includes(m.id)).map((m) => m.id)), load };
+export function useLostReplies(messages: readonly InboxMessageWire[], row: InboxListRow | null | undefined, reread: () => Promise<void>, unfold: (id: string) => boolean) {
+  const lost = messages.filter((m) => m.no_turn);
+  const marked = lost.flatMap((m) => m.no_turn!.map((session) => `${m.id} ${session}`)).join('\n');
+  const said = row?.delivery?.lost?.join('\n') ?? '';
+  const ids = lost.map((m) => m.id).join(' ');
+  useEffect(() => {
+    if (row && said !== marked) void reread().catch(() => undefined);
+  }, [row?.thread_id, said, marked]);
+  useEffect(() => {
+    if (ids) ids.split(' ').forEach(unfold);
+  }, [ids]);
 }
 
-export function LostReply({ id, name, time, changed, reload }: { id: string; name: string; time: (iso: string) => string; changed: () => Promise<void>; reload: () => unknown }) {
-  const { sendNow, sendNowState, sendNowError, held } = useSendNow(id, changed, reload, reload);
-  const sending = sendNowState?.busy === true || held.now.waiting;
+/** Its line, with later messages under it, for one session that never ran it. `session`: a tagged agent's, null for the owner. */
+export function LostReply({ id, session, name, time, changed }: { id: string; session: string | null; name: string; time: (iso: string) => string; changed: () => Promise<void> }) {
+  const { sendNow, sendNowState, sendNowError, tagSendNow, sendTagNow, held } = useSendNow(id, changed, () => undefined, () => undefined);
+  const { busy, error, wait } = session ? { busy: tagSendNow?.busy, error: tagSendNow?.error ?? null, wait: held.tag } : { busy: sendNowState?.busy, error: sendNowError, wait: held.now };
   const line = deliveryLine({ name, time, deliveredAt: null, wakes: true, sendingNow: false, connection: undefined, noTurn: true });
   return (
     <>
-      <ReplyDelivery name={name} delivered={line} takingBack={false} sendingNow={sending} sendNow={sendNow} restart={null} restartName={name} />
-      {held.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
+      <ReplyDelivery name={name} delivered={line} takingBack={false} sendingNow={busy === true || wait.waiting} sendNow={() => void (session ? sendTagNow(session) : sendNow())} restart={null} restartName={name} />
+      {wait.view(error, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
     </>
   );
 }

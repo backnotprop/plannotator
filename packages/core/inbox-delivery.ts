@@ -403,6 +403,8 @@ export interface InboxRowDelivery {
   host: string | null;
   /** An MCP agent's own name, when the thread names it by that. */
   name: string | null;
+  /** With `no_turn` for a message under later ones: every such message of the thread, `<message id> <session>`. Additive. */
+  lost?: string[];
   /** It went to another session of the asker's own host ("Claude Code (another session)"). */
   another_session?: boolean;
   /**
