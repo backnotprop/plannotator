@@ -1175,8 +1175,9 @@ export async function handleCliCommand(input: {
       });
       if (result.exitCode !== 0) {
         // >= 0.27.11 answers "Unknown command"; older binaries fall into the
-        // plan hook path and answer "No plan content in hook event".
-        if (needsNewerCli && /unknown (?:subcommand|command)|no plan content in hook event/i.test(result.stderr)) {
+        // plan hook path and answer "No plan content in hook event". One with
+        // the command but not --agent-only names the option.
+        if (needsNewerCli && /unknown (?:subcommand|command|review option: --agent-only)|no plan content in hook event/i.test(result.stderr)) {
           log(input.client, "error", result.stderr.trim() || `Plannotator CLI exited with code ${result.exitCode}`);
           const update = directoryTarget
             ? "Update the Plannotator CLI to review a directory from OpenCode."
