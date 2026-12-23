@@ -403,6 +403,10 @@ test.skipIf(!hasDom)('the index still building: skeletons and the indexing line,
   expect(host!.querySelectorAll('.ib-sp-skel').length).toBeGreaterThan(0);
   await waitFor(() => options().length === 10);
   expect(host!.querySelector('[data-search-indexing]')).toBeNull();
+  // Enter opens the first result, as after any other search.
+  expect(options()[0]!.getAttribute('aria-selected')).toBe('true');
+  await key(input(), { key: 'Enter' });
+  expect(opened).toHaveLength(1);
 });
 
 test.skipIf(!hasDom)('the route failing: Search isn’t answering, Try again, the text kept', async () => {
