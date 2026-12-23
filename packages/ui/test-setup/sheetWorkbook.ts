@@ -63,6 +63,14 @@ export async function dealsWorkbook(change: { inserted?: boolean; added?: boolea
   return workbookToBytes(wb);
 }
 
+/** One sheet, Pipeline, of `rows` as they are. */
+export async function pipelineWorkbook(rows: readonly (readonly (string | number)[])[]): Promise<Uint8Array> {
+  const wb = createWorkbook();
+  const ws = addWorksheet(wb, 'Pipeline');
+  rows.forEach((row, r) => row.forEach((value, c) => value !== '' && setCell(ws, r + 1, c + 1, value)));
+  return workbookToBytes(wb);
+}
+
 /** A theme part whose accent1 is not the Office theme's, to show the file's own theme is read. */
 export const TEST_THEME_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Test"><a:themeElements><a:clrScheme name="Test">

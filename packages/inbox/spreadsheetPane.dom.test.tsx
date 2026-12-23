@@ -21,7 +21,7 @@ import { setSheetParser } from '@plannotator/ui/utils/sheet';
 import { resetCommentDrafts } from '@plannotator/ui/components/CommentPopover';
 import { clearFileDrafts } from './fileCommentDrafts';
 import { fileCommentsUnsaved } from './fileCommentsUnsaved';
-import { dealsWorkbook, revenueWorkbook } from '../ui/test-setup/sheetWorkbook';
+import { dealsWorkbook, pipelineWorkbook, revenueWorkbook } from '../ui/test-setup/sheetWorkbook';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -485,6 +485,54 @@ test.skipIf(!hasDom)('a comment kept for a cell that is gone opens and says so',
   expect(field().value).toBe('Beta is wrong');
   expect(popover()!.textContent).toContain('Deals!B3 = Beta');
   expect(popover()!.querySelector('[data-sheet-box-lost]')).not.toBeNull();
+});
+
+const PIPELINE = [['Owner', 'Deal', 'Status'], ['Ann', 'Acme', 'Open'], ['Ann', 'Beta', 'Open']];
+const rewritePipeline = async (rows: (string | number)[][], sha: string) => {
+  const calls = serve(await pipelineWorkbook(rows));
+  await act(async () => rewrite(sha.repeat(64)));
+  return calls;
+};
+
+test.skipIf(!hasDom)('rows that share a label: words never go over to the other row', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  serve(await pipelineWorkbook(PIPELINE));
+  await openPane([]);
+  await pick('C2');
+  await type('Acme signed on Friday');
+  const box = field();
+  await rewritePipeline([PIPELINE[0]!, ['Ann', 'Acme', 'Won'], PIPELINE[2]!], 'b');
+  await until(() => cell('C2').textContent === 'Won');
+  expect(field()).toBe(box);
+  expect(popover()!.textContent).toContain('Pipeline!C2 = Open');
+  expect(popover()!.querySelector('[data-sheet-box-lost]')).not.toBeNull();
+  await escape();
+
+  await pick('C3');
+  expect(field().value).toBe('');
+  await type('Beta is on hold');
+  const calls = await rewritePipeline([PIPELINE[0]!, ['Bob', 'Zenith', 'Open'], ['Ann', 'Acme', 'Won'], PIPELINE[2]!], 'c');
+  await until(() => cell('B4')?.textContent === 'Beta');
+  expect(popover()!.textContent).toContain('Pipeline!C4 = Open');
+  await rewritePipeline([PIPELINE[0]!, ['Bob', 'Zenith', 'Open'], ['Ann', 'Acme', 'Won'], ['Ann', 'Core', 'Open'], PIPELINE[2]!], 'd');
+  await until(() => cell('B5')?.textContent === 'Beta');
+  expect(popover()!.textContent).toContain('Pipeline!C5 = Open');
+  expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+});
+
+test.skipIf(!hasDom)('a rewrite that leaves the cell where it was does not scroll', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  const rows = [PIPELINE[0]!, ...Array.from({ length: 200 }, (_, i) => ['Ann', `Deal ${i}`, 'Open'])];
+  serve(await pipelineWorkbook(rows));
+  await openPane([]);
+  await pick('C3');
+  await type('On hold');
+  const grid = host!.querySelector<HTMLElement>('[data-sheet-viewer] .overflow-auto')!;
+  grid.scrollTop = 700;
+  await rewritePipeline([...rows, ['Bob', 'Last', 'Won']], 'b');
+  await settle(LONG_ENOUGH);
+  expect(popover()!.textContent).toContain('Pipeline!C3 = Open');
+  expect(grid.scrollTop).toBe(700);
 });
 
 test.skipIf(!hasDom)("a comment on a date holds on a computer in another language, and the agent gets the date in none", async () => {

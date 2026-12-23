@@ -28,7 +28,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../../types';
 import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlighter';
 import { setSheetParser } from '../../utils/sheet';
-import { revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook';
+import { pipelineWorkbook, revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook';
 import { parseSheetWorkbook } from './sheetModel';
 import { GRID_HEIGHT_MAX } from './sheetGrid';
 import { makeFormula } from '@office-kit/xlsx/cell';
@@ -89,6 +89,25 @@ async function type(el: HTMLTextAreaElement, value: string) {
 }
 
 describe.if(hasDom)('SheetViewer', () => {
+  test('another workbook in the same viewer never gets the words of the last one', async () => {
+    const [one, two] = [await pipelineWorkbook([['Deal', 'Status'], ['Acme', 'Open']]), await pipelineWorkbook([['Deal', 'Status'], ['Acme', 'Open'], ['Beta', 'Won']])];
+    const viewer = (data: Uint8Array, scope: string) => <SheetViewer data={data} draftScope={scope} onAddAnnotation={() => {}} />;
+    const show = async (data: Uint8Array, scope: string, has: string) => {
+      await act(async () => root!.render(viewer(data, scope)));
+      for (let i = 0; i < 50 && (cell(host, 'A3') !== null) !== (has === 'A3'); i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    };
+    const host = await mount(viewer(one, 'one'));
+    await select(host, 'B2', 'B2');
+    await type(field(), 'Signed on Friday');
+    await show(two, 'two', 'A3');
+    expect(popover()).toBeNull();
+    await select(host, 'B2', 'B2');
+    expect(field().value).toBe('');
+    await show(one, 'one', '');
+    await select(host, 'B2', 'B2');
+    expect(field().value).toBe('Signed on Friday');
+  });
+
   test('select a cell, the comment box opens, the comment is anchored and badged', async () => {
     const bytes = await revenueWorkbook();
     const added: Annotation[] = [];
