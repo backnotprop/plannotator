@@ -7858,7 +7858,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-thumb { width: 72px; height: 54px; flex: none; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); background: var(--card); }
 .ib-dm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ib-dm-prompt { margin: 0; font-size: var(--ib-fs-24, 24px); line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; outline: none; }
-.ib-dm-stakes, .ib-dm-stop, .ib-dm-hold { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.45; }
+.ib-dm-stakes, .ib-dm-stop, .ib-dm-hold { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.45; overflow-wrap: anywhere; }
 .ib-dm-stakes svg, .ib-dm-stop svg, .ib-dm-hold svg { flex: none; margin-top: 2px; }
 .ib-dm-stop { color: var(--ib-badge-stop-fg-soft, var(--destructive)); }
 .ib-dm-hold { color: var(--muted-foreground); }
