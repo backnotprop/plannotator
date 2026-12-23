@@ -37,7 +37,8 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, INBOX_MCP_WAKING_HOSTS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, isInboxRecipientSessionId, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId, isAgentAuthor, isPersonAuthor, readInboxCardGive } from "@plannotator/core/inbox-types";
+import { endedTagRefusal, isPlainTag } from "./inbox-tags";
+import { INBOX_AUTO_SEND_AFTER_MS, INBOX_MCP_WAKING_HOSTS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, inboxHostName, isInboxRecipientSessionId, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId, isAgentAuthor, isPersonAuthor, readInboxCardGive } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
 import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_RUNS_ON_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
@@ -1376,13 +1377,15 @@ export function createInboxLiveSessions(options: {
    * agent the Inbox knows (not woken), in any project. Refused before anything
    * is written: a live session on an older Plannotator (`tag_needs_update`),
    * a session the Inbox knows under another host than the tag says
-   * (`tag_host_mismatch`), and one that is neither (`session_not_live`).
+   * (`tag_host_mismatch`), and one that is neither (`session_not_live`), unless
+   * `keepEnded`: a plain tag of one that ended is kept, not woken.
    */
-  const tagTargets = (value: unknown): InboxTag[] => {
+  const tagTargets = (value: unknown, keepEnded = false): InboxTag[] => {
     if (!Array.isArray(value)) throw new InboxError("validation_error", "tags: a list of { host, session }.", { field: "tags" });
     const out: InboxTag[] = [];
     const old: string[] = [];
     const missing: string[] = [];
+    const missingNames: string[] = [];
     const mismatched: string[] = [];
     let agents: InboxMcpAgent[] | null = null;
     for (const item of value) {
@@ -1400,14 +1403,26 @@ export function createInboxLiveSessions(options: {
       }
       agents ??= mcpAgents();
       const agent = agents.find((candidate) => candidate.session === session && (host === undefined || host === candidate.host));
-      if (agent) {
+      // One that was connected and is not now has ended, though it wrote through MCP too.
+      const ended = keepEnded && !!agent && !!entry && !isLive(entry);
+      if (agent && !ended) {
         out.push({ host: agent.host, session, ...(agent.name ? { name: agent.name } : {}), ...labeled, wakes: false });
         continue;
       }
       // Known, but as another agent than the tag names: say that, not "not live".
-      const known = (entry && isLive(entry)) || agents.some((candidate) => candidate.session === session);
+      const known = !ended && ((entry && isLive(entry)) || agents.some((candidate) => candidate.session === session));
       if (known) mismatched.push(session);
-      else missing.push(session);
+      else {
+        const wrote = store.latestAgentMessages().get(session)?.author;
+        const from = host ?? entry?.host ?? (wrote && isAgentAuthor(wrote) ? wrote.host : null) ?? null;
+        // Not heard yet by an Inbox that just started, or woken by the Inbox itself: there until known to be gone.
+        const there = from !== null && (!entry || entry.wakeOnly !== undefined) && askerLive(session);
+        if (keepEnded && isPlainTag(item)) out.push({ host: from, session, ...labeled, wakes: there, ...(there ? {} : { ended: true }) });
+        else {
+          missing.push(session);
+          missingNames.push(typeof label === "string" && label.trim() ? label.trim() : from ? inboxHostName(from) : "The agent you tagged");
+        }
+      }
     }
     if (old.length > 0) {
       // Name the host's own command (owner approval "reload-hosts"): `/reload-plugins` in Claude Code,
@@ -1435,7 +1450,7 @@ export function createInboxLiveSessions(options: {
       );
     }
     if (missing.length > 0) {
-      throw new InboxError("session_not_live", "A session you tagged is not live any more: nothing was sent. Remove the tag, or tag another session.", { sessions: missing });
+      throw endedTagRefusal(missingNames, missing);
     }
     return out;
   };
