@@ -19,8 +19,8 @@ export function slashOutcomeOf(body: Record<string, unknown>, host: string | nul
   return slashOutcome(body.slash) ?? (command.slash && body.commands !== true && host === "claude-code" ? { name: command.slash.name, ran: false } : undefined);
 }
 
-/** `//name …`: the person's way to write `/name …` to the agent as words. */
-const ESCAPED_RE = /^\/\/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s|$)/;
+/** `//name …`, also after a message they quote: the person's way to write `/name …` to the agent as words. */
+const ESCAPED_RE = /^((?:>[^\n]*\n)*\n?)\/(?=\/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s|$))/;
 
 /** The person's own words, apart from everything the Send and the Inbox add; "" when they did not send them by a press of their own. */
 function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
@@ -42,7 +42,7 @@ function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
 export function withSlash(reply: InboxMessage, command: InboxReplyCommand): InboxReplyCommand {
   const words = personWords(reply, command);
   if (ESCAPED_RE.test(words)) {
-    const body = `\n\n${command.body}\n\n`.replace(`\n\n${words}\n\n`, () => `\n\n${words.slice(1)}\n\n`);
+    const body = `\n\n${command.body}\n\n`.replace(`\n\n${words}\n\n`, () => `\n\n${words.replace(ESCAPED_RE, "$1")}\n\n`);
     return { ...command, body: body.slice(2, -2) };
   }
   const slash = inboxSlashOf(words);

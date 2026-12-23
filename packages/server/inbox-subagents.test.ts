@@ -248,7 +248,7 @@ async function inbox(on: boolean) {
     else process.env.PLANNOTATOR_DATA_DIR = before;
   });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ experimental: { subagents: on } }));
-  const server = await startInboxServer({ dataDir, phones: false });
+  const server = await startInboxServer({ dataDir, phones: false, slashCommands: true });
   undo.push(() => server.stop());
   const base = `http://127.0.0.1:${server.port}`;
   const client = new Client({ name: "inbox-subagents-test", version: "1.0.0" });

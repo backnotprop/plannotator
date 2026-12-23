@@ -324,14 +324,14 @@ describe('a slash command sent from the Inbox', () => {
     expect(session.host.ran).toEqual([])
   }, 40_000)
 
-  // Catches: an engine without `$.command.run` (or the switch off) losing the person's words, or a slash of them.
+  // Catches: an engine without `$.command.run` losing the person's words, or reading `//name` another way.
   test('a session that cannot run commands gets the words as before', async () => {
     const { session, reply, delivery } = await world({ runs: false })
     const id = await reply('k1', '/mattpocock-skills:grill-me now')
     const wake = await wakeOf(session, id)
     expect(wake).toContain('\n\n/mattpocock-skills:grill-me now\n\n')
     await until('the reply to read delivered', () => delivery(id))
-    expect(await wakeOf(session, await reply('k2', '//todo stays'))).toContain('\n\n//todo stays\n\n')
+    expect(await wakeOf(session, await reply('k2', '//todo stays'))).toContain('\n\n/todo stays\n\n')
   }, 40_000)
 })
 
