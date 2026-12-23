@@ -895,6 +895,7 @@ export function createCodexLaunchHost(
         p.words = "";
         p.turnError = null;
         threads?.onChange();
+        if (!p.ending) threads?.turnOver?.();
         return;
       }
       case "error": {

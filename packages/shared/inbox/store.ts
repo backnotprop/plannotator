@@ -15577,11 +15577,11 @@ export class InboxStore {
 
   /**
    * Cards given to an agent that never got them go back to their columns, saying so: a new session that did not start
-   * (`notStarted`: why, from its launch), or a running one that ended before it took the message, which is taken back
+   * (`notStarted`: why, from its launch), or a running one that ended, or was stopped since (`stoppedAt`), before it took the message, which is taken back
    * so it can go to another. A message that can't be (its thread holds later ones), or one an older Inbox sent, stays
    * in its thread. One that may have it all the same is left. Answers how many went back.
    */
-  returnUnsentCards(notStarted: (root: InboxMessage) => string | null): number {
+  returnUnsentCards(notStarted: (root: InboxMessage) => string | null, stoppedAt: (session: string) => number | null = () => null): number {
     let count = 0;
     for (const card of [...this.cards.values()]) {
       // A claim on disk writes no line: its agent may have come back and taken it.
@@ -15597,8 +15597,10 @@ export class InboxStore {
         why = notStarted(message);
         if (why === null) continue;
       } else if (message) {
+        const stopped = message.to ? stoppedAt(message.to.session) : null;
         const delivery = this.listRow(message.thread_id)?.delivery;
-        if (delivery?.reason !== "undelivered" || this.messages.get(delivery.message_id)?.to?.session !== message.to?.session || this.cardPickedUp(card)) continue;
+        const ended = delivery?.reason === "undelivered" && this.messages.get(delivery.message_id)?.to?.session === message.to?.session;
+        if (!(ended || (stopped !== null && stopped >= Date.parse(sent.at))) || this.cardPickedUp(card)) continue;
         // Its message is gone (its thread was deleted, or a stop came between a take-back's two lines).
       } else if (!sent.before) continue;
       const agent = sent.to as Extract<InboxAuthor, { kind: "agent" }>;

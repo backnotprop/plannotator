@@ -71,6 +71,8 @@ export interface InboxAgentLaunch {
    * failed start and never ended. Absent: false.
    */
   turn_error?: boolean;
+  /** Its `stopped` line is the person's Stop. */
+  stopped_by_person?: boolean;
   /** Its scratch folder's name; null in a project. */
   scratch: string | null;
   /** A routine's run (its root is a run divider). */
@@ -255,7 +257,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(launch.boat ? { boat: launch.boat } : {}),
       ...(launch.context !== undefined ? { context: launch.context } : {}),
       session,
-      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, ...(turnError ? { turn_error: true as const } : {}), scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
+      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, ...(turnError ? { turn_error: true as const } : {}), ...(run === "stopped" && launch.stopped_by_person ? { stopped_by_person: true as const } : {}), scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
       host: known?.host ?? launch.host,
       state: working ? "working" : ended ? "ended" : "idle",
       waiting: 0,

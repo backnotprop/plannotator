@@ -1065,6 +1065,7 @@ export function createInboxLaunch(options: {
           return live ? live.busy === false : null;
         },
         onChange: options.onChange,
+        turnOver: () => options.lookAgain?.(),
         now,
         log,
         remembered: options.rememberedPermissions,
@@ -3998,6 +3999,20 @@ ${result.text}`);
       return result;
     },
 
+    /**
+     * A Board card gets a turn of its own, so "Picked up" is that turn beginning: put into a running turn it would only
+     * have been read, and a Stop could not take it back. It waits in the Inbox (`lookAgain` when the turn is over).
+     */
+    cardWaitsForTurn(agent: string, item: InboxMessage, session: string): boolean {
+      return inboxCardStartTitle(item.body) !== null && hosts[agent]?.live(session)?.busy === true;
+    },
+
+    /** When a launched session was stopped (ms), while it stays stopped. */
+    stoppedAt(session: string): number | null {
+      const root = roots().find((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session);
+      return root ? memoOf(root.launch!).stoppedAt : null;
+    },
+
     /** Whether Send now can put an item into the running turn of `agent`'s launched `session` (its host's `steerable`). */
     steerable(agent: string, session: string): boolean {
       return (Object.hasOwn(hosts, agent) && hosts[agent]!.steerable?.(session)) || false;
@@ -4366,7 +4381,7 @@ ${result.text}`);
      * line's Resume), which it did not start. `turn_error`: its `failed` line is a turn that ended in an error, not a
      * failed start (its session runs on).
      */
-    agents(): { boat?: { machine: string | null }; context?: number; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
+    agents(): { boat?: { machine: string | null }; context?: number; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; stopped_by_person: boolean; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
       return inOnePass(() =>
         roots().flatMap((root) => {
           const launch = root.launch!;
@@ -4374,7 +4389,7 @@ ${result.text}`);
           if (launch.deleted_at || !session || !hostOf(launch)) return [];
           const run = runOfRoot(root);
           const holds = launch.boat ? options.facts?.of(launch.id)?.conversation : null;
-          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), ...(holds?.window ? { context: Math.min(100, Math.round((holds.tokens / holds.window) * 100)) } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
+          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), ...(holds?.window ? { context: Math.min(100, Math.round((holds.tokens / holds.window) * 100)) } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, stopped_by_person: run?.stopped_by_person === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
     },

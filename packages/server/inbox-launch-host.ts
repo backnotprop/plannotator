@@ -372,6 +372,8 @@ export interface LaunchPermissionContext {
    */
   sessionIdle?: (launchId: string) => boolean | null;
   onChange: () => void;
+  /** A session's turn is over and it can take its next one. */
+  turnOver?: () => void;
   now?: () => number;
   log?: (line: string) => void;
   /** The person's rule lines, and how a command they allowed is added to them (inbox-permission-scope.ts). */

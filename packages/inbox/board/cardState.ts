@@ -1,4 +1,4 @@
-import { INBOX_CARD_LIVE_COLUMNS, inboxLaunchStops, isInboxCardPersonColumn, isInboxCardSentWaiting, type InboxAgent, type InboxAgentsGroup, type InboxAuthor, type InboxCardColumn, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxAgentName, inboxLaunchStops, isInboxCardPersonColumn, isInboxCardSentWaiting, type InboxAgent, type InboxAgentsGroup, type InboxAuthor, type InboxCardColumn, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { Give } from './gives';
 import { waitingThread } from './model';
 
@@ -9,6 +9,7 @@ type RowOf = (threadId: string) => InboxListRow | null | undefined;
  *
  * - `giving`: on its way to one. `unsent`: it never got there, so the card is in its column again.
  * - `waiting`: given, not picked up. `needs`: the person's turn. `ended`: its agent went before it was done.
+ * - `stopped`: its session was stopped (`you`: by the person); a reply starts it again.
  * - `working`: an agent has it; `resting` while its turn is over (or its computer sleeps). `none`: In progress, no agent.
  */
 export type CardState =
@@ -18,6 +19,7 @@ export type CardState =
   | { kind: 'needs'; text: string; thread: string | null }
   | { kind: 'working'; resting: boolean }
   | { kind: 'ended'; at: string | null }
+  | { kind: 'stopped'; name: string; you: boolean }
   | { kind: 'none' };
 
 /** A give another window started and never finished shows as not sent after this long. */
@@ -30,7 +32,7 @@ export function nextLostGive(cards: readonly InboxCardWire[], now: number): numb
 }
 
 export interface CardAgents {
-  /** Its agent as the agents list has it, `ended` when it is gone from it or its session is stopped, or null while that is not known. */
+  /** Its agent as the agents list has it, `ended` when it is gone from it, or null while that is not known. */
   of: (card: InboxCardWire) => InboxAgent | 'ended' | null;
   /** When an ended one was last seen, when the list still has it. */
   endedAt: (card: InboxCardWire) => string | null;
@@ -57,7 +59,7 @@ export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: str
       const list = machines.get(card.machine ?? '');
       if (!list || card.agent?.kind !== 'agent') return null;
       const found = find(card);
-      return found ? (found.state === 'ended' || found.launch?.run === 'stopped' ? 'ended' : found) : list.whole ? 'ended' : null;
+      return found ? (found.state === 'ended' ? 'ended' : found) : list.whole ? 'ended' : null;
     },
   };
 }
@@ -90,12 +92,16 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   const agent = facts.agents.of(card);
   if (!pickedUp(card, rowOf)) return { kind: 'waiting' };
   if (agent === 'ended' && !facts.asleep) return card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null;
+  if (agent && agent !== 'ended' && agent.launch?.run === 'stopped') return card.column === 'in_progress' ? { kind: 'stopped', name: inboxAgentName(card.agent!), you: agent.launch.stopped_by_person === true } : null;
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
   return { kind: 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
 }
 
+/** Nobody works on it any more, though it was not done. */
+export const hasStopped = (state: CardState | null): state is Extract<CardState, { kind: 'ended' | 'stopped' }> => state?.kind === 'ended' || state?.kind === 'stopped';
+
 /** In progress puts first the cards that wait on the person: no agent has them, then an agent asks. */
-export const stateRank = (state: CardState | null): number => (state?.kind === 'ended' ? 0 : state?.kind === 'none' ? 1 : state?.kind === 'needs' ? 2 : 3);
+export const stateRank = (state: CardState | null): number => (hasStopped(state) ? 0 : state?.kind === 'none' ? 1 : state?.kind === 'needs' ? 2 : 3);
 
 export const agentHasIt = (state: CardState | null, column: InboxCardColumn): boolean =>
   column === 'in_review' || column === 'done' || state?.kind === 'waiting' || state?.kind === 'needs' || state?.kind === 'working';
@@ -121,6 +127,8 @@ export function stateWords(state: CardState, said: string | null): string {
       return said ?? 'Picked up';
     case 'ended':
       return 'Its agent ended';
+    case 'stopped':
+      return state.you ? `You stopped ${state.name}` : `${state.name} stopped`;
     case 'none':
       return 'No agent';
   }

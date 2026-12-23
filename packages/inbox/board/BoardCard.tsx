@@ -5,7 +5,7 @@ import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
 import { ProjectTipText, isTextCut } from '../components/Tip';
-import { agentHasIt, cardHolder, stateWords, type CardState } from './cardState';
+import { agentHasIt, cardHolder, hasStopped, stateWords, type CardState } from './cardState';
 import { RefMark, markLabel } from './RefMark';
 import { PriorityMark } from './PriorityMark';
 import { cardPick, type CardPicks } from './cardPick';
@@ -86,7 +86,7 @@ export function CardMeta({ card, state, mark, now, priority = true }: { card: In
   );
 }
 
-const STATE_ICON = { giving: 'clock', waiting: 'clock', unsent: 'warn', ended: 'warn' } as const;
+const STATE_ICON = { giving: 'clock', waiting: 'clock', unsent: 'warn', ended: 'warn', stopped: 'stop' } as const;
 
 /** The sign before a state's words: a dot while an agent works on it, else what it waits for. */
 export function StateSign({ state }: { state: CardState }) {
@@ -122,7 +122,7 @@ export function CardStateLine({ card, state, common }: { card: InboxCardWire; st
       <RowTip lazy content={words} cut>
         <span className="ib-cst-t">{words}</span>
       </RowTip>
-      {(state.kind === 'ended' || state.kind === 'none') && (
+      {(hasStopped(state) || state.kind === 'none') && (
         <button type="button" className="ib-cst-do" data-card-give-to="" aria-label={`Give “${card.title}” to an agent`} onClick={() => common.onGive(card)}>
           Give to…
         </button>

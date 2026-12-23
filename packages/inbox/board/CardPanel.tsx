@@ -25,7 +25,7 @@ import { checksText, useRefHoverCards } from '@plannotator/ui/components/RefHove
 import { fullTime, whenTime } from '../format';
 import { Icon } from '../icons';
 import { CardHolderName, CardStatus, GiveButton } from './CardStatus';
-import { cardHolder, type CardState } from './cardState';
+import { cardHolder, hasStopped, type CardState } from './cardState';
 import { useFocusBack } from './focusBack';
 import { Tip } from '../components/Tip';
 import { inboxUrl } from '../inboxUrl';
@@ -155,7 +155,7 @@ export function CardPanel(props: CardPanelProps) {
   const threadAt = youThread(card, props.rowOf);
   const answerAt = state?.kind === 'needs' ? (state.thread ?? threadAt) : null;
   // Where the agent's name goes: the name while one has it, else the way to give it.
-  const offers = props.givable && (state === null || state.kind === 'none' || state.kind === 'unsent' || state.kind === 'ended') && card.column !== 'in_review' && card.column !== 'done';
+  const offers = props.givable && (state === null || state.kind === 'none' || state.kind === 'unsent' || hasStopped(state)) && card.column !== 'in_review' && card.column !== 'done';
   const statusLine = state && (
     <CardStatus
       card={card}
@@ -249,7 +249,7 @@ export function CardPanel(props: CardPanelProps) {
         <CardTitle card={card} id={headingId} heading={heading} onSave={props.onTitle} />
         {offers && state?.kind !== 'none' && statusLine}
         <div className="ib-give-at" ref={giveAt as RefObject<HTMLDivElement>}>
-          {offers && <GiveButton words={state?.kind === 'ended' ? 'Give to another agent' : 'Give to an agent'} className="ib-pri" open={props.give.open} onToggle={props.give.onToggle} />}
+          {offers && <GiveButton words={hasStopped(state) ? 'Give to another agent' : 'Give to an agent'} className="ib-pri" open={props.give.open} onToggle={props.give.onToggle} />}
           <div className="ib-crdp-who">
             {!offers && <CardHolderName card={card} name={props.holderName} gives={props.givable} open={props.give.open} onToggle={props.give.onToggle} />}
             <span className="ib-crdp-wg" dir="auto">
@@ -506,7 +506,7 @@ const FOOT_WORDS = {
 
 /** The history without the word the status line above it shows. */
 function shownHistory(history: readonly InboxCardHistoryEntry[], state: CardState | null, card: InboxCardWire): readonly InboxCardHistoryEntry[] {
-  if (!card.said || (state?.kind !== 'working' && state?.kind !== 'ended')) return history;
+  if (!card.said || (state?.kind !== 'working' && !hasStopped(state))) return history;
   const at = history.findIndex((entry) => entry.kind === 'said' && entry.text === card.said);
   return at < 0 ? history : history.filter((_, index) => index !== at);
 }

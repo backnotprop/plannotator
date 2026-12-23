@@ -37,11 +37,11 @@ test('given and not picked up, picked up, asking, ended', () => {
 });
 
 /** The person pressed Stop on the session the Inbox runs for it: listed idle, since a reply starts it again. */
-const STOPPED = agent({ state: 'idle', launch: { id: 'lch_1', thread_id: 'msg_1', started: true, run: 'stopped', scratch: null } });
+const STOPPED = agent({ state: 'idle', launch: { id: 'lch_1', thread_id: 'msg_1', started: true, run: 'stopped', stopped_by_person: true, scratch: null } });
 
 test('its session stopped: nobody works on it, until a reply starts it again', () => {
   const taken = card({ picked_up: true });
-  expect(state(taken, [group([STOPPED])])).toBe('ended');
+  expect(state(taken, [group([STOPPED])])).toBe('stopped');
   expect(state(card({ picked_up: false }), [group([STOPPED])])).toBe('waiting');
   expect(state(taken, [group([{ ...STOPPED, state: 'working', launch: { ...STOPPED.launch!, run: 'working' } }])])).toBe('working');
 });
@@ -114,7 +114,7 @@ const TABLE: Row[] = [
   { before: 'word', has: 'A', shows: 'unsent' },
   { before: 'asks', has: 'A', shows: 'unsent' },
   { before: 'word', after: 'word', has: 'A', shows: 'working' },
-  { before: 'word', after: 'word', stopped: true, has: 'A', shows: 'ended' },
+  { before: 'word', after: 'word', stopped: true, has: 'A', shows: 'stopped' },
   { before: 'word', after: 'asks', stopped: true, has: 'A', shows: 'needs' },
   { before: 'word', stopped: true, has: 'A', shows: 'unsent' },
   { before: 'word', after: 'asks', has: 'A', shows: 'needs' },
