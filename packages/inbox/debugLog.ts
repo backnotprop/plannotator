@@ -418,6 +418,7 @@ function begin(): void {
   recorder = active;
   globalThis.fetch = active.tracked as typeof fetch;
   listen(active);
+  for (const listener of startListeners) listener();
 }
 
 let resumed = false;
@@ -452,6 +453,12 @@ export function learnDebugLog(response: Response): void {
   } catch {
     // No local storage: no recording.
   }
+}
+
+const startListeners = new Set<() => void>();
+/** `listener` runs each time this window starts recording: before the page's first read when it recorded before. */
+export function whenDebugLogStarts(listener: () => void): void {
+  startListeners.add(listener);
 }
 
 const stopListeners = new Set<() => void>();

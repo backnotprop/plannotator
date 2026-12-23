@@ -28,7 +28,7 @@ export const INBOX_DEBUG_PENDING_MAX_BYTES = 4 * 1024 * 1024;
 export interface InboxDebugLog {
   path: string;
   /** `handle`, logging each `/api/inbox/` request; the window's request may name its own id. */
-  wrap<Via extends string>(handle: (req: Request, via: Via) => Promise<Response>): (req: Request, via: Via) => Promise<Response>;
+  wrap<Via extends string>(handle: (req: Request, via: Via) => Promise<Response>, routeOf?: (pathname: string) => string): (req: Request, via: Via) => Promise<Response>;
   /** The window's records: a same-origin, owner-only POST, checked by the caller. */
   accept(req: Request): Promise<Response>;
   /** One line the server writes about something it did on its own (`ev` names it), stamped now. */
@@ -335,7 +335,7 @@ export function createInboxDebugLog(inboxDir: string, maxBytes = INBOX_DEBUG_MAX
     note(ev, fields) {
       append(line({ t: Date.now(), ev, side: "server", ...fields }));
     },
-    wrap(handle) {
+    wrap(handle, routeOf = debugRoute) {
       return async (req, via) => {
         let pathname: string;
         try {
@@ -348,7 +348,7 @@ export function createInboxDebugLog(inboxDir: string, maxBytes = INBOX_DEBUG_MAX
         serial += 1;
         const id = isDebugRequestId(given) ? given : `s${serial}`;
         const started = Date.now();
-        const base = { side: "server", id, method: debugMethod(req.method), route: debugRoute(pathname), via };
+        const base = { side: "server", id, method: debugMethod(req.method), route: routeOf(pathname), via };
         append(line({ t: started, ev: "req_start", ...base }));
         let response: Response;
         try {

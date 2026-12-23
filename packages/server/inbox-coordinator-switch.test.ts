@@ -228,6 +228,20 @@ describe("to an agent already running", () => {
     expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
   });
 
+  test("named with its host in front (`t3:<id>`, as its shell has it) it is the same agent, and an id that has a colon of its own still works alone", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    const thread = "mcp:0b0e7c52-6a0e-4a43-9c0f-3f1f5f0c9a11";
+    await w.poll(thread, "t3");
+    expect((await w.switchTo({ session: `t3:${thread}` })).status).toBe(200);
+    expect(w.store.threadOwner(chat.id)).toMatchObject({ host: "t3", session: thread });
+    expect((await w.switchTo({ session: `claude-code:${OLD}` })).status).toBe(200);
+    expect((await w.switchTo({ session: thread })).status).toBe(200);
+    expect(w.store.threadOwner(chat.id)).toMatchObject({ host: "t3", session: thread });
+    expect((await w.switchTo({ session: `t3:${thread}` })).code).toBe("already_its_agent");
+    expect((await w.switchTo({ session: `codex:${OLD}` })).code).toBe("session_not_live");
+  });
+
   test("refused, with nothing written: its own agent, one of its workers, another coordinator's agent, one that is not running", async () => {
     const w = await world();
     const { chat } = await withRunningCoordinator(w);
@@ -642,6 +656,26 @@ describe("an agent T3 Code or Orca runs, which writes under an id of its own", (
     expect(w.store.threadOwner(chat)?.session).toBe(T3);
     codex(w, "codex-back", "Back on Codex.", chat);
     expect(w.store.threadOwner(chat)?.session).toBe("codex-back");
+  });
+
+  test("never switched: its T3 thread went from Codex to Claude, so the commands show Claude, and `wake` asks whether Claude runs", async () => {
+    const w = await world();
+    const T3 = "mcp:0b0e7c52-6a0e-4a43-9c0f-3f1f5f0c9a11";
+    const launch = { id: "lch_own", agent: "codex", session_ref: null, folder: w.folder, scratch: false, started_at: new Date(Date.now() - 500).toISOString(), t3: {} } as unknown as InboxLaunchRecord;
+    const chat = w.store.startPersonThread({ project_id: w.project.id, body: "Keep the release moving.", to: { host: "codex", session: "launch:lch_own" }, launch, idempotency_key: "chat" }).message.id;
+    w.store.settleLaunch(chat, { to: { host: "t3", session: T3 }, session_ref: T3, delivered: true });
+    await w.poll("codex-own", "codex");
+    codex(w, "codex-own", "On it.", chat);
+    expect((await w.window("/api/inbox/coordinators", { thread_id: chat })).status).toBe(200);
+    const { id } = await w.record();
+    const shown = async () => ((await w.command("ses-bystander", { verb: "coordinators" })) as unknown as { json: { coordinators: { agent: { host: string } | null }[] } }).json.coordinators[0]!.agent?.host;
+    expect(await shown()).toBe("codex");
+    w.clock.ahead = 10 * 60_000;
+    await w.poll(T3, "t3");
+    w.say(T3, "Now on Claude.", chat, "t3");
+    expect(await status(w, T3)).toBe(200);
+    expect(await shown()).toBe("t3");
+    expect((await w.command("ses-bystander", { verb: "wake", of: id })).text).toContain("running already");
   });
 
   test("a cancelled start does not shut out the chat's agent when its conversation goes on under a new id", async () => {

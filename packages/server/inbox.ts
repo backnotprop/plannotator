@@ -8237,8 +8237,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     claudeDirs: () => claudeDirsHere(),
   });
   // For its commands: the thread's own agent. The watch keeps the last writer, so a reviewer's report in a busy author's
-  // thread is told when the reviewer rests, not when the author does.
-  const commandReads = { ...coordinatorReads, threadAgent: threadAgents.now };
+  // thread is told when the reviewer rests, not when the author does. A coordinator's own chat is its owner's, who may command.
+  const commandReads = { ...coordinatorReads, threadAgent: (id: string) => (coordinators.chat(id) ? coordinatorReads.threadOwner(id) : threadAgents.now(id)) };
   /** Its held threads as its commands read them, a linked computer's too. */
   const coordinatorShown = (c: InboxCoordinator, list: ReturnType<typeof coordinatorReads.list>) => {
     const held = c.managed.filter(isLiveEntry);
@@ -9649,6 +9649,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   /** The optional debug log (inbox-debug-log.ts): null, the default, changes nothing and writes nothing. */
   const debugLog = (options.debug ?? resolveInboxDebug(loadConfig(), process.env)) ? createInboxDebugLog(join(dataDir, "inbox")) : null;
+  // Read only with the log on: from source, its table is built as it loads.
+  const routeName = debugLog ? (await import("./inbox-route-names")).inboxRouteName : debugRoute;
   if (debugLog) t3Routes.note = (route) => debugLog.note("t3_route", { ...route });
 
   /**
@@ -13148,9 +13150,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           debugLog.note("store_load", { ms: Math.round(storeLoadMs), threads: threadIds.length, messages, from_index: store.indexStatus().restored });
         }
         return handleMarkingSnoozes(req, via);
-      })
+      }, routeName)
     : handleMarkingSnoozes;
-  const served = debugLog ? withServerTiming(logged, debugRoute, (slow) => debugLog.note("slow_req", { ...slow })) : handleMarkingSnoozes;
+  const served = debugLog ? withServerTiming(logged, routeName, (slow) => debugLog.note("slow_req", { ...slow })) : handleMarkingSnoozes;
 
   /**
    * The window's own port: everything here came from this computer. A
