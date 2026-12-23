@@ -16,8 +16,8 @@ const FIRST = 60;
 const AROUND = 30;
 const GUESS = 50;
 const LATE_KEY_MS = 50;
-/** Screens. */
-const MOST_AHEAD = 3;
+/** Screens a held key may be ahead of the browser's scroll: Chromium runs four behind at full speed. */
+const MOST_AHEAD = 6;
 const SCROLLING_MS = 150;
 const END_PX = 1;
 /** Heights kept past the rows the list has, for rows a filter hides for a while. */
@@ -512,6 +512,11 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         if (phase !== 'finger') glide();
         drawNow(root, 'scroll', 0);
       };
+      // Let go, the browser would still glide through every page it is behind: a scroll of our own ends that.
+      const onKeyUp = () => {
+        if (held && aim !== null && Math.abs(aim - S(root)) > 2 * root.clientHeight) root.scrollTo({ top: root.scrollTop + Math.sign(aim - S(root)), behavior: 'instant' });
+        held = false;
+      };
       const onFocus = (e: Event) => {
         const row = (e.target as Element).closest('[data-item]');
         const id = row && idOfEl(row);
@@ -527,6 +532,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       root.addEventListener('touchstart', touch, { passive: true });
       root.addEventListener('focusin', onFocus);
       document.addEventListener('keydown', onKey);
+      document.addEventListener('keyup', onKeyUp);
       document.addEventListener('pointerdown', onPress, { capture: true, passive: true });
       const hid = () => void (document.hidden && rest());
       document.addEventListener('visibilitychange', hid);
@@ -554,6 +560,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         root.removeEventListener('touchstart', touch);
         root.removeEventListener('focusin', onFocus);
         document.removeEventListener('keydown', onKey);
+        document.removeEventListener('keyup', onKeyUp);
         document.removeEventListener('pointerdown', onPress, { capture: true });
         document.removeEventListener('visibilitychange', hid);
         size.disconnect();
