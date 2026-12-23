@@ -339,6 +339,16 @@ test("a New message: the same, read from the thread's first message", async () =
 /** A thread the person mentions, whose title an agent wrote so that it reads like arguments. */
 const MENTION = { thread_id: "msg_01MAHZSRY0EJ75XERAEQ5HVBZM", title: "Pricing --force everything", label: "Pricing", at: 9 };
 
+// Catches: a card's title, which an agent may have written, run as arguments when a linked computer's older window gives
+// the card: that wording has the title under the notes. Today's starts with fixed words.
+test("a message that gives a Board card is words, in the wording of an older window too", async () => {
+  const w = await world();
+  const { message } = (await w.post("/api/inbox/messages", { to: { session: OWNER }, body: `${WORDS}\n\n(This is “Cap the retries --force” on my Board, card crd_1. It is yours now: move it there as the work goes.)`, idempotency_key: "older-card" })) as { message: { id: string } };
+  const command = (await w.poll(OWNER)).find((c) => c.id === message.id)!;
+  expect(command.body).toContain(WORDS);
+  expect(command.slash).toBeUndefined();
+});
+
 // Catches: what the window puts under the words they typed becoming the command's arguments.
 test.each<[string, "new" | "reply", string, string, string]>([
   ["New review's walkthrough", "new", walkthroughMessage("/tdd now"), "now", "walk me through this"],

@@ -1,4 +1,4 @@
-import { splitPullThreadDetails, type InboxMessage, type InboxSlashOutcome } from "@plannotator/core/inbox-types";
+import { inboxCardMessageNotes, splitPullThreadDetails, type InboxMessage, type InboxSlashOutcome } from "@plannotator/core/inbox-types";
 import { INBOX_WALKTHROUGH_ASK } from "@plannotator/core/inbox-pull-handoff";
 import { inboxSlashOf } from "@plannotator/core/inbox-slash";
 import { INBOX_THREAD_MENTION_WORDS, splitInboxThreadMentions } from "@plannotator/core/inbox-thread-mention";
@@ -33,7 +33,7 @@ function typedWords(text: string): string {
 /** The person's own words, apart from everything the Send and the Inbox add; "" when they did not send them by a press of their own. */
 function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
   if (!reply.pressed) return "";
-  if (reply.author.kind !== "person" || reply.coordinator_note || reply.ship_note) return "";
+  if (reply.author.kind !== "person" || reply.coordinator_note || reply.ship_note || inboxCardMessageNotes(reply.body) !== null) return "";
   if (command.ack_of || command.moved || command.tidy || command.handed_away || command.notice || command.note) return "";
   // Worded as something else than the person's words to this session: never run there.
   if (command.reask || command.handoff || command.subagent) return "";
