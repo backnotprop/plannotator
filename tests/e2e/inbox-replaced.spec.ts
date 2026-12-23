@@ -273,3 +273,29 @@ test('a whole message withdrawn: the held list says "1 new"; shown, the row leav
   await shot('7-no-longer-applies');
   expect(world.errors).toEqual([]);
 });
+
+test('an own answer typed on a question the agent replaces before it is saved stands in the reply box', async () => {
+  const { claude } = world;
+  const asked = await claude.send({ project_path: world.billing, body: WORKER, thread: 'typed-answer' });
+  const [q1] = asked.questions as { key: string }[];
+  const page = await world.context.newPage();
+  await page.goto(`${world.url}#thread=${asked.thread_id}`);
+  // The save waits here until the question is replaced.
+  let replaced = () => {};
+  const wait = new Promise<void>((done) => (replaced = done));
+  let saving = false;
+  await page.route(`**/messages/${asked.message_id}/picks`, async (route) => {
+    saving = true;
+    await wait;
+    await route.continue();
+  });
+  await card(page, asked.message_id, q1!.key).locator('[data-question-other]').fill('Retry twice, then ask me');
+  await expect.poll(() => saving).toBe(true);
+  await claude.send({ project_path: world.billing, body: QUEUE, reply_to: asked.message_id, supersedes: [`${asked.message_id}/${q1!.key}`] });
+  replaced();
+  const draft = async () => ((await (await fetch(new URL(`/api/inbox/threads/${asked.thread_id}/draft`, world.url))).json()) as { draft: { body: string } | null }).draft?.body;
+  await expect.poll(draft).toBe('Retry twice, then ask me');
+  await page.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft' }).click();
+  await expect(page.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue('Retry twice, then ask me');
+  await page.close();
+});

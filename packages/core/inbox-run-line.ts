@@ -154,6 +154,8 @@ export interface InboxRunEvidence {
   turnErrorLine?: string | null;
   /** It stopped on a usage limit of the plan this agent is signed in to on the thread's machine. */
   turnErrorLimit?: InboxRun["usage_limit"] | null;
+  /** Its limit is over, but the process to go on did not start or last (`respawnFailed`): never "waits". */
+  limitStalled?: boolean;
   /** When the person pressed Stop, while it still holds. */
   stoppedByPersonAt: number | null;
   /** The host's words for a stop that was not the person's (`LaunchHost.stoppedNote`): the stopped line's `cause`. */
@@ -252,9 +254,9 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     ...extra,
   });
   const wait = e.launch.limit_pause;
-  if (wait && wait.phase !== "cancelled" && !e.launch.stopped_by_person_at && !e.launch.stopped_by_coordinator_at) {
+  if (wait && wait.phase !== "cancelled" && !e.limitStalled && !e.launch.stopped_by_person_at && !e.launch.stopped_by_coordinator_at) {
     const { id, host, since, resets_at } = wait;
-    return line("waiting_limit", { since, usage_limit: host, limit_wait: { id, host, since, resets_at } });
+    return line("waiting_limit", { since, ...(e.launch.boat ? { usage_limit_boat: true as const } : { usage_limit: host }), limit_wait: { id, host, since, resets_at } });
   }
   if (clone && clone.state === "cloning") {
     // A clone the Inbox no longer runs (it was restarted meanwhile): failed, with Try again.
@@ -291,7 +293,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
-    if (e.turnErrorAt != null && (!e.turnWaiting || e.turnErrorLine)) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorLine ? { cause: e.turnErrorLine } : {}), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? { usage_limit: e.turnErrorLimit } : {}) });
+    if (e.turnErrorAt != null && (!e.turnWaiting || e.turnErrorLine)) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorLine ? { cause: e.turnErrorLine } : {}), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? (e.launch.boat ? { usage_limit_boat: true as const } : { usage_limit: e.turnErrorLimit }) : {}) });
     return e.turnWaiting && inGrace ? starting() : null;
   }
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;

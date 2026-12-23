@@ -9,6 +9,8 @@
  * - the reply landed and its answer was lost: the server ended it with a 200, and the window has no end;
  * - a pick hung: the open request is the pick, and no reply was ever started.
  *
+ * And what is felt but is no stall: a thread that jumps leaves a `shift` line in Chromium.
+ *
  * Off (the default) writes no file and keeps nothing in the page. Set PLANNOTATOR_E2E_SHOW_LOG=1 to print the lines.
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-debug-log.spec.ts`.
@@ -18,8 +20,9 @@ import { expect, HELD_DRIFT_OFF, test, devices, type Browser, type Page } from '
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { writeAgentCliStubs } from './agent-cli-stubs';
 import { launchOff, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
@@ -89,12 +92,16 @@ const started: { dataDir: string; url: string; agent: SimAgent }[] = [];
 
 test.describe.configure({ mode: 'serial' });
 
+/** Stubs of its own first, so an agent CLI the Inbox asks for its version is never the runner's. */
+const ownPath = (at: string): string => [writeAgentCliStubs(join(at, 'agent-clis')), process.env.PATH ?? ''].join(delimiter);
+
 async function inbox(name: string, debug: boolean) {
   const dataDir = join(root, name);
   launchOff(dataDir);
   const env = {
-    PATH: process.env.PATH ?? '',
+    PATH: ownPath(root),
     HOME: root,
+    PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_BROWSER: NO_BROWSER,
@@ -170,6 +177,14 @@ const logOf = (dataDir: string): Line[] => {
 
 const windowEv = (lines: Line[], ev: string, route?: string) => lines.filter((l) => l.side === 'window' && l.ev === ev && (route === undefined || l.route === route));
 
+/** Something 120 px tall comes in above the thread's first message. */
+const pushDown = (page: Page) =>
+  page.evaluate(() => {
+    const block = document.createElement('div');
+    block.style.height = '120px';
+    document.querySelector('section.ib-pane .ib-message')!.before(block);
+  });
+
 /** Lines that say an answer came. */
 const answered = (lines: Line[]) => lines.filter((l) => l.ev === 'req_head' || l.ev === 'req_end');
 
@@ -210,6 +225,34 @@ test('a healthy Send on this computer: press, the reply on both sides, clear, wi
   expect(order).toEqual(['send_press', 'req_start', 'req_head', 'req_end', 'send_clear']);
   // The reload revalidates the cached page (304), so its HTTP version comes on the first answer over the network.
   expect(windowEv(lines, 'page_load').at(-1)?.protocol ?? windowEv(lines, 'protocol').at(-1)?.protocol).toBeTruthy();
+});
+
+test('a thread that jumps leaves a line: how far, what moved and whether input came just before; WebKit, which reports no shifts, writes none', async ({ browser, browserName }) => {
+  const world = await inbox('shift', true);
+  const { page } = await open(browser, world, world.url);
+  await page.reload();
+  await expect(page.locator('fieldset[data-question-key]')).toHaveCount(9);
+  await page.waitForTimeout(2_000);
+  await pushDown(page);
+  await page.waitForTimeout(2_000);
+  await page.locator('section.ib-pane .ib-message').first().click({ position: { x: 4, y: 4 } });
+  await pushDown(page);
+  await page.waitForTimeout(1_500);
+  const settled = Date.now();
+  await expect.poll(() => windowEv(logOf(world.dataDir), 'mem').some((l) => Number(l.t) > settled), { timeout: 45_000 }).toBe(true);
+  const lines = logOf(world.dataDir);
+  if (process.env.PLANNOTATOR_E2E_SHOW_LOG) console.log(lines.filter((l) => l.ev === 'shift' || l.ev === 'slow_ui' || l.ev === 'stall').map((l) => JSON.stringify(l)).join('\n'));
+  const jumps = windowEv(lines, 'shift').filter((l) => Number(l.px) >= 100 && (l.els as Line[]).some((el) => el.at === 'ib-message' || el.at === 'ib-body'));
+  // The reloaded page's unfinished minute, written as it closed.
+  const closed = windowEv(lines, 'page_hide')[0]!.page;
+  expect(windowEv(lines, 'list_reads').some((l) => l.page === closed && Object.keys(l.lists as object).some((causes) => causes.split('+').includes('first')))).toBe(true);
+  if (browserName === 'webkit') {
+    expect(windowEv(lines, 'shift')).toEqual([]);
+    return;
+  }
+  expect(jumps.length).toBeGreaterThanOrEqual(2);
+  expect(jumps.some((l) => l.score_input === undefined && Number(l.score) > 0)).toBe(true);
+  expect(jumps.some((l) => Number(l.score_input) > 0)).toBe(true);
 });
 
 test('the reply never arrived: after a refresh the file shows the window started it and the server never saw it', async ({ browser }) => {

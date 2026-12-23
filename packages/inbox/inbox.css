@@ -1651,7 +1651,7 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-hover); }
 /* No line under the bar, as the list's has none (a phone keeps its line: its block below). */
 .ib-phead { height: 60px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(var(--ib-phead-lead, 14px), var(--ib-controls-left, 0px)); }
 .ib-phead .ib-sp { flex: 1; }
-.ib-pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 30px 18px; container: ib-thread / inline-size; }
+.ib-pbody { flex: 1; min-height: 0; overflow: hidden auto; padding: 18px 30px 18px; container: ib-thread / inline-size; }
 .ib-subject { font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; margin: 0 0 14px; line-height: 1.3; }
 .ib-message + .ib-message { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--ib-hair); }
 /* The body lines up with the head row's name: the 24 px mark and its 10 px gap (inbox-polish, item 5). */
@@ -3685,12 +3685,12 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* The row's own buttons, and the time (its tooltip is the whole moment) take the pointer. */
 .ib-fline > .ib-fl-hit ~ * :is(.ib-hcount, .ib-fl-tm > button, .ib-fl-tm > [data-full-when]), .ib-fline > .ib-fl-hit ~ .ib-hcount { pointer-events: auto; }
 .ib-fline.ib-is-open .ib-fl-nm { font-weight: 600; }
-/* The open row's third column: the project gives way first ("in plann…"); "to you", the session-ended mark
-   and the attachments count never shrink, and the column wraps rather than cut them (the row grows). */
+/* The open row's third column: the project gives way first ("in plann…"); the count never shrinks, and "to …"
+   takes its own line and wraps there when many agents are named, so the thread never scrolls sideways (the row grows). */
 .ib-fl-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-fl-in { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-fl-to, .ib-fl-files { flex: none; white-space: nowrap; }
-.ib-fl-files { display: inline-flex; align-items: center; gap: 6px; }
+.ib-fl-to { min-width: 0; overflow-wrap: anywhere; }
+.ib-fl-files { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 /* the space after "·" made as wide as the column's gap before it */
 .ib-fl-to > .ib-to-sep { margin-inline-end: 2.5px; }
 /* One row: the open head keeps the folded line's 44 px and its centres (10 px above a 24 px line), and grows
@@ -7869,7 +7869,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-thumb { width: 72px; height: 54px; flex: none; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); background: var(--card); }
 .ib-dm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ib-dm-prompt { margin: 0; font-size: var(--ib-fs-24, 24px); line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; outline: none; }
-.ib-dm-stakes, .ib-dm-stop, .ib-dm-hold { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.45; }
+.ib-dm-stakes, .ib-dm-stop, .ib-dm-hold { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.45; overflow-wrap: anywhere; }
 .ib-dm-stakes svg, .ib-dm-stop svg, .ib-dm-hold svg { flex: none; margin-top: 2px; }
 .ib-dm-stop { color: var(--ib-badge-stop-fg-soft, var(--destructive)); }
 .ib-dm-hold { color: var(--muted-foreground); }
@@ -10251,10 +10251,11 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 /* Unread "Dot": an accent dot in the row's left gutter, on line 1 (a wide row: its middle). Its own ::after: a
    three-line or wide row's ::before is its hover and selection pill and its focus ring, which the dot keeps. */
 .ib-lk-dot .ib-mrow { position: relative; }
-.ib-lk-dot :is(.ib-nrow, .ib-row, .ib-mrow).ib-u::after { content: ""; position: absolute; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none; }
+.ib-lk-dot :is(.ib-nrow, .ib-row, .ib-mrow, .ib-lrow).ib-u::after { content: ""; position: absolute; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none; }
 .ib-lk-dot .ib-nrow.ib-u::after { top: calc(var(--ib-nrow-py, 10px) + 7px); }
 .ib-lk-roomy.ib-lk-dot .ib-nrow.ib-u::after { top: 21px; }
 .ib-lk-dot .ib-row.ib-u::after { top: calc(50% - 3px); }
+.ib-lk-dot .ib-lrow.ib-u::after { left: 0; top: calc(50% - 3px); }
 .ib-lk-dot .ib-mrow.ib-u::after { left: 6px; top: 20px; }
 /* "Grey line under the name" 2 lines: the preview wraps to two lines, then "…" (three-line and phone rows). */
 .ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv:not(.ib-pv-command) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }

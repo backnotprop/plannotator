@@ -4,7 +4,7 @@
  *
  * What regresses if this fails: an Approve with comments reads to the agent as a plain yes (or a request for changes
  * as an approval), an agent's file name adds lines of its own to the person's words, or a file the person approved
- * reads as still waiting.
+ * reads as still waiting, or one the agent took back does.
  */
 import { expect, test } from 'bun:test';
 import { inboxApprovalFacts, inboxAttachmentApprovalOf, inboxAttachmentVerdictWords, type InboxApprovalThreadMessage } from './inbox-review';
@@ -46,4 +46,16 @@ test('a file waits until a verdict on it or a newer version, and an approval rea
   expect(inboxApprovalFacts(replaced).map((f) => inboxAttachmentApprovalOf(f, null))).toEqual([undefined, 'waiting']);
   // The same file sent again without `approval` replaces nothing.
   expect(inboxApprovalFacts([...sent, agent('m2', [spec('a3', false)])]).map((f) => inboxAttachmentApprovalOf(f, null))).toEqual(['waiting']);
+});
+
+test('a later message of an agent that names the whole message takes the request back; the person naming it, or a verdict before it, changes nothing', () => {
+  const sent = agent('m1', [spec('a1')]);
+  const back = { id: 'm2', author: { kind: 'agent' }, supersedes: ['m1'] };
+  const stands = (messages: InboxApprovalThreadMessage[]) => inboxAttachmentApprovalOf(inboxApprovalFacts(messages)[0]!, 'aa');
+  expect(stands([sent, back])).toBeUndefined();
+  expect(stands([sent, { ...back, supersedes: ['m1/q-4f7db09f'] }])).toBe('waiting');
+  expect(stands([sent, { ...back, author: { kind: 'person' } }])).toBe('waiting');
+  expect(stands([sent, { id: 'r1', author: { kind: 'person' }, attachment_verdict: { attachment_id: 'a1', sha256: 'aa', verdict: 'approved', comments: 0 } }, back])).toBe('approved');
+  // Asked again after it was taken back: the new version waits.
+  expect(inboxApprovalFacts([sent, { ...back, attachments: [spec('a2')] }]).map((f) => inboxAttachmentApprovalOf(f, 'aa'))).toEqual([undefined, 'waiting']);
 });

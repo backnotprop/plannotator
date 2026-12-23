@@ -305,8 +305,12 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
           // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; Priority
           // moves it even then, as a snooze does (App.tsx `movePriorityRow`).
           if (action === 'priority-add' || action === 'priority-remove') menu.follow(target.thread_id, true);
-          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx).
-          else if (action === 'rename') startThreadRename(target.thread_id);
+          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx);
+          // the menu's close leaves that focus to the field (as the thread's ⋯ menu does), never back on the row.
+          else if (action === 'rename') {
+            menu.keepFocus();
+            startThreadRename(target.thread_id);
+          }
           else if (action !== 'copy-thread' && action !== 'copy-link' && action !== 'copy-id' && action !== 'pin' && action !== 'unpin') menu.follow(target.thread_id);
           props.onAction(target, action);
         }}
