@@ -1,6 +1,8 @@
-import { INBOX_CARD_LIVE_COLUMNS, inboxAgentName, inboxLaunchStops, isInboxCardPersonColumn, isInboxCardSentWaiting, type InboxAgent, type InboxAgentsGroup, type InboxAuthor, type InboxCardColumn, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxAgentName, inboxCardHolder as cardHolder, inboxLaunchStops, isInboxCardPersonColumn, isInboxCardSentWaiting, type InboxAgent, type InboxAgentsGroup, type InboxCardColumn, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { Give } from './gives';
 import { waitingThread } from './model';
+
+export { cardHolder };
 
 type RowOf = (threadId: string) => InboxListRow | null | undefined;
 
@@ -68,12 +70,6 @@ export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: str
       return found || list.whole ? 'unheard' : null;
     },
   };
-}
-
-/** Whose card it is while it is worked on: given to it, or an agent's own once that agent moved or spoke for it. */
-export function cardHolder(card: InboxCardWire): Extract<InboxAuthor, { kind: 'agent' }> | null {
-  if ((!card.sent && card.column !== 'in_progress' && card.column !== 'in_review' && card.column !== 'done') || card.agent?.kind !== 'agent') return null;
-  return card.sent || card.said || card.you || card.moved_by?.kind === 'agent' ? card.agent : null;
 }
 
 /** Whether its agent has it: the card's own Inbox says (`picked_up`); an older one's does not, so its thread's row does. */

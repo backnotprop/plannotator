@@ -10683,6 +10683,9 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .pn-inbox :is(.ib-rpick-name, .ib-rpick-tick, .ib-rpick-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-rpick-more { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+/* The reply goes to an ended session: it can be sent, and waits for it. */
+.pn-inbox .ib-rpick-held { margin: 0; padding: 6px 10px; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pn-inbox .ib-sheet-list > .ib-rpick-held { padding: 4px 16px 8px; font-size: var(--ib-fs-13, 13px); }
 /* The ended sessions' one quiet line (endedFold.ts): "12 ended", its arrow at the right end, turned up while open. */
 .pn-inbox .ib-rpick-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); text-align: left; cursor: pointer; }
 .ib-rpick-fold-c { flex: none; transition: transform 120ms ease; }

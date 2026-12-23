@@ -8,6 +8,7 @@
 
 import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { cutAtWord, plainLabel } from '@plannotator/core/inbox-folding';
+import { refusalWords } from './apiError';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { projectMachineLabels, windowProjectNames } from './projectLabels';
@@ -268,28 +269,15 @@ export function deliveredRefusal(refusal: unknown): boolean {
   return code === 'agent_has_it' || code === 'already_delivered';
 }
 
-/** An id in a refusal's words, which are written for agents: a question or action item's key, or a message's or thread's id. */
-const NAMES_AN_ID = /\b(?:[qa]-\w{6,}|[a-z]{2,6}_[0-9A-Z]{20,})/;
+/** A question's or action item's words as a line quotes them: plain, cut to one line. */
+export const quotedPrompt = (prompt: string): string => cutAtWord(plainLabel(prompt), 60);
 
-const CLOSED_WORDS: Record<string, string> = {
-  question_superseded: 'no longer applies',
-  question_already_sent: 'was already answered',
-  question_not_found: 'is no longer there',
-  action_closed: 'no longer applies',
-  action_already_sent: 'was already marked',
-};
-
-/** A refusal about a question or action item, said with its own words; null for any other refusal. */
-function closedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = []): string | null {
-  const answer = entry.answer as { code?: unknown; key?: unknown; state?: unknown } | null;
-  const code = typeof answer?.code === 'string' ? answer.code : '';
-  if (!Object.hasOwn(CLOSED_WORDS, code)) return null;
+/** The words of the question or action item a refused write was about; undefined when `messages` lacks it. */
+function askedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = []): string | undefined {
+  const key = (entry.answer as { key?: unknown } | null)?.key;
   const message = messages.find((m) => m.id === outboxTarget(entry)?.id);
-  const asked = [...(message?.questions ?? []), ...(message?.actions ?? [])].find((q) => q.key === answer!.key);
-  const action = code.startsWith('action_') || String(answer!.key).startsWith('a-');
-  const what = asked ? `“${cutAtWord(plainLabel(asked.prompt), 60)}”` : action ? 'That action item' : 'That question';
-  // Done by the agent meanwhile, not replaced.
-  return `${what} ${code === 'action_closed' && answer!.state === 'closed' ? 'is already done' : CLOSED_WORDS[code]}`;
+  const asked = [...(message?.questions ?? []), ...(message?.actions ?? [])].find((q) => q.key === key);
+  return asked && quotedPrompt(asked.prompt);
 }
 
 /**
@@ -315,8 +303,10 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
       // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
       // Any other write refused with those codes (a move to another session) keeps its words.
       if (deliveredRefusal(entry.answer) && /^messages\/[^/]+\/(take-back|send-now)$/.test(entry.route)) return null;
-      const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
-      return { tone: 'failed', text: `Not delivered: ${closedWords(entry, messages) ?? (typeof why === 'string' && why && !NAMES_AN_ID.test(why) ? why.replace(/\.$/, '') : `${name} refused it`)}.` };
+      const { error, code } = (entry.answer && typeof entry.answer === 'object' ? entry.answer : {}) as { error?: unknown; code?: unknown };
+      const refused = `${name} refused it`;
+      const why = typeof error === 'string' && error ? refusalWords(typeof code === 'string' ? code : '', error, refused, askedWords(entry, messages)) : refused;
+      return { tone: 'failed', text: `Not delivered: ${why.replace(/\.$/, '')}.` };
     }
     case 'not_delivered':
       return { tone: 'failed', text: `Not delivered: ${name} was unlinked before it went.` };

@@ -32,7 +32,7 @@ export function errorText(cause: unknown, fallback: string, { gone = fallback, p
   if (cause instanceof Error && NETWORK.test(cause.message)) return INBOX_UNREACHABLE;
   // A program's own error (a TypeError, a SyntaxError from a garbled answer): its words mean nothing to the person.
   const words = cause instanceof InboxApiError || (cause instanceof Error && cause.name === 'Error') ? cause.message.trim() : '';
-  return words && !(plain && RAW_WORDS.test(words)) && !STATUS_ONLY.test(words) ? words : fallback || NOT_SAVED;
+  return words && !(plain && RAW_WORDS.test((cause as Partial<InboxApiError>).raw ?? words)) && !STATUS_ONLY.test(words) ? words : fallback || NOT_SAVED;
 }
 
 /** The window's error toast for `cause` (a held write's clock toast too): what to do, its last sentence, always shows whole. */

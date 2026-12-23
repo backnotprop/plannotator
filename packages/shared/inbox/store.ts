@@ -259,6 +259,8 @@ import {
   isInboxCardPriority,
   isInboxCardSentWaiting,
   isInboxCardGivable,
+  inboxCardHolder,
+  type InboxCardEarlier,
   inboxCardCarried,
   readInboxCardAuthor,
   readInboxCardMovedFrom,
@@ -15396,7 +15398,8 @@ export class InboxStore {
       if (card.sent?.message_id === owed) throw new InboxError("agent_has_it", "The agent already has this message.");
       if (card.owed) card = this.cardOwedToNobody(card, callOff);
     }
-    this.appendCard({ ...card, route: next }, at);
+    const earlier = this.cardEarlier(card, "session" in to ? to.session : null);
+    this.appendCard({ ...card, route: { ...next, ...(earlier ? { earlier } : {}) } }, at);
     return this.cards.get(id) ?? card;
   }
 
@@ -15458,7 +15461,7 @@ export class InboxStore {
       refs,
       initiative,
       ...(priority === null ? {} : { priority, priority_at: at }),
-      route: { key: route.key, at, to },
+      route: { key: route.key, at, to, ...(from.earlier ? { earlier: from.earlier } : {}) },
       // The history goes on the card's first line only.
       moved_from: { ...origin, at, ...(history && !known ? { history } : {}) },
     };
@@ -15532,6 +15535,36 @@ export class InboxStore {
     const to = sent.to.kind === "agent" ? sent.to.session : null;
     const by = author?.kind === "agent" ? author.session : null;
     return !!to && !!by && (by === to || this.deliveryPresence?.standsInFor?.(by).includes(to) === true);
+  }
+
+  /** The last agent that really had this card. Named by `next`, the session it goes to now, when that is the same agent. */
+  private cardEarlier(card: InboxCard, next: string | null): InboxCardEarlier | null {
+    const lines = this.cardLinesOf(card).map((line) => readInboxCard(line.card));
+    // Taken back, or never got there: as inboxCardHistory reads it.
+    const undone = new Set<string>();
+    for (let i = 1; i < lines.length; i++) {
+      const was = lines[i - 1]!.sent;
+      if (was && (!lines[i]!.sent || lines[i]!.sent!.at < was.at)) undone.add(was.at);
+    }
+    for (const line of lines.reverse()) {
+      const { sent } = line;
+      if (sent && undone.has(sent.at)) continue;
+      // Its newest line decides for a give.
+      if (sent) undone.add(sent.at);
+      const agent = sent ? (this.agentHad(line) ? sent.to : null) : inboxCardHolder(line);
+      if (agent?.kind !== "agent") continue;
+      const own = (id: string) => this.threadMessages(id).some((m) => this.isHolder({ to: agent }, m.author));
+      const thread = [...(sent ? [sent.thread_id] : []), ...line.threads.filter(own).reverse()].find((id) => this.isThreadRoot(id));
+      const same = next !== null && this.isHolder({ to: agent }, { kind: "agent", host: null, session: next, name: null });
+      return { name: inboxAgentName(agent).replace(/\s+/g, " ").trim(), session: same ? next : agent.session, ...(thread ? { thread } : {}) };
+    }
+    return card.moved_from?.earlier ?? null;
+  }
+
+  private agentHad(card: InboxCard): boolean {
+    if (this.cardSpokenFor(card)) return true;
+    const message = this.messages.get(card.sent!.message_id ?? "") ?? this.cardMessage(card);
+    return !message || (!message.taken_back_at && this.agentHas(message));
   }
 
   private anyoneWrote(card: InboxCard): boolean {

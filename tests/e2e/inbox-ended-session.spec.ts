@@ -140,6 +140,26 @@ async function shot(name: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
+/** The list a first Send opens, in a wide dark window with the sidebar closed. */
+async function wideShot(name: string, words: string): Promise<void> {
+  const page = await world.context.newPage();
+  await page.addInitScript(() => {
+    document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
+    localStorage.setItem('plannotator-inbox-sidebar-open', 'false');
+  });
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.goto(`${world.url}#thread=${world.threadId}`);
+  const foot = page.locator('section.ib-pane .ib-pfoot');
+  // The box opens by itself with the saved words.
+  await expect(page.locator('section.ib-pane').getByRole('textbox', { name: 'Reply to Pi' })).toHaveValue(words);
+  await foot.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('[data-recipient-list]')).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(proofDir, `${name}-1900-dark.png`) });
+  await page.close();
+}
+
 async function waitFor<T>(what: string, check: () => T | null | undefined | false, timeoutMs = 15_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -267,9 +287,11 @@ test('the asking session stopped and another is live: the thread says so, Send a
   const list = page.locator('[data-recipient-list]');
   await expect(list).toBeVisible();
   await expect(list.locator('[data-recipient-row]:not([data-recipient-add])')).toHaveText([/^Pi 2/, /^Pi\s*ended$/]);
+  await expect(list.locator('[data-recipient-held]')).toHaveText("Send anyway: Pi gets this only if it's resumed.");
   await expect(pane.locator('[data-route-choice]')).toHaveCount(0);
   await expect(box).toHaveValue(words);
   await shot('2-choose');
+  await wideShot('2-choose', words);
   expect((await threadMessages()).filter((m) => m.author.kind === 'person')).toHaveLength(0);
 
   // Esc closes the list; the thread stays open with the words.

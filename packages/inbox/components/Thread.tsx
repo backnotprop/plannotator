@@ -152,7 +152,8 @@ import { messageFilePress } from '../thread/messageFilePress';
 import type { MessageActs } from '../parts/messageActs';
 import { useSendReply } from '../data/actions/send'; import { laterArmedAt, laterPutBackHere } from '../data/later';
 import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, replyLanded, sendErrors, unconfirmed, unconfirmedSend, UNCONFIRMED_MS, type UnconfirmedSend } from '../data/actions/sendLanded';
-import { outboxLine } from '../machines';
+import { refusalWords } from '../apiError';
+import { outboxLine, quotedPrompt } from '../machines';
 import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pendingReply';
 import { beginReply, carriedBy, replyFeed } from '../thread/replyQueue';
 import { useNextEditor } from '../thread/sendNextReply';
@@ -2466,6 +2467,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         // It went with a reply while this save waited: that reply stands, and the agent has what was saved before.
         if (cause instanceof InboxApiError && cause.code === 'question_already_sent') {
           if (answer && !newer) onToastNow.current?.({ icon: 'warn', lead: 'Pick not saved. That question was already sent, so your last change did not go.', wrap: true });
+          await onChanged();
+          return true;
+        }
+        // A card whose key the Inbox does not know: no pick can ever land, so it is not owed (a Send must not stop on it
+        // forever); the toast says where the answer can still go.
+        if (cause instanceof InboxApiError && cause.code === 'question_not_found') {
+          if (answer && !newer) onToastNow.current?.({ icon: 'warn', lead: `Pick not saved: ${refusalWords(cause.code, cause.raw, cause.message, known && quotedPrompt(known.prompt))} Answer it with Reply instead.`, wrap: true });
           await onChanged();
           return true;
         }
