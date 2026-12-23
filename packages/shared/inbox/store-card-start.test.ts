@@ -373,6 +373,25 @@ describe("the card is with whoever has the message that gave it", () => {
     expect(w.store.cardHistory(card.id)[0]!.kind).toBe("taken_back");
   });
 
+  for (const other of [null, "ses_b"]) {
+    test(`Stop before it is taken, with a later message in its thread${other ? ", then given to another agent" : ""}: the stopped agent never gets it, whatever starts it again`, () => {
+      const w = world();
+      w.store.setDeliveryPresence({ connection: () => null, askerLive: () => true });
+      const { id } = made(w);
+      const thread = send(w, id, "ses_a", "k1").sent!.thread_id;
+      const elsewhere = w.store.startPersonThread({ project_id: w.project.id, body: "Look around.", to: { host: "claude-code", session: "ses_a" }, idempotency_key: "k3" }).message;
+      later(w.store, thread, "ses_a", "k2");
+      expect(w.store.returnUnsentCards(() => null, () => Infinity)).toBe(1);
+      expect(w.store.card(id)).toMatchObject({ column: "todo", sent: null, unsent: {} });
+      if (other) give(w.store, id, other, w.project.id);
+      w.store.sendNewMessage(elsewhere.id, { body: "Go on.", to: { host: "claude-code", session: "ses_a" }, idempotency_key: "k4" });
+      expect(owes(w.store, "ses_a")).toBe(0);
+      takes(w.store, "ses_a");
+      expect(w.store.card(id)!.sent?.to).toEqual(other ? expect.objectContaining({ session: other }) : undefined);
+      expect(owes(w.store, "ses_b")).toBe(other ? 1 : 0);
+    });
+  }
+
   /** A at work on a card, which is then given on to B; B has not taken it. */
   function givenOn() {
     const w = world();
@@ -476,6 +495,7 @@ describe("the card is with whoever has the message that gave it", () => {
     "B takes it": (w) => takes(w.store, "ses_b"),
     "C takes it": (w) => takes(w.store, "ses_c"),
     "A goes": (w) => (w.live.delete("ses_a"), void w.store.returnUnsentCards(() => null)),
+    "A is stopped": (w) => void w.store.returnUnsentCards(() => null, (session) => (session === "ses_a" ? Infinity : null)),
     "A comes back": (w) => (w.live.add("ses_a"), void w.store.returnUnsentCards(() => null)),
     "B goes": (w) => (w.live.delete("ses_b"), void w.store.returnUnsentCards(() => null)),
     "a later message": (w) => void later(w.store, start(w), "ses_a", `later-${(w.n += 1)}`),

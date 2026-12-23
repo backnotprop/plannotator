@@ -3,7 +3,7 @@ import { inboxAgentName, type InboxCardWire } from '@plannotator/core/inbox-type
 import { AuthorMark, Icon } from '../icons';
 import { cardAge } from './model';
 import { StateSign } from './BoardCard';
-import { cardHolder, type CardState } from './cardState';
+import { AGENT_ENDED, cardHolder, stateWords, type CardState } from './cardState';
 
 /** "Give to an agent", where the agent's name goes; the name, once one has the card. Both open the same list. */
 export function GiveButton({ words, open, onToggle, className = '' }: { words: string; open: boolean; onToggle: () => void; className?: string }) {
@@ -80,7 +80,6 @@ export function CardStatus({
         )}
       </div>
     );
-  const who = card.agent?.kind === 'agent' ? inboxAgentName(card.agent) : 'Its agent';
   const said = card.said && <>Last word: “{text(card.said)}”</>;
   return (
     <div className="ib-crdp-st" data-card-state={state.kind} id={id}>
@@ -91,7 +90,12 @@ export function CardStatus({
         {state.kind === 'unsent' && <>Could not be sent.{state.why && ` ${state.why}`}</>}
         {state.kind === 'ended' && (
           <>
-            {who} ended before it was done. {said}
+            {AGENT_ENDED}. {said}
+          </>
+        )}
+        {state.kind === 'stopped' && (
+          <>
+            {stateWords(state, null)}. {said}
           </>
         )}
         {state.kind === 'working' && (

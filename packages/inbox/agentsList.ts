@@ -11,7 +11,7 @@
  * the agent as read, and `inboxAgentsNow` is the list as read.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { inboxBadgeIdsChecked, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
@@ -69,6 +69,7 @@ export function setInboxAgents(next: unknown): void {
             // A coordinator's agents the list leaves out (`useInboxAgents(true)`).
             ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
             ...inboxBadgeIdsChecked(group),
+            ...inboxCardsEndedChecked(group),
           };
         })
     : null;

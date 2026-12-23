@@ -12,6 +12,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { pacedLook } from "../../tests/helpers/paced-look";
 import { installFakeOmp } from "../../tests/helpers/fake-omp";
 import { installFakePi, type FakePiConfig } from "../../tests/helpers/fake-pi";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
@@ -101,9 +102,9 @@ function setup(agent: Agent, options: { full?: boolean } = {}) {
     /** The person's reply, driven in as the Inbox's sweeps would; resolves once the agent took it. */
     const reply = async (rootId: string, words: string) => {
       const id = store.sendReply(rootId, { words, idempotency_key: words }).reply!.id;
+      const look = pacedLook(clock, () => launch.sweep(true));
       await until(`"${words}" went in`, () => {
-        clock.ahead += 31_000;
-        launch.sweep(true);
+        look();
         return fake.delivered().includes(id);
       }, 20_000);
       return id;

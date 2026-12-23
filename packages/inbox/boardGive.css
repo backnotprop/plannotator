@@ -5,6 +5,7 @@
 .ib-cst-dot { flex: none; width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; background: var(--success, oklch(0.6 0.15 150)); }
 .ib-cst-dot[data-dot="resting"] { background: color-mix(in oklch, var(--muted-foreground) 60%, transparent); }
 .ib-cst-dot[data-dot="none"] { background: none; box-shadow: inset 0 0 0 1.75px var(--muted-foreground); }
+.ib-cst-sign { flex: none; display: inline-flex; align-items: center; align-self: stretch; }
 .pn-inbox .ib-cst-warn { color: var(--destructive); }
 .ib-cst > svg, .ib-crdp-st > svg { flex: none; }
 .pn-inbox .ib-cst-ask { display: inline; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
