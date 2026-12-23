@@ -115,6 +115,15 @@ button.ib-tp-item:hover .ib-tp-me { background: var(--ib-tp-me-bg); }
 /* ── The popovers' ways in ── */
 .ib-oq-skipmode.ib-oq-pane { gap: 6px; }
 
+/* ── Settings row: default tab selector inside Work and decisions ── */
+.ib-prow .ib-tp-row-inline { display: contents; }
+.ib-prow.ib-tp-row { flex-direction: column; align-items: stretch; gap: 10px; }
+.ib-tp-row-top { display: flex; align-items: center; gap: 14px; }
+.ib-tp-settab { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding-top: 10px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-tp-settab-l { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--foreground); }
+.ib-tp-settab .ib-ctl { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.ib-tp-settab .ib-seg { flex-wrap: wrap; max-width: 100%; }
+
 /* ── A phone: 44 px targets, the sheet's sizes ── */
 .ib-tpane.ib-phone .ib-tp-item { padding: 9px 6px; }
 .ib-tpane.ib-phone .ib-tp-prompt, .ib-tpane.ib-phone .ib-tp-steptext { font-size: var(--ib-fs-15, 15px); }

@@ -27,7 +27,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import * as paneModel from '@plannotator/shared/inbox/thread-pane';
-import { adoptThreadPaneOn } from './threadPaneOn';
+import { adoptThreadPaneDefaultTab, adoptThreadPaneOn } from './threadPaneOn';
+import { resetThreadPaneTabForTests } from '../data/actions/threadPaneTab';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -137,6 +138,7 @@ beforeEach(() => {
   if (!hasDom) return;
   // Experimental, off by default: every test here but the switch's own runs with it on.
   adoptThreadPaneOn(true);
+  resetThreadPaneTabForTests();
   localStorage.removeItem(TAB_KEY);
   steps = [LIST];
   savedFetch = globalThis.fetch;
@@ -159,6 +161,7 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
   localStorage.removeItem(TAB_KEY);
   adoptThreadPaneOn(false);
+  resetThreadPaneTabForTests();
   modelBuilt.mockClear();
 });
 
@@ -848,4 +851,78 @@ test.skipIf(!hasDom)("switched off on a phone: no item in the ⋯ sheet, even on
   expect(q('[data-thread-menu]')).not.toBeNull();
   expect(anyOfThePane()).toBeNull();
   expect(modelBuilt).not.toHaveBeenCalled();
+});
+
+test.skipIf(!hasDom)('configured default tab "waiting": overrides remembered tab even with zero waiting items, keeps manual switches while open, and reapplies on reopen or another agent thread', async () => {
+  // Remembered tab in localStorage is "decided"; thread has only a decided question and checklist (0 waiting).
+  localStorage.setItem(TAB_KEY, 'decided');
+  adoptThreadPaneDefaultTab('waiting');
+  const noWaiting: InboxThread = {
+    ...THREAD,
+    messages: [
+      message(1, CLAUDE, `Replay first.\n\n${pick('Replay the oldest writes first, or the newest?')}`, answered),
+      message(2, { kind: 'person' }, 'Oldest first.'),
+    ],
+  } as InboxThread;
+  await render(noWaiting);
+  await press(paneButton());
+  expect(selectedTab()).toBe('waiting');
+
+  // Manually switching tabs during the session stays on that tab while the pane remains open.
+  await press(q('[data-thread-pane-tab="decided"]'));
+  expect(selectedTab()).toBe('decided');
+
+  // Closing and reopening applies the configured default tab again.
+  await press(q('[data-thread-pane-back]'));
+  expect(pane()).toBeNull();
+  await press(paneButton());
+  expect(selectedTab()).toBe('waiting');
+
+  // Explicit Checklist popover entry still opens Working on.
+  await press(q('[data-thread-pane-back]'));
+  await press(q('section.ib-pane [data-steps-button]'));
+  await press(q('[data-steps-pane]'));
+  expect(selectedTab()).toBe('working');
+
+  // Switching to another agent's thread closes the pane; opening it there uses the configured default ("waiting").
+  const otherAgentThread: InboxThread = {
+    ...THREAD,
+    thread_id: id(9),
+    messages: [message(9, CODEX, `Check status.\n\n${pick('Approve release?')}`, answered)],
+  } as InboxThread;
+  await rerender(otherAgentThread);
+  expect(pane()).toBeNull();
+  await press(paneButton());
+  expect(selectedTab()).toBe('waiting');
+});
+
+test.skipIf(!hasDom)('configured default tab "working" falls back to waiting when Checklist is off, and a live setting change takes effect on the next open', async () => {
+  adoptThreadPaneDefaultTab('working');
+  await render(THREAD, { checklist: false });
+  await press(paneButton());
+  expect(selectedTab()).toBe('waiting');
+  await press(q('[data-thread-pane-back]'));
+
+  // Changing default tab live to "decided" takes effect on the next open without a reload.
+  act(() => adoptThreadPaneDefaultTab('decided'));
+  await settle();
+  await press(paneButton());
+  expect(selectedTab()).toBe('decided');
+});
+
+test.skipIf(!hasDom)('a linked machine thread applies this window\'s configured default tab identically to a local thread', async () => {
+  localStorage.setItem(TAB_KEY, 'decided');
+  adoptThreadPaneDefaultTab('waiting');
+  const remoteThread: InboxThread = {
+    ...THREAD,
+    thread_id: id(8),
+    machine: 'ibx_01MAA000000000000000000001',
+    messages: [
+      message(1, CLAUDE, `Remote decision.\n\n${pick('Ship remote change?')}`, answered),
+      message(2, { kind: 'person' }, 'Yes.'),
+    ],
+  } as InboxThread;
+  await render(remoteThread);
+  await press(paneButton());
+  expect(selectedTab()).toBe('waiting');
 });

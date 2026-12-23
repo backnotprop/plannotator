@@ -16,7 +16,7 @@ import { isEditableTarget } from '../shortcuts/guards';
 import { Tip } from '../components/Tip';
 import { ListCheckGlyph } from './ListCheckGlyph';
 import { keepPaneTab, paneTabFor, readPaneTab } from './paneMemory';
-import { useThreadPaneSwitch } from './threadPaneOn';
+import { useThreadPaneDefaultTab, useThreadPaneSwitch } from './threadPaneOn';
 import { takePaneOpenAsk, usePaneOpenAsked, useReportPaneFill } from './paneOffer';
 import { ThreadSidePane, type PaneFocus } from './ThreadSidePane';
 import { usePaneKeepsPlace } from './usePaneKeepsPlace';
@@ -111,6 +111,7 @@ export function useThreadSidePane(input: {
   const { messages, phone, fileOpen, jumpTo, host, other } = input;
   // Experimental, off by default (threadPaneOn.ts). Off: nothing is compared or built, and nothing of the pane is drawn.
   const switchOn = useThreadPaneSwitch() && !input.disabled;
+  const defaultTab = useThreadPaneDefaultTab();
   // The one-time offer (useWorkDecisionsIntro.tsx): whether this thread would fill the pane, only while it is armed;
   // and its "Turn it on" asking for the pane here.
   useReportPaneFill(input.threadId, messages, input.open, input.checklist, input.disabled);
@@ -140,7 +141,7 @@ export function useThreadSidePane(input: {
     if (fileOpen) setState(null);
   }, [fileOpen]);
   const openOn = tab !== null && offered;
-  const shownTab: ThreadPaneTab | null = openOn && shownModel ? (shownModel.tabs.includes(tab) ? tab : paneTabFor(shownModel.tabs, shownModel.waiting.length, null)) : null;
+  const shownTab: ThreadPaneTab | null = openOn && shownModel ? (shownModel.tabs.includes(tab) ? tab : paneTabFor(shownModel.tabs, shownModel.waiting.length, null, defaultTab)) : null;
 
   /**
    * Focus moves into the pane only on the person's own way in (`ask`, once each); a pane drawn again (beside ↔ over
@@ -191,8 +192,8 @@ export function useThreadSidePane(input: {
   useEffect(() => {
     if (!openAsked || !offered || !shownModel || openOn) return;
     takePaneOpenAsk();
-    show(paneTabFor(shownModel.tabs, threadPaneWaitingCount(shownModel.waiting), readPaneTab()));
-  }, [openAsked, offered, shownModel, openOn, show]);
+    show(paneTabFor(shownModel.tabs, threadPaneWaitingCount(shownModel.waiting), readPaneTab(), defaultTab));
+  }, [openAsked, offered, shownModel, openOn, show, defaultTab]);
 
   if (!offered || !shownModel) return { button: null, pane: null, into: () => null, sig: '' };
   // As the foot's button counts: a question picked in the draft is listed, not counted.
@@ -204,7 +205,7 @@ export function useThreadSidePane(input: {
         className="ib-iconbtn ib-artbtn ib-tp-btn"
         aria-label={waitingCount > 0 ? `Work and decisions, ${waitingCount} waiting on you` : 'Work and decisions'}
         aria-pressed={openOn}
-        onClick={() => (openOn ? close() : show(paneTabFor(shownModel.tabs, waitingCount, readPaneTab())))}
+        onClick={() => (openOn ? close() : show(paneTabFor(shownModel.tabs, waitingCount, readPaneTab(), defaultTab)))}
         data-thread-pane-button=""
       >
         <ListCheckGlyph size={17} />

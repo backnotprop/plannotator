@@ -705,6 +705,13 @@ export interface PlannotatorConfig {
    */
   inboxThreadTicks?: boolean;
   /**
+   * Default tab when opening the thread's "Work and decisions" side pane (packages/inbox/threadPane/): `"last"`
+   * (unset/default: remember the tab last used in this browser, else Waiting on you when something waits, else the
+   * first offered), or a fixed tab (`"working"`, `"waiting"`, `"decided"`). Written by Settings → Capabilities →
+   * Experimental → Work and decisions (`POST /api/inbox/settings` `{ thread_pane_tab }`), read on every request.
+   */
+  inboxThreadPaneTab?: "last" | "working" | "waiting" | "decided";
+  /**
    * The "Star the repo" ask (approval "star-ask", 2026-11-06), once across
    * every surface (packages/shared/star-ask.ts reads and writes it, nothing
    * else does). `shownAt`: a surface showed it, so none shows it again.
