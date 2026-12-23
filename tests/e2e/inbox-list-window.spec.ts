@@ -8,6 +8,7 @@
  *  - a thread link to a row far down draws that row in the first frame, the open row in place;
  *  - End goes to the very last row; Select all picks every row;
  *  - at rest nothing in the list changes, frame after frame;
+ *  - news coming straight in above a reader moves no row they see;
  *  - 60 random steps (scroll, news, Show, open, Back, a wider or narrower window) never show a blank, never draw more
  *    than a few screens, and keep the reader's row where it was. The seed is printed, and `LIST_SEED` replays it.
  *
@@ -259,5 +260,38 @@ test('random steps: never a blank, never more than a few screens, and the row be
   } finally {
     await agent.close().catch(() => {});
     await page.setViewportSize({ width: 1900, height: 1000 });
+  }
+});
+
+test('news coming straight in above a reader moves no row they see', async () => {
+  const agent = await SimAgent.connect({ binary, env: world.env, name: 'Claude Code', host: 'claude-code' });
+  const project = scratchProject(join(world.root, 'src'), 'harbor-straight');
+  const toggle = page.locator('[data-settings-straight-in] [role="switch"]');
+  const turn = async (on: boolean) => {
+    await page.goto('about:blank');
+    await page.goto(`${world.url}/#settings/general`);
+    if ((await toggle.getAttribute('aria-checked')) !== String(on)) await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', String(on));
+  };
+  try {
+    await turn(true);
+    await open();
+    await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+    await rested();
+    const read = () =>
+      body().evaluate((el) => {
+        const view = el.getBoundingClientRect();
+        const inView = [...el.querySelectorAll('.ib-group > [data-row]')].map((row) => ({ id: row.getAttribute('data-row'), box: row.getBoundingClientRect() })).filter(({ box }) => box.bottom > view.top && box.top < view.bottom);
+        return { rows: inView.map(({ id, box }) => [id, Math.round(box.top)]), height: el.scrollHeight };
+      });
+    const before = await read();
+    expect(before.rows.length).toBeGreaterThan(10);
+    await agent.send({ project_path: project, subject: 'Straight in', body: 'Finished. Nothing to answer.' });
+    // It is in the list: the list is a row taller.
+    await expect.poll(async () => (await read()).height).toBeGreaterThan(before.height + 20);
+    expect((await read()).rows).toEqual(before.rows);
+  } finally {
+    await agent.close().catch(() => {});
+    await turn(false);
   }
 });
