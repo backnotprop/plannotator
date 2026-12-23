@@ -91,15 +91,15 @@ for (const from of ['Studio', 'MacBook'] as const) test(`from ${from}, both comp
     await page.mouse.move(90, 14);
     await page.waitForTimeout(400);
     rows = await inView(page);
-    await send('A berth further up');
+    await send(`${otherName} has a berth further up`);
     await refresh();
     await page.waitForTimeout(400);
     expect((await inView(page)).map(({ id, top }) => [id, top])).toEqual(rows.map(({ id, top }) => [id, top]));
     await body(page).evaluate((el) => void (el.scrollTop = 0));
     await page.waitForTimeout(400);
-    await send('A berth at the top');
+    await send(`${otherName} has a berth at the top`);
     await refresh();
-    await expect(body(page).getByText('A berth at the top', { exact: true })).toBeInViewport();
+    await expect(body(page).getByText(`${otherName} has a berth at the top`, { exact: true })).toBeInViewport();
     expect(await top(page)).toBe(0);
   } finally {
     await agent.close().catch(() => {});
