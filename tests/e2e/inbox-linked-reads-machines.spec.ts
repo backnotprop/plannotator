@@ -401,7 +401,7 @@ test("1b. a thread opened again after six minutes draws at once with the news th
     });
     try {
       await page.goto(`${studio.url}#thread=${thread}`);
-      await expect(page.locator('.ib-thread').getByText(news)).toBeVisible({ timeout: 3_000 });
+      await expect(page.locator('.ib-pane').getByText(news)).toBeVisible({ timeout: 3_000 });
       await expect(reply).toHaveText(words);
     } finally {
       release();
