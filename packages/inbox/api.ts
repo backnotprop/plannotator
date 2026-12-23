@@ -421,6 +421,8 @@ export interface SettingsModel {
    * another config.json `urlHost`; either locks it. Absent from an older Inbox.
    */
   cookie_host?: InboxCookieHost;
+  /** Settings → General: Start at login, as the item on this computer says. Absent where there is none (Windows, a source run, an older Inbox). */
+  start_at_login?: { on: boolean };
   /** The onboarding tour (config.json `inboxTour`): started, finished, skipped. Absent from an Inbox that predates it. */
   tour?: InboxTourState;
   /** Settings → Prompts: the Inbox reminder and the plan, review and annotate prompts. Absent from an older Inbox. */
@@ -1187,6 +1189,7 @@ export const inboxApi = {
   startTidy: (input: { sessions: readonly string[]; idempotency_key: string; project: string | null; surface: 'list' | 'board'; thread_ids?: readonly string[]; words?: string }, machine?: string | null) =>
     post<{ run: InboxTidyRun | null; asked: string[] }>(inboxUrl('/tidy', undefined, machine), { ...input, sessions: [...input.sessions], ...(input.thread_ids ? { thread_ids: [...input.thread_ids] } : {}) }),
   saveCookieHost: (on: boolean) => post<{ cookie_host: InboxCookieHost }>(inboxUrl('/settings'), { cookie_host: on }),
+  saveStartAtLogin: (on: boolean) => post<{ start_at_login?: { on: boolean } }>(inboxUrl('/settings'), { start_at_login: { on } }),
   saveExperimental: (change: { grid?: boolean; swarm?: boolean; thread_pane?: boolean; coordinator?: boolean; assistant?: boolean; super?: boolean }) =>
     post<{ experimental: InboxExperimentalSettings }>(inboxUrl('/settings'), { experimental: change }),
   /** The Board on or off (Settings → Capabilities): agents get the card action from their next session. */

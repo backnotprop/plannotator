@@ -65,6 +65,9 @@ export function useSettingsSaves(
       (s, saved) => ({ ...s, cookie_host: saved.cookie_host }),
     );
 
+  const toggleStartAtLogin = (next: boolean) =>
+    saveSetting((s) => ({ ...s, start_at_login: { on: next } }), () => inboxApi.saveStartAtLogin(next), (s, saved) => ({ ...s, start_at_login: saved.start_at_login }), undefined, (s) => ({ ...s, start_at_login: { on: !next } }));
+
   const toggleBoard = (next: boolean) => saveSetting((s) => ({ ...s, board: { on: next } }), () => inboxApi.saveBoard(next), (s, saved) => ({ ...s, board: saved.board }));
 
 
@@ -156,7 +159,7 @@ export function useSettingsSaves(
     }
     await refreshList(true);
   };
-  return { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
+  return { toggleTool, toggleCookieHost, toggleStartAtLogin, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
 }
 
 /** App's settings take a saved thread panes switch through this (set where App runs `useSettingsSaves`). */

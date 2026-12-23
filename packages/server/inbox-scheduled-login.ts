@@ -1,8 +1,8 @@
 /**
- * No start at login. Routines once added a login item that started the Inbox at login (the owner, 2026-11-15). The
+ * No start at login by itself (Settings' own switch is inbox-start-at-login.ts, an item with other names, which nothing
+ * here touches). Routines once added a login item that started the Inbox at login (the owner, 2026-11-15). The
  * owner, 2026-12-05 (Inbox thread "Start at login separate from Routines"): "Yes, remove it: no login item, no new
- * setting". Routines run while the Inbox is running, and nothing is added at login, by the window, a linked computer
- * or the CLI.
+ * setting". Routines run while the Inbox is running, and turning them on adds nothing at login.
  *
  * What older versions wrote is removed: by every Inbox start (`removeInboxLoginItem` with its data dir; once it is gone
  * there is nothing more to do) and by `plannotator uninstall` (with none). Only ours, exactly: on macOS
