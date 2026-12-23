@@ -58,7 +58,7 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
   const barRef = useRef<HTMLDivElement>(null);
   const marks = useRef<FindMarks | null>(null);
   /** Where the person was before the first jump. */
-  const origin = useRef<{ place: ThreadPlace | null; refold: () => void; opened: Set<HTMLDetailsElement> } | null>(null);
+  const origin = useRef<{ place: ThreadPlace | null; refold: () => void; unfolded: boolean; opened: Set<HTMLDetailsElement> } | null>(null);
   /** They clicked or typed in the thread since the last jump: closing leaves them there. */
   const stayed = useRef(false);
   /** The messages in view as the search opened, then the hit stepped to. */
@@ -151,7 +151,7 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
     if (!body) return;
     waiting.current = messages.some((message) => message.id === id) ? null : id;
     if (waiting.current) return void loadHistory?.();
-    origin.current ??= { place: capturePlace(body, null), refold: keepFolds(), opened: new Set() };
+    origin.current ??= { place: capturePlace(body, null), refold: keepFolds(), unfolded: false, opened: new Set() };
     const { opened } = origin.current;
     stayed.current = false;
     stopHold();
@@ -170,8 +170,10 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
       if (!word || word.height === 0) article.scrollIntoView({ block: landingBlock(body, article) });
       else if (word.top < view.top + EDGE || word.bottom > view.bottom - EDGE) body.scrollTop += word.top - view.top - (view.bottom - view.top) / 3;
     };
-    if (unfold(id)) requestAnimationFrame(() => requestAnimationFrame(land));
-    else land();
+    if (unfold(id)) {
+      origin.current.unfolded = true;
+      requestAnimationFrame(() => requestAnimationFrame(land));
+    } else land();
   };
 
   // A new answer: the count at once, the thread once the typing rests.
@@ -202,7 +204,8 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
     const body = live.current.bodyRef.current;
     if (back && body) {
       live.current.stopHold();
-      flushSync(back.refold);
+      // Every message drawn again: only when a fold changed.
+      if (back.unfolded) flushSync(back.refold);
       for (const details of back.opened) details.open = false;
       if (back.place) restorePlace(body, back.place);
     }
