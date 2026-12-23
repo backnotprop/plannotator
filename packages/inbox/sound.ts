@@ -53,6 +53,8 @@ export const DING_DONG: readonly Note[] = [
 
 /** How long the sound lasts, for "Playing…". */
 export const DING_DONG_MS = 1100;
+/** The audio output closes this long after the last press or ring: well past the sound's end. */
+const REST_AFTER_MS = 3000;
 
 const ATTACK = 0.005;
 
@@ -92,6 +94,7 @@ function autoplayPolicy(): string | null {
 class InboxAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private resting: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Make the context ahead of the first gesture (the page idle after load): it starts suspended where the browser
@@ -107,6 +110,7 @@ class InboxAudio {
     const ctx = this.ensure();
     // Not only 'suspended': WebKit also has 'interrupted' (a call, another app's audio), which a gesture resumes too.
     if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
+    this.restSoon();
   }
 
   unlock(): boolean {
@@ -114,6 +118,7 @@ class InboxAudio {
     if (!ctx) return false;
     const allowed = autoplayPolicy() === 'allowed';
     if (allowed && ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    this.restSoon();
     return allowed || ctx.state === 'running';
   }
 
@@ -124,7 +129,22 @@ class InboxAudio {
     if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
     this.master.gain.value = Math.max(0, Math.min(1, volume / 100));
     for (const note of DING_DONG) scheduleNote(ctx, this.master, note);
+    this.restSoon();
     return true;
+  }
+
+  /**
+   * Suspend the context once the sound is over: a running one holds the computer's audio output open, silent, for as
+   * long as the page lives (about 5% of a core on a Mac). `play` resumes it. Chromium only (`userAgentData`): there a
+   * page once clicked may resume by itself; Safari ties that to a gesture, and a ring must never be lost.
+   */
+  private restSoon(): void {
+    if (typeof navigator === 'undefined' || !('userAgentData' in navigator)) return;
+    if (this.resting) clearTimeout(this.resting);
+    this.resting = setTimeout(() => {
+      this.resting = null;
+      if (this.ctx?.state === 'running') void this.ctx.suspend().catch(() => {});
+    }, REST_AFTER_MS);
   }
 
   private ensure(): AudioContext | null {

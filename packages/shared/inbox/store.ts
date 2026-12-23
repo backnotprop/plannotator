@@ -227,6 +227,7 @@ import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotato
 import { inboxBlobPath, inboxBlobSizes, releaseInboxSentBlobs, removeInboxBlobs, removeUnusedInboxBlobs } from "./attachments";
 import { withInboxBlobCopySizes } from "./blob-copies";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
+import { inboxFileTrashState } from "./artifact-marks";
 import { INBOX_VIEWING_TIME, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeInboxAttachmentFiles, removeUnusedInboxUploadFiles } from "./uploads";
 import { DECISION_LINES_FILE, decisionLinesOf, type DecisionDataInput } from "./decision-data";
 import type { DecisionExportInput } from "./decision-export";
@@ -886,7 +887,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
   const out: InboxTag[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new InboxError("validation_error", "tags: each one { host, session, wakes }.", { field: "tags" });
-    const { host, session, name, wakes, label, joined, machine } = entry as Record<string, unknown>;
+    const { host, session, name, wakes, ended, label, joined, machine } = entry as Record<string, unknown>;
     if (!isInboxTagSessionId(host, session)) {
       throw new InboxError("validation_error", "tags: each session an id.", { field: "tags" });
     }
@@ -909,6 +910,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
       ...(typeof name === "string" && name ? { name } : {}),
       ...(typeof label === "string" && label.trim() ? { label: label.trim() } : {}),
       wakes,
+      ...(ended === true && !wakes ? { ended: true } : {}),
       // "Add instead": the session joins the thread (a member: a later reply reaches it when the box names it).
       ...(joined === true ? { joined: true } : {}),
       ...(typeof machine === "string" ? { machine } : {}),
@@ -2414,6 +2416,7 @@ export class InboxStore {
     if (line.kind === "artifact_mark") {
       this.markLines.set(line.id, line);
       this.markCuts = null;
+      this.factsChanged(line.record.thread_id);
       this.markLineCount.set(line.record.project_id, (this.markLineCount.get(line.record.project_id) ?? 0) + 1);
       if (line.seq > this.seq) this.seq = line.seq;
       return;
@@ -4605,6 +4608,7 @@ export class InboxStore {
       if (record.removed_at !== null || record.sent_reply_id === null) continue;
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
+    const approvals = new Set(this.approvalFacts(threadId).filter((fact) => this.approvalOpen(fact)).map((fact) => fact.message_id));
     return {
       ...thread,
       archive_seq: this.archiveSeq(threadId),
@@ -4613,6 +4617,7 @@ export class InboxStore {
         return {
           ...message,
           ...(seq === undefined ? {} : { seq }),
+          ...(approvals.has(message.id) ? { approval_waits: true as const } : {}),
           ...(isPersonAuthor(message.author) ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(isPersonAuthor(message.author) && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
@@ -4629,15 +4634,20 @@ export class InboxStore {
   }
 
   /**
-   * A gated file still waits on the person: no verdict, no newer version, its message not taken back, not closed by
-   * the archive, and no Mark read after it (the guided review's rule, `guideUnanswered`: the Mark read sets it aside
+   * A gated file still waits on the person: no verdict, no newer version, neither it nor its message taken back, not in
+   * the trash (a Restore brings the wait back), not closed by the archive, and no Mark read after it (the guided review's rule, `guideUnanswered`: the Mark read sets it aside
    * as it does an open question, until its Undo). Its Approve stays on the file; only the wait ends.
    */
   approvalOpen(fact: InboxApprovalFact): boolean {
     const message = this.messages.get(fact.message_id);
-    if (!inboxApprovalWaits(fact) || !message || message.taken_back_at || this.closedByArchive(message)) return false;
+    if (!inboxApprovalWaits(fact) || !message || message.taken_back_at || this.closedByArchive(message) || this.approvalTrashed(fact)) return false;
     const readSeq = this.messages.get(message.thread_id)?.person_read_seq ?? 0;
     return (this.messageSeq.get(message.id) ?? 0) > readSeq;
+  }
+
+  approvalTrashed(fact: InboxApprovalFact): boolean {
+    const threadId = this.messageThread(fact.message_id);
+    return !!threadId && inboxFileTrashState(this, threadId, fact.attachment_id) !== null;
   }
 
   /** The files that wait on the person's verdict (`approvalOpen`). */
@@ -8588,7 +8598,8 @@ export class InboxStore {
    * message lands in (a key alone names the one open question of the thread
    * with it), else the whole send is refused with `invalid_supersedes`,
    * listing that thread's open questions. One no longer open is left as it
-   * is and returned in `skipped`.
+   * is and returned in `skipped`. A message named whole gives up its file's wait for approval too: that is read from
+   * the `supersedes` the new message keeps (core `inboxApprovalFacts`), so nothing is planned for it here.
    */
   private planSupersede(
     threadId: string | null,
@@ -8718,6 +8729,12 @@ export class InboxStore {
         r.kind === "action" && inboxQuestionState(r, resolved) === "picked" && r.action_result?.staged !== true;
       const open = records.filter((r) => isInboxQuestionSupersedable(inboxQuestionState(r, resolved)) && !personMarked(r));
       if (open.length === 0) {
+        const file = where === "supersedes" && target.key === null && threadId !== null ? this.approvalFacts(threadId).find((f) => f.message_id === message.id) : undefined;
+        if (file && inboxApprovalWaits(file) && !resolved) continue;
+        if (file && records.length === 0) {
+          skips.push({ skip: { ref, id: message.id, was: "no_open_question", new_question: null }, meant: [] });
+          continue;
+        }
         if (records.length === 0) {
           problems.push(`${where} ${ref}: that message has no question.`);
           continue;
@@ -9450,7 +9467,7 @@ export class InboxStore {
     if (!fact) return refuse("this message asks no approval of that file.");
     // A newer version came while the person read this one: they read what the window says of a changed file.
     if (fact.newer) throw new InboxError("attachment_version_changed", INBOX_APPROVAL_CHANGED_TEXT, { field: "attachment_verdict" });
-    if (!inboxApprovalWaits(fact) || this.closedByArchive(message)) return refuse(`${fact.name} no longer waits for approval.`);
+    if (!inboxApprovalWaits(fact) || this.closedByArchive(message) || this.approvalTrashed(fact)) return refuse(`${fact.name} no longer waits for approval.`);
     const comments = carried.filter((record) => record.attachment_id === fact.attachment_id).length;
     return { attachment_id: fact.attachment_id, sha256, verdict, comments };
   }
@@ -13852,8 +13869,13 @@ export class InboxStore {
     const project = this.projectsById.get(record.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${record.project_id}.`);
     const line = { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at: this.stamp(), kind: "artifact_mark" as const, id: record.id, record };
+    const waited = this.approvalsWaiting(record.thread_id);
     this.log.append(line, project);
     this.apply(line);
+    // A file's wait for approval ended or came back with the trash: its thread's root is written again, so every reader
+    // of the event log (windows, phones, linked computers) hears that the thread waits, or no longer does.
+    const root = this.messages.get(record.thread_id);
+    if (root && this.approvalsWaiting(record.thread_id) !== waited) this.appendMessage(root, this.stamp());
     const lines = this.markLineCount.get(project.id) ?? 0;
     if (lines < 64 || !this.log.compactArtifactMarks) return;
     const live = [...this.markLines.values()].filter((l) => l.record.project_id === project.id);

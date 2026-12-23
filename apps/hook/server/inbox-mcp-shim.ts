@@ -96,6 +96,7 @@ import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-s
 import { piSessionClaimFileOfPid, piSessionClaimOfPid } from "@plannotator/shared/inbox/pi-session-claim";
 import { INBOX_MAX_REQUEST_BYTES, INBOX_MCP_CLIENT_HEADER, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxMcpClientHeaderValue, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
+import { AUTHOR_TOOLS } from "@plannotator/shared/inbox/author-tools";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
@@ -112,8 +113,7 @@ const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "ca
 const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 /** The tools that take the project but no session: search (its schema is strict, so no `agent_session`). */
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
-/** The tools that record an author, and so take `agent_host` / `agent_name` (their schemas are strict). A card records who made and moved it; a thread's PRs, who added each. */
-export const AUTHOR_TOOLS = new Set(["send_message", "submit_guide", "card", "steps", "thread_pulls", "routine", ...INBOX_SPACE_TOOLS]);
+export { AUTHOR_TOOLS };
 
 /**
  * The hosts whose sessions a reply wakes, with the name each one's
@@ -209,6 +209,20 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
     if (isInboxSessionId(dsh)) return { host: INBOX_DSH_HOST, session: dsh, name: INBOX_SESSION_HOST_NAMES[INBOX_DSH_HOST]! };
   }
   return null;
+}
+
+/**
+ * The session a command run in an agent's shell belongs to: `inboxHostSessionFromEnv`, else the Antigravity
+ * conversation agy names in every command its agent runs (`ANTIGRAVITY_CONVERSATION_ID`), unless another agent's
+ * marker is there: one started from that shell inherits the id. Only for commands, never for the MCP shim: agy gives
+ * its MCP servers no such variable, so one there was inherited by another agent.
+ */
+export function inboxShellSessionFromEnv(env: Record<string, string | undefined>): InboxHostSession | null {
+  const named = inboxHostSessionFromEnv(env);
+  if (named) return named;
+  const conversation = env.ANTIGRAVITY_CONVERSATION_ID;
+  if (!isAntigravityConversationId(conversation) || [...INBOX_NON_DSH_MARKERS, "DSH_SHELL", "VIBE_SESSION", "VIBE_CLI"].some((key) => !!env[key])) return null;
+  return { host: INBOX_ANTIGRAVITY_HOST, session: conversation, name: INBOX_ANTIGRAVITY_NAME };
 }
 
 export const INBOX_DSH_HOST = "dsh";

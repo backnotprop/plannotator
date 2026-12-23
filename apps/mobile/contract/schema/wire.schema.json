@@ -6169,6 +6169,10 @@
         "seq": {
           "type": "integer"
         },
+        "approval_waits": {
+          "type": "boolean",
+          "const": true
+        },
         "sent_annotations": {
           "type": "number"
         },
@@ -7531,6 +7535,10 @@
               "type": "null"
             }
           ]
+        },
+        "boat": {
+          "type": "boolean",
+          "const": true
         },
         "window": {
           "anyOf": [
@@ -9319,6 +9327,10 @@
           ],
           "x-open": true
         },
+        "usage_limit_boat": {
+          "type": "boolean",
+          "const": true
+        },
         "no_retry": {
           "type": "boolean",
           "const": true
@@ -10539,6 +10551,9 @@
           ]
         },
         "wakes": {
+          "type": "boolean"
+        },
+        "ended": {
           "type": "boolean"
         },
         "delivery": {
