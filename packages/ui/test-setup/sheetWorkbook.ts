@@ -43,6 +43,25 @@ export async function revenueWorkbook(extra?: (wb: Workbook) => void): Promise<U
   return workbookToBytes(wb);
 }
 
+/**
+ * Two sheets, Deals (a name in column B, a short date, built-in format 14, in column C) and Costs. `inserted`: a new
+ * row 2, so every deal is one row lower; `added`: a new last row, so none moved.
+ */
+export async function dealsWorkbook(change: { inserted?: boolean; added?: boolean } = {}): Promise<Uint8Array> {
+  const wb = createWorkbook();
+  const deals = addWorksheet(wb, 'Deals');
+  setCell(deals, 1, 2, 'Deal');
+  setCell(deals, 1, 3, 'Closes');
+  const names = [...(change.inserted ? ['Zenith'] : []), 'Acme', 'Beta', 'Core', ...(change.added ? ['Delta'] : [])];
+  names.forEach((name, i) => {
+    setCell(deals, i + 2, 2, name);
+    setCellNumberFormat(wb, setCell(deals, i + 2, 3, 46_000), 'mm-dd-yy');
+  });
+  const costs = addWorksheet(wb, 'Costs');
+  [['Item', 'Cost'], ['Rent', 1_200], ['Travel', 800]].forEach((row, r) => row.forEach((value, c) => setCell(costs, r + 1, c + 1, value)));
+  return workbookToBytes(wb);
+}
+
 /** A theme part whose accent1 is not the Office theme's, to show the file's own theme is read. */
 export const TEST_THEME_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Test"><a:themeElements><a:clrScheme name="Test">

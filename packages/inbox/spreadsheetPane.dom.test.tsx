@@ -4,20 +4,23 @@
  * route; its cell carries the badge; opened again from the saved records, the badge is back. A file the reader
  * refuses (not a workbook, password-protected) or a window with no reader shows the Download card with the reason.
  *
+ * Words belong to the cell they were written on: they never move to another one because a comment was saved, a save was
+ * refused, or the file changed under them.
+ *
  * What would regress: an `.xlsx` offered only as a download, a comment saved without its `sheetAnchor`, a badge
  * lost on reopening, or a refused file shown as an empty grid instead of the Download card.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { parseSheetWorkbook } from '@plannotator/ui/components/sheet/sheetModel';
 import { setSheetParser } from '@plannotator/ui/utils/sheet';
 import { resetCommentDrafts } from '@plannotator/ui/components/CommentPopover';
 import { clearFileDrafts } from './fileCommentDrafts';
-import { revenueWorkbook } from '../ui/test-setup/sheetWorkbook';
+import { dealsWorkbook, revenueWorkbook } from '../ui/test-setup/sheetWorkbook';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -56,8 +59,11 @@ const sheetFile: InboxAttachmentState = {
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
 
-/** The download route answers with `bytes`; the annotations route keeps what it is sent, as the store would. */
-function serve(bytes: Uint8Array): Call[] {
+/**
+ * The download route answers with `bytes`; the annotations route keeps what it is sent, as the store would, once
+ * `answer` lets it (false: refused).
+ */
+function serve(bytes: Uint8Array, answer: () => Promise<boolean> = async () => true): Call[] {
   const calls: Call[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -66,6 +72,7 @@ function serve(bytes: Uint8Array): Call[] {
     calls.push({ url, method, body });
     if (url.includes('/download')) return new Response(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
     if (url.includes('/annotations') && method === 'POST' && body) {
+      if (!(await answer())) return new Response(JSON.stringify({ error: { code: 'internal', message: 'no' } }), { status: 500, headers: { 'Content-Type': 'application/json' } });
       const annotation = body.annotation as InboxAnnotationRecord['annotation'];
       const record: InboxAnnotationRecord = {
         id: (annotation as { id: string }).id,
@@ -88,6 +95,22 @@ function serve(bytes: Uint8Array): Call[] {
   return calls;
 }
 
+/** The file is written again on disk: its new hash reaches the open pane. */
+let rewrite: (sha: string) => void = () => {};
+
+type PaneProps = Parameters<typeof AttachmentPane>[0];
+/** The thread around the pane: it lists what is saved, and passes on the file as it is now. */
+function Thread({ first, onSaved, ...props }: Omit<PaneProps, 'attachment' | 'attachments' | 'records'> & { first: InboxAnnotationRecord[] }) {
+  const [records, setRecords] = useState(first);
+  const [file, setFile] = useState(sheetFile);
+  rewrite = (sha256) => setFile({ ...sheetFile, current: { ...sheetFile.current!, sha256 } });
+  const saved = (record: InboxAnnotationRecord) => {
+    setRecords((was) => [...was, record]);
+    onSaved(record);
+  };
+  return <AttachmentPane {...props} attachment={file} attachments={[file]} records={records} onSaved={saved} />;
+}
+
 async function openPane(records: InboxAnnotationRecord[], onSaved: (record: InboxAnnotationRecord) => void = () => {}) {
   const noop = () => {};
   host = document.createElement('div');
@@ -96,10 +119,8 @@ async function openPane(records: InboxAnnotationRecord[], onSaved: (record: Inbo
   await act(async () => {
     root = createRoot(host!);
     root.render(
-      <AttachmentPane
-        attachment={sheetFile}
-        attachments={[sheetFile]}
-        records={records}
+      <Thread
+        first={records}
         agent="Claude Code"
         projectName="api"
         projectRoot="/work/api"
@@ -278,4 +299,136 @@ test.skipIf(!hasDom)('words being written when the spreadsheet closes are back i
   for (let i = 0; i < 100 && !popover(); i++) await settle();
   expect(field().value).toBe('Exclude the one-off Acme deal');
   expect(popover()!.textContent).toContain('Revenue!C7');
+});
+
+const openTab = () => host!.querySelector('[role="tab"][aria-selected="true"]')!.getAttribute('data-sheet-tab');
+const tab = (name: string) => act(async () => host!.querySelector<HTMLButtonElement>(`[data-sheet-tab="${name}"]`)!.click());
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 100 && !done(); i++) await settle();
+  expect(done()).toBe(true);
+};
+const comments = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.url.includes('/annotations')).map((c) => c.body!.annotation as InboxAnnotationRecord['annotation'] & { text: string });
+/** Long enough for a kept comment's box to have opened, for the tests where none may. */
+const LONG_ENOUGH = 400;
+
+test.skipIf(!hasDom)('a comment saved meanwhile never moves the box being written in', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  let release = () => {};
+  let held: Promise<void> = Promise.resolve();
+  const calls = serve(await dealsWorkbook(), async () => held.then(() => true));
+  await openPane([]);
+  await pick('B2');
+  await type('Who owns this?');
+  await send();
+  await until(() => host!.querySelector('[data-sheet-badge="1"]') !== null);
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-sheet-badge="1"]')!.click());
+
+  await tab('Costs');
+  held = new Promise((resolve) => (release = resolve));
+  await pick('B2');
+  await type('Rent is out of date');
+  await send();
+  await pick('B3');
+  await type('Travel needs');
+  release();
+  await until(() => host!.querySelector('[data-sheet-badge="2"]') !== null);
+  await settle(50);
+
+  expect(openTab()).toBe('Costs');
+  expect(popover()!.textContent).toContain('Costs!B3');
+  expect(field().value).toBe('Travel needs');
+  await type('Travel needs a receipt');
+  await send();
+  await until(() => comments(calls).length === 3);
+  expect(comments(calls)[2]).toMatchObject({ text: 'Travel needs a receipt', sheetAnchor: { sheet: 'Costs', range: 'B3' } });
+});
+
+test.skipIf(!hasDom)('words whose save is refused go back on their own cell, whatever sheet is open by then', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  let refuse = () => {};
+  const held = new Promise<boolean>((resolve) => (refuse = () => resolve(false)));
+  serve(await dealsWorkbook(), () => held);
+  await openPane([]);
+  await pick('B3');
+  await type('Beta is wrong');
+  await send();
+  await tab('Costs');
+  refuse();
+  await until(() => popover() !== null);
+  expect(openTab()).toBe('Deals');
+  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
+  expect(field().value).toBe('Beta is wrong');
+});
+
+test.skipIf(!hasDom)('words kept from a closed file never open on another value; they are back once theirs is', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  serve(await dealsWorkbook());
+  await openPane([]);
+  await pick('B3');
+  await type('Beta is wrong');
+  await close();
+
+  // The agent inserted a row: B3 is Acme now.
+  serve(await dealsWorkbook({ inserted: true }));
+  await openPane([]);
+  await settle(LONG_ENOUGH);
+  expect(cell('B3').textContent).toBe('Acme');
+  expect(popover()).toBeNull();
+  await pick('B3');
+  expect(field().value).toBe('');
+  await close();
+
+  serve(await dealsWorkbook());
+  await openPane([]);
+  await until(() => popover() !== null);
+  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
+  expect(field().value).toBe('Beta is wrong');
+});
+
+test.skipIf(!hasDom)('the file rewritten while a comment is written: its words stay on their value, or wait', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  serve(await dealsWorkbook());
+  await openPane([]);
+  await pick('B3');
+  await type('Beta is wrong');
+
+  serve(await dealsWorkbook({ added: true }));
+  await act(async () => rewrite('b'.repeat(64)));
+  await until(() => popover() !== null && cell('B5')?.textContent === 'Delta');
+  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
+  expect(field().value).toBe('Beta is wrong');
+
+  serve(await dealsWorkbook({ inserted: true }));
+  await act(async () => rewrite('c'.repeat(64)));
+  await until(() => cell('B3')?.textContent === 'Acme');
+  await settle(LONG_ENOUGH);
+  expect(popover()).toBeNull();
+
+  serve(await dealsWorkbook());
+  await act(async () => rewrite('d'.repeat(64)));
+  await until(() => popover() !== null);
+  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
+  expect(field().value).toBe('Beta is wrong');
+});
+
+test.skipIf(!hasDom)("a comment on a date holds on a computer in another language, and the agent gets the date in none", async () => {
+  const inLanguage = (locale: string) => setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes, undefined, { locale }));
+  inLanguage('de-DE');
+  const calls = serve(await dealsWorkbook());
+  const saved: InboxAnnotationRecord[] = [];
+  await openPane([], (record) => saved.push(record));
+  expect(cell('C3').textContent).toBe('9.12.2025');
+  await pick('C3');
+  await type('Too late');
+  await send();
+  await until(() => saved.length === 1);
+  expect(comments(calls)[0]).toMatchObject({ originalText: 'Deals!C3 = 2025-12-09', sheetAnchor: { fingerprint: '2025-12-09' } });
+  await close();
+
+  inLanguage('en-US');
+  serve(await dealsWorkbook());
+  await openPane(saved);
+  expect(cell('C3').textContent).toBe('12/9/2025');
+  expect(host!.querySelector('[data-sheet-badge="1"]')).not.toBeNull();
+  expect(host!.textContent).not.toContain('Unanchored');
 });

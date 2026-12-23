@@ -120,7 +120,7 @@ describe('sheetOriginalText', () => {
 });
 
 describe('sheetAnchorRestores', () => {
-  const grid: Record<string, string> = { '7:3': '1,350,000', '1:3': 'Q3' };
+  const grid: Record<string, string> = { '7:3': '1,350,000', '7:1': 'EMEA', '1:3': 'Q3' };
   const revenue: SheetAnchorTarget = { name: 'Revenue', rows: 9, cols: 4, text: (r, c) => grid[`${r}:${c}`] ?? '' };
   const anchor = parseSheetAnchor(VALID)!;
 
@@ -133,5 +133,33 @@ describe('sheetAnchorRestores', () => {
     expect(sheetAnchorRestores(anchor, [{ ...revenue, text: () => '1,400,000' }])).toBe(false);
     expect(sheetAnchorRestores({ ...anchor, range: 'C7:E7' }, [revenue])).toBe(false);
     expect(sheetAnchorRestores(anchor, [{ ...revenue, rows: 6 }])).toBe(false);
+  });
+
+  // Sheet: a header row, then one row per name with the same amount in B, then an empty row.
+  const sheetOf = (names: string[]): SheetAnchorTarget => ({
+    name: 'Costs',
+    rows: 9,
+    cols: 3,
+    text: (r, c) => (r === 1 ? (['Name', 'Amount'][c - 1] ?? '') : names[r - 2] === undefined ? '' : ([names[r - 2]!, '100'][c - 1] ?? '')),
+  });
+  const before = [sheetOf(['Acme', 'Beta'])];
+  const inserted = [sheetOf(['Zenith', 'Acme', 'Beta'])];
+
+  test('the same value in another row, after an insert, is not the cell commented on', () => {
+    const beta = parseSheetAnchor({ v: 1, sheet: 'Costs', range: 'B3', fingerprint: '100', headers: { row: 'Beta', col: 'Amount' } })!;
+    expect(sheetAnchorRestores(beta, before)).toBe(true);
+    expect(sheetAnchorRestores(beta, inserted)).toBe(false);
+    const amounts = parseSheetAnchor({ v: 1, sheet: 'Costs', range: 'B1:B3', fingerprint: 'Amount', headers: { lastRow: 'Beta' } })!;
+    expect(sheetAnchorRestores(amounts, before)).toBe(true);
+    expect(sheetAnchorRestores(amounts, inserted)).toBe(false);
+  });
+
+  test('an empty cell is known by its labels alone, also by one it did not have', () => {
+    const nextToBeta = parseSheetAnchor({ v: 1, sheet: 'Costs', range: 'C3', fingerprint: '', headers: { row: 'Beta' } })!;
+    expect(sheetAnchorRestores(nextToBeta, before)).toBe(true);
+    expect(sheetAnchorRestores(nextToBeta, inserted)).toBe(false);
+    const underTheList = parseSheetAnchor({ v: 1, sheet: 'Costs', range: 'C4', fingerprint: '' })!;
+    expect(sheetAnchorRestores(underTheList, before)).toBe(true);
+    expect(sheetAnchorRestores(underTheList, inserted)).toBe(false);
   });
 });
