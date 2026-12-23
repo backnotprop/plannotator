@@ -5,7 +5,7 @@
  * until something asks.
  */
 import { createContext, useContext, useLayoutEffect } from 'react';
-import { drawListRows } from './components/phoneRowMount';
+import { listWindowOf } from './listWindow/listWindow';
 
 export interface ListRowsGroup {
   /** The group's `data-section-id`; the quiet band (super/QuietBand.tsx), which has none: `QUIET`. */
@@ -126,7 +126,7 @@ export function stopElement(body: ParentNode, stop: ListStop): HTMLElement | nul
 export function bringRow(body: ParentNode, id: string): HTMLElement | null {
   const drawn = rowElement(body, id);
   if (drawn || !inList(body, id)) return drawn;
-  drawListRows(body, [id]);
+  listWindowOf(body)?.bring(id);
   return rowElement(body, id);
 }
 

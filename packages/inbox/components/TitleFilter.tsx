@@ -30,7 +30,6 @@ import { closeTitleFilter, freshTitleFilter, setTitleFilterText, settleTitleFilt
 import { foldField, reducedMotion, travelToField } from './titleFilterMotion';
 import { LEAVE_MS, RETURN_MS, playListChange, shootList } from './titleFilterRows';
 import { matchCount, useSaidAfterPause } from './saidAfterPause';
-import { scrollListTo } from './phoneRowMount';
 
 /** The ×'s name. */
 const CLOSE_WORDS = 'Close filter';
@@ -97,7 +96,7 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
     if (box.current) foldField(box.current, text);
     const scroll = flushSync(() => closeTitleFilter(place));
     // Drawn whole now: its scroll goes back (this list's own, if it opened here) before the next paint.
-    if (list && scroll !== null) scrollListTo(list, scroll);
+    if (list && scroll !== null) list.scrollTop = scroll;
     playListChange(shot, RETURN_MS);
   };
   return (
@@ -114,7 +113,7 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
               const shot = shootList(list);
               flushSync(() => setTitleFilterText(event.currentTarget.value));
               // The matches start at the list's top.
-              if (list) scrollListTo(list, 0);
+              if (list) list.scrollTop = 0;
               playListChange(shot, LEAVE_MS);
             }}
             onKeyDown={(event) => {
