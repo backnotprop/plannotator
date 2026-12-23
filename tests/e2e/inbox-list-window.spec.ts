@@ -430,6 +430,27 @@ test('another view starts at its top', async () => {
   await rested();
 });
 
+test('at the very end, threads leaving above a resting finger move no row, though a Snoozed line comes in below', async () => {
+  await open();
+  for (let i = 0; i < 2; i++) {
+    await body().evaluate((el) => void (el.scrollTop = el.scrollHeight));
+    await rested();
+  }
+  const line = body().getByText('Snoozed', { exact: true });
+  await expect(line).toHaveCount(0);
+  const { id, top, above } = await around(page);
+  const at = await body().evaluate((el) => el.scrollTop);
+  await finger(page, 'touchstart');
+  await leave(page, above);
+  await expect(line).toHaveCount(1);
+  await rested();
+  expect(await body().evaluate((el) => el.scrollTop)).toBe(at);
+  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(HELD_PX);
+  await finger(page, 'touchend');
+  await rested();
+  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(HELD_PX);
+});
+
 test('on a phone, threads leaving above a finger move no row and leave no hole at the top', async ({ browser }) => {
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, reducedMotion: 'reduce' });
   try {
@@ -598,8 +619,14 @@ test('random steps: never a blank, never more than a few screens, and the row be
         holds = true;
       } else if (does === 'finger') {
         // Beside an open thread nothing leaves the list.
+        if ((await pane.count()) > 0) continue;
+        if (!(await around(page)).above.length) {
+          await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+          await rested();
+          from = (await reading())!;
+        }
         const { above } = await around(page);
-        if (!above.length || (await pane.count()) > 0) continue;
+        expect(above, at).toHaveLength(3);
         await finger(page, 'touchstart');
         await leave(page, above);
         await finger(page, 'touchend');
@@ -636,7 +663,10 @@ test('random steps: never a blank, never more than a few screens, and the row be
       expect(seen.filter((f) => f.blank), at).toEqual([]);
       expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(MOST_DRAWN);
       const tops = seen.map((f) => Math.round(f.top)).filter((top, i, all) => top !== all[i - 1]);
-      if (holds && from) expect(Math.abs((await topOf(from.id)) - from.top), `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`).toBeLessThanOrEqual(HELD_PX);
+      let off = holds && from ? (await topOf(from.id)) - from.top : 0;
+      // At the very top the 50 px bar goes and 44 px of new row come in: the list cannot scroll past its top for the rest.
+      if (does === 'show' && tops.at(-1) === 0 && off < 0 && off > -7) off = 0;
+      expect(Math.abs(off), `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`).toBeLessThanOrEqual(HELD_PX);
     }
     for (const does of ALL) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
   } finally {

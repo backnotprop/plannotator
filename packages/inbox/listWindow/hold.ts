@@ -32,17 +32,18 @@ export interface HoldAsk {
   /** Its row, when it was in view; `stays`: still in view with the list at its top. */
   opened: { id: string; y: number; stays: boolean } | null;
   atTop: boolean;
-  atEnd: boolean;
+  /** At the end, and only drawing: rows measured for the first time there would push the last one down. News keeps the rows. */
+  drawsEnd: boolean;
   /** Show, news straight in, or Refresh under the mouse. */
   keepsRows: boolean;
 }
 /** The first that applies, chosen once for all the passes of a change. */
-export function holdOf({ had, otherView, covered, turned, opened, atTop, atEnd, keepsRows }: HoldAsk): Hold {
+export function holdOf({ had, otherView, covered, turned, opened, atTop, drawsEnd, keepsRows }: HoldAsk): Hold {
   if (otherView) return 'top';
   if (had) return had;
   if (covered && !atTop) return 'rows';
   if (opened && !(atTop && opened.stays)) return { id: opened.id, y: opened.y };
   if (atTop && !keepsRows) return 'top';
-  if (atEnd && !turned) return 'end';
+  if (drawsEnd && !turned) return 'end';
   return 'rows';
 }

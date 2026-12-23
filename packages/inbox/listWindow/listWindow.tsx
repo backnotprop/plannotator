@@ -271,11 +271,11 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     return { reshaped, learnt };
   };
 
-  const choose = ({ rows, turning, covered, hold: had }: Change, at: Reader, reshaped: boolean): Hold => {
+  const choose = ({ from, rows, turning, covered, hold: had }: Change, at: Reader, reshaped: boolean): Hold => {
     const turned = turning || reshaped;
     const row = turned ? rows.find((r) => r.id === (now.open ?? lastOpen)) : undefined;
     const lands = row && rowTop(row.id);
-    return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { ...row, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, atEnd: at.atEnd, keepsRows });
+    return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { ...row, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, drawsEnd: at.atEnd && from !== 'change', keepsRows });
   };
   /** Where the view goes so that what is held is where it was. */
   const target = (root: HTMLElement, hold: Hold, rows: RowTops, at: Reader): number => {
