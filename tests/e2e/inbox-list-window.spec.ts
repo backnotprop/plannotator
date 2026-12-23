@@ -277,7 +277,8 @@ test('random steps: never a blank, never more than a few screens, and the row be
       expect(seen.length, at).toBeGreaterThan(0);
       expect(seen.filter((f) => f.blank), at).toEqual([]);
       expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(MOST_DRAWN);
-      if (holds && from) expect(Math.abs((await topOf(from.id)) - from.top), at).toBeLessThanOrEqual(8);
+      const tops = seen.map((f) => Math.round(f.top)).filter((top, i, all) => top !== all[i - 1]);
+      if (holds && from) expect(Math.abs((await topOf(from.id)) - from.top), `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`).toBeLessThanOrEqual(8);
     }
     for (const does of ['scroll', 'news', 'show', 'open', 'back', 'resize']) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
   } finally {
