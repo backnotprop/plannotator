@@ -12,7 +12,10 @@ const at = (xs: number[], q: number) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length ? s[Math.min(s.length - 1, Math.round((s.length - 1) * q))]! : NaN;
 };
-const ms = (xs: number[]) => `${Math.round(at(xs, 0.5))} / ${Math.round(at(xs, 1))}`;
+const ms = (xs: number[]) => {
+  const known = xs.filter((x) => !Number.isNaN(x));
+  return known.length ? `${Math.round(at(known, 0.5))} / ${Math.round(at(known, 1))}` : "–";
+};
 /** A move the person did not ask for: after the content was there, over 1 px, with no animation running. */
 export const jumped = (jump: Jump, content: number) => jump.at > content + 1 && !jump.running.length && (jump.moved.some((m) => Math.abs(m.dx) > 1 || Math.abs(m.dy) > 1) || jump.scrolled.some((s) => Math.abs(s.by) > 1));
 
