@@ -15,12 +15,12 @@
 /* Hidden, not gone: the strip measures its tabs, and they must not move. The panel's toggle keeps its place. */
 .pn-inbox .ib-co-tabs[data-find-whole] { position: relative; }
 .pn-inbox .ib-co-tabs[data-find-whole] > * { visibility: hidden; }
-.pn-inbox .ib-co-tabs[data-find-whole] .ib-find { position: absolute; inset: env(safe-area-inset-top, 0px) 8px 0; width: auto; margin-block: auto; visibility: visible; }
+.pn-inbox .ib-co-tabs[data-find-whole] .ib-find { position: absolute; inset: env(safe-area-inset-top, 0px) 8px 0 max(8px, var(--ib-controls-left, 0px)); width: auto; margin-block: auto; visibility: visible; }
 .pn-inbox .ib-co-tabs[data-find-whole]:has(.ib-co-toggleroom) .ib-find { right: 42px; }
 
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .pn-inbox .ib-find { height: 44px; padding: 0 0 0 14px; }
   .pn-inbox .ib-phead > .ib-find { background: none; }
-  .pn-inbox .ib-co-tabs[data-find-whole] .ib-find { inset-inline: 0; background: none; }
+  .pn-inbox .ib-co-tabs[data-find-whole] .ib-find { inset-inline: var(--ib-controls-left, 0px) 0; background: none; }
   .pn-inbox .ib-find > input { font-size: 16px; }
 }
