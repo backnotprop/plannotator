@@ -13,7 +13,7 @@ import { HeldLine, useHeldWrite } from './components/heldWrite';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
 import { machineOf } from './inboxUrl';
-import { NOT_SAVED, editUnsaved, removeUnsaved, saveAgain, saveComment, useThreadComments, waitingWords, type ShownComment } from './unsavedComments';
+import { NOT_SAVED, editUnsaved, removeUnsaved, saveAgain, saveAsNew, saveComment, useThreadComments, waitingWords, type ShownComment } from './unsavedComments';
 
 /** The file the Inbox kept of a picture that takes comments, and its thread. */
 export interface PictureFile {
@@ -121,7 +121,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
         {!line && failed.length > 0 && (
           <span role="alert" className={`${pill} pointer-events-auto flex items-center gap-2`}>
             {failed.length === 1 ? (failed[0]!.why ?? NOT_SAVED) : `${failed.length} comments were not saved.`}
-            {failed.some((record) => !record.closed) && <TryAgain onClick={() => failed.forEach((record) => !record.closed && saveAgain(record.id))} />}
+            {failed.some((record) => !record.closed) ? <TryAgain onClick={() => failed.forEach((record) => !record.closed && saveAgain(record.id))} /> : <SaveAsNew onClick={() => failed.forEach((record) => saveAsNew(record.id))} />}
           </span>
         )}
         {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
@@ -134,8 +134,12 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
 
 const NOT_REMOVED = 'The comment was not removed.';
 
+const FOOT_ACTION = 'font-medium text-foreground underline-offset-2 hover:underline [@media(pointer:coarse)]:min-h-11';
 function TryAgain({ onClick }: { onClick: () => void }) {
-  return <button type="button" className="font-medium text-foreground underline-offset-2 hover:underline [@media(pointer:coarse)]:min-h-11" data-comment-try-again="" onClick={onClick}>Try again</button>;
+  return <button type="button" className={FOOT_ACTION} data-comment-try-again="" onClick={onClick}>Try again</button>;
+}
+function SaveAsNew({ onClick }: { onClick: () => void }) {
+  return <button type="button" className={FOOT_ACTION} data-comment-save-as-new="" onClick={onClick}>Save as new</button>;
 }
 
 /** Under a comment's card: that it waits for the linked computer, or was not saved. */
@@ -146,7 +150,7 @@ export function unsavedFoot(records: readonly ShownComment[], id: string): React
   return (
     <span className="flex items-center gap-2 text-[12px] text-muted-foreground" data-comment-not-saved="" title={record.why}>
       {record.closed ? 'Already sent' : 'Not saved'}
-      {!record.closed && <TryAgain onClick={() => saveAgain(record.id)} />}
+      {record.closed ? <SaveAsNew onClick={() => saveAsNew(record.id)} /> : <TryAgain onClick={() => saveAgain(record.id)} />}
     </span>
   );
 }

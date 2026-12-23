@@ -68,7 +68,7 @@ const held = (off: number, at?: string) => {
 
 /** Far more than the view (22 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
-/** With page keys: six screens ahead, the view, three behind. */
+/** With page keys: six screens ahead, the view, and some behind. */
 const MOST_AHEAD_DRAWN = 240;
 
 let world: { url: string; waiting: string[]; env: Record<string, string>; root: string };
@@ -758,6 +758,39 @@ test('threads leaving above a moving list write no scroll position until it rest
   expect(written).toEqual([]);
   await rested();
   expect(await scrolled()).toBeLessThan(end - 50);
+});
+
+test('a row above the view that grows by itself moves no row they see', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  await expect.poll(async () => (await around(page)).above.length).toBe(3);
+  const { id, top, above } = await around(page);
+  const grown = await page.evaluate(async (above) => {
+    const row = document.querySelector<HTMLElement>(`.ib-listcol .ib-group [data-item="${above}"]`)!;
+    const was = row.getBoundingClientRect().height;
+    row.style.minHeight = `${was + 20}px`;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return row.getBoundingClientRect().height - was;
+  }, above.at(-1)!);
+  expect(grown).toBeGreaterThan(10);
+  held((await topIn(page, id)) - top);
+});
+
+test('threads leaving one by one above a reader do not add up to a move', async ({ browserName }) => {
+  await open();
+  // As some fonts make them: the scroll position is written in whole pixels, the rows are not.
+  await page.addStyleTag({ content: '.ib-lbody .ib-group [data-item] { min-height: 44.45px; }' });
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  const { id, top } = await around(page);
+  expect(await body().locator(`.ib-group [data-item="${id}"]`).evaluate((el) => el.getBoundingClientRect().height % 1)).toBeGreaterThan(0.2);
+  for (let n = 0; n < 20; n++) {
+    await leave(page, [(await around(page)).above.at(-1)!]);
+    await rested();
+  }
+  // WebKit was 1.4 px off now and then, with no cause found; what this guards against is far more.
+  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(browserName === 'webkit' ? 2 : HELD_PX);
 });
 
 test('a change while the list bounces past its top leaves it at its top', async () => {

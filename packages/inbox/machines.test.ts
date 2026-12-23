@@ -10,6 +10,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { noteLeftBehind, withLeftBehind } from './commentSaves';
 import { idsIn, InboxApiError, inboxApi, resetListReads, type MachineView, type OutboxView } from './api';
 import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
@@ -227,6 +228,13 @@ describe('held answers', () => {
     expect(outboxLine(held, asleep)).toEqual({ tone: 'waiting', text: 'Will send when MacBook is back' });
     expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'sending'), online)).toEqual({ tone: 'waiting', text: 'Sending to MacBook…' });
     expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'delivered'), online)).toBeNull();
+    // A comment still held for that computer stayed behind: the reply's line says so, waiting and once it went.
+    noteLeftBehind('k1', 1);
+    expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'sending'), online)!.text).toBe('Sending to MacBook… · 1 comment waits for your next reply');
+    noteLeftBehind('k1', 2);
+    expect(withLeftBehind('k1', 'Delivered to Codex.')).toBe('Delivered to Codex · 2 comments wait for your next reply');
+    noteLeftBehind('k1', 0);
+    expect(withLeftBehind('k1', 'Delivered to Codex.')).toBe('Delivered to Codex.');
     for (const state of ['queued', 'sending'] as const) {
       for (const m of [asleep, online]) expect(outboxLine(outbox('k', 'messages/msg_1/reply', state), m)!.text).not.toMatch(/deliver/i);
     }

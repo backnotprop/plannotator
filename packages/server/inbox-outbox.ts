@@ -137,7 +137,7 @@ export interface OutboxEntry {
    */
   send_by?: string;
   /**
-   * A held reply's held picks and marks (their keys): the ones on the decisions it names, waiting for that machine when
+   * A held reply's held picks, marks and comments (their keys): the ones on the decisions, and the comments, it names, waiting for that machine when
    * the reply was held (`reliedOn`). Its revisions and staged marks are the ones they make there, so one that surely
    * never applied there takes the reply with it, `refused` with that one's answer, never sent: else the reply could land
    * on another answer made there meanwhile, the agent reading what the person never sent. Kept here only, never sent on.
@@ -190,16 +190,22 @@ function decisionsNamed(messageId: string, list: unknown): string[] {
 }
 
 /**
- * The held picks and marks a reply relies on: those waiting for its machine on a decision it names. A pick names its
- * questions (`messages/<id>/picks`), a mark its action item (`messages/<id>/actions/<key>`).
+ * The held picks, marks and comments a reply relies on: those waiting for its machine on a decision or a comment it
+ * names. A pick names its questions (`messages/<id>/picks`), a mark its action item (`messages/<id>/actions/<key>`), a
+ * comment's save its id (`annotations`, `messages/<id>/annotations`).
  */
 export function reliedOn(waiting: readonly OutboxEntry[], route: string, body: Record<string, unknown>): string[] {
   const reply = /^messages\/([^/]+)\/reply$/.exec(route);
   if (!reply) return [];
   const answers = new Set([...decisionsNamed(reply[1]!, body.questions), ...decisionsNamed(reply[1]!, body.skip)]);
   const actions = new Set(decisionsNamed(reply[1]!, body.actions));
-  if (answers.size === 0 && actions.size === 0) return [];
+  const comments = new Set(Array.isArray(body.annotation_ids) ? body.annotation_ids : []);
+  if (answers.size === 0 && actions.size === 0 && comments.size === 0) return [];
   return waiting.flatMap((entry) => {
+    if (/(^|\/)annotations$/.test(entry.route)) {
+      const saved = (entry.body.annotation ?? entry.body.diagram_annotation) as { id?: unknown } | undefined;
+      return comments.has(saved?.id) ? [entry.key] : [];
+    }
     const pick = /^messages\/([^/]+)\/picks$/.exec(entry.route);
     if (pick) return decisionsNamed(pick[1]!, entry.body.questions).some((id) => answers.has(id)) ? [entry.key] : [];
     const mark = /^messages\/([^/]+)\/actions\/([^/]+)$/.exec(entry.route);
@@ -1040,7 +1046,7 @@ export class InboxOutbox {
         this.save({ ...head, state: "cancelled", settled_at: this.now().toISOString() });
         continue;
       }
-      // A reply whose held pick or mark surely never applied there is refused with it, never sent (`after`).
+      // A reply whose held pick, mark or comment surely never applied there is refused with it, never sent (`after`).
       const lost = head.left ? undefined : head.after?.map((key) => this.entries.get(key)).find((e) => !!e && !pending(e) && !outboxMayHaveApplied(e));
       if (lost) {
         this.settle(head, { status: lost.status ?? 409, body: lost.answer }, "refused");
