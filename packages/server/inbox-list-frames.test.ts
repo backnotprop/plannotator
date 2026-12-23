@@ -91,7 +91,7 @@ async function world() {
     expect(model.pins).toEqual(whole.pins);
     expect(model.snoozed).toEqual(whole.snoozed);
   };
-  return { reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
+  return { base, reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
 }
 
 const WINDOW = `window=win-0123456789abcdef&permission=granted&origin=http%3A%2F%2Flocalhost&machines=1`;
@@ -110,7 +110,9 @@ async function waiting() {
   await until(() => frames.length > 0);
   await Bun.sleep(1_200);
   const start = await w.reader.read();
-  return { ...w, sent, frames, start, before: w.reads(), next: async (move: () => unknown) => {
+  const other = createListReader<Model>(async (since) => (await (await fetch(`${w.base}${listPath(since, false)}`)).json()) as ListReadAnswer<Model>);
+  await other.read();
+  return { ...w, sent, frames, start, other, before: w.reads(), next: async (move: () => unknown) => {
     const heard = frames.length;
     await move();
     await until(() => frames.length > heard);
@@ -142,6 +144,24 @@ test("a frame from before the list held still fits it: a read between two frames
   const frame = await w.next(() => w.turn("ses-a", true));
   await w.same(w.reader.take(frame) as Model);
   expect(w.reads()).toBe(w.before + 1);
+}, 30_000);
+
+test("a list read after a turn moved and before the windows are told is not built again: the frame names it; a window without it reads once", async () => {
+  const w = await waiting();
+  // Just after a look of the server's timer, so the read is answered before the next one.
+  await w.next(() => w.poll("ses-c", true));
+  let read: Model | null = null;
+  const frame = await w.next(async () => {
+    await w.turn("ses-a", false);
+    read = await w.reader.read();
+  });
+  expect(w.rowOf(read!, w.sent.thread_id)!.delivery).toMatchObject({ reason: "idle" });
+  expect(frame.delta).toBeUndefined();
+  expect(w.reader.take(frame)).toBe("held");
+  await w.same(read!);
+  const next = await w.next(() => w.turn("ses-a", true));
+  await w.same(w.reader.take(next) as Model);
+  expect(w.other.take(frame)).toBeNull();
 }, 30_000);
 
 test("a missed frame is noticed by the next one: one read, and the frames after it fit again", async () => {

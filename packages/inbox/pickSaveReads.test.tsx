@@ -74,7 +74,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 10;
+const TESTS = 11;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -401,4 +401,32 @@ test.skipIf(!hasDom)('no stream at all: the list still follows a saved answer', 
   expect(count(threadRoute())).toBe(0);
   const saved = JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { questions?: { answer: { other?: string } | null }[] }[] } };
   expect(saved.thread.messages[0]!.questions?.[0]?.answer?.other).toBe('a');
+});
+
+test.skipIf(!hasDom)('a record the list held already has reads no list; a newer one does, and so does a linked computer whose own count is behind', async () => {
+  await open();
+  const { cursor } = JSON.parse((await loopback('/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1')).text) as { cursor: number };
+  const message = (at: number) => ({ seq: at, kind: 'message', id: 'msg_any', thread_id: world.waiting, message: { id: 'msg_any', thread_id: world.waiting, author: { kind: 'person' } } });
+  frame('record', message(cursor));
+  await until(() => count(threadRoute()) > 0, "the open thread's read");
+  await wait(200);
+  expect(count('/api/inbox/threads')).toBe(0);
+
+  const far = `ibx_01K${'0'.repeat(22)}M`;
+  const machines = (at: number) => ({
+    machines: [{ id: far, name: 'MacBook', self: false, state: 'online', since: '2026-10-30T10:42:00.000Z', reason: null, version: '0.29.52', address: null, both_ways: true, waiting: 0, list_cursor: at }],
+  });
+  frame('machines', machines(1));
+  await until(() => count('/api/inbox/threads') > 0, 'the list with the linked computer');
+  await wait(200);
+  reads = [];
+  frame('machine', { machine: far, live: true, seq: 2, record: message(2) });
+  frame('machines', machines(2));
+  await until(() => count('/api/inbox/threads') === 1, "the linked computer's news");
+
+  await wait(200);
+  reads = [];
+  seq += 1;
+  frame('record', message(seq));
+  await until(() => count('/api/inbox/threads') === 1, 'the list for a newer record');
 });

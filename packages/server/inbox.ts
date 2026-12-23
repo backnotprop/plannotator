@@ -2827,7 +2827,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   /** Which list rows each window already holds, so a list read sends only the changed ones (#2593). */
   const listVersions = createInboxListVersions();
-  const listFrames = createInboxListFrames();
+  const listFrames = createInboxListFrames(() => Object.values(liveState()).join("\n"));
   const readWindowList = createInboxListBatch();
 
   /**
@@ -6081,12 +6081,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `list=<the query of the window's list read>`: the frame carries that list's change too, so the window reads nothing.
         const listQuery = windowId && !fromDeviceDoor.has(req) ? url.searchParams.get("list") : null;
         const listStream = listQuery && listQuery.length <= 300 ? joinListFrames(req, listQuery, via) : null;
-        const sendDeliveriesFrame = (data: object) => {
+        const sendDeliveriesFrame = (data: object, given = false) => {
           const text = JSON.stringify(data);
-          send(`event: deliveries\ndata: ${listStream ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${listStream.frame()}}` : text}\n\n`);
+          send(`event: deliveries\ndata: ${listStream ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${listStream.frame(given)}}` : text}\n\n`);
         };
-        const sendDeliveries = (labels: boolean, sessions: boolean, agents: boolean, carried: object) => {
-          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream ? carried : {}) });
+        const sendDeliveries = (labels: boolean, sessions: boolean, agents: boolean, carried: object, given: boolean) => {
+          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream ? carried : {}) }, given);
         };
         if (windowId || url.searchParams.get("deliveries") === "1") deliveryListeners.add(sendDeliveries);
         // Linked machines (`machines=1`, the window only; the door refuses it to a machine): their records, states and
@@ -7301,18 +7301,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waiting on the person moves it through a store line, which the windows read the list for anyway.
   // `carried`: what a window that holds a list by frames applies in place (`list=`): each thread whose run line moved,
   // and the presence of the steps it reads.
-  const deliveryListeners = new Set<(labels: boolean, sessions: boolean, agents: boolean, carried: { runs: string[]; steps: Record<string, Record<string, InboxStepsPresence>> }) => void>();
+  const deliveryListeners = new Set<(labels: boolean, sessions: boolean, agents: boolean, carried: { runs: string[]; steps: Record<string, Record<string, InboxStepsPresence>> }, given: boolean) => void>();
   let lastLaunchLines = new Set<string>();
-  let deliveriesOwed: { labels: boolean; sessions: boolean; agents: boolean } | null = null;
+  let deliveriesOwed: { labels: boolean; sessions: boolean; agents: boolean; watched: boolean } | null = null;
   let deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
   let deliveriesSentAt = -Infinity;
   /**
    * One frame for what moved together: the first at once, the next `INBOX_DELIVERIES_GATHER_MS` after it. Never inside
-   * the caller, whose change may be half made: the frame builds the list.
+   * the caller, whose change may be half made: the frame builds the list. `watched`: only `liveState` moved, so a list
+   * already given out with it needs no other.
    */
-  const tellDeliveries = (labels: boolean, sessions: boolean, agents: boolean) => {
+  const tellDeliveries = (labels: boolean, sessions: boolean, agents: boolean, watched = false) => {
     if (deliveryListeners.size === 0) return;
-    deliveriesOwed = { labels: labels || deliveriesOwed?.labels === true, sessions: sessions || deliveriesOwed?.sessions === true, agents: agents || deliveriesOwed?.agents === true };
+    deliveriesOwed = { labels: labels || deliveriesOwed?.labels === true, sessions: sessions || deliveriesOwed?.sessions === true, agents: agents || deliveriesOwed?.agents === true, watched: watched && deliveriesOwed?.watched !== false };
     deliveriesTimer ??= setTimeout(() => syncSection("timer:delivery:listeners", () => {
       const moved = deliveriesOwed!;
       deliveriesTimer = null;
@@ -7323,7 +7324,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const runs = [...new Set(lines.flatMap(({ thread_id, line }) => (lastLaunchLines.has(line) ? [] : [thread_id])))];
       lastLaunchLines = new Set(lines.map(({ line }) => line));
       const steps = stepsRoute.presenceMoved();
-      for (const listener of deliveryListeners) listener(moved.labels, moved.sessions, moved.agents, { runs, steps });
+      for (const listener of deliveryListeners) listener(moved.labels, moved.sessions, moved.agents, { runs, steps }, moved.watched);
     }), Math.max(0, deliveriesSentAt + INBOX_DELIVERIES_GATHER_MS - performance.now()));
   };
   let lastDeliverySignature = "";
@@ -7342,6 +7343,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let askRecheck: () => void = () => {};
   // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
   let cloudMovesVersion = 0;
+  /** What the windows are told of that no store line says: the watch below tells them when a part of it moves, and a list made with the same has it (`listFrames`). */
+  const liveState = () => {
+    const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
+    // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
+    const signature = syncSection("timer:delivery:signature", () => live.deliverySignature() + store.listDeliveryAlerts()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
+    const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
+    return { signature, agents, presence: live.presenceSignature(), labels: live.labelVersion() };
+  };
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
@@ -7362,21 +7371,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // While a window watches: Rex's read of the panes agents live in stays fresh (what each says it is doing), at most
     // every few seconds; its news moves `rexVersion` below.
     syncSection("timer:delivery:rex", () => rexWatch());
-    const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
-    // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
-    const signature = syncSection("timer:delivery:signature", () => live.deliverySignature() + store.listDeliveryAlerts()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
-    const presence = live.presenceSignature();
-    const sessions = presence !== lastPresenceSignature;
-    const moved = sessions || signature !== lastDeliverySignature;
-    const labels = live.labelVersion() !== lastLabelVersion;
-    const agentsSignature = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
-    const agents = agentsSignature !== lastAgentsSignature;
-    lastAgentsSignature = agentsSignature;
+    const now = liveState();
+    const sessions = now.presence !== lastPresenceSignature;
+    const moved = sessions || now.signature !== lastDeliverySignature;
+    const labels = now.labels !== lastLabelVersion;
+    const agents = now.agents !== lastAgentsSignature;
+    lastAgentsSignature = now.agents;
     if (!moved && !labels && !agents) return;
-    lastDeliverySignature = signature;
-    lastPresenceSignature = presence;
-    lastLabelVersion = live.labelVersion();
-    tellDeliveries(labels, sessions, agents);
+    lastDeliverySignature = now.signature;
+    lastPresenceSignature = now.presence;
+    lastLabelVersion = now.labels;
+    tellDeliveries(labels, sessions, agents, true);
   }), INBOX_DELIVERY_WATCH_MS);
   (deliveryWatch as { unref?: () => void }).unref?.();
 
@@ -10188,7 +10193,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Door reads have per-device fields. Only window reads with matching
         // visibility and query options may share work across different bases.
         if (fromDeviceDoor.has(req)) return json(read.build()(since));
-        return new Response(await readWindowList(windowListKey(req, url, via), since, read.build), { headers: JSON_HEADERS });
+        const key = windowListKey(req, url, via);
+        const build = () => {
+          const answer = read.build();
+          const given = listFrames.built(key);
+          return (base: string) => {
+            const list = answer(base);
+            given(list.list_version);
+            return list;
+          };
+        };
+        return new Response(await readWindowList(key, since, build), { headers: JSON_HEADERS });
       }
       // Show in Rex (inbox-rex.ts): Rex's app goes to the pane a live session said it lives in, on the person's click,
       // for any session the list places in Rex (`rexHints`). From this computer's own window: this computer's app (on a

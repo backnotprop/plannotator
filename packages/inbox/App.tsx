@@ -1396,6 +1396,8 @@ function Inbox() {
     let cancelled = false;
     /** The records since the last read: the open thread is read again only when they can change it (openThreadReads.ts). */
     let batch = newRecordBatch();
+    /** The newest record of the batch: a list made at or after it (a frame's, another read's) has them all. Infinity: only a read will do. */
+    let batchSeq = 0;
     /**
      * `own`: the record only echoes this window's own question save (ownSaves.ts): it owes the list, the decisions and
      * the drafts, never the open thread or its files, which the pane drew from the save's answer. `now`: read at
@@ -1408,6 +1410,7 @@ function Inbox() {
       if (how.now) ownSaves.readsStarted();
       if (how.own) noteOwnRecord(batch, how.own);
       else noteRecord(batch, event, how.applied, how.files);
+      batchSeq = Math.max(batchSeq, event && !how.now && Number.isSafeInteger(event.seq) ? event.seq : Infinity);
       heard = perfRecordHeard(); recordCauses.add(event && !how.own ? 'record' : 'own-save');
       pause.ask(how.now === true);
     };
@@ -1415,10 +1418,12 @@ function Inbox() {
     const pause = createRecordPause((): Promise<ListModel | null> => {
         const records = batch;
         batch = newRecordBatch();
+        const listed = !eventListTimer && batchSeq > 0 && (listCursor.current?.cursor ?? -1) >= batchSeq ? latestRef.current : null;
+        batchSeq = 0;
         // This read starts after every event that asked for one meanwhile: it is theirs too.
         if (eventListTimer) clearTimeout(eventListTimer);
         eventListTimer = null; recordCauses.due(); eventCauses.due();
-        const listRead = refreshList(false);
+        const listRead = listed ? Promise.resolve(listed) : refreshList(false);
         void listRead.then((next) => next && flushNotifications(next));
         if (decisionsTouched(records)) void refreshDecisions();
         // Each thread on screen reads what these records owe it (panes/shownReads.ts).
