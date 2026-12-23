@@ -52,6 +52,7 @@ export async function dealsWorkbook(change: { inserted?: boolean; added?: boolea
   const deals = addWorksheet(wb, 'Deals');
   setCell(deals, 1, 2, 'Deal');
   setCell(deals, 1, 3, 'Closes');
+  setColumnWidth(deals, 3, 20);
   const names = [...(change.inserted ? ['Zenith'] : []), 'Acme', 'Beta', 'Core', ...(change.added ? ['Delta'] : [])];
   names.forEach((name, i) => {
     setCell(deals, i + 2, 2, name);
