@@ -182,15 +182,18 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
   });
 }
 
-test('a picture the Inbox did not keep has no Comment tool', async ({ browser }) => {
+test('a picture choice the Inbox did not keep has no Comment tool, the kept one beside it has', async ({ browser }) => {
   // The one outside place a window may load pictures from (WINDOW_CSP); this one is answered by the test.
   const remote = 'https://plannotator.ai/assets/hosted/checkout.png';
-  const sent = (await claude.send({ project_path: project, subject: 'From the web', thread: 'remote', body: `![Checkout](${remote})\n\n![Ours](checkout.png)` })) as { thread_id: string };
+  const sent = (await claude.send({
+    project_path: project, subject: 'From the web', thread: 'remote',
+    body: `![Checkout](checkout.png)\n\n:::question\nWhich one?\n- [ ] Theirs — ![Theirs](${remote})\n- [ ] Ours — ![Ours](checkout.png)\n:::`,
+  })) as { thread_id: string };
   const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
   const page = await context.newPage();
   await page.route(remote, (route) => route.fulfill({ path: join(project, 'checkout.png'), contentType: 'image/png' }));
   await page.goto(`${laptop.url.split('#')[0]}#thread=${sent.thread_id}`);
-  await picture(page).click();
+  await page.locator('[data-question-zoom]').first().click();
   await expect(lightbox(page).locator('[data-lightbox-image]').first()).toBeVisible();
   await expect(tool(page)).toHaveCount(0);
   await page.keyboard.press('ArrowRight');
