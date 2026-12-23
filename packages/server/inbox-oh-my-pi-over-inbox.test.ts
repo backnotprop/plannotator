@@ -22,7 +22,7 @@ const clients: Client[] = [];
 afterEach(async () => {
   for (const client of clients.splice(0)) await client.close().catch(() => {});
   for (const server of servers.splice(0)) server.stop();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
 test("an Oh My Pi session's message is stored as Oh My Pi, and the To picker and the Agents list carry its runtime; a Pi session stays Pi", async () => {
@@ -59,6 +59,8 @@ test("an Oh My Pi session's message is stored as Oh My Pi, and the To picker and
 
   await poll("omp-1", "oh-my-pi");
   await poll("pi-1", "pi");
+  const rule = await client.callTool({ name: "add_rule", arguments: { rule: "Use tabs", agent_session: "omp-1", agent_host: "pi" } });
+  expect(rule.structuredContent).toMatchObject({ rule: "Use tabs" });
   const fromOmp = await send("omp-1");
   const fromPi = await send("pi-1");
   expect(inboxAgentName(server.store.message(fromOmp)!.author)).toBe("Oh My Pi");

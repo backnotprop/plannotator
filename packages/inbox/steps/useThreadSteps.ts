@@ -11,6 +11,7 @@ import { inboxApi } from '../api';
 import { shownStepLists } from './model';
 import { useKeptState } from '../data/keptState';
 import { tabShown } from '../data/shownPoll';
+import { noteDeliveriesReads } from '../readCauses';
 
 /**
  * What a steps change names: a thread, every thread (a reconnect, a catch-up: a steps line may have come
@@ -82,6 +83,7 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
     };
     load();
     const unsubscribe = subscribe?.((change) => {
+      if (change === 'presence' && showing && tabShown()) noteDeliveriesReads('steps');
       if (change === 'presence' ? showing : change === '*' || change === threadId) load();
     });
     const back = () => {

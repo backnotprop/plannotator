@@ -635,7 +635,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     '{ "body": "The spec is ready. I build once you approve it.", "attachments": ["docs/spec.md", "src/draft.ts"], "approval": "docs/spec.md" }',
     "```",
     "",
-    "The thread waits on the person like an open question. Their verdict comes back as a reply: \"I approved spec.md.\" or \"I reviewed spec.md and I am asking for changes\", with their comments. After a change, send the new version with `approval` again: an earlier approval does not cover it. One file per message.",
+    "The thread waits on the person like an open question. Their verdict comes back as a reply: \"I approved spec.md.\" or \"I reviewed spec.md and I am asking for changes\", with their comments. After a change, send the new version with `approval` again: an earlier approval does not cover it. If you no longer need it, take it back: a message in the thread with `\"supersedes\": [\"<message id>\"]`, the id of the message that asked. One file per message.",
     "",
     "## Connecting other agents",
     "",

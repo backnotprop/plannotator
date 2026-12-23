@@ -45,9 +45,11 @@ import { closeChildInput, writeToChild } from "./child-input";
 import { powerShellLiteral } from "./inbox-launch-windows";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import type { BoatSeat } from "./inbox-launch-boat";
+import { CLAUDE_PLAN_LIMIT } from "./inbox-launch-claude";
 import { CLAUDE_NAME, claudePermissionTerms } from "./inbox-launch-claude-permission";
 import type { LaunchChild, LaunchHost, LaunchHostContext, LaunchHostDelivery, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchPermissionContext, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
 import { createLaunchQuestions, openPermissionQuestions } from "./inbox-launch-permission";
+import { claudeLimitClock } from "./inbox-limit-clock";
 
 const CLAUDE = "claude-code" as const;
 /** The MCP server's name in the agent's config, the plugin's. */
@@ -90,6 +92,27 @@ interface SignInWait {
   taken: number;
   tookId: string | null;
 }
+
+/** Longer than any window of a plan: a time further off is not one. */
+const LIMIT_MAX_MS = 32 * 24 * 60 * 60_000;
+/** Refused this soon after the time it was to have room again: the clocks differ, and it is that time, not the next day's. */
+const LIMIT_JUST_PAST_MS = 10 * 60_000;
+/** When the limit ends: as the stream said it (`end`, ms), else its words with a time zone in them; null: not said. */
+export function limitEndOf(end: number | null, text: string, at: number): string | null {
+  if (end === null) return claudeLimitClock(text, at - LIMIT_JUST_PAST_MS, true);
+  return end > at - LIMIT_JUST_PAST_MS && end - at < LIMIT_MAX_MS ? new Date(end).toISOString() : null;
+}
+/**
+ * Which of these messages a session's conversation has, by their ids in it, then `ok`; or `none` (not found). Only
+ * messages count: Claude Code notes what is queued there too.
+ */
+const HAS_MESSAGES = [
+  'dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects; id=$1; shift',
+  'file=; for one in "$dir"/*/"$id.jsonl"; do [ -f "$one" ] && file=$one; done',
+  '[ -n "$file" ] || { echo none; exit; }; [ -r "$file" ] || exit 1',
+  'for one; do grep -F \'"type":"user"\' "$file" | grep -qF -e "$one" && echo "$one"; done; echo ok',
+].join("\n");
+const NO_CONVERSATION = /No conversation found/i;
 
 /** Why the Inbox ended a process (null: it ended on its own). */
 type Ending = "stop" | "restart" | "close";
@@ -173,8 +196,12 @@ interface ClaudeProcess {
   background: number;
   /** The tries for a renewed sign-in behind the turn it has: refused again, they are counted on. */
   signInTries?: number;
-  /** The messages of the turn given up for its sign-in: in the conversation, not answered. */
+  /** The messages of the turn its sign-in or its login's limit refused: not answered. */
   unanswered?: string[];
+  /** When the limit its login is on ends (ms), as the stream said it; null: not said, or on none. */
+  limitEnd: number | null;
+  /** The refused messages its conversation doesn't have, as looked for when it started: told again. */
+  missing?: string[];
   stderr: string;
   ended: Promise<number>;
 }
@@ -182,7 +209,7 @@ interface ClaudeProcess {
 const newProcess = (launchId: string, session: string, child: LaunchChild): ClaudeProcess => ({
   launchId, session, child, exited: false, exitCode: null, ending: null, asleep: false, turn: null, idle: Promise.resolve(), wentIdle: () => {},
   sending: null, items: [], has: () => {}, queued: 0, mode: null, polls: 0, outputAt: null, openTools: new Map(), pending: new Map(), failed: null,
-  turnError: null, taken: 0, tookId: null, tookAt: null, idleSince: null, interrupting: false, run: 0, lines: 0, background: 0, stderr: "", ended: child.exited,
+  turnError: null, taken: 0, tookId: null, tookAt: null, idleSince: null, interrupting: false, run: 0, lines: 0, background: 0, limitEnd: null, stderr: "", ended: child.exited,
 });
 
 /** A turn's line, with a `uuid` of its own. */
@@ -304,6 +331,12 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     const p = waits.get(session) ?? procs.get(session);
     return p && !p.exited ? p : null;
   };
+  /** The messages of turns its sign-in or its login's limit refused, not answered since (the engine's `limit_pause` holds the limit's). */
+  const refusedItems = (launchId: string, p: ClaudeProcess | undefined): string[] => [
+    ...new Set([...(p?.unanswered ?? []), ...(threads?.rootOf(launchId)?.launch?.limit_pause?.items ?? []).map((item) => item.id)]),
+  ];
+  /** Its login has no room and nothing runs on it: a process started now has the login boat has now. */
+  const spent = (p: ClaudeProcess): boolean => p.failed?.limit === true && !p.turn && p.pending.size === 0 && p.background === 0;
   const write = (p: ClaudeProcess, message: Json): boolean => writeToChild(p.child.stdin, `${JSON.stringify(message)}\n`);
   const rootOf = (p: ClaudeProcess): InboxMessage | null => threads?.rootOf(p.launchId) ?? null;
 
@@ -419,6 +452,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       p.background = open;
       return;
     }
+    if (message.type === "rate_limit_event") {
+      const { status, resetsAt } = message.rate_limit_info ?? {};
+      p.limitEnd = status === "rejected" && Number.isFinite(resetsAt) ? resetsAt * (resetsAt < 1e12 ? 1_000 : 1) : null;
+      return;
+    }
     if (message.type === "assistant" || message.type === "user") {
       // A turn of its own: Claude Code answers a background job's end by itself, with no line from the Inbox.
       // A sub-agent's line is not one: its work is the background hold's, and it has no `result` of its own.
@@ -465,8 +503,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           waitForSignIn(launch, p.session, kept);
           return;
         }
+        const at = Date.now();
+        const limit = CLAUDE_PLAN_LIMIT.test(text);
+        if (limit && p.items.length > 0) p.unanswered = p.items;
         turnEnds(p);
-        p.failed = { key, text, at: Date.now() };
+        p.failed = { key, text, at, ...(limit ? { limit: true, item: p.items.length > 0 ? p.tookId : null, resets_at: limitEndOf(p.limitEnd, text, at) } : {}) };
       } else {
         delete p.signInTries;
         delete p.unanswered;
@@ -573,8 +614,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
    * Whether the sign-in a process gets there now is refused. Asked before the turn goes on, so no refusal
    * of a try is left in the conversation. Any other answer, or none, is left to the turn itself.
    */
-  const stillRefused = async (seat: BoatSeat): Promise<boolean> => {
-    const child = await seat.spawn(SIGN_IN_CHECK);
+  const stillRefused = async (seat: BoatSeat): Promise<boolean> => signInRefused((await asks(seat, SIGN_IN_CHECK)) ?? "");
+  /** What a small command there says; null: nothing in time. */
+  const asks = async (seat: BoatSeat, argv: readonly string[]): Promise<string | null> => {
+    const child = await seat.spawn(argv);
     closeChildInput(child.stdin);
     const said = (async () => {
       const decoder = new TextDecoder();
@@ -587,7 +630,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       child.kill();
       await Promise.race([child.exited, Bun.sleep(STOP_MS)]);
     }
-    return signInRefused(text ?? "");
+    return text;
   };
 
   /**
@@ -597,20 +640,30 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const spawnClaude = async (launch: InboxLaunchRecord, session: string, resume: boolean, check = false): Promise<{ ok: true; p: ClaudeProcess } | { ok: false; text: string; later?: true }> => {
     if (!ctx.boat) return { ok: false, text: "boat is not linked. Link it in Settings → Cloud agents, then try again." };
     let child: LaunchChild;
+    let missing: string[] | undefined;
+    let refused: string[] = [];
+    const was = procs.get(session);
     try {
       const seat = await ctx.boat.open(launch);
+      refused = resume ? refusedItems(launch.id, was) : [];
+      if (refused.length > 0) {
+        // Claude Code itself said there is none: its first message was refused before one was kept.
+        if (NO_CONVERSATION.test(was?.stderr ?? "")) resume = false;
+        const has = resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "").trim().split("\n") : ["ok"];
+        if (has.at(-1) === "ok") missing = refused.filter((id) => !has.includes(id));
+      }
       if (check && (await stillRefused(seat))) return { ok: false, text: SIGN_IN_STILL_REFUSED, later: true };
       child = await seat.spawn(claudeBoatArgv(launch, session, resume, seat, ctx.config().model ?? null));
     } catch (error) {
       return { ok: false, text: error instanceof Error ? error.message : String(error), later: true };
     }
-    const was = procs.get(session);
-    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(was?.unanswered ? { unanswered: was.unanswered } : {}) };
+    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(refused.length > 0 ? { unanswered: refused } : {}), ...(missing?.length ? { missing } : {}) };
     procs.set(session, p);
     follow(p);
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
     const code = await Promise.race([p.ended, Bun.sleep(START_SETTLE_MS).then(() => null)]);
     if (code !== null) {
+      if (resume && NO_CONVERSATION.test(p.stderr) && refusedItems(launch.id, p).length > 0) return spawnClaude(launch, session, true, check);
       const said = p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
       return { ok: false, text: said || `claude exited with code ${code}.` };
     }
@@ -647,7 +700,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       return { exitCode: 0, text: "starting already", failure: null };
     }
     const old = running(session);
-    if (old && (!old.asleep || old.turn)) return { exitCode: 0, text: "already running", failure: null };
+    if (old && (!old.asleep || old.turn) && !spent(old)) return { exitCode: 0, text: "already running", failure: null };
     const started = (async () => {
       if (old) await end(old, "restart");
       return spawnClaude(launch, session, true);
@@ -836,7 +889,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       const session = launch.session_ref;
       if (!session) return { failed: "the session has not started" };
       const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      let turn: { text: string; item?: string | null; items?: string[] } | null = null;
+      let turn: { text: string; item?: string | null; items?: string[]; without?: (had: readonly string[]) => string } | null = null;
       let note: string | null = null;
       /** Its words are to go again: the launch goes on working, with no turn on a process meanwhile. */
       let between = false;
@@ -852,10 +905,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           await spawning.get(session);
           let p = running(session);
           if (p && !p.asleep && !p.turn && (await Promise.race([p.child.up?.(), aborted])) === "over") await Bun.sleep(0);
-          if (p?.asleep && !signal.aborted) {
+          if (p && (p.asleep || spent(p)) && !signal.aborted) {
             if (wakes++ === WAKES) return gaveUp(p);
+            const why = p.asleep ? "Its machine woke" : "Its login had reached its limit";
             const woke = await resumeOn(launch);
-            ctx.startLog(launch.id, `Its machine woke: ${woke.failure?.text ?? woke.text}`);
+            ctx.startLog(launch.id, `${why}: ${woke.failure?.text ?? woke.text}`);
             if (woke.failure) return { failed: woke.failure.text };
             p = running(session);
           }
@@ -870,9 +924,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           note = [note, ctx.boat && (await ctx.boat.beforeTurn(launch))].filter(Boolean).join("\n\n") || null;
           if (p.asleep) continue;
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
-          // Try again on a turn given up for its sign-in: the agent has the message already.
+          // After a turn its sign-in or its login's limit refused, the agent has its messages already, unless `missing`: only the others are told.
           const items = turn.items ?? (turn.item ? [turn.item] : []);
-          const words = items.length > 0 && items.every((id) => p.unanswered?.includes(id)) ? RESTART_WORDS : turn.text;
+          const had = refusedItems(launch.id, p).filter((id) => items.includes(id) && !p.missing?.includes(id));
+          const words = had.length === 0 ? turn.text : had.length === items.length ? RESTART_WORDS : (turn.without?.(had) ?? turn.text);
           const line = userLine(session, note ? `${note}\n\n${words}` : words);
           const sending: Sending = { uuid: line.uuid, line };
           const has = new Promise<void>((resolve) => (p.has = resolve));
@@ -893,7 +948,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           const { no } = done;
           // What follows an end is heard by then (`follow`).
           await Bun.sleep(0);
-          if (p.sending !== sending) return "delivered";
+          if (p.sending !== sending) {
+            delete p.missing;
+            return "delivered";
+          }
           // The next Inbox gives them to it again, and it takes them once (`takeUp`).
           if (closing) return { failed: "the Inbox stopped" };
           p.sending = null;

@@ -34,7 +34,7 @@ import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
+import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { because } from '../readCauses';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
@@ -186,7 +186,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onMarkRead={(read) => void host.markRead(thread.thread_id, read)}
           onMarkUnread={() => void host.markUnread(thread.thread_id)}
           onAck={(messageId, on, agent, reaction, was) => void host.acknowledge(thread.thread_id, messageId, on, agent, reaction, was)}
-          onAction={(messageId, key, mark) => host.markAction(messageId, key, mark)}
+          onAction={(messageId, key, mark, threadId) => host.markAction(messageId, key, mark, threadId)}
           onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
           pinned={host.pinnedIds.has(thread.thread_id)}
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
@@ -229,7 +229,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
             if (!drawn) return false;
-            void host.refreshList(false);
+            because('own-act'); void host.refreshList(false);
             return true;
           }}
           onClose={onClose}

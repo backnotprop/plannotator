@@ -34,6 +34,7 @@
     "skills",
     "scripts/postinstall.cjs",
     "README.md",
+    "THIRD_PARTY_NOTICES.md",
     "plannotator.html",
     "review-editor.html",
     "diagram-engine"

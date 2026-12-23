@@ -295,6 +295,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const [saves] = useState(() =>
     createDecisionSaves({
       pick: (save) => pickSaveRef.current.mutateAsync(save),
+      threadOf: (id) => queueRef.current.cache.get(id)?.thread.id ?? threadIdRef.current ?? id.slice(0, id.indexOf('/')),
       known: (id) => {
         const slash = id.indexOf('/');
         const onThread = heldRef.current?.thread.messages.find((m) => m.id === id.slice(0, slash))?.questions?.find((q) => q.key === id.slice(slash + 1));
