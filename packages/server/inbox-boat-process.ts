@@ -26,19 +26,32 @@ const WRITE_MAX = 1_000_000;
 const RETRY_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000];
 
 /**
+ * `born`: when process `$1` started, nothing when it is over (a zombie is); with its number it names one process.
+ * `boot`: which start of the machine this is. Process 1's own start is in it, as a container that restarts keeps its
+ * host's boot id; neither changes in a sleep.
+ */
+const BORN = `born() { local s
+  if [ -d /proc/self ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); set -- \${s##*) }; [ "$1" = Z ] || echo "\${20}"
+  else ps -o lstart= -p "$1"; fi; }
+boot() { echo "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) $(born 1)"; }`;
+
+/**
  * The command, with `in` as its input; when it ends, so does the reader, and its exit code is this script's. It is a
  * group of its own (`set -m`), so calling it off takes what it started too. From then on this shell's own errors go
  * nowhere: bash on Linux says there how a job ended, and the agent's errors are the agent's alone. There its `wait` also
- * returns for a job that is only paused, so it is over when it is gone.
+ * returns for a job that is only paused, so it is over when it is gone. `CALL_OFF` knows a runner by its `mkfifo` line.
  */
 const RUN = `d="${DIR}/$1"; shift
+mkdir "$d/go" 2>/dev/null || exit 143
+${BORN}
 exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d")
 mkfifo "$d/chan"; cat < "$d/chan" >&2 & c=$!
 exec 4<>"$d/chan"
 set -m
+trap '{ kill -TERM -- -$!; kill "$(cat "$d/reader")" $c; } 2>/dev/null; exit 143' TERM
 "$@" <&3 3<&- 2>&4 4>&- &
 p=$!; exec 3<&- 4>&- 2>/dev/null
-trap 'kill -TERM -- -$p 2>/dev/null; kill "$(cat "$d/reader")" $c 2>/dev/null; exit 143' TERM
+printf '%s\\n' "$(boot)" "$(born $p)" "$(born $$)" > "$d/born"
 echo "$p $$" > "$d/pid.new"; mv "$d/pid.new" "$d/pid"
 while wait $p; code=$?; kill -0 $p 2>/dev/null; do sleep 0.2; done
 kill "$(cat "$d/reader")" 2>/dev/null
@@ -46,20 +59,55 @@ n=0; while kill -0 $c 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); do
 exit $code`;
 
 /**
- * Ends the process `$1`, or sees to it that it never begins: whoever makes the folder first decides. \`$2\` seconds to
- * end by itself, then it is killed. It is over when this is.
+ * Ends the process `$1`, or sees to it that it never begins: whoever makes the folder, then `go` in it, first decides.
+ * It is over when this is. Five seconds to end by itself, then it is killed.
+ *
+ * Numbers in `pid` that nothing has are over. Those in use are signalled only while `born` says they are still the same
+ * processes. Any file here may be missing (boat has lost some, seen 2026-12-22) or an older Inbox's, so without that
+ * proof the machine is asked: a runner has the folder's name in its command line, and what it started holds `chan` or
+ * `in` open (Linux only: a Mac, which only tests use, doesn't tell). The patterns never find this script itself.
  */
-const CALL_OFF = `mkdir -p "${DIR}"; cd "${DIR}"
-mkdir "$1" 2>/dev/null && exit 0
-n=0; until [ -f "$1/pid" ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n+1)); done
-read -r p run < "$1/pid" || exit 1
-kill -TERM "$run" 2>/dev/null; kill -TERM -- "-$p" 2>/dev/null
-n=0; while kill -0 "$run" 2>/dev/null || kill -0 -- "-$p" 2>/dev/null; do
-  [ $n -eq 50 ] && { kill -KILL "$run" 2>/dev/null; kill -KILL -- "-$p" 2>/dev/null; }
-  [ $n -ge 100 ] && exit 1
-  sleep 0.1; n=$((n+1))
-done
-kill "$(cat "$1/reader" 2>/dev/null)" 2>/dev/null; true`;
+const CALL_OFF = `mkdir -p "${DIR}"; cd "${DIR}" || exit 1
+mkdir "$1" 2>/dev/null && { mkdir "$1/off"; exit 0; }
+[ -d "$1/off" ] && exit 0
+${BORN}
+named() { if [ -d /proc/self ]; then grep -qaF -- "$2" "/proc/$1/cmdline"; else ps -ww -o command= -p "$1" | grep -qF -- "$2"; fi 2>/dev/null; }
+group() { if [ -d /proc/self ]; then cat /proc/[0-9]*/stat 2>/dev/null | sed 's/^.*) //' | awk -v g="$1" '$3 == g && $1 != "Z" { f = 1 } END { exit !f }'
+  else ps -axo stat=,pgid= | awk -v g="$1" '$2 == g && $1 !~ /^Z/ { f = 1 } END { exit !f }'; fi; }
+left() { if [ -d /proc/self ]; then
+    for f in $(grep -laF -- "$1" /proc/[0-9]*/cmdline 2>/dev/null); do grep -qa '[m]kfifo "[$]d/chan"' "$f" 2>/dev/null && echo "$f"; done | cut -d/ -f3
+    find /proc/[0-9]*/fd '(' -lname "*/$1/chan*" -o -lname "*/$1/in" -o -lname "*/$1/in (deleted)" ')' 2>/dev/null | cut -d/ -f3
+  else ps -axww -o pid=,command= | awk -v d="$1" 'index($0, d) && (/[m]kfifo "[$]d\\/chan"/ || /[t]ail -c [+]1 -f/) { print $1 }'
+  fi | sort -u; }
+p=; run=; at=; pb=; rb=
+read -r p run 2>/dev/null < "$1/pid"
+[ -n "$run" ] || mkdir "$1/go" 2>/dev/null
+{ IFS= read -r at; IFS= read -r pb; IFS= read -r rb; } 2>/dev/null < "$1/born"
+stop_reader() { r=$(cat "$1/reader" 2>/dev/null); [ -n "$r" ] && kill -0 "$r" 2>/dev/null && named "$r" "$1" && kill "$r" 2>/dev/null; }
+if [ -n "$run" ] && ! kill -0 "$run" 2>/dev/null && ! kill -0 -- "-$p" 2>/dev/null; then stop_reader "$1"
+elif [ -n "$run" ] && [ -n "$pb" ] && [ -n "$rb" ] && [ "$at" = "$(boot)" ]; then
+  n=0; while :; do
+    r=; [ "$(born "$run")" = "$rb" ] && r=1
+    g=; kill -0 -- "-$p" 2>/dev/null && { b=$(born "$p"); [ -z "$b" ] || [ "$b" = "$pb" ]; } && group "$p" && g=1
+    [ -z "$r$g" ] && break
+    case $n in 0) s=TERM;; 50) s=KILL;; 100) exit 1;; *) s=;; esac
+    [ -n "$s" ] && [ -n "$r" ] && kill -$s "$run" 2>/dev/null
+    [ -n "$s" ] && [ -n "$g" ] && kill -$s -- "-$p" 2>/dev/null
+    sleep 0.1; n=$((n+1))
+  done
+  stop_reader "$1"
+else
+  told=" "; SECONDS=0
+  while all=$(left "$1"); [ -n "$all" ]; do
+    [ $SECONDS -ge 10 ] && exit 1
+    for x in $all; do
+      if [ $SECONDS -ge 5 ]; then s=KILL; else case "$told" in *" $x "*) continue;; esac; s=TERM; told="$told$x "; fi
+      kill -$s "$x" 2>/dev/null; kill -$s -- "-$x" 2>/dev/null
+    done
+    sleep 0.1
+  done
+fi
+[ -e "$1/in" ] || mkdir "$1/off" 2>/dev/null; true`;
 
 /**
  * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. boat says a
@@ -185,14 +233,20 @@ async function callOff(calls: BoatCalls, path: string, name: string): Promise<vo
 
 /**
  * Ends every process of the Inbox's on a machine: what an Inbox that was killed, or a start that could not be called
- * off, may have left. Before a new agent starts on it, so one at a time works there.
+ * off, may have left. Before a new agent starts on it, so one at a time works there. All at once, so one that can't be
+ * ended holds up no other. A start that was called off before it came keeps its folder for a day: it may still come.
  */
 export async function endBoatProcesses(calls: BoatCalls, machine: string): Promise<void> {
-  const all = `mkdir -p "${DIR}"; cd "${DIR}"; for d in */; do [ -d "$d" ] || continue; bash -c ${quote(CALL_OFF)} _ "\${d%/}" || exit 1; done
-# A last write to one that ended may still land here: a folder that fills while it is removed is tried again.
-n=0; until rm -rf "${DIR}" 2>/dev/null; do [ $n -ge 100 ] && exit 2; sleep 0.1; n=$((n+1)); done`;
+  // A last write to one that ended may still land here: a folder that fills while it is removed is tried again.
+  const one = `bash -c ${quote(CALL_OFF)} _ "$1" || exit 1
+cd "${DIR}" || exit 1
+[ -d "$1/off" ] && [ -z "$(find "$1" -maxdepth 0 -mmin +1440)" ] && exit 0
+n=0; until rm -rf "$1" 2>/dev/null || [ $n -ge 100 ]; do sleep 0.1; n=$((n+1)); done; true`;
+  const all = `mkdir -p "${DIR}"; cd "${DIR}" || exit 1; jobs=; bad=0
+for d in */; do [ -d "$d" ] || continue; bash -c ${quote(one)} _ "\${d%/}" & jobs="$jobs $!"; done
+for j in $jobs; do wait $j || bad=1; done; exit $bad`;
   const done = await boatCall(calls.fetch, calls.key, "POST", `/sandboxes/${machine}/commands`, { command: `bash -c ${quote(all)}`, timeoutSeconds: 120 });
-  if (done.exitCode !== 0) throw new Error(done.exitCode === 2 ? "boat: what an earlier agent left on the machine could not be cleared." : "boat: an agent still runs on the machine and could not be ended.");
+  if (done.exitCode !== 0) throw new Error("boat: an agent still runs on the machine and could not be ended.");
 }
 
 /** Goes on with a process from its `ref`: what it wrote meanwhile comes first. */
