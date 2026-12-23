@@ -171,7 +171,7 @@ export function ThreadBoatLimit({ beside, returnTime }: { beside: ReactNode; ret
         <Icon name="clock" size={16} />
         Claude Code’s login on boat reached its limit{at ? `, back ${/^\d/.test(at) ? 'at ' : ''}${at}` : ''}
       </div>
-      <div className="ib-u-secondary">{at ? 'It goes on by itself then. ' : ''}Try again uses the login boat has now.</div>
+      <div className="ib-u-secondary">{at ? 'It goes on by itself then. ' : ''}If you switch logins on boat, press Try again.</div>
       <div className="ib-u-stop-acts">{beside}</div>
     </div>
   );
