@@ -608,10 +608,10 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   }, [card, cardDocked, cardExpanded, anchorEl, anchorRect]);
 
 
-  const openedRef = useRef({ draftKey, initialText, allowImages, typed });
+  const openedRef = useRef({ draftKey, initialText, allowImages, typed, anchorEl });
   useEffect(() => {
     const was = openedRef.current;
-    openedRef.current = { draftKey, initialText, allowImages, typed };
+    openedRef.current = { draftKey, initialText, allowImages, typed, anchorEl };
     const same = was.draftKey === draftKey;
     const typedAgain = !!typed && was.typed?.id !== typed.id;
     if (same && typed && !typedAgain && was.typed?.letters !== letters) {
@@ -641,7 +641,8 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       setText(before + added);
       lettersRef.current = { at: before.length, letters: added };
       unsavedRef.current = null;
-      if (typedAgain) textareaRef.current?.focus();
+      // The box is another comment's now: it takes the focus as it does when it opens.
+      if (typedAgain || (!same && shouldAutoFocus && was.anchorEl !== anchorEl)) textareaRef.current?.focus();
     }
     setImages(allowImages ? nextDraft?.images ?? [] : []);
   }, [draftKey, initialText, allowImages, typed?.id]);

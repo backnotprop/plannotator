@@ -22,17 +22,18 @@ import { expect, test, type Frame, type Page } from './inbox-test';
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(__dirname, '../../.local/plannotator'));
 const WORDS = 'Keep the ledger flag on';
 const DOC = `# Cutover\n\nThe cutover is on Thursday.\n\n${WORDS} until then.\n\n\`\`\`sh\nledger set on\n\`\`\`\n\nTo undo it:\n\n\`\`\`sh\nledger set off\n\`\`\`\n`;
+const DIFF_DOC = (step: string) => `# Rollout\n\nUpper step ${step}.\n\nThis stays.\n\nLower step ${step}.\n`;
 const TYPED = 'Hold this';
 const BOX_CHUNK = /\/CommentPopover-[^/]*\.js$/;
 
 type Surface = 'message' | 'file' | 'annotate' | 'html' | 'plan';
-const urls = {} as Record<Surface, string>;
+const urls = {} as Record<Surface | 'diff', string>;
 const ends: (() => Promise<unknown>)[] = [];
 
 /** A one-off `plannotator` session in a scratch folder: its address. */
-async function session(root: string, name: string, args: string[], stdin?: string): Promise<string> {
+async function session(root: string, name: string, args: string[], stdin?: string, data = name): Promise<string> {
   const ready = join(root, `${name}.jsonl`);
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, `data-${name}`), PLANNOTATOR_READY_FILE: ready, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_SKIP_BROWSER_OPEN: '1', PLANNOTATOR_REMOTE: '0', PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, `data-${data}`), PLANNOTATOR_READY_FILE: ready, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_SKIP_BROWSER_OPEN: '1', PLANNOTATOR_REMOTE: '0', PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
   const child = spawn(binary, args, { cwd: root, env, stdio: ['pipe', 'ignore', 'ignore'] });
   const exited = new Promise((done) => child.once('exit', done));
   ends.push(() => {
@@ -54,7 +55,11 @@ test.beforeAll(async () => {
   writeFileSync(join(docs, 'cutover.html'), `<!doctype html><title>Cutover</title><h1>Cutover</h1><p>${WORDS} until then.</p>`);
   urls.annotate = await session(root, 'annotate', ['annotate', join(docs, 'cutover.md')]);
   urls.html = await session(root, 'html', ['annotate', join(docs, 'cutover.html')]);
-  urls.plan = await session(root, 'plan', [], JSON.stringify({ session_id: 'e2e', transcript_path: join(root, 't.jsonl'), cwd: root, permission_mode: 'plan', hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: { plan: DOC } }));
+  const planned = (plan: string) => JSON.stringify({ session_id: 'e2e', transcript_path: join(root, 't.jsonl'), cwd: root, permission_mode: 'plan', hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: { plan } });
+  urls.plan = await session(root, 'plan', [], planned(DOC));
+  // The same plan twice: the second shows what changed.
+  await session(root, 'diff-1', [], planned(DIFF_DOC('one')), 'diff');
+  urls.diff = await session(root, 'diff-2', [], planned(DIFF_DOC('two')), 'diff');
 
   const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
@@ -291,6 +296,27 @@ for (const [speed, type] of Object.entries(SPEEDS)) {
     await hoverCode(page, 1);
     await page.keyboard.press('s');
     await expect(box(page)).toHaveValue(`${TYPED}s`);
+  });
+}
+
+for (const [speed, type] of Object.entries(SPEEDS)) {
+  test(`plan diff, a block's box still open: another block pressed and typed on with ${speed} has its own`, async ({ page }) => {
+    await page.context().addCookies(['plan-look-choice-resolved', 'permission-mode-configured'].map((name) => ({ name: `plannotator-${name}`, value: 'true', url: new URL(urls.diff).origin })));
+    await page.goto(urls.diff);
+    await page.locator('article[data-print-region="article"]').getByRole('button', { name: /^\+\d+\s*\/\s*-\d+/ }).click();
+    await expect(page.getByTitle('Back to plan view')).toBeVisible();
+    const block = (which: string) => page.locator('article:visible').getByText(`${which} step`).first();
+    // The lower one first: its box does not lie over the upper one.
+    await block('Lower').click();
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.type(TYPED, { delay: 45 });
+    await block('Upper').click();
+    await type(page, NEXT);
+    await expect(box(page)).toHaveCount(1);
+    await expect(box(page)).toBeFocused();
+    await expect(box(page)).toHaveValue(NEXT);
+    await block('Lower').click();
+    await expect(box(page)).toHaveValue(TYPED);
   });
 }
 
