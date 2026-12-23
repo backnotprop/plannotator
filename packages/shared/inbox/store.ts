@@ -1007,6 +1007,8 @@ export interface InboxDeliveryPresence {
    * longer paired): nothing will send it a reply later (`owedToAnother`). Absent: never.
    */
   wakeGone?(session: string): boolean;
+  /** The sessions this one stands in for: its conversation continues them, and they are not live. Absent: none. */
+  standsInFor?(session: string): readonly string[];
 }
 
 /** The review app's comment types a guided-review line comment can be. */
@@ -14707,7 +14709,13 @@ export class InboxStore {
     const project = this.projectsById.get(card.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
     // A give on to another failed (cardBack: the person's write), and since then the agent that has the card wrote on it.
-    if (card.unsent && card.sent && card.heard_by?.kind === "agent" && card.agent?.kind === "agent" && card.heard_by.session === card.agent.session) card = { ...card, unsent: null };
+    const { sent } = card;
+    if (sent && this.holderWrote(card)) card = { ...card, unsent: null, sent: { ...sent, spoken: true } };
+    else if (sent && sent.spoken === undefined) {
+      // Given by an older Inbox: what counted until this write.
+      const was = this.cards.get(card.id);
+      if (was?.sent?.at === sent.at) card = { ...card, sent: { ...sent, spoken: this.cardSpokenFor(was) } };
+    }
     this.write(project, {
       v: INBOX_RECORD_VERSION,
       seq: this.seq + 1,
@@ -14912,7 +14920,7 @@ export class InboxStore {
       aside_from: null,
       idempotency_key: key,
       notes,
-      sent: target ? { at, to: target.to, thread_id: target.thread, before: { column, moved_at: at, moved_by: input.by, agent: null, said, you: null } } : null,
+      sent: target ? { at, to: target.to, thread_id: target.thread, spoken: false, before: { column, moved_at: at, moved_by: input.by, agent: null, said, you: null } } : null,
       refs,
       ...(column === "done" && !target ? { done_prs: inboxCardDonePrs({ refs, prs }) } : {}),
       initiative,
@@ -15262,6 +15270,7 @@ export class InboxStore {
         to,
         thread_id: thread,
         message_id: message,
+        spoken: false,
         ...(input.session_name ? { session_name: this.cardText(input.session_name, "session_name", 200) } : {}),
         ...(card.route ? { key: card.route.key } : {}),
         ...(launch ? { launch } : {}),
@@ -15491,8 +15500,19 @@ export class InboxStore {
     return !message || this.agentHas(message);
   }
 
-  /** An agent wrote on the card since it was given. */
+  /** The agent the card was given to wrote on it since. A give of an older Inbox does not say whose word it was. */
   private cardSpokenFor(card: InboxCard): boolean {
+    return card.sent!.spoken ?? this.anyoneWrote(card);
+  }
+
+  /** The card's last write is by the agent it was given to, under its own session id or the one its conversation goes on under. */
+  private holderWrote(card: InboxCard): boolean {
+    const to = card.sent!.to.kind === "agent" ? card.sent!.to.session : null;
+    const by = card.heard_by?.kind === "agent" ? card.heard_by.session : null;
+    return !!to && !!by && (by === to || this.deliveryPresence?.standsInFor?.(by).includes(to) === true);
+  }
+
+  private anyoneWrote(card: InboxCard): boolean {
     return !!card.said || !!card.you || (card.heard_by?.kind === "agent" && card.heard_at > card.sent!.at);
   }
 
@@ -15535,7 +15555,10 @@ export class InboxStore {
     const gone = !unsent?.why && this.threadMessages(thread).length === 0;
     const threads = gone ? card.threads.filter((t) => t !== thread) : card.threads;
     const { sent: earlier, ...stood } = card.sent!.before ?? { agent: null, said: null, you: null };
-    const before = isInboxCardSentWaiting(card) ? stood : { agent: stood.agent, said: stood.said, you: isInboxCardPersonColumn(card.column) ? stood.you : null };
+    // What another agent, mostly the one before, wrote on it meanwhile stays.
+    const others = this.cardSpokenFor(card) ? null : card;
+    const said = others?.said ?? stood.said;
+    const before = isInboxCardSentWaiting(card) ? { ...stood, said } : { agent: stood.agent, said, you: isInboxCardPersonColumn(card.column) ? (others?.you ?? stood.you) : null };
     // An agent that had it before this give has it still.
     const had = earlier && this.cardMessage({ ...card, sent: earlier });
     this.appendCard({ ...card, ...before, sent: had && this.agentHas(had) ? earlier : null, threads, heard_at: at, heard_by: { kind: "person" }, ...(unsent ? { unsent } : {}), ...(owed ? { owed: { thread_id: owed.thread_id, message_id: owed.id } } : {}) }, at);
@@ -15552,7 +15575,9 @@ export class InboxStore {
     for (const card of [...this.cards.values()]) {
       // A claim on disk writes no line: its agent may have come back and taken it.
       if (card.owed) this.settleCard(card.id);
-      if (!isInboxCardSentWaiting(card) || card.moved_to) continue;
+      // Moved by another agent, it still waits for the one it was given to.
+      const waits = isInboxCardSentWaiting(card) || (!!card.sent && card.moved_by?.kind === "agent" && isInboxCardGivable(card) && !this.cardSpokenFor(card));
+      if (!waits || card.moved_to) continue;
       const message = this.cardMessage(card);
       if (message?.delivery) continue;
       const sent = card.sent!;
@@ -15622,7 +15647,7 @@ export class InboxStore {
     const next: InboxAuthor = { ...(agent && !picked ? agent : { kind: "agent" as const, name: INBOX_HOST_NAMES[host] ?? null }), host, session };
     const { session_name, launch, ...sent } = card.sent!;
     const kept = picked ? (sessionName ? { session_name: sessionName } : {}) : { ...(session_name ? { session_name } : {}), ...(launch ? { launch } : {}) };
-    this.appendCard({ ...card, agent: next, sent: { ...sent, ...kept, to: next, message_id: message.id } }, this.stamp());
+    this.appendCard({ ...card, agent: next, sent: { ...sent, ...kept, ...(picked ? { spoken: false } : {}), to: next, message_id: message.id } }, this.stamp());
   }
 
   /** The message this card came back from leaves that agent for good: taken back, or where its thread holds later ones, left there and owed to nobody. */

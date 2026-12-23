@@ -748,6 +748,8 @@ export interface InboxCardSent {
   thread_id: string;
   /** The message that gave it, whatever session that message goes to since (absent: an older Inbox wrote it). */
   message_id?: string;
+  /** The agent it was given to has written on the card since; another agent's word is not its own (absent: an older Inbox wrote it). */
+  spoken?: boolean;
   /** The route it was sent by. */
   key?: string;
   /** The new session it started, for Try again when that did not start. */
