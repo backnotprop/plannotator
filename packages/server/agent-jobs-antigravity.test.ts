@@ -293,6 +293,22 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(answers).toEqual(["deny", "deny", "deny", "allow", "deny", "allow"]);
   });
 
+  test("a refusal that ends agy's turn does not end the review: it goes on without that call and its findings arrive", async () => {
+    const nonce = makeMarkerNonce();
+    useFake({
+      reply: replyFor(nonce),
+      stopsAtRefusal: true,
+      askTools: [{ kind: "execute", title: "ls -la", rawInput: { CommandLine: "ls -la", WaitMsBeforeAsync: 5000, toolSummary: "List files" } }],
+    });
+    const results = new Map<string, MarkerReviewOutput | null>();
+    const h = handler(nonce, results);
+    const job = await launch(h);
+    expect((await terminal(h, job.id)).status).toBe("done");
+    expect(results.get(job.id)?.findings.length).toBe(2);
+    expect(fake.promptTexts().length).toBe(2);
+    expect(fake.promptTexts()[1]).toContain("ls -la");
+  });
+
   const RAN_UNASKED = "[session] Antigravity ran a command without asking; its own settings allowed it.";
   const logOf = (stream: string) => stream.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as { type: string; delta?: string }).filter((e) => e.type === "job:log").map((e) => e.delta ?? "").join("");
 

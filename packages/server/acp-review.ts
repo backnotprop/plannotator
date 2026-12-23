@@ -39,7 +39,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
 import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, realPathInside, type AcpClientInfo } from "@plannotator/acp-client/client";
-import { claudeJobAdmitsPlainCommand } from "./claude-review";
+import { CLAUDE_JOB_SHELL_GUIDANCE, claudeJobAdmitsPlainCommand } from "./claude-review";
 import type { AcpReviewEvent } from "./marker-review";
 
 const CLIENT_INFO: AcpClientInfo = { name: "plannotator-review", title: "Plannotator", version: "1" };
@@ -50,6 +50,9 @@ export const ACP_REVIEW_INITIALIZE_MS = 60_000;
 export const ACP_REVIEW_SESSION_MS = 60_000;
 /** How long Stop waits for the cancel to be written before it stops the process group anyway. */
 export const ACP_REVIEW_CANCEL_GRACE_MS = 1_000;
+
+/** How many times one run is told to go on after a refusal ended its turn: only a guard against an agent that never stops asking. */
+export const ACP_REVIEW_CONTINUES_MAX = 20;
 
 /** The run line's error when agy has no sign-in (the review job's words). */
 export const ACP_REVIEW_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
@@ -369,6 +372,10 @@ export function withMacosSandboxGitPath(
   return { ...env, PATH: next.join(":") };
 }
 
+function continueAfterRefusal(refused: readonly string[]): string {
+  return `Refused, not run: ${refused.join("; ")}. Do not ask for that again. ${CLAUDE_JOB_SHELL_GUIDANCE} Read files with your file reading tool. Go on without the refused calls and finish with your whole answer in the output format you were given.`;
+}
+
 /**
  * One ACP review turn that reads as a child process: `stdout` carries the
  * NDJSON events, `stderr` the agent's own stderr and the failure's words,
@@ -392,6 +399,8 @@ export class AcpReviewProcess extends EventEmitter {
   /** Tool call ids this gate allowed through a permission request. */
   private readonly allowedCalls = new Set<string>();
   private toldRanUnasked = false;
+  /** What this gate refused since the agent last wrote anything. */
+  private refusedSinceText: string[] = [];
   private textCarry = "";
 
   constructor(private readonly options: AcpReviewOptions) {
@@ -423,6 +432,7 @@ export class AcpReviewProcess extends EventEmitter {
     if (update.sessionUpdate === "agent_message_chunk") {
       const content = update.content as { type?: string; text?: string } | undefined;
       if (content?.type === "text" && typeof content.text === "string") {
+        if (content.text.trim()) this.refusedSinceText = [];
         this.textCarry += content.text;
         this.flushText(false);
       }
@@ -458,9 +468,11 @@ export class AcpReviewProcess extends EventEmitter {
       log: (note) => this.emitEvent({ type: "session", note }),
     });
     if (decision.allowed && request.toolCall.toolCallId) this.allowedCalls.add(request.toolCall.toolCallId);
+    const title = decision.call.title ?? acpCommandOf(decision.call.rawInput) ?? "";
+    if (!decision.allowed) this.refusedSinceText.push(title || decision.call.kind || "a tool call");
     this.emitEvent({
       type: "permission",
-      title: decision.call.title ?? acpCommandOf(decision.call.rawInput) ?? "",
+      title,
       ...(decision.call.kind ? { kind: decision.call.kind } : {}),
       answer: decision.allowed ? "allowed" : "refused",
     });
@@ -553,7 +565,14 @@ export class AcpReviewProcess extends EventEmitter {
       const configOptions = await withTimeout(this.enterReadOnlyMode(client, session.sessionId, session.modes, session.configOptions), sessionMs, `Antigravity did not take the mode choice within ${Math.round(sessionMs / 1000)} s.`);
       if (this.killed) throw new Error("stopped");
       await withTimeout(this.applyChoices(client, session.sessionId, configOptions), sessionMs, `Antigravity did not take the model choice within ${Math.round(sessionMs / 1000)} s.`);
-      const result = await client.prompt(session.sessionId, prompt);
+      let result = await client.prompt(session.sessionId, prompt);
+      // agy ends its turn with no answer when a request is refused, so it is told to go on without it.
+      for (let n = 0; n < ACP_REVIEW_CONTINUES_MAX && result.stopReason === "end_turn" && this.refusedSinceText.length > 0 && !this.killed; n++) {
+        const refused = this.refusedSinceText;
+        this.refusedSinceText = [];
+        this.emitEvent({ type: "session", note: "Antigravity stopped at a refusal; asked it to go on without that call" });
+        result = await client.prompt(session.sessionId, continueAfterRefusal(refused));
+      }
       this.emitEvent({ type: "end", stopReason: String(result.stopReason) });
       exitCode = this.killed || result.stopReason === "cancelled" ? 1 : 0;
     } catch (err) {
