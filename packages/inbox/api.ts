@@ -894,10 +894,10 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
 }
 
 /** A native pin keeps its editor open through a held write. Other threads' Sends need not wait for that machine. */
-function saveAnnotationAt(path: string, on: string, annotation: object, target: Record<string, unknown> = {}, init: Parameters<typeof post>[2] = {}) {
+function saveAnnotationAt(path: string, on: string, annotation: object, target: Record<string, unknown> = {}, init: Parameters<typeof post>[2] = {}, kept = false) {
   type Saved = { annotation: InboxAnnotationRecord };
   const body = annotationBody(annotation);
-  const how = { on, id: (annotation as { id?: unknown }).id, annotation };
+  const how = { on, id: (annotation as { id?: unknown }).id, annotation, kept };
   const write = trackCommentWrite(post<Saved>(path, { ...target, ...body }, init), how);
   if (!body.diagram_annotation) return write;
   return write.catch(async cause => {
@@ -1495,13 +1495,13 @@ export const inboxApi = {
    * `row`: a comment that may be held (heldRowComment.ts, heldFileComment.ts). Its key makes a press again the same
    * write, and its message (a row's) names the thread the write is about (forwardThread.ts).
    */
-  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message?: string }) => {
+  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message?: string; kept?: boolean }) => {
     const machine = machineOf(attachmentId);
     const target = { attachment_id: attachmentId, version, ...(row && machine ? { idempotency_key: row.key } : {}) };
-    return saveAnnotationAt(inboxUrl('/annotations', undefined, machine), attachmentId, annotation, target, { ...WITHIN, about: row?.message });
+    return saveAnnotationAt(inboxUrl('/annotations', undefined, machine), attachmentId, annotation, target, { ...WITHIN, about: row?.message }, row?.kept);
   },
-  removeAnnotation: (id: string) =>
-    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true }),
+  removeAnnotation: (id: string, kept = false) =>
+    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true, kept }),
   /** "Open in": the file as it is now, in a catalog app or the default app, by the attachment's id (on this computer only). */
   openIn: (attachmentId: string, appId: string) =>
     post<{ ok: boolean; error?: string }>(inboxUrl('/open-in'), { attachment_id: attachmentId, app_id: appId }),

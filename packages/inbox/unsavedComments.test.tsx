@@ -9,9 +9,10 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { OutboxView } from './api';
+import { inboxApi, type OutboxView } from './api';
+import { failedCommentWrite, watchCommentWrites } from './commentSaves';
 import { clearHeldComments } from './heldComments';
-import { removeUnsaved } from './unsavedComments';
+import { ownWrites, removeUnsaved } from './unsavedComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { publishWindowOutbox } from './windowOutbox';
 
@@ -221,4 +222,45 @@ test.skipIf(!hasDom)('a comment another window sent meanwhile is finished; words
   await write((await card('Second')).querySelector('textarea') ?? one('[data-region-drawer] textarea'), 'Second, changed');
   await saves[3]!.answer('sent already');
   expect((await card('Second, changed')).textContent).toContain('Already sent');
+  await click((await card('Second, changed')).querySelector<HTMLElement>('[data-comment-save-as-new]')!);
+  const { id, ...again } = saves[4]!.annotation;
+  const { id: sentId, ...was } = saves[3]!.annotation;
+  expect(id).not.toBe(sentId);
+  expect(again).toEqual(was);
+  await saves[4]!.answer('saved');
+  expect(markers()).toEqual(['1']);
+  expect(document.querySelector('[data-comment-not-saved]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a comment changed here and already sent on its linked computer can be saved as new too', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  await open();
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('lost');
+  await click((await card('First')).querySelector<HTMLElement>('button[title*="Edit" i], button[aria-label*="Edit" i]')!);
+  await write((await card('First')).querySelector('textarea') ?? one('[data-region-drawer] textarea'), 'First, changed');
+  await saves[1]!.answer('held');
+  await act(async () => publishWindowOutbox(new Map([[saves[1]!.key!, { ...entry(saves[1]!, 'refused'), answer: { code: 'annotation_closed', error: 'This annotation was already sent or removed.' } }]])));
+  await settle();
+  await click((await card('First, changed')).querySelector<HTMLElement>('[data-comment-save-as-new]')!);
+  expect(saves[2]!.annotation.text).toBe('First, changed');
+  expect(saves[2]!.annotation.id).not.toBe(saves[0]!.annotation.id);
+  await saves[2]!.answer('saved');
+});
+
+test.skipIf(!hasDom)("a saved pin's edit that fails elsewhere stops the Send it was on its way for; a save made here never does so by itself", async () => {
+  await open();
+  const writes = watchCommentWrites();
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('lost');
+  const stops = async () => failedCommentWrite(ownWrites(await writes.settled(), THREAD), new Set([THREAD, FILE.id]))?.id ?? null;
+  expect(await stops()).toBeNull();
+  await click((await card('First')).querySelector<HTMLElement>('[data-comment-try-again]')!);
+  await saves[1]!.answer('saved');
+  // The comments list and the file viewer save an edit themselves.
+  const edit = inboxApi.saveAnnotation(FILE.id, 'current', { ...saves[1]!.annotation, text: 'First, changed' }).catch(() => null);
+  await saves[2]!.answer('lost');
+  await edit;
+  expect(await stops()).toBe(saves[1]!.annotation.id);
+  writes.stop();
 });
