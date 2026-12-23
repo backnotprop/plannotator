@@ -422,6 +422,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     goTo(top: number) {
       const root = body.current;
       if (!root?.clientHeight) return;
+      change = null;
       owed = 0;
       blanks(root);
       write(root, top);

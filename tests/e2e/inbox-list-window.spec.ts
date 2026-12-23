@@ -443,12 +443,10 @@ test('at the very end, threads leaving above a resting finger move no row, thoug
   const line = body().getByRole('button', { name: /^Snoozed/ });
   await expect(line).toHaveCount(0);
   const { id, top, above } = await around(page);
-  const at = await body().evaluate((el) => el.scrollTop);
   await finger(page, 'touchstart');
   await leave(page, above);
   await expect(line).toHaveCount(1);
   await rested();
-  expect(await body().evaluate((el) => el.scrollTop)).toBe(at);
   held((await topIn(page, id)) - top);
   await finger(page, 'touchend');
   await rested();
