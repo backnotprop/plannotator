@@ -6,7 +6,10 @@
  *  - from the first frame the list is as tall as it stays, and it never holds more than a few screens of rows;
  *  - a view thrown to the middle, or walked down, shows rows in every frame, never a blank;
  *  - a thread link to a row far down draws that row in the first frame, the open row in place;
- *  - End goes to the very last row; Select all picks every row.
+ *  - End goes to the very last row; Select all picks every row;
+ *  - at rest nothing in the list changes, frame after frame;
+ *  - 60 random steps (scroll, news, Show, open, Back, a wider or narrower window) never show a blank, never draw more
+ *    than a few screens, and keep the reader's row where it was. The seed is printed, and `LIST_SEED` replays it.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -17,6 +20,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { InboxAuthor } from '../../packages/core/inbox-types';
 import { InboxStore } from '../../packages/shared/inbox/store';
+import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { refuseRealDataDir } from '../helpers/real-data-dir';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, scratchEnv } from './inbox-scratch';
@@ -49,7 +53,7 @@ function seedWorld(dataDir: string): string[] {
 /** Far more than the view (22 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
 
-let world: { url: string; waiting: string[] };
+let world: { url: string; waiting: string[]; env: Record<string, string>; root: string };
 let context: BrowserContext;
 let page: Page;
 
@@ -73,7 +77,7 @@ test.beforeAll(async ({ browser }) => {
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   rememberInboxOf(scratch.PLANNOTATOR_DATA_DIR);
-  world = { url: started.stdout.trim().replace(/\/+$/, ''), waiting };
+  world = { url: started.stdout.trim().replace(/\/+$/, ''), waiting, env, root };
   context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, reducedMotion: 'reduce' });
   // Each frame from the first with rows: the rows drawn, the list's height, and whether the view shows a blank.
   await context.addInitScript(() => {
@@ -91,7 +95,8 @@ test.beforeAll(async ({ browser }) => {
         });
         w.__frames.push({ rows, height: body.scrollHeight, open: !!link && !!body.querySelector(`.ib-group > [data-row="${link}"]`), top: body.scrollTop, blank });
       }
-      if (w.__frames.length < 900) requestAnimationFrame(look);
+      if (w.__frames.length > 900) w.__frames.shift();
+      requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
   });
@@ -167,4 +172,92 @@ test('End goes to the very last row; Select all picks every row', async () => {
   await firstRow.click({ modifiers: ['ControlOrMeta'] });
   await page.locator('[data-pick-bar] [aria-label="Select all"]').click();
   await expect(page.locator('[data-pick-bar] [data-pick-count]')).toHaveAttribute('data-pick-count', String(WAITING + NEW));
+});
+
+test('at rest nothing in the list changes', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 3));
+  await page.waitForTimeout(1_500);
+  const seen = await body().evaluate(async (el) => {
+    let changes = 0;
+    let scrolls = 0;
+    const watch = new MutationObserver((all) => void (changes += all.length));
+    watch.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-gap'] });
+    el.addEventListener('scroll', () => void scrolls++);
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    await wait(3_000);
+    const rest = { changes, scrolls };
+    el.scrollTop += el.clientHeight * 2;
+    await wait(500);
+    return { rest, moved: { changes, scrolls } };
+  });
+  expect(seen.rest).toEqual({ changes: 0, scrolls: 0 });
+  // The watch works: a scroll is heard.
+  expect(seen.moved.changes).toBeGreaterThan(0);
+  expect(seen.moved.scrolls).toBeGreaterThan(0);
+});
+
+test('random steps: never a blank, never more than a few screens, and the row being read stays where it is', async () => {
+  test.setTimeout(240_000);
+  const seed = Number(process.env.LIST_SEED ?? Math.floor(Math.random() * 1e9));
+  console.log(`LIST_SEED=${seed}`);
+  let n = seed;
+  const random = () => ((n = (Math.imul(n, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+  const agent = await SimAgent.connect({ binary, env: world.env, name: 'Claude Code', host: 'claude-code' });
+  const project = scratchProject(join(world.root, 'src'), 'harbor-live');
+  const bar = page.locator('[data-inbox-notice]');
+  const pane = page.locator('section.ib-pane[data-thread-id]');
+  /** The row in the middle of the list and its top in the list. */
+  const reading = () =>
+    body().evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)?.closest('.ib-group > [data-row]');
+      return row ? { id: row.getAttribute('data-row')!, top: row.getBoundingClientRect().top - box.top } : null;
+    });
+  const topOf = (id: string) => body().evaluate((el, id) => (el.querySelector(`[data-row="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top, id);
+  const done: Record<string, number> = {};
+  const trail: string[] = [];
+  try {
+    await open();
+    await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+    await rested();
+    for (let step = 0; step < 60; step++) {
+      const does = ['scroll', 'scroll', 'news', 'show', 'open', 'back', 'resize'][Math.floor(random() * 7)]!;
+      const share = random();
+      await page.evaluate(() => void ((window as unknown as { __frames: unknown[] }).__frames.length = 0));
+      const from = await reading();
+      const at = `${step} ${does}, seed ${seed}, after ${trail.slice(-5).join(', ')}`;
+      let holds = false;
+      if (does === 'scroll') await body().evaluate((el, share) => void (el.scrollTop = el.clientHeight + share * (el.scrollHeight - 3 * el.clientHeight)), share);
+      else if (does === 'news') {
+        await agent.send({ project_path: project, subject: `Fresh update ${step}`, body: 'Finished. Nothing to answer.' });
+        holds = true;
+      } else if (does === 'show') {
+        if ((await bar.count()) === 0) continue;
+        await bar.click();
+        holds = true;
+      } else if (does === 'open') {
+        if (!from || (await pane.count()) > 0) continue;
+        await body().locator(`[data-thread-id="${from.id}"]`).click();
+        await expect(pane, at).toHaveCount(1);
+        holds = true;
+      } else if (does === 'back') {
+        if ((await pane.count()) === 0) continue;
+        await page.keyboard.press('Escape');
+        await expect(pane, at).toHaveCount(0);
+      } else await page.setViewportSize({ width: 1300 + Math.round(share * 600), height: 1000 });
+      done[does] = (done[does] ?? 0) + 1;
+      trail.push(does);
+      await rested();
+      const seen = await frames();
+      expect(seen.length, at).toBeGreaterThan(0);
+      expect(seen.filter((f) => f.blank), at).toEqual([]);
+      expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(MOST_DRAWN);
+      if (holds && from) expect(Math.abs((await topOf(from.id)) - from.top), at).toBeLessThanOrEqual(8);
+    }
+    for (const does of ['scroll', 'news', 'show', 'open', 'back', 'resize']) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
+  } finally {
+    await agent.close().catch(() => {});
+    await page.setViewportSize({ width: 1900, height: 1000 });
+  }
 });
