@@ -1,5 +1,5 @@
 {
-  "about": "Invented comments on invented files, for the feedback text a Send carries. scripts/mobile/vectors-feedback.ts runs the window's own export over these (packages/inbox/attachments.ts attachmentFeedback) and its own makers of a code comment and a picture comment (codeCommentAnnotation, imageCommentAnnotation, codeHash; packages/inbox/markup.ts markupWords), and scripts/mobile/vectors.ts writes vectors/feedback.json. A case's `texts` are each file version's text, keyed `<attachment id>|<version>`; a record is the attachment, the version and the annotation, in the order the comments were made. None is a comment on a message's words, a guided review, a running app, a video's moment, a diagram's part or a quick label: the phone leaves those to the window.",
+  "about": "Invented comments on invented files, for the feedback text a Send carries. scripts/mobile/vectors-feedback.ts runs the window's own export over these (packages/inbox/attachments.ts attachmentFeedback) and its own makers of a code comment and a picture comment (codeCommentAnnotation, imageCommentAnnotation, codeHash; packages/inbox/markup.ts markupWords), and scripts/mobile/vectors.ts writes vectors/feedback.json. A case's `texts` are each file version's text, keyed `<attachment id>|<version>`; a record is the attachment, the version and the annotation, in the order the comments were made. A spreadsheet is stored as a plain `file`; its comments carry a `sheetAnchor` and need no text. None is a comment on a message's words, a guided review, a running app, a video's moment, a diagram's part or a quick label: the phone leaves those to the window.",
   "cases": [
     {
       "name": "one of each",
@@ -955,6 +955,74 @@
             "htmlAnchor": {
               "selector": "h2",
               "tagName": "H2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a spreadsheet",
+      "note": "Comments on cells of an attached workbook (stored as a plain file, shown as its sheets): one cell with its labels and formula, and a range on a sheet whose name needs quoting.",
+      "project_root": "/work/api",
+      "attachments": [
+        {
+          "id": "att_SHEET",
+          "path": "/work/api/finance/revenue.xlsx",
+          "name": "revenue.xlsx",
+          "kind": "file"
+        }
+      ],
+      "texts": {},
+      "records": [
+        {
+          "id": "s1",
+          "attachment_id": "att_SHEET",
+          "version": "current",
+          "annotation": {
+            "id": "s1",
+            "blockId": "sheet",
+            "startOffset": 0,
+            "endOffset": 0,
+            "type": "COMMENT",
+            "text": "Exclude the one-off Acme deal from this total.",
+            "originalText": "Revenue!C7 = 1,350,000",
+            "createdA": 1,
+            "sheetAnchor": {
+              "v": 1,
+              "sheet": "Revenue",
+              "range": "C7",
+              "fingerprint": "1,350,000",
+              "headers": {
+                "row": "EMEA",
+                "col": "Q3"
+              },
+              "formula": "=SUM(C2:C6)"
+            }
+          }
+        },
+        {
+          "id": "s2",
+          "attachment_id": "att_SHEET",
+          "version": "current",
+          "annotation": {
+            "id": "s2",
+            "blockId": "sheet",
+            "startOffset": 0,
+            "endOffset": 0,
+            "type": "COMMENT",
+            "text": "These rows double-count returns.",
+            "originalText": "'Q1 Data'!B4:D9 = North, 12, 14",
+            "createdA": 2,
+            "sheetAnchor": {
+              "v": 1,
+              "sheet": "Q1 Data",
+              "range": "B4:D9",
+              "fingerprint": "North",
+              "headers": {
+                "row": "North",
+                "lastRow": "Total",
+                "col": "Units"
+              }
             }
           }
         }

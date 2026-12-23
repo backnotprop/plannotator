@@ -1358,3 +1358,6 @@ packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/compose/laterPage.test.tsx
 packages/inbox/priorityView/priorityOrder.test.tsx
 packages/inbox/listBareRow.test.tsx
+packages/ui/components/sheet/SheetViewer.test.tsx
+packages/inbox/spreadsheetPane.dom.test.tsx
+packages/inbox/annotationsChipFit.dom.test.tsx

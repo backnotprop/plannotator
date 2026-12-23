@@ -967,6 +967,75 @@
         "att_PROTO": "Prototype of \"B · Total first\""
       },
       "feedback": "# Feedback on the attached files\n\nThe following feedback is on the files you attached, one section per file and version.\n\n## docs/release.md\n\nI've reviewed this document and have 3 pieces of feedback:\n\n### 1. General feedback about the document\n> Shorter, please.\n\n### 2. (lines 3–5) Remove this\n```\nThe relay drops idle sockets.\n```\n> I don't want this in the document.\n\n### 3. (lines 7–9) Feedback on: \"canary\"\n> Say which canary.\n\n## docs/windows.md\n\nI've reviewed this document and have 2 pieces of feedback:\n\n### 1. (lines 3–4) Feedback on: \"First line of the notes.\"\n> Which notes?\n\n### 2. (line 6) Feedback on: \"Last paragraph.\"\n> Keep this.\n\n## shots/before.png\n\nI've reviewed this document and have 1 piece of feedback:\n\n### 1. Feedback on: \"before.png\"\n> Crop the top.\n**Attached images:**\n- [eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.png] `/home/person/.plannotator/inbox/markups/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.png`\n\n## pages/hard.html\n\nI've reviewed this document and have 3 pieces of feedback:\n\n### 1. Feedback on: \"a`́b\"\n> Odd mark here.\n\n````html\n<span>'''́</span>\n````\n- **selector** `span[title=a'́b]`\n- **path** `body > p > span.a'́b`\n- **name** \"na'́b\"\n- **attrs** `title=\"ta'́b\" src=\"/img/xa'́b.png\"`\n- **text** \"a'́b\"\n\n### 2. Feedback on: \"[element: a]́]\"\n> Name it.\n\n- **selector** `img`\n- **name** \"Logo\"\n- **attrs** `src=\"data:image/svg+xml;base64,AAAA\"`\n\n### 3. General feedback about the document\n> The whole page is too dense.\n\n## Prototype of \"B · Total first\": proto/b.html\n\nI've reviewed this document and have 1 piece of feedback:\n\n### 1. Feedback on: \"Total\"\n> Total is clearer.\n\n- **selector** `h2`\n- **text** \"Total\"\n\n---"
+    },
+    {
+      "name": "a spreadsheet",
+      "note": "Comments on cells of an attached workbook (stored as a plain file, shown as its sheets): one cell with its labels and formula, and a range on a sheet whose name needs quoting.",
+      "project_root": "/work/api",
+      "attachments": [
+        {
+          "id": "att_SHEET",
+          "path": "/work/api/finance/revenue.xlsx",
+          "name": "revenue.xlsx",
+          "kind": "file"
+        }
+      ],
+      "texts": {},
+      "records": [
+        {
+          "id": "s1",
+          "attachment_id": "att_SHEET",
+          "version": "current",
+          "annotation": {
+            "id": "s1",
+            "blockId": "sheet",
+            "startOffset": 0,
+            "endOffset": 0,
+            "type": "COMMENT",
+            "text": "Exclude the one-off Acme deal from this total.",
+            "originalText": "Revenue!C7 = 1,350,000",
+            "createdA": 1,
+            "sheetAnchor": {
+              "v": 1,
+              "sheet": "Revenue",
+              "range": "C7",
+              "fingerprint": "1,350,000",
+              "headers": {
+                "row": "EMEA",
+                "col": "Q3"
+              },
+              "formula": "=SUM(C2:C6)"
+            }
+          }
+        },
+        {
+          "id": "s2",
+          "attachment_id": "att_SHEET",
+          "version": "current",
+          "annotation": {
+            "id": "s2",
+            "blockId": "sheet",
+            "startOffset": 0,
+            "endOffset": 0,
+            "type": "COMMENT",
+            "text": "These rows double-count returns.",
+            "originalText": "'Q1 Data'!B4:D9 = North, 12, 14",
+            "createdA": 2,
+            "sheetAnchor": {
+              "v": 1,
+              "sheet": "Q1 Data",
+              "range": "B4:D9",
+              "fingerprint": "North",
+              "headers": {
+                "row": "North",
+                "lastRow": "Total",
+                "col": "Units"
+              }
+            }
+          }
+        }
+      ],
+      "feedback": "# Feedback on the attached files\n\nThe following feedback is on the files you attached, one section per file and version.\n\n## finance/revenue.xlsx\n\nI've reviewed this document and have 2 pieces of feedback:\n\n### 1. Feedback on: `Revenue!C7 = 1,350,000`\nSheet `Revenue`, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`\n> Exclude the one-off Acme deal from this total.\n\n### 2. Feedback on: `'Q1 Data'!B4:D9 = North, 12, 14`\nSheet `Q1 Data`, cells B4:D9 (rows `North` to `Total`)\n> These rows double-count returns.\n\n---"
     }
   ],
   "code_comments": [

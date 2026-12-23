@@ -89,7 +89,7 @@ function FileCard({ attachment }: { attachment: InboxAttachmentState }) {
   return (
     <span className="ib-wf-file" data-face="file">
       <span className="ib-wf-file-ic">
-        <Icon name={typedIcon(readInboxAttachmentKind(attachment.kind))} size={22} />
+        <Icon name={typedIcon(readInboxAttachmentKind(attachment.kind), attachment.name)} size={22} />
       </span>
       <span className="ib-wf-file-ext">{typeMark(attachment)}</span>
     </span>

@@ -5,7 +5,6 @@ import { diagramFileReader } from './DiagramFileReader';
 import { commentsEmptyHint } from './commentsEmptyHint';
 import { useFileQuestions } from '../ask/useFileQuestions';
 import {
-  inboxAttachmentKindLabel,
   inboxVideoMeta,
   inboxVideoWhen, readInboxVideoEnd,
   readInboxVideoTime,
@@ -13,7 +12,7 @@ import {
   type InboxAttachmentState,
   type InboxProjectRepo,
 } from '@plannotator/core/inbox-types';
-import { CodeFileView } from '../lazyParts';
+import { CodeFileView, SheetAttachmentView } from '../lazyParts';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
@@ -50,7 +49,7 @@ import {
   compareVideoTimes,
   relocateCodeRange,
 } from '../attachments';
-import { whenTime, formatBytes } from '../format';
+import { whenTime } from '../format';
 export { relocateCodeRange };
 import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
@@ -64,6 +63,9 @@ import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, ty
 import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
+import { DownloadCard } from './DownloadCard';
+import { useSheetAttachment } from './sheetRead';
+import type { SheetViewerHandle, UnsentSheetComment } from '@plannotator/ui/components/sheet/SheetViewer';
 import type { RowSave } from '../heldRowComment';
 import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
@@ -83,6 +85,7 @@ import { markSavedHere } from '../fileSavedHere';
 import { anchorKeyOf, draftHasWords, FileDraftContext, fileDraftKey, keepFileDrafts, peekFileDrafts, takeFileDrafts, type CommentDraft, type FileCommentDraft, type FileDraftSeat, type RowDraft } from '../fileCommentDrafts';
 import { releaseWindowZoom, useWindowPinched } from '../windowPinch';
 import { EarlierSection } from './EarlierSection';
+import { UnsentComments } from './UnsentComments';
 import { useFilePanel } from './filePanel';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inHostSlot, type PaneHost } from '../parts/paneHost';
@@ -351,6 +354,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const annotating = armed && !props.readOnly;
   const [scope, setScope] = useState<AnnotationScope>('all');
   const viewerRef = useRef<ViewerHandle>(null);
+  /** A spreadsheet's viewer, for the comment being written as the file closes, and a kept one opened again. */
+  const sheetRef = useRef<SheetViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
@@ -362,6 +367,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     (src) => source.markdownImage?.(src) ?? { kind: 'src', src: /^(https?:|data:|blob:)/i.test(src) ? src : getImageSrc(src, imageBaseDir) },
     [imageBaseDir, source],
   );
+
+  // A spreadsheet reads its bytes from the download route (sheetRead.ts); a refusal is the Download card.
+  const workbook = useSheetAttachment(kind === 'spreadsheet' ? source.downloadUrl(attachment, effectiveVersion) : null, attachment, setError);
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   useFileFocus(sectionRef, attachment.id, props.focusRequest);
@@ -466,7 +474,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       window.visualViewport?.removeEventListener('resize', remeasure);
     };
   }, [full, attachment.id]);
-  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
+  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge || workbook.refusal !== null;
   const annotationVersion = view?.version ?? (effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current');
   // The panel lists the thread's other files too, each under its own name (record 2.4).
   const documents = useMemo(() => {
@@ -500,6 +508,15 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const { open: panelRequested, show: showPanel, choose: choosePanel, selectedId, setSelectedId, selectMark } = useFilePanel(attachment.id, props.focusId, setToolbar);
   const panelOpen = hasPanel && panelRequested;
   const sheet = sheetMode && panelOpen;
+  // A spreadsheet's unsent words whose cells went: listed with the comments, shown at once where the column covers nothing.
+  const [unsent, setUnsent] = useState<readonly UnsentSheetComment[]>([]);
+  const unsentRef = useRef(unsent);
+  const onUnsent = (next: readonly UnsentSheetComment[]) => {
+    const was = unsentRef.current;
+    unsentRef.current = next;
+    if (next.length > 0 || was.length > 0) setUnsent(next);
+    if (next.length > was.length && !sheetMode) showPanel(true);
+  };
   const drawer = drawerMode && panelOpen;
   /** A comment on another file picked in the open panel: focus on that comment's card. */
   const keepPanelFor = useRef<string | null>(null);
@@ -630,7 +647,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // The page's Reload also asks whether the file's own row holds a drawing or files with no words (`rowHolds`).
   useEffect(() => {
     const holds = (row: FileCommentDraft | null) => row !== null && draftHasWords(row);
-    const unsaved = () => !readOnlyRef.current && unsavedComposer(sectionRef.current, savedTextRef.current) !== null;
+    const unsaved = () => !readOnlyRef.current && (unsentRef.current.length > 0 || unsavedComposer(sectionRef.current, savedTextRef.current) !== null);
     return registerOpenFilePane({ unsaved, rowHolds: () => !readOnlyRef.current && [...rowReaders.current].some((read) => holds(read())) });
   }, []);
   const exitFullRef = useRef<() => void>(() => {});
@@ -805,7 +822,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const bodyRef = useRef<HTMLDivElement>(null);
   /** The controls a drag down fades (the dock, the caption, the size bar, the comment box), found once when it starts. */
   const dismissFades = useRef<HTMLElement[]>([]);
-  const swipeMode = fileSwipeMode(kind, tooLarge);
+  const swipeMode = fileSwipeMode(kind, tooLarge || workbook.refusal !== null);
   // An image (approval "inbox-image-swipe"): a zoomed image or a panorama pans to its edge first, the next image
   // peeks in beside it, and a drag down closes, even with one file.
   const imageEdges = useRef<ImageSwipeEdges | null>(null);
@@ -1701,7 +1718,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const readComposers = (): FileCommentDraft[] => {
     if (readOnlyRef.current) return [];
     const read: FileCommentDraft[] = [];
-    const peek = isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? null);
+    const peek = isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? sheetRef.current?.peekComment() ?? null);
     const box = [...document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')].find((area) => ownsBox(area) && area.value.trim() !== '');
     if (box) {
       const lines = isCodeRef.current ? codeLines.current : null;
@@ -1862,7 +1879,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const reopenNow = () => {
     const draft = reopenNext.current;
     // The file's own text, not the last file's (the view is reset just after a step).
-    if (!draft || !view || view.attachment.id !== attachment.id) return;
+    // A spreadsheet has no text view: its viewer says when it is drawn (`onReady`).
+    if (!draft || (kind !== 'spreadsheet' && (!view || view.attachment.id !== attachment.id))) return;
     reopenNext.current = null;
     const { annotation } = draft;
     const key = draftKeyRef.current;
@@ -1875,6 +1893,14 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       reopening.current = reopening.current.filter((entry) => entry.draft !== draft);
       waiting.current = [...waiting.current, draft];
     };
+    if (kind === 'spreadsheet') {
+      const answer = sheetRef.current?.reopenComment(annotation) ?? 'not-drawn';
+      if (answer === 'opened') trackReopen(draft, popoverShown);
+      // Its `onReady` asks again.
+      else if (answer === 'not-drawn') reopenNext.current = draft;
+      return;
+    }
+    if (!view) return;
     const range = isCode ? codeRangeOf(annotation) : null;
     if (range) {
       // The lines it was on, where they are now (the file may have changed since): never other code under the words.
@@ -1935,7 +1961,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const onInput = (event: Event) => {
       const area = event.target;
       if (!(area instanceof HTMLTextAreaElement) || !area.closest('[data-comment-popover]')) return;
-      live.current = { area, anchor: isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? null) };
+      live.current = { area, anchor: isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? sheetRef.current?.peekComment() ?? null) };
     };
     document.addEventListener('input', onInput, true);
     return () => document.removeEventListener('input', onInput, true);
@@ -2055,7 +2081,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     hosted.handle.current = { globalComment: (at) => viewerRef.current?.openGlobalComment?.(at) ?? false, copy: () => viewerRef.current?.copyDocument?.() ?? Promise.resolve(false) };
     return () => void (hosted.handle.current = null);
   });
-  const commentsButton = <PaneCommentsButton buttonRef={sheetButtonRef} open={panelOpen} count={annotations.length} earlier={earlierCount} controls={sheetId} onToggle={togglePanel} onEscape={closeSheet} />;
+  const commentsButton = <PaneCommentsButton buttonRef={sheetButtonRef} open={panelOpen} count={annotations.length + unsent.length} earlier={earlierCount} controls={sheetId} onToggle={togglePanel} onEscape={closeSheet} />;
   closeRef.current = close;
   /** Where × and Escape's last rung go: the thread (the file closes), or back beside it. */
   const exitCloses = props.exitCloses ?? props.fullLocked === true;
@@ -2538,27 +2564,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               suggestion={suggestion ?? undefined}
             />
           )}
-          {isDownload && (
-            <div className="ib-docscroll" data-download-card="">
-              <div className="ib-att-t ib-dlcard">
-                <span className="ib-fi">
-                  <Icon name={kind === 'pdf' ? 'doc' : 'cube'} size={18} />
-                </span>
-                <span className="ib-att-text">
-                  <FileName name={attachment.name} className="ib-nm" wrap />
-                  <span className="ib-kd">
-                    {inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type)}, {formatBytes(attachment.current?.size ?? attachment.size)}. {tooLarge ? 'It is too large to show here; download it to open it.' : 'Plannotator does not show this kind of file; download it to open it.'}
-                  </span>
-                </span>
-                {source.writes && (
-                  <a className="ib-btn ib-pri" href={source.downloadUrl(attachment, effectiveVersion)} download={attachment.name}>
-                    <Icon name="download" size={14} />
-                    Download
-                  </a>
-                )}
-              </div>
-            </div>
+          {workbook.bytes && !workbook.refusal && (
+            // `onReady`: drawn, so a comment kept as the file closed opens on its cells again.
+            <SheetAttachmentView ref={sheetRef} bytes={workbook.bytes} annotations={annotations} selectedId={selectedId} onSelect={setSelectedId} onAdd={save} onRestoreReport={reportUnanchored}
+              readOnly={props.readOnly} onRefused={workbook.refuse} mentionSource={props.mentionSource} allowImages={pictures} draftScope={`${attachment.id}:${draftVersion}`} onReady={() => reopenInViewerRef.current()} onUnsent={onUnsent} />
           )}
+          {isDownload && <DownloadCard attachment={attachment} pdf={kind === 'pdf'} tooLarge={tooLarge} sheetRefusal={workbook.refusal} href={source.writes ? source.downloadUrl(attachment, effectiveVersion) : null} />}
           {view && isCode && (
             <div className="ib-codeview" data-code-view="">
               {/* The code's top row: Copy file first (approval "inbox-copy-file"), then how to comment. */}
@@ -2710,9 +2721,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             reopenEdit={panelReopenEdit}
             emptyHint={commentsEmptyHint(kind, attachment.name, !!linkedTop)}
             isOpen
-            hideEmptyMessage={earlierCount > 0}
-            timelineFooter={
-              earlierCount > 0 ? (
+            hideEmptyMessage={earlierCount > 0 || unsent.length > 0}
+            timelineFooter={<>
+              {unsent.length > 0 && <UnsentComments unsent={unsent} onFinish={(key) => { if (sheetMode) showPanel(false); sheetRef.current?.finishUnsent(key); }} onDiscard={(key) => sheetRef.current?.discardUnsent(key)} />}
+              {earlierCount > 0 && (
                 <EarlierSection
                   // Each file and version starts by the fold rule.
                   key={`${attachment.id}:${annotationVersion}`}
@@ -2723,8 +2735,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   shown={panelOpen}
                   inAllFiles={otherFiles && scope === 'all'}
                 />
-              ) : undefined
-            }
+              )}
+            </>}
             annotations={annotations}
             blocks={blocks}
             // A film's comments read by the moment they are at, each with its time (a click seeks there).

@@ -2670,6 +2670,17 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    the whole layer above the chrome while it is open, so it still covers the
    toolstrip and the bar like a dialog should. */
 .ib-docscroll, .ib-codeview { isolation: isolate; }
+/* A spreadsheet fills the file area and scrolls inside its own grid (SheetViewer): the column stretches it to the
+   area's width, so the grid starts at its left edge (row numbers and column A), and its tabs stay in view below it. */
+.ib-docscroll.ib-sheetview { overflow: hidden; align-items: stretch; }
+.ib-sheetview > [data-sheet-viewer] { flex: 1 1 0; min-height: 0; min-width: 0; }
+/* The sheet's tabs run along the pane's bottom edge, where a desktop toast sits: while a spreadsheet is open the
+   toast rises above them (a phone's toast keeps its own place). */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .pn-inbox:has([data-sheet-view]) .ib-toast { bottom: 64px; }
+}
+/* A phone's comment box docks over the file's bar without covering all of it: the bar steps aside while one is written. */
+.ib-view.ib-phone:has([data-sheet-composing]) .ib-fvbar { visibility: hidden; }
 .ib-docscroll:has([data-popout]) { z-index: 7; }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a
@@ -9705,6 +9716,9 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .ib-earlier-n { font-weight: 400; font-variant-numeric: tabular-nums; color: color-mix(in oklch, var(--muted-foreground) 80%, transparent); }
 .ib-earlier-sub { padding: 6px 12px 2px; font-size: var(--ib-fs-11, 11px); color: color-mix(in oklch, var(--muted-foreground) 70%, transparent); }
 .ib-earlier-item { padding: 8px 12px 9px; }
+.ib-unsent-acts { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.ib-unsent-tag { margin-right: auto; font-size: var(--ib-fs-11, 11px); color: var(--muted-foreground); }
+.ib-phone .ib-unsent-acts .ib-btn { min-height: 44px; }
 .ib-earlier-q { margin: 0 0 4px; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-11, 11px); line-height: 1.5; color: color-mix(in oklch, var(--muted-foreground) 75%, transparent); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ib-earlier-t { margin: 0; font-size: var(--ib-fs-13, 13px); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: color-mix(in oklch, var(--foreground) 62%, transparent); }
 .pn-inbox .ib-phone .ib-earlier-row { min-height: 44px; font-size: var(--ib-fs-13, 13px); }

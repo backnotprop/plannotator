@@ -35,6 +35,8 @@ const aboveInbox = (name: string) => above('.pn-inbox', name);
 export const markDecisionPill = aboveInbox('data-ib-dm-pill');
 /** `.ib-imgcompose`: `.pn-inbox:has(.ib-imgcompose)`. */
 export const markImageComposer = aboveInbox('data-ib-imgcompose');
+/** `[data-sheet-view]` (an open spreadsheet, SheetAttachment.tsx): `.pn-inbox:has([data-sheet-view])`. */
+export const markSheetView = aboveInbox('data-ib-sheet-view');
 /** `.ib-rpick`: `.pn-inbox:has(.ib-rpick)`; with the recipient list, in ui (inbox-thread/reply/recipients/recipientListMark.ts). */
 export { markRecipientList } from '@plannotator/ui/components/inbox-thread/reply';
 

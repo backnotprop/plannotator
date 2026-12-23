@@ -1,4 +1,4 @@
-import { isPersonAuthor } from '@plannotator/core/inbox-types';
+import { isInboxAnnotatableAttachment, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { createPortal } from 'react-dom';
 import { VideoPlayerShell } from '@plannotator/ui/components/video-timeline';
 import { BehindChatFile, useFileTools } from '../coordinator/fileTools';
@@ -183,7 +183,7 @@ export function FilePanePending(props: FilePanePendingProps) {
     };
   }, [sectionRef]);
   if (!record || !message) return null;
-  const takesComments = kind !== 'pdf' && kind !== 'file';
+  const takesComments = isInboxAnnotatableAttachment(kind, record.name);
   const column = open && takesComments && !folded && !full;
   const readOnly = props.readOnlyOf(message);
   const state = asState(record, message.id);

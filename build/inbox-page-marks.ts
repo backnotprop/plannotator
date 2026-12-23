@@ -32,6 +32,7 @@ export const PAGE_MARKS: readonly PageMark[] = [
   { has: '.pn-inbox:has(.ib-dm-pill)', mark: '.pn-inbox[data-ib-dm-pill]' },
   { has: '.pn-inbox:has(.ib-imgcompose)', mark: '.pn-inbox[data-ib-imgcompose]' },
   { has: '.pn-inbox:has(.ib-rpick)', mark: '.pn-inbox[data-ib-rpick]' },
+  { has: '.pn-inbox:has([data-sheet-view])', mark: '.pn-inbox[data-ib-sheet-view]' },
   // The list's own holders. An element Chromium has once asked such a rule on marks every row again when anything in
   // the list is added: 1,162 elements for 12 rows on a list of 900, 17 ms. Holders: packages/inbox/pageMarks.ts.
   { has: '.ib-listcol:has(.ib-notice-stick[data-lines="2"])', mark: '.ib-listcol[data-ib-held-bar][data-ib-held-two]' },

@@ -10,6 +10,13 @@ import { parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { InboxApiError } from './apiError';
 
+/**
+ * What a comment on a spreadsheet's cells says when the computer the thread lives on is too old for it: its store
+ * still treats an `.xlsx` as a download and refuses the comment (`annotation_not_allowed` on `attachment_id`). It
+ * closes when that computer updates.
+ */
+export const SHEET_COMMENT_TOO_OLD = "That computer's Inbox is too old to take comments on spreadsheets. Update Plannotator there.";
+
 /** Older receivers read only `annotation`. Omit it so they refuse a native pin before they write anything. */
 export function annotationBody(annotation: object) {
   const anchor = 'diagramAnchor' in annotation ? annotation.diagramAnchor : undefined;
@@ -28,7 +35,16 @@ const inFlight = new Set<Promise<CommentWrite>>();
 const watchers = new Set<CommentWrite[]>();
 
 /** Track one write; it resolves (or rejects) as `write` does. */
-export function trackCommentWrite<T extends { annotation: InboxAnnotationRecord }>(write: Promise<T>, how: { on: string; id?: unknown; remove?: boolean; annotation?: { diagramAnchor?: unknown; text?: unknown } }): Promise<T> {
+export function trackCommentWrite<T extends { annotation: InboxAnnotationRecord }>(write: Promise<T>, how: { on: string; id?: unknown; remove?: boolean; annotation?: { diagramAnchor?: unknown; sheetAnchor?: unknown; text?: unknown } }): Promise<T> {
+  if (how.annotation?.sheetAnchor != null) {
+    // Only a store that does not know spreadsheets yet refuses a cell comment as a comment on a download.
+    write = write.catch((cause) => {
+      if (cause instanceof InboxApiError && cause.code === 'annotation_not_allowed' && cause.field === 'attachment_id') {
+        throw new InboxApiError(cause.status, cause.code, SHEET_COMMENT_TOO_OLD, cause.field);
+      }
+      throw cause;
+    });
+  }
   const anchor = parseDiagramAnchor(how.annotation?.diagramAnchor);
   if (anchor?.family === 'plannotator-diagram') {
     // Confirm the exact part and edit before showing the pin as saved.

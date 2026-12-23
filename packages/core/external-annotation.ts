@@ -21,6 +21,7 @@ import {
   type DiagramAnchor,
 } from "./diagram-anchor";
 import { parseImageRegion, type ImageRegion } from "./image-region";
+import { parseSheetAnchor, SHEET_ANCHOR_EXPECTATION, type SheetAnchor } from "./sheet-anchor";
 import {
   MAX_PAGE_URL_LENGTH,
   parseHtmlAdditionalTargets,
@@ -150,6 +151,8 @@ interface PlanAnnotation {
   /** A comment on part of an image (see `image-region.ts`): the viewer
    *  draws its box; the export names the image, its line and the box. */
   imageRegion?: ImageRegion;
+  /** A comment on spreadsheet cells (see `sheet-anchor.ts`). */
+  sheetAnchor?: SheetAnchor;
 }
 
 const VALID_PLAN_TYPES = ["DELETION", "COMMENT", "GLOBAL_COMMENT"];
@@ -218,9 +221,20 @@ export function transformPlanInput(
       imageRegion = parsed;
     }
 
+    // A sheet anchor goes through the same fail-closed parser
+    // the grid, the export and the archive run; a malformed one is refused.
+    let sheetAnchor: SheetAnchor | undefined;
+    if (obj.sheetAnchor !== undefined) {
+      const parsed = parseSheetAnchor(obj.sheetAnchor);
+      if (parsed === null) {
+        return { error: `annotations[${i}] invalid "sheetAnchor" (${SHEET_ANCHOR_EXPECTATION})` };
+      }
+      sheetAnchor = parsed;
+    }
+
     annotations.push({
       id: crypto.randomUUID(),
-      blockId: "external",
+      blockId: sheetAnchor !== undefined ? "sheet" : "external",
       startOffset: 0,
       endOffset: 0,
       type,
@@ -231,6 +245,7 @@ export function transformPlanInput(
       source,
       ...(diagramAnchor !== undefined && { diagramAnchor }),
       ...(imageRegion !== undefined && { imageRegion }),
+      ...(sheetAnchor !== undefined && { sheetAnchor }),
     });
   }
 
@@ -759,6 +774,7 @@ const PLAN_PATCH_FIELDS: Record<string, FieldValidator> = {
     'expected { selector, tagName, text?, point? }',
   ),
   htmlAdditionalTargets: viaArrayParser((value) => parseHtmlAdditionalTargets(value)),
+  sheetAnchor: viaParser(parseSheetAnchor, SHEET_ANCHOR_EXPECTATION),
   elementContext: viaParser(
     parseHtmlElementContext,
     'expected a bounded element description carrying a "tag"',
@@ -834,6 +850,7 @@ const NON_CLEARABLE_FIELDS = new Set([
   "htmlAnchor",
   "htmlAdditionalTargets",
   "elementContext",
+  "sheetAnchor",
 ]);
 
 /**

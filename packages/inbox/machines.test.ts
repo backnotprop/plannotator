@@ -257,6 +257,15 @@ describe('held answers', () => {
     expect(outboxLine(moved, online)!.text).toBe('Not delivered: That session already took this message.');
   });
 
+  test('a held cell comment that an older computer refused as a comment on a download says it plainly', () => {
+    const answer = { error: 'annotation: revenue.xlsx is offered as a download; it takes no annotations.', code: 'annotation_not_allowed', field: 'attachment_id' };
+    const refused = outbox('k7', 'annotations', 'refused', { notice: { kind: 'refused', at: 'x' }, answer });
+    expect(outboxLine(refused, online)!.text).toBe("Not delivered: That computer's Inbox is too old to take comments on spreadsheets. Update Plannotator there.");
+    // The same refusal on any other file keeps its own words.
+    const pdf = outbox('k8', 'annotations', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { ...answer, error: 'annotation: spec.pdf is offered as a download; it takes no annotations.' } });
+    expect(outboxLine(pdf, online)!.text).toBe('Not delivered: annotation: spec.pdf is offered as a download; it takes no annotations.');
+  });
+
   test("a refusal about a question or action item says its own words, never an id, whatever the other computer's version wrote", () => {
     const refused = (route: string, answer: Record<string, unknown>) => outbox('k7', route, 'refused', { notice: { kind: 'refused', at: 'x' }, answer });
     const ask = refused('messages/msg_1/picks', { error: 'Question q-ffa3359b no longer applies (msg_01MAG9KQEPCYRRJFV9PCFRAN5Q); it can no longer be answered.', code: 'question_superseded', key: 'q-ffa3359b' });

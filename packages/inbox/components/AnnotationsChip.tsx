@@ -155,7 +155,9 @@ export function AnnotationsList({
       const margin = 8;
       const chipLeft = chip.getBoundingClientRect().left;
       const width = pop.getBoundingClientRect().width;
-      const viewRight = document.documentElement.clientWidth - margin;
+      // The thread's own pane bounds the list: with a file open beside it, the file pane covers everything past it.
+      const paneRight = chip.closest('.ib-pane')?.getBoundingClientRect().right ?? Number.POSITIVE_INFINITY;
+      const viewRight = Math.min(document.documentElement.clientWidth, paneRight) - margin;
       let left = chipLeft;
       if (left + width > viewRight) {
         const boxRight = chip.closest('.ib-rbox')?.getBoundingClientRect().right ?? viewRight;

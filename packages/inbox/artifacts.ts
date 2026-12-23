@@ -27,7 +27,7 @@
  */
 
 import type { InboxAttachment, InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { inboxAuthorShownName, isInboxAnnotatableKind, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, isInboxAnnotatableAttachment, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxArtifactEditions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
 import { agentName, whenTime } from './format';
@@ -289,7 +289,7 @@ export function openArtifactKey(artifacts: readonly Artifact[], attachmentId: st
 export function newestViewableFile(artifacts: readonly Artifact[]): FileArtifact | null {
   for (const artifact of artifactsNewestFirst(artifacts)) {
     if (artifact.type !== 'file') continue;
-    if (isInboxAnnotatableKind(artifact.attachment.kind)) return artifact;
+    if (isInboxAnnotatableAttachment(artifact.attachment.kind, artifact.attachment.name)) return artifact;
   }
   return null;
 }
