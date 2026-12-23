@@ -104,6 +104,23 @@ export function cellsShowing(cells: SheetCells, fingerprint: string): { row: num
   return out;
 }
 
+/** The same for cells with the same texts at the same addresses. */
+export function cellsPrint(cells: SheetCells): string {
+  let a = 0x811c9dc5;
+  let b = 5381;
+  const add = (n: number) => {
+    a = Math.imul(a ^ n, 0x01000193);
+    b = (Math.imul(b, 33) + n) | 0;
+  };
+  for (let i = 0; i < cells.pool.length; i += 1) add(cells.pool.charCodeAt(i));
+  for (const end of cells.ends) add(end);
+  for (let i = 0; i < cells.keys.length; i += 1) {
+    add(cells.keys[i]! % 0x1_0000_0000);
+    add(cells.plain[i]! || cells.text[i]!);
+  }
+  return `${cells.keys.length}:${a >>> 0}:${b >>> 0}`;
+}
+
 /** Whether nothing is written in the cell (a formula with no saved result is written). */
 export function cellBlank(cells: SheetCells, r: number, c: number): boolean {
   const i = find(cells, r, c);

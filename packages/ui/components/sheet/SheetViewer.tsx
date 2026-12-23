@@ -35,12 +35,14 @@ import {
   parseSheetAnchor,
   rangeBounds,
   sheetAnchorRestores,
+  sheetPlaceOf,
   sheetFingerprint,
   sheetOriginalText,
   sheetRangeLabels,
   SHEET_BLOCK_ID,
   type SheetAnchor,
   type SheetAnchorTarget,
+  type SheetPlace,
   type SheetRange,
 } from '@plannotator/core/sheet-anchor';
 import { cn } from '../../lib/utils';
@@ -53,7 +55,7 @@ import { CommentPopover, hasCommentDraft, restoreCommentDraft } from '../Comment
 import { commentBoxDrafts } from '../../utils/commentDraftStore';
 import { sheetDrafts, type ShelvedSheetDraft } from '../../utils/commentDraftShelf';
 import { cellAlign, cellCss, GRID_HEIGHT_MAX, numberFillText, scrollScale, SheetAxis, textCss } from './sheetGrid';
-import { cellBlank, cellKey, cellsShowing, cellText, readCell } from './sheetCells';
+import { cellBlank, cellKey, cellsPrint, cellsShowing, cellText, readCell } from './sheetCells';
 import type { SheetCell, SheetData, SheetFallbackReason, SheetMerge, SheetParseResult, SheetWorkbookModel } from './sheetModel';
 
 export interface SheetViewerProps {
@@ -143,7 +145,7 @@ function indexSheet(data: SheetData): IndexedSheet {
   return {
     data,
     mergeAt,
-    target: { name: data.name, rows: data.rows, cols: data.cols, text: (r, c) => cellText(data.cells, r, c), find: (text) => cellsShowing(data.cells, text) },
+    target: { name: data.name, rows: data.rows, cols: data.cols, text: (r, c) => cellText(data.cells, r, c), find: (text) => cellsShowing(data.cells, text), print: () => cellsPrint(data.cells) },
     rows,
     cols,
     rowAxis: new SheetAxis(rows, layout.rowPx, layout.rowSizes),
@@ -152,6 +154,9 @@ function indexSheet(data: SheetData): IndexedSheet {
     freezeCols: Math.min(layout.freezeCols, cols),
   };
 }
+
+/** What tells an unsent comment's cells apart, by the anchor its host keeps: never saved, so never on the comment itself. */
+const placesOf = new WeakMap<SheetAnchor, SheetPlace>();
 
 const indexed = new WeakMap<SheetWorkbookModel, IndexedSheet[]>();
 function indexedSheets(model: SheetWorkbookModel): IndexedSheet[] {
@@ -178,8 +183,8 @@ function coverMerges(range: SheetRange, merges: readonly SheetMerge[]): SheetRan
   return r;
 }
 
-/** The anchor and quote of a comment on `range`. */
-function anchorFor(sheet: IndexedSheet, range: SheetRange): { anchor: SheetAnchor; originalText: string } {
+/** The anchor and quote of a comment on `range`, and what tells its cells apart. */
+function anchorFor(sheet: IndexedSheet, range: SheetRange): Omit<ShelvedSheetDraft, 'draftKey'> {
   const name = sheet.data.name;
   const ref = formatRange(range);
   const values: string[] = [];
@@ -204,7 +209,7 @@ function anchorFor(sheet: IndexedSheet, range: SheetRange): { anchor: SheetAncho
     ...(top?.formula ? { formula: top.formula } : {}),
   };
   // Copied: a string cut from the sheet's text keeps the whole sheet in memory, and a comment outlives the viewer.
-  return JSON.parse(JSON.stringify({ anchor, originalText: sheetOriginalText(name, ref, values) })) as { anchor: SheetAnchor; originalText: string };
+  return JSON.parse(JSON.stringify({ anchor, originalText: sheetOriginalText(name, ref, values), place: sheetPlaceOf(sheet.target, range) })) as Omit<ShelvedSheetDraft, 'draftKey'>;
 }
 
 function newAnnotationId(): string {
@@ -501,6 +506,8 @@ interface OpenBox extends ShelvedSheetDraft {
   /** One per opening: the same box while its cells move. */
   readonly id: number;
   readonly lost: boolean;
+  /** The `draftScope` it was opened with: its words are that file's. */
+  readonly scope: string;
 }
 
 interface Selection {
@@ -704,10 +711,10 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   /** Where the box's unsent words on what `anchor` names are kept. */
   const draftKeyOf = useCallback((anchor: SheetAnchor) => `sheet:${draftScope}:${JSON.stringify(anchor)}`, [draftScope]);
 
-  /** Where the cells `anchor` names are now; null when they are gone, or a merge takes in more. */
-  const placeOf = (anchor: SheetAnchor, on: readonly IndexedSheet[]): { index: number; range: SheetRange } | null => {
+  /** Where a draft's cells are now; null when they are gone or could be others, or a merge takes in more. */
+  const placeOf = ({ anchor, place }: Pick<ShelvedSheetDraft, 'anchor' | 'place'>, on: readonly IndexedSheet[]): { index: number; range: SheetRange } | null => {
     const index = on.findIndex((s) => s.data.name === anchor.sheet);
-    const at = index === -1 ? null : locateSheetAnchor(anchor, on.map((s) => s.target));
+    const at = index === -1 ? null : locateSheetAnchor(anchor, on.map((s) => s.target), place);
     return at !== null && formatRange(coverMerges(at, on[index]!.data.merges)) === formatRange(at) ? { index, range: at } : null;
   };
   /** The words waiting under `from`, now under what they are on at their new place. */
@@ -745,14 +752,14 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   /** Open the box of a comment being written on `draft`: on its cells where they are now, else on none, saying so. */
   const openOn = (draft: ShelvedSheetDraft) => {
     const on = latest.current.sheets;
-    const at = placeOf(draft.anchor, on);
+    const at = placeOf(draft, on);
     if (at === null) {
-      setBox({ ...draft, id: (boxId.current += 1), lost: true });
+      setBox({ ...draft, id: (boxId.current += 1), lost: true, scope: draftScope });
       return;
     }
     goTo(on, at);
     const now = anchorFor(on[at.index]!, at.range);
-    setBox({ ...now, draftKey: moveWords(draft.draftKey, now.anchor), id: (boxId.current += 1), lost: false });
+    setBox({ ...now, draftKey: moveWords(draft.draftKey, now.anchor), id: (boxId.current += 1), lost: false, scope: draftScope });
   };
 
   /** The box on the cells picked: words waiting for them are its own, also when they were written at another address. */
@@ -763,11 +770,11 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     if (at === undefined) return;
     const fresh = anchorFor(at, rangeOf(at, index, picked.current));
     const here = (draft: ShelvedSheetDraft) => {
-      const place = placeOf(draft.anchor, on);
+      const place = placeOf(draft, on);
       return place !== null && place.index === index && formatRange(place.range) === fresh.anchor.range;
     };
     const waiting = open !== null && !open.lost && here(open) ? open : shelved().reverse().find(here);
-    setBox({ ...fresh, draftKey: moveWords(waiting?.draftKey ?? draftKeyOf(fresh.anchor), fresh.anchor), id: (boxId.current += 1), lost: false });
+    setBox({ ...fresh, draftKey: moveWords(waiting?.draftKey ?? draftKeyOf(fresh.anchor), fresh.anchor), id: (boxId.current += 1), lost: false, scope: draftScope });
   };
 
   // The file as it is now. Changed while open: the same sheet and place stay on screen, and a comment being written
@@ -791,15 +798,17 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     pick(kept !== -1 && at?.sheet === was.active ? { ...at, sheet: index } : null);
     if (was.box === null) return;
     const on = indexedSheets(next.model);
-    const place = placeOf(was.box.anchor, on);
+    const place = placeOf(was.box, on);
     if (place === null) return setBox({ ...was.box, lost: true });
-    goTo(on, place, place.index === index);
+    if (place.index !== index || formatRange(place.range) !== was.box.anchor.range) goTo(on, place, place.index === index);
     const now = anchorFor(on[place.index]!, place.range);
-    setBox({ ...now, draftKey: moveWords(was.box.draftKey, now.anchor), id: was.box.id, lost: false });
+    setBox({ ...now, draftKey: moveWords(was.box.draftKey, now.anchor), id: was.box.id, lost: false, scope: draftScope });
   };
 
   /** The comment the box adds. */
-  const commentOn = ({ anchor, originalText }: ShelvedSheetDraft, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => ({
+  const commentOn = ({ anchor, originalText, place }: ShelvedSheetDraft, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => {
+    placesOf.set(anchor, place);
+    return {
     id: newAnnotationId(),
     blockId: SHEET_BLOCK_ID,
     startOffset: 0,
@@ -811,7 +820,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     sheetAnchor: anchor,
     ...(images && images.length > 0 ? { images } : {}),
     ...(mentions && mentions.length > 0 ? { mentions } : {}),
-  });
+    };
+  };
 
   const submit = (text: string, images?: ImageAttachment[], mentions?: readonly string[]) => {
     if (box === null || onAddAnnotation === undefined) return;
@@ -832,7 +842,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   reopen.current = (annotation) => {
     const anchor = parseSheetAnchor(annotation.sheetAnchor);
     if (latest.current.sheets.length === 0 || anchor === null) return 'not-drawn';
-    const draft = { draftKey: draftKeyOf(anchor), anchor, originalText: annotation.originalText };
+    const place = placesOf.get(annotation.sheetAnchor!) ?? { names: null, rows: null, heads: [] };
+    const draft = { draftKey: draftKeyOf(anchor), anchor, originalText: annotation.originalText, place };
     restoreCommentDraft(draft.draftKey, annotation.text ?? '', annotation.images ?? []);
     if (latest.current.box !== null || dragging.current) {
       sheetDrafts.put(draftScope, draft);
@@ -847,15 +858,16 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   useEffect(() => {
     if (box === null) return;
     return () => {
-      if (hasCommentDraft(box.draftKey)) sheetDrafts.put(draftScope, box);
+      if (hasCommentDraft(box.draftKey)) sheetDrafts.put(box.scope, box);
     };
-  }, [box, draftScope]);
+  }, [box]);
+  useLayoutEffect(() => setBox((open) => (open === null || open.scope === draftScope ? open : null)), [draftScope]);
   const onUnsentRef = useRef(onUnsent);
   onUnsentRef.current = onUnsent;
   const tellUnsent = useRef(() => {});
   tellUnsent.current = () => {
     const open = latest.current.box?.draftKey;
-    const lost = shelved().filter((draft) => draft.draftKey !== open && placeOf(draft.anchor, latest.current.sheets) === null);
+    const lost = shelved().filter((draft) => draft.draftKey !== open && placeOf(draft, latest.current.sheets) === null);
     onUnsentRef.current?.(lost.map(({ draftKey, originalText }) => ({ key: draftKey, on: originalText, text: '', images: [], ...commentBoxDrafts.get(draftKey) })));
   };
   useEffect(() => {

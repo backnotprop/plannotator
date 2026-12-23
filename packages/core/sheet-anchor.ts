@@ -55,8 +55,9 @@ export interface SheetAnchor {
   /**
    * The row's and the column's label at write time, for the reader: the top-left cell's, and for a range over
    * several rows or columns its last row's (`lastRow`) and last column's (`lastCol`). '' on an empty cell: there was none.
+   * `row2`: another word of the first row, where other rows have the same `row`.
    */
-  readonly headers?: { readonly row?: string; readonly col?: string; readonly lastRow?: string; readonly lastCol?: string };
+  readonly headers?: { readonly row?: string; readonly row2?: string; readonly col?: string; readonly lastRow?: string; readonly lastCol?: string };
   /** The top-left cell's formula, as `=SUM(C2:C6)`. */
   readonly formula?: string;
 }
@@ -70,7 +71,7 @@ export interface SheetRange {
 }
 
 export const SHEET_ANCHOR_EXPECTATION =
-  'expected { v: 1, sheet, range ("C7" or "B4:D9", inside XFD1048576), fingerprint (the top-left cell\'s text, at most 200 characters), headers?: { row?, col?, lastRow?, lastCol? } (at most 200 characters each), formula? (at most 500 characters) }';
+  'expected { v: 1, sheet, range ("C7" or "B4:D9", inside XFD1048576), fingerprint (the top-left cell\'s text, at most 200 characters), headers?: { row?, row2?, col?, lastRow?, lastCol? } (at most 200 characters each), formula? (at most 500 characters) }';
 
 /** The column's letters: 1 is A, 27 is AA, 16384 is XFD. */
 export function columnLetters(col: number): string {
@@ -168,7 +169,7 @@ export function parseSheetAnchor(value: unknown): SheetAnchor | null {
     if (typeof h !== 'object' || h === null || Array.isArray(h)) return null;
     const hr = h as Record<string, unknown>;
     const kept: Record<string, string> = {};
-    for (const key of HEADER_KEYS) {
+    for (const key of [...HEADER_KEYS, 'row2'] as const) {
       if (hr[key] === undefined) continue;
       const text = boundedText(hr[key], SHEET_HEADER_MAX);
       if (text === null) return null;
@@ -241,9 +242,9 @@ export function sheetCode(text: string): string {
 }
 
 /** `row "EMEA"`, or for a range over several rows `rows "EMEA" to "APAC"`; nothing when its last label is unknown. */
-function labelPart(noun: 'row' | 'column', first: string | undefined, last: string | undefined, spans: boolean): string | null {
+function labelPart(noun: 'row' | 'column', first: string | undefined, last: string | undefined, spans: boolean, second?: string): string | null {
   if (!first) return null;
-  if (!spans) return `${noun} ${sheetCode(first)}`;
+  if (!spans) return `${noun} ${sheetCode(first)}${second ? `, ${sheetCode(second)}` : ''}`;
   // A range over several rows or columns is never named by its first one alone.
   return last ? `${noun}s ${sheetCode(first)} to ${sheetCode(last)}` : null;
 }
@@ -253,6 +254,7 @@ function labelPart(noun: 'row' | 'column', first: string | undefined, last: stri
  *
  *   Sheet `Revenue`, cell C7 (row `EMEA`, column `Q3`), formula `=SUM(C2:C6)`
  *
+ * A row whose label other rows have too is named by a second one: (row `Ann`, `Beta`, column `Status`).
  * A range says "cells" and names its columns (or rows) as a span, columns `Q1` to `Q4`, or not at all when the last
  * label is unknown; absent headers and formula print nothing. The sheet name, labels and the formula are inline code, so a reader
  * that renders Markdown shows them exactly and the agent gets them character for character.
@@ -262,7 +264,7 @@ export function sheetAnchorLocationLine(anchor: SheetAnchor): string {
   const single = bounds !== null && bounds.top === bounds.bottom && bounds.left === bounds.right;
   let line = `Sheet ${sheetCode(anchor.sheet.replace(/\s+/gu, ' '))}, ${single ? 'cell' : 'cells'} ${anchor.range}`;
   const labels = [
-    labelPart('row', anchor.headers?.row, anchor.headers?.lastRow, bounds !== null && bounds.bottom > bounds.top),
+    labelPart('row', anchor.headers?.row, anchor.headers?.lastRow, bounds !== null && bounds.bottom > bounds.top, anchor.headers?.row2),
     labelPart('column', anchor.headers?.col, anchor.headers?.lastCol, bounds !== null && bounds.right > bounds.left),
   ].filter((part): part is string => part !== null);
   if (labels.length > 0) line += ` (${labels.join(', ')})`;
@@ -278,8 +280,10 @@ export interface SheetAnchorTarget {
   readonly cols: number;
   /** The text the cell at (row, col), 1-based, shows, the same in every reader's language; '' when empty. */
   text(row: number, col: number): string;
-  /** The cells whose text has this fingerprint, for `locateSheetAnchor`. */
+  /** The cells whose text has this fingerprint. */
   find?(fingerprint: string): Iterable<{ readonly row: number; readonly col: number }>;
+  /** The same for the same content (`SheetPlace.print`). */
+  print?(): string;
 }
 
 const NUMERIC = /^[\s\-+(]*[$€£¥]?[\d.,\s]+%?\)?$/u;
@@ -313,6 +317,32 @@ function labelAt(sheet: SheetAnchorTarget, range: SheetRange, key: (typeof HEADE
   }
 }
 
+/** Each one tried reads every cell. */
+const SECOND_LABELS_TRIED = 5;
+
+/**
+ * A word that tells the first row from the others with its label: one no other row has in that column, else one none of
+ * them has.
+ */
+function secondLabel(sheet: SheetAnchorTarget, range: SheetRange, label: string): string | undefined {
+  let at = 1;
+  while (at < range.left && cutSheetText(sheet.text(range.top, at).trim(), SHEET_HEADER_MAX) !== label) at += 1;
+  const rowsWith = (text: string, col: number) => Array.from(sheet.find?.(sheetFingerprint(text)) ?? []).filter((cell) => cell.col === col && cell.row !== range.top);
+  const twins = new Set(rowsWith(sheet.text(range.top, at), at).map((cell) => cell.row));
+  if (twins.size === 0) return undefined;
+  let second: string | undefined;
+  let tried = 0;
+  for (let c = 1; c <= sheet.cols && c <= 1_000 && tried < SECOND_LABELS_TRIED; c += 1) {
+    const text = sheet.text(range.top, c);
+    if (c === at || (c >= range.left && c <= range.right) || text.trim() === '' || NUMERIC.test(text) || text.length > SHEET_HEADER_MAX) continue;
+    tried += 1;
+    const others = rowsWith(text, c);
+    if (others.length === 0) return text;
+    if (!others.some((cell) => twins.has(cell.row))) second ??= text;
+  }
+  return second;
+}
+
 /**
  * The labels an anchor on `range` stores: its first row's and column's, and the last ones' where it spans several. An
  * empty cell is known by them alone, so for it a missing row or column label is stored too, as ''.
@@ -320,7 +350,9 @@ function labelAt(sheet: SheetAnchorTarget, range: SheetRange, key: (typeof HEADE
 export function sheetRangeLabels(sheet: SheetAnchorTarget, range: SheetRange): NonNullable<SheetAnchor['headers']> {
   const empty = sheet.text(range.top, range.left) === '';
   const labels = HEADER_KEYS.map((key) => [key, labelAt(sheet, range, key) ?? (empty && (key === 'row' || key === 'col') ? '' : undefined)] as const);
-  return Object.fromEntries(labels.filter(([, text]) => text !== undefined));
+  const row = labels[0]![1];
+  const row2 = row ? secondLabel(sheet, range, row) : undefined;
+  return Object.fromEntries([...labels, ['row2', row2] as const].filter(([, text]) => text !== undefined));
 }
 
 /**
@@ -337,6 +369,8 @@ export function sheetAnchorRestores(anchor: SheetAnchor, sheets: readonly SheetA
   const bounds = rangeBounds(anchor.range);
   if (bounds === null || bounds.bottom > sheet.rows || bounds.right > sheet.cols) return false;
   if (sheetFingerprint(sheet.text(bounds.top, bounds.left)) !== anchor.fingerprint) return false;
+  const second = anchor.headers?.row2;
+  if (second !== undefined && !Array.from({ length: Math.min(sheet.cols, 1_000) }, (_, i) => sheet.text(bounds.top, i + 1)).includes(second)) return false;
   return HEADER_KEYS.every((key) => {
     const stored = anchor.headers?.[key];
     if (stored !== undefined) return stored === (labelAt(sheet, bounds, key) ?? '');
@@ -344,28 +378,120 @@ export function sheetAnchorRestores(anchor: SheetAnchor, sheets: readonly SheetA
   });
 }
 
-/**
- * Where what the anchor names is now, for words not sent yet: its own range while it restores there, else the one other
- * place on that sheet with the same text and the same labels. Null when there is none, or more than one.
- */
-export function locateSheetAnchor(anchor: SheetAnchor, sheets: readonly SheetAnchorTarget[]): SheetRange | null {
-  const was = rangeBounds(anchor.range);
-  if (was === null) return null;
-  if (sheetAnchorRestores(anchor, sheets)) return was;
-  const sheet = sheets.find((s) => s.name === anchor.sheet);
-  if (sheet?.find === undefined) return null;
-  const { row, col } = anchor.headers ?? {};
-  let places: Iterable<{ row: number; col: number }> = [];
-  if (anchor.fingerprint !== '') places = sheet.find(anchor.fingerprint);
-  else if (row && col) {
-    const cols = [...new Set(Array.from(sheet.find(col), (at) => at.col))];
-    places = [...new Set(Array.from(sheet.find(row), (at) => at.row))].flatMap((r) => cols.map((c) => ({ row: r, col: c })));
+/** What tells a comment's cells apart on the sheet the words are written on, for words not sent yet. Never saved. */
+export interface SheetPlace {
+  /** What names the range's first and last row and column: each one's first filled cell. Null unless no other has the same. */
+  readonly names: readonly string[] | null;
+  /** The first filled cell of every column: texts of a row are the same row's only under the same headings. */
+  readonly heads: readonly string[];
+  /** All the texts of the range's first and last row. Null when another row reads the same. */
+  readonly rows: readonly (readonly string[])[] | null;
+  /** The sheet's content, where neither tells the cells apart: they are known only while nothing on it changes. */
+  readonly print?: string;
+}
+
+const NAME_SEARCH_MAX = 1_000;
+/** How far down a column's heading is looked for: every column's is read, and a sheet may have 16,384. */
+const HEADING_ROWS = 20;
+
+/** The sheet with each search made once: one reads every cell. */
+function searchedOnce(sheet: SheetAnchorTarget): SheetAnchorTarget {
+  const found = new Map<string, readonly { readonly row: number; readonly col: number }[]>();
+  const find = (fingerprint: string) => {
+    let cells = found.get(fingerprint);
+    if (cells === undefined) found.set(fingerprint, (cells = [...(sheet.find?.(fingerprint) ?? [])]));
+    return cells;
+  };
+  return { name: sheet.name, rows: sheet.rows, cols: sheet.cols, text: (row, col) => sheet.text(row, col), find };
+}
+
+function headsOf(sheet: SheetAnchorTarget): string[] {
+  return Array.from({ length: sheet.cols }, (_, i) => {
+    let row = 1;
+    while (row < sheet.rows && row < HEADING_ROWS && sheet.text(row, i + 1) === '') row += 1;
+    return sheet.text(row, i + 1);
+  });
+}
+
+/** The first filled cell of the row or column `at`, unless another one has the same text there. */
+function nameOf(sheet: SheetAnchorTarget, along: 'row' | 'col', at: number): string | null {
+  const end = Math.min(along === 'row' ? sheet.cols : sheet.rows, NAME_SEARCH_MAX);
+  for (let i = 1; i <= end; i += 1) {
+    const text = along === 'row' ? sheet.text(at, i) : sheet.text(i, at);
+    if (text === '') continue;
+    for (const cell of sheet.find?.(sheetFingerprint(text)) ?? []) {
+      if (along === 'row' ? cell.col === i && cell.row !== at : cell.row === i && cell.col !== at) return null;
+    }
+    return text;
   }
+  return null;
+}
+
+function namesOf(sheet: SheetAnchorTarget, { top, left, bottom, right }: SheetRange): string[] | null {
+  const names = [nameOf(sheet, 'row', top), nameOf(sheet, 'row', bottom), nameOf(sheet, 'col', left), nameOf(sheet, 'col', right)];
+  return names.every((name) => name !== null) ? names : null;
+}
+
+/** The row's texts, unless another row has the same. */
+function onlyRow(sheet: SheetAnchorTarget, row: number): string[] | null {
+  const texts = Array.from({ length: sheet.cols }, (_, i) => sheet.text(row, i + 1));
+  while (texts.at(-1) === '') texts.pop();
+  const first = texts.findIndex((text) => text !== '');
+  if (first === -1) return null;
+  for (const at of sheet.find?.(sheetFingerprint(texts[first]!)) ?? []) {
+    if (at.col !== first + 1 || at.row === row) continue;
+    let c = 1;
+    while (c <= sheet.cols && sheet.text(at.row, c) === (texts[c - 1] ?? '')) c += 1;
+    if (c > sheet.cols) return null;
+  }
+  return texts;
+}
+
+function onlyRows(sheet: SheetAnchorTarget, { top, bottom }: SheetRange): string[][] | null {
+  const first = onlyRow(sheet, top);
+  const last = first === null || bottom === top ? first : onlyRow(sheet, bottom);
+  return first !== null && last !== null ? [first, last] : null;
+}
+
+export function sheetPlaceOf(sheet: SheetAnchorTarget, range: SheetRange): SheetPlace {
+  const once = searchedOnce(sheet);
+  const names = namesOf(once, range);
+  const rows = onlyRows(once, range);
+  return { names, rows, heads: headsOf(sheet), ...(names === null && rows === null ? { print: sheet.print?.() } : {}) };
+}
+
+/**
+ * Where the cells words not sent yet were written on are now: the one place with the same text and labels whose row and
+ * column have the same names, no other's, or whose whole row is the same, no other's, under the same headings. Null when they are gone or could
+ * be others: never a guess.
+ */
+export function locateSheetAnchor(anchor: SheetAnchor, sheets: readonly SheetAnchorTarget[], place: SheetPlace): SheetRange | null {
+  const was = rangeBounds(anchor.range);
+  const target = sheets.find((s) => s.name === anchor.sheet);
+  if (was === null || target?.find === undefined) return null;
+  if (place.names === null && place.rows === null) return place.print !== undefined && place.print === target.print?.() ? was : null;
+  const sheet = searchedOnce(target);
+  const { row, col } = anchor.headers ?? {};
+  let places: Iterable<{ row: number; col: number }> = [{ row: was.top, col: was.left }];
+  if (anchor.fingerprint !== '') places = sheet.find!(anchor.fingerprint);
+  else if (row && col) {
+    const cols = [...new Set(Array.from(sheet.find!(col), (at) => at.col))];
+    places = [...new Set(Array.from(sheet.find!(row), (at) => at.row))].flatMap((r) => cols.map((c) => ({ row: r, col: c })));
+  }
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const reads = (at: number, texts: readonly string[]) => {
+    for (let c = 1; c <= Math.max(sheet.cols, texts.length); c += 1) if (sheet.text(at, c) !== (texts[c - 1] ?? '')) return false;
+    return true;
+  };
+  const underSame = place.rows !== null && same(headsOf(sheet), place.heads);
   let found: SheetRange | null = null;
   for (const at of places) {
     const range = { top: at.row, left: at.col, bottom: at.row + was.bottom - was.top, right: at.col + was.right - was.left };
     if (range.bottom > sheet.rows || range.right > sheet.cols || sheetFingerprint(sheet.text(at.row, at.col)) !== anchor.fingerprint) continue;
     if (!HEADER_KEYS.every((key) => (anchor.headers?.[key] ?? '') === (labelAt(sheet, range, key) ?? ''))) continue;
+    const named = place.names !== null && same(namesOf(sheet, range), place.names);
+    const alike = !named && underSame && place.rows !== null && range.left === was.left && reads(range.top, place.rows[0]!) && reads(range.bottom, place.rows[1]!);
+    if (!named && !(alike && onlyRows(sheet, range) !== null)) continue;
     if (found !== null) return null;
     found = range;
   }

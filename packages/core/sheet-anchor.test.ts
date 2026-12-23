@@ -16,7 +16,11 @@ import {
   parseSheetAnchor,
   rangeBounds,
   sheetAnchorLocationLine,
+  formatRange,
+  locateSheetAnchor,
   sheetAnchorRestores,
+  sheetPlaceOf,
+  sheetFingerprint,
   sheetRangeLabels,
   sheetCode,
   sheetOriginalText,
@@ -121,6 +125,15 @@ describe('sheetOriginalText', () => {
   });
 });
 
+const tableOf = (rows: readonly (readonly string[])[]): SheetAnchorTarget => ({
+  name: 'T',
+  rows: rows.length,
+  cols: Math.max(1, ...rows.map((row) => row.length)),
+  text: (r, c) => rows[r - 1]?.[c - 1] ?? '',
+  find: (text) => rows.flatMap((row, r) => row.flatMap((value, c) => (value !== '' && sheetFingerprint(value) === text ? [{ row: r + 1, col: c + 1 }] : []))),
+  print: () => JSON.stringify(rows),
+});
+
 describe('sheetAnchorRestores', () => {
   const grid: Record<string, string> = { '7:3': '1,350,000', '7:1': 'EMEA', '1:3': 'Q3' };
   const revenue: SheetAnchorTarget = { name: 'Revenue', rows: 9, cols: 4, text: (r, c) => grid[`${r}:${c}`] ?? '' };
@@ -184,6 +197,16 @@ describe('sheetAnchorRestores', () => {
     expect(sheetAnchorRestores(parseSheetAnchor({ v: 1, sheet: 'Stock', range: 'D3', fingerprint: '' })!, [stock])).toBe(true);
   });
 
+  test('where the first row label repeats, a second one tells the rows apart', () => {
+    const owners = (...rows: string[][]) => tableOf([['Owner', 'Deal', 'Status'], ...rows]);
+    const table = owners(['Ann', 'Acme', 'Open'], ['Ann', 'Beta', 'Open'], ['Bob', 'Core', 'Open']);
+    const at = (range: string) => parseSheetAnchor({ v: 1, sheet: 'T', range, fingerprint: 'Open', headers: sheetRangeLabels(table, rangeBounds(range)!) })!;
+    expect(sheetAnchorLocationLine(at('C3'))).toBe('Sheet `T`, cell C3 (row `Ann`, `Beta`, column `Status`)');
+    expect(sheetAnchorLocationLine(at('C4'))).toBe('Sheet `T`, cell C4 (row `Bob`, column `Status`)');
+    expect(sheetAnchorRestores(at('C3'), [table])).toBe(true);
+    expect(sheetAnchorRestores(at('C3'), [owners(['Ann', 'Zenith', 'Open'], ['Ann', 'Acme', 'Open'], ['Ann', 'Beta', 'Open'])])).toBe(false);
+  });
+
   test('an empty cell is known by its labels alone, also by one it did not have', () => {
     const nextToBeta = parseSheetAnchor({ v: 1, sheet: 'Costs', range: 'C3', fingerprint: '', headers: { row: 'Beta' } })!;
     expect(sheetAnchorRestores(nextToBeta, before)).toBe(true);
@@ -191,5 +214,110 @@ describe('sheetAnchorRestores', () => {
     const underTheList = parseSheetAnchor({ v: 1, sheet: 'Costs', range: 'C4', fingerprint: '' })!;
     expect(sheetAnchorRestores(underTheList, before)).toBe(true);
     expect(sheetAnchorRestores(underTheList, inserted)).toBe(false);
+  });
+});
+
+/** A table whose rows and columns keep their `id` through every change, which the code under test never sees. */
+interface Sheet { cols: number[]; rows: { id: number; cells: Map<number, string> }[] }
+
+function randomFrom(seed: number): (n: number) => number {
+  let state = seed + 1;
+  return (n) => {
+    state = Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9;
+    state ^= state >>> 13;
+    return (state >>> 0) % n;
+  };
+}
+
+describe('words not sent yet', () => {
+  const RUNS = Number(process.env.SHEET_RUNS ?? 400);
+
+  test('sit on the row they were written on, or their cell is gone', () => {
+    let kept = 0;
+    let moved = 0;
+    let gone = 0;
+    for (let seed = 0; seed < RUNS; seed += 1) {
+      const next = randomFrom(seed);
+      let ids = 0;
+      const VALUES = [['Ann', 'Ann', 'Bob', '12', ''], ['Acme', 'Beta', 'Core', '7', ''], ['Open', 'Open', 'Won', ''], ['5', '5', '40', ''], ['5', '40', '']];
+      const HEADS = ['Owner', 'Deal', 'Status', 'Amount', next(3) === 0 ? 'Amount' : 'Paid'];
+      const kinds = new Map<number, number>();
+      const value = (col: number) => {
+        const of = VALUES[kinds.get(col)!]!;
+        return next(4) === 0 ? `${of[0]} ${next(30)}` : of[next(of.length)]!;
+      };
+      const newCol = (kind: number) => (kinds.set((ids += 1), kind), ids);
+      const newRow = (cols: number[]) => ({ id: (ids += 1), cells: new Map(cols.map((col) => [col, value(col)])) });
+      const cols = [0, 1, 2, 3, 4].map(newCol);
+      let sheet: Sheet = { cols, rows: [{ id: 0, cells: new Map(cols.map((col, i) => [col, HEADS[i]!])) }] };
+      for (let i = 2 + next(8); i > 0; i -= 1) sheet.rows.push(newRow(cols));
+
+      const change = (was: Sheet): Sheet => {
+        const now: Sheet = { cols: [...was.cols], rows: was.rows.map((row) => ({ id: row.id, cells: new Map(row.cells) })) };
+        for (let i = next(4); i > 0; i -= 1) {
+          const row = 1 + next(Math.max(1, now.rows.length - 1));
+          const col = now.cols[next(now.cols.length)]!;
+          switch (next(7)) {
+            case 0:
+            case 1:
+              now.rows.splice(row, 0, newRow(now.cols));
+              break;
+            case 2:
+              now.rows.splice(row, 1);
+              break;
+            case 3:
+              now.rows = [now.rows[0]!, ...now.rows.slice(1).sort((a, b) => (a.cells.get(col)! < b.cells.get(col)! ? -1 : 1))];
+              break;
+            case 4: {
+              const added = newCol(2 + next(3));
+              now.cols.splice(next(now.cols.length + 1), 0, added);
+              now.rows.forEach((one, r) => one.cells.set(added, r === 0 ? `Extra ${added}` : value(added)));
+              break;
+            }
+            default:
+              now.rows[row]?.cells.set(col, value(col));
+          }
+        }
+        return now;
+      };
+      const texts = (of: Sheet) => of.rows.map((row) => of.cols.map((col) => row.cells.get(col)!));
+      const first = (line: string[]) => line.find((text) => text !== '');
+      const once = (lines: string[][], name: string | undefined) => name !== undefined && lines.filter((line) => first(line) === name).length === 1;
+
+      const at = { r: next(sheet.rows.length), c: next(5) };
+      const write = (r: number, c: number) => {
+        const target = tableOf(texts(sheet));
+        const range = { top: r + 1, left: c + 1, bottom: r + 1, right: c + 1 };
+        const anchor = parseSheetAnchor({ v: 1, sheet: 'T', range: formatRange(range), fingerprint: target.text(r + 1, c + 1), headers: sheetRangeLabels(target, range) })!;
+        return { anchor, place: sheetPlaceOf(target, range), row: sheet.rows[r]!.id, col: sheet.cols[c]!, texts: texts(sheet), r, c };
+      };
+      let words = write(at.r, at.c);
+      for (let round = 0; round < 4; round += 1) {
+        sheet = change(sheet);
+        const now = texts(sheet);
+        const found = locateSheetAnchor(words.anchor, [tableOf(now)], words.place);
+        if (JSON.stringify(now) === JSON.stringify(words.texts)) expect(found).toEqual({ top: words.r + 1, left: words.c + 1, bottom: words.r + 1, right: words.c + 1 });
+        if (found === null) {
+          gone += 1;
+          continue;
+        }
+        const [r, c] = [found.top - 1, found.left - 1];
+        // A row is also the same when its name is, no other's then or now, or when all of it reads the same.
+        const name = first(words.texts[words.r]!);
+        const head = words.texts[0]![words.c];
+        const alike = JSON.stringify(now[r]) === JSON.stringify(words.texts[words.r]);
+        const sameRow = sheet.rows[r]!.id === words.row || alike || (first(now[r]!) === name && once(now, name) && once(words.texts, name));
+        const sameCol = sheet.cols[c] === words.col || (alike && now[0]![c] === head);
+        if (!sameRow || !sameCol || now[r]![c] !== words.texts[words.r]![words.c]) {
+          throw new Error(`run ${seed}: words on ${words.anchor.range} went to ${formatRange(found)}\n${JSON.stringify(words.texts)}\n${JSON.stringify(now)}`);
+        }
+        if (r === words.r && c === words.c) kept += 1;
+        else moved += 1;
+        words = write(r, c);
+      }
+    }
+    if (process.env.SHEET_RUNS) console.log({ runs: RUNS, kept, moved, gone });
+    expect(kept).toBeGreaterThan(RUNS / 2);
+    expect(moved).toBeGreaterThan(RUNS / 4);
   });
 });

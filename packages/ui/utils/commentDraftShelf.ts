@@ -8,7 +8,7 @@
  * (sent, binned, taken by a host) is dropped as the shelf is read. Kept in this window's memory, like the draft
  * store: a reload starts clean.
  */
-import type { SheetAnchor } from '@plannotator/core/sheet-anchor';
+import type { SheetAnchor, SheetPlace } from '@plannotator/core/sheet-anchor';
 import type { AnnotationTextMeta } from '../types';
 
 export interface ShelvedCommentDraft {
@@ -60,6 +60,7 @@ export interface ShelvedSheetDraft {
   draftKey: string;
   anchor: SheetAnchor;
   originalText: string;
+  place: SheetPlace;
 }
 export const sheetDrafts = draftShelf<ShelvedSheetDraft>();
 
