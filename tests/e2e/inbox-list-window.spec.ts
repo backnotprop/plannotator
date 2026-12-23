@@ -68,7 +68,7 @@ const held = (off: number, at?: string) => {
 
 /** Far more than the view (22 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
-/** With page keys: six screens ahead, the view, three behind. */
+/** With page keys: six screens ahead, the view, and some behind. */
 const MOST_AHEAD_DRAWN = 240;
 
 let world: { url: string; waiting: string[]; env: Record<string, string>; root: string };
