@@ -903,6 +903,12 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
   return out;
 }
 
+/**
+ * The person's reply is a look at everything before it. Not a look: a reply taken back, the Inbox's own notes, an
+ * action item's report, a routine's run divider (an earlier run's result stays new), what a page sent.
+ */
+const isPersonLook = (message: InboxMessage) =>
+  isPersonAuthor(message.author) && !message.taken_back_at && !message.page_actions && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message);
 const takenBackError = () => new InboxError("taken_back", "This message was taken back.");
 
 /** A hand-off still inside its Undo window: nobody is handed the reply yet. */
@@ -4814,12 +4820,7 @@ export class InboxStore {
         superMeta = message.super_event;
         superEventCount += Math.max(1, message.super_event.count ?? 1);
       }
-      // The person's reply is a look; the Inbox's own notes (Mark read's
-      // set-aside note, a late Undo's reopened note) are not.
-      // An action item's report (written by the Inbox after the Undo window) is not a look either, nor a routine's
-      // run divider (written on the routine's clock: an earlier run's result the person has not opened stays new),
-      // nor what a page sent (a page never answers for the person).
-      if (isPersonAuthor(message.author) && !message.page_actions && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) lastPersonSeq = seqOf(message);
+      if (isPersonLook(message)) lastPersonSeq = seqOf(message);
       if (message.author.kind === "agent") lastAgentAt = message.created_at;
       if (waitingSince === null || (askingStates && message.author.kind === "agent")) {
         const questions = this.questionsOf(message.id);
@@ -5925,7 +5926,7 @@ export class InboxStore {
     for (const message of members) {
       const seq = this.messageSeq.get(message.id) ?? 0;
       if (message.author.kind === "agent") latestAgent = Math.max(latestAgent, seq);
-      else if (!isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) lastPerson = Math.max(lastPerson, seq);
+      else if (isPersonLook(message)) lastPerson = Math.max(lastPerson, seq);
     }
     const wrote = latestAgent > 0 && lastPerson < latestAgent && (root.person_seen_seq ?? 0) >= latestAgent;
     // Every agent message but the latest stays looked at.
@@ -7372,7 +7373,7 @@ export class InboxStore {
       const message = this.messages.get(id);
       if (message?.author.kind === "agent") {
         if (throughSeq === undefined || seq <= throughSeq) latestAgent = Math.max(latestAgent, seq);
-      } else if (message && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) seen = Math.max(seen, seq);
+      } else if (message && isPersonLook(message)) seen = Math.max(seen, seq);
     }
     if (latestAgent > seen) {
       const at = this.stamp();
