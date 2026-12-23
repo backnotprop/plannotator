@@ -10,7 +10,8 @@ import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi } from '../api';
-import { failedCommentWrite, watchCommentWrites } from '../commentSaves';
+import { failedCommentWrite, noteLeftBehind, watchCommentWrites } from '../commentSaves';
+import { notSavedWords, ownWrites, saveFirst, unsavedOf, waitingWords, type ShownComment } from '../unsavedComments';
 import { useInboxQueryClient } from '../data/client';
 import { keepSavedQuestions, skipCloses, unskipAnswer, usePickSave } from '../data/actions/picks';
 import { rereadThreadFiles } from '../data/queries/files';
@@ -23,7 +24,7 @@ import { usePageLeave } from '../pageLeave';
 import { questionUploading } from '../questionUploads';
 import { useWindowOutbox } from '../windowOutbox';
 import { readCoordinators } from './coordinatorStore';
-import { carriedComments } from './passedUpComments';
+import { carriedComments, commentsWithQuestion } from './passedUpComments';
 import { PASSED_UP_READ_MS, unanswered, type PassedUpItem } from './passedUpItems';
 
 /** `left`: it did not go and stays picked, with its comments. */
@@ -31,6 +32,8 @@ export interface PassedUpSent {
   left: boolean;
   /** Nothing went: a file is still uploading into the card. */
   uploading?: true;
+  /** Why it did not go, when that is a comment of its own. */
+  line?: string;
 }
 
 export interface PassedUpAnswers {
@@ -135,6 +138,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     createDecisionSaves({
       // Skip closes the question at once and wakes no one, as on any card (an older Inbox keeps it picked for the Send).
       pick: (save) => live.current.pickSave.mutateAsync({ ...save, card: closes(`${save.messageId}/${save.key}`, save.answer) ? 'skip' : reopening.current.has(`${save.messageId}/${save.key}`) ? 'reopen' : undefined }),
+      threadOf: (id) => live.current.items.find((i) => i.id === id)?.thread_id ?? id.slice(0, id.indexOf('/')),
       known: (id) => Math.max(known.current.get(id) ?? 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0),
       onPending: setPending,
       onSaved: (id, questions) => {
@@ -196,6 +200,9 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     setSending(true);
     // A comment still on its way when Send was pressed goes with it.
     const comments = watchCommentWrites();
+    const asking = heldThread(client, threadId)?.thread ?? null;
+    const goes = (records: readonly ShownComment[]) => (asking ? commentsWithQuestion(records, asking, messageId, key) : []);
+    const savedFirst = saveFirst(threadId, goes);
     // A skip its agent was not told of: sent now, so it opens again as a draft and goes.
     const skipped = act.current.answerOf(id, card);
     if (skipped?.skipped && isClosed(id, card)) {
@@ -217,17 +224,22 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
         // A comment that was not saved is not left behind in silence.
         const thread = heldThread(client, threadId)?.thread ?? null;
         const files = (thread?.messages ?? []).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((file) => file.id));
-        if (failedCommentWrite(writes, new Set([messageId, threadId, ...files]))) return { left: true };
+        const blocked = await savedFirst;
+        if (blocked) return { left: true, line: notSavedWords(blocked) };
+        if (failedCommentWrite(ownWrites(writes, threadId), new Set([messageId, threadId, ...files]))) return { left: true };
         const carried = await carriedComments(thread, messageId, [key], writes);
-        if (!picked && carried.records.length === 0) return { left: false };
+        const waiting = goes(unsavedOf(threadId));
+        if (!picked && carried.records.length === 0) return waiting.length > 0 ? { left: true, line: waitingWords(waiting[0]!) } : { left: false };
         const revision = heldPick ? heldPick.revision + 1 : Math.max(live.current.saved.get(id)?.revision ?? 0, card.state === 'picked' ? card.revision : 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0);
         const again = lostSends.current.get(messageId);
         // Comments on a question not answered yet go alone; it stays open.
         const what = picked ? `${key}@${revision}` : `comments:${(carried.input.annotation_ids ?? []).join(',')}`;
+        const replyKey = `passed-up:${messageId}:${what}${again ? `:${again}` : ''}`;
+        noteLeftBehind(replyKey, waiting.length);
         try {
           const result = await inboxApi.reply(messageId, {
             // The same pick always has the same key, so a Send whose answer was lost, or pressed on two devices, lands once.
-            idempotency_key: `passed-up:${messageId}:${what}${again ? `:${again}` : ''}`,
+            idempotency_key: replyKey,
             words: '',
             questions: picked ? [{ key, revision }] : [],
             ...carried.input,
@@ -280,7 +292,9 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
       const at = item.id.lastIndexOf('/');
       const card = item.kind === 'question' ? heldThread(client, item.thread_id)?.thread.messages.find((m) => m.id === item.id.slice(0, at))?.questions?.find((q) => q.key === item.id.slice(at + 1)) : undefined;
       if (!card || !answered(item, card)) continue;
-      note(item.id, (await send(card).catch(() => ({ left: true }))).left ? NOT_SENT : null);
+      const sent = await send(card).catch((): PassedUpSent => ({ left: true }));
+      // Its card says a comment that was not saved by itself, until it is.
+      note(item.id, sent.left && !sent.line ? NOT_SENT : null);
     }
   };
   const act = useRef({ send, answerOf, sendPicked });

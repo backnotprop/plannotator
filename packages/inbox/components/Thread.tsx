@@ -35,6 +35,7 @@ import { RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
 import { useMessageRefRepos } from '../messageRefRepo';
 import { InboxApiError, InboxHeldError, inboxApi, type OutboxView, type TagMode, type ThreadModel } from '../api';
 import { createHeldPicks, heldPickLostWords } from '../heldPicks';
+import { typedBack } from '../typedBack';
 import { ThreadSessions } from './ThreadSessions';
 import { useSuperLine, useSwarmAddLink, useSwarmParticipants, useSwarmReply, useThreadSwarm } from '../swarm/useThreadSwarm';
 import { snoozeBackAbove } from '../snoozeBack';
@@ -119,7 +120,8 @@ import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, unsentWords } from './Dr
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
-import { ReplyDelivery } from '../parts/ReplyDelivery';
+import { askerMarks, OwnerLine, ReplyDelivery } from '../parts/ReplyDelivery';
+import { LostReply, useLostReplies } from '../parts/LostReply';
 import { shownFeed, useFloatingFoot } from '../coordinator/floatingFoot';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
@@ -151,7 +153,8 @@ import { messageFilePress } from '../thread/messageFilePress';
 import type { MessageActs } from '../parts/messageActs';
 import { useSendReply } from '../data/actions/send'; import { laterArmedAt, laterPutBackHere } from '../data/later';
 import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, replyLanded, sendErrors, unconfirmed, unconfirmedSend, UNCONFIRMED_MS, type UnconfirmedSend } from '../data/actions/sendLanded';
-import { outboxLine } from '../machines';
+import { refusalWords } from '../apiError';
+import { outboxLine, quotedPrompt } from '../machines';
 import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pendingReply';
 import { beginReply, carriedBy, replyFeed } from '../thread/replyQueue';
 import { useNextEditor } from '../thread/sendNextReply';
@@ -193,7 +196,8 @@ import { useLateVoice } from '../thread/useLateVoice';
 import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
-import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
+import { failedCommentWrite, noteLeftBehind, watchCommentWrites, withCommentWrites, withLeftBehind } from '../commentSaves';
+import { notSavedWords, editUnsaved, removeUnsaved, ownWrites, saveFirst, savedOnly, unsavedOf, useThreadComments, waitingWords } from '../unsavedComments';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf, messageAnswersOf } from '../thread/draftAnswers';
 import { optionPick, optionSetOpener } from '../thread/optionSetOpener';
@@ -373,7 +377,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Action items: Done / Can't do it into the reply draft, or taken back, through the window or, without it, straight to the server.
   const markAction = async (messageId: string, key: string, mark: ActionMark | null): Promise<boolean> => {
     let actions: InboxQuestion[] | null = null;
-    if (onAction) actions = await onAction(messageId, key, mark);
+    if (onAction) actions = await onAction(messageId, key, mark, thread.thread_id);
     else {
       try {
         ({ actions } = await inboxApi.markAction(messageId, key, mark, true));
@@ -1028,7 +1032,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const inlineImages: InboxAttachmentState[] = useMemo(() => files?.inline_images ?? [], [files]);
   /** Every file the viewer opens: the attached files and the images in the text. */
   const allFiles: InboxAttachmentState[] = useMemo(() => [...attachments, ...inlineImages], [attachments, inlineImages]);
-  const records = files?.annotations ?? [];
+  const records = useThreadComments(thread.thread_id, files?.annotations ?? NO_ANNOTATIONS);
   /** The person's own messages: their images are named "image in my … message" in the feedback (replyFileLinks.ts). */
   // Keyed on the ids, so the set stays the same object while they stay: each of the person's message bodies reads it.
   const personIdsKey = thread.messages
@@ -1519,6 +1523,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   };
   const countsByPath = useMemo(() => fileCommentCounts(fileRecords), [fileRecords]);
   const editRecord = async (record: InboxAnnotationRecord, text: string) => {
+    if (editUnsaved(record.id, { text })) return;
     try {
       const next = { ...annotationOf(record), text };
       const result = record.guide
@@ -1533,7 +1538,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   };
   const removeRecord = async (record: InboxAnnotationRecord) => {
     try {
-      await removeComment(record.id);
+      if ((await (removeUnsaved(record.id) ?? removeComment(record.id))) === false) setError('The comment was not removed.');
     } catch (cause) {
       footHeld.say(cause, 'The comment was not removed.');
     }
@@ -1567,6 +1572,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       tagNames: (ids) => ids.map((id) => tagOpts.find((o) => o.id === id)?.label ?? 'an agent'),
       // A comment on a question's prototype is filed under the option it shows (approval "inbox-question-tradeoffs").
       prototypeNames: prototypeNames(thread.messages, thread.project.root),
+      all: records,
     });
   };
 
@@ -2361,7 +2367,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         next.delete(pick.id);
         return next;
       });
-      onToastNow.current?.({ icon: 'warn', lead: heldPickLostWords(entry, machineNow.current), wrap: true });
+      onToastNow.current?.({ icon: 'warn', lead: heldPickLostWords(entry, machineNow.current, threadRef.current.messages), wrap: true });
     }
   }, [heldPicks]);
   useEffect(() => settleHeldPicks(outbox), [outbox, settleHeldPicks]);
@@ -2391,7 +2397,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    * `knownAtPick`: the question as drawn when the person answered, for a save that runs after the pane moved to
    * another thread (the thread closing saves the words waiting there).
    */
-  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean; card?: 'skip' | 'reopen' } = {}) => async (): Promise<boolean> => {
+  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean; card?: 'skip' | 'reopen' } = {}, threadId = threadRef.current.thread_id) => async (): Promise<boolean> => {
       const id = `${messageId}/${key}`;
       // Read when the save starts, never when the answer changed: the save running now raises the revision.
       const known = questionById(id) ?? knownAtPick;
@@ -2442,6 +2448,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onQuestions(messageId, result.questions, stateKept);
         return true;
       } catch (cause) {
+        const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
+        if (!newer) void typedBack(cause, { threadId, messageId }, [answer?.other, answer?.text, answer?.note]);
         if (cause instanceof InboxHeldError) {
           kept = true;
           // Queued picks on one question apply there in order: the next one goes with the revision this one makes.
@@ -2451,8 +2459,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           settleHeldPicks(outboxNow.current);
           return true;
         }
-        const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
-        // The agent replaced the question meanwhile: reading the thread again redraws it as Replaced. The words have
+        // The agent replaced the question meanwhile: reading the thread again redraws it as Replaced. The pick has
         // nowhere to go: the toast says so, and a Send stops at the stale guard, even with no answer saved on it.
         if (isSuperseded(cause)) {
           replacedSaves.current.add(id);
@@ -2464,6 +2471,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         // It went with a reply while this save waited: that reply stands, and the agent has what was saved before.
         if (cause instanceof InboxApiError && cause.code === 'question_already_sent') {
           if (answer && !newer) onToastNow.current?.({ icon: 'warn', lead: 'Pick not saved. That question was already sent, so your last change did not go.', wrap: true });
+          await onChanged();
+          return true;
+        }
+        // A card whose key the Inbox does not know: no pick can ever land, so it is not owed (a Send must not stop on it
+        // forever); the toast says where the answer can still go.
+        if (cause instanceof InboxApiError && cause.code === 'question_not_found') {
+          if (answer && !newer) onToastNow.current?.({ icon: 'warn', lead: `Pick not saved: ${refusalWords(cause.code, cause.raw, cause.message, known && quotedPrompt(known.prompt))} Answer it with Reply instead.`, wrap: true });
           await onChanged();
           return true;
         }
@@ -3025,6 +3039,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     /** Opens the line of saves again once this Send's replies have left. */
     let releasePicks: (() => void) | null = null;
     const commentWrites = watchCommentWrites();
+    const savedFirst = saveFirst(sendThread, (all) => all);
     try {
       // A Done or a note under an action item still on its way (a note saves on leaving its field): answered first.
       await actionSavesSettled();
@@ -3128,12 +3143,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // the Send, so the reply never goes without a comment the person made (or with one they removed).
       const writes = await commentWrites.settled();
       const ours = new Set([current.thread_id, ...current.messages.map((m) => m.id), ...allFiles.map((a) => a.id), ...records.map((r) => r.id)]);
-      const failed = failedCommentWrite(writes, ours);
+      const blocked = await savedFirst;
+      if (blocked) return fail(notSavedWords(blocked));
+      const failed = failedCommentWrite(ownWrites(writes, current.thread_id), ours);
       if (failed) {
         fail(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
         return;
       }
-      const pendingAnnotations = withCommentWrites(records, writes, current.thread_id);
+      const pendingAnnotations = withCommentWrites(savedOnly(records), writes, current.thread_id);
       const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null || !!handingTo; // a hand-off goes with no words too
       // One reply per session, its picks, skips and action items in the draft. The latest agent message rides
       // last only to carry the words, the annotations and the pasted files; with none, a target with nothing to
@@ -3150,7 +3167,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // A comment on another session's message rides a reply to that message (routeSendAnnotations).
       const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0 || shipping !== null || !!handingTo, planMessageOf(planMark, current.messages));
       if (targets.length === 0) {
-        setError('Write a reply or pick an answer first.');
+        setError(unsavedOf(current.thread_id).length > 0 ? waitingWords(current) : 'Write a reply or pick an answer first.');
         return;
       }
       /** One request of this Send: its target, the key it keeps across retries, its comments, and where it goes. */
@@ -3241,6 +3258,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // The tiles this Send carries, by the uploads its requests carry: a file pasted while it is in flight stays.
       sentUploads = requests.flatMap((r) => r.input.uploads ?? []);
       total = requests.length;
+      noteLeftBehind(requests.at(-1)!.input.idempotency_key, unsavedOf(current.thread_id).length);
       drawing.carries(requests.at(-1)!.input.idempotency_key, preview.answers.length ? pendingReply(here() ? threadRef.current : current, drawnWords, new Map(), [], authors.nameOf, undefined, undefined, previewTo) : undefined);
       /** The reply that handed the thread over (approval "inbox-tag-handoff"), for the toast's Undo. */
       let handedReply: InboxMessageWire | null = null;
@@ -3468,8 +3486,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // stopped before it took it (after the asker grace). Read every few seconds while the reply waits.
   const { model: pendingLive, load: loadPendingLive } = useLiveSessions(thread.thread_id, recipientSession, waitingOnWake, 3_000, parked);
   const undelivered = !!lastTo && !last.delivery && ((pendingLive?.asker?.session === lastTo.session && pendingLive.asker.live === false) || lastTo.host === INBOX_ASSISTANT_WAITING_HOST); // the Inbox assistant's could-not-place: no session will ever take it
-  // Taken by that session's connection, which stopped while delivering it: that session never gets it, so it may move.
-  const stuck = !!replySession && !last.delivery && pendingLive?.asker?.session === replySession && pendingLive.asker.stuck?.includes(last.id) === true;
+  // Taken by that session's connection, which stopped while delivering it (it may move), or taken with no turn started (Try again).
+  const { stuck, noTurn } = askerMarks(pendingLive, replySession, last);
+  useLostReplies(thread.messages, row, onChanged, unfold);
   const recipientConnection = pendingLive?.asker?.session === recipientSession ? pendingLive?.asker?.connection : undefined;
   const ackConnection = ackWaiting && !replySession && pendingLive?.asker?.session === ackSession ? pendingLive.asker.connection : undefined;
   // A reply that tags agents (approval "inbox-tag-agents", Lines): one line per tagged session, each with
@@ -3484,7 +3503,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
   const tagLines = replyTagLines(last, lastTags, (tag) => authors.sessionName(tag.session), (tag) => tagName(tag, ownerHost, replySession), tagConnections, whenTime);
   const lineInputs = {
-    time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
+    time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, noTurn, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
     ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
   };
   const deliveredNow: DeliveryLine | null =
@@ -3517,7 +3536,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     ? null
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
-      : waitTogether(deliveredNow, waitingAlso, recipientConnection);
+      : waitTogether(deliveredNow && { ...deliveredNow, text: withLeftBehind(last.idempotency_key, deliveredNow.text) }, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -3769,7 +3788,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    */
   const composerShown = !!file && shownFull && !resolved;
   const recovery = !box.open && voice.view.kept && !lateMiss;
-  const lineError = error ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
+  const notSaved = records.find((r) => r.unsaved === 'failed');
+  const lineError = error ?? (notSaved ? notSavedWords(notSaved) : null) ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
   const lateMissActions = (recovery || lateMiss) && (
     <VoiceRecoveryActions threadId={thread.thread_id} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
   );
@@ -4320,7 +4340,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
   const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
     sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
-  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} threadId={thread.thread_id} />;
+  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} messages={thread.messages} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} threadId={thread.thread_id} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} projectFolder={thread.project.root_shown ?? thread.project.root} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { launch: launched!.id, rex: inboxLaunchInRex(launched!), opens: thread.agent_opens === true, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
@@ -4409,7 +4429,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const next = useNextEditor({
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
     pending, saves: pickQueue, nameOf: authors.nameOf, toEnd, linked: !!machine, skillFilter,
-    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : tagOpts, mode: sendMode, typedTags,
+    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : [...tagOpts, ...seenTags.values()], mode: sendMode, typedTags,
     recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host ?? undefined } : undefined,
     draw: drawSend, post: sendReply.mutateAsync, onSentRead, onChanged, hasSend, outbox, setError, emptied: () => void (!coordinatorChat && !boxAway.hide() && !replyText.get().trim() && setBox({ open: false, text: '' })),
     blocked: voice.busy || voice.others.busy || questionUploading(thread.thread_id),
@@ -5055,27 +5075,21 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
-                    {delivered && (<li data-tag-line={replySession ?? ''} data-delivery={delivered.state} data-owner="">
-                      <HostMark host={ownerHost} agent={replySession} noStatus />
-                      <DeliveryLineText line={delivered} words={delivered.wait && <UndeliveredText wait={delivered.wait} name={ownerLineName} />}>
-                        {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
-                        {delivered.sendNow && <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>Send now</button>}
-                      </DeliveryLineText>
-                    </li>)}
+                    {delivered && <OwnerLine host={ownerHost} session={replySession} name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow} sendNow={sendNow} />}
                     {tagLines.map(({ tag, name, line }) => (
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
                         <HostMark host={tag.host} agent={tag.session} noStatus />
                         {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <DeliveryLineText line={line} />}
-                        {line.sendNow && (
+                        {(line.sendNow || line.noTurn) && (
                           <button
                             type="button"
                             className="ib-sendnow"
                             data-send-now={tag.session}
-                            aria-label={`Send now to ${name}`}
+                            aria-label={line.noTurn ? `Try again with ${name}` : `Send now to ${name}`}
                             disabled={tagSendNow?.id === last.id && tagSendNow.session === tag.session && tagSendNow.busy}
                             onClick={() => void sendTagNow(tag.session)}
                           >
-                            Send now
+                            {line.noTurn ? 'Try again' : 'Send now'}
                           </button>
                         )}
                       </li>
@@ -5084,11 +5098,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
+                {message !== last && message.no_turn?.map((session) => { const tag = message.tags?.find((t) => t.session === session); return <LostReply key={session} id={message.id} session={tag ? session : null} name={tag ? tagName(tag, null, null) : message.to ? toName(message, message.to) : recipientName(askedBy(message))} time={whenTime} changed={onChanged} />; })}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                {message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.noTurn || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && (delivered?.wait || delivered?.noTurn))) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
                   <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
                     sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}
@@ -5111,7 +5126,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   />
                 )}
                 {/* A launched agent that is gone: the reply waiting on it can move, addressed to it or answering it. */}
-                {message === last && (shownRun ? shownRun.state === 'missing' && waitingCanMove : delivered?.state === 'undelivered' || !!delivered?.inboxOff) && lastTo && (
+                {message === last && (shownRun ? shownRun.state === 'missing' && waitingCanMove : (delivered?.state === 'undelivered' && !delivered.noTurn) || !!delivered?.inboxOff) && lastTo && (
                   <SendToAnotherSession
                     messageId={last.id}
                     stuck={delivered?.stuck === true}

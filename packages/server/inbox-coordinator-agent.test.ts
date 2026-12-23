@@ -607,11 +607,17 @@ describe("coordinator asks", () => {
       expect(check.json.check).toEqual([{ key: "mac", kind: "landed", detail: "its threads are finished: msg_led merged #12", times: 0 }]);
       expect(check.text).toContain('mac "Test on a Mac": its threads are finished: msg_led merged #12.');
       expect((await call({ verb: "asks" }))!.json.text).toContain("[check: landed]");
-      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).toBe("Kept mac open: Waits for the release. It is named again when something new happens.");
+      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).toBe('Kept mac open: Waits for the release. It is named again when something new happens.\n--keep is not shown on the Goal page. To set what the person sees: plannotator inbox coordinator ask mac --now "…"');
       expect((await call({ verb: "asks", check: true }))!.json.json.check).toEqual([]);
       expect((await call({ verb: "asks" }))!.json.text).not.toContain("[check");
       // Kept across a restart: the file holds it.
       expect(createInboxCoordinators(dir).get(id)!.asks![0]!.kept).toMatchObject([{ fact: "landed:msg_led", why: "Waits for the release." }]);
+    });
+
+    test("keep omits the --now reminder when the goal already has a --now line", async () => {
+      const { call } = setup({ goalFacts: merged });
+      await call({ ...create, state: "in-progress", threads: ["msg_led"], now: "Waiting for the next desktop build." });
+      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).toBe("Kept mac open: Waits for the release. It is named again when something new happens.");
     });
 
     test("the answer after completing a named goal no longer marks it to check", async () => {

@@ -364,7 +364,7 @@ export function AttachmentTiles({
   const allTiles = coordinator ? attachments.filter((a) => readInboxAttachmentKind(a.kind) !== 'image') : attachments;
   // Pictures the message's page draws: behind the line until it is opened.
   const folds = drawn !== null && drawn.size > 0;
-  const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id);
+  const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id) || approvalShown(a) === 'waiting';
   const tiles = allTiles.filter(shown);
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (

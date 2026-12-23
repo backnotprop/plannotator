@@ -169,7 +169,9 @@ describe("the tag, recorded on the thread's computer", () => {
     const { far, asked } = studio([laptop.link]);
     await far.rows(asked.thread_id, null, new Set());
     const local = () => [];
-    expect(() => far.targets([{ session: "ses_gone", machine: LAPTOP }], local)).toThrow(expect.objectContaining({ code: "session_not_live" }));
+    expect(() => far.targets([{ session: "ses_gone", machine: LAPTOP, mode: "add", label: "Pi" }], local, true)).toThrow(expect.objectContaining({ code: "session_not_live", message: expect.stringContaining("Pi is not running any more") }));
+    // Tagged plainly, it goes out all the same, as one that is not woken.
+    expect(far.targets([{ session: "ses_gone", machine: LAPTOP, host: "pi", label: "Pi" }], local, true)).toEqual([{ host: "pi", session: "ses_gone", label: "Pi", wakes: false, ended: true, machine: LAPTOP }]);
     expect(() => far.targets([{ session: "ses_old", machine: LAPTOP }], local)).toThrow(expect.objectContaining({ code: "tag_needs_update" }));
     // A tag naming this computer itself is this computer's.
     const seen: unknown[] = [];

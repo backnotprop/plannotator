@@ -8,7 +8,7 @@ import { formatCount } from '@plannotator/core/inbox-format';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { inboxAgentsNow, withPastCap } from './agentsList';
 import { apiGet, apiPost, inboxApi, InboxApiError, InboxHeldError, type OutboxView, type ThreadModel } from './api';
-import { sendReadMs } from './apiWrite';
+import { SEND, sendReadMs } from './apiWrite';
 import { eachRow } from './bulkWrites';
 import { threadOfMessage } from './forwardThread';
 import { inboxUrl } from './inboxUrl';
@@ -43,7 +43,7 @@ async function tell(row: InboxListRow, machine: string | null, words: string): P
   // Send just these words. No automatic #tags or notes about open questions, no draft, picks or comments.
   const answer = await apiPost<{ reply: unknown }>(inboxUrl(`/messages/${encodeURIComponent(target.to)}/reply`, undefined, machine), {
     idempotency_key: newUuid(), words, author_only: true, questions: [], seen_through_seq: target.seq,
-  }, { within: true });
+  }, SEND);
   return answer.reply ? success('tell') : skipped('No reply was sent');
 }
 

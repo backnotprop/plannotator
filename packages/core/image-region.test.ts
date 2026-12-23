@@ -12,6 +12,7 @@ import {
   imageRegionFileName,
   imageRegionLocationLines,
   imageRegionSize,
+  isImagePin,
   MAX_IMAGE_REGION_SRC_LENGTH,
   parseImageRegion,
 } from './image-region';
@@ -74,6 +75,13 @@ describe('what the agent and the cards are told', () => {
     expect(imageRegionLocationLines(parseImageRegion({ ...REGION, sourceLine: null })!)).toBe(
       'Image: figures/status-colors.png\nRegion: x=1820 y=380 w=420 h=160 (of 3664×1453)',
     );
+  });
+
+  test('a pin is one pixel, told as the exact point', () => {
+    const pin = parseImageRegion({ ...REGION, box: { x: 812, y: 344, w: 1, h: 1 } })!;
+    expect(isImagePin(pin.box)).toBe(true);
+    expect(isImagePin(REGION.box)).toBe(false);
+    expect(imageRegionLocationLines(pin)).toBe('Image: figures/status-colors.png (line 63)\nPoint: x=812 y=344 (of 3664×1453)');
   });
 
   test('the file name a card shows', () => {

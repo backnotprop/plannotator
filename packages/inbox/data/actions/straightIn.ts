@@ -9,10 +9,9 @@
  * and the phone follow it (`event: capabilities` names it when it changes, capabilities.ts). Turned on by the switch
  * (components/StraightInRow.tsx) or by the line's one-time tip (app/heldTip.tsx), both through `saveStraightIn`.
  */
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef } from 'react';
 import { post, type SettingsModel } from '../../api';
 import { inboxUrl } from '../../inboxUrl';
-import { holdView, restoreView, type ViewHold } from '../../holdView';
 
 type WithStraightIn = { straight_in?: { on?: unknown } };
 
@@ -51,33 +50,17 @@ export function setStraightInShower(next: (() => void) | null): void {
   shower = next;
 }
 
-/** The list's groups, as InboxList holds them (listGroups.ts `useListGroups`). */
-/**
- * InboxList's part of a straight-in arrival, as its Show (InboxList `showNew`): the reader never moves (holdView.ts:
- * browser scroll anchoring cannot be relied on).
- * `arrive`: what else Show does there (Agents opens the agents the rows land under).
- * The view is noted as the read is taken; the commit that draws the rows puts it back before App's slide is measured.
- */
-export function useStraightInShow(body: RefObject<HTMLElement | null>, arrive: () => void): void {
+/** InboxList's part of a straight-in arrival, as its Show (InboxList `showNew`), said as the read is taken, before its rows are drawn. */
+export function useStraightInShow(arrive: () => void): void {
   const now = useRef(arrive);
   now.current = arrive;
-  const pending = useRef<{ hold: ViewHold | null } | null>(null);
   useEffect(() => {
-    const mine = () => {
-      pending.current = { hold: body.current ? holdView(body.current) : null };
-      now.current();
-    };
+    const mine = () => now.current();
     setStraightInShower(mine);
     return () => {
       if (shower === mine) shower = null;
     };
-  }, [body]);
-  useLayoutEffect(() => {
-    const was = pending.current;
-    if (!was) return;
-    pending.current = null;
-    if (was.hold && body.current) restoreView(body.current, was.hold);
-  });
+  }, []);
 }
 
 /** App's settings take a saved answer through this (set where App runs `useSettingsSaves`). */

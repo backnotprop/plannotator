@@ -8,23 +8,25 @@
  * a toast, a copy that fails saying so, Mark read and Archive with the
  * row's own toasts, Move back on a row marked read, Escape putting focus
  * back on the row, the row's muted background while the menu is open, a
- * touch never opening it, and Copy thread reading a thread that is not open
- * and copying its Markdown.
+ * touch never opening it, Copy thread reading a thread that is not open
+ * and copying its Markdown, and Rename thread… keeping its name field focused
+ * when the row's thread is open already (the menu's close leaves focus there).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
-import { listFilled } from './listFilled.fixtures';
 import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
+import { tallList } from '../../tests/helpers/tall-list';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -109,8 +111,10 @@ afterAll(async () => {
   dir = null;
 });
 
+let shortList = () => {};
 beforeEach(() => {
   if (!hasDom) return;
+  shortList = tallList();
   ids = worlds.shift()!;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -150,6 +154,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  shortList();
   setSystemTime();
   act(() => root?.unmount());
   host?.remove();
@@ -511,7 +516,6 @@ test.skipIf(!hasDom)('focus was elsewhere: Escape, Copy and Tab each put it on t
 
 test.skipIf(!hasDom)('Archive with no thread open: only that row leaves, at once; every other row keeps its order; Undo puts it back in its slot and opens nothing', async () => {
   await renderApp();
-  await listFilled();
   await focusElsewhere();
   const listed = () => [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
   const order = listed();
@@ -886,4 +890,31 @@ test.skipIf(!hasDom)('with a thread open, Snooze by keyboard from another row: f
   await snoozeTomorrow(`[data-row-menu="${ids.waiting}"]`);
   await until(() => !rowButton(ids.waiting), 'the row to leave');
   await until(() => document.activeElement === rowButton(next), 'focus on the row in its slot');
+});
+
+test.skipIf(!hasDom)("Rename thread… from the row of the open thread turns its bar's title into a field that keeps focus; Enter saves the name", async () => {
+  await renderApp(`#thread=${ids.waiting}`);
+  await until(() => !!document.querySelector('section.ib-pane'), 'the thread');
+  await openMenu(ids.waiting);
+  await choose('rename');
+  const field = () => document.querySelector<HTMLInputElement>('section.ib-pane [data-renaming] input[data-project-name-field]');
+  await until(() => !!field(), 'the name field');
+  const input = field()!;
+  // The menu's close must leave focus on the field: putting it back on the row blurs the field and cancels the rename.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 100));
+  });
+  expect(field()).toBe(input);
+  expectFocusOn(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Rollback drill');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await until(() => !field(), 'the field to close');
+  expect(posted.some((p) => p.path === `/api/inbox/threads/${ids.waiting}/name` && p.body.name === 'Rollback drill')).toBe(true);
+  await until(() => document.querySelector('section.ib-pane [data-header-subject]')?.textContent?.includes('Rollback drill') === true, 'the name in the bar');
+  await until(() => rowButton(ids.waiting)?.textContent?.includes('Rollback drill') === true, 'the name on the row');
 });

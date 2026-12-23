@@ -111,7 +111,7 @@ export const startWithdrawn = (message: InboxMessageWire): boolean => !!message.
 
 /**
  * How a thread opens: a message is shown in full when it is new since the
- * last look, holds a pick not yet sent, was withdrawn, or is the last message; every other
+ * last look, holds a pick not yet sent or a file that waits for approval, was withdrawn, or is the last message; every other
  * message folds. A one-message thread folds nothing (it looks as it always
  * did), and so does a thread whose seqs are unknown (an older Inbox: the
  * window cannot tell what was read).
@@ -147,7 +147,7 @@ export function planFolds(messages: readonly InboxMessageWire[], fresh: Readonly
     early = [];
   };
   messages.forEach((message, index) => {
-    const pick = holdsUnsentPick(message) || holdsRunCard(message) || startWithdrawn(message);
+    const pick = holdsUnsentPick(message) || message.approval_waits === true || message.no_turn !== undefined || holdsRunCard(message) || startWithdrawn(message);
     if (many && index >= firstNew && index < newestFrom) {
       flush();
       if (pick) {

@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { inboxHasUnsent, inboxRowArchived, type InboxListRow, type InboxReplyDraftRow } from '@plannotator/core/inbox-types';
+import { inboxRowAfterDraft } from '@plannotator/core/inbox-list';
 import type { ListModel } from '../../api';
 import type { DraftsModel } from '../queries/drafts';
 import { inboxKeys } from '../keys';
@@ -47,7 +48,7 @@ export function applyDraftList(list: ListModel, row: InboxReplyDraftRow): ListMo
     const old = rows[i]!;
     const copy = rows.slice();
     const acted = row.acted_at && (!old.acted_at || row.acted_at > old.acted_at) ? row.acted_at : old.acted_at;
-    copy[i] = { ...old, unsent: row.unsent, section: row.section, unread: row.unread, session_ended: row.session_ended, acted_at: acted };
+    copy[i] = { ...inboxRowAfterDraft(old, row), acted_at: acted };
     sources.set(copy[i]!, beforeDrafts(old));
     changed = true;
     return copy;

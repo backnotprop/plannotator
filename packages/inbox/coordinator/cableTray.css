@@ -76,7 +76,7 @@
   box-shadow: inset 0 2px 4px var(--shade), 0 1px var(--shine); overflow: hidden;
 }
 .ib-co-count b { grid-area: 1/1; font-weight: 580; height: 100%; display: grid; place-items: center; }
-.ib-co-count b + b { opacity: 0; }
+.ib-co-count > b:where(:not(:first-of-type)) { opacity: 0; }
 .ib-co-tree [data-ask] .ib-co-cable { --wire: #f3ac3a; --edge: #9c6119; }
 .ib-co-tree [data-ask] small { color: color-mix(in srgb, var(--warning) 78%, var(--foreground)); }
 .ib-co-tree [data-ask] .ib-co-count { color: color-mix(in srgb, var(--warning) 85%, var(--foreground)); background: color-mix(in srgb, var(--warning) 10%, var(--bed)); }

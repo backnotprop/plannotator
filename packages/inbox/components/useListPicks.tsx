@@ -92,7 +92,7 @@ export function useListPicks(input: ListPicksInput) {
     scope.current = input.scope;
     leave();
   }, [input.scope, leave]);
-  /** The rows that can be picked in the list's order, those a phone has not drawn yet too (phoneRowMount.tsx), for a Shift press's range. */
+  /** The rows that can be picked in the list's order, those not drawn too, for a Shift press's range. */
   const order = () => listRowOrder(body.current).filter((id) => listed.has(id));
   const drawnIds = [...(input.drawn ?? []), ...sections.filter((section) => isOpen(section.id)).flatMap((section) => section.threads.map((row) => row.thread_id))];
   const remaining = new Set(picks.picked);
