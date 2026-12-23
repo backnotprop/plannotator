@@ -1036,7 +1036,8 @@ export interface InboxMessage {
   /**
    * The person's reply in a coordinator's chat that only answers questions standing for its workers' (`InboxStandIn`):
    * the answers went to those agents, so it wakes nobody. The coordinator reads it in its chat and hears of the answers
-   * with its next batch. Additive.
+   * with its next batch. Also the message that gave a Board card to an agent that never took it, once the card went to
+   * another and the message can't leave its thread. Additive.
    */
   passed_on?: true;
   /**

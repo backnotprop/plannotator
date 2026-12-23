@@ -381,6 +381,8 @@ export interface InboxCard {
   route?: InboxCardRoute | null;
   /** It was given to an agent that never got it, so it is back in its column. Cleared by the next give or move. */
   unsent?: InboxCardUnsent | null;
+  /** The message that gave it, still in its thread and still owed to that agent though the card went back: the card is that agent's again once it takes it. */
+  owed?: { thread_id: string; message_id: string } | null;
   /** The card came from another linked computer when it was sent to an agent there (InboxCardMovedFrom). */
   moved_from?: InboxCardMovedFrom | null;
   /** The card went to another linked computer: it is on no Board here, and a write to it is refused with where it is now. */
@@ -430,8 +432,6 @@ export interface InboxCardUnsent {
   at: string;
   to: InboxCardRouteTo;
   thread_id: string;
-  /** The message that did not reach it, while it still stands in its thread. */
-  message_id?: string;
   why: string | null;
 }
 

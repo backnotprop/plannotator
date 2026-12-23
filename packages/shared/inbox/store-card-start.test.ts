@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxCardCarried, inboxCardOldIds, inboxCardsTwice, inboxId, type InboxAuthor, type InboxCard } from "@plannotator/core/inbox-types";
+import { InboxError } from "./schema";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
@@ -293,4 +294,150 @@ describe("a card its agent has not picked up", () => {
     expect(() => again.setCardRoute(card.id, { to: to("ses_b"), instead: key }, PERSON)).toThrow(/given already/);
     expect(again.card(card.id)!.sent!.to).toMatchObject({ session: "ses_a" });
   });
+});
+
+describe("the card is with whoever has the message that gave it", () => {
+  const START = "Do it.";
+  /** A card given to A, whose session then ended before it took the message; `why` its message stays. */
+  function cameBack(why: "a later message" | "an older Inbox") {
+    const w = world();
+    const live = new Set(["ses_a", "ses_b", "ses_c"]);
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: (session) => live.has(session) });
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    if (why === "a later message") later(w.store, sent.thread_id, "ses_a", "k2");
+    else asOlder(w.store, card.id);
+    live.delete("ses_a");
+    expect(w.store.returnUnsentCards(() => null)).toBe(1);
+    expect(w.store.card(card.id)).toMatchObject({ column: "todo", agent: AGENT, sent: null });
+    live.add("ses_a");
+    return { ...w, id: card.id, first: sent.thread_id };
+  }
+  const later = (store: InboxStore, thread: string, session: string, key: string) => store.sendNewMessage(thread, { body: "And the tests.", to: { host: "claude-code", session }, idempotency_key: key });
+  const asOlder = (store: InboxStore, id: string) => {
+    const { message_id: _id, ...sent } = store.card(id)!.sent!;
+    (store as unknown as { appendCard(card: InboxCard, at: string): void }).appendCard({ ...store.card(id)!, sent }, sent.at);
+  };
+  /** The session's connection takes all that waits for it. */
+  const takes = (store: InboxStore, session: string) => {
+    for (const one of store.pendingReplies(session)) if (store.handover.hand(one, session, "poll")) store.recordDelivery(one.id, { host: "claude-code", session });
+  };
+  const give = (store: InboxStore, id: string, session: string, project: string) => {
+    const card = store.card(id)!;
+    const { key } = store.setCardRoute(id, { to: to(session), ...(card.sent ? { sent: card.sent.at } : {}), ...(card.route ? { instead: card.route.key } : {}) }, PERSON).route!;
+    store.checkCardGive({ id, key });
+    store.cardGiven({ id, key }, store.startPersonThread({ project_id: project, body: START, to: { host: "claude-code", session }, idempotency_key: `card-start:${key}` }).message);
+  };
+  const owes = (store: InboxStore, session: string) => store.pendingReplies(session).filter((m) => m.body === START).length;
+
+  for (const why of ["a later message", "an older Inbox"] as const) {
+    test(`kept for ${why}: the same session comes back and takes it, and the card is its again`, () => {
+      const w = cameBack(why);
+      expect(w.store.handover.hand(w.store.message(w.first)!, "ses_a", "poll")).toBe(true);
+      expect(w.store.card(w.id)).toMatchObject({ column: "in_progress", unsent: null, sent: { message_id: w.first, to: { session: "ses_a" } } });
+      expect(() => give(w.store, w.id, "ses_b", w.project.id)).toThrow(/already/);
+      expect(owes(w.store, "ses_b")).toBe(0);
+    });
+
+    test(`kept for ${why}: given to another first, the one that comes back gets no start message`, () => {
+      const w = cameBack(why);
+      give(w.store, w.id, "ses_b", w.project.id);
+      takes(w.store, "ses_a");
+      expect(w.store.message(w.first)!.delivery ?? null).toBeNull();
+      expect([owes(w.store, "ses_a"), owes(w.store, "ses_b")]).toEqual([0, 1]);
+      expect(w.store.card(w.id)!.sent!.to).toMatchObject({ session: "ses_b" });
+      // What the person wrote after it still arrives.
+      if (why === "a later message") expect(w.store.threadMessages(w.first).map((m) => [m.body, !!m.delivery])).toEqual([[START, false], ["And the tests.", true]]);
+    });
+  }
+
+  test("a delivery recorded with no hold before it brings the card back too", () => {
+    const w = cameBack("a later message");
+    w.store.recordDelivery(w.first, { host: "claude-code", session: "ses_a" });
+    expect(w.open().card(w.id)).toMatchObject({ column: "in_progress", sent: { to: { session: "ses_a" } } });
+  });
+
+  test("given by an older Inbox and sent on to another session: the card goes with it", () => {
+    const w = world();
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    asOlder(w.store, card.id);
+    w.store.readdressMessage(sent.thread_id, { host: "codex", session: "ses_c" });
+    expect(w.store.card(card.id)).toMatchObject({ column: "in_progress", agent: { session: "ses_c" }, sent: { message_id: sent.thread_id, to: { session: "ses_c" } } });
+  });
+
+  // Every two changes, in both orders, from each way a card can be given. What regresses: any new way for a message to
+  // change hands that leaves the card with someone else, or two agents owed one card.
+  const SESSIONS = ["ses_a", "ses_b", "ses_c"];
+  type Walk = { store: InboxStore; id: string; project: string; live: Set<string>; n: number; first: string };
+  const start = (w: Walk) => w.store.card(w.id)!.sent?.thread_id ?? w.first;
+  const CHANGES: Record<string, (w: Walk) => void> = {
+    "A holds it": (w) => void w.store.pendingReplies("ses_a").forEach((m) => w.store.handover.hand(m, "ses_a", "poll")),
+    "A asks": (w) => w.store.handover.asked(w.store.pendingReplies("ses_a"), "ses_a"),
+    "A takes it": (w) => takes(w.store, "ses_a"),
+    "B takes it": (w) => takes(w.store, "ses_b"),
+    "C takes it": (w) => takes(w.store, "ses_c"),
+    "A goes": (w) => (w.live.delete("ses_a"), void w.store.returnUnsentCards(() => null)),
+    "A comes back": (w) => (w.live.add("ses_a"), void w.store.returnUnsentCards(() => null)),
+    "B goes": (w) => (w.live.delete("ses_b"), void w.store.returnUnsentCards(() => null)),
+    "a later message": (w) => void later(w.store, start(w), "ses_a", `later-${(w.n += 1)}`),
+    "the thread's Take back": (w) => void w.store.takeBack(start(w)),
+    "the card's Take back": (w) => void w.store.unsendCard(w.id, w.store.card(w.id)!.sent?.at, PERSON),
+    "sent on to C": (w) => void w.store.readdressMessage(start(w), { host: "codex", session: "ses_c" }),
+    "the first sent on to C": (w) => void w.store.readdressMessage(w.first, { host: "codex", session: "ses_c" }),
+    "given to A": (w) => give(w.store, w.id, "ses_a", w.project),
+    "given to B": (w) => give(w.store, w.id, "ses_b", w.project),
+    "moved to Todo": (w) => void w.store.updateCard(w.id, { by: PERSON, column: "todo" }),
+    "moved to Backlog": (w) => void w.store.updateCard(w.id, { by: PERSON, column: "backlog" }),
+    "done": (w) => void w.store.updateCard(w.id, { by: PERSON, column: "done" }),
+  };
+  const FROM: Record<string, (w: Walk) => void> = {
+    given: () => {},
+    "given, with a later message": (w) => CHANGES["a later message"]!(w),
+    "given by an older Inbox": (w) => asOlder(w.store, w.id),
+    "came back with its message kept": (w) => (CHANGES["a later message"]!(w), CHANGES["A goes"]!(w)),
+    "came back from an older Inbox": (w) => (asOlder(w.store, w.id), CHANGES["A goes"]!(w)),
+  };
+  function wrong(w: Walk): string | null {
+    const { store } = w;
+    const card = store.card(w.id)!;
+    const starts = store.listRows().flatMap((row) => store.threadMessages(row.thread_id)).filter((m) => m.body === START && !m.passed_on).sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const has = (m: (typeof starts)[number]) => !!m.delivery || !!store.handover.holder(m);
+    const owed = SESSIONS.filter((session) => owes(store, session) > 0);
+    if (owed.length > 1) return `owed to ${owed.join(" and ")}`;
+    const last = starts.at(-1);
+    if (card.sent && last?.to?.session !== card.sent.to.session) return `the card is with ${card.sent.to.session}, its message with ${last?.to?.session}`;
+    if (card.sent && card.agent?.session !== card.sent.to.session) return `it shows ${card.agent?.session}, and was given to ${card.sent.to.session}`;
+    if (!card.sent && last && has(last) && card.column !== "done") return `${last.to!.session} has it, and the card has nobody`;
+    return null;
+  }
+
+  test("after every two changes of its message the card shows the agent that has it, and one agent at most is owed it", () => {
+    const bad: string[] = [];
+    for (const [from, set] of Object.entries(FROM)) {
+      for (const one of Object.keys(CHANGES)) {
+        for (const two of Object.keys(CHANGES)) {
+          const base = world();
+          const card = made(base);
+          const live = new Set(SESSIONS);
+          base.store.setDeliveryPresence({ connection: () => null, askerLive: (session) => live.has(session) });
+          const w: Walk = { store: base.store, id: card.id, project: base.project.id, live, n: 0, first: send(base, card.id, "ses_a", "k1").sent!.thread_id };
+          set(w);
+          for (const change of [one, two]) {
+            try {
+              CHANGES[change]!(w);
+            } catch (cause) {
+              if (!(cause instanceof InboxError)) throw cause;
+            }
+            const why = wrong(w);
+            if (why) {
+              bad.push(`${from} > ${one}${change === one && one !== two ? "" : ` > ${two}`}: ${why}`);
+              break;
+            }
+          }
+        }
+      }
+    }
+    expect([...new Set(bad)]).toEqual([]);
+  }, 120_000);
 });
