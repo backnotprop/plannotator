@@ -82,7 +82,7 @@ esac
   await fetch(`${new URL(url).origin}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
 });
 
-test.afterAll(removeInboxScratch);
+test.afterAll(() => removeInboxScratch());
 
 test('pair an environment; its sessions are agents; a reply wakes the one it is for, once; a message to the pairing starts one session', async ({ browser }) => {
   test.setTimeout(240_000);
