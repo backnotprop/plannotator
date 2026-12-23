@@ -377,14 +377,19 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
 });
 
 test("1b. a thread opened again draws at once with the news that came meanwhile, here and on Laptop; a pick, unsent words and an open file outlive its copy", async () => {
+  test.setTimeout(150_000);
   const words = 'Hold the tide sync until noon';
   const ownProject = join(studio.root, 'code', 'fern-api');
   const others: string[] = [];
   for (let i = 0; i < 5; i++) others.push(String((await own.send({ project_path: ownProject, subject: `Gateway check ${i}`, body: 'Nothing to do.' })).thread_id));
   // New threads wait behind one line until the person asks for them.
   await page.getByRole('button', { name: /new threads from Claude Code/ }).click();
-  // As the browser freezes a hidden tab: the window lets go of all but its last few threads.
+  // As the browser freezes a hidden tab: the window lets go of all but its last few threads, and of its news stream.
   const freeze = () => page.evaluate(() => void document.dispatchEvent(new Event('freeze')));
+  const resume = async () => {
+    await page.evaluate(() => void document.dispatchEvent(new Event('resume')));
+    await page.waitForTimeout(2_000);
+  };
   for (const [thread, on, agent, project, news] of [[ownThread, studio, own, ownProject, 'The gateway limit is now 200.'], [far.harbor.thread, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
     writeFileSync(join(project, 'plan.md'), '# The plan for noon\n');
     await agent.send({ project_path: project, reply_to: thread, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::', attachments: ['plan.md'] });
@@ -402,14 +407,14 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     await expect(noon.locator('input')).toBeChecked();
     await openFromList(page, others[0]!, `thread=${others[0]}`);
     await expect(pane).toHaveCount(0);
-    await agent.send({ project_path: project, reply_to: thread, body: news });
-    // The row keeps naming the waiting question, so nothing on screen says the news reached the copy.
-    await expect.poll(async () => JSON.stringify(await read(on, `/api/inbox/threads/${thread}`)).includes(news), { timeout: 20_000 }).toBe(true);
-    await page.waitForTimeout(2_000);
     await page.evaluate(() => {
       const now = Date.now;
       Date.now = () => now() + 6 * 60_000;
     });
+    await agent.send({ project_path: project, reply_to: thread, body: news });
+    // The row keeps naming the waiting question, so nothing on screen says the news reached the copy.
+    await expect.poll(async () => JSON.stringify(await read(on, `/api/inbox/threads/${thread}`)).includes(news), { timeout: 20_000 }).toBe(true);
+    await page.waitForTimeout(2_000);
     let release = () => {};
     const held = new Promise<void>((done) => (release = done));
     let asked = 0;
@@ -443,6 +448,7 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     await expect(noon.locator('input')).toBeChecked();
     await openReply();
     await expect(reply).toHaveValue(words);
+    await resume();
 
     const model = await read<{ thread: { messages: { attachments?: { id: string; name: string }[] }[] } }>(on, `/api/inbox/threads/${thread}`);
     const file = model.thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === 'plan.md')!;
@@ -452,9 +458,34 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     await freeze();
     await expect(filePane.getByText('The plan for noon')).toBeVisible();
     await expect(pane.getByText(news)).toBeAttached();
+    await resume();
     await page.goto(`${studio.url}#thread=${thread}`);
     await openReply();
     await reply.fill('');
+
+    // News that comes while the window hears nothing: the copy it still holds is never drawn as if it were current.
+    await page.goto(`${studio.url}#thread=${others[0]}`);
+    await expect(pane).toHaveCount(0);
+    await freeze();
+    await agent.send({ project_path: project, reply_to: thread, body: 'The crane is down.' });
+    await page.evaluate(([id, old]) => {
+      const w = window as { drewOld?: boolean };
+      w.drewOld = false;
+      const look = setInterval(() => {
+        const text = document.querySelector(`section.ib-pane[data-thread-id="${id}"]`)?.textContent ?? '';
+        if (text.includes('The crane is down.')) clearInterval(look);
+        else if (text.includes(old!)) w.drewOld = true;
+      }, 20);
+    }, [thread, news]);
+    await page.route(threadRead, async (route) => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      await route.continue();
+    });
+    await page.goto(`${studio.url}#thread=${thread}`);
+    await expect(pane.getByText('The crane is down.')).toBeVisible();
+    expect(await page.evaluate(() => (window as { drewOld?: boolean }).drewOld ?? false)).toBe(false);
+    await page.unrouteAll({ behavior: 'wait' });
+    await resume();
   }
 });
 

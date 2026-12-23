@@ -18,6 +18,8 @@ import { settingsHeard } from './data/settingsTurn';
 import { learnWhatsNewSeen } from './whatsNewSeen';
 import { spacesHeard } from './spaces/spaceEvents';
 import { threadFilesStale } from './data/queries/files';
+import { noteHeard, noteLast } from './data/heard';
+import { threadOfRecord } from './openThreadReads';
 
 
 export interface MachineRecordFrame {
@@ -36,7 +38,8 @@ export interface InboxEventWindow {
 export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'subagents', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat', 'later'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
-  name: InboxEventFrameName;
+  /** `lost`: this stream's connection dropped; its next `hello` says it is back. */
+  name: InboxEventFrameName | 'lost';
   data: string;
   id: string | null;
 }
@@ -81,11 +84,15 @@ export interface InboxEventHandlers {
   onLive?: (live: boolean) => void;
 }
 
+/** A record that can be what a window's write left in its thread: not a steps or PR line, which an agent moves. */
+const carriesWrite = (record: unknown): record is InboxEvent => ['message', 'question', 'annotation'].includes((record as { kind?: string } | null | undefined)?.kind ?? '');
+
 export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventHandlers): void {
   switch (frame.name) {
     case 'heartbeat':
       return;
     case 'hello':
+      noteLast(null, readHello(frame.data)?.cursor);
       observePinReceipts();
       runStepsReconnected();
       subagentsMoved(null);
@@ -306,6 +313,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       try {
         const data = JSON.parse(frame.data) as Partial<MachineRecordFrame>;
         if (typeof data.machine === 'string' && typeof data.seq === 'number') {
+          noteHeard(data.machine, data.seq, carriesWrite(data.record) ? threadOfRecord(data.record) : null);
           const machineKind = (data.record as { kind?: unknown } | undefined)?.kind;
           // Another machine's steps line names one of its threads: its checklist and coordinator row read again, as for this
           // Inbox's own (never the list, a thread or a notification).
@@ -356,6 +364,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         parsed = JSON.parse(frame.data) as InboxEvent;
       } catch {
       }
+      noteHeard(null, frame.id === null ? null : Number(frame.id));
       if (parsed) rememberLocal(localIdsIn(parsed));
       handlers.onRecord(parsed);
       if (parsed) scheduledFrame(parsed);
@@ -400,10 +409,12 @@ export function openInboxEventFrames(cursor: number, onFrame: (frame: InboxEvent
       onFrame({ name, data: typeof message.data === 'string' ? message.data : '', id: message.lastEventId || null });
     });
   }
+  source.addEventListener('error', () => onFrame({ name: 'lost', data: '', id: null }));
   return () => source.close();
 }
 
 export function subscribeInboxEvents(cursor: number, handlers: InboxEventHandlers, win?: InboxEventWindow): () => void {
+  noteHeard(null, cursor);
   if (win && sharedInboxEventsSupported()) {
     return subscribeSharedInboxEvents(cursor, handlers, win, browserSharedEventsEnv({ open: openInboxEventFrames, dispatch: dispatchInboxFrame }));
   }

@@ -3,6 +3,7 @@ import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack
 import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
 import { THREAD_KEEP, THREAD_KEEP_BYTES, THREAD_KEEP_BYTES_LOW, THREAD_KEEP_BYTES_PHONE, THREAD_KEEP_LOW, THREAD_KEEP_MS } from '../client';
+import { heardAll } from '../heard';
 import { inboxKeys } from '../keys';
 import { forgetThreadMessages, type ThreadReadOptions } from '../../threadUpdates';
 import { listGroups } from '../../held';
@@ -121,10 +122,13 @@ function runAsListed(client: QueryClient, threadId: string, run: NonNullable<Hel
   return !!row && (row.run ?? null) === (run?.state ?? null);
 }
 
+/** The copy to draw at once, or null: only one that is current (data/heard.ts) and in its limits. */
 export function showableThread(client: QueryClient, threadId: string, now: number = Date.now()): HeldThread | null {
   const state = client.getQueryState<HeldThread>(inboxKeys.thread(threadId));
   if (!state?.data || state.isInvalidated || now - state.dataUpdatedAt > THREAD_KEEP_MS) return null;
   if (state.data.thread.message_window) return null;
+  const owner = machineOf(threadId);
+  if (!heardAll(owner, state.data.cursor, owner ? 0 : heldList(client)?.cursor)) return null;
   if (state.data.run !== undefined && !runAsListed(client, threadId, state.data.run)) return null;
   return state.data;
 }

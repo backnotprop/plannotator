@@ -14,6 +14,7 @@
  * during each handover; the leader tells the server a follower is gone when
  * that tab's lock is freed; followers name their leader (`served_by`).
  */
+import { heardAll } from './data/heard';
 import { afterEach, expect, jest, test } from 'bun:test';
 import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './api';
 import { dispatchInboxFrame } from './api';
@@ -609,6 +610,26 @@ test('a frozen leader steps down so another leads; it queues again when it resum
   await settle(12);
   expect(w.leader()).toBe(a.id);
   expectAll(a, 0, 6);
+});
+
+test('a tab knows it hears everything only from its hello on: not frozen, not while its stream is cut', async () => {
+  const w = world();
+  const tab = w.open();
+  expect(heardAll(null, w.server.seq)).toBe(false);
+  await settle();
+  expect(heardAll(null, w.server.seq)).toBe(true);
+  tab.doc.dispatchEvent(new Event('freeze'));
+  expect(heardAll(null, w.server.seq)).toBe(false);
+  tab.doc.dispatchEvent(new Event('resume'));
+  expect(heardAll(null, w.server.seq)).toBe(false);
+  await settle();
+  expect(heardAll(null, w.server.seq)).toBe(true);
+  w.server.broadcast('lost', '');
+  await settle();
+  expect(heardAll(null, w.server.seq)).toBe(false);
+  w.server.broadcast('hello', JSON.stringify({ serverSession: 's', cursor: w.server.seq }));
+  await settle();
+  expect(heardAll(null, w.server.seq)).toBe(true);
 });
 
 test('a frozen follower is not a candidate: the leader closing while it sleeps hands the stream to a tab that is awake', async () => {
