@@ -11,7 +11,7 @@
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open { display: flex; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > :is(.ib-fl-tm, .ib-a11y-skip) > * { flex: none; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 1; margin-inline-start: auto; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: none; max-width: 118px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: 0 1 auto; min-width: 0; max-width: 118px; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody[data-session-labels] .ib-fline.ib-is-open > .ib-fl-nm { max-width: min(34cqi, 288px); }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { flex: 0 1 auto; }
   /* Its words all left to a screen reader ("to you", the thread's own folder): no room of its own, Reply follows the name. */

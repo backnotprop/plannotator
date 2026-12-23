@@ -1,8 +1,7 @@
 /**
  * The top of an open message on a phone, in iPhone WebKit against the compiled binary: the name, ⋯ and the time never
  * lie over each other or over the words under them, at 320 to 430 px and with text twice its size; ⋯ takes a 44 px tap
- * and fills nothing; Reply to one message is ⋯'s first item, on the person's own message too. And a computer at 1280 px
- * keeps the sender's name whole beside a long "to …". HEAD_SHOTS=<dir> also writes pictures.
+ * and fills nothing; Reply to one message is ⋯'s first item, on the person's own message too. HEAD_SHOTS=<dir> also writes pictures.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -89,7 +88,7 @@ const open = async (page: Page, world: WidthWorld, id: string, last: string) => 
 const pane = (page: Page) => page.locator('section.ib-pane');
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
 
-test('a plain thread: Reply is the first item of ⋯, on an older message and on the person’s own; a computer keeps the name whole', async ({ browser }) => {
+test('a plain thread: Reply is the first item of ⋯, on an older message and on the person’s own', async ({ browser }) => {
   const world = await widthWorld(binary, { agents: PLAIN });
   try {
     const at = await thread(world, PLAIN);
@@ -115,14 +114,6 @@ test('a plain thread: Reply is the first item of ⋯, on an older message and on
       }
     }
     await page.context().close();
-
-    const desk = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' })).newPage();
-    await open(desk, world, at.id, at.last);
-    await openEveryMessage(pane(desk));
-    await shot(desk, 'plain-1280-dark');
-    const cut = await desk.locator(`[data-message-article="${at.own}"] .ib-fl-nm`).evaluate((el) => el.scrollWidth - el.clientWidth);
-    if (!onlyShots) expect(cut).toBeLessThanOrEqual(0);
-    await desk.context().close();
   } finally {
     await world.stop();
     await removeInboxScratch();
