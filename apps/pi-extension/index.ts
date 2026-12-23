@@ -36,7 +36,7 @@ import {
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
 import { samePlanText } from "./generated/storage.ts";
 import { setupAutoReload } from "./auto-reload.ts";
-import { detectPiHost, inboxHelpForHost, setPiHost } from "./pi-host.ts";
+import { detectPiHost, setPiHost } from "./pi-host.ts";
 import { warnRuntimeTlsOnce } from "./runtime-tls.ts";
 import { importFresh, isPlannotatorUpdatedError, launchFailureText } from "./package-version.ts";
 import { readImprovementHook } from "./generated/improvement-hooks.ts";
@@ -1731,7 +1731,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					if (inboxBriefingQueued || (anyInboxStartedOff() && inboxStartedOff(ctx.sessionManager.getSessionId()))) return;
 					inboxBriefingQueued = true;
 					pi.sendMessage(
-						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxHelpForHost(inboxCommandBriefing(), piHost), display: false },
+						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxCommandBriefing(), display: false },
 						{ deliverAs: "nextTurn" },
 					);
 				} else ctx.ui.notify(opened.error, "error");

@@ -63,14 +63,13 @@ export function choicePictures(
   return pictures.length > 0 ? { pictures, index } : null;
 }
 
-/** A card's pictures, a before and after one stop, named by its choice and its place. `fileOf`: the kept file, not the card's smaller copy. */
-export function cardPictures({ steps, index, labels }: QuestionPictureSet, fileOf?: (url: string) => Pick<LightboxPicture, 'src' | 'open'> | null): LightboxPictures {
+/** The pictures of a card that shows a before and after, each pair one stop, named by its choice and its place. */
+export function cardPictures({ steps, index, labels }: QuestionPictureSet, view?: (url: string) => (() => void) | undefined): LightboxPictures {
   return {
     index,
     pictures: steps.map((s) => {
       const name = [s.choice >= 0 ? choiceName(labels[s.choice]!, s.choice, labels) : '', s.where].filter(Boolean).join(' · ') || s.alt || 'Picture';
-      const file = s.before ? null : fileOf?.(s.url);
-      return { name, src: file?.src ?? s.url, alt: s.before ? '' : s.alt, before: s.before, open: file?.open };
+      return { name, src: s.url, alt: s.before ? '' : s.alt, before: s.before, open: s.before ? undefined : view?.(s.url) };
     }),
   };
 }
