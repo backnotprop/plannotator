@@ -10,6 +10,7 @@
  *  - each row says its place and the total, and the focused row, scrolled away, keeps the focus and the arrows go on from it;
  *  - Filter by typing, closed, puts the list back where it was;
  *  - at rest nothing in the list changes, frame after frame;
+ *  - at the very top a new row comes into view, press after press of Refresh; further down Refresh moves no row they see;
  *  - news coming straight in above a reader moves no row they see;
  *  - 60 random steps (scroll, news, Show, open, Back, a wider or narrower window) never show a blank, never draw more
  *    than a few screens, and keep the reader's row where it was. The seed is printed, and `LIST_SEED` replays it.
@@ -324,6 +325,59 @@ test('random steps: never a blank, never more than a few screens, and the row be
   } finally {
     await agent.close().catch(() => {});
     await page.setViewportSize({ width: 1900, height: 1000 });
+  }
+});
+
+test('at the very top a new row comes into view, however often Refresh is pressed; further down Refresh moves no row they see', async () => {
+  const agent = await SimAgent.connect({ binary, env: world.env, name: 'Claude Code', host: 'claude-code' });
+  const project = scratchProject(join(world.root, 'src'), 'harbor-refresh');
+  const bar = page.locator('[data-inbox-notice]');
+  const top = () => body().evaluate((el) => el.scrollTop);
+  const snooze = (id: string, until: string | null) =>
+    page.evaluate(async ({ id, until }) => {
+      const { serverSession } = await (await fetch('/api/inbox/threads')).json();
+      const res = await fetch(`/api/inbox/threads/${id}/snooze`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, until, idempotency_key: crypto.randomUUID() }) });
+      if (!res.ok) throw new Error(`snooze ${res.status}`);
+    }, { id, until });
+  const send = async (subject: string) => {
+    await agent.send({ project_path: project, subject, body: `Ready.\n\n${QUESTION}` });
+    await expect(bar).toHaveCount(1);
+  };
+  const refresh = async () => {
+    await page.locator('.ib-side [data-inbox-nav]').click();
+    await expect(bar).toHaveCount(0);
+  };
+  try {
+    await open();
+    // A thread that comes back by itself, with nothing pressed.
+    const first = (await body().locator('[data-row]').first().getAttribute('data-row'))!;
+    await snooze(first, new Date(Date.now() + 86_400_000).toISOString());
+    await expect(body().locator(`[data-row="${first}"]`)).toHaveCount(0);
+    await snooze(first, null);
+    await expect(body().locator(`[data-row="${first}"]`)).toBeInViewport({ ratio: 1 });
+    expect(await top()).toBe(0);
+    for (let n = 0; n < 4; n++) {
+      await send(`Berth ${n}`);
+      await refresh();
+      await expect(body().getByText(`Berth ${n}`, { exact: true })).toBeInViewport({ ratio: 1 });
+      expect(await top()).toBe(0);
+    }
+    await body().evaluate((el) => void (el.scrollTop = 900));
+    await rested();
+    const read = () => body().evaluate((el) => {
+      const view = el.getBoundingClientRect();
+      return Object.fromEntries([...el.querySelectorAll('[data-row]')].map((row) => [row.getAttribute('data-row')!, row.getBoundingClientRect()] as const).filter(([, box]) => box.top > view.top + 60 && box.bottom < view.bottom).map(([id, box]) => [id, Math.round(box.top)]));
+    });
+    const before = await read();
+    expect(Object.keys(before).length).toBeGreaterThan(10);
+    for (let n = 4; n < 7; n++) {
+      await send(`Berth ${n}`);
+      await refresh();
+      await rested();
+      expect(await read()).toEqual(before);
+    }
+  } finally {
+    await agent.close().catch(() => {});
   }
 });
 
