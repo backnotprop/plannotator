@@ -27,10 +27,8 @@ async function openNewCard(page: Page, c: Computer, title: string): Promise<void
   await page.goto(`${new URL(c.url).origin}/#board`);
   await page.locator('[data-board-new]').first().click();
   await dialog(page).locator('[data-new-card-title]').fill(title);
-  await dialog(page).locator('[data-new-card-mode="send"]').click();
-  // It opens by itself when an agent runs here; only linked ones, still on their way, are opened by hand.
+  await dialog(page).locator('[data-card-give]').click();
   const list = dialog(page).locator('[data-compose-picker]');
-  await list.waitFor({ timeout: 3_000 }).catch(() => dialog(page).locator('button[data-compose-to]').click());
   await expect(list).toBeVisible();
 }
 
@@ -84,8 +82,6 @@ test('New card reaches an agent running on a linked computer, both ways, with st
       let made: unknown = null;
       if (listed) {
         await row(page, one).click();
-        if (pictured) await picture('new-card-picked');
-        await dialog(page).locator('button[data-new-card-add]').click();
         await expect(dialog(page)).toHaveCount(0);
         await expect(page.locator('.ib-bcard', { hasText: title })).toHaveCount(1);
         if (pictured) await picture('board-after');
@@ -99,7 +95,7 @@ test('New card reaches an agent running on a linked computer, both ways, with st
         };
       }
       seen[title] = { listed, startsNothing, made };
-      expected[title] = { listed: true, startsNothing: true, made: { there: 1, here: 0, column: 'todo', told: true } };
+      expected[title] = { listed: true, startsNothing: true, made: { there: 1, here: 0, column: 'in_progress', told: true } };
     }
     expect(seen).toEqual(expected);
 
