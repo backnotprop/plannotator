@@ -222,6 +222,11 @@ test('cards fill the column and other messages keep their bubbles, on a computer
     expect(strip.x, words).toBeGreaterThanOrEqual(bubble.x + bubble.width);
     await expect(article.locator('[data-message-reply]')).toBeVisible();
   }
+  // The person's strip, with ⋯ under the pointer, is not filled, so the button cannot stick out of a fill.
+  const mine = articles.filter({ hasText: 'Thanks' }).first();
+  await mine.locator('.ib-body').hover();
+  await mine.locator('[data-message-more]').hover();
+  await expect(mine.locator(':scope > .ib-fline')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   // The other agent's name is whole.
   const name = articles.filter({ hasText: 'I checked the installer' }).locator('.ib-who-btn');
   await expect(name).toHaveText('Codex');
