@@ -54,7 +54,7 @@ function world() {
   const send = async (input: { attachments?: string[]; approval?: string; reply_to?: string; supersedes?: string[] }) => {
     const sent = await sendAgentMessage(context, project, { body: "The spec is ready.", project_path: app, agent_session: "ses-cc", agent_host: "claude-code", agent_name: "Claude Code", ...input } as never);
     const id = String(sent.structured.message_id);
-    return { id, threadId: String(sent.structured.thread_id), file: store.message(id)!.attachments!.find((a) => a.needs_approval)!, text: approvalSendLine(store, id) };
+    return { id, threadId: String(sent.structured.thread_id), file: store.message(id)!.attachments?.find((a) => a.needs_approval)!, text: approvalSendLine(store, id) };
   };
   const row = (threadId: string) => store.listRows().find((r) => r.thread_id === threadId)!;
   const verdict = (messageId: string, attachmentId: string, digest: string) =>
@@ -146,12 +146,12 @@ test("the trash ends the wait and Restore brings it back, told on the event log 
   expect((await w.states(sent.threadId)).map((s) => s.approval)).toEqual([undefined]);
   expect(approvalReadLines(w.store, sent.threadId)).toEqual([]);
   expect(heard).toEqual([`message ${sent.threadId}`]);
-  expect(InboxStore.open(w.store.dir).listRow(sent.threadId)!.questions.open).toBe(0);
+  expect(InboxStore.open(join(w.app, "../data")).listRow(sent.threadId)!.questions.open).toBe(0);
 
   book.set(sent.threadId, sent.file.id, { trashed: false }, { kind: "person" });
   expect(w.row(sent.threadId).questions).toMatchObject({ open: 1, approvals: 1 });
   expect(heard).toHaveLength(2);
-  expect(InboxStore.open(w.store.dir).listRow(sent.threadId)!.questions.open).toBe(1);
+  expect(InboxStore.open(join(w.app, "../data")).listRow(sent.threadId)!.questions.open).toBe(1);
 });
 
 test("the agent takes its request back with supersedes and is told so; one already approved is left as it is", async () => {
