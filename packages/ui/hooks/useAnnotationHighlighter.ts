@@ -1627,7 +1627,9 @@ export function useAnnotationHighlighter({
       moved.push({
         id: ann.id,
         blockId,
-        startOffset: sourceOffsetOf(blockEl, firstDom) ?? quoteOffsetIn(blockEl.textContent ?? '', ann.originalText),
+        // The text search hands over the text node its first match is in, not a mark that starts at the words.
+        startOffset: (firstDom instanceof Element ? sourceOffsetOf(blockEl, firstDom) : undefined)
+          ?? quoteOffsetIn(blockEl.textContent ?? '', ann.originalText),
         positionsStale,
       });
     };
