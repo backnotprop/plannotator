@@ -36,6 +36,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -309,8 +310,8 @@ async function expectWideGrid(page: Page, label: string) {
   return pinned[0]!.cq;
 }
 
-const desktop = (browser: Browser): Promise<BrowserContext> => browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
-const phone = (browser: Browser): Promise<BrowserContext> => browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light', reducedMotion: 'reduce' });
+const desktop = (browser: Browser): Promise<BrowserContext> => browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
+const phone = (browser: Browser): Promise<BrowserContext> => browser.newContext({ timezoneId: noonZone(), viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light', reducedMotion: 'reduce' });
 
 const SHAPE_URL = (shape: Shape) => (shape === 'narrow' ? `${url}#thread=${opener}` : shape === 'solo' ? `${url}#project=${projects.pinned}` : url);
 

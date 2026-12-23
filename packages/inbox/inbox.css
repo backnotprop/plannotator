@@ -1200,6 +1200,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    a cap, the remaining tracks fit their content. An empty track costs nothing, including its gap.
    Keep the one-project grid below, which also has to fit beside a wide sidebar at 496px. */
 .ib-row { display: grid; align-items: center; gap: 0 10px; height: var(--ib-row-h, 50px); padding: 0 12px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; }
+/* A wide row's time: room for a delivery tick (20px) and the widest time or day without a year (5.1em, "12:00 AM" or
+   "10 de mar."), so the pin and the counts before it stand at one x. The em is the time's own. */
+.ib-row { --ib-time-w: calc(22px + 5em); }
 .ib-listcol:not(.ib-noproj) .ib-row {
   grid-template-columns: 220px minmax(0, 1fr) var(--ib-words-track, fit-content(124px));
   grid-auto-flow: column;
@@ -1215,7 +1218,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-listcol:not(.ib-noproj) .ib-bcol:not(:empty) + :is(.ib-cpin, .ib-cq) { margin-left: 10px; }
 /* Only rows carrying a pin need the shared counts width. All visible counts end at the same edge. */
 .ib-listcol:not(.ib-noproj) .ib-cpin:not(:empty) + .ib-cq { margin-left: 8px; min-width: var(--ib-cq-w, 84px); }
-.ib-listcol:not(.ib-noproj) :is(.ib-cpin, .ib-cq):not(:empty) ~ .ib-t { margin-left: 10px; min-width: 76px; }
+.ib-listcol:not(.ib-noproj) :is(.ib-cpin, .ib-cq):not(:empty) ~ .ib-t { margin-left: 10px; min-width: var(--ib-time-w); }
 /* One project's list: the first column holds the agents' tiles alone (InboxList's WideRow), as wide as this row's
    tiles and no wider (the owner, 2026-10-31: no blank before the title), so the title follows its own tiles. The
    list keeps the wide row down to 496px (`ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH`, past the default sidebar at the
@@ -1240,7 +1243,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-noproj .ib-row .ib-c.ib-cwords:has(.ib-b-wait) { flex: 1 1 100%; min-height: 20px; }
 }
 .ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 84px max-content; }
-.ib-noproj .ib-row > .ib-t { min-width: 76px; }
+.ib-noproj .ib-row > .ib-t { min-width: var(--ib-time-w); }
 /* In one project's list, the 13px pin reaches 2px into the 10px gap, leaving 8px to the counts. */
 .ib-pincol.ib-noproj .ib-row { grid-template-columns: max-content minmax(var(--ib-title-min), 1fr) var(--ib-words-track) 52px 11px var(--ib-cq-w, 84px) max-content; }
 .ib-pincol.ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 11px var(--ib-cq-w, 84px) max-content; }
