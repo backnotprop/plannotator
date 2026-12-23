@@ -13,6 +13,8 @@ export interface PrototypeOption {
   recommended: boolean;
   /** Its page, or null: the option has none, and ‹ › skip it. */
   page: PrototypePage | null;
+  /** False: the stored question has no such choice, so it shows without Pick. */
+  pickable?: boolean;
 }
 
 /** The options ‹ › go through: the ones with a page, in choice order. */

@@ -114,7 +114,7 @@ export function PrototypeWindow(props: {
   const next = place >= 0 && place < pages.length - 1 ? pages[place + 1] : undefined;
   const isPicked = props.picked.includes(option.label);
   const pick = () => {
-    if (props.readOnly || justPicked) return;
+    if (props.readOnly || option.pickable === false || justPicked) return;
     props.onPick(option.label);
     setJustPicked(true);
     closing.current = setTimeout(() => closeRef.current(), PICK_CLOSE_MS);
@@ -239,7 +239,7 @@ export function PrototypeWindow(props: {
             {option.recommended && <span className="ib-pw-rec">Recommended</span>}
           </span>
           {arrow(1, next)}
-          {props.readOnly ? (
+          {props.readOnly || option.pickable === false ? (
             isPicked && (
               <span className="ib-pw-rec ib-pw-sent">
                 <Icon name="check" size={14} /> Your answer
