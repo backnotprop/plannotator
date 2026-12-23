@@ -30,7 +30,7 @@ export interface StartAtLoginOptions {
 
 /**
  * What the item carries besides the data dir and PATH, when set. Other accounts can read the file, so only names whose
- * value is never a secret: no token, key, proxy or URL (a URL can hold a password).
+ * value is never a secret: no token, key or proxy. Addresses: OWN_SERVERS.
  */
 const OPT_OUTS = [
   "NO_ANON_PING",
@@ -69,6 +69,29 @@ const SETTINGS = [
   "FACTORY_CONFIG_DIR",
   "PI_CODING_AGENT_DIR",
 ] as const;
+/**
+ * Addresses of the person's own servers, where a missing one means a default service gets their data or requests. One that
+ * could hold a secret is not written; what is written instead turns that service off.
+ */
+const OWN_SERVERS: Readonly<Record<string, readonly [name: string, off: string] | null>> = {
+  PLANNOTATOR_SHARE_URL: ["PLANNOTATOR_SHARE", "disabled"],
+  PLANNOTATOR_PASTE_URL: ["PLANNOTATOR_SHARE", "disabled"],
+  PLANNOTATOR_GUIDE_SHARE_URL: ["PLANNOTATOR_SHARE", "disabled"],
+  PLANNOTATOR_RELAY_URL: ["PLANNOTATOR_RELAY_URL", "off"],
+  PLANNOTATOR_ACCOUNT_URL: ["PLANNOTATOR_ACCOUNT_URL", "off"],
+  PLANNOTATOR_FEEDBACK_URL: ["PLANNOTATOR_FEEDBACK_URL", "off"],
+  PLANNOTATOR_ICON_SETS_URL: ["PLANNOTATOR_ICON_SETS_URL", "off"],
+  PLANNOTATOR_UPDATE_API_URL: ["PLANNOTATOR_UPDATE_CHECK", "0"],
+  PLANNOTATOR_UPDATE_LATEST_URL: ["PLANNOTATOR_UPDATE_CHECK", "0"],
+  PLANNOTATOR_INSTALL_SCRIPT_URL: ["PLANNOTATOR_UPDATE_CHECK", "0"],
+  PLANNOTATOR_RELEASE_DOWNLOAD_URL: ["PLANNOTATOR_UPDATE_CHECK", "0"],
+  // Not an address: Power Up then refuses to send.
+  PLANNOTATOR_OPINION_URL: ["PLANNOTATOR_OPINION_URL", "off"],
+  // It has no off; a closed port on this computer.
+  PLANNOTATOR_BITBUCKET_API_URL: ["PLANNOTATOR_BITBUCKET_API_URL", "http://127.0.0.1:1"],
+  // Only the script an exported guide loads: nothing of the person's goes there.
+  PLANNOTATOR_GUIDE_VIEWER_URL: null,
+};
 
 /** The item's files, the one that holds it first; none where there is no item (Windows). */
 export function startAtLoginFiles(platform: NodeJS.Platform, home: string): string[] {
@@ -88,6 +111,27 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 /** `names` as `env` sets them; a value with a control character is left out. */
 const carried = (env: StartAtLoginOptions["env"], names: readonly string[]): [string, string][] =>
   names.flatMap((name) => (env[name] && !CONTROL.test(env[name]) ? [[name, env[name]] as [string, string]] : []));
+
+/** No user name, password, query or fragment. */
+function plainAddress(value: string): boolean {
+  if (CONTROL.test(value) || /[?#]/.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
+}
+
+/** What `env` puts into the item, of `names` and the person's own servers. An off wins over the same name's own value. */
+function kept(env: StartAtLoginOptions["env"], names: readonly string[]): Map<string, string> {
+  const out = new Map(carried(env, names));
+  const offs: (readonly [string, string])[] = [];
+  for (const [name, off] of Object.entries(OWN_SERVERS)) {
+    const value = env[name]?.trim();
+    if (!value) continue;
+    if (plainAddress(value)) out.set(name, value);
+    else if (off) offs.push(off);
+  }
+  for (const [name, value] of offs) out.set(name, value);
+  return out;
+}
 
 function itemText(platform: NodeJS.Platform, program: string, env: ReadonlyMap<string, string>): string {
   const argv = [program, "inbox", "--background"];
@@ -174,7 +218,7 @@ export function setStartAtLogin(o: StartAtLoginOptions, on: boolean): void {
   if (!file) throw new Error("there is no start at login on this system");
   if (CONTROL.test(o.program) || CONTROL.test(o.dataDir)) throw new Error("a folder's name holds a control character");
   mkdirSync(dirname(link ?? file), { recursive: true });
-  writeItem(file, itemText(o.platform, o.program, new Map([["PLANNOTATOR_DATA_DIR", o.dataDir], ...carried(o.env, ["PATH", ...OPT_OUTS, ...SETTINGS])])));
+  writeItem(file, itemText(o.platform, o.program, new Map([["PLANNOTATOR_DATA_DIR", o.dataDir], ...kept(o.env, ["PATH", ...OPT_OUTS, ...SETTINGS])])));
   if (link) {
     rmSync(link, { force: true });
     symlinkSync(file, link);
@@ -182,12 +226,12 @@ export function setStartAtLogin(o: StartAtLoginOptions, on: boolean): void {
 }
 
 /**
- * Each start of the Inbox: an opt-out set since the switch was turned on goes into the item too. One this start's
+ * Each start of the Inbox: an opt-out or own server set since the switch was turned on goes into the item too. One this start's
  * environment lacks stays: an agent or an update may have started it without the person's shell. Never makes an item.
  */
 export function refreshStartAtLogin(o: Omit<StartAtLoginOptions, "program">): void {
   const item = ownItem(o);
-  const changed = item ? carried(o.env, OPT_OUTS).filter(([name, value]) => item.env.get(name) !== value) : [];
+  const changed = item ? [...kept(o.env, OPT_OUTS)].filter(([name, value]) => item.env.get(name) !== value) : [];
   if (!item || changed.length === 0) return;
   writeItem(startAtLoginFiles(o.platform, o.home)[0]!, itemText(o.platform, item.program, new Map([...item.env, ...changed])));
 }

@@ -3,7 +3,7 @@
  * the item running anything but the installed binary's quiet start; the switch saying on for an item that would start
  * nothing or another data dir's Inbox; off or uninstall leaving a file behind; or the clean-up of the item older versions
  * added taking this one; a start at login forgetting an opt-out the person set in their shell; or a secret from that
- * shell landing in a file other accounts can read.
+ * shell landing in a file other accounts can read; or someone who runs their own share service sharing to ours.
  */
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -87,6 +87,39 @@ for (const platform of ["darwin", "linux"] as const) {
     expect([has("DO_NOT_TRACK", "1"), has("NO_ANON_PING", "1"), has("CODEX_HOME", "/my/codex"), has("PATH", "/opt/tools/bin:/usr/bin")]).toEqual([true, true, true, true]);
     expect(text()).not.toContain("s3cret");
     expect(startsAtLogin(o)).toBe(true);
+  });
+
+  onUnix(`${platform}: a person's own server is kept, or its service is off: never ours in its place`, () => {
+    const o = world(platform);
+    const has = (name: string, value: string) =>
+      readFileSync(startAtLoginFiles(platform, o.home)[0]!, "utf8").includes(platform === "darwin" ? `<key>${name}</key><string>${value}</string>` : `Environment="${name}=${value}"\n`);
+    const turnOn = (env: Record<string, string>) => setStartAtLogin({ ...o, env }, true);
+    const mine = "https://share.example.com/p";
+
+    turnOn({ PLANNOTATOR_SHARE_URL: mine, PLANNOTATOR_PASTE_URL: "http://paste.lan:8080" });
+    expect([has("PLANNOTATOR_SHARE_URL", mine), has("PLANNOTATOR_PASTE_URL", "http://paste.lan:8080"), has("PLANNOTATOR_SHARE", "disabled")]).toEqual([true, true, false]);
+
+    for (const url of ["https://me@share.example.com", "https://me:s3cret@share.example.com", `${mine}?key=s3cret`, `${mine}#s3cret`, `${mine}\ns3cret`, "share.example.com"]) {
+      turnOn({ PLANNOTATOR_PASTE_URL: url, PLANNOTATOR_SHARE: "enabled" });
+      expect([url, has("PLANNOTATOR_PASTE_URL", url), has("PLANNOTATOR_SHARE", "disabled")]).toEqual([url, false, true]);
+      expect(readFileSync(startAtLoginFiles(platform, o.home)[0]!, "utf8")).not.toContain("s3cret");
+    }
+
+    turnOn({ PLANNOTATOR_RELAY_URL: "https://relay.example.com?k=1", PLANNOTATOR_UPDATE_API_URL: "https://u:p@mirror.example.com" });
+    expect([has("PLANNOTATOR_RELAY_URL", "off"), has("PLANNOTATOR_UPDATE_CHECK", "0")]).toEqual([true, true]);
+  });
+
+  onUnix(`${platform}: a later start puts the person's own server into the item, or turns its service off`, () => {
+    const o = world(platform);
+    const text = () => readFileSync(startAtLoginFiles(platform, o.home)[0]!, "utf8");
+    setStartAtLogin(o, true);
+    refreshStartAtLogin({ ...o, env: { PLANNOTATOR_SHARE_URL: "https://share.example.com" } });
+    refreshStartAtLogin({ ...o, env: {} });
+    expect(text()).toContain("https://share.example.com");
+    expect(text()).not.toContain("disabled");
+    refreshStartAtLogin({ ...o, env: { PLANNOTATOR_SHARE_URL: "https://me:s3cret@share.example.com" } });
+    expect(text()).toMatch(/PLANNOTATOR_SHARE(<\/key><string>|=)disabled/);
+    expect(text()).not.toContain("s3cret");
   });
 
   onUnix(`${platform}: the clean-up of the item older versions added leaves this one, and uninstall removes it`, async () => {
