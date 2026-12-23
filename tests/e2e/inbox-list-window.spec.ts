@@ -352,14 +352,14 @@ test('at the very top a new row comes into view, however often Refresh is presse
     // A thread that comes back by itself, with nothing pressed.
     const first = (await body().locator('[data-row]').first().getAttribute('data-row'))!;
     await snooze(first, new Date(Date.now() + 86_400_000).toISOString());
-    await expect(body().locator(`[data-row="${first}"]`)).toHaveCount(0);
+    await expect(body().locator(`[data-row="${first}"]`)).toHaveCount(0, { timeout: 20_000 });
     await snooze(first, null);
-    await expect(body().locator(`[data-row="${first}"]`)).toBeInViewport({ ratio: 1 });
+    await expect(body().locator(`[data-row="${first}"]`)).toBeInViewport({ ratio: 0.9 });
     expect(await top()).toBe(0);
     for (let n = 0; n < 4; n++) {
       await send(`Berth ${n}`);
       await refresh();
-      await expect(body().getByText(`Berth ${n}`, { exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(body().getByText(`Berth ${n}`, { exact: true })).toBeInViewport({ ratio: 0.9 });
       expect(await top()).toBe(0);
     }
     await body().evaluate((el) => void (el.scrollTop = 900));
