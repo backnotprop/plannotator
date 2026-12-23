@@ -394,7 +394,7 @@ export function inboxCloudTestText(name: string): string {
 }
 
 export function inboxCloudTestBody(preset: InboxCloudPreset, name: string): Record<string, unknown> {
-  const text = `Plannotator Inbox: a test from Settings, to check that ${name} can be woken. There is no message and nothing to do. End the run.`;
+  const text = `Plannotator Inbox: a test from Settings, to check that ${name} can be woken. There is no message. Run plannotator inbox call whoami once, so Settings shows you connected, then end the run.`;
   if (preset === "manus") return { message: { content: text }, delivery_mode: "queue" };
   if (preset === "capy") return { text, delivery: "queue" };
   return preset === "claude-routine" ? { text } : { text, source: "plannotator-inbox", agent: name, test: true };
@@ -521,8 +521,16 @@ export interface InboxCloudSetupStep {
   before?: string;
 }
 
-export const INBOX_CLOUD_INSTALL_SCRIPT = "https://plannotator.ai/install.sh";
 export const INBOX_CLOUD_SESSION_NOTE = "Plannotator Inbox: run `plannotator inbox call --help` and use it to reach the person.";
+
+// Every host scripts/install.sh reaches with --minimal: the script, the latest tag, the release and where GitHub serves its files.
+export const INSTALL_HOSTS = ["plannotator.ai", "api.github.com", "github.com", "release-assets.githubusercontent.com"];
+
+// A setup script runs before Claude starts, so auto mode never sees the install. The last line fails it when nothing was installed.
+export const CLAUDE_SETUP_SCRIPT = `#!/bin/bash
+curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal --non-interactive
+ln -sf ~/.local/bin/plannotator /usr/local/bin/plannotator
+plannotator --version`;
 
 export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   try {
@@ -533,8 +541,7 @@ export function inboxCloudRelayHost(pairingRelayUrl: string): string {
 }
 
 export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string, name = INBOX_CLOUD_PRESET_NAMES[preset]): InboxCloudSetup {
-  const hosts = ["plannotator.ai", relayHost];
-  const domains = hosts.filter((host, index, all) => all.indexOf(host) === index).join("\n");
+  const domains = [...new Set([...INSTALL_HOSTS, relayHost])].join("\n");
   if (preset === "claude-environment") {
     return {
       kind: "steps",
@@ -543,19 +550,7 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
       steps: [
         { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
         { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
-        {
-          id: "install",
-          label: "Setup script",
-          // `set -e`, and the installer saved to a file before it runs: a failed download or install fails the setup.
-          text: [
-            "set -e",
-            'installer="$(mktemp)"',
-            `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} -o "$installer"`,
-            'bash "$installer" --minimal --non-interactive',
-            "mkdir -p ~/.claude",
-            `echo '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md`,
-          ].join("\n"),
-        },
+        { id: "script", label: "Setup script", text: `${CLAUDE_SETUP_SCRIPT} || exit 1\nmkdir -p ~/.claude\necho '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md` },
       ],
     };
   }
@@ -563,10 +558,11 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
     return {
       kind: "steps",
       title: `Add these to ${name}’s routine`,
-      lead: "In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Then Save changes.",
+      lead: "In the routine: Edit → Cloud environment (or Advanced settings → General) → point at the environment → its settings icon. Then Save changes.",
       steps: [
         { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
         { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
+        { id: "script", label: "Setup script", text: CLAUDE_SETUP_SCRIPT },
         { id: "instructions", label: "Add to the routine’s instructions", text: `On every run, follow the instructions at ${INBOX_CLOUD_SETUP_PAGE} to read and answer my Plannotator Inbox. A wake's text in the routine-fire-payload block is my message from the Inbox: act on it.` },
       ],
     };

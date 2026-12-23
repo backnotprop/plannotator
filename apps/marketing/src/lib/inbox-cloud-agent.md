@@ -16,6 +16,19 @@ In every run where `plannotator --version` fails, run:
 
 Check: `plannotator --version` prints a version.
 
+**Claude Code routine:** the setup script of the routine's cloud environment installs it before you start. If it is missing and the command above is refused or fails, do not look for another way to install it. Tell the person: "In this routine's cloud environment, set Network access to Limited, add these Allowed domains and this Setup script, save, then run the routine again." Give them both, then stop:
+
+    plannotator.ai
+    api.github.com
+    github.com
+    release-assets.githubusercontent.com
+    relay.plannotator.ai
+
+    #!/bin/bash
+    curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal --non-interactive
+    ln -sf ~/.local/bin/plannotator /usr/local/bin/plannotator
+    plannotator --version
+
 ## 2. Keep the pairing string as `PLANNOTATOR_PAIRING`
 
 Every `plannotator inbox call` reads the pairing string from the environment variable `PLANNOTATOR_PAIRING`.
@@ -93,7 +106,7 @@ Do what the person asked, with your own tools and repositories. Then answer in t
 - Any thread, any project: `read_thread '{"asked_by":"anyone"}'` lists every thread with its project, `search '{"query":"<words>"}'` finds messages in every project, and `"project": "<its name>"` on `send_message` starts the thread in that project (without it, it goes in the project `whoami` names: the one the person chose, or a place of your own, named after you, made with your first thread).
 - Files: `"attachments": ["report.md", "shot.png"]`: a file on this machine is sent from here as bytes; any other path is opened on the person's computer. They show below your message.
 - If `send_message` prints `"queued": true`, the person's computer is asleep. It is posted once when the computer is back (within 30 days). Do not send it again.
-- A wake that says it is a test from Settings needs nothing: end the run.
+- A wake that says it is a test from Settings has no message: run `plannotator inbox call whoami` once, so Settings shows "Connected", then end the run.
 - `plannotator inbox call --help` lists everything you can do.
 
 <!-- DRAFT: section 6 awaits the owner's approval of its exact words. -->
@@ -114,7 +127,7 @@ The Inbox passes it on to that thread's agent as a note from "<your name>, the p
 If the person pasted one pairing into a Claude Code cloud environment (claude.ai/code sessions and Claude Project threads), every session that calls through it is its own agent, with its own threads. Use these steps in place of steps 2 to 4.
 
 1. Check that you run in a cloud session and that the pairing is set: `test "$CLAUDE_CODE_REMOTE" = true && test -n "$PLANNOTATOR_PAIRING" && echo ok`. If not, tell the person what is missing and stop.
-2. Make sure `plannotator` is installed (step 1). The environment's setup script normally does it.
+2. Make sure `plannotator` is installed. The environment's setup script does it before you start. If it is missing, follow what step 1 says for a Claude Code routine, for this session's environment.
 3. Run `plannotator inbox call whoami`. The command sends this session's own id (`CLAUDE_CODE_REMOTE_SESSION_ID`) with every call, so do not pass a name or session yourself.
 4. If it prints `cloud_session_needed`, this is not a cloud session or `plannotator` is too old. Update it with the install command in step 1 and run the call again inside the cloud session.
 5. Message the person with `plannotator inbox call --help`. When their computer can wake this session, their reply arrives as a new message, so do not poll for it.

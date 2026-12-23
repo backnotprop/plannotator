@@ -2,12 +2,13 @@ import { tmpdir } from "node:os";
 import { childEnv, childPath } from "@plannotator/shared/child-env";
 import type { InboxCloudSessionSend, InboxCloudSessionStart, InboxCloudSessionStartInput, InboxCloudSessionWaker } from "./inbox-cloud-session-wakers";
 
-export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number, cwd?: string, terminal?: boolean) => Promise<{ kind: "exited"; code: number; stdout: string } | { kind: "timeout" } | { kind: "not_found" }>;
-
+export type ClaudeCloudRun = (args: string[], stdin: string, timeoutMs: number, cwd?: string, terminal?: boolean) => Promise<{ kind: "exited"; code: number; stdout: string; stderr?: string } | { kind: "timeout" } | { kind: "not_found" }>;
 
 const RUN_URL = /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]+$/;
-// The session itself is missing or archived: it reads ended. Any other error, a lapsed login say, is a failed send.
-const GONE = /session[^.\n]{0,80}(?:not.?found|does not exist|no longer exists|archiv|deleted)|no such session|invalid session|\barchived\b/i;
+const SEND_FAILED = /^(?:Error:\s*)?failed to send message to cloud session \S+:\s*/i;
+// The CLI's two documented answers for a session that is missing or archived: it reads ended. Any other error, no
+// connection (ENOTFOUND) or a lapsed login say, is a failed send.
+const GONE = /^session not found\b|\bis archived\b/i;
 /** Linux refuses one argument over 128 KB. */
 const ARGUMENT_BYTES = 100_000;
 const spawnFailed = (error: unknown) => ({ kind: "exited" as const, code: 1, stdout: `Could not run claude: ${error instanceof Error ? error.message : "error"}` });
@@ -46,28 +47,39 @@ async function sendToClaudeCodeSession(run: ClaudeCloudRun, id: string, text: st
   const answer = claudeCloudAnswerOf(ran.stdout);
   if (answer?.ok) return typeof answer.url === "string" && RUN_URL.test(answer.url) ? { kind: "started", run_url: answer.url } : { kind: "started" };
   // Only the CLI's own JSON error says a session is gone. Any other output is a failed run, which is sent again.
-  if (typeof answer?.error === "string") return GONE.test(answer.error) ? { kind: "gone" } : { kind: "failed", words: answer.error.slice(0, 300) };
-  return { kind: "failed", words: ran.stdout.trim().split("\n").at(-1)?.slice(0, 300) || `claude exited ${ran.code}.` };
+  if (typeof answer?.error === "string") {
+    const reason = answer.error.replace(SEND_FAILED, "");
+    return GONE.test(reason) ? { kind: "gone" } : { kind: "failed", words: reason.slice(0, 300) };
+  }
+  // A refused configuration (a login, an organization's policy) is on stderr alone.
+  return { kind: "failed", words: errorWordsOf(ran.stderr || ran.stdout).slice(0, 300) || `claude exited ${ran.code}.` };
 }
 
-const SESSION_ID = /\bsession_[A-Za-z0-9]{1,128}\b/;
+// Its link or its resume command, never a word of the task that only looks like an id ("session_id").
+const SESSION_ID = /(?:claude\.ai\/code\/|--teleport\s+)(session_[A-Za-z0-9]{1,128})\b/g;
 // The CLI draws its folder trust prompt with cursor moves between words, and the text arrives without spaces.
 const TRUST_PROMPT = /trustthisfolder/i;
 const UNTRUSTED = "Claude Code hasn’t been opened in this folder yet. Run claude there once and trust the folder.";
 // What the CLI prints once it made the session, matched without spaces as the trust prompt is.
 const CREATED = /createdcloudsession/i;
+const CREATED_LINE = /created\s*cloud\s*session/i;
 
-/** What `claude --cloud "<task>"` printed to its terminal: the new session's id wherever it is named, else its last line as the reason. */
+function errorWordsOf(plain: string): string {
+  const lines = plain.split("\n").map((line) => line.replace(/[\x00-\x1f\x7f]/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+  const error = lines.findLastIndex((line) => line.includes("Error:"));
+  const words = error >= 0 ? lines.slice(error).join(" ").slice(lines[error]!.indexOf("Error:") + "Error:".length) : (lines.at(-1) ?? "");
+  return words.trim();
+}
+
+/** What `claude --cloud "<task>"` printed to its terminal: the new session's id, named after "Created cloud session", else its last line as the reason. */
 export function claudeCloudStartOf(output: string): { id: string } | { words: string } {
   // The CLI places each word with a cursor move to its column (ESC[<n>G). Each move stands for a space.
   const plain = Bun.stripANSI(output.replace(/\x1b\[\d*G/g, " ")).replace(/\r/g, "\n");
-  const id = SESSION_ID.exec(plain)?.[0];
+  const created = plain.search(CREATED_LINE);
+  const id = created < 0 ? undefined : [...plain.slice(created).matchAll(SESSION_ID)].at(-1)?.[1];
   if (id) return { id };
   if (TRUST_PROMPT.test(plain.replace(/\s+/g, ""))) return { words: UNTRUSTED };
-  const lines = plain.split("\n").map((line) => line.replace(/[\x00-\x1f\x7f]/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
-  const error = lines.length - 1 - [...lines].reverse().findIndex((line) => line.includes("Error:"));
-  const words = error < lines.length ? lines.slice(error).join(" ").slice(lines[error]!.indexOf("Error:") + "Error:".length) : (lines.at(-1) ?? "");
-  return { words: words.trim().slice(0, 600) };
+  return { words: errorWordsOf(plain).slice(0, 600) };
 }
 
 /** `claude --cloud "<task>"` from the checkout. The CLI makes a session only on a terminal, which is why this one is a pseudo-terminal. */
@@ -133,9 +145,9 @@ export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async 
   const path = find();
   if (!path) return { kind: "not_found" };
   if (terminal) return runOnTerminal([path, ...args], timeoutMs, cwd);
-  let child: Bun.Subprocess<Blob, "pipe", "ignore">;
+  let child: Bun.Subprocess<Blob, "pipe", "pipe">;
   try {
-    child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "ignore", ...(cwd ? { cwd } : {}), env: childEnv(), windowsHide: true });
+    child = Bun.spawn([path, ...args], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "pipe", ...(cwd ? { cwd } : {}), env: childEnv(), windowsHide: true });
   } catch (error) {
     return spawnFailed(error);
   }
@@ -145,8 +157,8 @@ export const runClaudeAt = (find: () => string | null): ClaudeCloudRun => async 
     child.kill();
   }, timeoutMs);
   try {
-    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    return timedOut ? { kind: "timeout" } : { kind: "exited", code, stdout };
+    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return timedOut ? { kind: "timeout" } : { kind: "exited", code, stdout, ...(code !== 0 && stderr ? { stderr } : {}) };
   } finally {
     clearTimeout(timer);
   }

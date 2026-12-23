@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { INBOX_CLOUD_WAKE_ROUTES, type InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
+import { INBOX_CLOUD_WAKE_ROUTES, inboxCloudRunLinkWords, type InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentTest, type CloudAgentsModel } from '../api';
 import { Icon } from '../icons';
 import { errorText, noEnter, wakeHintOf } from './cloudShared';
@@ -123,7 +123,7 @@ function TestLine({ agent, onModel, k = 'Wake address', idle = 'Set. It starts w
         <>
           {' '}
           <a href={state.test.run_url} target="_blank" rel="noreferrer noopener">
-            Open the run
+            {inboxCloudRunLinkWords(agent)}
           </a>
         </>
       )}

@@ -1,18 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { inboxCloudHostOf, inboxCloudSessionKindOf, INBOX_CLOUD_PRESET_LABELS, type InboxCloudPreset, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
+import { inboxCloudHostOf, inboxCloudSessionKindOf, INBOX_CLOUD_PRESET_LABELS, INBOX_CLOUD_PRESETS, type InboxCloudPreset, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { errorText, noEnter } from './cloudShared';
 
 /** One tile per product. A product with more than one way to pair (Claude Code) asks which after its tile. */
+const CLAUDE_CODE: readonly InboxCloudPreset[] = ['claude-routine', 'claude-environment'];
 const KIND_FAMILIES: readonly { label: string; presets: readonly InboxCloudPreset[] }[] = [
-  { label: 'Claude Code', presets: ['claude-routine', 'claude-environment'] },
-  { label: INBOX_CLOUD_PRESET_LABELS['grok-bot'], presets: ['grok-bot'] },
-  { label: INBOX_CLOUD_PRESET_LABELS.muse, presets: ['muse'] },
-  { label: INBOX_CLOUD_PRESET_LABELS.hermes, presets: ['hermes'] },
-  { label: INBOX_CLOUD_PRESET_LABELS.openclaw, presets: ['openclaw'] },
-  { label: INBOX_CLOUD_PRESET_LABELS['chatgpt-dot'], presets: ['chatgpt-dot'] },
-  { label: INBOX_CLOUD_PRESET_LABELS.other, presets: ['other'] },
+  { label: 'Claude Code', presets: CLAUDE_CODE },
+  ...INBOX_CLOUD_PRESETS.filter((id) => !CLAUDE_CODE.includes(id)).map((id) => ({ label: INBOX_CLOUD_PRESET_LABELS[id], presets: [id] })),
 ];
 
 const KIND_WAYS: Partial<Record<InboxCloudPreset, { title: string; line: string }>> = {

@@ -26,7 +26,6 @@ const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
 const START_TIMEOUT_MS = 120_000;
-const START_WAIT_CHECK_MS = 60_000;
 /** The CLI starts up before it queues a message, which a webhook does not. */
 const SESSION_SEND_TIMEOUT_MS = 30_000;
 
@@ -183,7 +182,7 @@ export function createInboxCloudWake(options: {
     // A start that ran out of time may still have made this thread's session. Its messages wait for its first call.
     if (starts && target.start_timed_out_at) {
       for (const item of items) store.handover.giveBack(item.id, agent.session);
-      const next = Math.min(at + (options.retryMs ?? START_WAIT_CHECK_MS), Date.parse(target.start_timed_out_at) + INBOX_CLOUD_START_WAIT_MS);
+      const next = Date.parse(target.start_timed_out_at) + INBOX_CLOUD_START_WAIT_MS;
       lastWake.set(slot, 0);
       for (const item of items) setWake(item, agent.session, { state: "held", name: target.name, preset: agent.preset, at: iso(at), next_at: iso(next) });
       return next;
@@ -321,7 +320,14 @@ export function createInboxCloudWake(options: {
         const latest = store.message(item.id);
         return latest ? store.cloudWakeOf(latest, session) : null;
       };
-      if (startPass) for (const item of all) if (wakeOf(item)?.state === "sending") setWake(item, session, { ...wakeOf(item)!, state: "uncertain" });
+      if (startPass) for (const item of all) {
+        const wake = wakeOf(item);
+        if (wake?.state !== "sending") continue;
+        setWake(item, session, { ...wake, state: "uncertain" });
+        // The Inbox stopped while a start ran: its session may exist, so the thread waits for it as after a timeout.
+        const reserved = wake.starts && agents.list().find((candidate) => candidate.parent === session && candidate.launched_for === item.thread_id && cloudSessionPending(candidate));
+        if (reserved) agents.startTimedOut(reserved.session);
+      }
       for (const item of all) if (POSTED.has(wakeOf(item)?.state ?? "")) store.handover.hand(item, session, "cloud");
       // The note that a session's questions moved never starts a run: it is for a session that comes on its own. Nor do
       // Ship's stop and closed lines (`ship_note` `stop`): a run started only to be told to stop would act on the PR.
@@ -405,7 +411,8 @@ export function createInboxCloudWake(options: {
   });
 
   pinAll(agents.list());
-  void sweep();
+  // After this returns: the first pass can change the agents, which comes back here through `agentsChanged`.
+  queueMicrotask(() => void sweep());
   // A session leaves the running agents by time alone, which no change to the agents announces.
   const repin = setInterval(() => pinAll(agents.list()), 60 * 60_000);
   repin.unref?.();

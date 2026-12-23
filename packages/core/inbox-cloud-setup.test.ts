@@ -3,7 +3,7 @@
  * told about the Inbox.
  */
 import { describe, expect, test } from "bun:test";
-import { inboxCloudSetup } from "./inbox-cloud";
+import { CLAUDE_SETUP_SCRIPT, INSTALL_HOSTS, inboxCloudSetup } from "./inbox-cloud";
 
 const parses = (script: string) => Bun.spawnSync(["/bin/sh", "-n"], { stdin: new TextEncoder().encode(script) }).exitCode;
 
@@ -12,13 +12,11 @@ describe("the cloud setup script", () => {
     const setup = inboxCloudSetup("claude-environment", "pair_x", "relay.example", "Cloud");
     if (setup.kind !== "steps") throw new Error("no steps");
     const step = (id: string) => setup.steps.find((one) => one.id === id)!.text;
-    const install = step("install");
-    expect(install).toContain("install.sh");
-    // A failed download or install must fail the setup: it stops at the first error, and never pipes into bash.
-    expect(install.split("\n")[0]).toBe("set -e");
-    expect(install).not.toContain("| bash");
+    const install = step("script");
+    // The routine's own script, whose last line fails the setup when nothing was installed.
+    expect(install.startsWith(`${CLAUDE_SETUP_SCRIPT} || exit 1\n`)).toBe(true);
     expect(install).toContain("~/.claude/CLAUDE.md");
-    expect(step("domains").split("\n")).toEqual(["plannotator.ai", "relay.example"]);
+    expect(step("domains").split("\n")).toEqual([...INSTALL_HOSTS, "relay.example"]);
     expect(parses(install)).toBe(0);
   });
 });

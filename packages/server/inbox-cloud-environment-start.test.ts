@@ -168,6 +168,23 @@ describe("an environment that starts sessions", () => {
     expect(e.claude.runs[1]!.stdin).toContain("Start with the retry path.");
   });
 
+  test("the Inbox restarting while a start runs makes no second session: the thread's replies wait for the first one", async () => {
+    const runs: ReturnType<typeof stubClaude>["runs"] = [];
+    const run: ClaudeCloudRun = async (args, stdin) => {
+      runs.push({ args, stdin });
+      return new Promise<Answer>(() => {});
+    };
+    const e = await starting({ runs, answers: [], waker: createClaudeCodeSessionWaker({ run, onPath: () => true }) });
+    const threadId = (await e.write("Fix the flaky login test.", "n1")).json.thread_id as string;
+    await until(() => runs.length === 1);
+    await e.w.restart();
+    await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "uncertain");
+    const root = (await e.w.thread(threadId)).messages[0]!;
+    await e.w.call(`/api/inbox/messages/${root.id}/reply`, { words: "Start with the retry path.", idempotency_key: "r0" });
+    await until(async () => (await e.w.thread(threadId)).messages.at(-1)!.cloud_wake?.state === "held");
+    expect(runs).toHaveLength(1);
+  });
+
   test("a session that calls with its reference before the start answers keeps its own id when the start prints another", async () => {
     const runs: ReturnType<typeof stubClaude>["runs"] = [];
     let answer!: (value: Answer) => void;
