@@ -1175,6 +1175,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    out under the rows sliding past it (they are opaque and sit above it while they move). */
 .ib-lbody .ib-settle-ghost { position: absolute; margin: 0; z-index: 0; pointer-events: none; background: var(--card); }
 .ib-lbody > .ib-group > .ib-rw { background: var(--card); }
+/* Each row is painted alone: without this, a row put in at one end paints every row again. What a row draws stays in its
+   box, or within 48px of it (the hover action's shadow); its tooltips are portaled. */
+.ib-lbody > .ib-group > :is(.ib-rw, .ib-mrow) { contain: layout style paint; overflow-clip-margin: 48px; }
 /* A mouse (the owner, 2026-12-18): only the air above and below a row's words gives way, wide rows 50 to
    44 px, rows beside a thread 4 px. Touch, the phone and Roomy keep theirs. */
 @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
