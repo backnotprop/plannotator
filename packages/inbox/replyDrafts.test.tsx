@@ -12,6 +12,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { tallList } from '../../tests/helpers/tall-list';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -119,8 +120,10 @@ afterAll(async () => {
   dir = null;
 });
 
+let shortList = () => {};
 beforeEach(() => {
   if (!hasDom) return;
+  shortList = tallList();
   world = worlds.shift()!;
   savedFetch = globalThis.fetch;
   inflight = 0;
@@ -160,6 +163,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   if (!hasDom) return;
+  shortList();
   act(() => root?.unmount());
   host?.remove();
   root = null;

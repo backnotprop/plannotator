@@ -23,10 +23,10 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
-import { listFilled } from './listFilled.fixtures';
 import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
+import { tallList } from '../../tests/helpers/tall-list';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -111,8 +111,10 @@ afterAll(async () => {
   dir = null;
 });
 
+let shortList = () => {};
 beforeEach(() => {
   if (!hasDom) return;
+  shortList = tallList();
   ids = worlds.shift()!;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -152,6 +154,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  shortList();
   setSystemTime();
   act(() => root?.unmount());
   host?.remove();
@@ -513,7 +516,6 @@ test.skipIf(!hasDom)('focus was elsewhere: Escape, Copy and Tab each put it on t
 
 test.skipIf(!hasDom)('Archive with no thread open: only that row leaves, at once; every other row keeps its order; Undo puts it back in its slot and opens nothing', async () => {
   await renderApp();
-  await listFilled();
   await focusElsewhere();
   const listed = () => [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
   const order = listed();

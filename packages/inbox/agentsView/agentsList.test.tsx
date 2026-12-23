@@ -254,8 +254,7 @@ describe.skipIf(!hasDom)('the Agents view', () => {
     const el = render({ onOpen: (id) => opened.push(id) });
     const button = el.querySelector<HTMLElement>('[data-thread-id="ops-2"]')!;
     const wrap = button.closest('.ib-rw[data-row]')!;
-    expect(wrap.parentElement!.classList.contains('ib-group')).toBe(true);
-    expect(wrap.parentElement!.parentElement!.classList.contains('ib-lbody')).toBe(true);
+    expect(wrap.closest('.ib-group')!.parentElement!.classList.contains('ib-lbody')).toBe(true);
     act(() => button.click());
     expect(opened).toEqual(['ops-2']);
     // Unread reads bold.
