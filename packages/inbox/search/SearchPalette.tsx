@@ -61,7 +61,7 @@ import {
   type RowThreadChip,
 } from './model';
 import { readSearchSort, SEARCH_SORT_OPTIONS, setSearchSort, useSearchSort } from './searchSort';
-import { keepingRow, optionKey, searchPasses, unansweredWords } from './searchMachines';
+import { hasRows, keepingRow, optionKey, searchPasses, unansweredWords } from './searchMachines';
 import { useSearchTip } from './searchTip';
 import { SearchTipCard } from './SearchTipCard';
 import { onSpacesPath } from '../spaces/spacesPath';
@@ -602,8 +602,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
           if (seq !== requestSeq.current) return;
           const model = !local.indexing && merged.current?.key === key ? merged.current.model : local;
           if (model.indexing) {
-            // Skeletons and the indexing line until the index is built; ask again.
-            setAnswered({ key, q: query.trim(), model, filters: nextFilters, type: nextType, sort: nextSort });
+            // Rows already shown stay, dimmed; with none, skeletons and the indexing line. Ask again.
+            setAnswered((current) => (current && hasRows(current.model) ? current : { key, q: query.trim(), model, filters: nextFilters, type: nextType, sort: nextSort }));
             retryTimer.current = setTimeout(() => run(query, nextFilters, nextType), SEARCH_INDEXING_RETRY_MS);
             return;
           }

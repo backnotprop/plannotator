@@ -405,6 +405,26 @@ test.skipIf(!hasDom)('the index still building: skeletons and the indexing line,
   expect(host!.querySelector('[data-search-indexing]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('results on screen stay, dimmed, while a new search waits for the index', async () => {
+  let built = true;
+  respond = async (call) => {
+    const q = call.url.searchParams.get('q') ?? '';
+    return !q ? answer({}) : built ? results(q) : answer({ q, indexing: true });
+  };
+  await render();
+  await type('relay');
+  await waitFor(() => options().length === 10);
+  built = false;
+  const before = searches().length;
+  await type('relays');
+  await waitFor(() => searches().length > before + 1);
+  expect(options()).toHaveLength(10);
+  expect(host!.querySelector('[data-search-indexing]')).toBeNull();
+  expect(host!.querySelector('.ib-sp-list')!.hasAttribute('data-dim')).toBe(true);
+  built = true;
+  await waitFor(() => !host!.querySelector('.ib-sp-list')!.hasAttribute('data-dim'));
+});
+
 test.skipIf(!hasDom)('the route failing: Search isn’t answering, Try again, the text kept', async () => {
   let fail = true;
   respond = async (call) => {
@@ -482,7 +502,7 @@ test.skipIf(!hasDom)("compose's Actions: below real results unless the words nam
   const headings = () => [...host!.querySelectorAll('[role="group"]')].map((g) => host!.querySelector(`#${g.getAttribute('aria-labelledby')}`)!.textContent);
   respond = async (call) => {
     const q = call.url.searchParams.get('q') ?? '';
-    return q === 'idle' ? answer({ q: 'idle', indexing: true }) : q ? results(q) : answer({});
+    return q === 'zzz' ? answer({ q, totals: {} as never, groups: {} }) : q === 'idle' ? answer({ q: 'idle', indexing: true }) : q ? results(q) : answer({});
   };
   await act(async () => {
     root!.render(
@@ -511,6 +531,8 @@ test.skipIf(!hasDom)("compose's Actions: below real results unless the words nam
   await type('new');
   await waitFor(() => headings()[0] === 'Actions');
   // While the index builds: the action, above the skeletons.
+  await type('zzz');
+  await waitFor(() => host!.querySelector('[data-search-none]') !== null);
   await type('idle');
   await waitFor(() => host!.querySelector('[data-search-indexing]') !== null);
   expect(host!.querySelector('[data-compose-action="new"]')).not.toBeNull();
