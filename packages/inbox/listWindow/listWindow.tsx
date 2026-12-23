@@ -323,9 +323,10 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   };
   /** Draws for a scroll or a later frame: rows come in, none changes. */
   const drawNow = (root: HTMLElement, from: 'scroll' | 'frame', least?: number) => {
+    const waiting = change;
     change = begin(from);
     flushSync(() => void draw(root, least));
-    change = null;
+    change = waiting;
   };
   /** The rest after the next paint: what a press or a scroll changed is painted first. A frame's own callback is followed by its paint. */
   const soon = (inFrame = false) => {
@@ -444,9 +445,12 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     attach(root: HTMLElement) {
       windows.set(root, this);
       const onScroll = () => {
-        if (!scrolled(root)) return;
-        moved(root);
-        drawNow(root, 'scroll', LEAST);
+        // A render may have read this position before its event came: rows are drawn for it all the same.
+        if (scrolled(root)) {
+          moved(root);
+          change = null;
+        }
+        if (root.clientHeight) drawNow(root, 'scroll', LEAST);
         if (wants(root)) soon();
       };
       // Heard on the row itself: one that leaves the page still gets the end of its touch, the list does not.

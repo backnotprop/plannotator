@@ -238,6 +238,7 @@ function layOut(body: HTMLElement): { scrollTop: () => number } {
   Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => void (top = v) });
   body.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 380, width: 380, height: 400, x: 0, y: 0, toJSON() {} }) as DOMRect;
   Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 400 });
+  Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => 960 + 96 });
   const rect = Element.prototype.getBoundingClientRect;
   const rects = Element.prototype.getClientRects;
   // A row and its box (`.ib-rw`, the box the list measures it by) are in the same place.
