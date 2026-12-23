@@ -1,0 +1,50 @@
+/*
+ * @plannotator/ui/sidebar-shell.css: the bare structure of the sidebar shell
+ * (components/shell) for a host without the Inbox's stylesheet. Import it
+ * outside any cascade layer, after the host's base reset. Plain CSS on the
+ * theme's tokens, each with a fallback. The Inbox does not load it: inbox.css
+ * draws the same classes in the Inbox's skin.
+ */
+.ib-sb-wrapper { display: flex; height: 100%; width: 100%; overflow: hidden; }
+.ib-sb-wrapper > * { min-height: 0; }
+.ib-sb { flex: none; }
+.ib-sb-gap { position: relative; height: 100%; }
+.ib-sb-panel { position: fixed; top: 0; bottom: 0; left: 0; z-index: 10; display: flex; overflow: hidden; }
+.ib-sb-panel[data-hidden] { visibility: hidden; }
+.ib-sb-inner { display: flex; flex-direction: column; flex-shrink: 0; height: 100%; }
+.ib-sb-inner, .ib-peek, .ib-sb-sheet { background: var(--sidebar, var(--background, Canvas)); color: var(--foreground, CanvasText); }
+
+.ib-sb-trigger { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground, inherit); cursor: pointer; }
+.ib-sb-trigger:hover { background: var(--muted, rgb(127 127 127 / 0.12)); color: var(--foreground, inherit); }
+.ib-sb-trigger svg { width: 16px; height: 16px; }
+.ib-sb-trigger-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary, currentColor); pointer-events: none; }
+.ib-sb-trigger-dot[data-tone="neutral"] { background: var(--muted-foreground, currentColor); }
+
+/* The phone sheet. */
+.ib-sb-scrim { position: fixed; inset: 0; z-index: 50; background-color: rgb(0 0 0 / 0.45); backdrop-filter: blur(2px); }
+.ib-sb-sheet { position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; display: flex; flex-direction: column; width: var(--sidebar-width); box-shadow: var(--ib-shadow-sheet, 0 9px 22px rgb(0 0 0 / 0.15), 0 28px 72px -12px rgb(0 0 0 / 0.16)); outline: none; }
+.ib-sb-sheet-in { display: flex; flex-direction: column; width: 100%; height: 100%; }
+.ib-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* The peek: a 20 px hover strip on the left edge, then the panel slides in. */
+.ib-peek-strip { position: fixed; top: var(--pn-window-controls-height, 0px); bottom: 0; left: 0; z-index: 10; width: 20px; }
+.ib-peek { position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; width: var(--sidebar-width); box-shadow: var(--ib-shadow-sheet, 0 9px 22px rgb(0 0 0 / 0.15), 0 28px 72px -12px rgb(0 0 0 / 0.16)); transform: translateX(-100%); visibility: hidden; will-change: transform; transition: transform 300ms var(--ib-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)), visibility 0s linear 300ms; }
+.ib-peek[data-visible] { transform: translateX(0); visibility: visible; transition: transform 300ms var(--ib-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)); }
+.ib-peek-in { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ib-peek, .ib-peek[data-visible] { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ib-sb-scrim { backdrop-filter: none; background-color: rgb(0 0 0 / 0.65); }
+}
+
+/* The edge: click to collapse, drag to resize, a separator for the keyboard. */
+.ib-sb-wrapper > .ib-edge-pos { position: fixed; top: 0; bottom: 0; z-index: 30; display: flex; overflow: visible; }
+.ib-edge { position: relative; display: flex; width: 0; flex-shrink: 0; outline: none; }
+.ib-handle { position: relative; z-index: 10; width: 0; flex-shrink: 0; cursor: col-resize; }
+.ib-handle-track { position: absolute; top: 0; bottom: 0; left: -2px; right: -2px; transition: background-color 150ms; }
+.ib-handle-hit { position: absolute; top: 0; bottom: 0; left: -8px; right: -8px; }
+.ib-edge:focus-visible [data-resize-track] { background-color: var(--ring, Highlight); }
+.ib-edge-tip-pos { z-index: 50; }
+.ib-edge-tip { background: var(--popover, Canvas); color: var(--muted-foreground, CanvasText); box-shadow: var(--float-shadow, 0 1px 2px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.1)); border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 500; }

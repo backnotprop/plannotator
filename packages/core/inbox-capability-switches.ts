@@ -12,10 +12,9 @@ export const INBOX_CAPABILITY_SWITCHES = [
   { key: "code_review", name: "Code review", agent: "code_review" },
   { key: "chapter_diagrams", name: "Chapter diagrams", agent: "chapter_diagrams" },
   { key: "system", name: "System", agent: "system" },
-  { key: "bro", name: "Bro mode", agent: "bro_mode" },
   { key: "float_drafts", name: "Float reply drafts", agent: "float_drafts" },
   { key: "canvas", name: "Canvas", agent: "canvas" },
-  // An experimental one: the settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`.
+  // The settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`: the key's name is historical.
   { key: "swarm", name: "Swarm", agent: "swarm" },
 ] as const;
 
@@ -30,21 +29,10 @@ export type InboxCapabilitySwitchKey = (typeof INBOX_CAPABILITY_SWITCHES)[number
 export const INBOX_SYSTEM_SWITCH_SHOWN: boolean = false;
 
 /**
- * Whether agents are told of Swarm (docs/agent-guides/inbox-swarm.md). It ships hidden: experimental, off by default,
- * with no announcement (the owner, 2026-12-02), so `plannotator inbox capability` neither lists nor turns it and
- * `plannotator inbox --help` does not name it; the person turns it in Settings → Capabilities → Experimental, as Grid.
- * Set it to true when Swarm is announced.
- */
-export const INBOX_SWARM_AGENT_SWITCH_SHOWN: boolean = false;
-
-/**
  * The switches an agent may list and turn: exactly those a person sees in Settings → Capabilities, Experimental
- * included. A hidden one (System, while `INBOX_SYSTEM_SWITCH_SHOWN` is false; Swarm, while
- * `INBOX_SWARM_AGENT_SWITCH_SHOWN` is false) is not among them.
+ * included. A hidden one (System, while `INBOX_SYSTEM_SWITCH_SHOWN` is false) is not among them.
  */
-export const INBOX_CAPABILITY_AGENT_SWITCHES = INBOX_CAPABILITY_SWITCHES.filter(
-  (s) => (s.key !== "system" || INBOX_SYSTEM_SWITCH_SHOWN) && (s.key !== "swarm" || INBOX_SWARM_AGENT_SWITCH_SHOWN),
-);
+export const INBOX_CAPABILITY_AGENT_SWITCHES = INBOX_CAPABILITY_SWITCHES.filter((s) => s.key !== "system" || INBOX_SYSTEM_SWITCH_SHOWN);
 
 export type InboxCapabilityAgentId = (typeof INBOX_CAPABILITY_SWITCHES)[number]["agent"];
 
@@ -54,7 +42,7 @@ export const INBOX_CAPABILITY_AGENT_IDS = INBOX_CAPABILITY_AGENT_SWITCHES.map((s
 /** `GET /api/inbox/capabilities`: each switch this Inbox offers now, and whether it is on. One it does not offer is absent. */
 export type InboxCapabilitySwitches = Partial<Record<InboxCapabilitySwitchKey, { on: boolean }>>;
 
-/** The keys an older linked computer's window may turn here as `{ <key>: { on } }` (an experimental one is not one). */
+/** The keys an older linked computer's window may turn here as `{ <key>: { on } }` (Swarm, saved inside `experimental`, is not one). */
 export const INBOX_CAPABILITY_SWITCH_KEYS: readonly string[] = INBOX_CAPABILITY_SWITCHES.map((s) => s.key).filter((key) => key !== "swarm");
 
 /**
@@ -70,7 +58,6 @@ export const INBOX_CAPABILITY_SET_KEYS = [
   "scheduled_threads",
   "code_review",
   "chapter_diagrams",
-  "bro",
   "float_drafts",
   "decision_mode",
   "grid",

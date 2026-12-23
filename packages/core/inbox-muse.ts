@@ -6,6 +6,13 @@ export const INBOX_MUSE_BIN = "muse";
 
 export const INBOX_MUSE_SESSION_ENV = "MUSE_SESSION_ID";
 
+/**
+ * New message's Muse Code (packages/server/inbox-launch-muse.ts): the Inbox's id for a
+ * session it started, in the env of the Inbox MCP server it passes in `session/new` (Muse clears an MCP server's env
+ * but for the entry's own) and of the `muse acp` process. The shim reads it before MUSE_SESSION_ID, Muse's own id.
+ */
+export const INBOX_MUSE_LAUNCH_SESSION_ENV = "PLANNOTATOR_MUSE_SESSION";
+
 export const INBOX_MUSE_CONFIG_FOLDER = "muse";
 
 export const INBOX_MUSE_SETTINGS_FILE = "settings.json";

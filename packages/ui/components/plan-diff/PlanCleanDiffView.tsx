@@ -31,8 +31,11 @@ import { CommentPopover } from "../CommentPopover";
 import { FloatingQuickLabelPicker } from "../FloatingQuickLabelPicker";
 import { getIdentity } from "../../utils/identity";
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from "../ImageResolverContext";
+import { getImageSrc } from "../ImageThumbnail";
+import { isMermaidLanguage } from "../diagramLanguages";
 import { useLocalLinkMatch, useLocalLinkResolver } from "../LocalLinkContext";
 import { useHighlightCopy } from "../../utils/highlightCopy";
+import { splitLinkDestination } from "../../utils/linkDestination";
 
 /**
  * Which version a rendered chunk comes from: 'old' for a removed block and
@@ -58,6 +61,15 @@ export interface PlanDiffCodeDocument {
 
 /** Provided only when a host passes `codeDocument`; absent, chunks parse as markdown. */
 const CodeDocumentContext = createContext<PlanDiffCodeDocument | null>(null);
+
+const ImageBaseDirContext = createContext<string | undefined>(undefined);
+
+/**
+ * Draws an unchanged mermaid fence in the Rendered mode (PlanDiffViewer gives
+ * it). Absent, the fence shows as code: code review's page must not reach a
+ * diagram engine (tests/entry-assets.test.ts).
+ */
+export const PlanDiffDiagramContext = createContext<((block: Block) => React.ReactNode) | null>(null);
 
 interface PlanCleanDiffViewProps {
   blocks: PlanDiffBlock[];
@@ -104,6 +116,8 @@ interface PlanCleanDiffViewProps {
    * Absent, the view renders exactly as before.
    */
   codeDocument?: PlanDiffCodeDocument;
+  /** The document's folder, for a relative image path (as Viewer's `imageBaseDir`). */
+  imageBaseDir?: string;
 }
 
 const DEFAULT_UNCHANGED_CLASS = "opacity-60 hover:opacity-100 transition-opacity";
@@ -121,7 +135,9 @@ const STRIKE_CLASS = "line-through decoration-destructive/30";
  */
 export const PlanCleanDiffView: React.FC<PlanCleanDiffViewProps> = (props) => (
   <SourceLikeInlineContext.Provider value={true}>
-    <PlanCleanDiffViewBody {...props} />
+    <ImageBaseDirContext.Provider value={props.imageBaseDir}>
+      <PlanCleanDiffViewBody {...props} />
+    </ImageBaseDirContext.Provider>
   </SourceLikeInlineContext.Provider>
 );
 
@@ -643,7 +659,7 @@ const DiffBlockRenderer: React.FC<DiffBlockRendererProps> = ({
           // with the changed ones, which sit past a 3px border and 0.75rem.
           style={codeDocument ? { paddingLeft: "calc(3px + 0.75rem)" } : undefined}
         >
-          <MarkdownChunk content={block.content} />
+          <MarkdownChunk content={block.content} diagrams={wordLevel} />
         </div>
       );
 
@@ -919,13 +935,14 @@ const CodeWordDiff: React.FC<{
   );
 };
 
-const MarkdownChunk: React.FC<{ content: string; side?: PlanDiffSide }> = ({ content, side = "new" }) => {
+/** `diagrams`: draw a mermaid fence as its diagram (an unchanged chunk in the Rendered mode). */
+const MarkdownChunk: React.FC<{ content: string; side?: PlanDiffSide; diagrams?: boolean }> = ({ content, side = "new", diagrams = false }) => {
   const codeDocument = useContext(CodeDocumentContext);
   if (codeDocument) return <CodeChunk content={content} language={codeDocument.language} side={side} />;
-  return <ParsedMarkdownChunk content={content} side={side} />;
+  return <ParsedMarkdownChunk content={content} side={side} diagrams={diagrams} />;
 };
 
-const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide }> = ({ content, side }) => {
+const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide; diagrams: boolean }> = ({ content, side, diagrams }) => {
   const renderBlock = useContext(RenderBlockContext);
   const blocks = React.useMemo(
     () => parseMarkdownToBlocks(content),
@@ -957,13 +974,15 @@ const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide }> = (
           key={block.id}
           block={block}
           orderedIndex={orderedIndices[i]}
+          diagrams={diagrams}
         />
       ))}
     </>
   );
 };
 
-const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null }> = ({ block, orderedIndex }) => {
+const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null; diagrams?: boolean }> = ({ block, orderedIndex, diagrams }) => {
+  const drawDiagram = useContext(PlanDiffDiagramContext);
   switch (block.type) {
     case "heading": {
       const level = block.level || 1;
@@ -983,7 +1002,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
       if (block.alertKind) {
         const paragraphs = block.content.split(/\n\n+/);
         return (
-          <blockquote className={BLOCKQUOTE_CLASS_NAME}>
+          <blockquote className={BLOCKQUOTE_CLASS_NAME} dir="auto">
             {paragraphs.map((para, i) => (
               <p key={i} className={i > 0 ? "mt-2" : ""}>
                 <InlineMarkdown text={para} />
@@ -1017,6 +1036,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
     }
 
     case "code":
+      if (diagrams && drawDiagram && isMermaidLanguage(block.language)) return <>{drawDiagram(block)}</>;
       return <SimpleCodeBlock block={block} />;
 
     case "hr":
@@ -1114,6 +1134,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
   // LocalLinkMatchContext), as the document view applies them. With no
   // provider, every image and link renders exactly as before.
   const resolveImage = useImageResolver();
+  const imageBaseDir = useContext(ImageBaseDirContext);
   const resolveLocalLink = useLocalLinkResolver();
   const matchLocalLink = useLocalLinkMatch();
   const parts: React.ReactNode[] = [];
@@ -1131,7 +1152,8 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
     if (match) {
       const tag = match[1] as "ins" | "del";
       const className =
-        tag === "ins" ? "plan-diff-word-added" : "plan-diff-word-removed";
+        (tag === "ins" ? "plan-diff-word-added" : "plan-diff-word-removed") +
+        (/^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(match[2]) ? " plan-diff-word-image" : "");
       if (tag === "ins") {
         parts.push(
           <ins key={key++} className={className}>
@@ -1197,19 +1219,22 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       continue;
     }
 
-    // Images, only with a host resolver: what it answers is drawn (a
-    // placeholder for `unavailable`, its `src` otherwise). Without one, or
-    // when it answers null, `!` and the link render as they always have.
-    match = resolveImage ? remaining.match(/^!\[([^\]]*)\]\(([^)]+)\)/) : null;
-    const resolvedImage = match ? resolveImage!(match[2]) : null;
-    if (match && resolvedImage) {
+    // Images resolve as the document view's do: a host resolver first
+    // (a placeholder for `unavailable`), then the image URL seam.
+    match = remaining.match(/^!\[([^\]]*)\]\(([^)]+)\)/);
+    if (match) {
+      const { url, title } = splitLinkDestination(match[2]);
+      const resolvedImage = resolveImage?.(url) ?? null;
+      const src = resolvedImage?.kind === "src" ? resolvedImage.src
+        : /^(https?:\/\/|data:|blob:)/i.test(url) ? url
+        : getImageSrc(url, imageBaseDir);
       parts.push(
-        resolvedImage.kind === "unavailable" ? (
+        resolvedImage?.kind === "unavailable" ? (
           <span key={key++} className={UNAVAILABLE_IMAGE_CLASS} title={resolvedImage.title} data-image-unavailable="">
             {match[1] || "Image"}
           </span>
         ) : (
-          <img key={key++} src={resolvedImage.src} alt={match[1]} width={resolvedImage.width} className="max-w-full rounded my-2" loading="lazy" />
+          <img key={key++} src={src} alt={match[1]} title={title} width={resolvedImage?.width} className="max-w-full rounded my-2" loading="lazy" />
         ),
       );
       remaining = remaining.slice(match[0].length);
@@ -1218,7 +1243,8 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
     }
 
     match = remaining.match(/^\[([^\]]+)\]\(([^)]+)\)/);
-    const localLink = match && resolveLocalLink && matchLocalLink(match[2]) ? resolveLocalLink(match[2]) : null;
+    const { url: linkUrl, title: linkTitle } = splitLinkDestination(match?.[2] ?? "");
+    const localLink = match && resolveLocalLink && matchLocalLink(linkUrl) ? resolveLocalLink(linkUrl) : null;
     if (match && localLink) {
       // A host's answer for this link: inert text with its tooltip, or a link
       // whose click the host handles (the browser never follows it).
@@ -1240,7 +1266,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       } else {
         const link = (
           <a
-            href={localLink.href ?? match[2]}
+            href={localLink.href ?? linkUrl}
             title={localLink.wrap ? undefined : localLink.title}
             onClick={(event) => {
               event.preventDefault();
@@ -1263,7 +1289,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       // showing up as literal HTML tag text. Sanitize the href: dangerous
       // schemes (javascript:, data:, vbscript:, file:) are rendered as
       // plain text instead of a live anchor to block XSS via plan content.
-      const safeHref = sanitizeLinkUrl(match[2]);
+      const safeHref = sanitizeLinkUrl(linkUrl);
       if (safeHref === null) {
         parts.push(
           <span key={key++}>
@@ -1277,6 +1303,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
+            title={linkTitle}
             className="text-primary underline underline-offset-2 hover:text-primary/80"
           >
             <InlineMarkdown text={match[1]} />

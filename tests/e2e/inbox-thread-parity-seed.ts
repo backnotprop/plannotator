@@ -211,7 +211,7 @@ export async function seedThreadParity(binary: string, root: string, stop: (data
   const home = join(root, 'seed-home');
   mkdirSync(home, { recursive: true });
   markTourDecided(dataDir);
-  // The Group tip seen, as in every e2e world (inbox-scratch.ts E2E_GROUP_TIP_SEEN).
+  // The one-time tips seen, as in every e2e world (inbox-scratch.ts E2E_GROUP_TIP_SEEN).
   const configPath = join(dataDir, 'config.json');
   const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
   writeFileSync(configPath, JSON.stringify({ ...config, inboxReveals: { ...E2E_GROUP_TIP_SEEN, ...((config.inboxReveals as Record<string, unknown> | undefined) ?? {}) } }));

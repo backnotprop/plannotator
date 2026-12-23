@@ -18,6 +18,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import { parseInboxPlanBlock } from "@plannotator/core/inbox-actions";
 import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import {
   INBOX_STEP_STATUSES,
@@ -32,6 +33,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { INBOX_STEPS_FIELD_DESCRIPTION, INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { correctionWords, type StepCorrection } from "@plannotator/shared/inbox/step-corrections";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete } from "./inbox-mcp-result";
@@ -70,18 +72,35 @@ export interface InboxStepsMcpContext {
   store: InboxStore;
   /** Whether agents have steps (every agent, but none while code review only), read on every request. Absent: off. */
   stepsOn?: () => boolean;
+  /** The `subagents` switch, and the thread a session's subagent belongs to (inbox-mcp.ts). */
+  subagentsOn?: () => boolean;
+  subagentThread?: (session: string, id: string) => string | null;
 }
 
-/** The author a call's filled fields name (the session keeps the list). */
-export function stepsAgent(input: { agent_session?: string; agent_host?: string; agent_name?: string }): InboxAuthor {
-  return { kind: "agent", host: input.agent_host?.trim() || null, session: input.agent_session?.trim() || null, name: inboxStoredAgentName(input.agent_name) };
+/** The author a call's filled fields name (the session keeps the list; a subagent its own, inbox-subagents.md). */
+export function stepsAgent(input: { agent_session?: string; agent_host?: string; agent_name?: string }, subagent?: { id: string; name: string } | null): InboxAuthor {
+  return { kind: "agent", host: input.agent_host?.trim() || null, session: input.agent_session?.trim() || null, name: inboxStoredAgentName(input.agent_name), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) };
+}
+
+/** Told to an agent whose list has a step `waiting` while nothing in the thread asks the person (the coordinator's words, 2026-12-16). */
+export const INBOX_STEPS_WAITING_ALONE_LINE =
+  "Only a question or an action item reaches the person. Send one, or set this step to todo and say in its note what it waits on.";
+/** That line, led by a space, or "": no step waits, or a question, an action item or a plan to Start is open in the thread. */
+export function waitingAloneLine(store: InboxStore, threadId: string, steps: readonly { status: string }[]): string {
+  if (!steps.some((step) => step.status === "waiting")) return "";
+  if ((store.listRow(threadId)?.questions.open ?? 0) > 0) return "";
+  const last = store.windowThread(threadId)?.messages.filter((m) => m.author.kind === "agent").at(-1);
+  return last && parseInboxPlanBlock(last.body) ? "" : ` ${INBOX_STEPS_WAITING_ALONE_LINE}`;
 }
 
 /** "2 of 5 done; doing: Replay the failures" for a list. */
-export function stepsProgressText(record: Pick<InboxSteps, "steps">): string {
+export function stepsProgressText(record: Pick<InboxSteps, "steps"> & { kept?: StepCorrection[] }): string {
   const { done, total, doing } = inboxStepsProgress(record.steps);
-  return `${done} of ${total} done${doing ? `; doing: ${doing}` : ""}`;
+  const progress = `${done} of ${total} done${doing ? `; doing: ${doing}` : ""}`;
+  return record.kept ? `${keptWords(record.kept)} ${progress}` : progress;
 }
+
+const keptWords = (kept: StepCorrection[]) => `Kept the coordinator's changes. ${kept.map(correctionWords).join(" ")}`;
 
 /**
  * Checks a list before a send, with everything the store's `setThreadSteps` would refuse it for but the thread (the
@@ -98,14 +117,17 @@ export function checkStepsInput(steps: unknown, agent: InboxAuthor): void {
 /**
  * A thread's lists as read_thread shows them, the reader's own first: one
  * head line per list, then one line per step. Empty while steps are off or
- * the thread has none.
+ * the thread has none. `subagent`: the reader is this subagent of `reader` (its address), whose own list leads.
  */
-export function threadStepsText(store: InboxStore, threadId: string, reader: string | null, names?: SessionNameOf): string[] {
-  const lists = store.threadSteps(threadId).sort((a, b) => Number(b.agent.session === reader) - Number(a.agent.session === reader));
+export function threadStepsText(store: InboxStore, threadId: string, reader: string | null, names?: SessionNameOf, subagent?: string): string[] {
+  if (subagent) reader = subagent;
+  const own = subagent ? store.subagentSteps(threadId).filter((list) => list.agent.session === subagent) : [];
+  const lists = [...own, ...store.threadSteps(threadId)].sort((a, b) => Number(b.agent.session === reader) - Number(a.agent.session === reader));
   const out: string[] = [];
   for (const list of lists) {
     const whose = list.agent.session === reader ? "Your steps" : `Steps of ${list.agent.session ? sessionWho(inboxAgentName(list.agent), list.agent.session, names?.(list.agent.session)) : `${inboxAgentName(list.agent)} (${list.agent.session})`}`;
     out.push(`${whose} (${stepsProgressText(list)}; updated ${shortTime(list.updated_at)}):`);
+    for (const change of store.stepHistory(list)) out.push(correctionWords(change));
     for (const step of list.steps) {
       const when = step.status === "done" ? ` (${shortTime(step.at)})` : "";
       out.push(`- ${step.status}: ${step.step}${step.note ? ` · ${step.note}` : ""}${when}`);
@@ -123,7 +145,11 @@ export function rowSteps(context: InboxStepsMcpContext, threadId: string, sessio
   return total > 0 ? { done, total } : undefined;
 }
 
-export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcpContext): void {
+export const INBOX_SUBAGENT_NO_THREAD_TEXT =
+  "Not kept: the agent that started you has no thread in the Inbox yet, so nobody sees a checklist. Go on without one, and don't send a message for it.";
+
+export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcpContext, callerOf: (ctx: unknown, session: string | undefined) => { id: string; name: string; thread: string | null } | null = () => null): void {
+  const threadId = z.string().describe("The thread (or a message id in it).");
   server.registerTool(
     "steps",
     {
@@ -131,7 +157,8 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
       description: INBOX_STEPS_LEAD,
       inputSchema: z
         .object({
-          thread_id: z.string().describe("The thread (or a message id in it)."),
+          // A subagent may leave it out: its list goes in its session's thread.
+          thread_id: context.subagentsOn?.() ? threadId.optional() : threadId,
           steps: STEPS_FIELD,
           agent_session: z.string().optional().describe("Your session id; the `plannotator inbox mcp` shim fills it. The list is your session's."),
           agent_name: z.string().optional().describe("How the person sees you, e.g. \"Claude Code\"."),
@@ -140,19 +167,27 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         .strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async (input) =>
+    async (input, ctx) =>
       guarded(async () => {
         // Turned off after this session listed the tool: refused, nothing written.
         if (!context.stepsOn?.()) throw new InboxError("steps_off", INBOX_STEPS_OFF_TEXT.replace(/^steps_off: /, ""));
-        const { record, changed } = context.store.setThreadSteps({ thread_id: input.thread_id, agent: stepsAgent(input), steps: input.steps });
+        const subagent = callerOf(ctx, input.agent_session);
+        const named = input.thread_id ?? subagent?.thread;
+        // Its session wrote in no thread yet: an error would have it start one only to hold its list.
+        if (!named && subagent) return okComplete(INBOX_SUBAGENT_NO_THREAD_TEXT, { changed: false });
+        if (!named) throw new InboxError("validation_error", "thread_id: name the thread the steps belong to.", { field: "thread_id" });
+        const { record, changed } = context.store.setThreadSteps({ thread_id: named, agent: stepsAgent(input, subagent), steps: input.steps });
         // No record: an empty list from a session that never had one here; nothing written.
         const steps = record?.steps ?? [];
-        const threadId = record?.thread_id ?? context.store.message(input.thread_id)?.thread_id ?? input.thread_id;
-        const verb = steps.length === 0 ? (changed ? "Cleared your steps" : "No steps to clear") : changed ? "Steps saved" : "Steps unchanged";
+        const threadId = record?.thread_id ?? context.store.message(named)?.thread_id ?? named;
+        const saved = steps.length === 0 ? (changed ? "Cleared your steps" : "No steps to clear") : changed ? "Steps saved" : "Steps unchanged";
+        const verb = record?.kept ? `${keptWords(record.kept)} ${saved}` : saved;
         const progress = steps.length > 0 ? `: ${stepsProgressText({ steps })}` : "";
-        return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.`, {
+        if (record?.kept) context.store.acknowledgeStepCorrections(record.id, record.kept);
+        return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.${waitingAloneLine(context.store, threadId, steps)}`, {
           thread_id: threadId,
           changed,
+          ...(record?.kept ? { kept: record.kept } : {}),
           ...inboxStepsProgress(steps),
           steps,
         });

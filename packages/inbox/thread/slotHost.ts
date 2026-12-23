@@ -14,6 +14,21 @@ import type { KeyedSignal } from '../signal';
 import type { Stack } from '../stack';
 import type { createStepsBus } from '../steps/useThreadSteps';
 import type { ThreadPaneProps } from './paneProps';
+import type { HeldThread } from '../data/apply/record';
+import type { PaneId } from '../panes/model';
+
+export interface ThreadSlotProps {
+  paneId: PaneId;
+  /** The thread this pane shows (panes/model.ts), or null. */
+  threadId: string | null;
+  /** Only the active pane takes the thread keys and counts messages as seen. */
+  active: boolean;
+  /** On the page; false: mounted off it (panes/paneKeeper.tsx), so its thread is not on screen. Default true. */
+  shown?: boolean;
+  /** The thread as the window holds it for this pane; absent, the slot reads it from the cache itself. */
+  held?: HeldThread | null;
+  host: ThreadSlotHost;
+}
 
 /**
  * What a thread slot takes from the window: the window's state and its actions on a thread. Per-pane state is not
@@ -24,6 +39,9 @@ export interface ThreadSlotHost {
   routeRef: RefObject<Route>;
   /** The window's own wait before drawing a thread (a link into Reviews waits for its rows). */
   rowsPending: boolean;
+  /** The full-window coordinator owns the view, including while its first read is in flight. */
+  chatPage?: boolean;
+  review?: Pick<import('../decisions/DecisionMode').DecisionModeProps, 'rows' | 'subscribeQuestions'> & { summary?: readonly { thread: { id: string } }[] };
   outbox: ReadonlyMap<string, OutboxView>;
   dismissOutbox: (key: string) => void;
   /** Each pane's reads, its load, what it opened with and its look (panes/paneReads.ts). */
@@ -57,7 +75,7 @@ export interface ThreadSlotHost {
   backToCard: () => void;
   openThreadRow: InboxListRow | null;
   snoozeBack: { until: string } | null;
-  refreshThread: (threadId: string, given?: ThreadModel) => Promise<InboxThread | null>;
+  refreshThread: (threadId: string, given?: ThreadModel, reason?: 'history') => Promise<InboxThread | null>;
   refreshList: (adopt: boolean) => Promise<unknown>;
   shown: InboxListSection[] | null;
   markRead: (threadId: string, read: boolean) => Promise<unknown>;
@@ -90,10 +108,16 @@ export interface ThreadSlotHost {
   onPickSaves: (ids: ReadonlySet<string>, paneClosed: boolean | undefined, threadId: string | null) => void;
   afterWrite: () => Promise<void>;
   rowPatches: ReadonlyMap<string, { read_at?: unknown }>;
+  decideQuestion?: {
+    watch: (threadId: string) => () => void;
+    available: (threadId: string, question: string) => boolean;
+    open: (threadId: string, question: string, opener: HTMLElement) => void;
+  };
   decideInThread: (threadId: string) => ThreadPaneProps['decide'];
   searchLanding: RefObject<SearchLanding | null>;
   decideLanding: RefObject<{ messageId: string; questionKey: string } | null>;
   landed: () => void;
+  trackLook: (threadId: string, look: Promise<unknown>) => void;
   seenOnSight: (threadId: string, through: number) => void;
   /** A dialog, a guide or New message is over the window. */
   covered: boolean;

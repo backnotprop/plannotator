@@ -65,6 +65,7 @@ import {
   PI_UPDATE_COMMAND,
   knownLatestRelease,
   normalizeStableVersion,
+  isUpdatableVersion,
   parseStableVersion,
   patchUpdateState,
   releaseCheckFailing,
@@ -499,8 +500,11 @@ export function reapDeadUpdateLock(dataDir?: string): boolean {
   return true;
 }
 
-/** Take update.lock, clearing an expired one or one whose holder is gone. False when another run holds it. */
-export function acquireUpdateLock(lockPath: string): boolean {
+/**
+ * Take update.lock, clearing an expired one or one whose holder is gone. False when another run holds it.
+ * `holder` is what the lock says (a holder line lets the next taker tell a dead holder at once); the bare pid by default.
+ */
+export function acquireUpdateLock(lockPath: string, holder: string = String(process.pid)): boolean {
   try {
     const lock = readLock(lockPath);
     if (lock) {
@@ -509,7 +513,7 @@ export function acquireUpdateLock(lockPath: string): boolean {
       if (!removeJudgedLock(lockPath, lock)) return false;
     }
     const fd = openSync(lockPath, "wx");
-    writeFileSync(fd, String(process.pid));
+    writeFileSync(fd, holder);
     closeSync(fd);
     return true;
   } catch {
@@ -592,7 +596,7 @@ function releaseFetcher(deps: Pick<AutoUpdateDeps, "fetchRelease" | "fetchLatest
 
 export async function runAutoUpdateCheck(deps: AutoUpdateDeps): Promise<AutoUpdateOutcome> {
   const current = deps.currentVersion;
-  if (!current || !parseStableVersion(current)) return "dev-build";
+  if (!current || !isUpdatableVersion(current)) return "dev-build";
   if (!deps.enabled()) return "disabled";
   if (deps.checksEnabled && !deps.checksEnabled()) return "checks-off";
   if (!deps.isManaged()) return "unmanaged";
@@ -727,6 +731,8 @@ export interface ManualUpdateDeps {
   now: () => number;
   platform: NodeJS.Platform;
   isManaged: () => boolean;
+  /** `start`: the Inbox applying a staged update as it starts; its failure stays out of the sidebar, as auto-update's does. */
+  by?: "person" | "start";
 }
 
 export type ManualUpdateBegin =
@@ -743,7 +749,7 @@ export type ManualUpdateBegin =
  */
 export function beginManualUpdate(deps: ManualUpdateDeps): ManualUpdateBegin {
   const current = deps.currentVersion;
-  if (!current || !parseStableVersion(current)) return { outcome: "dev-build" };
+  if (!current || !isUpdatableVersion(current)) return { outcome: "dev-build" };
   if (!deps.isManaged()) return { outcome: "unmanaged" };
   const latest = knownLatestRelease(readAutoUpdateState(deps.dataDir));
   if (!latest) return { outcome: "no-release" };
@@ -758,13 +764,13 @@ export function beginManualUpdate(deps: ManualUpdateDeps): ManualUpdateBegin {
     unlinkSync(paths.result);
   } catch {}
   patchUpdateState(
-    (s) => ({ ...s, pending: { version: latest.version, fromVersion: current, startedAt: now, by: "person" } }),
+    (s) => ({ ...s, pending: { version: latest.version, fromVersion: current, startedAt: now, ...(deps.by !== "start" && { by: "person" as const }) } }),
     deps.dataDir,
   );
   const remembered = readInstallFlags(deps.dataDir);
   if (remembered.problem) log(remembered.problem, deps.dataDir);
   const flagNote = remembered.flags.length > 0 ? ` with ${remembered.flags.join(", ")}` : "";
-  log(`Update now: installing v${latest.version} (from v${current})${flagNote}`, deps.dataDir);
+  log(`${deps.by === "start" ? "Inbox start: installing the staged" : "Update now: installing"} v${latest.version} (from v${current})${flagNote}`, deps.dataDir);
   return {
     outcome: "ready",
     fromVersion: current,
@@ -859,9 +865,11 @@ release_lock() {
   esac
 }
 update_dir=""
+staged_binary=""
 code=1
 cleanup() {
   [ -n "$update_dir" ] && rm -rf "$update_dir"
+  [ -n "$staged_binary" ] && rm -rf "\${staged_binary%/plannotator}"
 }
 record() {
   printf '{"version":"%s","exitCode":%d}\\n' "$PLANNOTATOR_UPDATE_VERSION" "$1" > "$PLANNOTATOR_UPDATE_RESULT.tmp" && mv -f "$PLANNOTATOR_UPDATE_RESULT.tmp" "$PLANNOTATOR_UPDATE_RESULT"
@@ -898,7 +906,19 @@ if [ -n "$update_dir" ] && [ -f "$update_dir/install.sh" ]; then
   if [ -f "$update_dir/curl-ca-bundle.pem" ]; then
     export CURL_CA_BUNDLE="$update_dir/curl-ca-bundle.pem"
   fi
-  PLANNOTATOR_EXPECTED_SHA256=$(cat "$update_dir/expected-sha256" 2>/dev/null) PLANNOTATOR_UPDATE_MISMATCH_FILE="$update_dir/checksum-mismatch" bash "$update_dir/install.sh" --version "$PLANNOTATOR_UPDATE_VERSION" --non-interactive "$@" </dev/null
+  # The binary downloaded in the background (update-stage.ts): one absolute
+  # line inside the data dir's update-staged/.taken-*; install.sh checks it
+  # against the pinned checksum and downloads when it does not match.
+  if [ -f "$update_dir/staged-binary" ]; then
+    staged_binary=$(cat "$update_dir/staged-binary" 2>/dev/null)
+    case "$staged_binary" in
+      *"
+"*|*/../*) staged_binary="" ;;
+      /*/update-staged/.taken-?*/plannotator) ;;
+      *) staged_binary="" ;;
+    esac
+  fi
+  PLANNOTATOR_STAGED_BINARY="$staged_binary" PLANNOTATOR_EXPECTED_SHA256=$(cat "$update_dir/expected-sha256" 2>/dev/null) PLANNOTATOR_UPDATE_MISMATCH_FILE="$update_dir/checksum-mismatch" bash "$update_dir/install.sh" --version "$PLANNOTATOR_UPDATE_VERSION" --non-interactive "$@" </dev/null
   code=$?
   # A mismatch is only what install.sh's pin check marked as one.
   if [ -f "$update_dir/checksum-mismatch" ]; then
@@ -1332,7 +1352,7 @@ export function scheduleAutoUpdateCheck(currentVersion: string | undefined): voi
   if (scheduled) return;
   scheduled = true;
   // No check at all in dev/source runs.
-  if (!currentVersion || !parseStableVersion(currentVersion)) return;
+  if (!currentVersion || !isUpdatableVersion(currentVersion)) return;
   const timer = setTimeout(() => {
     const dataDir = getPlannotatorDataDir();
     void (async () => {

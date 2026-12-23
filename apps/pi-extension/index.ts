@@ -25,6 +25,7 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { BUNDLED_DIAGRAM_SKILL_PATH, bundledSkillPaths } from "./bundled-skill.ts";
+import { applyManagedEnv } from "./generated/config.ts";
 import { buildPromptVariables, formatTodoList, loadPlannotatorConfig, renderTemplate, resolveExecutionMode, resolvePhaseProfile } from "./config.ts";
 import {
 	type ChecklistItem,
@@ -35,7 +36,7 @@ import {
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
 import { samePlanText } from "./generated/storage.ts";
 import { setupAutoReload } from "./auto-reload.ts";
-import { detectPiHost, setPiHost } from "./pi-host.ts";
+import { detectPiHost, inboxHelpForHost, setPiHost } from "./pi-host.ts";
 import { warnRuntimeTlsOnce } from "./runtime-tls.ts";
 import { importFresh, isPlannotatorUpdatedError, launchFailureText } from "./package-version.ts";
 import { readImprovementHook } from "./generated/improvement-hooks.ts";
@@ -445,6 +446,7 @@ export function approvedPlanSection(filePath: string, approvedPlan: string, file
 }
 
 export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtensionDeps = {}): void | Promise<void> {
+  applyManagedEnv();
 	const startPlanReview = deps.startPlanReview ?? startPlanReviewBrowserSession;
 	const planBrowserHtmlAvailable = deps.hasPlanBrowserHtml ?? hasPlanBrowserHtml;
 	const reviewBrowserHtmlAvailable = deps.hasReviewBrowserHtml ?? hasReviewBrowserHtml;
@@ -463,7 +465,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	// last, plan review). Listeners register once here; each command binds a bridge to its ctx.
 	const sessionBridgeHub = createPiSessionBridgeHub(pi);
 	// Off in remote mode: anyone who can reach the session URL could otherwise
-	// type into this agent session (same reasoning as the agent terminal). A
+	// type into this agent session. A
 	// remote session only SSH turned on keeps it, answered only for its own
 	// tunnel (the AI runtime's peer endpoints serve every other address).
 	const sessionBridgeFor = (ctx: ExtensionContext, origin: PiSessionIdentity) =>
@@ -1730,7 +1732,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					if (inboxBriefingQueued || (anyInboxStartedOff() && inboxStartedOff(ctx.sessionManager.getSessionId()))) return;
 					inboxBriefingQueued = true;
 					pi.sendMessage(
-						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxCommandBriefing(), display: false },
+						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxHelpForHost(inboxCommandBriefing(), piHost), display: false },
 						{ deliverAs: "nextTurn" },
 					);
 				} else ctx.ui.notify(opened.error, "error");
@@ -2838,6 +2840,8 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 	// returns nothing.
 	return setupPiInbox(pi, {
 		isAskActive: () => sessionBridgeHub.hasActiveAsk,
+		// Side questions come over the Inbox's own loopback bridge (its token), so remote mode does not turn them off.
+		askBridge: (ctx) => sessionBridgeHub.createBridge(ctx, getPiSessionIdentity(ctx)),
 		claimUpdateNotice: (version) => autoReload.claimNotice(version),
 	});
 }

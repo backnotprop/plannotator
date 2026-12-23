@@ -56,6 +56,12 @@ export interface HostResultRecord {
   approvedPlan?: string;
   /** Plan only: the permission mode the reviewer chose for execution. */
   permissionMode?: string;
+  /**
+   * Plan only, with `decision: "dismissed"`: the person picked "Decide in
+   * Claude Code instead". No decision; the mod passes the next ExitPlanMode
+   * for `approvedPlan` on, so Claude Code's own plan dialog asks them.
+   */
+  hostDialog?: boolean;
   /** A `dismissed` the host itself asked for (`POST /api/host/close`), not the reviewer. */
   closedBy?: "agent";
   /** With `closedBy`: the reviewer's unsent comments, kept in the draft. */
@@ -290,7 +296,16 @@ interface PlanDecisionLike {
   savedPath?: string;
   permissionMode?: string;
   answersOnly?: boolean;
+  toHostDialog?: true;
 }
+
+/**
+ * What the agent is told after "Decide in Claude Code instead" (the mod adds
+ * only the decision heading above it). Not an approval: the person decides
+ * in Claude Code's own plan dialog, which shows when ExitPlanMode is called.
+ */
+export const PLAN_HOST_DIALOG_MESSAGE =
+  "The user will decide on this plan in Claude Code's own plan dialog, not in Plannotator. Call ExitPlanMode once more with the same plan, without editing the plan file first, so that dialog asks them.";
 
 /** Plan review in a host that does not block on ExitPlanMode (the Claude Code mod). */
 export function planHostResult(
@@ -305,6 +320,9 @@ function planHostRecord(
   context: { approvedPlan: string; planFilePath?: string; config?: PlannotatorConfig },
 ): HostResultRecord {
   const runtime = "claude-code" as const;
+  if (result.toHostDialog) {
+    return { v: 1, surface: "plan", decision: "dismissed", message: PLAN_HOST_DIALOG_MESSAGE, noop: false, approvedPlan: context.approvedPlan, hostDialog: true };
+  }
   if (result.approved) {
     const vars = {
       planFilePath: context.planFilePath ?? "the approved plan",

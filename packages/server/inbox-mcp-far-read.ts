@@ -8,6 +8,7 @@
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_READ_WORDS, farAnswerCleaned, farThreadReadText, machineNameWords, type FarReadAnswer, type FarReadAsk } from "./inbox-far-read";
 import { farReadForCloud } from "./inbox-far-cloud-read";
+import { inboxFullReadAuthor } from "./inbox-mcp-read";
 import { ok, okComplete, type ToolResult } from "./inbox-mcp-result";
 import type { FarFilePiece } from "./inbox-machine-agent-piece";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
@@ -55,7 +56,7 @@ function farCandidate(store: InboxStore, input: FarReadAsk): boolean {
 }
 
 /** The far read, or null when it is not one (the caller reads here, and says "No thread …" as before). */
-export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk): Promise<ToolResult | null> {
+export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer): Promise<ToolResult | null> {
   if (!context.readOnMachine || !farCandidate(context.store, input)) return null;
   const far = await context.readOnMachine(input);
   if (!far) return null;
@@ -67,7 +68,9 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const url = `${context.baseUrl()}#thread=${answer.thread_id}`;
   const where = { id: machine, name: far.name };
   if ("full" in answer) {
-    const thread = answer.full as { messages: { author?: { kind?: string } }[]; subject?: string | null; resolved_at?: string | null };
+    const full = answer.full as { messages: { author?: { kind?: string }; coordinator_note?: unknown }[]; subject?: string | null; resolved_at?: string | null };
+    // The person's assistant's passed-on words read as the windowed read names them, also from a computer that predates it.
+    const thread = { ...full, messages: full.messages.map((m) => inboxFullReadAuthor(m)) };
     const replies = thread.messages.filter((m) => m.author?.kind === "person").length;
     const n = thread.messages.length;
     const subject = typeof thread.subject === "string" ? thread.subject.replace(/\s+/g, " ").trim() : "";
@@ -77,5 +80,7 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
     );
   }
   const { text, result } = farThreadReadText(answer, far.name, url);
-  return okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) });
+  // What it showed whole, as its computer says (one that predates it says nothing: none).
+  const whole = Array.isArray(answer.whole) ? answer.whole.filter((id): id is string => typeof id === "string") : [];
+  return wholeTo(whole, okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
 }

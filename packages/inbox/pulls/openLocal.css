@@ -1,6 +1,9 @@
 /* Reviews' "On this computer" + (pulls/OpenLocalPicker.tsx; approval "reviews-open-any-branch-a", pictures A1-A9): a
    small + at the right end of the group's heading, and the Inbox's own picker under it (New message's folder menu,
    `.ib-cp-picker`), floating over the pane beside the list; on a phone the picker's full-screen sheet. */
+/* A fold's heading (ReviewGroup.tsx, Hidden, Not ranked) starts where the other headings and the rows do: its chevron
+   is after its count (FoldChev), never before its label. */
+.pn-inbox .ib-pr-foldbtn, .ib-pr-hid { padding-left: var(--ib-rvr-pad, 12px); }
 .ib-pr-foldhead { position: relative; display: flex; align-items: center; }
 .ib-pr-foldhead > .ib-pr-foldbtn { flex: 1 1 auto; min-width: 0; padding-right: 36px; }
 /* Over the fold button, which a phone's list makes sticky with its own z-index (inbox.css). */

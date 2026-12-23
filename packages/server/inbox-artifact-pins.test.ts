@@ -14,7 +14,8 @@ import type { InboxArtifactsPage } from "@plannotator/core/inbox-artifact-pins";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { readInboxAttachmentText, recordInboxAttachments, sentDiagramIdentity } from "@plannotator/shared/inbox/attachments";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createInboxArtifactPins, inboxArtifactsPage } from "./inbox-artifact-pins";
+import { createInboxArtifactPins, inboxArtifactsPage, inboxWallEntries } from "./inbox-artifact-pins";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -240,9 +241,17 @@ describe("the Artifacts wall read", () => {
     expect(keys(await page(store, "?cursor=99"))).toEqual([]);
   });
 
+  test("threads: only those threads' artifacts (a coordinator's strip), archived ones too when asked", async () => {
+    const { store, f, web, old } = world();
+    expect(keys(await page(store, `?threads=${web.thread_id}`))).toEqual([f.shotA.id, f.shotB.id, f.page.id]);
+    expect(keys(await page(store, `?threads=${old.thread_id},${web.thread_id}&archived=include&limit=2`))).toEqual([f.shotA.id, f.shotB.id]);
+    expect(keys(await page(store, `?threads=${inboxId("msg")}`))).toEqual([]);
+  });
+
   test("bad filters are refused", async () => {
     const { store } = world();
-    for (const query of ["?type=movies", "?archived=only", "?pinned=yes", "?limit=0", "?limit=201", "?cursor=-1", "?cursor=1.5"]) {
+    const tooMany = Array.from({ length: 301 }, () => inboxId("msg")).join(",");
+    for (const query of ["?type=movies", "?archived=only", "?pinned=yes", "?limit=0", "?limit=201", "?cursor=-1", "?cursor=1.5", "?threads=web", `?threads=${tooMany}`]) {
       expect(await refused(() => page(store, query))).toBe("validation_error");
     }
   });
@@ -273,4 +282,23 @@ describe("the artifact pin routes", () => {
     // Another path is not this module's.
     expect(await r.route(new Request("http://localhost/api/inbox/pins"), new URL("http://localhost/api/inbox/pins"))).toBeNull();
   });
+});
+
+test("the Wall reads only the threads that may hold an artifact, and lists what it listed when it read every thread", () => {
+  const w = everyThreadWorld();
+  try {
+    for (const archived of [true, false]) {
+      const before = inboxWallEntries(unindexed(w.store), archived);
+      expect(inboxWallEntries(w.store, archived)).toEqual(before);
+      const evicted = w.evicted();
+      const { value, reads } = withReads(evicted, () => inboxWallEntries(evicted, archived));
+      expect(value).toEqual(before);
+      const holding = new Set(inboxWallEntries(w.store, true).map((entry) => entry.row.thread_id));
+      expect(holding.size).toBeGreaterThan(5);
+      expect(reads).toBeLessThanOrEqual(holding.size);
+      expect(reads).toBeLessThan(w.store.threadIds().length / 2);
+    }
+  } finally {
+    w.remove();
+  }
 });

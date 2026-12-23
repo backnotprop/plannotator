@@ -20,8 +20,8 @@
  *
  * A refusal with `--json` is `{ ok: false, error: { code, message, data } }` (src/cli/output/cli-error.ts); the code
  * `runtime_unavailable` is Orca not running. The command is `orca` on a Mac and `orca-ide` on Linux, where `orca` is
- * GNOME's screen reader (src/shared/cli/orca-cli-command-name.ts); never on Windows (`orca.cmd` goes through cmd.exe,
- * which the Inbox doesn't trust, as for T3 Code).
+ * GNOME's screen reader (src/shared/cli/orca-cli-command-name.ts). On Windows it is the `orca.exe` beside `orca.cmd`,
+ * never `orca.cmd`: cmd.exe would read the arguments again.
  *
  * Never the person's words on a command line: `--prompt` (Orca's CLI takes a launch prompt no other way) is only a
  * fixed line. The message stays in the Inbox. For Claude Code the line is ORCA_FIRST_PROMPT, and the message reaches
@@ -46,7 +46,7 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-launch-choice";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import { inboxHostName, type InboxLaunchInner, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
@@ -54,6 +54,8 @@ import { INBOX_LAUNCHED_LINE, INBOX_ORCA_DOORBELL_BODY, INBOX_ORCA_DOORBELL_FROM
 import { writeAgentFileAtomic } from "./agent-files";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { shellQuote } from "./inbox-launch-claude";
+import { powerShellLiteral } from "./inbox-launch-windows";
+import { appCliOf } from "./inbox-windows-app-cli";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaStatusVersion, orcaUnknownCommandAnswer, orcaVersionTooOld } from "./inbox-orca-version";
 import type { LaunchAvailability, LaunchHost, LaunchHostContext, LaunchHostResult, LaunchLive, LaunchStartAway } from "./inbox-launch-host";
@@ -62,6 +64,13 @@ import type { LaunchAvailability, LaunchHost, LaunchHostContext, LaunchHostResul
 export const ORCA_CONNECT_WAIT_MS = 10 * 60_000;
 /** `orca status`, `repo list` and `repo add` may take this long; `agent launch` (it opens the chat) `ORCA_START_TIMEOUT_MS`. */
 const ORCA_READ_TIMEOUT_MS = 10_000;
+/**
+ * What is kept of `orca repo list --json` and `orca worktree list --json`. Orca prints its answer indented, and each
+ * project carries its settings and its icon (an uploaded icon is a data: URL): 35 projects with a few uploaded icons
+ * made 900 KB on one machine, and still 68 KB with the icons shrunk, past the 64 Ki every other call keeps. The cut
+ * JSON read as "Orca didn't list its projects", so every Orca start went to the background.
+ */
+export const ORCA_LIST_OUTPUT_CAP = 32 * 1024 * 1024;
 export const ORCA_START_TIMEOUT_MS = 30_000;
 /** The longest Settings → Agents waits for `orca status` (as long as a read of files would take, in effect). */
 export const ORCA_SETTINGS_WAIT_MS = 1_500;
@@ -160,11 +169,16 @@ export function orcaAppCommands(e: Pick<AgentEnvironment, "homeDir" | "env">): s
  * (PLANNOTATOR_TEST_SANDBOX) takes only one in its scratch home's temp folder.
  */
 export function orcaFor(e: AgentEnvironment, platform: NodeJS.Platform): string | null {
-  if (platform === "win32") return null;
   if (!agentHomeAllowed(e)) return null;
   // The first one there that this Inbox may run (a test run's Inbox passes over the machine's own, /usr/local/bin's).
   const allowed = (file: string) => agentHomeAllowed({ homeDir: file, env: e.env });
   const onPath = platform === "linux" ? e.which("orca-ide") : e.which("orca");
+  if (platform === "win32") {
+    const direct = onPath ? appCliOf(onPath, platform, e.which)?.argv : null;
+    const local = Object.entries(e.env).find(([key]) => key.toUpperCase() === "LOCALAPPDATA")?.[1] ?? win32.join(e.homeDir, "AppData", "Local");
+    const installed = win32.join(local, "Programs", "Orca", "resources", "bin", "orca.exe");
+    return [direct?.length === 1 ? direct[0]! : null, installed].find((file) => file !== null && existsSync(file) && allowed(file)) ?? null;
+  }
   if (onPath) return allowed(onPath) ? onPath : null;
   if (platform !== "darwin") return null;
   return [ORCA_MAC_COMMAND, ...orcaAppCommands(e)].find((file) => existsSync(file) && allowed(file)) ?? null;
@@ -292,13 +306,21 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     const orca = orcaFor(e, ctx.platform);
     return orca ? { e, orca } : null;
   };
-  const runOrca = (found: Found, args: string[], opts: { cwd?: string; timeoutMs?: number; login?: LaunchEnv; stdin?: string } = {}) =>
-    found.e.run([found.orca, ...args], { timeoutMs: opts.timeoutMs ?? ORCA_READ_TIMEOUT_MS, ...(opts.cwd ? { cwd: opts.cwd } : {}), env: { ...orcaChildEnv(found.e), ...(opts.login?.PATH ? { PATH: opts.login.PATH } : {}) }, cleanEnv: true, ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }) });
+  const runOrca = (found: Found, args: string[], opts: { cwd?: string; timeoutMs?: number; login?: LaunchEnv; stdin?: string; outputCap?: number } = {}) =>
+    found.e.run([found.orca, ...args], { timeoutMs: opts.timeoutMs ?? ORCA_READ_TIMEOUT_MS, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.outputCap ? { outputCap: opts.outputCap } : {}), env: { ...orcaChildEnv(found.e), ...(opts.login?.PATH ? { PATH: opts.login.PATH } : {}) }, cleanEnv: true, ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }) });
   const said = (result: { stdout: string; stderr: string }) => `${result.stdout}\n${result.stderr}`.trim().slice(-2000);
   /** Orca is open now: `orca status --json` reaches its runtime. A version it reports says whether Orca is too old. */
   const open = async (found: Found): Promise<boolean> => {
-    const status = await runOrca(found, ["status", "--json"]).catch(() => null);
-    const answer = !status || status.timedOut ? null : orcaAnswerOf(status.stdout);
+    const ask = async () => {
+      const status = await runOrca(found, ["status", "--json"]).catch(() => null);
+      return !status || status.timedOut ? null : orcaAnswerOf(status.stdout);
+    };
+    const until = Date.now() + ORCA_READ_TIMEOUT_MS;
+    let answer = await ask();
+    while (ctx.platform === "win32" && answer?.ok === false && answer.code === "runtime_timeout" && Date.now() < until) {
+      await Bun.sleep(300);
+      answer = await ask();
+    }
     const tooOld = answer?.ok === true ? orcaVersionTooOld(orcaStatusVersion(answer.result)) : null;
     if (tooOld !== null) noteOrcaVersion(found.orca, tooOld);
     return answer?.ok === true && (answer.result as { runtime?: { reachable?: unknown } } | null)?.runtime?.reachable === true;
@@ -388,12 +410,12 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     async workspaces(folder: string, timeoutMs: number = ORCA_READ_TIMEOUT_MS, resolvable?: (path: string) => boolean): Promise<OrcaWorkspace[] | null> {
       const found = await command();
       if (!found) return null;
-      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: folder, timeoutMs }).catch(() => null);
+      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: folder, timeoutMs, outputCap: ORCA_LIST_OUTPUT_CAP }).catch(() => null);
       const repos = !listed || listed.timedOut ? null : orcaAnswerOf(listed.stdout);
       if (repos?.ok !== true) return null;
       const repo = orcaRepoIdOf(repos.result, folder, resolvable);
       if (!repo) return [];
-      const read = await runOrca(found, ["worktree", "list", "--repo", `id:${repo}`, "--json"], { cwd: folder, timeoutMs }).catch(() => null);
+      const read = await runOrca(found, ["worktree", "list", "--repo", `id:${repo}`, "--json"], { cwd: folder, timeoutMs, outputCap: ORCA_LIST_OUTPUT_CAP }).catch(() => null);
       const answer = !read || read.timedOut ? null : orcaAnswerOf(read.stdout);
       return answer?.ok === true ? orcaWorkspacesOf(answer.result) : null;
     },
@@ -444,9 +466,11 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
 
       // A folder Orca has no project for is added first, as a git project when it is a repository's top, else as a
       // folder. One Orca already has is left as it is.
-      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: launch.folder });
+      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: launch.folder, outputCap: ORCA_LIST_OUTPUT_CAP });
       const repos = listed.timedOut ? null : orcaAnswerOf(listed.stdout);
-      ctx.startLog(launch.id, `${shown(["repo", "list", "--json"])}\nexit ${listed.timedOut ? "timed out" : listed.exitCode}`);
+      // An answer that does not read says how much came back, so a cut or garbled list is not taken for Orca's refusal.
+      const unread = !listed.timedOut && !repos ? `\n${Buffer.byteLength(listed.stdout, "utf8")} bytes of stdout that are not Orca's JSON answer` : "";
+      ctx.startLog(launch.id, `${shown(["repo", "list", "--json"])}\nexit ${listed.timedOut ? "timed out" : listed.exitCode}${unread}`);
       if (repos?.ok !== true) return repos?.code === "runtime_unavailable" ? away("absent", "Orca isn't open on this computer.") : away("refused", "Orca didn't list its projects.");
       // The folder as Orca keeps it: its project's own path, or the folder as it is added now (Orca keeps it as given).
       const orcaPath = orcaRepoPathOf(repos.result, launch.folder) ?? launch.folder;
@@ -512,7 +536,7 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     remove: async (): Promise<LaunchHostResult> => nothing("Orca keeps its chats"),
     purge: async (): Promise<LaunchHostResult & { skipped?: string }> => ({ exitCode: 0, text: "", skipped: "Orca keeps its chats in its own state" }),
     attach: (): string | null => null,
-    terminal: (launch: InboxLaunchRecord): string => `cd ${shellQuote(launch.folder)}`,
+    terminal: (launch: InboxLaunchRecord): string => (ctx.platform === "win32" ? `Set-Location -LiteralPath ${powerShellLiteral(launch.folder)}` : `cd ${shellQuote(launch.folder)}`),
     // Its prompts wait in Orca's own window.
     permissions: () => ({ sweep() {}, withdrawAll() {} }),
   } satisfies LaunchHost & { here(waitMs?: number): Promise<{ installed: boolean; open: boolean | null; old?: true }>; workspaces(folder: string, timeoutMs?: number, resolvable?: (path: string) => boolean): Promise<OrcaWorkspace[] | null>; replayable(launchId: string): boolean; call(): Promise<{ command: string; env: Record<string, string> } | null> };

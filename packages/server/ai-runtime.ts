@@ -1,4 +1,5 @@
 import { childPath } from "@plannotator/shared/child-env";
+import { findCodexCli } from "@plannotator/shared/codex-cli";
 import {
   createAIEndpoints,
   createPullSessionBridge,
@@ -47,8 +48,8 @@ interface CreateAIRuntimeOptions {
   /**
    * "Ask this session": a host that can answer Ask AI from the agent session
    * that opened Plannotator passes its bridge here. With a bridge it is the
-   * ONLY Ask AI provider: SDK providers serve model catalogs to the agent-job
-   * launchers but are never offered or reachable for Ask AI.
+   * default Ask AI provider; the SDK providers are listed after it as a
+   * separate choice, reachable only where the bridge itself is.
    */
   sessionBridge?: SessionBridge;
   /**
@@ -71,7 +72,7 @@ interface CreateAIRuntimeOptions {
    * the config the host put in the environment (`PLANNOTATOR_SESSION_BRIDGE_*`),
    * taken once per process and removed from `process.env`. Ignored when an
    * in-process `sessionBridge` is given, and off in remote mode. Like the
-   * in-process bridge, it is then the only Ask AI provider.
+   * in-process bridge, it is then the default Ask AI provider.
    */
   pullSessionBridge?: PullSessionBridgeConfig | null;
   /**
@@ -186,7 +187,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
 
     try {
       await import("@plannotator/ai/providers/codex-app-server");
-      const codexPath = Bun.which("codex", { PATH: childPath() });
+      // On PATH, else the ChatGPT or Codex app's own CLI (its `app-server` is what those apps run).
+      const codexPath = findCodexCli(Bun.which("codex", { PATH: childPath() }));
       if (codexPath) {
         const provider = await createProvider({
           type: "codex-sdk",
@@ -262,8 +264,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
   };
 
   // Off in remote mode, in-process or pulled: anyone who can reach the session
-  // URL could otherwise type into the agent session (same reasoning as the
-  // agent terminal). A remote session only SSH turned on keeps the bridge, and
+  // URL could otherwise type into the agent session. A session made remote
+  // by SSH detection keeps the bridge, and
   // answers it only for its own tunnel (`sshTunnelGate` below), so the rest of
   // the network gets exactly what remote mode gives.
   const sshOnly = isSshDetectedRemote();
@@ -275,15 +277,17 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
   const sessionBridge = inProcessBridge ?? pullBridge?.bridge;
   const bridgeProvider = sessionBridge ? new SessionBridgeProvider(sessionBridge) : null;
 
-  // A host session is attached: Ask AI goes to that session and nowhere else.
-  // The bridge is the only Ask AI provider, so /api/ai/capabilities lists only
-  // it (as the default) and /api/ai/session refuses any other provider id,
-  // whatever the client saved. The SDK providers still register, in a
-  // catalog-only registry, so the agent-job launchers keep their discovered
-  // model lists (`?activate=<id>` reports them under `catalogProviders`).
-  const catalogRegistry = bridgeProvider ? new ProviderRegistry() : null;
+  // A host session is attached: the bridge registers first, so it is the
+  // default Ask AI provider (/api/ai/capabilities `defaultProvider`), and the
+  // SDK providers follow it, so a reviewer can pick a separate provider for a
+  // question instead (#4693). `sdkRegistry` holds the SDK providers alone for
+  // the tailnet peers below, who never get the bridge.
+  const sdkRegistry = bridgeProvider ? new ProviderRegistry() : null;
   if (bridgeProvider) registry.register(bridgeProvider, SESSION_BRIDGE_PROVIDER_NAME);
-  await registerSdkProviders(catalogRegistry ?? registry);
+  await registerSdkProviders(sdkRegistry ?? registry);
+  if (sdkRegistry) {
+    for (const id of sdkRegistry.list()) registry.register(sdkRegistry.get(id)!, id);
+  }
 
   // This machine only. A request that came through Tailscale never counts,
   // even in a session that was never published: a `--bg` serve mapping a
@@ -306,24 +310,28 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
       }
     : null;
 
+  const askSessionAllowed = tailnet ? (req: Request) => tailnet.askAllowed(req, localBridgeRequest) : localBridgeRequest;
   const endpoints = createAIEndpoints({
     registry,
-    ...(catalogRegistry ? { catalogRegistry } : {}),
     sessionManager,
     getCwd: options.getCwd,
     beforeProviderSession: discovery.beforeProviderSession,
-    authorizeSessionBridgeRequest: tailnet ? (req) => tailnet.askAllowed(req, localBridgeRequest) : localBridgeRequest,
+    authorizeSessionBridgeRequest: askSessionAllowed,
+    // Beside the bridge, the separate providers (the owner's credentials) are
+    // reachable only where the session itself is; everyone else gets what a
+    // bridged server gave before they were offered there: not found.
+    ...(bridgeProvider ? { authorizeSeparateProviderRequest: askSessionAllowed } : {}),
     ...(servedPullBridge ? { pullBridge: servedPullBridge } : {}),
   });
 
   // Everyone else on the tailnet: the SDK providers as the Ask AI providers
   // (what `--tailscale` served before it kept the bridge), with sessions of
   // their own so no id of the owner's reaches them, and no bridge at all.
-  const peerSessionManager = tailnet && catalogRegistry ? new SessionManager() : null;
+  const peerSessionManager = tailnet && sdkRegistry ? new SessionManager() : null;
   const peerEndpoints =
-    tailnet && catalogRegistry && peerSessionManager
+    tailnet && sdkRegistry && peerSessionManager
       ? createAIEndpoints({
-          registry: catalogRegistry,
+          registry: sdkRegistry,
           sessionManager: peerSessionManager,
           getCwd: options.getCwd,
           beforeProviderSession: discovery.beforeProviderSession,
@@ -349,8 +357,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
       bridgeProvider?.detach();
       sessionManager.disposeAll();
       peerSessionManager?.disposeAll();
+      // Also disposes every SDK provider `sdkRegistry` shares with it.
       registry.disposeAll();
-      catalogRegistry?.disposeAll();
       pullBridge?.dispose();
     },
   };

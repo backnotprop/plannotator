@@ -177,7 +177,7 @@ describe("packedInboxApp packs fonts and pictures as files", () => {
     const bundle: Record<string, unknown> = {
       "index.html": asset(
         "index.html",
-        '<!doctype html><html><head><meta charset="UTF-8" /><title>Inbox</title><script type="module" crossorigin src="/assets/index-AAAAAAAA.js"></script><link rel="stylesheet" crossorigin href="/assets/index-BBBBBBBB.css"></head><body><div id="root"></div></body></html>',
+        '<!doctype html><html><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width"><title>Inbox</title><script type="module" crossorigin src="/assets/index-AAAAAAAA.js"></script><link rel="stylesheet" crossorigin href="/assets/index-BBBBBBBB.css"></head><body><div id="root"></div></body></html>',
       ),
       "assets/index-AAAAAAAA.js": { type: "chunk", fileName: "assets/index-AAAAAAAA.js", code: 'export const mascot="/assets/tater-sidebar-2H6kayZj.webp";' },
       "assets/index-BBBBBBBB.css": asset(
@@ -230,6 +230,7 @@ describe("packedInboxApp packs fonts and pictures as files", () => {
   // other window draws it at once and must. The brand mark's media and PHONE_QUERY are read over the same windows.
   test("the brand mark is preloaded exactly where the window is not a phone", () => {
     const head = openPackedApp(build()).html;
+    expect(head.indexOf('name="viewport"')).toBeLessThan(head.indexOf("tater-sidebar-"));
     const media = head.match(/tater-sidebar[^>]*media="([^"]+)"/)?.[1] ?? "";
     type View = { width: number; height: number; pointer: string };
     const feature = (f: string, v: View) => {

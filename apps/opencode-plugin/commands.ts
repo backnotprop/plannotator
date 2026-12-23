@@ -314,11 +314,13 @@ export async function handleReviewCommand(
     htmlContent: reviewHtmlContent,
     diagramEngine: deps.reviewDiagramEngineDir ? diagramEngineSourcesFromDir(deps.reviewDiagramEngineDir) : undefined,
     opencodeClient: client,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleReviewServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleReviewServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "code review", url);
+      await ready;
     },
   });
 
@@ -451,7 +453,6 @@ export async function handleAnnotateCommand(
   let isFolder = false;
   let sourceInfo: string | undefined;
   let sourceConverted = false;
-  const agentCwd = directory || process.cwd();
 
   // --- URL annotation ---
   const isUrl = !bundleFiles && /^https?:\/\//i.test(filePath);
@@ -477,7 +478,7 @@ export async function handleAnnotateCommand(
     absolutePath = filePath;
     sourceInfo = filePath;
   } else {
-    const projectRoot = agentCwd;
+    const projectRoot = directory || process.cwd();
     const resolvedArg = resolveUserPath(filePath, projectRoot);
 
     try {
@@ -568,13 +569,14 @@ export async function handleAnnotateCommand(
     pasteApiUrl: getPasteApiUrl(),
     gate,
     approvalNotesSupported: Boolean(sessionId),
-    agentCwd,
     htmlContent,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleAnnotateServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleAnnotateServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "annotation UI", url);
+      await ready;
     },
   });
 
@@ -694,11 +696,13 @@ export async function handleAnnotateLastCommand(
     gate,
     approvalNotesSupported: true,
     htmlContent,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleAnnotateServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleAnnotateServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "annotation UI", url);
+      await ready;
     },
   });
 

@@ -21,14 +21,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type Tags = { ids: { t1: string; t1msg: string; t2: string; r2: string; t3: string }; sessions: Record<string, string> };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -302,9 +301,11 @@ test.skipIf(!hasDom)('an MCP agent gets the other heads-up; Send carries the tag
     [S.codex, 'saved'],
   ]);
   expect(el.querySelector(`[data-tag-line="${S.pi}"]`)!.textContent).toContain('Undelivered · Pi is working · goes in by itself in 5 min');
-  expect(el.querySelector(`[data-tag-line="${S.codex}"]`)!.textContent).toContain(`Saved for ${codexLabel}. It sees it the next time it reads this thread.`);
-  // The message head names who it was tagged to.
-  expect(el.querySelector('[data-tagged-names]')!.textContent).toBe(` · tagged Pi, ${codexLabel}`);
+  // Sent, the thread names each session as its "to" list does: the thread's only Codex is "Codex" (the picker's
+  // "(docs-site)" tells it from the Codex in another project).
+  expect(el.querySelector(`[data-tag-line="${S.codex}"]`)!.textContent).toContain('Saved for Codex. It sees it the next time it reads this thread.');
+  // The message head names who it was tagged to, as the lines do.
+  expect(el.querySelector('[data-tagged-names]')!.textContent).toBe(' · tagged Pi, Codex');
   // Pi's own Send now posts for Pi alone.
   act(() => (el.querySelector(`[data-tag-line="${S.pi}"] [data-send-now]`) as HTMLButtonElement).click());
   await until(() => posted.some((p) => p.path.endsWith('/send-now')), 'Send now');

@@ -174,7 +174,8 @@ have already seen everything that matters most up to that point:
 #### How to CHUNK sections
 A section is a logical unit of change, not a file and not a folder. If three
 files changed for one reason, that is ONE section referencing three files.
-If one file has two unrelated changes, split it into two sections. Never
+If one file has two unrelated changes, place it in the section of the change
+that matters most and mention the other in that section's overview. Never
 default to one-section-per-file; let the logic of the change decide.
 
 Chapters follow the natural fault lines of the work: when a changeset

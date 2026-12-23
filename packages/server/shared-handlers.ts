@@ -9,6 +9,13 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { openBrowser as openBrowserImpl } from "./browser";
+import {
+  hasConfiguredPresenter,
+  presentUrl as presentUrlImpl,
+  presenterDebug,
+  trackPresentation,
+  type PresentationKind,
+} from "@plannotator/shared/presenter";
 import { browserNoneReason, resolveBrowserIntent } from "@plannotator/shared/browser-intent";
 import { countToolUsage, USAGE_TOOL_COUNT_PATH } from "@plannotator/shared/usage-report";
 import type { UsageToolGroup } from "@plannotator/core/usage-metrics";
@@ -20,7 +27,6 @@ import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHead
 import { faviconBody, faviconIcoBody } from "@plannotator/shared/favicon";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { customThemesAnswer, pageWithCustomThemes } from "@plannotator/shared/theme-files";
-import { getServerConfig } from "./config";
 import { saveToObsidian, saveToBear, saveToOctarine, saveToNotion } from "./integrations";
 import type { ObsidianConfig, BearConfig, OctarineConfig, NotionConfig, IntegrationResult } from "./integrations";
 import { listReferenceSkills, readReferenceSkillContent } from "./review-skill-loader";
@@ -232,24 +238,13 @@ export function handleApiNotFound(path: string): Response {
 }
 
 /**
- * Serve the app favicon. Used by all 3 servers (plus goal-setup).
- *
- * Reads the persisted style (Glass, Face or P; Glass when nothing is
- * stored) so the first painted frame already shows the person's icon. Without
- * this the static route always answered one icon and the preference only
- * landed once React mounted, i.e. a visible flash on every load.
- *
- * Two URLs, each with three possible payloads: `/favicon.ico` (what every
- * entry HTML links, see apps/hook/index.html: Glass's multi-size .ico, so the
- * tab shows its hand-pixelled 16 or 32 frame) and `/favicon.png` (one PNG, for
- * anything that links it and for the Inbox's tab-count badge). The response
- * declares its type and is not cached: a day-long cache would re-paint the old
- * icon after a switch. loadConfig() is a small unmemoized JSON read, once per
- * page load.
+ * Serve the app favicon (core/favicon.ts: Tater sitting, the one icon everybody gets). Used by all 3 servers (plus
+ * goal-setup). `/favicon.ico` (what every entry HTML links, see apps/hook/index.html) answers the multi-size .ico,
+ * `/favicon.png` one PNG (for anything that links it, and the Inbox's tab-count badge). Not cached, so a browser that
+ * still holds an older release's icon picks this one up at the next load.
  */
 export function handleFavicon(pathname = "/favicon.png"): Response {
-  const style = getServerConfig(null).favicon;
-  const { body, contentType } = pathname === "/favicon.ico" ? faviconIcoBody(style) : faviconBody(style);
+  const { body, contentType } = pathname === "/favicon.ico" ? faviconIcoBody() : faviconBody();
   return new Response(body, {
     headers: { "Content-Type": contentType, "Cache-Control": "no-cache" },
   });
@@ -277,10 +272,19 @@ export function handleCustomThemesScript(search: URLSearchParams = new URLSearch
   return new Response(answer.body, { status: answer.status, headers: answer.headers });
 }
 
-interface ServerReadyOptions {
+export interface ServerReadyOptions {
   readyFile?: string;
   skipBrowserOpen?: boolean;
   openBrowser?: typeof openBrowserImpl;
+  /** Test seam for the external presenter (packages/shared/presenter.ts). */
+  presentUrl?: typeof presentUrlImpl;
+  /** What the page shows, sent to an external presenter. Default "plan". */
+  kind?: PresentationKind;
+  /**
+   * Also wait for the browser launcher to exit. For tests that check what the
+   * launch did; a session never waits on its browser.
+   */
+  awaitLaunch?: boolean;
   /**
    * Set false to suppress the stderr line(s) this function writes, while
    * still writing the ready file and opening the browser. For hosts that run
@@ -395,25 +399,58 @@ export async function handleServerReady(
   }
 
   const skipBrowserOpen = options.skipBrowserOpen ?? process.env.PLANNOTATOR_SKIP_BROWSER_OPEN === "1";
-  // PLANNOTATOR_BROWSER=none (or --browser none): open nothing, anywhere, and
-  // say so under the URL instead of reporting a failed launch. A host that
-  // opens the browser itself (skipBrowserOpen) has nothing to explain.
+  // PLANNOTATOR_BROWSER=none (or --browser none) opens nothing, anywhere: no
+  // browser and no external presenter.
   const intent = resolveBrowserIntent(process.env);
-  if (!skipBrowserOpen && intent.kind === "none") {
+  const opensNothing = !skipBrowserOpen && intent.kind === "none";
+
+  // An external presenter (a terminal host's browser pane) goes first when one
+  // is configured, and is the only step a caller waits for (bounded by the
+  // present timeout) so its pane is tracked before a decision can stop the
+  // server. A host that opens the URL itself (skipBrowserOpen) wins over it.
+  // A presenter that fails or times out falls back to the browser below
+  // without a word outside PLANNOTATOR_DEBUG. Without one configured (checked
+  // synchronously) nothing is awaited here: the browser starts in this call.
+  const present = skipBrowserOpen || opensNothing
+    ? undefined
+    : options.presentUrl ?? (hasConfiguredPresenter() ? presentUrlImpl : undefined);
+  if (present) {
+    const presented = await present(url, options.kind ?? "plan");
+    if (presented.opened) {
+      trackPresentation(url, presented.presentation);
+      if (announce) process.stderr.write("\n");
+      return;
+    }
+    if (presented.attempted) {
+      presenterDebug(`External presenter failed; opening the default browser: ${presented.error}`);
+    }
+  }
+
+  // Say why nothing opens under the URL instead of reporting a failed launch.
+  // A host that opens the browser itself (skipBrowserOpen) has nothing to explain.
+  if (opensNothing) {
     if (announce) process.stderr.write(`  ${browserNoneReason(intent)}\n\n`);
     return;
   }
   if (announce) process.stderr.write("\n");
   if (skipBrowserOpen) return;
 
-  const opened = await (options.openBrowser ?? openBrowserImpl)(url, { isRemote, useGlimpse: true });
+  // Started, never waited for (unless a test asks): a launcher that stays in
+  // the foreground (WSL `cmd.exe /c start`, `BROWSER=firefox` with no Firefox
+  // running, a terminal browser) must not hold up the session that awaits
+  // this, nor the decision it prints.
+  const launch = (async () => {
+    const opened = await (options.openBrowser ?? openBrowserImpl)(url, { isRemote, useGlimpse: true });
 
-  // The URL is already out; say the automatic launch failed (headless box,
-  // devcontainer with no display, broken open/xdg-open) so nobody waits on a
-  // tab that never appears. Remote sessions were told what to do above.
-  if (!opened && !isRemote && announce) {
-    process.stderr.write("  Could not open a browser automatically — open the URL above.\n\n");
-  }
+    // The URL is already out; say the automatic launch failed (headless box,
+    // devcontainer with no display, broken open/xdg-open) so nobody waits on a
+    // tab that never appears. Remote sessions were told what to do above.
+    if (!opened && !isRemote && announce) {
+      process.stderr.write("  Could not open a browser automatically — open the URL above.\n\n");
+    }
+  })();
+  if (options.awaitLaunch) await launch;
+  else void launch.catch(() => {});
 }
 
 export interface HandleSaveNotesOptions {

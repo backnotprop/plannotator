@@ -15,7 +15,9 @@
  * `POST /api/inbox/messages` with its `draft_id`, which deletes it.
  */
 
+import { coordinatorWelcomeOf, isFieldRefusal } from "./coordinator-fields";
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
 import { startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
@@ -35,8 +37,9 @@ import {
   type InboxDraftTo,
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
+import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
-import { readInboxUpload } from "./uploads";
+import { inboxUploadIdsIn, readInboxUpload } from "./uploads";
 
 export const INBOX_DRAFTS_DIR = "drafts";
 /** The longest thread name a draft keeps while the person types (a Send takes at most INBOX_THREAD_NAME_MAX). */
@@ -90,6 +93,29 @@ export function listInboxDrafts(inboxDirPath: string): InboxDraft[] {
   return out.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id));
 }
 
+/** Non-blocking async counterpart of `listInboxDrafts` for `GET /api/inbox/drafts`. */
+export async function listInboxDraftsAsync(inboxDirPath: string): Promise<InboxDraft[]> {
+  let names: string[];
+  try {
+    names = await readdir(draftsDir(inboxDirPath));
+  } catch {
+    return [];
+  }
+  const ids = names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)).filter((id) => isInboxId("drf", id));
+  if (ids.length === 0) return [];
+  const read = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        return parseDraft(await readFile(draftFile(inboxDirPath, id), "utf8"));
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const out = read.filter((draft): draft is InboxDraft => draft !== null);
+  return out.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id));
+}
+
 /** The bytes the drafts take (Settings' Storage). */
 export function inboxDraftsBytes(inboxDirPath: string): number {
   let total = 0;
@@ -107,9 +133,9 @@ export function inboxDraftsBytes(inboxDirPath: string): number {
   return total;
 }
 
-/** The uploads every draft names: the upload sweep keeps them. */
-export function inboxDraftUploadIds(inboxDirPath: string): Set<string> {
-  return new Set(listInboxDrafts(inboxDirPath).flatMap((draft) => draft.files.map((file) => file.upload_id)));
+/** The upload ids each draft's file names anywhere in it, one that no longer parses too: the upload sweep keeps them. */
+export function inboxDraftUploadFiles(inboxDirPath: string): FolderFiles<string[]> {
+  return new FolderFiles(draftsDir(inboxDirPath), (name) => name.endsWith(".json"), inboxUploadIdsIn);
 }
 
 const short = (value: unknown, field: string, nullable: boolean): string | null => {
@@ -145,7 +171,7 @@ function checkProject(value: unknown): InboxDraft["project"] {
   return { id, root: short(project.root, "project.root", false)!, name: short(project.name, "project.name", false)! };
 }
 
-/** The Board card a draft was started for (Create thread): `{ id: crd_…, title }`, or null. */
+/** The Board card a draft was started for : `{ id: crd_…, title }`, or null. */
 function checkCard(value: unknown): InboxDraft["card"] | null {
   if (value === null || value === undefined) return null;
   const card = value as Record<string, unknown>;
@@ -298,7 +324,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; coordinator?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -334,6 +360,14 @@ export function saveInboxDraft(
   // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart.
   let updatedAt = at;
   if (existing && updatedAt <= existing.updated_at) updatedAt = new Date(Date.parse(existing.updated_at) + 1).toISOString();
+  let welcome: InboxDraft["coordinator_welcome"];
+  if (input.coordinator === true && input.coordinator_welcome !== undefined) {
+    const { folded, ...choices } = (input.coordinator_welcome ?? {}) as Record<string, unknown>;
+    const checked = coordinatorWelcomeOf(choices);
+    if (isFieldRefusal(checked)) throw new InboxError("validation_error", checked.message, { field: checked.field });
+    const { instructions, ...settings } = checked;
+    welcome = { ...settings, ...(instructions ? { instructions } : {}), ...(folded === true ? { folded } : {}) };
+  }
   const draft: InboxDraft = {
     v: 1,
     id,
@@ -348,8 +382,11 @@ export function saveInboxDraft(
     ...(pulls ? { pulls } : {}),
     // Compose's Board chip, kept as it was left (approval "inbox-compose-board-chip").
     ...(input.board_request === true ? { board_request: true as const } : {}),
+    // New message's Ship it chip, kept as it was left.
+    ...(input.ship_it === true ? { ship_it: true as const } : {}),
     // New coordinator's chip, kept as it was left (anything but `true` is no chip).
     ...(input.coordinator === true ? { coordinator: true as const } : {}),
+    ...(welcome ? { coordinator_welcome: welcome } : {}),
     ...(start ? { start } : {}),
     ...(startIn ? { start_in: startIn } : {}),
     ...(startPlace ? { start_place: startPlace } : {}),

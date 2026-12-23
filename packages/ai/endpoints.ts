@@ -16,7 +16,7 @@
  */
 
 import { resolveModelChoice } from "@plannotator/core/model-catalog";
-import type { AIContext, AIMessage, AIProvider, CreateSessionOptions } from "./types.ts";
+import type { AIContext, AIMessage, AIProvider, AISession, CreateSessionOptions } from "./types.ts";
 import type { ProviderRegistry } from "./provider.ts";
 import type { SessionManager } from "./session-manager.ts";
 import { SessionBridgeProvider, SessionBridgeSession } from "./session-bridge.ts";
@@ -107,15 +107,6 @@ export interface AbortRequest {
 export interface AIEndpointDeps {
   /** Provider registry (one per server or shared). */
   registry: ProviderRegistry;
-  /**
-   * Providers registered ONLY so their model catalogs can be served to the
-   * agent-job launchers (Review Agents, Guided Review), used when a
-   * session bridge makes the bridge the sole Ask AI provider. They never take
-   * an Ask AI session and are never listed under `providers`: a
-   * `?activate=<id>` probe naming one runs its discovery and reports it under
-   * `catalogProviders`, which only the launchers' catalog loader reads.
-   */
-  catalogRegistry?: ProviderRegistry;
   /** Session manager instance (one per server). */
   sessionManager: SessionManager;
   /** Resolve the current working directory for new AI sessions. */
@@ -140,6 +131,16 @@ export interface AIEndpointDeps {
    * answers without a guard. Other providers never consult it.
    */
   authorizeSessionBridgeRequest?: (req: Request) => boolean;
+  /**
+   * Set beside a session bridge: whether a request may create a session on,
+   * or use a session of, any provider other than the bridge. The runtimes
+   * pass the bridge's own guard, so a separate provider (which runs with the
+   * owner's credentials) is reachable exactly where the session is. A refused
+   * request gets the answers a server without such providers gives (provider
+   * not found, session not found). Absent: no check, as on a server without a
+   * bridge.
+   */
+  authorizeSeparateProviderRequest?: (req: Request) => boolean;
   /**
    * "Ask this session" pull bridge (session-bridge-pull.ts), present when a
    * host that runs this server as a separate process handed it a bridge
@@ -265,9 +266,9 @@ function clampPositiveNumber(value: unknown, max: number): number | undefined {
 export function createAIEndpoints(deps: AIEndpointDeps) {
   const {
     registry,
-    catalogRegistry,
     sessionManager,
     getCwd,
+    authorizeSeparateProviderRequest,
     beforeCapabilities,
     beforeProviderSession,
     authorizeSessionBridgeRequest,
@@ -280,6 +281,11 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
   // disconnect can arrive after the next question started; it must not abort
   // again (the session-level abort would hit the new question).
   const liveStreams = new Map<string, Set<{ handled: boolean }>>();
+
+  // A separate provider's session (not the bridge's) this request may not reach.
+  const separateSessionRefused = (req: Request, session: AISession): boolean =>
+    !!authorizeSeparateProviderRequest && !(session instanceof SessionBridgeSession) && !authorizeSeparateProviderRequest(req);
+  const sessionNotFound = () => Response.json({ error: "Session not found" }, { status: 404 });
 
   const handlePullBridge = async (req: Request): Promise<Response> => {
     if (!pullBridge) {
@@ -300,8 +306,7 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
       // on load, and activating there would reintroduce the eager launch this
       // deferral exists to prevent.
       const activateId = new URL(req.url).searchParams.get("activate");
-      const catalogOnly = activateId && !registry.get(activateId) ? catalogRegistry?.get(activateId) : undefined;
-      if (activateId && (registry.get(activateId) || catalogOnly)) {
+      if (activateId && registry.get(activateId)) {
         await beforeProviderSession?.(activateId, "activate");
       }
       const defaultEntry = registry.getDefault();
@@ -320,7 +325,6 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
         available: !!defaultEntry,
         providers: providerDetails,
         defaultProvider: defaultEntry?.id ?? null,
-        ...(activateId && catalogOnly ? { catalogProviders: [describe(activateId, catalogOnly)] } : {}),
       });
     },
 
@@ -345,7 +349,10 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
         : registry.getDefault();
       const provider = providerEntry?.provider;
 
-      if (!provider) {
+      if (
+        !provider ||
+        (authorizeSeparateProviderRequest && !(provider instanceof SessionBridgeProvider) && !authorizeSeparateProviderRequest(req))
+      ) {
         return Response.json(
           { error: providerId ? `Provider "${providerId}" not found` : "No AI provider available" },
           { status: 503 }
@@ -439,6 +446,7 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
       if (entry.session instanceof SessionBridgeSession && !authorizeSessionBridgeRequest?.(req)) {
         return sessionBridgeForbidden();
       }
+      if (separateSessionRefused(req, entry.session)) return sessionNotFound();
 
       sessionManager.touch(sessionId);
 
@@ -533,6 +541,7 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
           { status: 404 }
         );
       }
+      if (separateSessionRefused(req, entry.session)) return sessionNotFound();
 
       for (const marker of liveStreams.get(body.sessionId) ?? []) marker.handled = true;
       if (body.reason === "supersede" && entry.session instanceof SessionBridgeSession) {
@@ -569,6 +578,7 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
           { status: 404 }
         );
       }
+      if (separateSessionRefused(req, entry.session)) return sessionNotFound();
 
       entry.session.respondToPermission?.(
         body.requestId,
@@ -579,8 +589,8 @@ export function createAIEndpoints(deps: AIEndpointDeps) {
       return Response.json({ ok: true });
     },
 
-    "/api/ai/sessions": async (_req: Request) => {
-      const entries = sessionManager.list();
+    "/api/ai/sessions": async (req: Request) => {
+      const entries = sessionManager.list().filter((e) => !separateSessionRefused(req, e.session));
       return Response.json(
         entries.map((e) => ({
           sessionId: e.session.id,

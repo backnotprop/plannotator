@@ -16,6 +16,7 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
+const { resetReplyDraftPageForTests } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'billing-svc-abcdef', name: 'billing-svc', root: '/work/billing-svc', created_at: '2026-10-10T10:00:00.000Z' };
@@ -133,6 +134,9 @@ let picksAnswer: () => Response = () => Response.json({ questions: [] });
 
 beforeEach(() => {
   if (!hasDom) return;
+  // The case that answers the new question leaves a draft on this same thread id.
+  resetReplyDraftPageForTests();
+  localStorage.clear();
   savedFetch = globalThis.fetch;
   posted = [];
   replyAnswer = () => Response.json({ reply: {}, questions: [], replayed: false });
@@ -220,6 +224,10 @@ test.skipIf(!hasDom)('the replaced card: tag, the row naming the new question, t
   expect(old.textContent).not.toContain('Skip');
   expect(old.textContent).not.toContain('Add note');
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(true);
+  // Its chevron comes after the words, never left of them.
+  const fold = button(old, 'Show the old options');
+  expect(fold.querySelectorAll('svg').length).toBe(1);
+  expect(fold.lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   act(() => button(old, 'Show the old options').click());
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(false);
   // The other question of the message is still an answer card.

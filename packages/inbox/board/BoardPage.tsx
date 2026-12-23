@@ -1,17 +1,17 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBoardProjectNames } from './useBoardProjectNames';
-import { StatusMark } from './StatusMark';
-import { INBOX_CARD_COLUMN_LABELS, INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, inboxId, type InboxBoardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
-import { formatCount, whenTime } from '../format';
+import { formatCount } from '../format';
+import { DroppedList, PhoneBoard } from './PhoneBoard';
+import { useBoardSelect } from './useBoardSelect';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { pageInFront } from '../sound';
 import { useComposeSessions } from '../compose/useComposeSessions';
-import { hostLabel } from '../compose/model';
 import { CardMenu } from './CardMenu';
 import type { InboxToastModel } from '../components/Toast';
 import { shortcutAria } from '../shortcuts/hint';
@@ -26,7 +26,6 @@ import { useCardMarks } from './useCardMarks';
 import { BoardCard, type CardCommon } from './BoardCard';
 import { BoardList, LayoutSwitch } from './BoardList';
 import { useBoardLayout } from './boardLayout';
-import { useCardDrag } from './useCardDrag';
 import { NewCardDialog, type NewCardInput } from './NewCardDialog';
 import { BoardIntro, useCopyBoardPrompt } from './BoardIntro';
 import { TidyMenu, type TidyController } from '../components/Tidy';
@@ -35,11 +34,20 @@ import { InitiativesDialog } from './InitiativesDialog';
 import { restoreInitiatives } from './initiativeUndo';
 import type { TagsAcross } from '../tagsAcross';
 import { OpenedCard } from './OpenedCard';
+import type { MachineView } from '../api';
+import { cardById } from './boardChanged';
+import { cardApi } from './cardApi';
+import { cardsStayed } from './bulkMove';
+import { keptWords, useCardGive } from './useCardGive';
+import { nextLostGive } from './cardState';
+import { useCardStates } from './useCardStates';
 import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCards';
+import { Lanes } from './BoardLanes';
+import { BoardColumnsContext, useBoardColumns } from './boardColumns';
+import { isFirstOfState } from './boardColumnsModel';
+import { EditColumnsDialog, type ColumnsUndo } from './EditColumnsDialog';
 import {
-  BOARD_LANE_COLUMNS,
   boardCounts,
-  boardLanes,
   boardProjects,
   cardsInInitiative,
   cardsInProject,
@@ -50,11 +58,7 @@ import {
   inDoneLane,
   BOARD_FILTER_ROW_BELOW, BOARD_HEAD_COMPACT_BELOW,
   cardMenuToast,
-  cardMessageBody,
   cardUndoStillApplies,
-  messageKey,
-  lanesThatFit,
-  laneWindowStart,
   cardOwnerName,
   moveSaid,
   unseenDrops,
@@ -101,14 +105,12 @@ export interface BoardPageProps {
   onView: (view: BoardView) => void;
   /** `held`: the move waits for an asleep linked machine, and the window's clock toast says so. */
   onMove: (card: InboxCardWire, move: BoardMove) => Promise<InboxCardWire | 'held' | null>;
-  /** A card was made or edited here: read the cards again (the event stream does too). */
-  onChanged: (card?: InboxCardWire) => void;
+  /** A card (or select mode's several, taken in one update) was made or edited here: read the cards again (the stream does too). */
+  onChanged: (card?: InboxCardWire | readonly InboxCardWire[]) => void;
   /** The person looked at these agents' drops ("Got it", or the Cancelled page while it is in front): only those are marked seen. */
   onSeeDrops: (ids: readonly string[]) => void;
   /** A thread of the opened card opens in the Inbox view, with a way back to the card. */
   onOpenThread: (card: InboxCardWire, threadId: string) => void;
-  /** Create thread (an opened card with no thread): compose to `session` (the card's agent, else a live session in its project), linked to the card on Send. */
-  onCreateThread: (card: InboxCardWire, session: string | null, opener: HTMLElement) => void;
   /** Read the lane cards' marks (their linked PR's or issue's state). False until the settings are read (and in tests that do not serve them). */
   marks?: boolean;
   /** Tidy (2026-10-28): the header's ⋮ menu (Tidy, Refresh). Absent: no menu. */
@@ -139,6 +141,8 @@ export interface BoardPageProps {
   tagsAcross?: TagsAcross | null;
 }
 
+const NO_VIEWS: readonly MachineView[] = [];
+
 export function BoardPage(props: BoardPageProps) {
   const { model, view, phone } = props;
   const [layout, setLayout] = useBoardLayout();
@@ -166,7 +170,11 @@ export function BoardPage(props: BoardPageProps) {
   const initiativeName = initiativeLabel(initiatives, initiative);
   const counts = boardCounts(cards);
   const drops = unseenDrops(cards);
-  const [creating, setCreating] = useState<null | 'backlog' | 'send'>(null);
+  /** The New card dialog, by the id its card gets. */
+  const [creating, setCreating] = useState<string | null>(null);
+  // The person's columns (boardColumns.tsx): the five until they change them in Edit columns.
+  const columns = useBoardColumns(model?.board_columns);
+  const [editingColumns, setEditingColumns] = useState(false);
   /** The Tags dialog (the filter's New tag… or Edit tags…). */
   const [managing, setManaging] = useState<null | 'new' | 'edit'>(null);
   const [intro, setIntro] = useState(false);
@@ -185,7 +193,6 @@ export function BoardPage(props: BoardPageProps) {
       .catch(() => {});
   }, [props.claimIntro]);
   const promptCopy = useCopyBoardPrompt(props.mcpCommand);
-  const [sendingCard, setSendingCard] = useState<InboxCardWire | null>(null);
   const [said, setSaid] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -193,6 +200,12 @@ export function BoardPage(props: BoardPageProps) {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
+  const lostAt = nextLostGive(allCards, now);
+  useEffect(() => {
+    if (lostAt === null) return;
+    const timer = setTimeout(() => setNow(Date.now()), lostAt - Date.now() + 50);
+    return () => clearTimeout(timer);
+  }, [lostAt]);
   // Cards on the lanes (Backlog, and Done's last week, too): none is the empty Board's line.
   const onLanes = (card: InboxCardWire) => INBOX_CARD_LIVE_COLUMNS.includes(card.column) || inDoneLane(card, now);
   const liveCount = cards.filter(onLanes).length;
@@ -221,10 +234,19 @@ export function BoardPage(props: BoardPageProps) {
   };
   const { model: sessions } = useComposeSessions(true);
   const live = sessions ? sessions.projects.flatMap((g) => g.sessions) : null;
-  const open = props.openCard ? (allCards.find((c) => c.id === props.openCard) ?? null) : null;
+  const open = cardById(allCards, props.openCard);
+  const machines = props.machines?.all ?? NO_VIEWS;
+  const states = useCardStates({ rowOf: props.rowOf, now, machines: props.machines, sessions });
+  const gives = useCardGive({ machines, self: props.machines?.self ?? null, initiatives, rowOf: props.rowOf, stateOf: states.of, onChanged: props.onChanged });
+  /** Give to… on a small card, or a Try again with no agent to try: the card opens with its list open. */
+  const [giveAsk, setGiveAsk] = useState<{ id: string; n: number } | null>(null);
+  const openGive = (card: InboxCardWire) => {
+    setGiveAsk((ask) => ({ id: card.id, n: (ask?.n ?? 0) + 1 }));
+    props.onOpenCard(card.id);
+  };
   // A linked machine's card talks to that machine's agents: its live sessions, read through the forward while its
-  // card is open or being sent, as compose reads them.
-  const sessionsMachine = (sendingCard ? farMachine(sendingCard) : null) ?? (open ? farMachine(open) : null);
+  // card is open, as compose reads them.
+  const sessionsMachine = open ? farMachine(open) : null;
   const farSessions = useMachineSessions(sessionsMachine);
   const sessionsOf = (card: InboxCardWire): ComposeSessionsModel | null => {
     const machine = farMachine(card);
@@ -240,7 +262,10 @@ export function BoardPage(props: BoardPageProps) {
     const was = lastOpen.current;
     lastOpen.current = props.openCard;
     // The menu's Drop… was for the card that just closed (or was replaced): opening it again later is a plain open.
-    if (was && was !== props.openCard) setDropAsk((ask) => (ask?.id === was ? null : ask));
+    if (was && was !== props.openCard) {
+      setDropAsk((ask) => (ask?.id === was ? null : ask));
+      setGiveAsk((ask) => (ask?.id === was ? null : ask));
+    }
     if (!was || props.openCard) return;
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
@@ -254,8 +279,47 @@ export function BoardPage(props: BoardPageProps) {
    * Move a card. `fromMenu`: the right-click menu asked (or a Drop… it started): a card that leaves the
    * lanes says so in the window's toast, with Undo (`cardMenuToast`); any other move only in the live region.
    */
-  const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false): Promise<InboxCardWire | null> => {
+  /**
+   * Move a card to one of the person's columns: its state through the person's own move when it differs, then (this
+   * Inbox's card, in a column that is not the first of its state) the column. A linked computer's card takes the state.
+   */
+  const moveToLane = async (card: InboxCardWire, id: string, fromMenu = false) => {
+    const lane = columns.layout.columns.find((c) => c.id === id);
+    if (!lane) return;
+    const own = farMachine(card) === null;
+    const moves = card.column !== lane.counts_as;
+    // Where the card shows now: its Undo puts it back there, not only in its state.
+    const from = own ? columns.layout.laneOf(card)?.id : undefined;
+    const moved = moves ? await move(card, { op: 'move', column: lane.counts_as }, fromMenu, lane.name, from) : card;
+    if (!moved || !own || (moves && isFirstOfState(columns.layout.columns, lane.id))) return;
+    placeSaid(card, lane, await columns.place([moved.id], lane.id), moves);
+  };
+  /** After a place, the line says where the card is (a move already named `lane`): there, the first column left (deleted elsewhere), or, the column refusing it, the first of its state. */
+  const placeSaid = (card: InboxCardWire, lane: InboxBoardColumn, placed: InboxBoardColumn | null, moves: boolean) => {
+    if (placed?.id === lane.id) return moves || setSaid(`Moved “${card.title}” to ${lane.name}.`);
+    if (placed) return setSaid(`${lane.name} is gone, so “${card.title}” moved to ${placed.name}.`);
+    if (!moves) return setFailed(`“${card.title}” did not move. Try again.`);
+    setFailed(`“${card.title}” moved to ${columns.layout.columns.find((c) => c.counts_as === lane.counts_as)?.name ?? lane.name}, not ${lane.name}. Try again.`);
+  };
+  /** Its agent has not picked it up: it is taken back before it moves away, so nobody starts on it. Why it stays with that agent, or null. */
+  const takeBackFirst = async (card: InboxCardWire): Promise<string | null> => {
+    if (!card.sent || states.of(card)?.kind !== 'waiting' || !gives.places.takes(farMachine(card))) return null;
+    try {
+      await cardApi.unsend(card.id, card.sent.at);
+      return null;
+    } catch (cause) {
+      props.onChanged();
+      return keptWords(cause, 'Try again.');
+    }
+  };
+  const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false, name?: string, from?: string): Promise<InboxCardWire | null> => {
     setFailed(null);
+    const leaves = change.op === 'drop' || (change.op === 'move' && change.column !== 'in_progress');
+    const why = leaves ? await takeBackFirst(card) : null;
+    if (why) {
+      setFailed(cardsStayed([{ card, why }]));
+      return null;
+    }
     const moved = await props.onMove(card, change);
     if (moved === 'held') return null;
     if (!moved) {
@@ -265,9 +329,10 @@ export function BoardPage(props: BoardPageProps) {
     const toast = fromMenu && props.onToast ? cardMenuToast(card, moved) : null;
     if (toast) {
       // The toast's live region says it, with how to undo it: the Board's own stays quiet.
-      props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo) });
+      props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo, from) });
     } else {
-      setSaid(moveSaid(card, moved));
+      // The person's column name: the one asked for, else the first of the new state (where a move lands it).
+      setSaid(moveSaid(card, moved, name ?? columns.layout.columns.find((c) => c.counts_as === moved.column)?.name));
     }
     return moved;
   };
@@ -288,18 +353,26 @@ export function BoardPage(props: BoardPageProps) {
    * The toast's Undo (or `Z`): the move back through the same route, then focus on the card where it is now.
    * A card moved on since (by an agent, or by the person elsewhere) is left where it is: nothing is sent.
    */
-  const undoMove = async (moved: InboxCardWire, change: BoardMove) => {
+  const undoMove = async (moved: InboxCardWire, change: BoardMove, from?: string) => {
     if (!cardUndoStillApplies(moved, cardsRef.current.find((c) => c.id === moved.id) ?? null)) {
       props.onToast?.({ icon: 'warn', lead: 'It has moved since', detail: `“${moved.title}”` });
       return;
     }
     props.onToast?.(null);
-    const back = await move(moved, change);
+    // Back in the column it was in (a second column of its state): the move lands it in the first, the place says where it is.
+    const lane = from && !isFirstOfState(columns.layout.columns, from) ? columns.layout.columns.find((c) => c.id === from) : undefined;
+    const back = await move(moved, change, false, lane?.name);
     if (!back) return;
+    if (lane) placeSaid(back, lane, await columns.place([back.id], lane.id), true);
     // Two frames: the cards read again, then the lanes draw the card in its place.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => pageRef.current?.querySelector<HTMLElement>(`.ib-bcard[data-card-id="${CSS.escape(back.id)}"] [data-card-open]`)?.focus()),
     );
+  };
+  /** Edit columns' Undo, closed (the window's toast): the toast goes first, so a second click cannot send the old columns again. */
+  const undoColumns = async (undo: ColumnsUndo) => {
+    props.onToast?.(null);
+    if (!(await columns.save(undo.back))) props.onToast?.({ icon: 'warn', lead: 'The columns did not change', detail: '', onUndo: () => void undoColumns(undo) });
   };
   /** The card whose right-click menu is open (its muted fill). */
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -310,69 +383,45 @@ export function BoardPage(props: BoardPageProps) {
   // A New card dialog makes one card, whatever its retries. Each try that makes it has its own key and
   // its own content; when a try's answer is lost, the next try first replays that try exactly (its key,
   // its words), which answers the card it made (or makes it now), and then brings the card to what the
-  // dialog says now (title, notes, added links, Backlog). So editing the title after a lost
+  // dialog says now (title, notes, added links, column). So editing the title after a lost
   // answer never reuses a key with other words (`idempotency_key_reused`) and never makes a second card.
-  const dialogKey = useRef('');
   /** The card a New card dialog already made (a retry reconciles and sends that one, never a second). */
   const dialogCard = useRef<InboxCardWire | null>(null);
   /** The try that makes the card, while its answer is not known: replayed as it was. */
   const madeTry = useRef<{ input: NewCardInput; target: string; key: string; run: () => Promise<InboxCardWire> } | null>(null);
   /** The inputs the card was last brought to (what the made card already holds). */
   const madeFrom = useRef<{ input: NewCardInput; target: string } | null>(null);
-  /** The message that sends the dialog's card, as first tried: a retry sends the same words, so never twice. */
-  const sendTry = useRef<{ session: string; body: string } | null>(null);
   const resetDialog = () => {
-    dialogKey.current = newUuid();
     dialogCard.current = null;
     madeTry.current = null;
     madeFrom.current = null;
-    sendTry.current = null;
   };
-  const openCreate = (mode: 'backlog' | 'send') => {
+  const openCreate = () => {
     resetDialog();
-    setCreating(mode);
+    setCreating(inboxId('crd'));
   };
-  const openSend = (card: InboxCardWire) => {
-    resetDialog();
-    setSendingCard(card);
+  /** The card's tag, as the computer that takes the card names it. */
+  const tagOn = (input: NewCardInput) => (across && input.agent?.machine ? across.there(input.initiative, input.agent.machine) : input.initiative);
+  /** Where a dialog's card lives: its project, or (a folder with no project yet) the project of the session it goes to. */
+  const homeOf = ({ agent, project }: NewCardInput) =>
+    agent?.kind === 'launch' ? { project: agent.launch.project.id } : agent ? (agent.project ? { project: agent.project } : { session: agent.session }) : { project };
+  const targetOf = (input: NewCardInput): string => {
+    const home = homeOf(input);
+    return 'session' in home ? `session:${home.session}` : `project:${home.project ?? ''}`;
   };
-
-  /** Give a card to an agent: a new thread to it (the notes the message, naming the card), then the card is sent. */
-  const sendCardTo = async (card: InboxCardWire, to: NonNullable<NewCardInput["to"]>, key: string): Promise<InboxCardWire> => {
-    if (!sendTry.current || sendTry.current.session !== to.session) sendTry.current = { session: to.session, body: cardMessageBody(card.title, card.notes, card.id) };
-    const body = sendTry.current.body;
-    // A linked machine's card goes to an agent there, through that machine's Inbox.
-    const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) }, farMachine(card));
-    return (await inboxApi.editCard(card.id, { op: 'send', thread_id: started.thread_id })).card;
+  /** Its column, as made: given to an agent it goes on to In progress, and back here if it could not be sent. */
+  const columnOf = (input: NewCardInput) => {
+    const column = columns.layout.columns.find((c) => c.id === input.lane)?.counts_as ?? 'backlog';
+    return input.agent && column === 'done' ? 'backlog' : column;
   };
-
-  /** Where a dialog's card lives: its project, or (a folder with no project yet) the session the thread makes it in. */
-  const targetOf = (input: NewCardInput): string =>
-    input.mode === 'send' && input.to ? (input.to.project.id ? `project:${input.to.project.id}` : `session:${input.to.session}`) : `project:${input.project ?? ''}`;
 
   /** One try at making the dialog's card, with its own key and these words; replayable as it is. */
-  const makeTry = (input: NewCardInput): { key: string; run: () => Promise<InboxCardWire> } => {
+  const makeTry = (input: NewCardInput, id: string): { key: string; run: () => Promise<InboxCardWire> } => {
     const key = newUuid();
-    const column = 'backlog' as const;
-    if (input.mode === 'send' && input.to && !input.to.project.id) {
-      // A folder the Inbox has not seen has no project yet: the thread makes it, and the card is
-      // made and sent in one step with it (checked by the server before anything is written).
-      const to = input.to;
-      const body = cardMessageBody(input.title, input.notes, null);
-      return {
-        key,
-        run: async () => {
-          const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) });
-          return (
-            await inboxApi.createCard({ title: input.title, notes: input.notes, refs: input.refs, thread_id: started.thread_id, idempotency_key: key, initiative: input.initiative })
-          ).card;
-        },
-      };
-    }
-    const project = input.mode === 'send' && input.to ? input.to.project.id : input.project;
     return {
       key,
-      run: async () => (await inboxApi.createCard({ project, title: input.title, notes: input.notes, refs: input.refs, column, idempotency_key: key, initiative: input.initiative })).card,
+      run: async () =>
+        (await inboxApi.createCard({ id, ...homeOf(input), title: input.title, notes: input.notes, refs: input.refs, column: columnOf(input), idempotency_key: key }, input.agent?.machine, tagOn(input))).card,
     };
   };
 
@@ -380,6 +429,8 @@ export function BoardPage(props: BoardPageProps) {
   const dialogCardFor = async (input: NewCardInput): Promise<InboxCardWire> => {
     const target = targetOf(input);
     let card = dialogCard.current;
+    let id = creating ?? inboxId('crd');
+    if (madeTry.current || card) id = inboxId('crd');
     if (!card && madeTry.current) {
       const before = madeTry.current;
       if (before.target !== target && before.target.startsWith('project:') && target.startsWith('project:')) {
@@ -408,7 +459,7 @@ export function BoardPage(props: BoardPageProps) {
       madeFrom.current = null;
     }
     if (!card) {
-      madeTry.current = { input, target, ...makeTry(input) };
+      madeTry.current = { input, target, ...makeTry(input, id) };
       card = await runCardTry(madeTry, madeTry.current.run);
       dialogCard.current = card;
       madeFrom.current = { input, target };
@@ -420,57 +471,34 @@ export function BoardPage(props: BoardPageProps) {
       card = (await inboxApi.editCard(card.id, { op: 'edit', title: input.title, notes: input.notes })).card;
     }
     for (const ref of input.refs) if (!was || !was.refs.includes(ref)) card = (await inboxApi.editCard(card.id, { op: 'link', ref })).card;
-    if ((card.initiative ?? null) !== input.initiative) card = (await inboxApi.setCardInitiative(card.id, input.initiative)).card;
-    // A card the dialog made but has not sent yet stays in Backlog (a send moves it to Todo).
-    if (!card.sent && card.column !== 'backlog') card = (await inboxApi.moveCard(card.id, { op: 'move', column: 'backlog' })).card;
+    if ((card.initiative ?? null) !== tagOn(input)) card = (await inboxApi.setCardInitiative(card.id, tagOn(input))).card;
+    if (!card.sent && card.column !== columnOf(input)) card = (await inboxApi.moveCard(card.id, { op: 'move', column: columnOf(input) })).card;
     dialogCard.current = card;
     madeFrom.current = { input, target };
     return card;
   };
 
-  /**
-   * Make a card from New card: Backlog in a project, or sent to an agent
-   * (Todo). Sending makes the card first (Backlog, in the session's project)
-   * and names it in the message, so the agent never gets "it is yours now"
-   * for a card that does not exist; a retry reuses the card and the key.
-   */
+  /** Make a card from New card, and give it: once it is made the card itself says how the give goes. */
   const create = async (input: NewCardInput): Promise<string | null> => {
-    const key = dialogKey.current || newUuid();
-    dialogKey.current = key;
     try {
-      const card = await dialogCardFor(across ? { ...input, initiative: await across.here(input.initiative) } : input);
-      // Made in another project than the Board shows: the card is not on screen, so the words say where it went.
-      const elsewhere = project && card.project_id !== project ? ` in ${names.get(card.project_id) ?? 'another project'}` : '';
-      if (input.mode === 'send' && input.to) {
-        const sent = card.sent ? card : await sendCardTo(card, input.to, key);
-        props.onChanged(sent);
-        setSaid(`Sent “${input.title}” to ${hostLabel(input.to.host, input.to.runtime)}${elsewhere}.`);
-      } else {
-        props.onChanged(card);
-        setSaid(`Added “${input.title}” to Backlog${elsewhere}.`);
-      }
+      const made = await dialogCardFor(across && !input.agent?.machine ? { ...input, initiative: await across.here(input.initiative) } : input);
+      const card = input.agent?.machine ? { ...made, machine: input.agent.machine } : made;
+      props.onChanged(card);
       setCreating(null);
       resetDialog();
+      if (input.agent) {
+        void gives.give(card, input.agent, input.trust).then((went) => (went.kept ? setFailed : setSaid)(went.words));
+        return null;
+      }
+      // Made in another project than the Board shows: the card is not on screen, so the words say where it went.
+      const elsewhere = project && card.project_id !== project ? ` in ${names.get(card.project_id) ?? 'another project'}` : '';
+      const lane = columns.layout.columns.find((c) => c.id === input.lane);
+      if (lane && !isFirstOfState(columns.layout.columns, lane.id)) placeSaid(card, lane, await columns.place([card.id], lane.id), true);
+      setSaid(`Added “${input.title}” to ${lane?.name ?? 'Backlog'}${elsewhere}.`);
       return null;
     } catch (cause) {
       if (dialogCard.current) props.onChanged(dialogCard.current);
       return cause instanceof Error ? cause.message : 'The card was not made. Try again.';
-    }
-  };
-
-  /** Send a card nobody was asked about: a new thread to the agent (its notes the message), then the card is sent. */
-  const sendExisting = async (card: InboxCardWire, input: NewCardInput): Promise<string | null> => {
-    if (!input.to) return 'Choose an agent to send it to.';
-    const key = dialogKey.current || newUuid();
-    dialogKey.current = key;
-    try {
-      const next = await sendCardTo(card, input.to, key);
-      props.onChanged(next);
-      setSendingCard(null);
-      setSaid(`Sent “${card.title}” to ${hostLabel(input.to.host, input.to.runtime)}.`);
-      return null;
-    } catch (cause) {
-      return cause instanceof Error ? cause.message : 'Nothing was sent. Try again.';
     }
   };
 
@@ -530,7 +558,26 @@ export function BoardPage(props: BoardPageProps) {
     return mark && mark.url === ref.url ? mark : { kind: ref.kind === 'issue' ? 'issue' : 'pr', ref: ref.ref, url: ref.url, state: 'unknown', title: null };
   };
 
+  // Select mode (useBoardSelect.tsx, the Pull requests board's): pick cards across the lanes, the List or a phone's
+  // Board, move them together. A phone's Board also lists Done's older cards (All done).
+  const select = useBoardSelect({
+    offered: (phone || view === 'lanes') && model !== null,
+    scene: phone ? 'phone' : view,
+    phone,
+    cards: phone ? cards.filter((card) => card.column !== 'dropped') : cards.filter(onLanes),
+    cardsNow: () => cardsRef.current,
+    page: pageRef,
+    machineNames, machines: props.machines,
+    failed, setFailed,
+    setSaid,
+    onChanged: (changed) => props.onChanged(changed),
+    onToast: props.onToast,
+    layout: columns.layout,
+    onPlace: columns.place,
+    takeBackFirst,
+  });
   const common: CardCommon = {
+    picks: select.picks,
     visitLook: props.visitLook,
     machineLooks: props.machineLooks ?? NO_LOOKS,
     handled: props.handled,
@@ -548,6 +595,13 @@ export function BoardPage(props: BoardPageProps) {
     },
     onOpen: (card) => props.onOpenCard(card.id),
     onOpenThread: props.onOpenThread,
+    stateOf: states.of,
+    onGive: openGive,
+    onTryAgain: (card) =>
+      void gives.tryAgain(card).then((went) => {
+        if (went) (went.kept ? setFailed : setSaid)(went.words);
+        if (!went?.card && !went?.kept) openGive(card);
+      }),
   };
 
   // The one filter (approval "board-initiatives"): an icon at the header's right, its picks as tokens left
@@ -618,38 +672,37 @@ export function BoardPage(props: BoardPageProps) {
     );
   else if (view === 'cancelled')
     body = <CancelledPage cards={cards} inProject={filtered ? inProject : null} onRestore={(card) => move(card, { op: 'restore' })} onSeeDrops={props.onSeeDrops} unseen={drops} />;
-  else if (listed)
-    body = (
-      <BoardList
-        cards={cards}
-        {...common}
-        onMove={(card, column) => void move(card, { op: 'move', column })}
-      />
-    );
-  else body = <Lanes cards={cards} {...common} openColumn={open?.column ?? null} onMove={(card, column) => void move(card, { op: 'move', column })} />;
+  else if (listed) body = <BoardList cards={cards} {...common} onMove={(card, lane) => void moveToLane(card, lane)} />;
+  else body = <Lanes cards={cards} {...common} open={open} onMove={(card, lane) => void moveToLane(card, lane)} />;
 
   const titleId = useId();
   const panel = open ? (
     <OpenedCard
-      key={open.id}
+      // One panel while the card goes to another computer and gets its new id there.
+      key={props.openCard}
       card={open}
-      projectName={names.get(open.project_id) ?? projectOf(open)?.name ?? ''}
+      projectName={projectOf(open)?.name ?? ''}
+      projectLabel={names.get(open.project_id) ?? projectOf(open)?.name ?? ''}
       projectRoot={projectOf(open)?.root ?? null}
       sessions={sessionsOf(open)}
-      live={sessionsOf(open)?.projects.flatMap((g) => g.sessions) ?? null}
       machine={props.machines?.linked.find((m) => m.id === farMachine(open)) ?? null}
       onHeld={(cause) => props.onToast?.(errorToast(cause, ''))}
       phone={phone}
       now={now}
       rowOf={props.rowOf}
       onClose={() => props.onOpenCard(null)}
-      onMove={async (change, fromMenu) => void (await move(open, change, fromMenu))}
+      onMove={async (change, fromMenu) => void (await move(open, change, fromMenu, undefined, farMachine(open) === null ? columns.layout.laneOf(open)?.id : undefined))}
+      onLane={(lane) => void moveToLane(open, lane)}
       dropAsk={dropAsk?.id === open.id ? dropAsk.n : 0}
-      onSend={() => openSend(open)}
+      hereSessions={sessions}
+      machines={machines}
+      giveAsk={giveAsk?.id === open.id ? giveAsk.n : 0}
+      states={states}
+      gives={gives}
+      failed={phone ? failed : null}
+      home={props.home}
       onChanged={props.onChanged}
       onOpenThread={(threadId) => props.onOpenThread(open, threadId)}
-      // A linked machine's card: compose opens with To empty, its folder menu offering that machine's agents.
-      onCreateThread={(session, opener) => props.onCreateThread(open, farMachine(open) ? null : session, opener)}
       initiatives={cardInitiatives(model?.initiatives ?? [], initiatives)}
       onInitiative={(next) => void setInitiative(open, next)}
       onPriority={priority.takes(open) ? (next) => priority.set(open, next) : undefined}
@@ -659,17 +712,19 @@ export function BoardPage(props: BoardPageProps) {
   // On a phone an opened card is a screen of its own, over the Board.
   if (phone && panel) {
     return (
-      <section className="ib-bpage ib-bpage-card" aria-label={`Card: ${open!.title}`} data-board-page="" data-board-view="card">
-        {panel}
-        {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
-      </section>
+      <BoardColumnsContext.Provider value={columns.layout}>
+        <section className="ib-bpage ib-bpage-card" aria-label={`Card: ${open!.title}`} data-board-page="" data-board-view="card">
+          {panel}
+        </section>
+      </BoardColumnsContext.Provider>
     );
   }
 
   return (
-    <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined}>
+    <BoardColumnsContext.Provider value={columns.layout}>
+    <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined} data-selecting={select.on ? '' : undefined} data-picking={select.sheet ? '' : undefined}>
       <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined} data-compact={compactHead && !phone ? '' : undefined}>
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         {view !== 'lanes' && !phone ? (
           <>
             <button type="button" className="ib-bback" data-board-back="" onClick={() => props.onView('lanes')}>
@@ -688,38 +743,44 @@ export function BoardPage(props: BoardPageProps) {
           </>
         )}
         <span className="ib-bsp" />
-        {!phone && view === 'lanes' && model && <LayoutSwitch layout={layout} onLayout={setLayout} compact={compactHead} labelledBy={titleId} />}
+        {!select.actions && !phone && view === 'lanes' && model && <LayoutSwitch layout={layout} onLayout={setLayout} compact={compactHead} labelledBy={titleId} />}
         {/* The one filter (approval "board-initiatives"): its tokens, then its icon, right of the gap. */}
         {filter}
-        {/* The "?" sits left of Done and Cancelled (the intro mock). */}
-        {(view === 'lanes' || phone) && (
-          <Tip content="About the Board">
-            <button type="button" className="ib-iconbtn ib-babout" aria-label="About the Board" aria-haspopup="dialog" onClick={() => setIntro(true)} data-board-about="">
-              <Icon name="question" size={17} />
-            </button>
-          </Tip>
+        {/* While cards are picked, "N selected" · Move to take the place of the "?", the links and New card (the PR board's bar). */}
+        {select.actions ?? (
+          <>
+            {/* The "?" sits left of Done and Cancelled (the intro mock). */}
+            {(view === 'lanes' || phone) && (
+              <Tip content="About the Board">
+                <button type="button" className="ib-iconbtn ib-babout" aria-label="About the Board" aria-haspopup="dialog" onClick={() => setIntro(true)} data-board-about="">
+                  <Icon name="question" size={17} />
+                </button>
+              </Tip>
+            )}
+            {!phone && view === 'lanes' && model && (
+              <nav className="ib-blinks" aria-label="Cards out of the lanes">
+                <a href="#board=done" data-board-link="done" onClick={(event) => (event.preventDefault(), props.onView('done'))}>
+                  All done
+                </a>
+                <span aria-hidden="true">·</span>
+                <a href="#board=cancelled" data-board-link="cancelled" onClick={(event) => (event.preventDefault(), props.onView('cancelled'))}>
+                  Cancelled {formatCount(counts.dropped)}
+                </a>
+              </nav>
+            )}
+            {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} bare={phone || compactHead} onOpen={() => openCreate()} />}
+          </>
         )}
-        {!phone && view === 'lanes' && model && (
-          <nav className="ib-blinks" aria-label="Cards out of the lanes">
-            <a href="#board=done" data-board-link="done" onClick={(event) => (event.preventDefault(), props.onView('done'))}>
-              All done
-            </a>
-            <span aria-hidden="true">·</span>
-            <a href="#board=cancelled" data-board-link="cancelled" onClick={(event) => (event.preventDefault(), props.onView('cancelled'))}>
-              Cancelled {formatCount(counts.dropped)}
-            </a>
-          </nav>
-        )}
-        {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} bare={phone || compactHead} onOpen={() => openCreate('backlog')} />}
+        {select.button}
         {props.tidy && (view === 'lanes' || phone) && (
-          <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} />
+          <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} onEditColumns={model ? () => setEditingColumns(true) : undefined} />
         )}
       </div>
       {tokenRow && <div className="ib-bfbar">{tokenRow}</div>}
       {model && drops.length > 0 && view !== 'cancelled' && (
         <DroppedNotice drops={drops} onRestore={(card) => move(card, { op: 'restore' })} onSeen={() => props.onSeeDrops(drops.map((card) => card.id))} onOpenCancelled={phone ? null : () => props.onView('cancelled')} />
       )}
-      {failed && (
+      {failed && !select.sheet && (
         <div className="ib-error ib-bfail" role="alert">
           {failed}
         </div>
@@ -729,7 +790,7 @@ export function BoardPage(props: BoardPageProps) {
         cardOf={(id) => allCards.find((c) => c.id === id) ?? null}
         rowOf={props.rowOf}
         onTarget={setMenuId}
-        onColumn={(card, column) => void move(card, { op: 'move', column }, true)}
+        onColumn={(card, lane) => void moveToLane(card, lane, true)}
         onRestore={(card) => void move(card, { op: 'restore' })}
         onDrop={(card) => {
           setDropAsk((ask) => ({ id: card.id, n: (ask?.n ?? 0) + 1 }));
@@ -763,12 +824,12 @@ export function BoardPage(props: BoardPageProps) {
       </div>
       {creating && (
         <NewCardDialog
-          projects={homeProjects}
-          defaultProject={props.defaultProject}
-          sessions={sessions}
+          projects={homeProjects} defaultProject={props.defaultProject}
+          sessions={sessions} machines={props.machines?.all}
           home={props.home}
           phone={phone}
-          initialMode={creating}
+          cardId={creating}
+          places={gives.places}
           initiatives={initiatives}
           defaultInitiative={newCardInitiative(initiative)}
           onClose={() => setCreating(null)}
@@ -787,42 +848,20 @@ export function BoardPage(props: BoardPageProps) {
           fallbackFocus={() => pageRef.current?.querySelector<HTMLElement>('[data-board-filter-button]') ?? null}
         />
       )}
+      {editingColumns && (
+        <EditColumnsDialog
+          wire={columns.wire}
+          phone={phone}
+          onSaved={columns.took}
+          onClose={() => setEditingColumns(false)}
+          onCloseWithUndo={(undo) => props.onToast?.({ icon: 'check', lead: undo.lead, detail: undo.detail, onUndo: () => void undoColumns(undo) })}
+          fallbackFocus={() => pageRef.current?.querySelector<HTMLElement>('[data-tidy-menu]') ?? null}
+        />
+      )}
       {intro && <BoardIntro mcpCommand={props.mcpCommand} phone={phone} onClose={() => setIntro(false)} />}
-      {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
+      {select.sheet}
     </section>
-  );
-}
-
-/** Send to an agent from the opened card: New card's dialog, its text already the card's, only the agent to pick. */
-function SendDialog({
-  card,
-  sessions,
-  projects,
-  home,
-  phone,
-  onClose,
-  onSend,
-}: {
-  card: InboxCardWire;
-  sessions: ComposeSessionsModel | null;
-  projects: readonly ProjectFolder[];
-  home: string | null;
-  phone: boolean;
-  onClose: () => void;
-  onSend: (card: InboxCardWire, input: NewCardInput) => Promise<string | null>;
-}) {
-  return (
-    <NewCardDialog
-      projects={projects}
-      defaultProject={card.project_id}
-      sessions={sessions}
-      home={home}
-      phone={phone}
-      initialMode="send"
-      fixed={{ title: card.title, notes: card.notes }}
-      onClose={onClose}
-      onCreate={(input) => onSend(card, input)}
-    />
+    </BoardColumnsContext.Provider>
   );
 }
 
@@ -835,80 +874,6 @@ function NewCardButton({ disabled, bare, onOpen }: { disabled: boolean; bare: bo
   );
   return disabled ? <Tip content="A card needs a project: an agent's first message makes one.">{button}</Tip> : button;
 }
-
-function Lanes({
-  cards,
-  onMove,
-  openColumn,
-  ...common
-}: CardCommon & { cards: readonly InboxCardWire[]; openColumn: InboxCardColumn | null; onMove: (card: InboxCardWire, column: InboxCardColumn) => void }) {
-  const { dragging, zone, card: dragOf } = useCardDrag(onMove);
-  const scroller = useRef<HTMLDivElement>(null);
-  // With a card open the lanes narrow to as many whole lanes as fit (never a cut sliver of one),
-  // the open card's lane among them: the window centres on it, held at the ends (the mock).
-  const [fit, setFit] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!openColumn || !el) {
-      setFit(null);
-      return;
-    }
-    const measure = () => {
-      const style = getComputedStyle(el);
-      const width = el.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
-      setFit(lanesThatFit(width));
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(el);
-    return () => observer?.disconnect();
-  }, [openColumn]);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!openColumn || !el || fit === null) return;
-    const index = BOARD_LANE_COLUMNS.indexOf(openColumn);
-    if (index < 0) return;
-    const start = laneWindowStart(index, fit, BOARD_LANE_COLUMNS.length);
-    const lane = el.querySelectorAll<HTMLElement>('[data-lane]')[start];
-    if (lane) el.scrollLeft = lane.offsetLeft - el.querySelector<HTMLElement>('[data-lane]')!.offsetLeft;
-  }, [openColumn, common.openId, fit]);
-  return (
-    <div
-      className="ib-blanes"
-      ref={scroller}
-      data-dragging={dragging ? '' : undefined}
-      data-fit={fit ?? undefined}
-      style={fit ? ({ '--ib-lanes-fit': fit } as CSSProperties) : undefined}
-    >
-      {boardLanes(cards, common.now).map((lane) => (
-          <section key={lane.column} className="ib-lane" aria-labelledby={`ib-lane-${lane.column}`} data-lane={lane.column} {...zone(lane.column)}>
-            <h2 className="ib-lane-h" id={`ib-lane-${lane.column}`} tabIndex={-1}>
-              <StatusMark column={lane.column} />
-              <span className="ib-lane-l">{lane.label}</span>
-              <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
-            </h2>
-            {lane.cards.length > 0 ? (
-              <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.column}`}>
-                {lane.cards.map((card) => (
-                  <BoardCard key={card.id} card={card} {...common} {...dragOf(card)} />
-                ))}
-              </ul>
-            ) : (
-              <p className="ib-lane-empty">{LANE_EMPTY[lane.column]}</p>
-            )}
-          </section>
-      ))}
-    </div>
-  );
-}
-
-const LANE_EMPTY: Partial<Record<InboxCardColumn, string>> = {
-  backlog: 'No ideas here. A card here is not sent to any agent.',
-  todo: 'Nothing asked and waiting to start.',
-  in_progress: 'No agent is working on anything.',
-  in_review: 'Nothing waits on your review.',
-  done: 'Nothing done in the last 7 days.',
-};
 
 /** "2 cancelled by an agent", with each title and reason, until the person has looked. */
 function DroppedNotice({
@@ -1026,144 +991,6 @@ function CancelledPage({
   return (
     <div className="ib-blists">
       <DroppedList cards={dropped} onRestore={onRestore} inProject={inProject} />
-    </div>
-  );
-}
-
-function DroppedList({ cards, onRestore, inProject = null }: { cards: readonly InboxCardWire[]; onRestore: (card: InboxCardWire) => unknown; inProject?: ReactNode }) {
-  const id = useId();
-  return (
-    <section className="ib-blist" aria-labelledby={id} data-dropped-list="">
-      <h2 id={id} className="ib-blist-h" tabIndex={-1}>
-        Cancelled <span className="ib-lane-n">{formatCount(cards.length)}</span>
-      </h2>
-      {cards.length > 0 ? (
-        <ul className="ib-drops">
-          {cards.map((card) => {
-            const by = card.dropped?.by.kind === 'agent' ? cardOwnerName({ ...card, agent: card.dropped.by }) : 'you';
-            return (
-              <li key={card.id} className="ib-drop" data-dropped-row={card.id}>
-                <span className="ib-drop-t">
-                  <span className="ib-drop-title" dir="auto">
-                    {card.title}
-                  </span>
-                  <span className="ib-drop-meta" dir="auto">
-                    {card.dropped ? `Cancelled ${whenTime(card.dropped.at)} by ${by}` : 'Cancelled'}
-                    {card.dropped?.reason ? `: ${card.dropped.reason}` : ''}
-                  </span>
-                </span>
-                <OnceButton className="ib-btn ib-sm" data-card-restore={card.id} onClick={() => onRestore(card)} aria-label={`Restore “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[card.aside_from ?? 'backlog']}`}>
-                  Restore
-                </OnceButton>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="ib-lane-empty">{inProject ? <>Nothing cancelled in {inProject}.</> : 'Nothing cancelled. A cancelled card is kept here and can be restored.'}</p>
-      )}
-    </section>
-  );
-}
-
-/**
- * A phone: the lanes as one stacked list in column order, each foldable
- * (Done, its last seven days, and Cancelled folded at the end), Done ending
- * in "All done" when older cards are done. No drag: a card opens full
- * screen, where its column menu moves it.
- */
-function PhoneBoard({
-  cards,
-  counts,
-  onRestore,
-  ...common
-}: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; onRestore: (card: InboxCardWire) => unknown }) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['done', 'dropped']));
-  const [allDone, setAllDone] = useState(false);
-  const toggle = (key: string) =>
-    setFolded((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const list = (items: readonly InboxCardWire[], empty: string) =>
-    items.length ? (
-      <ul className="ib-lane-cards">
-        {items.map((card) => (
-          <BoardCard key={card.id} card={card} {...common} />
-        ))}
-      </ul>
-    ) : (
-      <p className="ib-lane-empty">{empty}</p>
-    );
-  const done = cards.filter((c) => c.column === 'done');
-  const stackRef = useRef<HTMLDivElement | null>(null);
-  // "All done" leaves the page when tapped: focus goes to the first card it shows, never to the body.
-  const [focusCard, setFocusCard] = useState<string | null>(null);
-  useEffect(() => {
-    if (!focusCard) return;
-    setFocusCard(null);
-    stackRef.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(focusCard)}"] [data-card-open]`)?.focus();
-  }, [focusCard]);
-  const groups: { key: string; label: string; count: number; body: ReactNode }[] = boardLanes(cards, common.now).map((lane) => {
-    if (lane.column !== 'done') return { key: lane.column, label: lane.label, count: lane.cards.length, body: list(lane.cards, LANE_EMPTY[lane.column] ?? '') };
-    const recent = new Set(lane.cards.map((card) => card.id));
-    const older = done.filter((card) => !recent.has(card.id));
-    const showAll = allDone && older.length > 0;
-    return {
-      key: 'done',
-      label: lane.label,
-      count: showAll ? done.length : lane.cards.length,
-      body: (
-        <>
-          {showAll ? list(done, '') : list(lane.cards, LANE_EMPTY.done ?? '')}
-          {older.length > 0 && !showAll && (
-            <button
-              type="button"
-              className="ib-lnk ib-bdoneall"
-              data-board-done-all=""
-              onClick={() => {
-                setAllDone(true);
-                setFocusCard(older[0]!.id);
-              }}
-            >
-              All done ({formatCount(done.length)})
-            </button>
-          )}
-        </>
-      ),
-    };
-  });
-  const dropped = cards.filter((c) => c.column === 'dropped');
-  groups.push({
-    key: 'dropped',
-    label: 'Cancelled',
-    count: counts.dropped,
-    body: dropped.length > 0 ? <DroppedList cards={dropped} onRestore={onRestore} /> : <p className="ib-lane-empty">Nothing cancelled.</p>,
-  });
-  return (
-    <div ref={stackRef} className="ib-bstack">
-      {groups.map((group) => {
-        const opened = !folded.has(group.key);
-        const bodyId = `ib-bstack-${group.key}`;
-        return (
-          <section key={group.key} className="ib-bgroup" data-lane={group.key} aria-labelledby={`${bodyId}-h`}>
-            <h2 className="ib-bgroup-h" id={`${bodyId}-h`}>
-              <button type="button" aria-expanded={opened} aria-controls={bodyId} onClick={() => toggle(group.key)} data-board-fold={group.key}>
-                <StatusMark column={group.key as InboxCardColumn} />
-                <span className="ib-lane-l">{group.label}</span>
-                <span className="ib-lane-n">{formatCount(group.count)}</span>
-                <span className="ib-bsp" />
-                <Icon name={opened ? 'chevU' : 'chevD'} size={16} />
-              </button>
-            </h2>
-            <div id={bodyId} hidden={!opened}>
-              {group.body}
-            </div>
-          </section>
-        );
-      })}
     </div>
   );
 }

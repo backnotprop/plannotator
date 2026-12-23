@@ -1,6 +1,7 @@
 import { extname } from 'node:path';
 import type { Plugin } from 'vite';
 import { packApp, PACKED_ASSET_ROUTE_PREFIX, type PackedAsset } from '../packages/shared/packed-app';
+import { FIRST_LIST_SCRIPT } from './inbox-first-list';
 import { PRELOADED_FONTS } from './pack-app';
 
 /**
@@ -211,12 +212,13 @@ export function packedInboxApp(): Plugin {
           delete bundle[output.fileName];
         }
         if (stylesheets !== 1) throw new Error(`packed-inbox: expected one stylesheet, found ${stylesheets}`);
-        // Right after the charset (which must stay in the first 1024 bytes), before the inline stylesheet, so the
-        // browser starts them as it reads the head.
+        // The preload scanner needs the real phone width before it considers the desktop sprite.
+        const viewport = /<meta name="viewport"[^>]*>/i.exec(html);
         const charset = /<meta charset="UTF-8"\s*\/?>/i.exec(html);
-        if (!charset) throw new Error('packed-inbox: index.html has no <meta charset> to put the preloads after');
-        const at = charset.index + charset[0].length;
-        html = `${html.slice(0, at)}\n    ${inboxPreloads(Object.keys(assets))}${html.slice(at)}`;
+        if (!charset || (viewport && charset.index > viewport.index)) throw new Error('packed-inbox: expected charset before the viewport');
+        if (!viewport) throw new Error('packed-inbox: index.html has no viewport before the preloads');
+        const at = viewport.index + viewport[0].length;
+        html = `${html.slice(0, at)}\n    ${inboxPreloads(Object.keys(assets))}${FIRST_LIST_SCRIPT}${html.slice(at)}`;
         const entries = [...html.matchAll(/<script type="module"[^>]*\ssrc="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]);
         if (entries.length !== 1 || !assets[entries[0]!]) throw new Error(`packed-inbox: expected one packed entry script, found ${JSON.stringify(entries)}`);
         page.source = packApp(html, assets);

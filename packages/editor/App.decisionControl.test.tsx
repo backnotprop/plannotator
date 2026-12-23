@@ -732,6 +732,61 @@ describe.if(hasDom)("annotate completion screen", () => {
     expect(completionTitle()).toBe("Feedback Sent");
   });
 
+  // Guards the dead end in a narrow window with a mouse: the desktop rail is
+  // `lg`-only, and the compact navigator was touch-only, so a folder session
+  // said "pick a file from the sidebar" with no sidebar and no way to open one.
+  test("folder in a narrow mouse window: Choose a file opens the file list", async () => {
+    setStorageBackend(memoryBackend);
+    seedAnnouncementsSeen();
+    // SAFETY: implements the MediaQueryList surface the shell hooks consume;
+    // a 390px-wide window with a fine pointer (no `pointer: coarse` match).
+    window.matchMedia = ((query: string) => ({
+      matches: /max-width/.test(query) && !query.includes("pointer: coarse"),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+    })) as unknown as typeof window.matchMedia;
+    fileBrowserModule!.setFileTreeBackend({
+      loadTree: async () => Response.json({
+        tree: [
+          { name: "alpha.md", path: "alpha.md", type: "file" },
+          { name: "beta.md", path: "beta.md", type: "file" },
+        ],
+      }),
+      loadVaultTree: async () => Response.json({ error: "Unavailable" }, { status: 404 }),
+      watchTrees: () => undefined,
+    });
+    const chooseFile = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .find((button) => button.textContent?.trim() === "Choose a file");
+    const navigator = () => document.querySelector<HTMLElement>('[data-pn-plan-navigator="true"]');
+    await mount(annotatePlan({
+      plan: "",
+      mode: "annotate-folder",
+      filePath: "/repo",
+      projectRoot: "/repo",
+    }), () => chooseFile());
+
+    // The collapsed tab flags are the way back to the list once a file is open:
+    // they must not be hidden below `lg` like the rail they stand for.
+    const flags = document.querySelector<HTMLElement>(".sidebar-tab-flag")?.parentElement;
+    expect(flags?.className.split(/\s+/)).not.toContain("hidden");
+
+    await act(async () => chooseFile()!.click());
+    for (let attempt = 0; attempt < 20 && !navigator()?.querySelector("button"); attempt += 1) await settle();
+    const alpha = Array.from(navigator()?.querySelectorAll<HTMLButtonElement>("button") ?? [])
+      .find((button) => button.textContent?.trim() === "alpha");
+    expect(alpha).toBeDefined();
+
+    await act(async () => alpha!.click());
+    for (let attempt = 0; attempt < 20 && chooseFile(); attempt += 1) await settle();
+    expect(chooseFile()).toBeUndefined();
+    expect(document.body.textContent).toContain("Body of alpha.md.");
+  });
+
   test("discarding every annotation finishes on the Done screen", async () => {
     setStorageBackend(memoryBackend);
     seedAnnouncementsSeen();

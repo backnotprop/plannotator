@@ -1,33 +1,33 @@
 /**
- * `/side`, the reply box's built-in command for the side chat (the owner,
- * 2026-11-09: "Similar to draw, I want a baked in command for side chat").
- * It is a row of the reply box's "/" list beside Plannotator's other
- * built-ins, and it is a window action, not a skill: picking it takes the
- * words typed in the reply to the thread's side chat (Ask AI's window), in
- * its box, focused, not sent; the reply lets go of them only once that box
- * has them.
+ * `/side` and `/btw`, the reply box's built-ins for the side chat (the owner, 2026-11-09: "Similar to draw, I want a
+ * baked in command for side chat"; 2026-12-14: "we should have `/side` and `/btw` built in and all it does is send the
+ * prompt to the threads ask-ai side chat vs send to the main thread"). Both are rows of the reply box's "/" list beside
+ * Plannotator's other built-ins; a pick puts the name at the head of the reply, and a Send of a reply that starts with
+ * one asks its words in the thread's side chat, which opens showing them. Nothing goes to the thread.
  *
- * Failures to catch: the row listed in a thread that cannot ask (a dead
- * entry) or on a phone (no Ask there), or missing from one that can; the
- * words lost, sent on their own, or left in both boxes; words already in the
- * chat's box replaced; `/side` or a skills block reaching the agent or the
- * thread; a typed `/side` painted or counted as a skill; a pick with nothing
- * typed not opening the chat; a skill of the person's own named `side` losing
- * to the command; `$` listing a command that is not a skill.
+ * Failures to catch: the words posted into the thread, lost, or left in the reply after the chat took them; `/btw`
+ * doing something else; a bare `/side` sending or wiping anything; a thread whose Side is dimmed sending to the thread,
+ * dropping the draft, or saying something other than Side's words (and Debug); a thread with no Side at all posting
+ * `/side …` into the thread; the rows missing, drawn unlike the other built-ins, or listed where nothing can take them;
+ * a skill of the person's own named `side` losing to the command; `$` listing a command that is not a skill.
  *
- * The real useInboxAsk, ThreadPane, composer field and ui picker, with fetch
- * answering for the Inbox; no Inbox server.
+ * The real useInboxAsk, ThreadPane, composer field and ui picker, with fetch answering for the Inbox; no Inbox server.
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxComposeLaunch, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const { useInboxAsk } = (hasDom ? await import('./useInboxAsk') : {}) as typeof import('./useInboxAsk');
+const { SideButtonContext } = (hasDom ? await import('./sideButton') : {}) as typeof import('./sideButton');
+const { forgetSideDebug } = (hasDom ? await import('./useSideDebug') : {}) as typeof import('./useSideDebug');
+const { readAskWords } = (hasDom ? await import('./askWords') : {}) as typeof import('./askWords');
+const { NO_SIDE_HERE } =(hasDom ? await import('./sideCommand') : {}) as typeof import('./sideCommand');
 const { resetSkillCatalogCache, setSkillCatalogTransport, resetSkillCatalogTransport } = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
 const { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillFilter, inboxSkillsBlock } = (hasDom ? await import('../skills') : {}) as typeof import('../skills');
 
@@ -57,6 +57,11 @@ const CURATE: SkillCatalogEntry = { name: 'review-curate', root: 'plannotator', 
 const SHAPE: SkillCatalogEntry = { name: 'shape', root: 'plannotator', description: 'Ask the agent to picture this thread.', humanOnly: true };
 const READBACK: SkillCatalogEntry = { name: 'readback', root: 'claude', description: 'State the request back.', humanOnly: true };
 const OWN_SIDE: SkillCatalogEntry = { name: 'side', root: 'claude', description: 'The B side of the record.', humanOnly: false };
+/** New message's launch block: this computer can start Claude Code in the thread's folder (Debug's condition). */
+const CLAUDE_STARTS = {
+  agents: [{ agent: 'claude-code', name: 'Claude Code', choices: { last: { model: 'opus', effort: 'high' } } }],
+  projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }],
+} as unknown as InboxComposeLaunch;
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -72,9 +77,13 @@ afterEach(async () => {
   root = null;
   host = null;
   globalThis.fetch = realFetch;
+  askPost = 'ok';
+  skillsDelay = 0;
+  heldDraft = null;
   if (hasDom) {
     resetSkillCatalogTransport();
     resetSkillCatalogCache();
+    forgetSideDebug();
     document.body.replaceChildren();
     window.sessionStorage.clear();
   }
@@ -85,25 +94,51 @@ let wrote: { url: string; body: Record<string, unknown> }[] = [];
 /** The reply draft as the window last saved it (null: deleted, or never saved). */
 let draft: string | null = null;
 
-/** The Inbox's answers: the thread's Ask model (`can_ask` as given), its reply draft, and the skills the person has. */
-function serve(canAsk: boolean, skills: SkillCatalogEntry[] = []) {
+/** Whether the thread can ask, and why not (`ask_reason`) where it can't. */
+type AskState = { canAsk: true } | { canAsk: false; reason?: string };
+const CAN: AskState = { canAsk: true };
+
+/** How the Inbox answers a question: at once, refused, or when the test lets it (`release`). */
+type AskPost = 'ok' | 'fails' | { held: Promise<'ok' | 'fails'> };
+let askPost: AskPost = 'ok';
+/** The skill list's answer waits this long (a cold list at Send). */
+let skillsDelay = 0;
+/** The reply draft the Inbox holds when the thread opens. */
+let heldDraft: string | null = null;
+
+/** The Inbox's answers: the thread's Ask model (its questions kept, as the Inbox keeps them), its reply draft, the skills the person has, and New message's launch block. */
+function serve(ask: AskState, skills: SkillCatalogEntry[] = []) {
   wrote = [];
-  draft = null;
+  draft = heldDraft;
+  const turns: Record<string, unknown>[] = [];
+  const conversation = () => (turns.length ? { v: 1, thread_id: ROOT, seen_at: null, turns } : null);
   resetSkillCatalogCache();
-  setSkillCatalogTransport(async () => skills);
+  setSkillCatalogTransport(async () => (skillsDelay ? new Promise((done) => setTimeout(() => done(skills), skillsDelay)) : skills));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-    if (method === 'GET' && url.endsWith(`/threads/${ROOT}/ask`)) {
-      return Response.json({ subject: 'Retry budget', project: PROJECT.name, conversation: null, running: null, can_ask: canAsk, agent: { host: 'claude-code', name: 'Claude Code' } });
+    if (method === 'GET' && url.endsWith('/ask')) {
+      const why = ask.canAsk ? {} : { ask_reason: ask.reason, ask_possible: true };
+      return Response.json({ subject: 'Retry budget', project: PROJECT.name, conversation: conversation(), running: null, can_ask: ask.canAsk, ...why, agent: { host: 'claude-code', name: 'Claude Code' } });
     }
+    if (method === 'GET' && url.includes('/api/inbox/sessions')) return Response.json({ serverSession: 's', home: '/home', projects: [], launch: CLAUDE_STARTS });
     if (url.includes('/draft')) {
       if (url.endsWith('/draft/delete')) draft = null;
       else if (method === 'POST' && typeof body.body === 'string') draft = body.body;
-      return Response.json({ draft: null });
+      const held = draft !== null ? { v: 1, thread_id: ROOT, body: draft, created_at: '2026-11-08T10:01:00.000Z', updated_at: '2026-11-08T10:01:00.000Z' } : null;
+      return Response.json({ draft: held });
     }
+    // Which thread the window shows (the work line): kept in the Inbox, it reaches no agent's words.
+    if (url.endsWith('/machines/steps-watch')) return Response.json({});
     if (method !== 'GET') wrote.push({ url, body });
+    if (method === 'POST' && url.endsWith(`/threads/${ROOT}/ask`)) {
+      const outcome = typeof askPost === 'string' ? askPost : await askPost.held;
+      if (outcome === 'fails') return Response.json({ error: 'The Inbox could not save that question.' }, { status: 500 });
+      const turn = { id: body.turn_id, at: '2026-11-08T10:05:00.000Z', session: 'ses_a', host: 'claude-code', question: body.question };
+      turns.push(turn);
+      return Response.json({ conversation: conversation(), turn, provider_id: null });
+    }
     if (url.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     return Response.json({});
   }) as typeof fetch;
@@ -121,48 +156,58 @@ async function until(check: () => boolean | Promise<boolean>, what: string, ms =
   }
 }
 
-/** The thread and the window's Ask, wired as App wires them. */
-function ThreadWithAsk({ phone = false }: { phone?: boolean }) {
-  const ask = useInboxAsk({ on: true, codeReview: false, threadId: ROOT, phone, openThread: () => {}, replyInThread: () => {} });
+/** The thread and the window's Ask, wired as App wires them (Side's state through SideButtonContext). */
+function ThreadWithAsk({ phone = false, askThread = ROOT }: { phone?: boolean; askThread?: string | null }) {
+  const ask = useInboxAsk({ on: true, codeReview: false, threadId: askThread, phone, openThread: () => {}, replyInThread: () => {}, debug: { project: { id: PROJECT.id, root: PROJECT.root }, version: '0.0.0', showToast: () => {} } });
   return (
-    <div className="pn-inbox">
-      <ThreadPane
-        thread={THREAD}
-        sent={null}
-        onQuestions={() => {}}
-        onChanged={async () => {}}
-        onClose={() => {}}
-        file={null}
-        onOpenFile={() => {}}
-        onOpenGuide={() => {}}
-        phone={phone}
-        onSide={ask.side}
-        onSideWords={ask.sideWords}
-      />
-      {ask.layer}
-    </div>
+    <SideButtonContext.Provider value={ask.sideButton}>
+      <div className="pn-inbox">
+        <ThreadPane
+          thread={THREAD}
+          sent={null}
+          onQuestions={() => {}}
+          onChanged={async () => {}}
+          onClose={() => {}}
+          file={null}
+          onOpenFile={() => {}}
+          onOpenGuide={() => {}}
+          phone={phone}
+          onSide={ask.side}
+          onSideWords={ask.sideWords}
+        />
+        {ask.layer}
+      </div>
+    </SideButtonContext.Provider>
   );
 }
 
 const replyBox = () => document.querySelector<HTMLTextAreaElement>('.ib-rbox:not(.ib-askbox) textarea.ib-rtext');
 const askBox = () => document.querySelector<HTMLTextAreaElement>('[data-chat-window] textarea');
+const chatShows = (words: string) => (document.querySelector('[data-chat-window]')?.textContent ?? '').includes(words);
 const listed = () => [...document.querySelectorAll<HTMLElement>('[data-skill-menu] [data-skill-item]')].map((row) => row.dataset.skillItem);
 const row = (name: string) => document.querySelector<HTMLElement>(`[data-skill-menu] [data-skill-item="${name}"]`);
+const footLine = () => document.querySelector<HTMLElement>('.ib-error[role="alert"]');
+const asked = () => wrote.filter((w) => w.url.endsWith(`/threads/${ROOT}/ask`)).map((w) => w.body.question);
 
 /** The thread on screen with its reply box open. */
-async function openReply(canAsk: boolean, skills: SkillCatalogEntry[] = [], phone = false) {
-  serve(canAsk, skills);
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  await act(async () => {
-    root = createRoot(host!);
-    root.render(<ThreadWithAsk phone={phone} />);
-  });
-  await settle();
+async function openReply(ask: AskState, skills: SkillCatalogEntry[] = [], phone = false, askThread: string | null = ROOT) {
+  await showThread(ask, skills, phone, askThread);
   await until(() => document.querySelector('[data-reply-button]') !== null, 'the Reply button');
   await act(async () => document.querySelector<HTMLElement>('[data-reply-button]')!.click());
   await until(() => replyBox() !== null, 'the reply box');
   await act(async () => replyBox()!.focus());
+  await settle();
+}
+
+/** The thread on screen, its reply box as the Inbox left it. `askThread`: the thread the window's side chat follows. */
+async function showThread(ask: AskState, skills: SkillCatalogEntry[] = [], phone = false, askThread: string | null = ROOT, fresh = true) {
+  if (fresh) serve(ask, skills);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    root.render(<ThreadWithAsk phone={phone} askThread={askThread} />);
+  });
   await settle();
 }
 
@@ -190,80 +235,190 @@ const press = async (el: HTMLElement) => {
   await settle();
 };
 
-test.skipIf(!hasDom)('a thread that can ask: /side is listed after the other built-ins, and a pick moves the words to the side chat, unsent', async () => {
-  await openReply(true, [CURATE, SHAPE, READBACK]);
+const send = async () => {
+  await act(async () => document.querySelector<HTMLElement>('[data-reply-send]')!.click());
+  await settle();
+};
+
+test.skipIf(!hasDom)('/side and /btw are listed after the other built-ins, drawn as /shape is; a pick puts the name at the head of the reply', async () => {
+  await openReply(CAN, [CURATE, SHAPE, READBACK]);
   await type(replyBox()!, 'Why is the cap five attempts? /');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['review-curate', 'shape', 'side', 'readback']);
+  expect(listed()).toEqual(['review-curate', 'shape', 'ship', 'side', 'btw', 'readback']);
   // A built-in's row: its name, one line, and "Plannotator" at the right end, as /shape's.
   const parts = (name: string) => [...row(name)!.querySelectorAll<HTMLElement>('[data-skill-item-part]')].map((part) => part.dataset.skillItemPart);
-  expect(parts('side')).toEqual(parts('shape'));
-  expect(row('side')!.querySelector('[data-skill-item-part="root"]')!.textContent).toBe(row('shape')!.querySelector('[data-skill-item-part="root"]')!.textContent);
-  expect(row('side')!.querySelector('[data-skill-item-part="description"]')!.textContent!.trim()).not.toBe('');
-  expect(row('side')!.getAttribute('role')).toBe('option');
-  expect(askBox()).toBeNull();
+  const rootOf = (name: string) => row(name)!.querySelector('[data-skill-item-part="root"]')!.textContent;
+  for (const name of ['side', 'btw']) {
+    expect(parts(name)).toEqual(parts('shape'));
+    expect(rootOf(name)).toBe(rootOf('shape'));
+    expect(row(name)!.querySelector('[data-skill-item-part="description"]')!.textContent!.trim()).not.toBe('');
+    expect(row(name)!.getAttribute('role')).toBe('option');
+  }
 
-  // The words are a saved draft by now, as any reply's.
-  await until(() => draft === 'Why is the cap five attempts? /', 'the draft to save', 5000);
-
-  await press(row('side')!);
-  await until(() => askBox() !== null, 'the side chat');
-  expect(askBox()!.value).toBe('Why is the cap five attempts?');
-  await until(() => document.activeElement === askBox(), 'focus in the chat box');
-  // The reply let go of the words, and of its draft.
-  await until(() => replyBox() === null || replyBox()!.value === '', 'the reply to clear');
+  await press(row('btw')!);
+  await until(() => replyBox()!.value === '/btw Why is the cap five attempts?', 'the name at the head of the reply');
   expect(listed()).toEqual([]);
-  await until(() => draft === null || draft === '', 'the draft to clear', 5000);
-  // Nothing went anywhere: no reply, no question, no skills block.
+  expect(askBox()).toBeNull();
   expect(wrote).toEqual([]);
 });
 
-test.skipIf(!hasDom)('the keyboard: a typed query, an arrow and Enter pick /side; words already in the chat box stay above the new ones', async () => {
-  await openReply(true);
-  // No skill installed: /side alone is still something to pick.
-  await type(replyBox()!, '/');
-  await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['side']);
-  await press(row('side')!);
-  await until(() => askBox() !== null, 'the side chat');
-  // Nothing typed: the chat opened, focused, with an empty box.
-  expect(askBox()!.value).toBe('');
-  await until(() => document.activeElement === askBox(), 'focus in the chat box');
-  expect(replyBox()!.value).toBe('');
-  await type(askBox()!, 'First thought');
+for (const name of ['side', 'btw']) {
+  test.skipIf(!hasDom)(`a Send of /${name} asks its words in the side chat, which opens showing them; nothing goes to the thread`, async () => {
+    await openReply(CAN);
+    await type(replyBox()!, `/${name} why is the build slow?`);
+    await until(() => draft === `/${name} why is the build slow?`, 'the draft to save', 5000);
+    await send();
+    await until(() => chatShows('why is the build slow?'), 'the question in the side chat');
+    // One question, its words only; no reply, no skills block.
+    expect(wrote.map((w) => w.url)).toEqual([`/api/inbox/threads/${ROOT}/ask`]);
+    expect(asked()).toEqual(['why is the build slow?']);
+    // The chat's box stays empty (the question went), and the reply let go of the words and its draft.
+    expect(askBox()!.value).toBe('');
+    await until(() => replyBox() === null || replyBox()!.value === '', 'the reply to clear');
+    await until(() => draft === null || draft === '', 'the draft to clear', 5000);
+  });
+}
 
-  await act(async () => replyBox()!.focus());
-  await type(replyBox()!, 'Second thought /si');
+test.skipIf(!hasDom)('any case: /SIDE and /Btw ask in the side chat too', async () => {
+  await openReply(CAN);
+  await type(replyBox()!, '/SIDE why five?');
+  await send();
+  await until(() => chatShows('why five?'), 'the question in the side chat');
+  await type(replyBox()!, '/Btw and why 16 seconds?');
+  await send();
+  await until(() => asked().length === 2, 'the second question');
+  expect(asked()).toEqual(['why five?', 'and why 16 seconds?']);
+  expect(wrote.every((w) => w.url.endsWith('/ask'))).toBe(true);
+});
+
+test.skipIf(!hasDom)('a refused question: its words wait in the side chat box, and the reply lets go of them only then', async () => {
+  askPost = 'fails';
+  await openReply(CAN);
+  await type(replyBox()!, '/side why?');
+  await send();
+  await until(() => askBox()?.value === 'why?', 'the words in the chat box');
+  expect(readAskWords(ROOT)).toBe('why?');
+  await until(() => replyBox() === null || replyBox()!.value === '', 'the reply to clear');
+  expect(asked()).toEqual(['why?']);
+});
+
+test.skipIf(!hasDom)('the chat closes while the question is on its way and it is refused: the words are kept for the chat, and the reply keeps them until then', async () => {
+  let release: (outcome: 'ok' | 'fails') => void = () => {};
+  askPost = { held: new Promise((done) => (release = done)) };
+  await openReply(CAN);
+  await type(replyBox()!, '/side why?');
+  await until(() => draft === '/side why?', 'the draft to save', 5000);
+  await send();
+  await until(() => asked().length === 1, 'the question to leave');
+  // Still on its way: the reply has not let go.
+  expect(replyBox()!.value).toBe('/side why?');
+  await act(async () => root?.unmount());
+  root = null;
+  await act(async () => release('fails'));
+  await settle();
+  expect(readAskWords(ROOT)).toBe('why?');
+  // The thread comes back: its draft still has them too, so nothing was lost.
+  expect(draft).toBe('/side why?');
+});
+
+test.skipIf(!hasDom)('Send with the reply box closed: the kept draft is asked, and let go of, so the next Send asks nothing again', async () => {
+  await openReply(CAN);
+  await type(replyBox()!, '/side why is the cap five?');
+  await until(() => draft === '/side why is the cap five?', 'the draft to save', 5000);
+  // Escape closes the box; the words stay in the draft, and the thread's Send still sends them.
+  await key(replyBox()!, 'Escape');
+  await until(() => replyBox() === null, 'the box to close');
+  const sendButton = () => document.querySelector<HTMLElement>('[data-foot-buttons] button.ib-pri');
+  await until(() => sendButton() !== null, 'the Send of the kept draft');
+  await act(async () => sendButton()!.click());
+  await settle();
+  await until(() => chatShows('why is the cap five?'), 'the question in the side chat');
+  await until(() => draft === null || draft === '', 'the draft to clear', 5000);
+  expect(asked()).toEqual(['why is the cap five?']);
+  expect(replyBox() === null || replyBox()!.value === '').toBe(true);
+});
+
+for (const [what, askThread] of [
+  ['a pane showing another thread than the side chat (Decision mode, a second pane)', 'msg_01K7SIDECMDOTHERTHREAD0001'],
+  ["a thread the side chat does not follow at all (a linked computer's: App gives Ask no thread)", null],
+] as const) {
+  test.skipIf(!hasDom)(`${what}: neither is listed, and /side is held, never asked in another thread's chat`, async () => {
+    await openReply(CAN, [SHAPE], false, askThread);
+    await type(replyBox()!, '/');
+    await until(() => listed().length > 0, 'the "/" list');
+    expect(listed()).toEqual(['shape', 'ship']);
+    await type(replyBox()!, '/side why five?');
+    await send();
+    await until(() => footLine() !== null, 'the line under the box');
+    expect(footLine()!.textContent).toBe(NO_SIDE_HERE);
+    expect(replyBox()!.value).toBe('/side why five?');
+    expect(wrote).toEqual([]);
+  });
+}
+
+test.skipIf(!hasDom)("a skill of the person's own named side, its list not read yet at Send: the reply still goes to the thread", async () => {
+  skillsDelay = 1500;
+  await openReply(CAN, [OWN_SIDE]);
+  await type(replyBox()!, '/side the B side please');
+  await send();
+  await until(() => wrote.length > 0, 'the reply to go');
+  expect(asked()).toEqual([]);
+  expect(JSON.stringify(wrote)).toContain('the B side please');
+});
+
+test.skipIf(!hasDom)('the keyboard picks /side; a Send of the name alone sends nothing and keeps it, focused', async () => {
+  await openReply(CAN);
+  await type(replyBox()!, '/si');
   await until(() => listed().length > 0, 'the "/" list');
   await key(replyBox()!, 'ArrowDown');
   expect(row('side')!.getAttribute('aria-selected')).toBe('true');
-  expect(replyBox()!.getAttribute('aria-activedescendant')).toBe(row('side')!.id);
   await key(replyBox()!, 'Enter');
-  await until(() => askBox()!.value === 'First thought\nSecond thought', 'both thoughts in the chat box');
-  await until(() => replyBox()!.value === '', 'the reply to clear');
+  await until(() => replyBox()!.value === '/side ', 'the name in the reply');
+  await send();
+  await settle();
+  expect(replyBox()!.value).toBe('/side ');
+  expectFocusOn(replyBox(), 'the reply box');
+  expect(askBox()).toBeNull();
   expect(wrote).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a thread that cannot ask: /side is not listed, alone or beside skills', async () => {
-  await openReply(false, [SHAPE, READBACK]);
-  await type(replyBox()!, 'Why five? /');
-  await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['shape', 'readback']);
-  await type(replyBox()!, 'Why five? /side');
-  await settle();
-  expect(listed()).toEqual([]);
-  expect(askBox()).toBeNull();
-});
-
-test.skipIf(!hasDom)('the phone layout, where Ask has no way in: /side is not listed', async () => {
-  await openReply(true, [SHAPE], true);
+test.skipIf(!hasDom)("a thread whose Side is dimmed: both are listed, and a Send says Side's words with Debug, keeps the draft and sends nothing", async () => {
+  await openReply({ canAsk: false, reason: 'agent_cannot_answer' }, [SHAPE]);
   await type(replyBox()!, '/');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['shape']);
+  expect(listed()).toEqual(['shape', 'ship', 'side', 'btw']);
+  await type(replyBox()!, '/btw why five?');
+  await send();
+  await until(() => footLine() !== null, 'the line under the box');
+  expect(footLine()!.textContent).toStartWith("This agent can't be asked from here");
+  // Debug, once the launch block is read (the dimmed Side's one read), as in Side's card.
+  await until(() => document.querySelector('[data-side-command-debug]') !== null, 'Debug');
+  expect(document.querySelector('[data-side-command-debug]')!.textContent).toBe('Debug');
+  expect(replyBox()!.value).toBe('/btw why five?');
+  expect(askBox()).toBeNull();
+  expect(wrote).toEqual([]);
 });
 
-test.skipIf(!hasDom)('/side typed and not picked is plain words: not painted, no skill instructions, nothing for the agent; $ never lists it', async () => {
-  await openReply(true, [SHAPE]);
+for (const [what, ask, phone] of [
+  ['a thread that cannot ask, with no reason (no Side)', { canAsk: false }, false],
+  ['the phone layout, where Ask has no way in', CAN, true],
+] as const) {
+  test.skipIf(!hasDom)(`${what}: neither is listed, and a typed /side is held, not posted`, async () => {
+    await openReply(ask, [SHAPE], phone);
+    await type(replyBox()!, '/');
+    await until(() => listed().length > 0, 'the "/" list');
+    expect(listed()).toEqual(['shape', 'ship']);
+    await type(replyBox()!, '/side why five?');
+    await send();
+    await until(() => footLine() !== null, 'the line under the box');
+    expect(footLine()!.textContent).toBe(NO_SIDE_HERE);
+    expect(replyBox()!.value).toBe('/side why five?');
+    expect(wrote).toEqual([]);
+  });
+}
+
+test.skipIf(!hasDom)('/side inside the words is plain words: not painted, no skill instructions, nothing for the agent; $ never lists it', async () => {
+  await openReply(CAN, [SHAPE]);
   await type(replyBox()!, 'see /side and /shape');
   await settle();
   // The field paints /shape as a reference and says its instructions go along; /side gets neither.
@@ -284,14 +439,21 @@ test.skipIf(!hasDom)('/side typed and not picked is plain words: not painted, no
   expect(listed()).toEqual(['shape']);
 });
 
-test.skipIf(!hasDom)("a skill of the person's own named side wins: it is inserted as a skill, and no chat opens", async () => {
-  await openReply(true, [SHAPE, OWN_SIDE]);
+test.skipIf(!hasDom)("a skill of the person's own named side wins: listed as theirs, inserted as a skill, and a Send of /side goes to the thread", async () => {
+  await openReply(CAN, [SHAPE, OWN_SIDE]);
   await type(replyBox()!, 'play /si');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listed()).toEqual(['side']);
+  expect(listed().filter((name) => name === 'side')).toHaveLength(1);
   expect(row('side')!.querySelector('[data-skill-item-part="root"]')!.textContent).toBe('Claude');
   await press(row('side')!);
   await until(() => replyBox()!.value === 'play /side ', 'the reference in the reply');
+  expect(askBox()).toBeNull();
+
+  await type(replyBox()!, '/side the B side please');
+  await send();
+  await until(() => wrote.length > 0, 'the reply to go');
+  expect(asked()).toEqual([]);
+  expect(JSON.stringify(wrote)).toContain('the B side please');
   expect(askBox()).toBeNull();
 });
 
@@ -305,10 +467,10 @@ const options = () =>
 test.skipIf(!hasDom)("the built-ins are one group above the person's skills: one hairline between two groups that both have rows, never otherwise, and the options are as before", async () => {
   const WALK: SkillCatalogEntry = { name: 'review-walkthrough', root: 'plannotator', description: 'A walkthrough of how something works', humanOnly: true };
   const WRITE: SkillCatalogEntry = { name: 'write-better', root: 'claude', description: 'Make the words clear.', humanOnly: false };
-  await openReply(true, [WALK, SHAPE, READBACK, WRITE]);
+  await openReply(CAN, [WALK, SHAPE, READBACK, WRITE]);
   await type(replyBox()!, '/');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listChildren()).toEqual(['review-walkthrough', 'shape', 'side', '|', 'readback', 'write-better']);
+  expect(listChildren()).toEqual(['review-walkthrough', 'shape', 'ship', 'side', 'btw', '|', 'readback', 'write-better']);
   // The hairline is no option and nothing a screen reader meets; the options keep their count and positions.
   const divider = document.querySelector<HTMLElement>('[data-skill-menu-divider]')!;
   expect(divider.getAttribute('aria-hidden')).toBe('true');
@@ -317,16 +479,18 @@ test.skipIf(!hasDom)("the built-ins are one group above the person's skills: one
   expect(options()).toEqual([
     { name: 'review-walkthrough', at: '0', builtin: true },
     { name: 'shape', at: '1', builtin: true },
-    { name: 'side', at: '2', builtin: true },
-    { name: 'readback', at: '3', builtin: false },
-    { name: 'write-better', at: '4', builtin: false },
+    { name: 'ship', at: '2', builtin: true },
+    { name: 'side', at: '3', builtin: true },
+    { name: 'btw', at: '4', builtin: true },
+    { name: 'readback', at: '5', builtin: false },
+    { name: 'write-better', at: '6', builtin: false },
   ]);
 
   // Every built-in wears Plannotator's mark, a skill the cube: both 16 px and decorative, so no row changes size.
   const icon = (name: string) => row(name)!.querySelector('svg')!;
-  expect(['review-walkthrough', 'shape', 'side', 'readback', 'write-better'].map((name) => icon(name).hasAttribute('data-plannotator-mark'))).toEqual([true, true, true, false, false]);
+  expect(['review-walkthrough', 'shape', 'side', 'btw', 'readback', 'write-better'].map((name) => icon(name).hasAttribute('data-plannotator-mark'))).toEqual([true, true, true, true, false, false]);
   const frame = (name: string) => `${icon(name).getAttribute('viewBox')} ${icon(name).getAttribute('aria-hidden')} ${['w-4', 'h-4', 'shrink-0'].filter((cls) => icon(name).classList.contains(cls)).join(' ')}`;
-  for (const name of ['review-walkthrough', 'shape', 'side', 'write-better']) expect(frame(name)).toBe(frame('readback'));
+  for (const name of ['review-walkthrough', 'shape', 'side', 'btw', 'write-better']) expect(frame(name)).toBe(frame('readback'));
   expect(frame('readback')).toBe('0 0 24 24 true w-4 h-4 shrink-0');
   // The mark is the theme's primary colour by its token, never a colour of its own.
   expect(icon('side').classList.contains('text-primary')).toBe(true);
@@ -334,12 +498,14 @@ test.skipIf(!hasDom)("the built-ins are one group above the person's skills: one
   // The glyph adds nothing to what the option says.
   expect(row('side')!.textContent).toBe(`side${row('side')!.querySelector('[data-skill-item-part="description"]')!.textContent}Plannotator`);
 
-  // Typing keeps the built-ins on top, whatever the match ("w" starts write-better, and is only inside review-walkthrough and side's line).
+  // Typing keeps the built-ins on top, whatever the match ("w" starts write-better, and is only inside review-walkthrough, ship's and side's lines and btw).
   await type(replyBox()!, '/w');
   await type(replyBox()!, '/w');
-  await until(() => listed().length === 3, 'the filtered list');
-  expect(listChildren()).toEqual(['review-walkthrough', 'side', '|', 'write-better']);
+  await until(() => listed().length === 5, 'the filtered list');
+  expect(listChildren()).toEqual(['review-walkthrough', 'btw', 'ship', 'side', '|', 'write-better']);
   // The arrows run through the hairline as if it were not there.
+  await key(replyBox()!, 'ArrowDown');
+  await key(replyBox()!, 'ArrowDown');
   await key(replyBox()!, 'ArrowDown');
   await key(replyBox()!, 'ArrowDown');
   expect(replyBox()!.getAttribute('aria-activedescendant')).toBe(row('side')!.id);
@@ -349,24 +515,24 @@ test.skipIf(!hasDom)("the built-ins are one group above the person's skills: one
   expect(replyBox()!.getAttribute('aria-activedescendant')).toBe(row('review-walkthrough')!.id);
 
   // One group only: no hairline, above or below.
-  await type(replyBox()!, '/si');
-  await until(() => listed().length === 1, 'only side');
-  expect(listChildren()).toEqual(['side']);
+  await type(replyBox()!, '/btw');
+  await until(() => listed().length === 1, 'only btw');
+  expect(listChildren()).toEqual(['btw']);
   await type(replyBox()!, '/readb');
   await until(() => listed()[0] === 'readback', 'only a skill');
   expect(listChildren()).toEqual(['readback']);
 });
 
 test.skipIf(!hasDom)("only built-ins, or only the person's skills: no hairline", async () => {
-  await openReply(true, [SHAPE]);
+  await openReply(CAN, [SHAPE]);
   await type(replyBox()!, '/');
   await until(() => listed().length > 0, 'the "/" list');
-  expect(listChildren()).toEqual(['shape', 'side']);
+  expect(listChildren()).toEqual(['shape', 'ship', 'side', 'btw']);
   await act(async () => root?.unmount());
   host?.remove();
   root = null;
-  await openReply(false, [READBACK]);
-  await type(replyBox()!, '/');
+  await openReply({ canAsk: false }, [READBACK]);
+  await type(replyBox()!, '/re');
   await until(() => listed().length > 0, 'the "/" list');
   expect(listChildren()).toEqual(['readback']);
   expect(options()).toEqual([{ name: 'readback', at: '0', builtin: false }]);

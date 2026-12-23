@@ -117,16 +117,16 @@ test("a Settings save stamps a flip time for each switch it names, and keeps the
   const w = await world();
   expect(w.flips()).toBeUndefined();
   const before = Date.now();
-  expect((await w.save({ bro: { on: true } })).status).toBe(200);
+  expect((await w.save({ float_drafts: { on: true } })).status).toBe(200);
   const first = w.flips()!;
-  expect(Object.keys(first)).toEqual(["bro"]);
-  expect(first.bro.at).toBeGreaterThanOrEqual(before);
-  expect(first.bro.at).toBeLessThanOrEqual(Date.now());
-  expect(first.bro.by).toMatch(/^ibx_/);
-  // Grid, inside `experimental`, and Checklist: stamped too, Bro mode's kept.
+  expect(Object.keys(first)).toEqual(["float_drafts"]);
+  expect(first.float_drafts.at).toBeGreaterThanOrEqual(before);
+  expect(first.float_drafts.at).toBeLessThanOrEqual(Date.now());
+  expect(first.float_drafts.by).toMatch(/^ibx_/);
+  // Grid, inside `experimental`, and Checklist: stamped too, Float reply drafts' kept.
   expect((await w.save({ experimental: { grid: true }, steps: { on: true } })).status).toBe(200);
   const second = w.flips()!;
-  expect(second.bro).toEqual(first.bro);
+  expect(second.float_drafts).toEqual(first.float_drafts);
   expect([typeof second.grid?.at, typeof second.steps?.at]).toEqual(["number", "number"]);
   // A save that names no switch stamps nothing.
   expect((await w.save({ show_archived: { on: true } })).status).toBe(200);
@@ -134,7 +134,7 @@ test("a Settings save stamps a flip time for each switch it names, and keeps the
   // A linked computer reads the flip with the switch.
   const machine = await w.pair("machine");
   const list = (await (await fetch(`${w.base}/api/inbox/device/threads`, { headers: { Authorization: `Bearer ${machine}` } })).json()) as Json;
-  expect(list.capability_set.bro).toEqual({ on: true, at: first.bro.at, by: first.bro.by });
+  expect(list.capability_set.float_drafts).toEqual({ on: true, at: first.float_drafts.at, by: first.float_drafts.by });
 }, 60_000);
 
 test("the set goes to a linked computer only: never in this computer's window, a phone's list, or a window's or a phone's stream", async () => {
@@ -144,7 +144,7 @@ test("the set goes to a linked computer only: never in this computer's window, a
   const windowStream = await w.listen("/api/inbox/events?window=window-one", { "Sec-Fetch-Site": "same-origin" });
   const phoneStream = await w.listen("/api/inbox/device/events", { Authorization: `Bearer ${phone}` });
   // A flip, so every stream that follows the switches has something to say.
-  expect((await w.save({ bro: { on: true } })).status).toBe(200);
+  expect((await w.save({ float_drafts: { on: true } })).status).toBe(200);
   await until("the window told of the switch", () => windowStream.text().includes("event: capabilities"));
   await Bun.sleep(200);
   await Promise.all([windowStream.stop(), phoneStream.stop()]);
@@ -153,7 +153,7 @@ test("the set goes to a linked computer only: never in this computer's window, a
   expect("capability_set" in (await read("/api/inbox/threads", w.windowHeaders))).toBe(false);
   expect("capability_set" in (await read("/api/inbox/device/threads", { Authorization: `Bearer ${phone}` }))).toBe(false);
   // The linked computer's own read carries it.
-  expect((await read("/api/inbox/device/threads", { Authorization: `Bearer ${machine}` })).capability_set?.bro?.on).toBe(true);
+  expect((await read("/api/inbox/device/threads", { Authorization: `Bearer ${machine}` })).capability_set?.float_drafts?.on).toBe(true);
 }, 60_000);
 
 test("the list's clock (`now`) goes to a linked computer's read with Grid off; this computer's window and a phone read the same bytes each time", async () => {

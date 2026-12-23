@@ -885,8 +885,9 @@ describe("running-app prototypes on the owner's phone, through the prototype rel
       expect(await codeOf(await throughServe(inbox, `${live}/liv_0123456789abcdef`, { headers: own }))).toEqual([404, "live_site_not_found"]);
       expect(inbox.tailscale.relayPort()).toBeNull();
       expect(ts.serve.size).toBe(1);
-      // #2258's list and open stay closed.
-      expect((await throughServe(inbox, live, { headers: own })).status).toBe(404);
+      // #2258's list stays closed: the thread's /live only names a site, by POST (Desktop's browser), and opens no relay.
+      expect((await throughServe(inbox, live, { headers: own })).status).toBe(405);
+      expect(inbox.tailscale.relayPort()).toBeNull();
 
       // The owner: the relay is mapped (port R to the listener on R, recorded first), and the window frames its entry.
       const opened = await throughServe(inbox, `${live}/${site.id}`, { headers: own });

@@ -2613,11 +2613,13 @@ test('every changed file stays in the review: rows for what the tree cannot hold
   try {
     const review = page.locator('[data-pull-review]');
     const rail = await railOrder(review);
-    // Git has README.md first: the tree puts the folder first, and the three files it has no node for come after it.
-    expect(rail).toEqual(['src/app.ts', 'src/extraordinarily-long-module-file-name-for-the-rail-12.ts', 'a-link', 'aaa.ts', 'docs', 'README.md', 'a-link', 'docs/guide/intro.md', 'docs/index.md']);
+    // Git has README.md first: the tree puts its folders first (`docs/` with the two files added under it, then `src/`),
+    // and the two files it has no row for come after it: the other half of `a-link`, and the deleted file `docs`, whose
+    // path is the folder's.
+    expect(rail).toEqual(['docs/guide/intro.md', 'docs/index.md', 'src/app.ts', 'src/extraordinarily-long-module-file-name-for-the-rail-12.ts', 'a-link', 'aaa.ts', 'README.md', 'a-link', 'docs']);
     await expect(review.locator('.ib-prp-fileshead')).toHaveText('Changes9All files');
-    // A row the tree could not place reads as its full path.
-    await expect(railFile(review, 'docs/guide/intro.md')).toHaveAttribute('aria-label', 'docs\u2215guide\u2215intro.md');
+    // A row the tree could not place reads as its path (an invisible zero-width space keeps it apart from the folder's).
+    await expect(railFile(review, 'docs')).toHaveAttribute('aria-label', /^docs\u200b*$/);
     // The diffs follow the rail, each path drawn once.
     const diffOrder = await review.locator('[data-guide-file-shell]').evaluateAll((shells) => shells.map((shell) => shell.getAttribute('data-guide-file-shell')!));
     expect(diffOrder).toEqual([...new Set(rail)]);
@@ -2740,10 +2742,12 @@ test('the sheets cover the diff and nothing else at 800 and 1100, a phone\'s Com
     await expect(rail).toBeVisible();
     // Arrowing through the rows shows each file and leaves the sheet open; picking a file closes it, shows the file and
     // gives focus back to the button.
+    // The first rows are the folders `docs/` and `docs/guide/`; the first file is under them.
     await expect(review.locator(RAIL_ROW).first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
     await expect(rail).toBeVisible();
-    await expect(review.locator('[data-guide-file-shell="src/app.ts"]')).toBeInViewport();
+    await expect(review.locator('[data-guide-file-shell="docs/guide/intro.md"]')).toBeInViewport();
     await railFile(review, 'docs/index.md').click();
     await expect(rail).toBeHidden();
     await expect(button).toBeFocused();
@@ -2790,13 +2794,13 @@ test('a stack in the rail: the layer on screen says so, and All layers is not pr
   }
 });
 
-test('the sidebar toggle: first in the bar, ⌘B and the button both hide and show it, and the page takes the room', async ({ browser }) => {
+test('the sidebar toggle: the window strip\'s, none in the bar, ⌘B and the button both hide and show it, and the page takes the room', async ({ browser }) => {
   const { context, page } = await stubbedReview(browser, 1440, COLLIDING_PATHS_DIFF);
   try {
     const review = page.locator('[data-pull-review]');
-    const trigger = review.locator('.ib-vhead [data-sidebar="trigger"]');
+    const trigger = page.locator('[data-window-strip] [data-sidebar="trigger"]');
     const left = async () => (await review.boundingBox())!.x;
-    await expect(review.locator('.ib-vhead > :first-child')).toHaveAttribute('data-sidebar', 'trigger');
+    await expect(review.locator('.ib-vhead [data-sidebar="trigger"]')).toHaveCount(0);
     // Open: the page sits beside the sidebar, whose rows a click reaches. Nothing lies under the page.
     const reviews = page.locator('.ib-side').getByRole('button', { name: /Reviews/ }).first();
     await expect(reviews).toBeVisible();
@@ -4155,7 +4159,17 @@ test('New review, a walkthrough: the words are the ask, its thread is named from
   // Code review off: the field isn't there, and nothing is sent.
   await setCodeReview(false);
   await expect(claude.submitGuide({ project_path: world.projects.web, thread: 'walk-off', walkthrough: true, guide: { title: 'Off', intent: 'Off.', sections: [{ title: 'One', overview: 'One.', diffs: [{ file: 'src/i18n/fallback.ts' }] }] } } as never)).rejects.toThrow('walkthrough');
+  // Read again while it is off: the bar follows the switch both ways, with no read after the flip.
+  const bar = page.locator('[data-header-title]').first();
+  const rereads = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/inbox/threads/${threadId}` && response.ok());
+  await page.reload();
+  await rereads;
+  await expect(bar).toContainText('How does a failed charge get retried?');
+  await shot(page, 'w-thread-off', ['light']);
   await setCodeReview(true);
+  await expect(bar).not.toContainText('How does a failed charge get retried?');
+  await expect(bar).toContainText('Failed charge');
+  await shot(page, 'w-thread-on', ['light']);
 });
 
 test("A link's review posts to its forge, though no list has it; the picker's links keep what's chosen, and only signed-in hosts are asked", async () => {

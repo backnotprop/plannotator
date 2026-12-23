@@ -9,7 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { dispatchInboxFrame, INBOX_EVENT_FRAMES, type InboxEventHandlers, type SettingsModel } from './api';
 import { namesCapability, withCapabilities } from './capabilities';
 
-type Held = Pick<SettingsModel, 'serverSession' | 'board' | 'steps' | 'bro' | 'float_drafts' | 'code_review' | 'system'>;
+type Held = Pick<SettingsModel, 'serverSession' | 'board' | 'steps' | 'float_drafts' | 'code_review' | 'system'>;
 
 /** What App's onCapabilities does with a frame: apply what it names, else read the settings again. */
 function hear(data: string, settings: Held): { settings: Held; reread: boolean } {
@@ -39,14 +39,14 @@ describe('event: capabilities', () => {
     expect(hear(JSON.stringify({ board: { on: false }, steps: { on: true } }), settings).settings.board).toEqual({ on: false });
   });
 
-  test('Bro mode turned on in another window: this window takes it, every other switch as it was', () => {
-    const { settings, reread } = hear(JSON.stringify({ bro: { on: true } }), { ...OFF, bro: { on: false } });
-    expect(reread).toBe(false);
-    expect(settings).toEqual({ ...OFF, bro: { on: true } });
+  test("Bro mode's old switch in a frame (gone since the writing style replaced it) is no switch here: nothing taken", () => {
+    const { settings, reread } = hear(JSON.stringify({ bro: { on: true } }), OFF);
+    expect(reread).toBe(true);
+    expect(settings).toEqual(OFF);
   });
 
   test('floating reply drafts turned on, then off, in another window: this window follows; a frame without it leaves it', () => {
-    const on = hear(JSON.stringify({ board: { on: false }, steps: { on: true }, bro: { on: false }, float_drafts: { on: true } }), { ...OFF, float_drafts: { on: false } });
+    const on = hear(JSON.stringify({ board: { on: false }, steps: { on: true }, float_drafts: { on: true } }), { ...OFF, float_drafts: { on: false } });
     expect(on.reread).toBe(false);
     expect(on.settings.float_drafts).toEqual({ on: true });
     expect(hear(JSON.stringify({ board: { on: false }, steps: { on: true }, float_drafts: { on: false } }), on.settings).settings.float_drafts).toEqual({ on: false });
@@ -147,6 +147,14 @@ describe('event: capabilities', () => {
       expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('coordinators');
       dispatchInboxFrame({ name: 'coordinators', data: '{}', id: null }, {} as InboxEventHandlers);
       expect(reads).toBe(1);
+      // A change of the person's rules is asked for too, and reads them alone.
+      const { rulesEvents } = await import('./coordinator/coordinatorEvents');
+      let rules = 0;
+      const stopRules = rulesEvents.subscribe(() => rules++);
+      expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('rules');
+      dispatchInboxFrame({ name: 'rules', data: '{}', id: null }, {} as InboxEventHandlers);
+      stopRules();
+      expect([rules, reads]).toEqual([1, 1]);
     } finally {
       stop();
     }

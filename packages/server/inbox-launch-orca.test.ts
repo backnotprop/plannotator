@@ -17,9 +17,11 @@ import { INBOX_LAUNCHED_LINE, INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } fr
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
+import { createOrcaLaunchHost, ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
 import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaVersionTooOld } from "./inbox-orca-version";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -228,6 +230,19 @@ describe("Start new agents in Orca", () => {
     expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
     expect(adds(t.orca!)).toHaveLength(0);
     expect(flag(launches(t.orca!)[0]!.argv, "--worktree")).toBe(`path:${link}`);
+    expect(t.background).toHaveLength(0);
+  });
+
+  // Seen in use: 35 projects, some with uploaded icons (data: URLs), made `repo list` 68–900 KB, past the 64 Ki
+  // every other call keeps; the cut JSON read as "Orca didn't list its projects" and the agent started in the background.
+  test("a project list past 64 KB (projects with uploaded icons) is read whole: the chat starts in Orca", async () => {
+    const t = setup();
+    const icon = `data:image/png;base64,${"A".repeat(30_000)}`;
+    const others = Array.from({ length: 5 }, (_, i) => ({ id: `repo-${i + 2}`, displayName: `other-${i}`, path: join(t.root, `other-${i}`), repoIcon: { type: "image", source: "upload", src: icon } }));
+    t.orca!.set({ repos: [...others, { id: "repo-1", displayName: "shop", path: t.shop }] });
+    const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy");
+    expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+    expect(adds(t.orca!)).toHaveLength(0);
     expect(t.background).toHaveLength(0);
   });
 
@@ -549,4 +564,20 @@ describe("the orca command", () => {
     expect(orcaFor(env(ide.binDir), "linux")).toBe(ide.bin);
     expect(orcaFor(env(ide.binDir), "win32")).toBeNull();
   });
+});
+
+test("Orca open but too busy to answer in its first seconds is asked again on Windows, not read as closed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-busy-"));
+  const orca = join(dir, "orca.exe");
+  writeFileSync(orca, "");
+  const busy = JSON.stringify({ id: "local", ok: false, error: { code: "runtime_timeout", message: "Timed out waiting for the Orca runtime to respond." } });
+  const ready = JSON.stringify({ id: "local-status", ok: true, result: { runtime: { reachable: true, appVersion: "1.4.319" } } });
+  const answers = [busy, busy, ready];
+  const environment = async () => ({ ...createAgentEnvironmentFor({ platform: "win32", homeDir: dir, env: { HOME: dir, PATH: dir } }), which: () => orca, run: async () => ({ exitCode: 0, timedOut: false, stdout: answers.shift() ?? ready, stderr: "" }) });
+  const host = createOrcaLaunchHost({ platform: "win32", environment } as unknown as Parameters<typeof createOrcaLaunchHost>[0]);
+  try {
+    expect(await host.here(5_000)).toMatchObject({ installed: true, open: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,0 +1,82 @@
+/* Header, card, result, strip and wall share Decide's one centred column. */
+.ib-review-window { --ib-review-column: 1440px; min-width: 0; min-height: 0; display: flex; flex: 1; flex-direction: column; overflow: hidden; background: var(--card); }
+.ib-review-window[hidden] { display: none; }
+.ib-review-window > header { display: flex; align-items: center; gap: 12px; width: min(100% - 24px, var(--ib-review-column) + 8px); margin: 0 auto; padding-top: env(safe-area-inset-top); min-height: calc(52px + env(safe-area-inset-top)); background: var(--card); }
+.ib-review-window > :is(.ib-look, .ib-review-strip) { width: min(100% - 32px, var(--ib-review-column) + 8px); margin-inline: auto; }
+/* Each item, a result or a question, sits on the question card's own surface (the owner, 2026-12-20). */
+.pn-inbox .ib-review-window > .ib-look, .pn-inbox .ib-review-window .ib-dm-card {
+  background: var(--ib-qc-bg-s, color-mix(in oklab, var(--background) 35%, var(--card)));
+  border: 1px solid var(--ib-qc-border-s, color-mix(in oklab, var(--border) 85%, transparent));
+  border-radius: var(--ib-qc-r-s, 10px);
+}
+.ib-review-window .ib-look:not([data-zoom]) .ib-look-body { padding: var(--ib-qc-pad); }
+.ib-review-window .ib-review-wall .ib-co-rows { width: min(100%, var(--ib-review-column) + 8px); margin-inline: auto; }
+.ib-review-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.ib-review-tools button[aria-pressed=true] { color: var(--primary); }
+
+.ib-review-done { margin: auto; font-weight: 600; font-size: var(--ib-fs-20, 20px); }
+@media(max-width: 760px) {
+  .ib-review-window > header { width: 100%; gap: 4px; padding-inline: 6px; }
+  .ib-review-window { padding-bottom: env(safe-area-inset-bottom); }
+}
+/* No panel of its own: the card sits on the chat's background, in one wide column (20 px at least at each side; the
+   4 px are room for focus outlines). */
+.ib-review-window > dialog.ib-dm[open] {
+  position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none;
+  container: look / inline-size;
+  width: min(100% - 32px, var(--ib-review-column) + 8px);
+  margin: 0 auto;
+  background: transparent;
+  border-radius: 0;
+}
+/* The wall's tiles keep their own face on that background. */
+.ib-review-window .ib-review-row button:not(:hover) { background: color-mix(in oklch, var(--foreground) 4%, var(--card)); }
+.ib-review-window .ib-dm-deck { margin: 0; padding-inline: 0; }
+.ib-review-window .ib-dm-card { box-shadow: none; }
+.ib-review-window .ib-dm-main { justify-content: flex-start; max-width: none; padding: var(--ib-qc-pad); }
+.ib-review-window > dialog .ib-look-foot[data-decision-nav] { padding-inline: 4px; }
+/* The column is wide for pictures and choices; lines of text stay short enough to read. */
+.pn-inbox .ib-review-window .ib-dm-main .ib-body :is(p, li) { max-width: 92ch; }
+.pn-inbox .ib-review-window .ib-dm-qcard .ib-body fieldset.question-block {
+  padding: 0; border: 0; background: transparent; box-shadow: none;
+}
+/* In Review, a pair of phone captures can use the height left after the prompt, captions and reply. */
+@container ib-pics (min-width: 650px) {
+  .pn-inbox .ib-review-window .question-block [data-question-tiles][data-question-tiles-shape="tall"][data-question-tiles-count="2"] {
+    --ib-qpic-max: clamp(600px, 100dvh - 414px, 960px);
+    grid-template-columns: repeat(2, minmax(0, calc(var(--ib-qpic-max) * .5 + 22px)));
+    justify-content: center;
+    gap: 16px;
+  }
+}
+@container look (max-width: 560px) {
+  .ib-review-window .ib-dm-main { padding: 12px 12px 6px; }
+}
+/* Review moves the choice card’s Other field, note and recommendation into its single footer. */
+.ib-review-window .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border),
+.ib-review-window .ib-dm-card[data-kind=text] .question-block > textarea,
+.ib-review-window .ib-dm-qcard div:has(> div > textarea[data-question-other]),
+.ib-review-window .ib-dm-card:not([data-kind=text]) .ib-dm-qcard [data-pinpoint-ignore] > button[aria-expanded],
+.ib-review-window .ib-dm-card:not([data-kind=text]) .ib-dm-qcard div:has(> [data-question-note-label]) { display: none; }
+.ib-review-window .ib-look-foot .ib-co-btn { border: none; background: transparent; color: var(--muted-foreground); }
+.ib-body .ib-review-caption { display: block; margin-block: 4px 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-body .ib-review-caption::after { content: attr(data-review-caption); }
+.ib-body .ib-review-caption:hover { color: var(--primary); }
+.ib-review-strip { display: flex; align-items: center; padding: 6px; flex: none; }
+.ib-review-strip > .ib-iconbtn { width: 44px; height: 44px; }
+.ib-review-strip > div { overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
+.ib-review-strip > div > div { height: 66px; position: relative; }
+.ib-review-strip > div button { position: absolute; top: 6px; width: 86px; height: 54px; display: grid; place-items: center; background: var(--muted); border-radius: 7px; opacity: .7; }
+.ib-review-strip > div button[aria-current=true] { opacity: 1; outline: 2px solid var(--primary); outline-offset: 1px; }
+.ib-review-strip img { width: 100%; height: 54px; object-fit: cover; object-position: top; border-radius: 7px; }
+.ib-review-strip img + img { display: none; }
+.ib-review-strip [data-new]::after, .ib-review-entry > span { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--primary); }
+.ib-review-strip [data-new]::after { position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px var(--card); }
+.ib-review-entry { display: flex; align-items: center; gap: 11px; padding: 9px 14px; border-radius: 8px; width: 100%; text-align: start; }
+.ib-review-entry:hover { background: var(--muted); }
+.ib-review-entry b { font-size: var(--ib-fs-14,14px); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.ib-review-entry > span { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-review-entry > span { animation: ib-review-pulse 2.6s ease-in-out infinite; }
+}
+@keyframes ib-review-pulse { 50% { opacity: .55; transform: scale(.84); } }

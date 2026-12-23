@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { processFile } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import type { CodeViewItem, FileDiffMetadata } from '@pierre/diffs';
 import { useStableCallback } from '@pierre/diffs/react';
 import type { CodeViewHandle, CreateEditor } from '@pierre/diffs/react';
@@ -429,7 +430,7 @@ export function useEditSession(params: UseEditSessionParams): EditSessionApi {
 
       let augmented: FileDiffMetadata | null = null;
       try {
-        const result = processFile(file.patch, {
+        const result = processFile(withBlankContextPrefixes(file.patch), {
           oldFile:
             data.oldContent != null
               ? { name: file.oldPath || file.path, contents: data.oldContent }

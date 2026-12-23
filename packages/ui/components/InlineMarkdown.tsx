@@ -23,6 +23,7 @@ import { plainTextLinkSpans, usePlainTextLinkers } from "../utils/refCardProvide
 import { proseRefLinkProps } from "../utils/refCardClick";
 import { autolinkMayFollow, autolinkRunningPast, emailMayFollow, findWwwAutolinks, matchEmailAutolink, matchHtmlEntity, matchWwwAutolink, wwwAutolinkHref } from "../utils/inlineAutolinks";
 import { FOOTNOTE_REF_RE, footnoteKey } from "../utils/footnotes";
+import { splitLinkDestination } from "../utils/linkDestination";
 import { FootnoteRef, useFootnoteScope } from "./footnotes/footnoteScope";
 
 export interface DocPreviewResult {
@@ -30,6 +31,11 @@ export interface DocPreviewResult {
   filepath?: string;
 }
 export type DocPreviewFetcher = (path: string, base?: string) => Promise<DocPreviewResult | null>;
+
+/** With `dir="ltr"`, an inline code span reads left to right on its own: a path or command inside a Hebrew or
+ *  Arabic sentence stays whole and leaves the sentence's punctuation where it was. Changes nothing in English. A
+ *  class, not a style attribute, so a code span's markup keeps no `style`. */
+const CODE_BIDI = '[unicode-bidi:isolate]';
 
 /**
  * Default code-file hover-preview fetcher — Plannotator's `/api/doc` behavior, verbatim.
@@ -108,7 +114,7 @@ const CodeFileLink: React.FC<{
 
   if (gate.render === 'plain') {
     return (
-      <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+      <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
         {display}
       </code>
     );
@@ -137,7 +143,8 @@ const CodeFileLink: React.FC<{
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleClick(); } }}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        className="code-file-link px-1.5 py-0.5 rounded bg-muted text-sm font-mono cursor-pointer hover:text-primary inline-flex items-center gap-1 transition-colors"
+        className={`code-file-link px-1.5 py-0.5 rounded bg-muted text-sm font-mono cursor-pointer hover:text-primary inline-flex items-center gap-1 transition-colors ${CODE_BIDI}`}
+        dir="ltr"
         title={isAmbiguous ? `${display} — multiple matches` : `View: ${display}`}
       >
         {display}
@@ -785,12 +792,16 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Raw HTML tags (utils/inlineHtmlTags): `<sub>` `<sup>` `<kbd>` `<mark>`
-    // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
-    // draws nothing, its words kept where they are prose. A bare `<iframe>`
-    // mention stays text. Never markup: React elements and text only.
+    // draw as elements, a void `<br>` as a line break; a tag the sanitizer
+    // drops (`<iframe …>`, `<script>`) draws nothing, its words kept where they
+    // are prose. A bare `<iframe>` mention stays text. Never markup: React
+    // elements and text only.
     const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining, scan.htmlTag(at)) : null;
     if (html) {
-      if (html.kind !== 'drop') {
+      if (html.kind === 'void') {
+        // A `br` in its own place, as the highlighter expects: no wrapper around it.
+        parts.push(<br key={key++} />);
+      } else if (html.kind !== 'drop') {
         const inner = (
           <InlineMarkdown
             text={html.inner}
@@ -1174,7 +1185,7 @@ export const InlineMarkdown: React.FC<{
       } else {
         parts.push(
           <CodeSpan key={key++} text={codeContent}>
-            <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+            <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
               {codeContent}
             </code>
           </CodeSpan>,
@@ -1211,7 +1222,7 @@ export const InlineMarkdown: React.FC<{
             style={{ backgroundColor: hex }}
             title={hex}
           />
-          <code className="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">
+          <code className={`px-1.5 py-0.5 rounded bg-muted text-sm font-mono ${CODE_BIDI}`} dir="ltr">
             {hex}
           </code>
         </span>,
@@ -1267,9 +1278,10 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // @mention — only at word boundary. GitHub-style handle pattern.
+    // @mention — only at word boundary. GitHub-style handle pattern. It never ends mid-word: "@René" (or "@Rene"
+    // with a combining accent) stays plain text, not blue up to the first non-ASCII letter.
     if (!linkLabel && !/\w/.test(previousChar)) {
-      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?!\w)/);
+      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?![\w\p{L}\p{M}])/u);
       if (match) {
         const handle = match[1];
         const href = typeof refUserLinks === "function" ? refUserLinks(handle) : refUserLinks ? refLinks?.user(handle) ?? null : null;
@@ -1388,7 +1400,7 @@ export const InlineMarkdown: React.FC<{
     match = scan.image(at);
     if (match) {
       const alt = match[1];
-      const src = match[2];
+      const { url: src, title: imageTitle } = splitLinkDestination(match[2]);
       // A host's resolver (RenderedMarkdown `resolveImage`) decides first;
       // null from it, or no resolver, keeps the default resolution.
       const resolvedImage = resolveImage ? resolveImage(src) : null;
@@ -1429,6 +1441,7 @@ export const InlineMarkdown: React.FC<{
             key={key++}
             src={imgSrc}
             alt={alt}
+            title={imageTitle}
             data-image-src={src}
             className="max-w-full rounded my-2 cursor-zoom-in"
             loading="lazy"
@@ -1465,12 +1478,13 @@ export const InlineMarkdown: React.FC<{
       const found = scan.link(at);
       if (!found) return null;
       const linkText = text.slice(at + 1, found.textEnd);
-      const linkUrl = text.slice(found.textEnd + 2, found.urlEnd);
+      // `[x](url "title")`: the title is not part of the url.
+      const { url: linkUrl, title: linkTitle } = splitLinkDestination(text.slice(found.textEnd + 2, found.urlEnd));
       if (!linkText || !linkUrl) return null;
-      return { linkText, linkUrl, consumed: found.urlEnd + 1 - at };
+      return { linkText, linkUrl, linkTitle, consumed: found.urlEnd + 1 - at };
     })();
     if (linkParsed) {
-      const { linkText, linkUrl, consumed } = linkParsed;
+      const { linkText, linkUrl, linkTitle, consumed } = linkParsed;
       // Its label is markdown too (`` [`README.md`](…) ``), drawn without links.
       const label = <InlineMarkdown text={linkText} linkLabel imageBaseDir={imageBaseDir} githubRepo={githubRepo} repoHost={repoHost} />;
       const safeLinkUrl = sanitizeLinkUrl(linkUrl);
@@ -1628,6 +1642,7 @@ export const InlineMarkdown: React.FC<{
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary underline underline-offset-2 hover:text-primary/80"
+            title={linkTitle}
           >
             {label}
           </a>,

@@ -1,7 +1,8 @@
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useState, type ReactNode } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxSwarmPlan, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
-import { HostMark, Icon } from '../icons';
+import { HostMark } from '../icons';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { linkedMachineFacts, machineOf, selfMachineName } from '../inboxUrl';
 import { whenTime } from '../format';
@@ -10,6 +11,7 @@ import { GhostGlyph } from './GhostGlyph';
 import { useSharedThreadSwarm } from './swarmThreadShare';
 import { SWARM_PLAN_FOLD_AFTER, SWARM_PLAN_FOLD_SHOWN, swarmPlanCountWords, swarmPlanRows, swarmPlanStatusWords, type SwarmPlanRow } from './swarmPlanModel';
 import { swarmMemberComputer } from './swarmModel';
+import { PlanCardFrame } from '@plannotator/ui/components/plan-card/PlanCardFrame';
 
 /**
  * The body of the agent reply `swarm propose` wrote (`InboxMessage.swarm_plan`): the swarm's plan card while Swarm is
@@ -48,24 +50,28 @@ export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { thre
     return [project, computer].filter(Boolean).join(' · ') || null;
   };
   return (
-    <section className="ib-swarm-plan" aria-label="Swarm plan" data-swarm-plan="" data-off={swarm.on ? undefined : ''}>
-      <div className="ib-sp-band">
-        <span className="ib-sp-mark" aria-hidden="true">
-          <SwarmGlyph size={16} />
-        </span>
-        <span className="ib-sp-title">Swarm plan</span>
-        <span className="ib-sp-status" data-swarm-plan-status="">
-          {swarmPlanStatusWords(plan, rows, swarm, whenTime)}
-        </span>
-        <span className="ib-sp-count" data-swarm-plan-count="">
-          {swarmPlanCountWords(plan)}
-        </span>
-      </div>
-      {plan.summary && (
-        <p className="ib-sp-sum" dir="auto" data-swarm-plan-summary="">
-          {plan.summary}
-        </p>
-      )}
+    <PlanCardFrame
+      label="Swarm plan"
+      section={{ 'data-swarm-plan': '', 'data-off': swarm.on ? undefined : '' }}
+      mark={<SwarmGlyph size={16} />}
+      title="Swarm plan"
+      status={swarmPlanStatusWords(plan, rows, swarm, whenTime)}
+      statusProps={{ 'data-swarm-plan-status': '' }}
+      count={swarmPlanCountWords(plan)}
+      countProps={{ 'data-swarm-plan-count': '' }}
+      summary={plan.summary || null}
+      summaryProps={{ 'data-swarm-plan-summary': '' }}
+      foot={
+        onGhost && (
+          <div className="ib-sp-foot">
+            <button type="button" className="ib-sp-ghost" onClick={onGhost} data-swarm-plan-ghost="">
+              <GhostGlyph size={16} />
+              <span>Ghost thread</span>
+            </button>
+          </div>
+        )
+      }
+    >
       {shown.length > 0 && (
         <ul className="ib-sp-parts">
           {shown.map((row) => {
@@ -98,19 +104,11 @@ export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { thre
         </ul>
       )}
       {folds && (
-        <button type="button" className="ib-sp-more" aria-expanded={all} onClick={() => setAll((was) => !was)} data-swarm-plan-more="">
+        <button type="button" className="ib-sp-more" data-fold-row="" aria-expanded={all} onClick={() => setAll((was) => !was)} data-swarm-plan-more="">
           <span>{all ? 'Show fewer' : `Show ${rows.length - SWARM_PLAN_FOLD_SHOWN} more`}</span>
-          <Icon name={all ? 'chevU' : 'chevD'} size={13} />
+          <FoldChev open={all} />
         </button>
       )}
-      {onGhost && (
-        <div className="ib-sp-foot">
-          <button type="button" className="ib-sp-ghost" onClick={onGhost} data-swarm-plan-ghost="">
-            <GhostGlyph size={16} />
-            <span>Ghost thread</span>
-          </button>
-        </div>
-      )}
-    </section>
+    </PlanCardFrame>
   );
 }

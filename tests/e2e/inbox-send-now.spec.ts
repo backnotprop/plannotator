@@ -231,9 +231,19 @@ test('Claude Code at work: the reply reads "Undelivered · … is working" with 
   // row's name still says it is queued.
   await expect(actions.locator('[data-row-snooze]')).toBeVisible();
   await expect(tick).toHaveCSS('opacity', '0');
+  // A visibility:hidden ancestor drops the clock from WebKit's native button name even when the tick is visible.
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
   await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
   await page.mouse.move(0, 0);
   await expect(tick).toHaveCSS('opacity', '1');
+  // Keyboard focus also puts the actions over the clock, with no pointer on the row.
+  await page.keyboard.press('Tab');
+  await row.focus();
+  await expect(tick).toHaveCSS('opacity', '0');
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
+  await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
   // Focus on the row that no key gave (a click's, a menu's close) draws the actions unshown: the tick stays.
   await pane.getByRole('heading', { name: 'Migration shipped' }).click();
   await row.evaluate((el) => (el as HTMLElement).focus());
@@ -294,9 +304,6 @@ test('an MCP-only agent: "Saved for … It sees it when it next reads this threa
   const line = pane.locator('[data-delivery]');
   await expect(line.locator('.ib-dl-text')).toHaveText('Saved for Claude Code. It sees it when it next reads this thread.');
   await expect(pane.locator('[data-send-now]')).toHaveCount(0);
-  // The list holds still while the thread is open: when its first read came after the look, the row sits in
-  // Quiet (folded), where the reply shows in place.
-  if ((await page.locator('[data-section-id="quiet"] .ib-band').count()) > 0) await openQuiet(page);
   const row = page.locator(`.ib-lbody [data-thread-id="${sent.thread_id}"]`).first();
   await expect(row.locator('.ib-tick')).toHaveAttribute('data-tick', 'saved');
   await expect(row.locator('.ib-title')).toHaveText('Docs pass done');
@@ -351,13 +358,6 @@ async function windowPost(page: Page, path: string, body: Record<string, unknown
 }
 
 const replyApi = (page: Page, messageId: string, words: string) => windowPost(page, `/api/inbox/messages/${messageId}/reply`, { idempotency_key: `k-${messageId}`, words });
-
-async function openQuiet(page: Page): Promise<void> {
-  const band = page.locator('[data-section-id="quiet"] .ib-band');
-  await expect(band).toBeVisible();
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
 
 async function ticksShot(page: Page, name: string): Promise<void> {
   mkdirSync(ticksDir, { recursive: true });
@@ -428,7 +428,6 @@ test('the ticks on wide rows, beside a thread and on a phone, light and dark; th
 
   // Wide rows, 1440.
   await page.reload();
-  await openQuiet(page);
   await expectStates(page);
   // Sent rows keep their own subject.
   await expect(page.locator(`.ib-lbody [data-thread-id="${saved.thread_id}"] .ib-title`).first()).toHaveText('App Store screenshots: light or dark?');
@@ -444,7 +443,6 @@ test('the ticks on wide rows, beside a thread and on a phone, light and dark; th
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${world.url}#thread=${queued.thread_id}`);
   await expect(page.locator('section.ib-pane').getByRole('heading', { name: 'Retry policy for the Stripe webhook' })).toBeVisible();
-  await openQuiet(page);
   await expectStates(page);
   await ticksShot(page, 'ticks-beside-thread-1280');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -454,14 +452,40 @@ test('the ticks on wide rows, beside a thread and on a phone, light and dark; th
   try {
     const phone = await context.newPage();
     await phone.goto(world.url);
-    await openQuiet(phone);
     await expectStates(phone);
     expect(await phone.locator('.ib-mrow .ib-tick').count()).toBeGreaterThanOrEqual(5);
     await ticksShot(phone, 'ticks-phone');
-    await phone.locator('[data-section-id="quiet"]').scrollIntoViewIfNeeded();
-    await ticksShot(phone, 'ticks-phone-quiet');
   } finally {
     await context.close();
   }
   expect(world.errors).toEqual([]);
+});
+
+test('a flaky link: Send now reached the Inbox and the session took the reply, but the answer was lost and the request went again; it reads Delivered, with no error', async () => {
+  const { page } = world;
+  for (const c of world.connections.splice(0)) await c.stop();
+  const sent = await (await freshAgent()).send({ project_path: world.ledger, subject: 'Two questions on the CLI reference', body: 'How should nx.dev get the CLI reference, and where should the hand-written CI commands live?' }, { wakes: true });
+  const connection = new Connection(await sessionOf(sent.thread_id), true);
+  world.connections.push(connection);
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
+  await page.reload();
+  const pane = page.locator('section.ib-pane');
+  await expect(pane.getByRole('heading', { name: 'Two questions on the CLI reference' })).toBeVisible();
+  await replyInWindow(page, 'Fetch it at build time, like the Public API. The CI commands go next to it.');
+  await expect.poll(() => connection.commands.length, { timeout: 15_000 }).toBe(1);
+
+  // The first request lands (the session then takes the reply); its answer is lost, so the same request goes again.
+  await page.route('**/send-now', async (route) => {
+    await route.fetch();
+    await expect.poll(() => connection.commands[0]?.now, { timeout: 15_000 }).toBe(true);
+    await connection.deliver(connection.commands[0]!.id);
+    await route.fulfill({ response: await route.fetch() });
+  });
+  await pane.locator('[data-send-now]').click();
+  const line = pane.locator('[data-delivery]');
+  await expect(line).toHaveAttribute('data-delivery', 'delivered');
+  await page.waitForTimeout(500);
+  await shot(page, '4-flaky-retry');
+  await expect(pane.locator('[data-send-now-error]')).toHaveCount(0);
+  await page.unroute('**/send-now');
 });

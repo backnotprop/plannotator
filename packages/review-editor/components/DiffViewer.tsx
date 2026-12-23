@@ -6,6 +6,7 @@ import React, { useMemo, useRef, useEffect, useLayoutEffect, useCallback, useSta
 import { FileDiff, type DiffLineAnnotation } from '@pierre/diffs/react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { getSingularPatch, processFile } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import { CodeAnnotation, CodeAnnotationType, SelectedLineRange, DiffAnnotationMetadata, TokenAnnotationMeta, ConventionalLabel, ConventionalDecoration, ImageAttachment } from '@plannotator/ui/types';
 import type { DiffTokenEventBaseProps } from '@pierre/diffs';
 import { usePierreTheme } from '../hooks/usePierreTheme';
@@ -526,7 +527,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   // shape of key for the all-files surface (which is why that surface was
   // never affected by this bug).
   const fileDiff = useMemo(() => {
-    const parsed = getSingularPatch(patch);
+    const parsed = getSingularPatch(withBlankContextPrefixes(patch));
     parsed.cacheKey = `${filePath}#${hashString(patch)}`;
     return parsed;
   }, [patch, filePath]);
@@ -582,7 +583,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       return fileDiff;
     }
     try {
-      const result = processFile(patch, {
+      const result = processFile(withBlankContextPrefixes(patch), {
         oldFile: fileContents.old != null ? { name: oldPath || filePath, contents: fileContents.old } : undefined,
         newFile: fileContents.new != null ? { name: filePath, contents: fileContents.new } : undefined,
       });
@@ -769,6 +770,9 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const handledScrollTargetRef = useRef<AnnotationScrollTarget | null>(null);
+  // A jump to a comment or lines glides, unless the reader asked for reduced motion.
+  const jumpBehavior = (): ScrollBehavior =>
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
   useEffect(() => {
     if (!scrollTargetAnnotation || !containerRef.current) return;
     if (handledScrollTargetRef.current === scrollTargetAnnotation) return;
@@ -800,12 +804,13 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     // retry for a moment before giving up.
     let attempts = 0;
     let timeoutId: ReturnType<typeof setTimeout>;
+    const behavior = jumpBehavior();
     const tryScroll = () => {
       const annotationEl = containerRef.current?.querySelector(
         `[data-annotation-id="${targetId}"]`
       );
       if (annotationEl) {
-        annotationEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        annotationEl.scrollIntoView({ behavior, block: 'center' });
         return;
       }
       attempts += 1;
@@ -865,6 +870,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     let cancelled = false;
     let attempts = 0;
     const MAX_ATTEMPTS = 30;
+    const behavior = jumpBehavior();
 
     const tryScroll = () => {
       if (cancelled) return;
@@ -876,7 +882,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         const viewRect = container.getBoundingClientRect();
         const fullyVisible = targetRect.top >= viewRect.top && targetRect.bottom <= viewRect.bottom;
         if (!fullyVisible) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+          target.scrollIntoView({ behavior, block: 'center', inline: 'nearest' });
         }
         return;
       }

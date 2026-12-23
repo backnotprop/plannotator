@@ -5,7 +5,6 @@ import Footer from '../components/Footer.astro';
 import InboxShot from '../components/inbox/InboxShot.astro';
 import InboxPhone from '../components/inbox/InboxPhone.astro';
 import { INBOX_LAUNCHED, INBOX_POST_ID } from '../lib/inbox-launch';
-import { videoUrl } from '../lib/media';
 import installPromptSource from '../lib/inbox-prompt.md?raw';
 import { buildInboxPrompt } from '../lib/llms';
 
@@ -18,9 +17,9 @@ export function getStaticPaths() {
 // Words of record: research/design/plannotator-inbox-marketing-2026-10-07
 // (LANDING-v5.md, with LANDING-v4.md sections 3 to 8). Visual spec: that
 // folder's landing/index.html. No motion on this page (owner, round 2).
-const title = 'Plannotator Inbox';
+const title = 'Plannotator Inbox: a decision inbox for your coding agents';
 const description =
-  "Your agents' questions, blockers and finished work, with what needs you first.";
+  'A decision inbox for your coding agents. Their questions, blockers and finished work arrive in one place, with what needs you first.';
 const github = 'https://github.com/backnotprop/plannotator';
 const install = 'curl -fsSL https://plannotator.ai/install.sh | bash';
 const copyIcon =
@@ -31,6 +30,18 @@ const btn =
 // ([inbox]/prompt.md.ts), inlined so the copy needs no fetch. Escaped for a
 // <script type="application/json"> body.
 const promptJson = JSON.stringify(buildInboxPrompt(installPromptSource)).replace(/</g, '\\u003c');
+const structuredData = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Plannotator Inbox',
+  description,
+  url: 'https://plannotator.ai/inbox/',
+  image: 'https://plannotator.ai/assets/inbox/inbox-og.jpg',
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: 'macOS, Linux, Windows',
+  sameAs: github,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+}).replace(/</g, '\\u003c');
 const systems = [
   { id: 'unix', label: 'macOS / Linux / WSL', prompt: '$', command: install },
   { id: 'win', label: 'Windows', prompt: '>', command: 'irm https://plannotator.ai/install.ps1 | iex' },
@@ -69,6 +80,7 @@ const steps = [
   description={description}
   ogImage="https://plannotator.ai/assets/inbox/inbox-og.jpg"
 >
+  <script slot="head" type="application/ld+json" is:inline set:html={structuredData} />
   <div class="min-h-screen bg-background text-foreground">
     <Nav />
 
@@ -80,7 +92,7 @@ const steps = [
              and its right edge on the frames below. -->
         <div class="ib-hero-head">
           <p class="font-display ib-wordmark"><span>Plannotator</span> <span class="ib-wordmark-muted">Inbox</span></p>
-          <h1 class="font-display ib-heading">An inbox to stay <em>on&nbsp;top&nbsp;of your&nbsp;agents</em></h1>
+          <h1 class="font-display ib-heading">A decision inbox <em>for&nbsp;your coding&nbsp;agents</em></h1>
         </div>
 
         <div class="ib-hero-inner">
@@ -253,33 +265,35 @@ const steps = [
           </section>
         </div>
 
-        <!-- The Inbox film: voice-led, so it never autoplays. Until it plays the
-             frame shows the poster and one play button over it; the script then
-             hands over to the native controls (sound, seeking, full screen).
-             Without the script the native controls are there from the start. -->
+        <!-- The Inbox film, on YouTube: voice-led, so it never autoplays. Until it
+             plays the frame shows our own copy of its cover and one play button;
+             nothing is loaded from YouTube before the press. Without the script
+             the press opens the film on YouTube. -->
         <figure class="ib-film" data-film>
-          <video
+          <img
             class="ib-film-video"
-            controls
-            playsinline
-            preload="metadata"
-            poster="/assets/inbox-film-poster.jpg"
-            width="1920"
-            height="1080"
-            aria-label="The Plannotator Inbox film"
+            src="/assets/inbox-video-cover.jpg"
+            width="1280"
+            height="720"
+            alt="Cover of the Plannotator Inbox film: Many agents. One inbox."
+          />
+          <a
+            class="ib-film-play"
+            href="https://www.youtube.com/watch?v=vmxdFcejAwA"
+            target="_blank"
+            rel="noopener"
+            aria-label="Play the Inbox film"
+            data-film-play="vmxdFcejAwA"
           >
-            <source src={videoUrl('inbox-film.mp4')} type="video/mp4" />
-          </video>
-          <button type="button" class="ib-film-play" aria-label="Play the Inbox film" data-film-play hidden>
             <span class="ib-film-play-dot" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
             </span>
-          </button>
+          </a>
         </figure>
 
         <InboxShot
-          name="1.1"
-          alt="The Inbox list with threads grouped by what each one needs"
+          name="plannotator-inbox-list"
+          alt="The Plannotator Inbox list with threads grouped by what each one needs"
           large
           eager
           class="ib-hero-shot"
@@ -321,7 +335,7 @@ const steps = [
             </Fragment>
           ))}
         </div>
-        <InboxShot name="2.6" alt="The reply box with two picks and three annotations ready to send" large class="ib-after" />
+        <InboxShot name="plannotator-inbox-reply" alt="The Plannotator Inbox reply box with two picks and three annotations ready to send" large class="ib-after" />
       </div>
 
       <!-- ── 4. What arrives during one run ── -->
@@ -377,8 +391,8 @@ const steps = [
           change in one sitting.
         </p>
         <div class="ib-pair">
-          <InboxShot name="4.1" alt="A guided review arriving in a thread from Pi" />
-          <InboxShot name="4.2" alt="The guided review open at section two of four next to its diff" />
+          <InboxShot name="plannotator-inbox-guided-review-arrives" alt="A guided review arriving in a thread from Pi" />
+          <InboxShot name="plannotator-inbox-guided-review" alt="The guided review open at section two of four next to its diff" />
         </div>
       </section>
 
@@ -466,7 +480,7 @@ const steps = [
 
       <!-- ── 8. Teams ── -->
       <p class="ib-hosted">
-        Want to see the version of this that helps your team? <a href="/workspaces/">Sign up for Workspaces</a>.
+        Want to see the version of this that helps your team? <a href="/workspaces/">Sign up for Spaces</a>.
       </p>
 
       <!-- The post, linked here because /blog redirects to the docs' Learn page. -->
@@ -637,22 +651,24 @@ const steps = [
           });
         });
 
-        // The film: the poster and one play button until it plays, then the
-        // native controls.
+        // The film: the cover and one play button until the press, then
+        // YouTube's player in the same frame.
         const film = document.querySelector('[data-film]');
-        const filmVideo = film?.querySelector('video');
         const filmPlay = film?.querySelector('[data-film-play]');
-        if (filmVideo && filmPlay) {
-          filmVideo.controls = false;
-          filmPlay.hidden = false;
-          filmPlay.addEventListener('click', () => {
-            filmVideo.play().catch(() => {});
-          });
-          filmVideo.addEventListener('play', () => {
-            filmPlay.hidden = true;
-            filmVideo.controls = true;
-          });
-        }
+        filmPlay?.addEventListener('click', (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          const player = document.createElement('iframe');
+          player.src = `https://www.youtube-nocookie.com/embed/${filmPlay.getAttribute('data-film-play')}?autoplay=1&rel=0&playsinline=1`;
+          player.title = 'The Plannotator Inbox film';
+          player.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+          player.allowFullscreen = true;
+          player.referrerPolicy = 'strict-origin-when-cross-origin';
+          player.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
+          filmPlay.remove();
+          film.append(player);
+          player.focus();
+        });
 
         // Lightbox: the 2x render of the mode on screen.
         const lb = document.querySelector('[data-lightbox-modal]');
@@ -1075,8 +1091,6 @@ const steps = [
     background: none;
     cursor: pointer;
   }
-
-  .ib-film-play[hidden] { display: none; }
 
   .ib-film-play-dot {
     width: 76px;

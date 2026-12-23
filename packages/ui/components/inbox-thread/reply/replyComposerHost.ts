@@ -133,6 +133,7 @@ export type ReplyComposerOwned =
   | 'textRef'
   | 'onChange'
   | 'onFieldKeyDown'
+  | 'enterPicks'
   | 'files'
   | 'onRemoveFile'
   | 'onPutBackFile'

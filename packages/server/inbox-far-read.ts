@@ -30,6 +30,7 @@ import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWind
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
 import { threadStepsText } from "./inbox-mcp-steps";
+import { approvalReadLines } from "./inbox-attachment-approval";
 
 /** The door's own route names (inbox-devices.ts `DOOR_OWN_ROUTES`). */
 export const AGENT_READ_ROUTE = "agent-read";
@@ -52,7 +53,7 @@ export interface FarReadAsk {
 
 /** B's answer: the windowed read (`url` empty, the reader's Inbox puts its own), or the full records. */
 export type FarReadAnswer =
-  | { thread_id: string; result: ThreadWindowResult; order: string[]; lines: string[]; steps?: unknown[]; pulls?: unknown[] }
+  | { thread_id: string; result: ThreadWindowResult; order: string[]; lines: string[]; steps?: unknown[]; pulls?: unknown[]; whole?: unknown[] }
   | { thread_id: string; full: Record<string, unknown> & { messages: unknown[] }; cursor?: number };
 
 /**
@@ -160,14 +161,17 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
       return Response.json({ thread_id: threadId, full, cursor: store.cursor() } satisfies FarReadAnswer, { headers: { "Cache-Control": "no-store" } });
     }
     const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
-    const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
+    const { result, order, whole } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
     const pulls = threadPullsText(host, threadId, null);
+    // The files the person is asked to approve, read on this computer (it owns the bytes).
+    const approvals = approvalReadLines(store, threadId);
     const answer: FarReadAnswer = {
       thread_id: threadId,
       result,
       order,
-      lines: [...pulls, ...steps],
+      lines: [...approvals, ...pulls, ...steps],
+      whole: [...whole],
       ...(steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {}),
       ...(pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {}),
     };

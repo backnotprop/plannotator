@@ -7,8 +7,7 @@
  * review, SQL, Mermaid and a ZIP; the person pastes a sketch into their reply.
  *
  * - The header's right side is icons only with component tooltips:
- *   Artifacts with its count (11), Expand all, Archive, then the close; Mark
- *   read keeps its label and its E.
+ *   Artifacts with its count (11) on its icon, ⋯, then the close.
  * - Artifacts swaps the messages for one grid, newest message first, each tile
  *   with its preview, name, kind and size, sender and time, "in text", the
  *   changed chip and the comment count; the address carries `&artifacts`.
@@ -244,12 +243,10 @@ test('the header: icons on the right with component tooltips, Artifacts with its
   await expect(button).not.toHaveAttribute('title');
   // No read button in the bar (it leads the ⋯ menu, the owner 2026-11-11).
   await expect(header().locator('.ib-readbtn')).toHaveCount(0);
-  // Expand all is an icon now, named by its label.
-  const expand = header().locator('[data-expand-all]');
-  await expect(expand).toHaveAttribute('aria-label', /Expand all messages|Fold the earlier messages/);
-  await expect(expand).toHaveText('');
+  // Its number on the icon (the owner, PR #6032).
+  await expect(button.locator('.ib-artbtn-n')).toHaveText('11');
   // The order: the thread's full screen and its hairline lead (approval "inbox-files-tabs", amendment 2026-10-30, B);
-  // at the right Artifacts, Expand, Archive, a hairline, the close.
+  // at the right Artifacts, Expand all, ⋯, a hairline, the close.
   const order = await header().evaluate((head) =>
     [...head.querySelectorAll('[data-artifacts-button], [data-expand-all], [data-thread-more], .ib-vsep, [aria-label="Close the thread"]')].map(
       (el) => el.getAttribute('data-artifacts-button') !== null ? 'artifacts' : el.hasAttribute('data-expand-all') ? 'expand' : el.hasAttribute('data-thread-more') ? 'more' : el.classList.contains('ib-vsep') ? '|' : 'close',
@@ -257,7 +254,7 @@ test('the header: icons on the right with component tooltips, Artifacts with its
   );
   expect(order).toEqual(['artifacts', 'expand', 'more', '|', 'close']);
   await button.hover();
-  await expect(page.locator('[data-pn-tooltip]')).toContainText('Artifacts: every file, image and guided review in this thread');
+  await expect(page.locator('[data-pn-tooltip]')).toContainText('11 artifacts');
   await shot(page, '01-thread-header-desktop');
   await page.mouse.move(10, 600);
 });
@@ -311,6 +308,13 @@ test('Artifacts swaps the messages for a grid, newest message first, with the ad
   await near(10);
   await page.waitForTimeout(500);
   await shot(page, '02b-artifacts-desktop-end');
+  const poster = page.waitForRequest(req => req.url().includes('poster=1'));
+  await page.locator('[data-artifact-size="mini"]').click();
+  await expect(page.locator('[data-artifacts-view] video')).toHaveCount(0);
+  await expect(tiles().nth(4).locator('img')).toHaveAttribute('src', /[?&]w=128/);
+  expect((await poster).url()).toContain('/image?');
+  await expect(tiles().nth(5)).toHaveAttribute('data-badge', /▶/);
+  await page.locator('[data-artifact-size="standard"]').click();
 });
 
 test('a tile opens the viewer beside the grid, ringed; stepping keeps thread order over the files only; closing returns to the tile', async () => {
@@ -418,4 +422,87 @@ test('a phone (iPhone 15, WebKit): a screen of its own, two columns, Back to the
   } finally {
     await own?.close();
   }
+});
+
+test('a long grid keeps the last card reachable by key, link and Back without mounting every file', async () => {
+  const { project, page, claude, url } = world;
+  const attachments = Array.from({ length: 96 }, (_, i) => {
+    const name = `docs/section-${i}.md`;
+    writeFileSync(join(project, name), `# Section ${i}\n\nA chapter of the checkout guide.`);
+    return name;
+  });
+  const sent = await claude.send({ project_path: project, subject: 'Checkout guide', body: 'The complete guide.', attachments });
+  await page.goto(`${url}#thread=${sent.thread_id}&artifacts`);
+  const first = page.locator('[data-artifacts-view] [aria-posinset="1"] [data-artifact-tile]');
+  const last = page.locator('[data-artifacts-view] [aria-posinset="96"] [data-artifact-tile]');
+  await expect(first).toBeInViewport();
+  // Absolute grid children need both edges on a track. An auto end can cover the rest of the row.
+  const [one, two, three, four] = await tiles().evaluateAll(cards => cards.slice(0, 4).map(card => card.getBoundingClientRect().toJSON()));
+  expect(one.right).toBeLessThan(two.left);
+  expect(two.right).toBeLessThan(three.left);
+  expect(one.bottom).toBeLessThan(four.top);
+  await expect(last).toHaveCount(0);
+  await first.focus();
+  await page.keyboard.press('End');
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+  await expect(last).toHaveAccessibleName(/section-95.md/);
+  await expect(first).toHaveCount(0);
+  expect(await tiles().count()).toBeLessThan(40);
+  const key = await last.getAttribute('data-artifact-tile');
+  await page.goto(`${url}#thread=${sent.thread_id}&artifacts&file=${key}&view=side`);
+  await page.reload();
+  await expect(last).toHaveAttribute('aria-current', 'true');
+  await expect(last).toBeInViewport();
+  await page.locator('[data-attachment-pane]').getByRole('button', { name: 'Close section-95.md' }).click();
+  await expect(last).toBeInViewport();
+  await last.focus();
+  await page.keyboard.press('Home');
+  await expect(first).toBeFocused();
+  await expect(first).toBeInViewport();
+
+  const size = (value: string) => page.locator(`[data-artifact-size="${value}"]`);
+  await expect(size('standard')).toHaveAttribute('aria-pressed', 'true');
+  const body = page.locator('.ib-artbody');
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight * 0.45; });
+  const middle = body.locator('[aria-posinset]');
+  const inView = () => middle.evaluateAll(cards => {
+    const top = document.querySelector('.ib-artbody')!.getBoundingClientRect().top;
+    return cards.find(card => card.getBoundingClientRect().top >= top)?.closest('li')?.getAttribute('aria-posinset');
+  });
+  // Scroll updates are asynchronous. Wait for the new window before choosing its anchor.
+  await expect.poll(inView).toBeTruthy();
+  const visible = await inView();
+  const anchor = body.locator(`[aria-posinset="${visible}"]`);
+  await size('large').click();
+  await expect(anchor).toBeInViewport();
+  await size('mini').click();
+  await expect(anchor).toBeInViewport();
+  const miniAnchor = body.locator(`[aria-posinset="${await inView()}"]`);
+  await size('large').click();
+  await expect(miniAnchor).toBeInViewport();
+  await size('mini').click();
+  await page.reload();
+  await expect(size('mini')).toHaveAttribute('aria-pressed', 'true');
+  await expect(first).toBeVisible();
+  await size('large').click();
+
+  // The Wall has its own day groups, paging and Back route.
+  await page.goto(`${url}#artifacts`);
+  const wall = page.locator('[data-artifacts-wall]');
+  await expect(size('large')).toHaveAttribute('aria-pressed', 'true');
+  await size('standard').click();
+  await expect(wall.locator('[data-wall-artifact]').first()).toBeVisible();
+  await wall.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(() => wall.locator('[data-wall-artifact]').last().getAttribute('aria-setsize')).toMatch(/^(9[6-9]|1\d\d)$/);
+  const tile = wall.locator('[data-wall-artifact] .ib-wall-tile').filter({ hasText: 'section-' }).last();
+  await expect(tile).toBeVisible();
+  const name = await tile.getAttribute('aria-label');
+  await tile.click();
+  await expect(page.locator('[data-attachment-pane]')).toBeVisible();
+  await page.goBack();
+  const restored = wall.getByRole('button', { name: name!, exact: true });
+  await expect(restored).toBeFocused();
+  await expect(restored).toBeInViewport();
+  expect(await wall.locator('[data-wall-artifact]').count()).toBeLessThan(70);
 });

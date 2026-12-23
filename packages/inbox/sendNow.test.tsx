@@ -211,6 +211,41 @@ test.skipIf(!hasDom)('Send now refused (the connection went away): the reason sh
   expect(line(el).getAttribute('data-delivery')).toBe('queued');
 });
 
+// The owner's report (2026-12-10): an idle session did not take a reply for 36 minutes, and the line said "Sending to
+// Claude Code…" the whole time. Past its first minute the line says how long and that the agent has not taken it.
+test.skipIf(!hasDom)('an idle session that has not taken the reply for 10 minutes: Undelivered, not Sending; Take back stays; no Send now', async () => {
+  const since = (ms: number) => ({ [REPLY]: { since: new Date(Date.now() - ms).toISOString(), auto_since: null } });
+  connection = { busy: false, idle_since: '2026-10-16T17:04:00.000Z', send_now: true, waits: since(10 * 60_000) };
+  let el = await render(thread());
+  expect(line(el).getAttribute('data-delivery')).toBe('queued');
+  expect(line(el).textContent).toStartWith('Undelivered 10 min · Claude Code has not taken it yet');
+  expect(line(el).textContent).not.toContain('Sending');
+  expect(line(el).textContent).not.toContain("can't go in sooner");
+  expect(el.querySelector('[data-take-back]')).not.toBeNull();
+  expect(el.querySelector('[data-send-now]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+
+  // Its first seconds: Sending, as before.
+  connection = { busy: false, idle_since: '2026-10-16T17:04:00.000Z', send_now: true, waits: since(20_000) };
+  el = await render(thread());
+  expect(line(el).getAttribute('data-delivery')).toBe('sending');
+  expect(line(el).querySelector('.ib-dl-text')?.textContent).toBe('Sending to Claude Code…');
+  expect(el.querySelector('[data-take-back]')).not.toBeNull();
+});
+
+// After the refusal that says it was delivered, the thread is read again so the line settles to Delivered.
+test.skipIf(!hasDom)('Send now refused because it was already delivered: the thread is read again', async () => {
+  connection = { busy: true, idle_since: null, send_now: true };
+  sendNowAnswer = Response.json({ error: 'This message was already delivered.', code: 'already_delivered' }, { status: 409 });
+  let changed = 0;
+  const el = await render(thread(), undefined, async () => void (changed += 1));
+  const before = changed;
+  await act(async () => (el.querySelector('[data-send-now]') as HTMLButtonElement).click());
+  await settle();
+  expect(changed - before).toBe(1);
+});
+
 /** A thread whose last word is the agent's, marked 👍 and sent through to its waking session (`note_id`), not taken yet. */
 function ackedThread(): InboxThread {
   const value = thread();
@@ -243,4 +278,55 @@ test.skipIf(!hasDom)('a 👍 sent through to an idle session reads "Sending to �
   const away = await render(ackedThread(), null);
   await settle();
   expect(pill(away).textContent).toContain('Queued for Claude Code; it gets this when its session is back.');
+});
+
+test.skipIf(!hasDom)('Send now answered "already took this" (a press from a stale view, or a retry after a lost answer to an older Inbox): no error, and the thread reads again', async () => {
+  connection = { busy: true, idle_since: null, send_now: true };
+  sendNowAnswer = Response.json({ error: 'That session already took this.', code: 'already_delivered' }, { status: 409 });
+  let changed = 0;
+  const el = await render(thread(), undefined, async () => {
+    changed += 1;
+  });
+  await act(async () => (el.querySelector('[data-send-now]') as HTMLButtonElement).click());
+  await settle();
+  expect(el.querySelector('[data-send-now-error]')).toBeNull();
+  expect(changed).toBe(1);
+});
+
+test.skipIf(!hasDom)('a slow sessions read that answers after a newer one never puts its older state back (an ended session that was resumed)', async () => {
+  const { useLiveSessions } = await import('./components/NewMessage');
+  const answers: { resolve: (live: boolean) => void }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (!String(input).includes('/sessions')) return Response.json({});
+    const live = await new Promise<boolean>((resolve) => answers.push({ resolve }));
+    return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [], asker: { session: 'ses_a', live } });
+  }) as typeof fetch;
+  let seen: { model: ReturnType<typeof useLiveSessions>['model']; load: () => Promise<unknown> } | null = null;
+  function Probe() {
+    seen = useLiveSessions(ASKED, 'ses_a', true, 60_000);
+    return null;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Probe />);
+  });
+  await settle();
+  // The first read is still on its way (a flaky link); a second one starts and answers first: the session is back.
+  const second = seen!.load();
+  await settle();
+  expect(answers).toHaveLength(2);
+  await act(async () => {
+    answers[1]!.resolve(true);
+    await second;
+  });
+  expect(seen!.model?.asker?.live).toBe(true);
+  // Then the older read lands, from before the session was resumed.
+  await act(async () => {
+    answers[0]!.resolve(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await settle();
+  expect(seen!.model?.asker?.live).toBe(true);
 });

@@ -318,15 +318,12 @@ async function scene(browser: Browser, view: View, run: (scene: Scene) => Promis
 const subject = (page: Page) => page.locator('section.ib-pane h2.ib-subject');
 const linksMessage = (page: Page) => page.locator(`[data-message-id="${world.links}"]`);
 const inMessage = (name: string) => (page: Page) => linksMessage(page).getByRole('link', { name, exact: true });
-/**
- * An agent's link to a thread is drawn as that thread (threadRefs/): a chip in a sentence, a card on a line of its own,
- * a link named by the thread as the list names it: its thread name (`second-thread`) here, not its subject. While it
- * is looked up it carries the agent's words instead, so a match by the name waits for the thread to resolve. `at` counts the
- * links so named in the order the message writes them: for T2, the Markdown link (a card), the bare URL and the
- * autolink (chips), `&msg=`, the 127.0.0.1 spelling and the hash-only link (cards).
- */
-const threadLink = (name: string, at = 0) => (page: Page) => linksMessage(page).getByRole('link', { name: new RegExp(`^${name}\\b`) }).nth(at);
-const toT2 = { markdown: threadLink('second-thread', 0), bare: threadLink('second-thread', 1), autolink: threadLink('second-thread', 2), msg: threadLink('second-thread', 3), loopback: threadLink('second-thread', 4), hash: threadLink('second-thread', 5) };
+// Explicit links use their own words. The two unlabeled URLs take the list name and live state.
+const threadLink = (name: string, at = 0) => (page: Page) => linksMessage(page).getByRole('link', { name: new RegExp(`^${name}(?:\\s*,|$)`) }).nth(at);
+const toT2 = {
+  markdown: threadLink('link to T2'), bare: threadLink('second-thread'), autolink: threadLink('second-thread', 1),
+  msg: threadLink('link to T2 message'), loopback: threadLink('127 spelling'), hash: threadLink('hash only'),
+};
 const threadUrl = (id: string) => `${world.origin}/#thread=${id}`;
 
 async function openFirstThread(page: Page): Promise<void> {
@@ -352,7 +349,7 @@ const IN_PLACE: { name: string; link: (page: Page) => Locator; to: () => string;
   { name: 'a Markdown link', link: toT2.markdown, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'a bare URL', link: toT2.bare, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'an autolink', link: toT2.autolink, to: () => threadUrl(world.T2), shows: /Second thread/ },
-  { name: 'a thread in another project', link: threadLink('beta-thread'), to: () => threadUrl(world.T3), shows: /Beta thread/ },
+  { name: 'a thread in another project', link: threadLink('link to T3'), to: () => threadUrl(world.T3), shows: /Beta thread/ },
   { name: 'the 127.0.0.1 spelling, on the window\'s own address', link: toT2.loopback, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'a hash-only link', link: toT2.hash, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'a link in a question prompt', link: inMessage('T2 in a question'), to: () => threadUrl(world.T2), shows: /Second thread/ },
@@ -365,7 +362,11 @@ for (const view of ['desktop', 'phone'] as const) {
         await scene(browser, view, async (s) => {
           const { page, press } = s;
           await openFirstThread(page);
-          await press(kind.link(page));
+          // The message spans several screens. Wait for the link itself after the initial thread scroll.
+          const link = kind.link(page);
+          await link.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+          await expect(link).toBeInViewport();
+          await press(link);
           await expect(page).toHaveURL(kind.to(), { timeout: 5_000 });
           await expect(subject(page)).toHaveAccessibleName(kind.shows);
           await noTabOpened(s);
@@ -404,12 +405,12 @@ for (const view of ['desktop', 'phone'] as const) {
         const { page, press } = s;
         await openFirstThread(page);
         const entries = await page.evaluate(() => history.length);
-        await press(threadLink('first-thread', 0)(page));
+        await press(threadLink('link to this thread')(page));
         await expect(page).toHaveURL(threadUrl(world.T1));
         await expect(subject(page)).toHaveAccessibleName(/First thread/);
 
         const first = page.locator(`[data-message-id="${world.M1}"]`);
-        const link = threadLink('first-thread', 1)(page);
+        const link = threadLink('link to this thread message')(page);
         await link.scrollIntoViewIfNeeded();
         await expect(first).not.toBeInViewport();
         await press(link);
@@ -426,10 +427,7 @@ for (const view of ['desktop', 'phone'] as const) {
         await openFirstThread(page);
         await press(inMessage('project alpha')(page));
         await expect(page).toHaveURL(`${world.origin}/#project=${world.project}`, { timeout: 5_000 });
-        // Quiet starts folded (a read thread with nothing waiting sits there): open it, then every row is drawn.
         await expect(page.locator('.ib-lbody [data-thread-id]:visible').first()).toBeVisible();
-        const quiet = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band[aria-expanded="false"]');
-        if (await quiet.count()) await press(quiet.first());
         // The rows drawn, so a failure says what the list shows.
         const rows = () =>
           page.evaluate(() => [...new Set([...document.querySelectorAll('.ib-lbody [data-thread-id]')].filter((el) => el.getClientRects().length > 0).map((el) => el.getAttribute('data-thread-id')))].sort());
@@ -620,20 +618,19 @@ test.describe('still a new tab', () => {
     }
   }
 
-  const OUTSIDE_LINKS: { name: string; link: string; to: () => string }[] = [
-    { name: 'another port, a linked machine', link: 'other port', to: () => world.machine.replace(world.T2, NO_SUCH_THREAD) },
-    { name: 'another host', link: 'tailnet name', to: () => `${TAILNET_NAME}#thread=${NO_SUCH_THREAD}` },
-    { name: 'the web', link: 'the web', to: () => OUTSIDE },
-    { name: 'the Inbox\'s root, which names no route', link: 'inbox root', to: () => `${world.origin}/` },
+  // The web link is alone on its line, so it is drawn as a link card (its name is the page's title and domain).
+  const OUTSIDE_LINKS: { name: string; link: (page: Page) => Locator; to: () => string }[] = [
+    { name: 'another port, a linked machine', link: inMessage('other port'), to: () => world.machine.replace(world.T2, NO_SUCH_THREAD) },
+    { name: 'another host', link: inMessage('tailnet name'), to: () => `${TAILNET_NAME}#thread=${NO_SUCH_THREAD}` },
+    { name: 'the web, as a link card', link: (page) => linksMessage(page).locator(`.ib-lcard a[href="${OUTSIDE}"]`), to: () => OUTSIDE },
+    { name: 'the Inbox\'s root, which names no route', link: inMessage('inbox root'), to: () => `${world.origin}/` },
   ];
   for (const view of ['desktop', 'phone'] as const) {
     for (const { name, link, to } of OUTSIDE_LINKS) {
       test(`${view}: ${name}`, async ({ browser }) => {
         await scene(browser, view, async ({ page, context, press }) => {
           await openFirstThread(page);
-          // Until its thread is looked up, a link to another address is drawn as a card of this Inbox; then as written.
-          await expect(linksMessage(page).locator('[data-tref-state="looking"]')).toHaveCount(0);
-          const [tab] = await Promise.all([context.waitForEvent('page', { timeout: 5_000 }), press(inMessage(link)(page))]);
+          const [tab] = await Promise.all([context.waitForEvent('page', { timeout: 5_000 }), press(link(page))]);
           await expect(tab).toHaveURL(to());
           await expect(page).toHaveURL(threadUrl(world.T1));
           await expect(subject(page)).toHaveAccessibleName(/First thread/);

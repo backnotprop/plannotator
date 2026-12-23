@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
-import { inboxAgentName, type InboxMessage } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxAuthorShownName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
-import { InlineMarkdown, SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { ContextMarkdown } from '../components/ContextMarkdown';
 import { AuthorMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import { Tip } from '../components/Tip';
@@ -10,6 +12,7 @@ import { GhostGlyph } from './GhostGlyph';
 import { GhostTo } from './GhostTo';
 import { swarmApi, type SwarmRead } from './swarmApi';
 import { ghostFromWords, ghostToWords } from './swarmModel';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 /**
  * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, beside the thread
@@ -36,6 +39,7 @@ export function GhostPane({
   full: boolean;
   onClose: () => void;
 }) {
+  useCoversStrip(full);
   const [read, setRead] = useState<SwarmRead | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -139,7 +143,7 @@ export function GhostPane({
           </div>
         )}
         {ghost.map((message) => (
-          <GhostMessage key={message.id} message={message} />
+          <GhostMessage key={message.id} message={message} threadId={threadId} />
         ))}
       </div>
       {on ? (
@@ -154,14 +158,17 @@ export function GhostPane({
 }
 
 /** One message of the ghost thread: who wrote it, to whom, when, then its words. */
-function GhostMessage({ message }: { message: InboxMessage }) {
-  const from = ghostFromWords(message, (author) => (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
-  const paragraphs = message.body.split(/\n{2,}/).filter((p) => p.trim() !== '');
+function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: string }) {
+  // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
+  const nameOf = useThreadAuthorName(threadId);
+  const shared = nameOf(message as InboxMessageWire);
+  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : inboxAuthorShownName(author)));
+  const to = ghostToWords(message, nameOf);
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
       <span className="ib-ghost-mk" aria-hidden="true">
         {message.author.kind === 'agent' ? (
-          <AuthorMark author={message.author} />
+          <AuthorMark author={message.author} noStatus />
         ) : (
           <span className="ib-mk">
             <Icon name="reply" />
@@ -173,20 +180,15 @@ function GhostMessage({ message }: { message: InboxMessage }) {
           <b className="ib-ghost-from">
             <bdi>{from}</bdi>
           </b>
-          <span className="ib-ghost-msgto">to {ghostToWords(message)}</span>
+          <span className="ib-ghost-msgto">to {to}</span>
           <span className="ib-sp" />
           <time className="ib-ghost-tm" dateTime={message.created_at}>
             {whenTime(message.created_at)}
           </time>
         </div>
+        {/* The thread's read-only markdown (lists, code, tables, links), as a question's context draws it. */}
         <SoftLineBreaksContext.Provider value={true}>
-          <div className="ib-ghost-words" dir="auto">
-            {paragraphs.map((p, i) => (
-              <p key={i}>
-                <InlineMarkdown text={p} />
-              </p>
-            ))}
-          </div>
+          <ContextMarkdown className="ib-body ib-ghost-words" markdown={message.body} messageId={message.id} />
         </SoftLineBreaksContext.Provider>
       </div>
     </article>

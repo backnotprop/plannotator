@@ -18,8 +18,8 @@
  * to a new user (a fresh install); its claim turning anything on, changing a word agents read, being spent twice or letting
  * another dialog follow inside the gap; Not now turning it on or letting it come back; asked of someone who switched
  * Code review off or on. Switched off (as from 0.29.6): offered, holding the next dialog back, writing a record for
- * someone who never saw it, or touching the record of someone who did. The view choice
- * (`view_choice`): closed by List view's retired `list_view` stamp, holding the line, or claimed twice. The "Update
+ * someone who never saw it, or touching the record of someone who did. The retired view choice (`view_choice`): offered
+ * again. The "Update
  * Claude Code" alert (`old_claude_code`): its id refused, its stamp dropping the other `inboxReveals` stamps or not
  * starting the gap, claimed twice, due inside the Inbox's start grace, or told to or spent by a window on another device.
  */
@@ -32,6 +32,7 @@ import { INBOX_SIDEBAR_DEFAULT } from "@plannotator/core/inbox-sidebar";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
 import { OLD_CLAUDE_CODE_GRACE_MS } from "@plannotator/shared/inbox/old-claude-code";
+import type { RevealId } from "@plannotator/shared/inbox/reveals";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { savedBytes, savedConfig } from "../../tests/helpers/saved-config";
@@ -117,8 +118,19 @@ interface Options {
    * below, so the other offers are what these cases see.
    */
   viewChoice?: "open";
+  /** "open": Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`) never shown. Default: shown 3 days ago. */
+  simpleIntro?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
   codeReviewOffer?: boolean;
+  /** Grid's removal notice on or off (the Inbox's `gridNotice` test option). Absent: `GRID_REMOVAL_NOTICE_ON` decides. */
+  gridNotice?: boolean;
+  /**
+   * The line's entries shown or not (the Inbox's `revealShown` test option). Default: the Board's and Routines' offers
+   * shown, as before 2026-12-08, so these cases keep them as the line's examples, and Work and decisions' offer off;
+   * `{}` is the release's own line, where both are off and Work and decisions' is on ("the Board's and Routines' offers
+   * are off" and "Work and decisions' offer" below).
+   */
+  revealShown?: Partial<Record<RevealId, boolean>>;
   /**
    * The `--version` line of a stand-in `claude` (a /bin/sh script) on the agents' PATH, with Plannotator's Claude Code
    * plugin enabled in the agents' home. Absent: no `claude`, no plugin.
@@ -145,7 +157,8 @@ async function world(options: Options = {}) {
   const dataDir = join(root, "data");
   mkdirSync(dataDir, { recursive: true });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
-  for (const name of ["PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_URL_HOST", "PLANNOTATOR_UPDATE_CHECK"]) setEnv(name, undefined);
+  // PLANNOTATOR_EXPERIMENTAL turns Grid on from the shell: cleared, so "Grid off" here never depends on the developer's.
+  for (const name of ["PLANNOTATOR_INBOX_TAILSCALE", "PLANNOTATOR_URL_HOST", "PLANNOTATOR_UPDATE_CHECK", "PLANNOTATOR_EXPERIMENTAL"]) setEnv(name, undefined);
   const days = options.days ?? 4;
   const config: Record<string, unknown> = {
     updateCheck: false,
@@ -155,8 +168,6 @@ async function world(options: Options = {}) {
     inboxSound: { dialogShownFor: options.version ?? RELEASE },
     inboxListIntro: { shownAt: new Date(Date.now() - days * DAY).toISOString(), version: 2 },
     inboxVoiceIntro: { shownAt: new Date(Date.now() - days * DAY).toISOString() },
-    // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-    favicon: "glass",
     // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
     inboxThemeChooser: { notNeededAt: "2026-10-01T10:00:00.000Z" },
     // Code review's offer (first in the line while `CODE_REVIEW_OFFER_SHOWN`): decided here, so the other dialogs are
@@ -165,7 +176,9 @@ async function world(options: Options = {}) {
     ...(options.priorityUsed === false ? {} : { inboxPriorityIntro: { usedAt: new Date(Date.now() - 3 * DAY).toISOString() } }),
     ...options.config,
   };
-  if (options.viewChoice !== "open") config.inboxReveals = { view_choice: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  // Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`, `ahead`) are settled too; their own cases open them.
+  const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
+  if (options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -235,6 +248,10 @@ async function world(options: Options = {}) {
     phones: false,
     version: options.version ?? RELEASE,
     ...(options.codeReviewOffer === undefined ? {} : { codeReviewOffer: options.codeReviewOffer }),
+    ...(options.gridNotice === undefined ? {} : { gridNotice: options.gridNotice }),
+    // By default Work and decisions' offer (`thread_pane`, `ahead`) is off too: these worlds' cases are about the others.
+    // A case that names `revealShown` gets the release's own table for every entry it does not name, this one included.
+    revealShown: options.revealShown ?? { board: true, routines: true, thread_pane: false },
     ...(options.tailnet ? { tailscale: fakeTailscale(options.tailnet === "tagged") } : {}),
     ...(options.upMs === undefined ? {} : { startedAtMs: Date.now() - options.upMs }),
     agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: agentEnv }),
@@ -424,7 +441,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build decides nothing", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open" });
+    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open" });
     expect(await w.next()).toBeNull();
     expect((await w.claim()).show).toBe(false);
     expect(w.saved().inboxBoard).toBeUndefined();
@@ -445,6 +462,7 @@ describe("the Board reveal at day 4", () => {
         inboxVoiceIntro: { dueAt: new Date(Date.now() - 2 * DAY).toISOString(), shownAt: hourAgo },
       },
       viewChoice: "open",
+      simpleIntro: "open",
     });
     expect(w.saved().inboxReveals).toBeUndefined();
     expect(await w.next()).toBeNull();
@@ -486,7 +504,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build's list options claim does not stamp the spacing clock", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
+    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
     expect(((await (await w.post("/api/inbox/list-intro")).json()) as Json).show).toBe(true);
     expect(w.saved().inboxListIntro.shownAt).toMatch(/^\d{4}-/);
     expect(w.saved().inboxReveals).toBeUndefined();
@@ -538,43 +556,25 @@ describe("the Checklist: on for everybody, its one-time dialog retired", () => {
   });
 });
 
-describe('"Which view do you prefer?" (view_choice): offered once, again to whoever saw List view\'s dialog', () => {
-  const longAgo = new Date(Date.now() - 20 * DAY).toISOString();
-
-  test("an old list_view stamp does not close it: armed ahead beside the next offer, claimed once, the old stamp kept", async () => {
-    const w = await world({ viewChoice: "open", config: { inboxReveals: { list_view: { shownAt: longAgo, key: "old-page" } } } });
-    const reveal = (await w.settings()).reveal;
-    // It never holds the line (only the page sees the view): the Board stays next, the view choice beside it.
-    expect(reveal.next).toBe("board");
-    expect(reveal.ahead).toEqual(["view_choice"]);
-    expect((await w.claim("view_choice", "vc-key-1")).show).toBe(true);
-    expect(w.saved().inboxReveals.view_choice.shownAt).toMatch(/^\d{4}-/);
-    expect(w.saved().inboxReveals.list_view.shownAt).toBe(longAgo);
-    // Spent: never armed or claimed again, by another page.
-    expect((await w.settings()).reveal.ahead).toEqual([]);
-    expect((await w.claim("view_choice", "vc-key-2")).show).toBe(false);
-  });
-
-  test("alone in the line it is next; Escape's Not now holds the next offer back three days", async () => {
+describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s dialogs', () => {
+  test("never next or ahead, even never shown; an older page's claim shows nothing; List view's retired id is refused", async () => {
     const w = await world({ viewChoice: "open", config: { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false } });
-    expect(await w.next()).toBe("view_choice");
-    expect((await w.claim("view_choice", "vc-key-3")).show).toBe(true);
-    expect((await w.post("/api/inbox/reveal", { id: "view_choice", answer: "not_now" })).status).toBe(200);
-    expect(w.saved().inboxReveals.notNowAt).toMatch(/^\d{4}-/);
-  });
-
-  test("under five threads: not offered", async () => {
-    const w = await world({ viewChoice: "open", threads: 4, config: { inboxBoard: false } });
     const reveal = (await w.settings()).reveal;
-    expect(reveal.next).toBeNull();
-    expect(reveal.ahead).toEqual([]);
-    expect((await w.claim("view_choice")).show).toBe(false);
+    expect(reveal.next).not.toBe("view_choice");
+    expect(reveal.ahead ?? []).not.toContain("view_choice");
+    expect((await w.claim("view_choice", "vc-key-1")).show).toBe(false);
+    expect(w.saved().inboxReveals?.view_choice).toBeUndefined();
+    expect((((await (await w.post("/api/inbox/reveal", { id: "list_view" })).json()) as Json).code)).toBe("validation_error");
   });
+});
 
-  test("List view's retired id is refused", async () => {
-    const answer = await (await world({ viewChoice: "open" })).post("/api/inbox/reveal", { id: "list_view" });
-    expect(((await answer.json()) as Json).code).toBe("validation_error");
-  });
+test("Simple list's dialogs and Priority's are retired: never offered, and an older page's claim shows none", async () => {
+  const w = await world({ simpleIntro: "open", priorityUsed: false, threads: 101, config: { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false } });
+  const { reveal } = await w.settings();
+  for (const id of ["simple_intro", "smart_suggest", "deep_inbox", "priority"]) {
+    expect([reveal.next, ...(reveal.ahead ?? [])]).not.toContain(id);
+    expect((await w.claim(id as Parameters<typeof w.claim>[0], `${id}-key-1`)).show).toBe(false);
+  }
 });
 
 describe('"Set the rules" (Rules for your agents): last of the later group', () => {
@@ -631,70 +631,6 @@ describe("personal agents: after Snooze, only while none is connected", () => {
     expect(await (await world({ personalAgent: false, config: { ...decided, inboxTool: { openclaw: true } } })).next()).toBeNull();
     expect(await (await world({ personalAgent: false, days: 1, config: decided })).next()).toBeNull();
   });
-});
-
-describe("Priority: after personal agents, only while the person never added a thread to Priority, never on an upgrade day", () => {
-  // The version that has it first ran two days ago (the release start stamps `dueAt` only when none is saved).
-  const decided = { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false, inboxReveals: { priority: { dueAt: new Date(Date.now() - 2 * DAY).toISOString() } } };
-  const threadIds = async (w: Awaited<ReturnType<typeof world>>) =>
-    ((await (await fetch(`${w.base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] }).sections.flatMap((s) => s.threads.map((t) => t.thread_id));
-
-  test("three days' use and eight threads: next, shown once, nothing added", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: decided });
-    expect(await w.next()).toBe("priority");
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect(w.saved().inboxReveals.priority.shownAt).toMatch(/^\d{4}-/);
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect((await w.claim("priority", "pq-key-2")).show).toBe(false);
-    expect(w.saved().inboxPriorityIntro).toBeUndefined();
-    expect(await w.next()).toBeNull();
-  });
-
-  test("its Not now holds the next offer three days", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: decided });
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect((await w.post("/api/inbox/reveal", { id: "priority", answer: "not_now" })).status).toBe(200);
-    expect(w.saved().inboxReveals.notNowAt).toMatch(/^\d{4}-/);
-  });
-
-  test("adding a thread to Priority closes it for good, even after the thread is removed again", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: decided });
-    expect(await w.next()).toBe("priority");
-    const [first] = await threadIds(w);
-    expect((await w.post(`/api/inbox/threads/${first}/priority`, { priority: true })).status).toBe(200);
-    expect(w.saved().inboxPriorityIntro.usedAt).toMatch(/^\d{4}-/);
-    expect(await w.next()).toBeNull();
-    expect((await w.post(`/api/inbox/threads/${first}/priority`, { priority: false })).status).toBe(200);
-    expect(await w.next()).toBeNull();
-    expect((await w.claim("priority")).show).toBe(false);
-  });
-
-  test("the day the Inbox first runs a version that has it: stamped, not due; the next day: due", async () => {
-    const w = await world({ priorityUsed: false, threads: 8, config: { ...decided, inboxReveals: undefined } });
-    const dueAt = w.saved().inboxReveals.priority.dueAt as string;
-    expect(Date.now() - Date.parse(dueAt)).toBeLessThan(60_000);
-    expect(await w.next()).not.toBe("priority");
-    expect((await w.claim("priority")).show).toBe(false);
-    // The next day (the stamp a day back): due, and a claim keeps the stamp.
-    const config = w.saved();
-    const state = JSON.parse(readFileSync(join(w.dataDir, "state.json"), "utf8")) as Json;
-    writeFileSync(join(w.dataDir, "state.json"), JSON.stringify({ ...state, inboxReveals: { ...config.inboxReveals, priority: { dueAt: new Date(Date.parse(dueAt) - DAY).toISOString() } } }));
-    expect(await w.next()).toBe("priority");
-    expect((await w.claim("priority", "pq-key-1")).show).toBe(true);
-    expect(w.saved().inboxReveals.priority.dueAt).toMatch(/^\d{4}-/);
-  });
-
-  for (const [name, options] of [
-    ["seven threads", { priorityUsed: false, threads: 7, config: decided }],
-    ["day 2 of use", { priorityUsed: false, threads: 8, days: 2, config: decided }],
-    ["someone who used Priority before", { threads: 8, config: decided }],
-  ] as const) {
-    test(`never for ${name}`, async () => {
-      const w = await world(options);
-      expect(await w.next()).not.toBe("priority");
-      expect((await w.claim("priority")).show).toBe(false);
-    });
-  }
 });
 
 describe("Routines: after three good days of sends, once, opt-in", () => {
@@ -769,6 +705,21 @@ describe("Routines: after three good days of sends, once, opt-in", () => {
     expect((await later.claim("routines", "rt-key-1")).show).toBe(true);
   });
 
+  test("off since 2026-12-08 (the release's own line): three good days and never decided, yet never next or claimed, not even by a page whose key an earlier claim kept; Settings still turns Routines on", async () => {
+    middayZone();
+    const w = await world({ config: decided, sends: goodDays(), revealShown: {} });
+    // The release's line: Work and decisions' offer (`ahead`, never decided here) is what is next, never Routines.
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.claim("routines", "rt-key-1")).show).toBe(false);
+    expect(w.saved().inboxReveals?.routines).toBeUndefined();
+    // Before the next world: a world points the data folder at itself, so this one's save would land in the later one's.
+    const saved = (await (await w.post("/api/inbox/settings", { scheduled_threads: { on: true } })).json()) as Json;
+    expect(saved.scheduled_threads.on).toBe(true);
+    expect(w.saved().inboxScheduledThreads).toBe(true);
+    const kept = await world({ config: { ...decided, inboxReveals: { ...decided.inboxReveals, routines: { shownAt: earlierToday(), key: "rt-key-1" } } }, sends: goodDays(), revealShown: {} });
+    expect((await kept.claim("routines", "rt-key-1")).show).toBe(false);
+  });
+
   for (const [name, options] of [
     ["only two good days", () => ({ config: decided, sends: [twoOn(3)[0]!, ...twoOn(2), ...twoOn(1)] })],
     ["the person's agents only, never their own sends", () => ({ config: decided })],
@@ -783,6 +734,99 @@ describe("Routines: after three good days of sends, once, opt-in", () => {
       expect(await w.next()).not.toBe("routines");
       expect((await w.claim("routines")).show).toBe(false);
       expect(w.saved().inboxReveals?.routines).toBeUndefined();
+    });
+  }
+});
+
+describe("the Board's offer is off (the owner, 2026-12-08: \"Stop showing the intros; people turn them on in Settings\")", () => {
+  test("never decided, ten days and ten threads: never next or claimed, and the dialog behind it goes instead", async () => {
+    const off = await world({ days: 10, threads: 10, revealShown: {} });
+    expect(off.saved().inboxBoard).toBeUndefined();
+    expect(await off.next()).toBe("agent_rules");
+    expect((await off.claim("board")).show).toBe(false);
+    expect(off.saved().inboxReveals?.board).toBeUndefined();
+    // The same person on the line as it was: the Board first.
+    expect(await (await world({ days: 10, threads: 10 })).next()).toBe("board");
+  });
+
+  test("a page whose key an older Inbox's claim kept is not shown it again; the Settings switch still turns the Board on, and its first visit still shows the welcome once", async () => {
+    const at = new Date(Date.now() - 3 * DAY).toISOString();
+    const w = await world({ revealShown: {}, config: { inboxReveals: { board: { shownAt: at, key: "6a1d2b4c-board-tab" }, waitingSince: { board: at } } } });
+    expect((await w.claim("board", "6a1d2b4c-board-tab")).show).toBe(false);
+    expect(w.saved().inboxReveals.board).toEqual({ shownAt: at, key: "6a1d2b4c-board-tab" });
+    expect((await w.post("/api/inbox/settings", { board: { on: true } })).ok).toBe(true);
+    expect((await w.settings()).board).toEqual({ on: true });
+    expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: true });
+    expect(await (await w.post("/api/inbox/board/intro")).json()).toEqual({ show: false });
+  });
+});
+
+describe("Work and decisions' offer (reveals.ts `thread_pane`)", () => {
+  const offer = { revealShown: { thread_pane: true } };
+
+  test("the release's own line: next when nothing else is, armed ahead beside the offer that is, and retired 14 days after it was first armed", async () => {
+    const w = await world({ revealShown: {} });
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.settings()).reveal.ahead ?? []).not.toContain("thread_pane");
+    // Its wait starts with that read, for the retirement.
+    expect(w.saved().inboxReveals.waitingSince.thread_pane).toBeString();
+    // Ten days and ten threads: "Set the rules" is next, and Work and decisions is armed beside it, ahead.
+    const beside = await world({ days: 10, threads: 10, revealShown: {} });
+    expect(await beside.next()).toBe("agent_rules");
+    expect((await beside.settings()).reveal.ahead).toContain("thread_pane");
+    expect((await beside.claim("thread_pane", "wd-key-ahead")).show).toBe(true);
+    // Armed 14 days ago and never claimed: retired without a word; it no longer stands ahead, and is never claimed.
+    const armedAt = new Date(Date.now() - 14 * DAY).toISOString();
+    const retired = await world({ days: 20, threads: 10, revealShown: {}, config: { inboxReveals: { waitingSince: { thread_pane: armedAt } } } });
+    expect(await retired.next()).toBe("agent_rules");
+    expect((await retired.settings()).reveal.ahead ?? []).not.toContain("thread_pane");
+    expect((await retired.claim("thread_pane")).show).toBe(false);
+    expect(retired.saved().inboxReveals.thread_pane).toBeUndefined();
+    const alone = await world({ days: 20, revealShown: {}, config: { inboxReveals: { waitingSince: { thread_pane: armedAt } } } });
+    expect(await alone.next()).toBeNull();
+  });
+
+  test("never set, no environment variable: next at day 4; the claim stamps it and turns nothing on; Not now holds the next offer", async () => {
+    const w = await world(offer);
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.claim("thread_pane", "wd-key-0001")).show).toBe(true);
+    expect(w.saved().inboxReveals.thread_pane.shownAt).toBeString();
+    expect(w.saved().experimental).toBeUndefined();
+    expect((await w.settings()).experimental.thread_pane).toEqual({ on: false, env: null });
+    expect((await w.claim("thread_pane", "other-tab-key")).show).toBe(false);
+    expect((await w.post("/api/inbox/reveal", { id: "thread_pane", answer: "not_now" })).ok).toBe(true);
+    expect(w.saved().inboxReveals.notNowAt).toBeString();
+    expect(w.saved().experimental).toBeUndefined();
+  });
+
+  for (const [name, saved] of [
+    ["the person turned it on", true],
+    ["the person turned it off", false],
+  ] as const) {
+    test(`closed once ${name} (config.json, as Settings or a linked computer's flip writes it)`, async () => {
+      const w = await world({ ...offer, config: { experimental: { threadPane: saved } } });
+      expect(await w.next()).toBeNull();
+      expect((await w.settings()).reveal.ahead ?? []).not.toContain("thread_pane");
+      expect((await w.claim("thread_pane")).show).toBe(false);
+      expect(w.saved().inboxReveals?.thread_pane).toBeUndefined();
+    });
+  }
+
+  test("closed as soon as the switch is set in Settings, before its moment came", async () => {
+    const w = await world(offer);
+    expect(await w.next()).toBe("thread_pane");
+    expect((await w.post("/api/inbox/settings", { experimental: { thread_pane: false } })).ok).toBe(true);
+    expect(await w.next()).toBeNull();
+    expect((await w.claim("thread_pane")).show).toBe(false);
+  });
+
+  for (const value of ["thread-pane", "-thread-pane"]) {
+    test(`closed while PLANNOTATOR_EXPERIMENTAL=${value} decides it`, async () => {
+      const w = await world(offer);
+      setEnv("PLANNOTATOR_EXPERIMENTAL", value);
+      expect(await w.next()).toBeNull();
+      expect((await w.claim("thread_pane")).show).toBe(false);
+      expect(w.saved().inboxReveals?.thread_pane).toBeUndefined();
     });
   }
 });
@@ -882,7 +926,7 @@ describe("the queue with Snooze", () => {
     expect(((await (await picked.post("/api/inbox/list-intro")).json()) as Json).show).toBe(false);
     expect(picked.saved().inboxListIntro.shownAt).toBeUndefined();
     expect(picked.saved().inboxReveals?.lastShownAt).toBeUndefined();
-    // Picked while it waits for its moment: it drops then, as the tab icon dialog does once a favicon is chosen.
+    // Picked while it waits for its moment: it drops then.
     const later = await world({ config: due });
     expect(await later.next()).toBe("list_intro");
     expect((await later.post("/api/inbox/settings", { rows: ["roomy"] })).ok).toBe(true);
@@ -900,87 +944,25 @@ describe("the queue with Snooze", () => {
   });
 });
 
-describe("the tab icon dialog (\"Which favicon do you prefer?\", an update-day dialog)", () => {
-  const KEY = "page-key-tab-icon";
-  /** Someone who used an earlier Inbox and never chose a favicon, on the version that ships the dialog. */
-  const unchosen = (over: Options = {}) => world({ ...over, config: { favicon: undefined, ...over.config } });
-
-  test("due for an earlier Inbox's user who never chose a favicon: next, claimed once, the line stamped, no favicon written", async () => {
-    const w = await unchosen();
-    expect(typeof w.saved().inboxReveals.tab_icon.dueAt).toBe("string");
-    expect(await w.next()).toBe("tab_icon");
-    expect((await w.claim("tab_icon", KEY)).show).toBe(true);
-    const config = w.saved();
-    // The claim only stamps it: the dialog's own button saves the favicon, as Settings does.
-    expect(config.favicon).toBeUndefined();
-    expect(config.inboxReveals.tab_icon.shownAt).toBe(config.inboxReveals.lastShownAt);
-    expect(config.inboxReveals.dayShownAt).toBe(config.inboxReveals.lastShownAt);
-    expect(await w.next()).toBeNull();
-    // The same page's retry after a lost answer is shown it again; another tab, window or device never.
-    expect((await w.claim("tab_icon", KEY)).show).toBe(true);
-    expect((await w.claim("tab_icon", "page-key-other")).show).toBe(false);
-    expect((await w.claim("tab_icon")).show).toBe(false);
-    // An update-day dialog has no Not now: the line refuses it and writes nothing.
-    const before = savedBytes(w.dataDir);
-    expect((await w.post("/api/inbox/reveal", { id: "tab_icon", answer: "not_now" })).ok).toBe(false);
-    expect(savedBytes(w.dataDir)).toBe(before);
-  });
-
-  test("a favicon chosen in Settings before its moment: no longer next, and the claim is refused", async () => {
-    const w = await unchosen();
-    expect(await w.next()).toBe("tab_icon");
-    expect((await w.post("/api/inbox/settings", { favicon: "totman" })).ok).toBe(true);
-    // The line moves on to what is behind it (the Board, at day 4).
-    expect(await w.next()).toBe("board");
-    expect((await w.claim("tab_icon", KEY)).show).toBe(false);
+describe("the retired tab icon dialog (one favicon for everybody since 2026-12-16)", () => {
+  test("a release start writes no stamp for it, and one left due by an older release is never next and never shown", async () => {
+    const fresh = await world({ config: { favicon: undefined } });
+    expect(fresh.saved().inboxReveals?.tab_icon).toBeUndefined();
+    const w = await world({ config: { favicon: undefined, inboxReveals: { tab_icon: { dueAt: new Date(Date.now() - DAY).toISOString() } } } });
+    expect(await w.next()).not.toBe("tab_icon");
+    // An older window still claiming it is refused: no dialog.
+    expect((await w.claim("tab_icon", "page-key-tab-icon")).show).not.toBe(true);
     expect(w.saved().inboxReveals.tab_icon.shownAt).toBeUndefined();
-    // Glass chosen counts as chosen too.
-    const glass = await unchosen();
-    expect((await glass.post("/api/inbox/settings", { favicon: "glass" })).ok).toBe(true);
-    expect(await glass.next()).toBe("board");
-  });
-
-  test("a 'classic' left by 0.28.57 (the removed P icon) counts as never chosen: due, and the file keeps it", async () => {
-    const w = await unchosen({ config: { favicon: "classic" as never } });
-    expect(typeof w.saved().inboxReveals.tab_icon.dueAt).toBe("string");
-    expect(await w.next()).toBe("tab_icon");
-    expect(w.saved().favicon).toBe("classic");
-  });
-
-  test("a favicon chosen before the update: nothing written, never asked", async () => {
-    const w = await world({ config: { favicon: "totman" } });
-    expect(w.saved().inboxReveals?.tab_icon).toBeUndefined();
-    expect(await w.next()).toBe("board");
-    expect((await w.claim("tab_icon", KEY)).show).toBe(false);
-  });
-
-  test("a fresh install is marked at its first start and never asked, also once it has been used", async () => {
-    const w = await world({ fresh: true, config: { favicon: undefined } });
-    const mark = w.saved().inboxReveals.tab_icon;
-    expect(mark.dueAt).toBeUndefined();
-    expect(typeof mark.freshAt).toBe("string");
-    expect(await w.next()).toBeNull();
-    expect((await w.claim("tab_icon", KEY)).show).toBe(false);
-  });
-
-  test("a dev build decides nothing; the owner's phone claims", async () => {
-    const dev = await unchosen({ version: "dev" });
-    expect(dev.saved().inboxReveals?.tab_icon).toBeUndefined();
-    const w = await unchosen({ tailnet: "owner" });
-    expect(w.saved().inboxReveals.tab_icon.shownAt).toBeUndefined();
-    const ownerSettings = (await (await w.viaTailnet(OWNER, "/api/inbox/settings?store=0")).json()) as Json;
-    expect(ownerSettings.reveal.next).toBe("tab_icon");
-    expect(((await (await w.viaTailnet(OWNER, "/api/inbox/reveal", { id: "tab_icon" })).json()) as Json).show).toBe(true);
   });
 });
 
-describe("the \"themes\" dialog (approval inbox-theme-chooser): after the tab icon dialog, only on the default theme", () => {
+describe("the \"themes\" dialog (approval inbox-theme-chooser): first of the same-day group, only on the default theme", () => {
   const KEY = "page-key-themes";
   /** Someone still on the default theme, on the version that ships the dialog (the world's own mark taken away). */
   const onDefault = (over: Options = {}) => world({ ...over, config: { inboxThemeChooser: undefined, ...over.config } });
 
-  test("the tab icon dialog done: due at the first start, next ahead of the offers, claimed once, the theme untouched", async () => {
-    // A favicon was chosen (the world's own), and the Board is due too (day 4): this one is ahead of it.
+  test("due at the first start, next ahead of the offers, claimed once, the theme untouched", async () => {
+    // The Board is due too (day 4): this one is ahead of it.
     const w = await onDefault();
     expect(typeof w.saved().inboxThemeChooser.dueAt).toBe("string");
     expect(w.saved().inboxThemeChooser.notNeededAt).toBeUndefined();
@@ -1000,34 +982,14 @@ describe("the \"themes\" dialog (approval inbox-theme-chooser): after the tab ic
     expect((await w.post("/api/inbox/reveal", { id: "theme_chooser", answer: "not_now" })).ok).toBe(false);
   });
 
-  test("never while the tab icon dialog is still due (the owner: \"The favicon one should come first\"), not even once that one has waited out its patience", async () => {
-    const w = await onDefault({ config: { favicon: undefined } });
-    expect(typeof w.saved().inboxThemeChooser.dueAt).toBe("string");
-    expect(await w.next()).toBe("tab_icon");
-    expect((await w.claim("theme_chooser", KEY)).show).toBe(false);
-    expect(w.saved().inboxReveals.theme_chooser).toBeUndefined();
-    // The tab icon dialog shows: the gap starts, so the themes dialog is not offered on its heels.
-    expect((await w.claim("tab_icon", "page-key-tab-icon")).show).toBe(true);
-    expect(await w.next()).toBeNull();
-    expect((await w.claim("theme_chooser", KEY)).show).toBe(false);
-
-    // A tab icon dialog that never found its moment in 3 days lets the offers pass it, but never this one.
-    const stuck = await onDefault({ config: { favicon: undefined, inboxReveals: { tab_icon: { dueAt: new Date(Date.now() - 4 * DAY).toISOString() }, waitingSince: { tab_icon: new Date(Date.now() - 3 * DAY).toISOString() } } } });
-    expect(await stuck.next()).not.toBe("theme_chooser");
-    expect((await stuck.claim("theme_chooser", KEY)).show).toBe(false);
-    // A favicon chosen in Settings: the tab icon dialog is settled, and this one is next.
-    expect((await stuck.post("/api/inbox/settings", { favicon: "glass" })).ok).toBe(true);
-    expect(await stuck.next()).toBe("theme_chooser");
-  });
-
-  test("the line's gap after the tab icon dialog showed (40 minutes, the line's own; the owner: \"like thirty minutes after\"): then next, and claimed", async () => {
+  test("the line's gap after the dialog before it showed (40 minutes, the line's own; the owner: \"like thirty minutes after\"): then next, and claimed", async () => {
     const shown = new Date(Date.now() - 40 * 60_000 - 1_000).toISOString();
-    const w = await onDefault({ config: { favicon: undefined, inboxReveals: { lastShownAt: shown, dayShownAt: shown, tab_icon: { dueAt: new Date(Date.now() - DAY).toISOString(), shownAt: shown } } } });
+    const w = await onDefault({ config: { inboxReveals: { lastShownAt: shown, dayShownAt: shown } } });
     expect(await w.next()).toBe("theme_chooser");
     expect((await w.claim("theme_chooser", KEY)).show).toBe(true);
     // A minute short of it: not yet, and the page is told when to ask again.
     const early = new Date(Date.now() - 39 * 60_000).toISOString();
-    const soon = await onDefault({ config: { favicon: undefined, inboxReveals: { lastShownAt: early, dayShownAt: early, tab_icon: { dueAt: new Date(Date.now() - DAY).toISOString(), shownAt: early } } } });
+    const soon = await onDefault({ config: { inboxReveals: { lastShownAt: early, dayShownAt: early } } });
     const settings = await soon.settings();
     expect(settings.reveal.next).toBeNull();
     expect(settings.reveal.again_in).toBeGreaterThan(0);
@@ -1208,6 +1170,45 @@ describe("Code review's offer switched off (as from 0.29.6: the owner, \"I will 
     expect(saved.code_review).toEqual({ on: true });
     expect(w.saved().inboxCodeReview).toBe(true);
     expect((await w.settings()).code_review).toEqual({ on: true });
+  });
+});
+
+describe("Grid's removal notice (reveals.ts `GRID_REMOVAL_NOTICE_ON`, held back)", () => {
+  const GRID_ON = { experimental: { grid: true } };
+
+  test("off: never next and never claimed, even with Grid on; nothing written for it, and the Board goes as before", async () => {
+    const w = await world({ gridNotice: false, config: GRID_ON });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice).toBeUndefined();
+    expect((await w.claim("board")).show).toBe(true);
+  });
+
+  test("on, Grid on: next ahead of the offers; one claim shows it and the server stamps it; never again", async () => {
+    const w = await world({ gridNotice: true, config: GRID_ON });
+    expect(await w.next()).toBe("grid_notice");
+    expect((await w.claim("grid_notice")).show).toBe(true);
+    expect(typeof w.saved().inboxReveals?.grid_notice?.shownAt).toBe("string");
+    expect(await w.next()).not.toBe("grid_notice");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    // Grid itself is untouched.
+    expect((await w.settings()).experimental.grid.on).toBe(true);
+  });
+
+  test("on, Grid on, shown long ago: never again, well past the gap; the line goes on to the Board", async () => {
+    const longAgo = new Date(Date.now() - 10 * DAY).toISOString();
+    const w = await world({ gridNotice: true, config: { ...GRID_ON, inboxReveals: { lastShownAt: longAgo, grid_notice: { shownAt: longAgo } } } });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice?.shownAt).toBe(longAgo);
+    expect(w.saved().inboxReveals?.lastShownAt).toBe(longAgo);
+  });
+
+  test("on, Grid off: never next and never claimed; the Board goes as before", async () => {
+    const w = await world({ gridNotice: true });
+    expect(await w.next()).toBe("board");
+    expect((await w.claim("grid_notice")).show).toBe(false);
+    expect(w.saved().inboxReveals?.grid_notice).toBeUndefined();
   });
 });
 
@@ -1414,12 +1415,12 @@ describe("the Sidebar tip: outside the line, stamped once when shown, never for 
     expect(await step(KEY, "keep")).toBe(true);
     expect(await step(KEY, "seen")).toBe(true);
     expect(w.saved().inboxReveals.sidebar_tip).toEqual({ holds: 1, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
-    expect((await w.settings()).reveal).toMatchObject({ sidebar_tip: false, ticks_tip: false, search_tip: false });
+    expect((await w.settings()).reveal).toMatchObject({ sidebar_tip: false, rail_tip: false, search_tip: false });
     expect(await step(KEY, "hold")).toBe(false);
   });
 
-  test("another window holds the message rail tip's card unseen: the Sidebar tip is not drawn meanwhile (the gap holds across windows)", async () => {
-    const w = await world({ config: { inboxReveals: { ticks_tip: { holds: 1, heldKey: "rail-window-1", heldAt: new Date().toISOString() } } } });
+  test("another window holds the message rail pointer's card unseen: the Sidebar tip is not drawn meanwhile (the gap holds across windows)", async () => {
+    const w = await world({ config: { inboxReveals: { rail_tip: { holds: 1, heldKey: "rail-window-1", heldAt: new Date().toISOString() } } } });
     expect((await (await w.post("/api/inbox/reveal", { id: "sidebar_tip", key: KEY, step: "hold" })).json()).show).toBe(false);
     expect(w.saved().inboxReveals.sidebar_tip).toBeUndefined();
   });
@@ -1469,56 +1470,6 @@ describe("the Sidebar tip: outside the line, stamped once when shown, never for 
     expect(tailnet.saved().inboxReveals.sidebar_tip.shownAt).toMatch(/^\d{4}-/);
 
     expect((await tailnet.post("/api/inbox/reveal", { id: "sidebar_tip", answer: "not_now" })).status).toBe(422);
-  });
-});
-
-describe("the Group tip: a band's one-time tooltip, outside the line, stamped once, never on a first-run day", () => {
-  const KEY = "band-tip-key-1";
-
-  test("due a day or more after first use; the claim stamps only inboxReveals.band_tip and starts no gap; another window gets no; the same key again yes", async () => {
-    const w = await world();
-    expect((await w.settings()).reveal.band_tip).toBe(true);
-    const lineBefore = (await w.settings()).reveal.next;
-    expect((await w.claim("band_tip", KEY)).show).toBe(true);
-    const saved = w.saved().inboxReveals;
-    expect(saved.band_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
-    // A tooltip the person's own pointer called up: none of the line's stamps move and the line's next stays next.
-    expect(saved.lastShownAt).toBeUndefined();
-    expect(saved.dayShownAt).toBeUndefined();
-    expect((await w.settings()).reveal.next).toBe(lineBefore);
-    expect((await w.settings()).reveal.band_tip).toBe(false);
-    expect((await w.claim("band_tip", "another-key-22")).show).toBe(false);
-    expect((await w.claim("band_tip", KEY)).show).toBe(true);
-    expect(w.saved().inboxReveals.band_tip.shownAt).toBe(saved.band_tip.shownAt);
-  });
-
-  test("not on a first-run day; not reported due within a dialog's gap", async () => {
-    const fresh = await world({ days: 0 });
-    expect((await fresh.settings()).reveal.band_tip).toBe(false);
-    expect((await fresh.claim("band_tip", KEY)).show).toBe(false);
-    const dialogFirst = await world();
-    expect((await dialogFirst.claim("board")).show).toBe(true);
-    expect((await dialogFirst.settings()).reveal.band_tip).toBe(false);
-  });
-
-  test("a band's menu opened (`used`) retires it on a first-run day and inside a dialog's gap: stamped, never shown, the next day too", async () => {
-    const fresh = await world({ days: 0 });
-    const used = await fresh.post("/api/inbox/reveal", { id: "band_tip", used: true });
-    expect(((await used.json()) as Json).show).toBe(false);
-    expect(fresh.saved().inboxReveals.band_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), usedAt: expect.stringMatching(/^\d{4}-/) });
-    expect((await fresh.claim("band_tip", KEY)).show).toBe(false);
-    const inGap = await world();
-    expect((await inGap.claim("board")).show).toBe(true);
-    expect(((await (await inGap.post("/api/inbox/reveal", { id: "band_tip", used: true })).json()) as Json).show).toBe(false);
-    expect(inGap.saved().inboxReveals.band_tip.usedAt).toMatch(/^\d{4}-/);
-    // Stamped already (shown once): nothing moves.
-    const shown = await world();
-    expect((await shown.claim("band_tip", KEY)).show).toBe(true);
-    const stamp = shown.saved().inboxReveals.band_tip;
-    await shown.post("/api/inbox/reveal", { id: "band_tip", used: true });
-    expect(shown.saved().inboxReveals.band_tip).toEqual(stamp);
-    // `used` is the Group tip's alone.
-    expect((await shown.post("/api/inbox/reveal", { id: "sidebar_tip", used: true })).status).toBe(422);
   });
 });
 
@@ -1588,96 +1539,81 @@ describe("the Search tip: outside the line, stamped once when shown, never for s
   });
 });
 
-describe("the message rail tip: outside the line, stamped once when shown, never for someone who hid the rail", () => {
-  const KEY = "ticks-tip-key-1";
+describe("the message rail pointer: outside the line, stamped once when shown, only while the rail is off", () => {
+  const KEY = "rail-tip-key-1";
 
-  test("due a day or more after first use; the claim stamps only inboxReveals.ticks_tip and starts the gap; another window gets no; the same key again yes", async () => {
-    const w = await world();
-    expect((await w.settings()).reveal.ticks_tip).toBe(true);
-    expect((await w.claim("ticks_tip", KEY)).show).toBe(true);
+  test("due while the rail is off, also for someone who saw the earlier tip beside the rail; the claim stamps only inboxReveals.rail_tip and starts the gap; another window gets no; the same key again yes", async () => {
+    const w = await world({ config: { inboxReveals: { ticks_tip: { shownAt: "2026-11-02T09:00:00.000Z", key: "old-tip-key-1" } } } });
+    expect((await w.settings()).reveal.rail_tip).toBe(true);
+    expect((await w.claim("rail_tip", KEY)).show).toBe(true);
     const saved = w.saved().inboxReveals;
-    expect(saved.ticks_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect(saved.rail_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
     expect(saved.lastShownAt).toBeUndefined();
     const after = (await w.settings()).reveal;
-    expect(after).toMatchObject({ next: null, ticks_tip: false, sidebar_tip: false, search_tip: false });
+    expect(after).toMatchObject({ next: null, rail_tip: false, sidebar_tip: false, search_tip: false });
     expect((await w.claim("board")).show).toBe(false);
-    expect((await w.claim("ticks_tip", "another-key-22")).show).toBe(false);
-    expect((await w.claim("ticks_tip", KEY)).show).toBe(true);
-    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBe(saved.ticks_tip.shownAt);
+    expect((await w.claim("rail_tip", "another-key-22")).show).toBe(false);
+    expect((await w.claim("rail_tip", KEY)).show).toBe(true);
+    expect(w.saved().inboxReveals.rail_tip.shownAt).toBe(saved.rail_tip.shownAt);
   });
 
   test("shown means seen: a held claim leaves it due (a reload before the card was seen); seen stamps it and starts the gap; another window waits", async () => {
     const w = await world();
-    const step = async (key: string, s: "hold" | "keep" | "seen") => ((await (await w.post("/api/inbox/reveal", { id: "ticks_tip", key, step: s })).json()) as { show: boolean }).show;
+    const step = async (key: string, s: "hold" | "keep" | "seen") => ((await (await w.post("/api/inbox/reveal", { id: "rail_tip", key, step: s })).json()) as { show: boolean }).show;
     expect(await step(KEY, "hold")).toBe(true);
-    expect(w.saved().inboxReveals.ticks_tip).toEqual({ holds: 1, heldKey: KEY, heldAt: expect.stringMatching(/^\d{4}-/) });
+    expect(w.saved().inboxReveals.rail_tip).toEqual({ holds: 1, heldKey: KEY, heldAt: expect.stringMatching(/^\d{4}-/) });
     // The window reloads before the card was seen: still due, the same tab's key is shown it again, another window not.
-    expect((await w.settings()).reveal.ticks_tip).toBe(true);
+    expect((await w.settings()).reveal.rail_tip).toBe(true);
     expect(await step(KEY, "hold")).toBe(true);
     expect(await step("another-key-22", "hold")).toBe(false);
     expect(await step("another-key-22", "keep")).toBe(false);
     expect(await step("another-key-22", "seen")).toBe(false);
     // The card still up, its hold renewed: not another drawing.
     expect(await step(KEY, "keep")).toBe(true);
-    expect(w.saved().inboxReveals.ticks_tip.holds).toBe(2);
+    expect(w.saved().inboxReveals.rail_tip.holds).toBe(2);
     // Seen: shown for good, and the other tips wait out the gap.
     expect(await step(KEY, "seen")).toBe(true);
-    expect(w.saved().inboxReveals.ticks_tip).toEqual({ holds: 2, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
-    expect((await w.settings()).reveal).toMatchObject({ ticks_tip: false, sidebar_tip: false, search_tip: false });
+    expect(w.saved().inboxReveals.rail_tip).toEqual({ holds: 2, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ rail_tip: false, sidebar_tip: false, search_tip: false });
     expect(await step(KEY, "hold")).toBe(false);
-    // `step` belongs to the rail and Sidebar tips, with a key.
-    expect((await w.post("/api/inbox/reveal", { id: "ticks_tip", step: "hold" })).status).toBe(422);
-    expect((await w.post("/api/inbox/reveal", { id: "ticks_tip", key: KEY, step: "again" })).status).toBe(422);
+    // `step` belongs to the rail pointer and the Sidebar tip, with a key; the earlier tip's id is gone.
+    expect((await w.post("/api/inbox/reveal", { id: "rail_tip", step: "hold" })).status).toBe(422);
+    expect((await w.post("/api/inbox/reveal", { id: "rail_tip", key: KEY, step: "again" })).status).toBe(422);
+    expect((await w.post("/api/inbox/reveal", { id: "ticks_tip", key: KEY, step: "hold" })).status).toBe(422);
     expect((await w.post("/api/inbox/reveal", { id: "search_tip", key: KEY, step: "seen" })).status).toBe(422);
   });
 
   test("left unseen again and again: the third drawing is stamped as shown at its claim and starts the gap", async () => {
     const w = await world();
-    const hold = async () => ((await (await w.post("/api/inbox/reveal", { id: "ticks_tip", key: KEY, step: "hold" })).json()) as { show: boolean }).show;
+    const hold = async () => ((await (await w.post("/api/inbox/reveal", { id: "rail_tip", key: KEY, step: "hold" })).json()) as { show: boolean }).show;
     expect(await hold()).toBe(true);
     expect(await hold()).toBe(true);
-    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBeUndefined();
+    expect(w.saved().inboxReveals.rail_tip.shownAt).toBeUndefined();
     expect(await hold()).toBe(true);
-    expect(w.saved().inboxReveals.ticks_tip).toEqual({ holds: 3, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
-    expect((await w.settings()).reveal).toMatchObject({ ticks_tip: false, sidebar_tip: false });
+    expect(w.saved().inboxReveals.rail_tip).toEqual({ holds: 3, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ rail_tip: false, sidebar_tip: false });
     expect(await hold()).toBe(false);
   });
 
-  test("not on a first-run day, nor within a dialog's gap (unspent), nor once the person hid the rail", async () => {
-    const fresh = await world({ days: 0 });
-    expect((await fresh.settings()).reveal.ticks_tip).toBe(false);
-    expect((await fresh.claim("ticks_tip", KEY)).show).toBe(false);
-    expect(fresh.saved().inboxReveals?.ticks_tip).toBeUndefined();
-
+  test("not within a dialog's gap (unspent), nor while the person has the rail on; due again once they turn it off", async () => {
     const dialogFirst = await world();
     expect((await dialogFirst.claim("board")).show).toBe(true);
-    expect((await dialogFirst.settings()).reveal.ticks_tip).toBe(false);
-    expect((await dialogFirst.claim("ticks_tip", KEY)).show).toBe(false);
-    expect(dialogFirst.saved().inboxReveals?.ticks_tip).toBeUndefined();
+    expect((await dialogFirst.settings()).reveal.rail_tip).toBe(false);
+    expect((await dialogFirst.claim("rail_tip", KEY)).show).toBe(false);
+    expect(dialogFirst.saved().inboxReveals?.rail_tip).toBeUndefined();
 
-    const hid = await world();
-    const before = (await hid.settings()).reveal;
-    expect(before.ticks_tip).toBe(true);
-    expect((await hid.post("/api/inbox/settings", { thread_ticks: { on: false } })).status).toBe(200);
-    expect((await hid.settings()).reveal.ticks_tip).toBe(false);
-    expect((await hid.claim("ticks_tip", KEY)).show).toBe(false);
-    // The hide is kept as its own mark, never as a show (a show would start every other tip's gap).
-    expect(hid.saved().inboxReveals?.ticks_tip).toEqual({ hiddenAt: expect.stringMatching(/^\d{4}-/) });
-  });
-
-  test("a rail hidden before the tip came, then shown again, never brings the tip; the other tips keep their turn", async () => {
-    const w = await world();
-    const before = (await w.settings()).reveal;
-    expect(before.ticks_tip).toBe(true);
-    expect((await w.post("/api/inbox/settings", { thread_ticks: { on: false } })).status).toBe(200);
-    expect((await w.post("/api/inbox/settings", { thread_ticks: { on: true } })).status).toBe(200);
-    expect(w.saved().inboxThreadTicks).toBe(true);
-    const after = (await w.settings()).reveal;
-    expect(after.ticks_tip).toBe(false);
+    const on = await world({ config: { inboxThreadTicks: true } });
+    const before = (await on.settings()).reveal;
+    expect(before.rail_tip).toBe(false);
+    expect((await on.claim("rail_tip", KEY)).show).toBe(false);
+    expect(on.saved().inboxReveals?.rail_tip).toBeUndefined();
+    // Turning the rail on or off writes nothing to the pointer's record, and the other tips keep their turn.
+    expect((await on.post("/api/inbox/settings", { thread_ticks: { on: false } })).status).toBe(200);
+    const after = (await on.settings()).reveal;
+    expect(after.rail_tip).toBe(true);
     expect(after.search_tip).toBe(before.search_tip);
     expect(after.sidebar_tip).toBe(before.sidebar_tip);
-    expect((await w.claim("ticks_tip", KEY)).show).toBe(false);
-    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBeUndefined();
+    expect(on.saved().inboxReveals?.rail_tip).toBeUndefined();
   });
 });
 
@@ -1689,7 +1625,7 @@ describe('"Update Claude Code to use the Inbox" (old_claude_code): an alert outs
   const agents = async (w: Awaited<ReturnType<typeof world>>) => (await (await fetch(`${w.base}/api/inbox/agents`)).json()) as Json;
 
   test("past the start grace: due here; the claim stamps it once and keeps the other stamps; a second window and the owner's phone get no, and the phone is never told", async () => {
-    const w = await world({ tailnet: "owner", claudeCode: OLD, upMs: OLD_CLAUDE_CODE_GRACE_MS + 60_000, config: { inboxReveals: { ticks_tip: TICKS } } });
+    const w = await world({ tailnet: "owner", claudeCode: OLD, upMs: OLD_CLAUDE_CODE_GRACE_MS + 60_000, config: { inboxReveals: { rail_tip: TICKS } } });
     // The owner's phone (another device, over the tailnet): never told, and its claim spends nothing.
     const phone = (await (await w.viaTailnet(OWNER, "/api/inbox/agents")).json()) as Json;
     expect(phone.old_claude_code).toBeNull();
@@ -1704,7 +1640,7 @@ describe('"Update Claude Code to use the Inbox" (old_claude_code): an alert outs
     expect((await w.claim("old_claude_code", KEY)).show).toBe(true);
     const saved = w.saved().inboxReveals;
     expect(saved.old_claude_code).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY, version: "2.1.280" });
-    expect(saved.ticks_tip).toEqual(TICKS);
+    expect(saved.rail_tip).toEqual(TICKS);
     expect(saved.view_choice.shownAt).toMatch(/^\d{4}-/);
     // Not a dialog of the line: none of the line's own stamps move, but it starts the 40-minute gap.
     expect(saved.dayShownAt).toBeUndefined();
@@ -1729,5 +1665,43 @@ describe('"Update Claude Code to use the Inbox" (old_claude_code): an alert outs
     expect(here.old_claude_code_in_ms).toBeLessThanOrEqual(OLD_CLAUDE_CODE_GRACE_MS);
     expect((await w.claim("old_claude_code", KEY)).show).toBe(false);
     expect(w.saved().inboxReveals.old_claude_code).toBeUndefined();
+  });
+});
+
+describe("the Refresh tip: at the Inbox control, shown once when seen, never for someone who refreshed by themselves", () => {
+  const KEY = "refresh-tip-key-1";
+  const step = async (w: Awaited<ReturnType<typeof world>>, id: string, key: string, s: "hold" | "keep" | "seen" | "used") => ((await (await w.post("/api/inbox/reveal", { id, key, step: s })).json()) as { show: boolean }).show;
+
+  test("seen once: due until seen, then never again; the seen stamp starts the other tips' gap", async () => {
+    const w = await world();
+    expect((await w.settings()).reveal.refresh_tip).toBe(true);
+    expect(await step(w, "refresh_tip", KEY, "hold")).toBe(true);
+    expect((await w.settings()).reveal.refresh_tip).toBe(true);
+    expect(await step(w, "refresh_tip", KEY, "seen")).toBe(true);
+    expect(w.saved().inboxReveals.refresh_tip).toEqual({ holds: 1, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ refresh_tip: false, sidebar_tip: false, rail_tip: false });
+    expect(await step(w, "refresh_tip", KEY, "hold")).toBe(false);
+    expect(await step(w, "refresh_tip", "another-key-22", "hold")).toBe(false);
+  });
+
+  test("never together: while another window holds the Sidebar tip unseen, no Refresh tip, and the other way round", async () => {
+    const heldNow = () => ({ holds: 1, heldKey: "other-window-1", heldAt: new Date().toISOString() });
+    const sidebarUp = await world({ config: { inboxReveals: { sidebar_tip: heldNow() } } });
+    expect(await step(sidebarUp, "refresh_tip", KEY, "hold")).toBe(false);
+    expect(sidebarUp.saved().inboxReveals.refresh_tip).toBeUndefined();
+    const refreshUp = await world({ config: { inboxReveals: { refresh_tip: heldNow() } } });
+    expect(await step(refreshUp, "sidebar_tip", KEY, "hold")).toBe(false);
+    expect(await step(refreshUp, "rail_tip", KEY, "hold")).toBe(false);
+  });
+
+  test("the person refreshed by clicking Inbox first (even on their first day): never shown, and no gap started", async () => {
+    const firstDay = await world({ days: 0 });
+    expect((await firstDay.settings()).reveal.refresh_tip).toBe(false);
+    expect(await step(firstDay, "refresh_tip", KEY, "used")).toBe(false);
+    expect(firstDay.saved().inboxReveals.refresh_tip).toEqual({ refreshedAt: expect.stringMatching(/^\d{4}-/) });
+    const w = await world({ config: { inboxReveals: { refresh_tip: firstDay.saved().inboxReveals.refresh_tip } } });
+    expect((await w.settings()).reveal).toMatchObject({ refresh_tip: false, sidebar_tip: true });
+    expect(await step(w, "refresh_tip", KEY, "hold")).toBe(false);
+    expect((await w.post("/api/inbox/reveal", { id: "sidebar_tip", key: KEY, step: "used" })).status).toBe(422);
   });
 });

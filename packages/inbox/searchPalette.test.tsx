@@ -779,7 +779,7 @@ const markedResults = (q: string): Answer =>
 const resultRows = () => [...host!.querySelectorAll<HTMLElement>('[role="option"][data-result]')];
 const markOf = (row: HTMLElement) => row.querySelector(':scope > .ib-sp-mark')?.getAttribute('data-row-mark') ?? null;
 
-test.skipIf(!hasDom)('a message’s mark follows its agent’s host from the answer (the generic agent mark without one); every mark leads its row, hidden from a screen reader', async () => {
+test.skipIf(!hasDom)('a message’s mark follows its agent’s host from the answer (the generic agent mark without one); every mark leads its row and says nothing to a screen reader', async () => {
   respond = async (call) => (call.url.searchParams.get('q') ? markedResults(call.url.searchParams.get('q')!) : answer({}));
   await render();
   await type('saved');
@@ -788,8 +788,10 @@ test.skipIf(!hasDom)('a message’s mark follows its agent’s host from the ans
   expect(byId.msg_c).toBe('agent:codex');
   expect(byId.msg_o).toBe('agent:');
   for (const row of resultRows()) {
-    expect(row.firstElementChild!.classList.contains('ib-sp-mark')).toBe(true);
-    expect(row.firstElementChild!.getAttribute('aria-hidden')).toBe('true');
+    const mark = row.firstElementChild!;
+    expect(mark.classList.contains('ib-sp-mark')).toBe(true);
+    // An agent's mark is open to a screen reader for its place's label ("on boat"); these agents have no place.
+    expect(mark.getAttribute('aria-hidden') === 'true' || (mark.textContent === '' && mark.querySelector('[aria-label]') === null)).toBe(true);
   }
 });
 

@@ -1,4 +1,4 @@
-import type { InboxCardWire, InboxInitiative, InboxListRow, InboxStepsWire } from '@plannotator/core/inbox-types';
+import type { InboxBoardColumnsWire, InboxCardWire, InboxInitiative, InboxListRow, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { inboxUrl, machineOf, rememberLocal, rememberMachine, setSelfMachine } from './inboxUrl';
 
 /** `GET /api/inbox/cards`: the Board. `seen_seq` (the person's last look, a store seq) is absent from an Inbox before step 2. */
@@ -27,6 +27,8 @@ export interface CardsModel {
   machines?: Record<string, { cursor: number; seen_seq: number | null }>;
   /** The merged Board: this Inbox's own `ibx_` id. */
   self?: string;
+  /** The person's Board columns and where they put cards (board/boardColumns.tsx). Absent from an older Inbox: the five. */
+  board_columns?: InboxBoardColumnsWire;
 }
 
 /** `/cards/<id><rest>` on the machine whose Board holds the card. */

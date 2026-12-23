@@ -190,6 +190,11 @@ test("1. MacBook's artifact pinned from Studio's window: on MacBook's disk, in t
   await expect(there.locator(`[data-artifacts-group="pinned"] [data-artifact-pin="${first}"]`)).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
   await settled(there);
   await there.screenshot({ path: join(shots, 'linked-thread-pinned-seen-on-macbook.png') });
+  // Reverse direction as well: Studio's thumbnail in MacBook's window.
+  await there.goto(`${macbook.url}#thread=${own.thread}&artifacts`);
+  const thumbnail = card(there, own.keys[0]!).locator('img');
+  await expect(thumbnail).toHaveAttribute('src', /[?&]w=320/);
+  await expect.poll(() => thumbnail.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
   await there.close();
 });
 

@@ -85,6 +85,13 @@ test.skipIf(!hasDom)('a project with no repository links no @name', async () => 
   expect(hrefOf('charlie-dunn')).toBeNull();
 });
 
+test.skipIf(!hasDom)('a bare @handle followed by ordinary words links only the handle, as before', async () => {
+  await render('@charlie-dunn please take a look at this.', { kind: 'person' } as InboxMessageWire['author'], GITHUB);
+  expect(hrefOf('charlie-dunn')).toBe('https://github.com/charlie-dunn');
+  expect(host!.querySelectorAll('a').length).toBe(1);
+  expect(host!.textContent).toContain('please take a look at this.');
+});
+
 /** An action item, as the checklist and the Decisions page read it. */
 function actionItem(prompt: string, context: string): InboxQuestion {
   return {
@@ -139,6 +146,7 @@ test.skipIf(!hasDom)("the Decisions page's action card links a bare @name in its
       onOpenMessage={() => {}}
       onOpenFileRef={() => {}}
       onImage={() => {}}
+      onPicture={() => {}}
       onOptionSet={() => {}}
       onTryPrototype={() => {}}
       fieldOpenRef={{ current: null }}

@@ -1,7 +1,9 @@
 /** MessageBody's text (parts/MessageBody/MessageBody.tsx). */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { inboxAddresses, onInboxAddresses } from '../../links';
 import { inboxNoteBlocks } from '@plannotator/core/inbox-context-notes';
+import { withQuestionAround } from '@plannotator/core/inbox-question-alone';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { withoutInboxReplyQuoteLead } from '@plannotator/core/inbox-reply-quote';
@@ -9,36 +11,39 @@ import { linkInboxThreadMentions } from '@plannotator/core/inbox-thread-mention'
 import { markThreadRefs } from '../../threadRefs/text';
 import { linkReplyFeedback } from '../../replyFileLinks';
 import { splitReplyFeedback, withoutElementDetails } from '../../replyFeedback';
-import { sentReplyParts } from '../../sentReply';
+import { ownWordsShown, sentReplyParts } from '../../sentReply';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { splitPullThreadDetails } from '../../pulls/threadDetails';
 import { linkHashtags, useLiveInitiatives } from '../../hashtags';
 import type { MessageBodyProps } from './types';
 
 /** The body's text as drawn: the person's own words apart from what a Send added, links, notes and the parsed blocks. */
-export function useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes }: Pick<MessageBodyProps, 'message' | 'sentActions' | 'sentAnswers' | 'replyFiles' | 'projectRoot' | 'contextNotes'>) {
+export function useBodyText({ message: stored, onlyQuestion, drawnAbove, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes }: Pick<MessageBodyProps, 'message' | 'onlyQuestion' | 'drawnAbove' | 'sentActions' | 'sentAnswers' | 'replyFiles' | 'projectRoot' | 'contextNotes'>) {
+  // A question drawn alone brings the message's pictures, films and pages from around it as its own `Shows:` lines
+  // (core inbox-question-alone.ts): the card is often all the person sees.
+  const message = useMemo(() => (onlyQuestion === undefined ? stored : { ...stored, body: withQuestionAround(stored.body, onlyQuestion, drawnAbove) }), [stored, onlyQuestion, drawnAbove]);
   // A person's message ends with the skills block the window pasted when it
   // was sent: folded behind one quiet line (SkillsLine). An agent's message
   // is shown whole, whatever it says.
-  const skills = useMemo(() => (message.author.kind === 'person' ? splitInboxSkillsBlock(message.body) : null), [message.author.kind, message.body]);
+  const skills = useMemo(() => (isPersonAuthor(message.author) ? splitInboxSkillsBlock(message.body) : null), [message.author.kind, message.body]);
   // A thread started from a PR's page: the PR's details that went after the person's words fold into one line too
   // (`PullDetailsLine`).
-  const pullDetails = useMemo(() => (message.author.kind === 'person' ? splitPullThreadDetails(skills ? skills.before : message.body) : null), [message.author.kind, message.body, skills]);
+  const pullDetails = useMemo(() => (isPersonAuthor(message.author) ? splitPullThreadDetails(skills ? skills.before : message.body) : null), [message.author.kind, message.body, skills]);
   const actionsSent = (sentActions?.length ?? 0) > 0;
   // The other addresses this Inbox advertises: a link at one of them is this Inbox's (threadRefs/text.ts).
   const addresses = useSyncExternalStore(onInboxAddresses, inboxAddresses, inboxAddresses);
   const sent = useMemo(() => {
     const raw = pullDetails ? pullDetails.words : skills ? skills.before : message.body;
-    const unquoted = message.author.kind === 'person' && message.quote ? withoutInboxReplyQuoteLead(raw) : raw;
+    const unquoted = isPersonAuthor(message.author) && message.quote ? withoutInboxReplyQuoteLead(raw) : raw;
     // A mentioned thread is a link to it; the list the agent reads after the words is left out (inbox-thread-mention.ts).
     // An agent's links to threads are drawn as the threads (threadRefs/).
-    const words = message.author.kind === 'person' ? linkInboxThreadMentions(unquoted) : markThreadRefs(unquoted, typeof location === 'undefined' ? 'http://localhost' : location.origin, addresses);
+    const words = isPersonAuthor(message.author) ? linkInboxThreadMentions(unquoted) : markThreadRefs(unquoted, typeof location === 'undefined' ? 'http://localhost' : location.origin, addresses);
     return actionsSent ? withoutInboxActionsSection(words) : words;
   }, [skills, pullDetails, message.body, message.author.kind, message.quote, actionsSent, addresses]);
   const replyParts = useMemo(() => sentReplyParts(message, sent, sentAnswers ?? []), [message, sent, sentAnswers]);
   // The files the reply's feedback names, as links (display only; replyFileLinks.ts).
   // Only the person's own message: an agent's text is drawn as it wrote it, whatever its headings say.
-  const ownReply = message.author.kind === 'person';
+  const ownReply = isPersonAuthor(message.author);
   const replyFileList = ownReply ? replyFiles?.files : undefined;
   const replyPeople = ownReply ? replyFiles?.personMessageIds : undefined;
   // `#Shape` naming a live initiative links to the Board filtered to it (approval "board-hashtags"; display only).
@@ -63,7 +68,13 @@ export function useBodyText({ message, sentActions, sentAnswers, replyFiles, pro
   const wordsText = replyParts ? replyParts.words : sent;
   const restText = replyParts ? replyParts.rest : '';
   const feedback = useMemo(() => (ownReply ? splitReplyFeedback(replyParts ? restText : wordsText) : null), [ownReply, replyParts, restText, wordsText]);
-  const linked = useMemo(() => linkFiles(feedback && !replyParts ? feedback.words : wordsText), [linkFiles, feedback, replyParts, wordsText]);
+  // The person's own words as the store kept them apart at send (`own_words`), when it did and nothing the body
+  // carries is lost by drawing them (`ownWordsShown`): drawn as they are, nothing cut. An older reply has none, and
+  // its words are cut from the body as above; so is a reply whose answers cannot be listed. A skill emoji's reply and
+  // a Grid nudge draw their own words. The feedback and the rest are still read from the body.
+  const ownWords = useMemo(() => ownWordsShown(message, sent, replyParts), [message, sent, replyParts]);
+  const ownLinked = useMemo(() => (ownWords === null ? null : linkInboxThreadMentions(ownWords)), [ownWords]);
+  const linked = useMemo(() => linkFiles(ownLinked ?? (feedback && !replyParts ? feedback.words : wordsText)), [linkFiles, ownLinked, feedback, replyParts, wordsText]);
   // An agent's `:::note path#L…` blocks: the opening line becomes a plain `:::note` (the same lines, so every other
   // block keeps its place) and the block draws as the note's chip and words (`directiveBlock`).
   const noteBlocks = useMemo(() => (contextNotes && message.author.kind === 'agent' ? inboxNoteBlocks(linked) : []), [contextNotes !== undefined, message.author.kind, linked]); // eslint-disable-line react-hooks/exhaustive-deps

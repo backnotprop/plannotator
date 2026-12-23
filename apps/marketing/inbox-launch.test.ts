@@ -82,15 +82,17 @@ describe('Plannotator Inbox launch switch', () => {
   });
 
   test('on: the page, the post and the images are built and linked', async () => {
-    expect(files(join(dist.on, 'assets/inbox')).length).toBe(64);
+    expect(files(join(dist.on, 'assets/inbox')).length).toBe(68);
     const home = inboxLinks(await read(dist.on, 'index.html')).map(text);
-    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), Footer.
-    expect(home).toHaveLength(3);
-    expect([home[0], home[2]]).toEqual(['Inbox', 'Inbox']);
+    // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), the
+    // Inbox section (src/components/landing/InboxSection.astro), Footer.
+    expect(home).toHaveLength(4);
+    expect([home[0], home[3]]).toEqual(['Inbox', 'Inbox']);
     expect(home[1]).toContain('See the Inbox');
+    expect(home[2]).toContain('See the Inbox');
     const inbox = await read(dist.on, 'inbox/index.html');
     expect(inboxLinks(inbox)[0]).toContain('text-foreground font-medium');
-    expect(inbox).toContain('<title>Plannotator Inbox</title>');
+    expect(inbox).toContain('<title>Plannotator Inbox: a decision inbox for your coding agents</title>');
     const og = '<meta property="og:image" content="https://plannotator.ai/assets/inbox/inbox-og.jpg">';
     expect(inbox).toContain(og);
     expect(await read(dist.on, postPath)).toContain(og);
@@ -252,17 +254,85 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
-  // OpenClaw's mascot and Cline's bot are the vendors' own files on the site
+  // OpenClaw's mascot, Kiro's icon and Cline's bot are the vendors' own files on the site
   // and the same artwork in the app.
-  test('the OpenClaw and Cline marks are the Inbox app\'s', async () => {
+  test('the OpenClaw, Kiro and Cline marks are the Inbox app\'s', async () => {
     const assets = join(marketingRoot, 'public/assets');
     const { OPENCLAW_MARK_DATA_URI } = await import('../../packages/ui/components/icons/openclawMark');
     expect((await readFile(join(assets, 'icon-openclaw-mascot.svg'))).toString('base64')).toBe(OPENCLAW_MARK_DATA_URI.split(',')[1]);
+    const { KIRO_MARK_DATA_URI } = await import('../../packages/ui/components/icons/kiroMark');
+    expect((await readFile(join(assets, 'icon-kiro.svg'))).toString('base64')).toBe(KIRO_MARK_DATA_URI.split(',')[1]);
     const { CLINE_BOT_PATHS } = await import('../../packages/ui/components/icons/clineMark');
     for (const file of ['icon-cline-bot-light.svg', 'icon-cline-bot-dark.svg']) {
       const svg = await readFile(join(assets, file), 'utf8');
       for (const d of CLINE_BOT_PATHS) expect(svg, file).toContain(`d="${d}"`);
     }
+  });
+
+  // A ChatGPT dot's face is the line path the Inbox draws for host cloud-dot,
+  // on the overview and on its own page, never the initial a markless agent gets.
+  test('the ChatGPT dot mark is the Inbox app\'s and its pages show it', async () => {
+    const { CHATGPT_DOT_FACE_PATH } = await import('../../packages/ui/components/icons/AgentIcons');
+    for (const page of [agentsPath, 'inbox/agents/chatgpt-dot/index.html']) {
+      expect(await read(dist.on, page), page).toContain(`d="${CHATGPT_DOT_FACE_PATH}"`);
+    }
+  });
+
+  // The Any cloud agent page shows a webhook author the request an Other agent's wake sends. Its headers and its two
+  // bodies, `text` included, must be the ones the Inbox sends for the same thread, so the page can't drift from the code.
+  test("the Any cloud agent page's wake request is the one the Inbox sends", async () => {
+    const cloud = await import('../../packages/core/inbox-cloud');
+    const steps = AGENTS.find((a) => a.slug === 'any-cloud-agent')!.other.find((o) => o.title === 'The wake request')!.steps;
+    const [request, body, testBody] = steps.map((s) => s.code ?? '');
+    for (const [name, value] of Object.entries(cloud.inboxCloudWakeHeaders('other', 'KEY'))) expect(request).toContain(`${name}: ${value}`);
+    const sample = JSON.parse(body!);
+    const wake = { name: sample.agent, thread: sample.thread, items: sample.messages, open: sample.still_open };
+    expect(sample).toEqual(cloud.inboxCloudWakeBody('other', wake));
+    expect(JSON.parse(testBody!)).toEqual(cloud.inboxCloudTestBody('other', 'Nightly fixer'));
+  });
+
+
+  // Mistral Vibe's pixel M is the cells the Inbox draws, never the initial.
+  test('the Mistral Vibe mark is the Inbox app\'s and its pages show it', async () => {
+    const { VIBE_MARK_CELLS } = await import('../../packages/ui/components/icons/AgentIcons');
+    for (const page of [agentsPath, 'inbox/agents/mistral-vibe/index.html']) {
+      const html = await read(dist.on, page);
+      for (const c of VIBE_MARK_CELLS) expect(html, page).toContain(`d="${c.d}"`);
+    }
+  });
+
+  // Codex, Devin, Devin Desktop, DeepSeek Harness and Grok Build: the makers' marks the Inbox draws, never an initial.
+  test('the Codex, Devin, DeepSeek Harness and Grok Build marks are the Inbox app\'s and their pages show them', async () => {
+    const marks = await import('../../packages/ui/components/icons/AgentIcons');
+    const { GROK_BUILD_MASK } = await import('../../packages/ui/components/icons/grokBuildMark');
+    const want: [string, string][] = [
+      ['codex', `d="${marks.OPENAI_KNOT_PATH}"`],
+      ['devin', `d="${marks.DEVIN_MARK_PATH}"`],
+      ['devin-desktop', `d="${marks.DEVIN_MARK_PATH}"`],
+      ['deepseek-harness', `d="${marks.DEEPSEEK_WHALE_PATH}"`],
+      ['grok-build', GROK_BUILD_MASK],
+    ];
+    const overview = await read(dist.on, agentsPath);
+    for (const [slug, mark] of want) {
+      expect(overview, slug).toContain(mark);
+      expect(await read(dist.on, `inbox/agents/${slug}/index.html`), slug).toContain(mark);
+    }
+    for (const file of ['icon-codex-dark.svg', 'icon-codex-light.svg']) {
+      expect(await readFile(join(marketingRoot, 'public/assets', file), 'utf8'), file).toContain(`d="${marks.OPENAI_KNOT_PATH}"`);
+    }
+  });
+
+  // Devin in the cloud and Devin Desktop each link to the other's page.
+  test('the Devin and Devin Desktop pages link to each other', async () => {
+    expect(await read(dist.on, 'inbox/agents/devin/index.html')).toContain('href="/inbox/agents/devin-desktop/"');
+    expect(await read(dist.on, 'inbox/agents/devin-desktop/index.html')).toContain('href="/inbox/agents/devin/"');
+  });
+
+  // An agent with its own page is set up there, not again on the Any MCP agent page.
+  test('the Any MCP agent page names no agent that has its own page', () => {
+    const any = LISTED_AGENTS.find((a) => a.slug === 'other-mcp-agents')!;
+    const words = [any.lede, ...any.setup.map((s) => `${s.do} ${s.see ?? ''}`), ...any.other.map((o) => o.title)].join('\n');
+    for (const agent of LISTED_AGENTS) if (agent !== any) expect(words, agent.name).not.toContain(agent.name);
   });
 
   // Each tier's line on the overview says what every agent in it has. The

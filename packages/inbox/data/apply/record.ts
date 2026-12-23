@@ -1,6 +1,8 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ThreadModel } from '../../api';
 import { splitMessageActions } from '../../actions';
+import { isInboxRunNote } from '@plannotator/core/inbox-run-note';
 
 export type HeldThread = ThreadModel & { applied?: Readonly<Record<string, number>>; sentWith?: Readonly<Record<string, number>>; saved?: Readonly<Record<string, number>> };
 
@@ -9,7 +11,7 @@ export type RecordOutcome = { kind: 'none' } | { kind: 'applied'; model: HeldThr
 const NONE: RecordOutcome = { kind: 'none' };
 const REREAD: RecordOutcome = { kind: 'reread' };
 
-const isAckNote = (m: { author: { kind: string }; ack_of?: string | null }) => m.author.kind === 'person' && typeof m.ack_of === 'string' && m.ack_of !== '';
+const isAckNote = (m: { author: { kind: string }; ack_of?: string | null }) => isPersonAuthor(m.author) && typeof m.ack_of === 'string' && m.ack_of !== '';
 
 export function withQuestion(message: InboxMessageWire, question: InboxQuestion): InboxMessageWire {
   const all = [...(message.questions ?? []), ...(message.actions ?? [])];
@@ -55,9 +57,13 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
   if (event.kind === 'message') {
     const record = event.message;
     if (record.thread_id !== thread.thread_id) return NONE;
-    if (isAckNote(record)) return REREAD;
+    // A replacement could belong in the omitted history. Get the complete
+    // thread before placing it or changing the size of the gap.
+    if (thread.message_window || isAckNote(record)) return REREAD;
     // The Inbox's quiet note to an agent whose questions moved: never listed in the thread (the read leaves it out).
-    if (record.author.kind === 'person' && record.moved_note) return NONE;
+    if (isPersonAuthor(record.author) && record.moved_note) return NONE;
+    // The report of a command the person ran, or a secret they saved: its card shows it (the read leaves it out too).
+    if (isInboxRunNote(record)) return NONE;
     const at = thread.messages.findIndex((m) => m.id === record.id);
     const before = at >= 0 ? thread.messages[at]! : undefined;
     if ((model.applied?.[record.id] ?? -1) >= event.seq) return NONE;
@@ -79,7 +85,7 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
       ...(before?.questions ? { questions: before.questions } : {}),
       ...(before?.actions ? { actions: before.actions } : {}),
       ...(seq === undefined ? {} : { seq }),
-      ...(record.author.kind === 'person' ? { sent_annotations: before?.sent_annotations ?? model.sentWith?.[record.id] ?? 0 } : {}),
+      ...(isPersonAuthor(record.author) ? { sent_annotations: before?.sent_annotations ?? model.sentWith?.[record.id] ?? 0 } : {}),
       ...(before?.ack && record.ack ? { ack: before.ack } : {}),
       // The stored line has no served `open` / `name`: keep the read's (same thread, checked above).
       ...(before?.moved_to && record.moved_to ? { moved_to: before.moved_to } : {}),
@@ -182,7 +188,11 @@ export function reconcileRead(held: HeldThread | undefined, fresh: ThreadModel):
   let messages = read.thread.messages.flatMap((m) => {
     const mine = heldById.get(m.id);
     if (!mine) return keep.has(m.id) ? [] : [m];
-    let out = keep.has(m.id) ? { ...mine, questions: m.questions, actions: m.actions } : m;
+    // Keep the stream's newer words but take the read's questions. Adding
+    // absent keys as undefined would defeat the cache's structural sharing
+    // and redraw the very same message when this late read arrives.
+    let out = keep.has(m.id) ? mine : m;
+    if (out.questions !== m.questions || out.actions !== m.actions) out = { ...out, questions: m.questions, actions: m.actions };
     for (const q of [...(mine.questions ?? []), ...(mine.actions ?? [])]) if (keep.has(`${m.id}/${q.key}`)) out = withQuestion(out, q);
     return [out];
   });

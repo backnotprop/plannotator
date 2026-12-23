@@ -26,6 +26,7 @@
 
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { sniffImageContentType } from "@plannotator/shared/review-image";
 import { isInboxOwnFace, isInboxSetFace, type InboxProjectRepo } from "@plannotator/core/inbox-types";
 import { readCapped } from "./inbox-card-favicons";
@@ -516,7 +517,7 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
         if (upload) return { type: upload.type, body: upload.body, from: "upload" };
       }
       if (use.logo) {
-        const logo = repoLogo(project.root);
+        const logo = (await askFolders([project.root])) ? repoLogos.get(project.root)?.found : repoLogo(project.root);
         if (logo) return { ...logo, from: "repo" };
       }
       if (use.github) {

@@ -8,8 +8,11 @@
  * where the mark cannot say it, and what was carried as counts and file names (on an agent's card its message's, on
  * the person's the agent's next reply's). Words for every mark are built only for the screen reader's description.
  */
-import { firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
-import { isInboxNote, type InboxMessageWire, type InboxQuestion } from '@plannotator/core/inbox-types';
+import { carriesSendSections, firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
+import { inboxPlanDidWords } from '@plannotator/core/inbox-actions';
+import { INBOX_PERMISSION_TERMINAL, inboxPermissionHandoffWords, inboxPermissionSession, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
+import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
+import { inboxLaunchInRex, isInboxNote, type InboxMessageWire, type InboxQuestion, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { actionCardState } from '../actions';
 import { pickWords } from '../components/ReplacedQuestion';
 import { TICK_REST } from './tickBand';
@@ -110,8 +113,8 @@ export function carriedWords(c: Carried): string {
 }
 
 /** A question's mark and the words a person still reads under it: the pick, or the one word its muted mark leaves unclear. */
-function questionCard(q: InboxQuestion): Pick<TickEntry, 'mark' | 'sub' | 'said'> {
-  const words = questionWords(q);
+function questionCard(q: InboxQuestion, handoff?: string): Pick<TickEntry, 'mark' | 'sub' | 'said'> {
+  const words = handoff ?? questionWords(q);
   const open = isOpen(q);
   // Closed with nothing more to say: the muted mark alone says it.
   const sub = open || words === 'Closed' ? null : words;
@@ -170,8 +173,20 @@ const filesOf = (message: InboxMessageWire) => (message.attachments ?? []).map((
 export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: (message: InboxMessageWire) => boolean = () => true): TickEntry[] {
   // The picks each reply sent, by reply.
   const sentBy = new Map<string, InboxQuestion[]>();
+  // A later launch can have a different host. Match the original session even when its
+  // launch note or the reply that carried the answer is hidden in this view.
+  const inRex = new Map<string, boolean>();
+  const handoffs = new Map<InboxQuestion, string>();
   for (const m of messages) {
+    if (m.launch) {
+      const session = inboxLaunchedSession(m);
+      if (session) inRex.set(inboxPermissionSession(session), inboxLaunchInRex(m.launch));
+    }
     for (const q of m.questions ?? []) {
+      if (m.author.kind === 'agent' && m.author.session && isInboxPermissionSession(m.author.session) &&
+          q.state === 'sent' && !q.answer?.skipped && q.answer?.selected[0] === INBOX_PERMISSION_TERMINAL) {
+        handoffs.set(q, inboxPermissionHandoffWords(q.picked_by?.name || 'You', inRex.get(m.author.session) ?? false));
+      }
       if (!q.sent_reply_id || !q.answer) continue;
       const list = sentBy.get(q.sent_reply_id);
       if (list) list.push(q);
@@ -188,25 +203,26 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
   const entries: TickEntry[] = [];
   messages.forEach((message, index) => {
     if (isInboxNote(message) || !drawn(message)) return;
-    if (message.author.kind === 'person') {
-      const typed = skillReactionText(message) ?? firstLine(message.body);
+    if (isPersonAuthor(message.author)) {
+      // A plan card's Start or Send back: what the person did, never the lead line the agent reads.
+      const typed = skillReactionText(message) ?? inboxPlanDidWords(message) ?? firstLine(message.body);
       // A reply that sent picks: what the person typed first, else the pick; which question on the muted line, and the
       // pick there too when words lead. Never the store's "Answered 1 question.".
       const picks = sentBy.get(message.id) ?? [];
       if (picks.length > 0) {
-        const pickLine = picks.map((q) => pickWords(q.answer!)).join(' · ');
+        const pickLine = picks.map((q) => handoffs.get(q) ?? pickWords(q.answer!)).join(' · ');
         const which = `${picks.length === 1 ? 'Your pick for' : 'Your picks for'} ${quoted(picks.map((q) => q.prompt))}`;
         entries.push({ id: message.id, title: typed || pickLine, mark: null, sub: typed ? `${which}: ${pickLine}` : which, said: null, carried: null });
         return;
       }
       const next = nextAgent[index];
       const reply = next ? firstWords(next.body, REPLY_CHARS, REPLY_CHARS * 2) || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
-      entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
+      entries.push({ id: message.id, title: typed || filesOf(message) || (carriesSendSections(message.body) ? 'Your comments' : 'Your message'), mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
       return;
     }
     // The message's question still open, else its first: a message that still asks something shows it, on its tick too.
     const question = message.questions?.find(isOpen) ?? message.questions?.[0];
-    if (question) { entries.push({ id: message.id, title: plainLine(question.prompt), ...questionCard(question), carried: carriedBy(message, 'question') }); return; }
+    if (question) { entries.push({ id: message.id, title: plainLine(question.prompt), ...questionCard(question, handoffs.get(question)), carried: carriedBy(message, 'question') }); return; }
     const action = message.actions?.[0];
     if (action) entries.push({ id: message.id, title: plainLine(action.prompt), ...actionCard(action), carried: carriedBy(message, 'action') });
   });

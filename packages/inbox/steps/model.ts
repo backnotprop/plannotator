@@ -22,9 +22,19 @@ export function shownStepLists(lists: readonly InboxStepsWire[]): InboxStepsWire
   return lists.filter((list) => list.steps.length > 0);
 }
 
-/** The Board card the checklist head's Board icon opens: the first card (the Board's order) that links the thread, not a cancelled one. */
-export function threadBoardCard<T extends { threads: readonly string[]; column: string }>(cards: readonly T[], threadId: string): T | null {
-  return cards.find((card) => card.column !== 'dropped' && card.threads.includes(threadId)) ?? null;
+type BoardCardLike = { threads: readonly string[]; column: string; heard_at: string; agent: { kind: string; session?: string | null } | null };
+
+/**
+ * The Board card the checklist head's Board icon opens: of the cards that link the thread (not a cancelled one), the
+ * card of the session that keeps the checklist (`session`), the one it wrote to last when it has several. A thread can
+ * link several cards (#3113); with no card of that session, the only card that links the thread, else none: the icon
+ * never opens another task's card.
+ */
+export function threadBoardCard<T extends BoardCardLike>(cards: readonly T[], threadId: string, session: string | null): T | null {
+  const linked = cards.filter((card) => card.column !== 'dropped' && card.threads.includes(threadId));
+  const own = session ? linked.filter((card) => card.agent?.kind === 'agent' && card.agent.session === session) : [];
+  if (own.length > 0) return own.reduce((best, card) => (card.heard_at > best.heard_at ? card : best));
+  return linked.length === 1 ? linked[0]! : null;
 }
 
 /**
@@ -114,24 +124,6 @@ export function presenceClass(presence: InboxStepsPresence): string {
 }
 
 /**
- * The plan's mark (Linear's project progress): a ring, and the done share as a wedge inside it. On the foot's button
- * when no step is worked on or waits (fresh, all done), and on each list's head. `path` is null for none done; `full`
- * for all.
- */
-export function pieGeometry(done: number, total: number, size: number): { c: number; r: number; ri: number; path: string | null; full: boolean } {
-  const c = size / 2;
-  const r = c - 0.9;
-  const ri = r - 2;
-  const share = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
-  if (share >= 1) return { c, r, ri, path: null, full: true };
-  if (share <= 0) return { c, r, ri, path: null, full: false };
-  const angle = share * 2 * Math.PI;
-  const x = c + ri * Math.sin(angle);
-  const y = c - ri * Math.cos(angle);
-  return { c, r, ri, path: `M${c} ${c}V${c - ri}A${ri} ${ri} 0 ${share > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}Z`, full: false };
-}
-
-/**
  * The person answered in the thread since a time (`inboxPersonAnsweredSince` over the thread's messages: a reply of
  * theirs or a 👍 Looks good). Where the window has no thread (the intro's picture), nobody answered.
  */
@@ -171,10 +163,4 @@ export function stepsButtonSig(lists: readonly InboxStepsWire[], answeredSince: 
   const shown = stepsButtonList(lists, answeredSince);
   if (!shown) return '';
   return [shown.id, stepsCount(shown).text, stepsButtonMark(shown, answeredSince) ?? 'pie', shown.presence === 'ended' ? 'asof' : '', lists.length].join(':');
-}
-
-/** The waiting step the button's name adds ("; waiting on you: Pick the window"), while its list waits; else "". */
-export function stepsWaitingNameTail(list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>, answeredSince: StepsAnsweredSince = nobodyAnswered): string {
-  const step = stepsListWaits(list, answeredSince) ? list.steps.find((one) => one.status === 'waiting') : undefined;
-  return step ? `; waiting on you: ${step.step}` : '';
 }

@@ -28,6 +28,7 @@
  * Read only while the page is open (usePulls). No new keyboard shortcuts.
  */
 import { reviewBoxPull, type ReviewBoxPull, type ReviewBoxRequest } from '../compose/reviewBox';
+import { reviewBoxOfOpen } from '../compose/reviewWhereModel';
 import { OnThisComputer } from './OnThisComputer';
 import { LocalDiffPane } from './LocalDiffPane';
 import { LocalReview } from './LocalReview';
@@ -36,7 +37,7 @@ import { localOpenKey, type LocalOpen } from './localRoute';
 /** App's Reviews list reads PullsPage's address props through here (localRoute.ts). */
 export { pullsPageAddress } from './localRoute';
 import { forwardRef, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { inboxPullIsOpen, type InboxPull, type InboxPullItem, type InboxPullLink, type InboxPullRiskJudgment, type InboxPullsAnswer, type InboxPullStack, type InboxReviewRow } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullSizeKnown, type InboxPull, type InboxPullItem, type InboxPullLink, type InboxPullRiskJudgment, type InboxPullsAnswer, type InboxPullStack, type InboxReviewRow } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { InboxApiError, inboxApi, type ProjectFolder } from '../api';
 import { Icon } from '../icons';
@@ -44,7 +45,7 @@ import { RefMarkIcon } from '../board/RefMark';
 import { RowAgentTiles } from '../components/RowAgents';
 import { Tip } from '../components/Tip';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
 import { newUuid } from '../uuid';
 import { matchesShortcutBinding, resolveShortcutBindings } from '@plannotator/ui/shortcuts';
@@ -265,7 +266,7 @@ export function PullsPage(given: PullsPageProps) {
     <section ref={col} className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="" data-reviews-picking={picks.view.on ? '' : undefined}>
       {picks.view.on && model && <ReviewsPickBar picks={picks} model={model} phone={phone} onToast={props.onToast} onRan={readAfter.later} onHide={hidePulls} />}
       <div className="ib-lhead" ref={head} hidden={picks.view.on && !!model}>
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1 dir="auto" tabIndex={-1} data-pulls-heading="">
           Reviews
         </h1>
@@ -418,14 +419,15 @@ export function PullsPage(given: PullsPageProps) {
   // A row's uncommitted changes or branch (or the last commit): the review page a PR's Open the diff opens, in the
   // list's place as that one is, with the person's own comments (LocalReview.tsx). A folder's whole work keeps the
   // read-only pane: New review has no folder to send it to.
-  const localPane = localOpen && !localOpen.folder ? (
+  // A worktree's one kind of changes (New review's Branch row) opens the review page too.
+  const localPane = localOpen && (!localOpen.folder || !!localOpen.changes) ? (
     <LocalReview
       key={localOpenKey(localOpen)}
       open={localOpen}
       projectName={props.projectNames.get(localOpen.project) ?? null}
       phone={phone}
       onClose={closeLocal}
-      onSend={props.onReviewLocal ? (comments, opener) => props.onReviewLocal!({ ...(localOpen.branch ? { branch: { name: localOpen.branch, projectId: localOpen.project } } : { project: localOpen.project, changes: localOpen.changes === 'last' ? 'last' : 'uncommitted' }), ...(comments.count > 0 ? { comments } : {}) }, opener) : undefined}
+      onSend={props.onReviewLocal ? (comments, opener) => props.onReviewLocal!(reviewBoxOfOpen(localOpen, comments), opener) : undefined}
     />
   ) : localOpen ? (
     <LocalDiffPane
@@ -478,7 +480,7 @@ export function ReviewsOff({ phone, onSettings }: { phone: boolean; onSettings: 
     <>
       <section className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-reviews-off="">
         <div className="ib-lhead">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 dir="auto" tabIndex={-1}>
             Reviews
           </h1>
@@ -864,9 +866,13 @@ function Layer({ layer, stack, next, now, layerRisk, layerFailed, onReview }: { 
             </span>
           ) : (
             <>
-              <span className="ib-add">+{formatCount(layer.additions)}</span>
-              <span className="ib-del">−{formatCount(layer.deletions)}</span>
-              <span>{plural(layer.files, 'file')}</span>
+              {inboxPullSizeKnown(layer) && (
+                <>
+                  <span className="ib-add">+{formatCount(layer.additions)}</span>
+                  <span className="ib-del">−{formatCount(layer.deletions)}</span>
+                  <span>{plural(layer.files, 'file')}</span>
+                </>
+              )}
               {checks && (
                 <span className="ib-pr-checks" data-checks={layer.checks}>
                   <Icon name={layer.checks === 'success' ? 'check' : layer.checks === 'failure' ? 'x' : 'clock'} size={12} />

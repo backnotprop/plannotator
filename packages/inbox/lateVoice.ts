@@ -7,6 +7,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 export interface LateVoiceMiss {
   retry: (() => void) | null;
+  discard?: () => void;
 }
 
 export const LATE_VOICE_MISSED = 'Dictation failed, so those words are not in the reply.';
@@ -18,8 +19,8 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export function noteLateVoiceMiss(threadId: string, retry: (() => void) | null): void {
-  misses.set(threadId, { retry });
+export function noteLateVoiceMiss(threadId: string, retry: (() => void) | null, discard?: () => void): void {
+  misses.set(threadId, { retry, discard });
   for (const listener of listeners) listener();
 }
 
@@ -32,4 +33,16 @@ export const lateVoiceMissOf = (threadId: string): LateVoiceMiss | null => misse
 export function useLateVoiceMiss(threadId: string): LateVoiceMiss | null {
   const read = useCallback(() => lateVoiceMissOf(threadId), [threadId]);
   return useSyncExternalStore(subscribe, read, read);
+}
+
+/** Older linked Inboxes cannot save drafts. Keep their words until the box takes or discards them. */
+export function createHeldVoice(unsavedChanged: () => void) {
+  const heldVoice = new Map<string, { words: string; landed?: () => void }[]>();
+  function takeHeldVoiceWords(threadId: string): string[] {
+    const words = heldVoice.get(threadId) ?? [];
+    if (heldVoice.delete(threadId)) unsavedChanged();
+    for (const item of words) item.landed?.();
+    return words.map(item => item.words);
+  }
+  return { heldVoice, takeHeldVoiceWords };
 }

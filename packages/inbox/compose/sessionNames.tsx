@@ -12,7 +12,6 @@ import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-c
 import type { InboxAgent, InboxAgentsGroup } from '@plannotator/core/inbox-types';
 import { agentOwnName } from '../agents/model';
 import { agentIsNamed, useInboxAgentsWho } from '../agentsList';
-import { usePictureWorld } from '../pictureWorld';
 import { hostLabel, type ComposeTarget } from './model';
 
 type Named = Pick<ComposeTarget, 'session' | 'host' | 'label' | 'runtime'>;
@@ -45,10 +44,7 @@ export const sessionNameAfter = (target: Named & Pick<ComposeTarget, 'project'>)
  * ended or not: `useInboxAgentsWho`), never for a poll, so New message is not drawn again on every agents read.
  */
 export function useSessionNames(): (target: Named) => string | null {
-  // In a picture (pictureWorld.ts): its own agents, the person's never read.
-  const world = usePictureWorld();
-  const who = useInboxAgentsWho(!world);
-  const agents = world ? world.agents : who;
+  const agents = useInboxAgentsWho(true);
   const cache = useMemo(() => new Map<string, string | null>(), [agents]);
   return useCallback(
     (target: Named) => {

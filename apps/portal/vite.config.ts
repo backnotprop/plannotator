@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import pkg from '../../package.json';
 import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from '../../packages/core/favicon';
+import { lazyPartsPlugin } from './lazyImports';
 
 function faviconPlugin(): Plugin {
   return {
@@ -20,8 +21,8 @@ function faviconPlugin(): Plugin {
       });
     },
     generateBundle() {
-      // The .ico is what the page links (the tab takes its hand-pixelled 16 or
-      // 32 frame); favicon.png stays for anything that still links that URL.
+      // The .ico is what the page links (the tab takes its 16 or 32 frame);
+      // favicon.png stays for anything that still links that URL.
       this.emitFile({
         type: 'asset',
         fileName: 'favicon.ico',
@@ -44,7 +45,8 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
-  plugins: [faviconPlugin(), react(), tailwindcss()],
+  // The plan page's and the Viewer's parts load on first use here (see ./lazyImports.ts).
+  plugins: [lazyPartsPlugin(path.resolve(__dirname, '../..')), faviconPlugin(), react(), tailwindcss()],
   resolve: {
     alias: {
       // Drop the dead Oniguruma WASM (~622 KB base64). See

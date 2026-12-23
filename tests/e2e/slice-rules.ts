@@ -8,7 +8,7 @@
  * that match no spec today are fine: a rule may name a spec a pending PR adds.
  *
  * The slice is a net under a PR, not the proof: the whole suite still runs on
- * main every two hours (inbox-e2e.yml), and its blame job names the merge
+ * main in the heavy run (heavy.yml), and e2e-blame.yml names the merge
  * that turned main red. Keep rules short and by name where the specs are
  * named by area; never list one spec per source file here.
  */
@@ -50,11 +50,17 @@ export const SLICE_NO_BROWSER: { paths: string[]; why: string }[] = [
  */
 export const SLICE_SMOKE: Record<string, string[]> = {
   inbox: ['inbox-order.spec.ts', 'inbox-thread-foot.spec.ts', 'inbox-new-message.spec.ts'],
+  // Code review inside the Inbox renders the shared review parts (DecisionControl, the diff, the file tree) in a
+  // window of its own: #4878 changed DecisionControl and broke this spec while the other smoke sets passed.
+  inboxReview: ['inbox-code-review.spec.ts'],
   review: ['review-file-list-stays-put.spec.ts', 'review-sidebar.spec.ts'],
   annotate: ['annotate-send-failure.spec.ts', 'config-file-render.spec.ts'],
   plan: ['plan-linked-doc-drafts.spec.ts', 'plan-lazy-chunk-failure.spec.ts'],
 };
 const ALL_APPS = Object.keys(SLICE_SMOKE);
+
+/** The shared UI every surface renders: its components, hooks and themes. A change there runs one smoke set per surface, closer rules or not. */
+export const SHARED_UI_PATHS = ['packages/ui/components/**', 'packages/ui/hooks/**', 'packages/ui/themes/**', 'packages/ui/*.css'];
 
 /** A changed tests/e2e helper imported by more specs than this counts as shared harness: the smoke sets, not every importer. */
 export const SLICE_HELPER_FANOUT = 25;
@@ -232,6 +238,12 @@ export const SLICE_RULES: SliceRule[] = [
     paths: ['packages/server/inbox-launch*', 'packages/inbox/components/Launch*'],
     specs: ['inbox-launch-*.spec.ts', 'inbox-remote-launch-picker.spec.ts'],
   },
+  {
+    name: 'Inbox: the rolling lines',
+    stopgap: true,
+    paths: ['packages/server/inbox-run-steps*', 'packages/server/inbox-outside-steps*', 'packages/server/inbox-machine-run-steps*', 'packages/core/inbox-run-step*', 'packages/inbox/data/runSteps*', 'apps/hook/hooks/mod/run-steps*'],
+    specs: ['inbox-rolling-lines.spec.ts', 'inbox-outside-line.spec.ts', 'inbox-linked-live-steps.spec.ts'],
+  },
   { name: 'Inbox: board', stopgap: true, paths: ['packages/inbox/board/**'], specs: ['inbox-board*.spec.ts'] },
   {
     name: 'Inbox: machines, phones and accounts',
@@ -261,7 +273,7 @@ export const SLICE_RULES: SliceRule[] = [
     ],
     specs: ['inbox-machines.spec.ts', 'inbox-machine-update.spec.ts', 'inbox-phones.spec.ts', 'inbox-accounts*.spec.ts', 'inbox-snooze-machines.spec.ts', 'inbox-reply-drafts-machines.spec.ts', 'inbox-machines-agent-read.spec.ts', 'inbox-cloud-*.spec.ts', 'inbox-routines-machines.spec.ts', 'inbox-artifact-pins-machines.spec.ts', 'inbox-linked-reads-machines.spec.ts', 'inbox-canvas-machines.spec.ts'],
   },
-  { name: 'Inbox: guided reviews', stopgap: true, paths: ['packages/inbox/guide/**', 'packages/server/inbox-guides*'], specs: ['inbox-guides.spec.ts', 'inbox-request-guide.spec.ts'] },
+  { name: 'Inbox: guided reviews', stopgap: true, paths: ['packages/inbox/guide/**', 'packages/server/inbox-guides*'], specs: ['inbox-guides.spec.ts', 'inbox-request-guide.spec.ts', 'inbox-guide-j-unfolds.spec.ts'] },
   { name: 'Inbox: Ask window', stopgap: true, paths: ['packages/inbox/ask/**', 'packages/server/inbox-ask*'], specs: ['inbox-ask-window.spec.ts', 'inbox-reask.spec.ts'] },
   { name: 'Inbox: search', stopgap: true, paths: ['packages/inbox/search/**'], specs: ['inbox-search*.spec.ts', 'inbox-feedback-search*.spec.ts'] },
   {
@@ -288,6 +300,9 @@ export const SLICE_RULES: SliceRule[] = [
       'inbox-undelivered.spec.ts',
     ],
   },
+
+  // --- Shared UI: one smoke set per surface, also when a closer rule matched (a question card change still runs them) ---
+  { name: 'shared UI (every surface renders it)', paths: SHARED_UI_PATHS, smoke: ALL_APPS },
 
   // --- Shared code: the smoke sets, for a path no rule above matched ---
   {

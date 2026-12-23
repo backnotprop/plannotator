@@ -20,6 +20,7 @@ import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { INBOX_SESSION_ID_PATTERN, isInboxId } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { createInboxFarSessions } from "./inbox-far-sessions";
 import { OUTBOX_KEEP_NOTICE_MS } from "./inbox-outbox";
 
 /** One wake a linked machine handed this Inbox for one of its sessions. */
@@ -77,8 +78,8 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   const tagged = c.tagged as { owner?: unknown } | undefined;
   if (tagged && named(tagged.owner)) out.tagged = { owner: named(tagged.owner)! };
   if (flag(c.added)) out.added = true;
-  const handoff = c.handoff as { from?: unknown } | undefined;
-  if (handoff && named(handoff.from)) out.handoff = { from: named(handoff.from)! };
+  const handoff = c.handoff as { from?: unknown; no_note?: unknown } | undefined;
+  if (handoff && named(handoff.from)) out.handoff = { from: named(handoff.from)!, ...(flag(handoff.no_note) ? { no_note: true as const } : {}) };
   const away = c.handed_away as { to?: unknown } | undefined;
   if (away && named(away.to)) out.handed_away = { to: named(away.to)! };
   if (Array.isArray(c.also_tagged)) {
@@ -129,12 +130,14 @@ function farWakeContext(raw: unknown): InboxWakeContext | null {
   return out;
 }
 
-export function createInboxFarWakes(options: { dataDir: string; now?: () => Date }) {
+/** `hostOf`: the host this computer knows its own session by, for a wake whose sender does not know it. */
+export function createInboxFarWakes(options: { dataDir: string; now?: () => Date; hostOf?: (session: string) => string | null }) {
   const now = () => options.now?.() ?? new Date();
   const dir = join(options.dataDir, "inbox");
   const file = join(dir, "far-wakes.jsonl");
   const wakes = new Map<string, FarWake>();
   const listeners = new Set<(session: string) => void>();
+  const sessions = createInboxFarSessions(dir, () => now().getTime());
 
   let lines = 0;
   try {
@@ -176,10 +179,11 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   /** `POST far-wake` from `machine` (its token said so): kept once per reply and session. */
   const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean } => {
     if (!MACHINE_ID.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.");
-    const { reply_id, thread_id, session, host } = body;
+    const { reply_id, thread_id, session, host: said } = body;
     if (!isInboxId("msg", reply_id) || !isInboxId("msg", thread_id)) throw new InboxError("validation_error", "reply_id and thread_id: message ids.", { field: "reply_id" });
     if (typeof session !== "string" || !INBOX_SESSION_ID_PATTERN.test(session)) throw new InboxError("validation_error", "session: a session id.", { field: "session" });
-    if (host !== null && host !== undefined && (typeof host !== "string" || host.length > 64)) throw new InboxError("validation_error", "host: a string.", { field: "host" });
+    if (said !== null && said !== undefined && (typeof said !== "string" || said.length > 64)) throw new InboxError("validation_error", "host: a string.", { field: "host" });
+    const host = said || (options.hostOf?.(session) ?? null);
     const key = keyOf(machine, reply_id, session);
     const known = wakes.get(key);
     // Taken back on the thread's computer before the session took it: it is not handed.
@@ -191,11 +195,14 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
     // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
     if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
-    save({ v: 1, machine, reply_id, thread_id, session, host: typeof host === "string" ? host : null, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
+    save({ v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
+    sessions.note(session, host);
     for (const listener of listeners) listener(session);
     return { kept: true };
   };
 
+  /** The linked computers' threads of `session`'s own that woke it, as far back as the file keeps them: not ones it was only tagged in. */
+  const threadsOf = (session: string): { machine: string; thread_id: string }[] => [...wakes.values()].filter((w) => w.session === session && !w.withdrawn && !w.command.tagged).map(({ machine, thread_id }) => ({ machine, thread_id }));
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] =>
     [...wakes.values()].filter((w) => w.session === session && !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
@@ -237,7 +244,13 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
 
   return {
     receive,
+    /** `session` wrote in a linked computer's thread, from `folder`. */
+    noteWriter: sessions.note,
+    writer: sessions.get,
+    /** Every session of `host` that wrote in a linked computer's thread or was handed a wake from one. */
+    sessionsOf: (host: string): Set<string> => new Set([...sessions.ofHost(host), ...[...wakes.values()].filter((w) => w.host === host).map((w) => w.session)]),
     pendingFor,
+    threadsOf,
     delivered,
     placeOf,
     find,

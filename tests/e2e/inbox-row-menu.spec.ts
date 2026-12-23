@@ -107,7 +107,8 @@ test('a right-click opens the menu without opening the thread; Copy link copies 
   await expect(row).toBeVisible();
   await row.click({ button: 'right' });
   await expect(menu(page)).toBeVisible();
-  await expect(menu(page).getByRole('menuitem')).toHaveText(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (inbox-thread-tags.spec.ts).
+  await expect(menu(page).getByRole('menuitem')).toHaveText(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   await expect(page.locator(`[data-row="${threads.search}"]`)).toHaveAttribute('data-menu', '');
   expect(page.url()).not.toContain('thread=');
   await shot(page, '01-menu-light.png');
@@ -140,7 +141,8 @@ test('the keyboard: Shift+F10 on a focused row opens the menu, Escape and Tab gi
   await expect(menu(page)).toBeFocused();
   await page.keyboard.press('ArrowDown');
   // The first item first: Open in its own tab (Open to the side is offered only with a thread open), then Select
-  // (approval "inbox-multi-select"), Star thread, Add to Priority, Add tag, Copy thread and Copy link.
+  // (approval "inbox-multi-select"), Star thread, Add to Priority, Copy thread and Copy link (no Add tag until the
+  // person uses tags).
   await expect(menu(page).getByRole('menuitem').first()).toBeFocused();
   await expect(menu(page).getByRole('menuitem', { name: 'Open in its own tab' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -149,8 +151,6 @@ test('the keyboard: Shift+F10 on a focused row opens the menu, Escape and Tab gi
   await expect(menu(page).getByRole('menuitem', { name: 'Star thread' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-row-action="priority-add"]')).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.locator('[data-add-tag-item]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   // "Rename thread…" leads the copies.
   await expect(page.locator('[data-row-action="rename"]')).toBeFocused();
@@ -187,18 +187,15 @@ test('focus held elsewhere (Search): Escape and Copy put it on the row, not back
   await expect(rowButton(page, threads.search)).toHaveAttribute('aria-keyshortcuts', 'Shift+F10');
 });
 
-test('Mark read from the menu reads the row in place with its toast; the list’s next tidy moves it to Quiet', async () => {
+test('Mark read from the menu reads the row in place with its toast', async () => {
   const { page, threads } = world;
   await rowButton(page, threads.news).click({ button: 'right' });
   await page.locator('[data-row-action="read"]').click();
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Marked read');
   await expect(toast).toContainText('Nightly is green');
-  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, not bold; no Quiet yet.
+  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, not bold.
   await expect(rowButton(page, threads.news)).not.toHaveClass(/\bib-u\b/);
-  await expect(page.locator('[data-section-id="quiet"]')).toHaveCount(0);
-  await page.locator('[data-list-refresh]').click();
-  await expect(page.locator('[data-section-id="quiet"]')).toBeVisible();
 });
 
 test('Archive from the menu takes the row out of the list at once with the Archived toast, and Undo puts it back in its slot; dark look', async () => {

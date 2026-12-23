@@ -33,7 +33,7 @@ function calls() {
     line: 'on',
     playing: false,
     onPlay: () => seen.push('play'),
-    onTurnOnNotifications: () => seen.push('turn-on-notifications'),
+    onTurnOnNotifications: () => void seen.push('turn-on-notifications'),
     onKeep: () => seen.push('keep'),
     onTurnOff: () => seen.push('off'),
   };

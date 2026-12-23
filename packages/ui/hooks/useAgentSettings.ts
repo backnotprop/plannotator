@@ -64,6 +64,11 @@ export const DEFAULT_PI_THINKING = 'medium';
 // as OpenCode/Pi.
 export const DEFAULT_COPILOT_MODEL = '';
 
+// Antigravity: '' is "Antigravity's own default" for both its model and its
+// effort; the ids otherwise come from its ACP session (acp-review.ts).
+export const DEFAULT_ANTIGRAVITY_MODEL = '';
+export const DEFAULT_ANTIGRAVITY_EFFORT = '';
+
 // Guide-scoped marker-engine defaults — same isolation rationale as
 // DEFAULT_GUIDE_CLAUDE_EFFORT above (a guide's Cursor/OpenCode/Pi model must
 // not silently change the next Cursor/OpenCode/Pi code review, and vice
@@ -110,9 +115,16 @@ interface CopilotSection {
   model: string; // '' (default) or a model id from `copilot help config`
 }
 
+// Antigravity (review only): a model and an effort, both as its ACP session
+// names them; '' is its own default.
+interface AntigravitySection {
+  model: string;
+  effort: string;
+}
+
 export type AgentMode = 'review' | 'guide';
 export type AgentEngine = 'claude' | 'codex';
-export type ReviewEngine = AgentEngine | 'cursor' | 'opencode' | 'pi' | 'copilot';
+export type ReviewEngine = AgentEngine | 'cursor' | 'opencode' | 'pi' | 'copilot' | 'antigravity';
 
 interface AgentSettingsState {
   selectedMode?: AgentMode;
@@ -130,6 +142,7 @@ interface AgentSettingsState {
   opencode: OpencodeSection;
   pi: PiSection;
   copilot: CopilotSection;
+  antigravity: AntigravitySection;
   guideClaude: ClaudeSection;
   guideCodex: CodexSection;
   // Guide-scoped marker-engine settings — kept separate from cursor/opencode/pi
@@ -143,7 +156,7 @@ interface AgentSettingsState {
 }
 
 const BUILTIN_DEFAULT_PROFILE = 'builtin:default';
-const REVIEW_ENGINES: ReviewEngine[] = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'copilot'];
+const REVIEW_ENGINES: ReviewEngine[] = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'copilot', 'antigravity'];
 
 const initialState: AgentSettingsState = {
   selectedMode: 'review',
@@ -155,6 +168,7 @@ const initialState: AgentSettingsState = {
     opencode: BUILTIN_DEFAULT_PROFILE,
     pi: BUILTIN_DEFAULT_PROFILE,
     copilot: BUILTIN_DEFAULT_PROFILE,
+    antigravity: BUILTIN_DEFAULT_PROFILE,
   },
   guideEngine: 'claude',
   claude: { model: DEFAULT_CLAUDE_MODEL, perModel: {} },
@@ -163,6 +177,7 @@ const initialState: AgentSettingsState = {
   opencode: { model: DEFAULT_OPENCODE_MODEL },
   pi: { model: DEFAULT_PI_MODEL, thinking: DEFAULT_PI_THINKING },
   copilot: { model: DEFAULT_COPILOT_MODEL },
+  antigravity: { model: DEFAULT_ANTIGRAVITY_MODEL, effort: DEFAULT_ANTIGRAVITY_EFFORT },
   guideClaude: { model: DEFAULT_GUIDE_CLAUDE_MODEL, perModel: {} },
   guideCodex: { model: DEFAULT_GUIDE_CODEX_MODEL, perModel: {} },
   guideCursor: { model: DEFAULT_GUIDE_CURSOR_MODEL },
@@ -192,6 +207,7 @@ function parseReviewEngine(value: unknown): ReviewEngine {
   if (value === 'opencode') return 'opencode';
   if (value === 'pi') return 'pi';
   if (value === 'copilot') return 'copilot';
+  if (value === 'antigravity') return 'antigravity';
   return parseEngine(value);
 }
 
@@ -239,6 +255,10 @@ function readCookie(): AgentSettingsState {
       },
       copilot: {
         model: typeof parsed.copilot?.model === 'string' ? parsed.copilot.model : DEFAULT_COPILOT_MODEL,
+      },
+      antigravity: {
+        model: typeof parsed.antigravity?.model === 'string' ? parsed.antigravity.model : DEFAULT_ANTIGRAVITY_MODEL,
+        effort: typeof parsed.antigravity?.effort === 'string' ? parsed.antigravity.effort : DEFAULT_ANTIGRAVITY_EFFORT,
       },
       guideClaude: parseModelSection(parsed.guideClaude, DEFAULT_GUIDE_CLAUDE_MODEL),
       guideCodex: parseModelSection(parsed.guideCodex, DEFAULT_GUIDE_CODEX_MODEL),
@@ -401,6 +421,14 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
     setState((s) => ({ ...s, copilot: { ...s.copilot, model } }));
   }, []);
 
+  const setAntigravityModel = useCallback((model: string) => {
+    setState((s) => ({ ...s, antigravity: { ...s.antigravity, model } }));
+  }, []);
+
+  const setAntigravityEffort = useCallback((effort: string) => {
+    setState((s) => ({ ...s, antigravity: { ...s.antigravity, effort } }));
+  }, []);
+
   /**
    * Write a Codex setting for the model the picker SHOWS. When resolution
    * replaced a stale saved model with a different one, the section is re-keyed
@@ -508,6 +536,7 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
       opencode: state.opencode.model,
       pi: state.pi.model,
       copilot: state.copilot.model,
+      antigravity: state.antigravity.model,
       guideClaude: state.guideClaude.model,
       guideCodex: state.guideCodex.model,
       guideCursor: state.guideCursor.model,
@@ -529,6 +558,7 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
     piModel: state.pi.model,
     piThinking: state.pi.thinking,
     copilotModel: state.copilot.model,
+    antigravityEffort: state.antigravity.effort,
     guideClaudeModel,
     guideClaudeEffort,
     guideCodexModel,
@@ -552,6 +582,8 @@ export function useAgentSettings(catalogs?: ModelCatalogs) {
     setPiModel,
     setPiThinking,
     setCopilotModel,
+    setAntigravityModel,
+    setAntigravityEffort,
     setGuideClaudeModel,
     setGuideClaudeEffort,
     setGuideCodexModel,

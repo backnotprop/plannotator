@@ -41,12 +41,14 @@ export const Callout: React.FC<CalloutProps> = ({
   return (
     <div
       className={`${containerClassName} relative [overflow-wrap:anywhere]`}
+      // Reads in its body's direction (the kind word's own `dir` keeps it out of the choice), as AlertBlock does.
+      dir="auto"
       data-block-id={blockId}
       data-block-type={blockType}
       {...kindAttr}
       {...sourceLineAttrs(sourceBlock)}
     >
-      <div className={`${blockType}-title text-xs font-semibold uppercase tracking-wide mb-1`}>
+      <div className={`${blockType}-title text-xs font-semibold uppercase tracking-wide mb-1`} dir="auto">
         {kind}
       </div>
       {renderProseBody({

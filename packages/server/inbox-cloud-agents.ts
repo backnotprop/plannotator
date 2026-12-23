@@ -4,17 +4,20 @@ import { join } from "node:path";
 import {
   INBOX_CLOUD_PRESET_NAMES,
   inboxCloudAnswer,
+  inboxCloudPresetRole,
   inboxCloudPresetWakes,
   inboxCloudRelayHost,
   inboxCloudSetup,
   inboxCloudStatusWords,
   inboxCloudTestBody,
+  inboxCloudWakeAddress,
   INBOX_CLOUD_PLACES_DIR,
   isInboxCloudPreset,
   isInboxCloudSession,
   type InboxCloudAgentView,
   type InboxCloudLink,
   type InboxCloudPreset,
+  type InboxCloudRole,
   type InboxCloudSetup,
 } from "@plannotator/core/inbox-cloud";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
@@ -43,6 +46,13 @@ export interface InboxCloudAgent {
   device_id?: string;
   relay?: boolean;
   connected_at?: string | null;
+  /**
+   * Started by the person's own start command for one thread (inbox-own-start.ts): its pairing reaches that thread only
+   * (inbox-agent-door.ts), it is never listed in Settings → Cloud agents, and it is removed when that start ends.
+   */
+  started?: { thread_id: string; start: string };
+  /** What it is to the person, from its kind when paired (core `inboxCloudPresetRole`): `assistant` passes their words on. */
+  role?: InboxCloudRole;
 }
 
 export type InboxCloudWakeAgent = InboxCloudAgent & { url: string; key: string };
@@ -63,18 +73,33 @@ export function readCloudAgents(dataDir: string): InboxCloudAgent[] {
   if (!existsSync(path)) return [];
   try {
     const file = JSON.parse(readFileSync(path, "utf8")) as Partial<CloudAgentsFile>;
-    return (Array.isArray(file.agents) ? file.agents : []).filter(
-      (agent): agent is InboxCloudAgent => !!agent && isInboxCloudSession(agent.session) && isInboxCloudPreset(agent.preset) && (agent.url === null || typeof agent.url === "string") && (agent.key === null || typeof agent.key === "string"),
-    );
+    return (Array.isArray(file.agents) ? file.agents : [])
+      .filter(
+        (agent): agent is InboxCloudAgent => !!agent && isInboxCloudSession(agent.session) && isInboxCloudPreset(agent.preset) && (agent.url === null || typeof agent.url === "string") && (agent.key === null || typeof agent.key === "string"),
+      )
+      .map((agent) => withRole(agent));
   } catch {
     return [];
   }
+}
+
+/** Its role is its kind's (core `inboxCloudPresetRole`), whatever the file says: an edited file never makes another kind the person's assistant. */
+function withRole(agent: InboxCloudAgent): InboxCloudAgent {
+  const { role: _written, ...rest } = agent;
+  const role = inboxCloudPresetRole(agent.preset);
+  return role ? { ...rest, role } : rest;
 }
 
 function writeCloudAgents(dataDir: string, agents: InboxCloudAgent[]): void {
   const file: CloudAgentsFile = { v: 1, agents };
   writeAgentFileAtomic(cloudAgentsPath(dataDir), `${JSON.stringify(file, null, 2)}\n`, 0o600);
 }
+
+// The key goes only to the maker's own API; plain http is this computer's loopback (cloudWebhookUrl), as for every kind.
+const MAKER_ADDRESS = {
+  capy: /^https:\/\/api\.capy\.ai\/api\/v1\/threads\/[A-Za-z0-9_-]{1,128}\/message$/,
+  manus: /^https:\/\/api\.manus\.ai\/v2\/task\.sendMessage\?task_id=[A-Za-z0-9_-]{1,128}$/,
+};
 
 export function cloudWebhookUrl(value: unknown): URL | null {
   if (typeof value !== "string") return null;
@@ -185,10 +210,12 @@ export function createInboxCloudAgents(options: {
     throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} has no wake address: it checks for your messages itself.`, "url");
   };
 
-  const webhookOf = (body: Record<string, unknown>, required: boolean): { url: string; key: string } | null => {
+  const webhookOf = (preset: InboxCloudPreset, body: Record<string, unknown>, required: boolean): { url: string; key: string } | null => {
     const given = (typeof body.url === "string" && body.url.trim() !== "") || (typeof body.key === "string" && body.key.trim() !== "");
     if (!given && !required) return null;
-    const url = cloudWebhookUrl(body.url);
+    const url = cloudWebhookUrl(typeof body.url === "string" ? inboxCloudWakeAddress(preset, body.url) : body.url);
+    if (preset === "capy" && !(url && (MAKER_ADDRESS.capy.test(url.href) || url.protocol === "http:"))) throw new CloudAgentError("validation_error", "Paste the thread id.", "url");
+    if (preset === "manus" && !(url && (MAKER_ADDRESS.manus.test(url.href) || (url.protocol === "http:" && url.searchParams.get("task_id"))))) throw new CloudAgentError("validation_error", "Paste the task id.", "url");
     if (!url) throw new CloudAgentError("validation_error", "Paste the routine's webhook address (it starts with https://).", "url");
     const key = cloudKey(body.key);
     if (!key) throw new CloudAgentError("validation_error", "Paste the routine's key.", "key");
@@ -210,7 +237,7 @@ export function createInboxCloudAgents(options: {
     if (!isInboxCloudPreset(body.preset)) throw new CloudAgentError("validation_error", "Pick what kind of agent it is.", "preset");
     const preset = body.preset;
     if (!inboxCloudPresetWakes(preset) && (body.url != null || body.key != null)) refuseWake(preset);
-    const webhook = webhookOf(body, false);
+    const webhook = webhookOf(preset, body, false);
     const at = now().toISOString();
     const minted = await mintPairing(name, preset);
     const agent: InboxCloudAgent = {
@@ -226,9 +253,39 @@ export function createInboxCloudAgents(options: {
       ...(minted.device_id ? { device_id: minted.device_id } : {}),
       relay: minted.relay,
       connected_at: null,
+      ...(inboxCloudPresetRole(preset) ? { role: inboxCloudPresetRole(preset)! } : {}),
     };
     save([...agents, agent]);
     return { agent, pairing: minted.pairing, setup: minted.setup };
+  };
+
+  /**
+   * A pairing for one start of the person's own command (inbox-own-start.ts): an agent of its own, named after the
+   * entry, kept out of Settings → Cloud agents. `thread_id` is filled once the thread is written (`startedFor`).
+   */
+  const pairStarted = async (name: string): Promise<{ agent: InboxCloudAgent; pairing: string | null }> => {
+    const minted = await mintPairing(name, "other");
+    const agent: InboxCloudAgent = {
+      session: `cloud.${randomBytes(6).toString("hex")}`,
+      name,
+      preset: "other",
+      url: null,
+      key: null,
+      project_id: null,
+      created_at: now().toISOString(),
+      key_set_at: null,
+      key_rejected_at: null,
+      ...(minted.device_id ? { device_id: minted.device_id } : {}),
+      relay: minted.relay,
+      connected_at: null,
+      started: { thread_id: "", start: name },
+    };
+    save([...agents, agent]);
+    return { agent, pairing: minted.pairing };
+  };
+
+  const startedFor = (session: string, threadId: string, projectId: string) => {
+    save(agents.map((candidate) => (candidate.session === session && candidate.started ? { ...candidate, project_id: projectId, started: { ...candidate.started, thread_id: threadId } } : candidate)));
   };
 
   const repair = async (session: string): Promise<{ agent: InboxCloudAgent; pairing: string | null; setup: InboxCloudSetup | null }> => {
@@ -244,7 +301,7 @@ export function createInboxCloudAgents(options: {
   const setWake = (session: string, body: Record<string, unknown>): InboxCloudAgent => {
     const agent = find(session);
     if (!inboxCloudPresetWakes(agent.preset)) refuseWake(agent.preset);
-    const webhook = webhookOf(body, true)!;
+    const webhook = webhookOf(agent.preset, body, true)!;
     const next = { ...agent, url: webhook.url, key: webhook.key, key_set_at: now().toISOString(), key_rejected_at: null };
     save(agents.map((candidate) => (candidate.session === session ? next : candidate)));
     return next;
@@ -300,12 +357,16 @@ export function createInboxCloudAgents(options: {
       case "rate_limited":
         return { started: false, words: `The routine is at its hourly limit. Try again in ${Math.max(1, Math.round(answer.wait_ms / 60_000))} min.` };
       default:
-        return { started: false, words: `No run started: ${inboxCloudStatusWords(answer.status)}.` };
+        return { started: false, words: `No run started: ${inboxCloudStatusWords(answer.status, agent.preset)}.` };
     }
   };
 
   return {
     list: () => agents,
+    /** The agents Settings → Cloud agents lists: never one an own start made (`started`). */
+    listed: () => agents.filter((agent) => !agent.started),
+    pairStarted,
+    startedFor,
     agent: (session: string) => agents.find((agent) => agent.session === session) ?? null,
     byDevice: (deviceId: string) => agents.find((agent) => agent.device_id === deviceId) ?? null,
     view,

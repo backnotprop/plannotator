@@ -3,6 +3,7 @@
  * says, and how a thread too long for the rail merges neighbours. The DOM half is packages/inbox/threadTickRail.test.tsx.
  */
 import { expect, test } from 'bun:test';
+import { INBOX_PERMISSION_TERMINAL, inboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import { drawnMessages } from './drawnMessages';
 import { carriedWords, mergedMark, mergedWords, mergeTicks, railLayout, readingEntry, threadTickEntries, tickLength, TICK_MAX, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
@@ -18,6 +19,25 @@ function ask(messageId: string, prompt: string, extra: Partial<InboxQuestion> = 
 }
 const picked = (q: InboxQuestion, choice: string, replyId: string): InboxQuestion => ({ ...q, state: 'sent', sent_reply_id: replyId, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [choice] } as never });
 
+test('a permission handoff names its own host on the card, on a voiced tick, and on a visible answer', () => {
+  const launch = (session: string, refused = false) => msg('start-' + session, PERSON, 'Check the build.', {
+    launch: { session, session_ref: session, rex: refused ? { refused: true } : { block: 'b' } } as InboxMessageWire['launch'],
+  });
+  const prompt = (session: string) => msg(session, { ...AGENT, session: inboxPermissionSession(session) }, '', {
+    questions: [picked(ask(session, 'Claude Code wants to run a command'), INBOX_PERMISSION_TERMINAL, 'reply-' + session)],
+  });
+  const messages = [launch('first'), launch('second', true), prompt('first'), msg('reply-first', PERSON, ''), prompt('second')];
+  const [rex, reply, terminal] = threadTickEntries(messages, (m) => !m.launch);
+  expect(rex?.sub).toBe('You continued in Rex');
+  expect(rex?.said).toContain('continued in Rex');
+  expect(reply?.title).toBe('You continued in Rex');
+  expect(terminal?.sub).toBe('You continued in Terminal');
+  expect(terminal?.said).toContain('continued in Terminal');
+  expect(JSON.stringify([rex, reply, terminal])).not.toContain(INBOX_PERMISSION_TERMINAL);
+  const ordinary = { ...prompt('other'), author: AGENT };
+  expect(threadTickEntries([ordinary])[0]?.sub).toContain(INBOX_PERMISSION_TERMINAL);
+});
+
 const caQ = ask('msg_a2', 'Which CA should issue the new edge cert?');
 const keepQ = ask('msg_a4', 'Keep the old key on disk for 24 hours?');
 const action = ask('msg_a5', 'Approve the production cert push on the harbor deploy page', { kind: 'action' as never });
@@ -30,6 +50,11 @@ const THREAD = [
   msg('msg_a4', AGENT, 'One more call.\n\n:::question\nKeep the old key on disk for 24 hours?\n\n- [ ] Yes\n- [ ] No\n:::', { questions: [keepQ] }),
   msg('msg_a5', AGENT, 'One thing is left for you.\n\n:::action\nApprove the production cert push on the harbor deploy page\n:::', { actions: [action] }),
 ];
+
+test("a plan card's Start reads as what the person did, never the lead line the agent gets", () => {
+  const started = msg('msg_p9', PERSON, 'The person approved your plan (message msg_a9, version 1): start now.', { plan_result: { message_id: 'msg_a9', outcome: 'start', version: 1, comments: 0, checklist: true, at: '2026-11-29T09:05:00.000Z' } });
+  expect(threadTickEntries([...THREAD, started]).find((e) => e.id === 'msg_p9')?.title).toBe('Started the plan');
+});
 
 test('a tick for each message the person sent and each agent message with a question or an action item, nothing else', () => {
   expect(threadTickEntries(THREAD).map((e) => e.id)).toEqual(['msg_p1', 'msg_a2', 'msg_p2', 'msg_a4', 'msg_a5']);
@@ -162,4 +187,11 @@ test('where the person reads: the end, else the last top past the line, else jus
   expect(readingEntry(ids, false, new Set(), new Set(['d', 'e']))).toBe(2);
   // Every entry folded away: the newest.
   expect(readingEntry(ids, false, new Set(), new Set())).toBe(4);
+});
+
+test("a reply with only comments is titled Your comments, never the Inbox's feedback heading", () => {
+  const feedback = '# Feedback on the attached files\n\nThe following feedback is on the files you attached, one section per file and version.\n\n## plan.png\n\nI\'ve reviewed this document and have 1 piece of feedback:\n\n### 1. Feedback on: "plan.png"\n> Crop the header.\n\n---';
+  const thread = [THREAD[0]!, msg('msg_p9', PERSON, feedback)];
+  expect(threadTickEntries(thread).find((e) => e.id === 'msg_p9')?.title).toBe('Your comments');
+  expect(threadTickEntries([THREAD[0]!, msg('msg_p9', PERSON, '')]).find((e) => e.id === 'msg_p9')?.title).toBe('Your message');
 });

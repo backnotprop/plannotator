@@ -4,13 +4,14 @@ name: Windows
 # download), the Qwen Code installer steps, the
 # code review diagram engine build, the Claude Code mod's Windows shells, the
 # Pi extension's Node runtime, and install.cmd / install.ps1 end to end. They
-# are a heavy suite: on a PR each job runs only when its own paths change (the
-# gate job, scripts/ci-affected.ts gate windows: GATES['windows.yml'] and
-# HEAVY_FAIL_SAFE), with no label; otherwise it reports skipped. The nightly
-# run on main, manual runs and a failed gate run every job (a manual run given
-# as_if_changed plans as if a PR changed those paths).
+# are a heavy suite: they run only in the heavy run (heavy.yml: main every 3
+# hours, by hand, before a release), every job (the gate job,
+# scripts/ci-affected.ts gate windows, runs them all off a PR). A manual run
+# of this workflow given as_if_changed plans as if a PR changed those paths.
 
 on:
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
+  workflow_call:
   workflow_dispatch:
     inputs:
       as_if_changed:
@@ -18,14 +19,6 @@ on:
         required: false
         default: ""
         type: string
-  pull_request:
-    branches:
-      - main
-  # Main is not run after every merge: the merge train already ran this
-  # workflow on the tree it merges. A nightly run on main catches a hand
-  # merge, and a release dispatches it on main before the tag.
-  schedule:
-    - cron: "22 7 * * *"
 
 permissions:
   contents: read
@@ -51,6 +44,7 @@ jobs:
       pi_runtime: ${{ steps.gate.outputs.pi_runtime }}
       install_cmd: ${{ steps.gate.outputs.install_cmd }}
       install_ps1: ${{ steps.gate.outputs.install_ps1 }}
+      install_scenarios: ${{ steps.gate.outputs.install_scenarios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -241,9 +235,30 @@ jobs:
         run: bun test apps/pi-extension/server/agent-jobs-windows-cmd-shim.test.ts
 
       # Inbox launch's Windows paths and env: PATH by any spelling, PowerShell commands run for real, Hidden and
-      # System folders, and a .cmd CLI through cmd.exe with a tree kill (stub scripts and node only).
+      # System folders, .cmd with a tree kill, plus Pi/Codex turns and resume through linked Inboxes (stub CLIs).
       - name: Run Inbox launch Windows tests
-        run: bun test packages/server/inbox-launch-windows.test.ts
+        run: bun test packages/server/inbox-launch-windows.test.ts packages/server/inbox-launch-windows-native.test.ts
+
+      - name: Run the Rex, Orca and T3 Code command and process list tests
+        run: bun test packages/server/inbox-process-windows.test.ts packages/server/inbox-windows-app-cli.test.ts packages/server/inbox-rex-program.test.ts
+
+      - name: Run the old-process check of a turn an Inbox restart cut
+        run: bun test packages/server/inbox-windows-process.test.ts
+
+      - name: Run the ACP agents' Inbox launch tests
+        run: >-
+          bun test
+          packages/server/inbox-launch-acp-windows.test.ts
+          packages/server/inbox-launch-acp-restart.test.ts
+          packages/server/inbox-launch-acp-agents.test.ts
+          packages/server/inbox-launch-acp-stdin.test.ts
+          packages/server/inbox-launch-antigravity.test.ts
+          packages/server/inbox-launch-grok.test.ts
+          packages/server/inbox-launch-muse.test.ts
+          packages/server/inbox-launch-vibe.test.ts
+          packages/server/inbox-launch-grok-linked.test.ts
+          packages/server/inbox-launch-acp-agents-linked.test.ts
+          packages/server/inbox-coordinator-harnesses.test.ts
 
       # #1893: openBrowser from inside a host's process leaves its console,
       # output and screen alone. A compiled stand-in is the browser (never a
@@ -501,6 +516,30 @@ jobs:
           }
           Write-Host "✓ Both Gemini slash command files contain the '!' prefix"
 
+      # Agent apps reload every running session when one of these files is
+      # rewritten, so an update copies only what changed. A rewrite would carry
+      # the new checkout's (or the new temp file's) time.
+      - name: A second install.cmd leaves unchanged command and policy files alone
+        shell: pwsh
+        run: |
+          $files = @(
+            "$env:USERPROFILE\.gemini\commands\plannotator-review.toml",
+            "$env:USERPROFILE\.gemini\commands\plannotator-annotate.toml",
+            "$env:USERPROFILE\.gemini\policies\plannotator.toml"
+          )
+          $before = @{}
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "Expected $f from the first install.cmd run" }
+            $before[$f] = (Get-Item $f).LastWriteTimeUtc
+          }
+          Start-Sleep -Seconds 2
+          & cmd /c 'scripts\install.cmd v0.17.1 --skip-attestation'
+          if ($LASTEXITCODE -ne 0) { throw "install.cmd exited $LASTEXITCODE" }
+          foreach ($f in $files) {
+            if ((Get-Item $f).LastWriteTimeUtc -ne $before[$f]) { throw "install.cmd rewrote $f though it did not change" }
+          }
+          Write-Host "✓ A second install.cmd left the unchanged Gemini commands and policy alone"
+
       - name: Unknown flag is rejected with non-zero exit
         shell: pwsh
         run: |
@@ -703,3 +742,34 @@ jobs:
             Set-Content -Path $hostsFile -Value $original -NoNewline
             ipconfig /flushdns | Out-Null
           }
+
+  install-scenarios-windows:
+    # install.ps1 and install.cmd end to end through the scenarios that decide
+    # which files they write: a fresh install; an update over an install with
+    # the retired vendor\agent-terminal; the old agent-terminal flags; no app
+    # and no git; Claude Code only; each app found only by its command (dsh,
+    # copilot, amp, cline, cursor-agent); an old install whose apps are gone.
+    # Each run has its own temporary profile and a PATH of system folders, and
+    # the file tree is checked after it. The binary is the pinned v0.17.1
+    # release asset (as in the two jobs above); the skills come from this
+    # commit through a local repository git is pointed at, never github.com.
+    # scripts/windows-install-scenarios.ps1.
+    name: Installer scenarios (Windows, ${{ matrix.installer }})
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.install_scenarios != 'false' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        installer: [install.ps1, install.cmd]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the installer scenarios
+        shell: pwsh
+        env:
+          INSTALLER: ${{ matrix.installer }}
+        run: .\scripts\windows-install-scenarios.ps1 -Installer $env:INSTALLER

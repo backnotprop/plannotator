@@ -1,32 +1,18 @@
 /**
- * tokens/tokens.json and generated/swift/Tokens.xcassets: the window's default
- * look (packages/ui/themes/plannotator.css, its dark and its light half) as
- * the app's colors, radius and font names.
+ * tokens/tokens.json: the window's default look
+ * (packages/ui/themes/plannotator.css, its dark and its light half) as a
+ * phone client's colors, radius and font names.
  *
  *   bun scripts/mobile/tokens.ts [--check]
  *
  * Colors are converted from the CSS (oklch, hex) to Display P3, the space the
  * window's oklch colors are drawn in on an Apple screen, and also given as
- * sRGB hex (clipped) for anything that needs one. The catalog has one color
- * set per token, its universal entry the light half and a dark entry, so the
- * app follows the phone's appearance; Xcode makes `Color(.cardForeground)`
- * from `card-foreground`. The other themes come later.
+ * sRGB hex (clipped) for anything that needs one. The other themes come later.
  */
-import { join, relative, resolve } from 'node:path';
 import { OUT, cli, jsonText, readRepoText, type Output } from './lib';
 
-/** The theme the app is drawn in today, and its file. */
+/** The theme a phone client is drawn in today, and its file. */
 const THEME = { id: 'plannotator', css: 'packages/ui/themes/plannotator.css' } as const;
-/** The catalog's folder: one `<token>.colorset/Contents.json` per color. */
-const CATALOG = 'apps/mobile/contract/generated/swift/Tokens.xcassets';
-const REPO = resolve(import.meta.dir, '../..');
-/**
- * A color set's file, from the repository. Written as one join of the catalog
- * folder, a name and `Contents.json`, so scripts/ci-affected.ts reads it as
- * "every color set's file" and selects the contract test when one changes.
- */
-const colorSetFile = (name: string) => relative(REPO, join(REPO, CATALOG, `${name}.colorset`, 'Contents.json'));
-const CATALOG_INFO = { info: { author: 'xcode', version: 1 } };
 
 type Rgb = [number, number, number];
 
@@ -120,24 +106,8 @@ export function buildTokens(): { tokens: Record<string, unknown>; colors: Record
   };
 }
 
-const component = (v: number) => v.toFixed(4);
-
-function colorSet(c: { dark: Color; light: Color }): unknown {
-  const entry = (x: Color, dark: boolean) => ({
-    ...(dark ? { appearances: [{ appearance: 'luminosity', value: 'dark' }] } : {}),
-    color: { 'color-space': 'display-p3', components: { alpha: '1.000', red: component(x.p3[0]), green: component(x.p3[1]), blue: component(x.p3[2]) } },
-    idiom: 'universal',
-  });
-  return { colors: [entry(c.light, false), entry(c.dark, true)], ...CATALOG_INFO };
-}
-
 export function generateTokens(): Output[] {
-  const { tokens, colors } = buildTokens();
-  return [
-    { path: OUT.tokens, text: jsonText(tokens) },
-    { path: OUT.catalog, text: jsonText(CATALOG_INFO) },
-    ...Object.entries(colors).map(([name, c]) => ({ path: colorSetFile(name), text: jsonText(colorSet(c)) })),
-  ];
+  return [{ path: OUT.tokens, text: jsonText(buildTokens().tokens) }];
 }
 
 if (import.meta.main) cli('tokens', generateTokens);

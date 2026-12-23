@@ -47,6 +47,12 @@ describe('listPatchHunks', () => {
     expect(hunks[0]).toMatchObject({ newStart: 10, newEnd: 16, firstChange: { side: 'new', line: 13 }, anchor: { side: 'new', line: 12 } });
     expect(hunks[1]).toMatchObject({ oldStart: 40, oldEnd: 43, firstChange: { side: 'old', line: 40 }, anchor: { side: 'old', line: 40 } });
   });
+
+  test('a bare blank context row in a CRLF patch counts, so the entry sits on its drawn line', () => {
+    const bare = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,5 +1,5 @@', ' one', '', '-two', '+TWO', ' three', ' four', ''].join('\r\n');
+    const [hunk] = listPatchHunks({ path: 'src/a.ts', patch: bare });
+    expect(hunk).toMatchObject({ firstChange: { side: 'old', line: 3 }, anchor: { side: 'new', line: 2 } });
+  });
 });
 
 describe('functionAroundHunk', () => {

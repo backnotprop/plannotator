@@ -28,7 +28,10 @@
  *  - exit 0 means queued, not delivered: the item is "Delivered" once the
  *    thread calls an Inbox tool from a turn that started after it was queued
  *    (`x-codex-turn-metadata.turn_started_at_unix_ms`), or when that thread
- *    reads it itself (read_thread, `recordOwnRead`). A turn that starts while the
+ *    reads it itself (read_thread, `recordOwnRead`). When that read showed it
+ *    whole and Codex's record of the call holds the answer, the copy still in
+ *    Codex's queue is taken out (`thread/queue/delete`, inbox-codex-unqueue.ts),
+ *    so it never runs again after the turn. A turn that starts while the
  *    call still runs counts, once the call exits 0. Until then the window says
  *    "Queued for Codex; it gets this as its next turn.";
  *  - a call that ran out of time (or that the Inbox's stop cut short) may or
@@ -52,7 +55,12 @@
  *
  * A session the Inbox launched (packages/server/inbox-launch-codex.ts) is
  * asked first (`deliver`): its host puts the text in as a turn over the
- * `codex app-server` the Inbox runs for it, and it is delivered at once. That
+ * `codex app-server` the Inbox runs for it, and it is delivered once Codex
+ * shows it in the thread. One Codex holds in memory meanwhile (steered into
+ * the running turn, or queued after it) is on record with that turn
+ * (`queued.json` `launched`): an Inbox that ends first gives it back at its
+ * next start, and the host sends it once (not again if the thread shows it
+ * from that turn on). That
  * needs no `codex queue`, so it never waits for a Codex CLI that queues; only
  * `queue` from the host sends an item the CLI's way.
  *
@@ -69,21 +77,41 @@
  */
 
 import { INBOX_ROWS_ASK_CLOSE, INBOX_ROWS_ASK_OPEN } from "@plannotator/core/inbox-types";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, inboxWakeTogetherText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-cloud";
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
+import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
+import { createWakeRetryClock } from "./inbox-wake-retry-clock";
+import { syncSection } from "./inbox-perf";
+import { codexAnswerFits, codexCallIdOf, codexQueuedId, codexRolloutShows, codexUnqueue } from "./inbox-codex-unqueue";
+import type { ToolResult } from "./inbox-mcp-result";
 
-/** The ChatGPT desktop app's own Codex CLI (macOS), used when no `codex` is on PATH. */
-export const INBOX_CODEX_DESKTOP_CLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
-/** The Codex app's own Codex CLI (macOS). */
-export const INBOX_CODEX_APP_CLI = "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex";
+
+/** A read that showed a queued item whole: its call (`_meta.callId`), when, and where its look in the rollout starts. */
+interface WholeRead {
+  call: string;
+  at: number;
+  from: number;
+  /** When the wait for its proof ends: the read is dropped and the queued copy stays. */
+  until: number;
+}
+
+/** How often Codex's record is first looked at while a whole read waits for its proof; each look that finds nothing doubles it, up to 15 times. */
+export const INBOX_CODEX_WHOLE_READ_LOOK_MS = 2_000;
+/** How long a whole read waits for Codex's record of it (Codex closed, the rollout archived or continued elsewhere): then the copy stays. */
+export const INBOX_CODEX_WHOLE_READ_WAIT_MS = 10 * 60_000;
+/** How long a thread with no rollout found is not looked for again. */
+const NO_ROLLOUT_MS = 3 * 60_000;
 
 /** One `codex queue` may take this long. */
 export const INBOX_CODEX_QUEUE_TIMEOUT_MS = 30_000;
@@ -94,11 +122,20 @@ export const INBOX_CODEX_QUEUE_TIMEOUT_MS = 30_000;
  * a line saying where the rest is.
  */
 export const INBOX_CODEX_MESSAGE_MAX_BYTES = 100_000;
+export const INBOX_CODEX_WINDOWS_MESSAGE_MAX_BYTES = 24_000;
 
 /** The folder of claims under `inbox/`. */
 const QUEUE_DIR = "codex-queue";
 const DEAD_DIR = "dead";
+/** Items an app-server of a launched thread held unstarted when it ended: their next delivery asks `again`. */
+const AGAIN_DIR = "again";
 const RETRY_FIRST_MS = 30_000;
+/** Whole or not at all: an Inbox killed mid-write leaves the old file (or none), never half of the new one. */
+const writeWhole = (file: string, text: string) => {
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, text);
+  renameSync(temp, file);
+};
 const RETRY_MAX_MS = 10 * 60_000;
 const CLI_FOUND_TTL_MS = 5 * 60_000;
 const CLI_MISSING_TTL_MS = 60_000;
@@ -116,7 +153,7 @@ export interface InboxCodexCli {
 export interface InboxCodexWake {
   /** The Codex CLI this Inbox would queue with (null: none that queues). Probed once a few minutes. */
   cli(): Promise<InboxCodexCli | null>;
-  /** The last probe's answer, without waiting (null before the first one finished). */
+  /** The last probe's answer, without waiting (null before the first one finished); a stale one is probed again in the background. */
   knownCli(): InboxCodexCli | null;
   /**
    * Whether a message from this host and session, sent by a tool call with
@@ -142,6 +179,8 @@ export interface InboxCodexWake {
    * before that turn started has reached it.
    */
   noteToolCall(session: string, turnStartedAt: number | null): void;
+  /** The thread's read (its call's `_meta`) showed these items whole: their queued copies go once Codex records the answer. */
+  noteWholeRead(session: string, ids: readonly string[], meta: unknown, answer: ToolResult): void;
   /**
    * Whether `codex queue` may or may not have queued this item for this
    * session (the call ran out of time, or the Inbox stopped while it ran):
@@ -161,17 +200,10 @@ export interface InboxCodexWake {
  * `codex` on PATH is the one the person uses: when there is one, an app's own CLI is never tried instead.
  */
 export function codexCliCandidates(environment: AgentEnvironment, extraClis?: readonly string[]): string[] {
-  const apps =
-    extraClis ??
-    (environment.platform === "darwin"
-      ? [
-          ...(process.env.PLANNOTATOR_TEST_SANDBOX ? [] : [INBOX_CODEX_DESKTOP_CLI, INBOX_CODEX_APP_CLI]),
-          join(environment.homeDir, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"),
-          join(environment.homeDir, "Applications", "Codex.app", "Contents", "Resources", "codex-cli", "bin", "codex"),
-        ]
-      : []);
+  const apps = extraClis ?? codexAppClis(environment.platform, environment.homeDir);
+  // `which("codex")` falls back to an app's own CLI (packages/shared/codex-cli.ts): that one is no PATH `codex`, so every app's is tried.
   const onPath = environment.which("codex");
-  const first = onPath && isAbsolute(onPath) ? [onPath] : [];
+  const first = onPath && isAbsolute(onPath) && !codexAppClis(environment.platform, environment.homeDir).includes(onPath) ? [onPath] : [];
   return [...new Set((first.length > 0 ? first : apps).filter((path) => isAbsolute(path) && existsSync(path)))];
 }
 
@@ -287,7 +319,16 @@ export async function codexRolloutKeepsRunning(codexHomeDir: string, thread: str
 
 /** What a thread's rollout says of it (`codexRolloutKeepsRunning`'s look), null when no rollout of it is found. */
 export async function codexRolloutSays(codexHomeDir: string, thread: string): Promise<CodexRolloutSaid | null> {
-  if (!isCodexThreadId(thread)) return null;
+  for await (const file of codexRolloutFiles(codexHomeDir, thread)) {
+    const answer = sessionMetaSays(await firstLineOf(file, SESSION_META_MAX_BYTES), thread);
+    if (answer !== null) return answer;
+  }
+  return null;
+}
+
+/** The rollout files named for a thread: in the day folders its id names first (`codexRolloutDayFolders`), then the rest, newest first. */
+export async function* codexRolloutFiles(codexHomeDir: string, thread: string): AsyncGenerator<string> {
+  if (!isCodexThreadId(thread)) return;
   const sessions = join(codexHomeDir, "sessions");
   const newestFirst = async (dir: string): Promise<string[]> => {
     try {
@@ -297,30 +338,18 @@ export async function codexRolloutSays(codexHomeDir: string, thread: string): Pr
     }
   };
   const suffix = `-${thread.toLowerCase()}.jsonl`;
-  const inFolder = async (folder: string): Promise<CodexRolloutSaid | null> => {
-    for (const file of await newestFirst(join(sessions, folder))) {
-      if (!file.startsWith("rollout-") || !file.toLowerCase().endsWith(suffix)) continue;
-      const answer = sessionMetaSays(await firstLineOf(join(sessions, folder, file), SESSION_META_MAX_BYTES), thread);
-      if (answer !== null) return answer;
-    }
-    return null;
-  };
   const likely = codexRolloutDayFolders(thread);
-  for (const folder of likely) {
-    const answer = await inFolder(folder);
-    if (answer !== null) return answer;
-  }
-  for (const year of await newestFirst(sessions)) {
-    for (const month of await newestFirst(join(sessions, year))) {
-      for (const day of await newestFirst(join(sessions, year, month))) {
-        const folder = join(year, month, day);
-        if (likely.includes(folder)) continue;
-        const answer = await inFolder(folder);
-        if (answer !== null) return answer;
+  const folders = async function* () {
+    yield* likely;
+    for (const year of await newestFirst(sessions)) {
+      for (const month of await newestFirst(join(sessions, year))) {
+        for (const day of await newestFirst(join(sessions, year, month))) if (!likely.includes(join(year, month, day))) yield join(year, month, day);
       }
     }
+  };
+  for await (const folder of folders()) {
+    for (const file of await newestFirst(join(sessions, folder))) if (file.startsWith("rollout-") && file.toLowerCase().endsWith(suffix)) yield join(sessions, folder, file);
   }
-  return null;
 }
 
 /** The text a body is put in for, so the tool names are named only outside the person's words. */
@@ -340,12 +369,17 @@ export function codexWakeText(command: InboxReplyCommand): string {
   return template.replace(BODY_SLOT, () => body.slice(lead.length));
 }
 
-/** The wake text, cut to INBOX_CODEX_MESSAGE_MAX_BYTES with a pointer to the thread when the reply is longer. */
-export function codexQueueMessage(command: InboxReplyCommand): string {
+/** Several items of one thread as one turn (`inboxWakeTogetherText`), worded as `codexWakeText`; one alone is unchanged. */
+export function codexWakeTogetherText(commands: readonly InboxReplyCommand[]): string {
+  return inboxWakeTogetherText(commands, Date.now(), codexWakeText);
+}
+
+/** The wake text, cut to `maxBytes` with a pointer to the thread when the reply is longer. */
+export function codexQueueMessage(command: InboxReplyCommand, maxBytes = INBOX_CODEX_MESSAGE_MAX_BYTES): string {
   const clean = (text: string) => text.replace(/\u0000/g, "");
   const whole = clean(command.body);
   const full = codexWakeText({ ...command, body: whole });
-  if (Buffer.byteLength(full) <= INBOX_CODEX_MESSAGE_MAX_BYTES) return full;
+  if (Buffer.byteLength(full) <= maxBytes) return full;
   // The Board request (compose's chip) or a Decision data Ask's instructions end the body: only the words before them
   // are cut, and they stay whole after the note.
   const closing = whole.endsWith(INBOX_ROWS_ASK_CLOSE) ? INBOX_ROWS_ASK_OPEN : whole.endsWith(INBOX_DECISION_ASK_CLOSE) ? INBOX_DECISION_ASK_OPEN : whole.endsWith(INBOX_BOARD_REQUEST_CLOSE) ? INBOX_BOARD_REQUEST_OPEN : null;
@@ -354,7 +388,9 @@ export function codexQueueMessage(command: InboxReplyCommand): string {
   const body = tail ? whole.slice(0, at) : whole;
   const note = `\n\n[Cut here: the rest is in the Inbox. read_thread with message_id ${command.id} shows it whole.]${tail}`;
   const overhead = Buffer.byteLength(codexWakeText({ ...command, body: note }));
-  const room = Math.max(0, INBOX_CODEX_MESSAGE_MAX_BYTES - overhead - 16);
+  // The person's assistant's passed-on words: cut, then their fence closed before the note (core inbox-assistant-fence.ts).
+  const fenced = hasAssistantRelayFence(body);
+  const room = Math.max(0, maxBytes - overhead - 16 - (fenced ? ASSISTANT_RELAY_FENCE_END_ROOM : 0));
   // Cut on a character, never inside one.
   const bytes = Buffer.from(body);
   let cut = body;
@@ -363,7 +399,7 @@ export function codexQueueMessage(command: InboxReplyCommand): string {
     while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
     cut = bytes.subarray(0, end).toString("utf8");
   }
-  return codexWakeText({ ...command, body: `${cut}${note}` });
+  return codexWakeText({ ...command, body: `${fenced ? closeAssistantRelayFence(cut) : cut}${note}` });
 }
 
 export function createInboxCodexWake(options: {
@@ -372,19 +408,28 @@ export function createInboxCodexWake(options: {
   /** The wake command for an item and the session it goes to (the bridge's `replyCommand`). */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** A launched session's host, asked before `codex queue` (the launch engine's `deliver`): `queue` lets the CLI carry it. */
-  deliver?: (session: string, text: string, item: string) => Promise<LaunchDelivery>;
+  deliver?: (session: string, text: string, item: string, how?: { again?: string; queued?: (turn: string) => void }) => Promise<LaunchDelivery>;
   /** Whether a launch of this Inbox owns the session (its host can take an item with no Codex CLI that queues). */
   launched?: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
   hold?: (session: string) => boolean;
+  /** An item that waits here until its thread's turn is over: a Board card, which gets a turn of its own (`cardWaitsForTurn`). */
+  waits?: (item: InboxMessage, session: string) => boolean;
   /** A thread T3 Code runs: how its items go into the T3 thread (inbox-t3-local.ts). Without it they wait in the Inbox. */
   t3?: T3Local;
+  /** An item `codex queue` took for a thread (at `at`, ms), and each one still waiting from before a restart: its turn's last words are looked for (inbox-codex-rollout.ts). */
+  queued?: (session: string, item: string, at: number) => void;
   /** Where to look for a Codex CLI besides PATH. Default: the ChatGPT and Codex apps' own (macOS), never under the test sandbox. */
   extraClis?: readonly string[];
   now?: () => number;
   /** How long one `codex queue` may take. Default INBOX_CODEX_QUEUE_TIMEOUT_MS; tests shorten it. */
   queueTimeoutMs?: number;
+  /** INBOX_CODEX_WHOLE_READ_LOOK_MS; tests shorten it. */
+  wholeReadLookMs?: number;
+  /** Tests: count how often the rollouts are looked for and read. */
+  rolloutFiles?: typeof codexRolloutFiles;
+  rolloutShows?: typeof codexRolloutShows;
   log?: (line: string) => void;
   /** Each reply that went into a T3 thread, and each that starts to wait on T3 (the debug log's `t3_route` line). */
   route?: (route: T3Route) => void;
@@ -394,6 +439,7 @@ export function createInboxCodexWake(options: {
   const log = options.log ?? ((line: string) => void process.stderr.write(`Inbox: ${line}\n`));
   const dir = join(store.dir, QUEUE_DIR);
   const deadDir = join(dir, DEAD_DIR);
+  const againDir = join(dir, AGAIN_DIR);
   const stopping = new AbortController();
 
   // ── The CLI ──
@@ -486,6 +532,36 @@ export function createInboxCodexWake(options: {
    * says the reply is saved for the agent's next read.
    */
   const uncertain = new Set<string>();
+  /** Codex's own id for each item it holds in its queue (what `codex queue` printed), by claim key. */
+  const queuedIds = new Map<string, string>();
+  /**
+   * Reads that showed a queued item whole, by claim key: the read's call, when, and where in the thread's rollout to
+   * look for that call's output. The claim stays until it is found (the copy is taken out) or a later turn started.
+   */
+  const wholeReads = new Map<string, WholeRead>();
+  /**
+   * Claim keys a launched app-server held in memory when it ended (`againDir`), with the turn it held each for ("": not
+   * known): given back, and asked `again` from that turn.
+   */
+  const handedAgain = new Map<string, string>();
+  const markAgain = (key: string, turn: string | null) => {
+    if (turn === (handedAgain.get(key) ?? null)) return;
+    if (turn === null) handedAgain.delete(key);
+    else handedAgain.set(key, turn);
+    try {
+      if (turn !== null) {
+        mkdirSync(againDir, { recursive: true });
+        writeWhole(join(againDir, key), turn);
+      } else rmSync(join(againDir, key), { force: true });
+    } catch {
+      // Kept in memory.
+    }
+  };
+  try {
+    for (const key of readdirSync(againDir)) if (!key.endsWith(".tmp")) handedAgain.set(key, readFileSync(join(againDir, key), "utf8"));
+  } catch {
+    // None.
+  }
   try {
     for (const name of readdirSync(dir)) {
       const dot = name.indexOf(".");
@@ -495,9 +571,21 @@ export function createInboxCodexWake(options: {
       if (!isCodexThreadId(session)) continue;
       claimed.add(name);
       try {
-        const record = JSON.parse(readFileSync(join(dir, name, "queued.json"), "utf8")) as { at?: unknown; timed_out?: unknown; uncertain?: unknown };
-        if (typeof record.at === "number" && record.timed_out !== true && record.uncertain !== true) (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(itemId, record.at);
-        else uncertain.add(name);
+        const record = JSON.parse(readFileSync(join(dir, name, "queued.json"), "utf8")) as { at?: unknown; timed_out?: unknown; uncertain?: unknown; queued_id?: unknown; whole_read?: Partial<WholeRead>; launched?: unknown; turn?: unknown };
+        // Its app-server ended with that Inbox, and what it held in memory with it: the item waits again.
+        if (record.launched === true) {
+          markAgain(name, typeof record.turn === "string" ? record.turn : "");
+          claimed.delete(name);
+          rmSync(join(dir, name), { recursive: true, force: true });
+          continue;
+        }
+        if (typeof record.at === "number" && record.timed_out !== true && record.uncertain !== true) {
+          (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(itemId, record.at);
+          options.queued?.(session, itemId, record.at);
+        } else uncertain.add(name);
+        if (typeof record.queued_id === "string" && !uncertain.has(name)) queuedIds.set(name, record.queued_id);
+        const read = record.whole_read;
+        if (read && typeof read.call === "string" && typeof read.at === "number" && typeof read.from === "number" && queuedIds.has(name)) wholeReads.set(name, { call: read.call, at: read.at, from: read.from, until: typeof read.until === "number" ? read.until : read.at + INBOX_CODEX_WHOLE_READ_WAIT_MS });
       } catch {
         // Claimed and never finished (the Inbox stopped mid-call): never queued again, and not known to have gone.
         uncertain.add(name);
@@ -510,6 +598,8 @@ export function createInboxCodexWake(options: {
     store.handover.giveBack(itemId, session);
     claimed.delete(`${itemId}.${session}`);
     uncertain.delete(`${itemId}.${session}`);
+    queuedIds.delete(`${itemId}.${session}`);
+    wholeReads.delete(`${itemId}.${session}`);
     queued.get(session)?.delete(itemId);
     rmSync(claimDir(itemId, session), { recursive: true, force: true });
   };
@@ -530,36 +620,40 @@ export function createInboxCodexWake(options: {
     return asked?.author.kind === "agent" && asked.author.host === INBOX_CODEX_HOST && asked.wakes === true;
   };
 
-  const retryAt = new Map<string, { at: number; wait: number }>();
+  const retryAt = new Map<string, WakeRetry>();
+  const waits = createWakeWaits(join(store.dir, "codex-queue-waits.json"));
   const failuresSaid = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** A sweep when the earliest retry comes due (never a timer that runs while nothing waits). */
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
-    if (retryAt.size === 0 || stopping.signal.aborted) return;
-    const next = Math.min(...[...retryAt.values()].map((retry) => retry.at));
+    const delay = stopping.signal.aborted ? null : retryClock([...retryAt.values()].map((retry) => [retry, retry.at] as const));
+    if (delay === null) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
       void sweep();
-    }, Math.max(0, next - now()) + 10);
+    }, delay);
     (retryTimer as { unref?: () => void }).unref?.();
   };
 
-  /** `path`: a Codex CLI that queues, or null when none was found (then only a launched session's host can take it). */
-  const queueOne = async (path: string | null, item: InboxMessage, session: string): Promise<void> => {
+  /**
+   * `path`: a Codex CLI that queues, or null when none was found (then only a launched session's host can take it).
+   * False: the item waits, and the later ones of its thread with it (`sendInOrder`).
+   */
+  const queueOne = async (path: string | null, item: InboxMessage, session: string): Promise<boolean> => {
     const id = store.deliveryIdOf(item, session);
     const key = `${id}.${session}`;
     const retry = retryAt.get(key);
-    if (retry && retry.at > now()) return;
-    if (id === item.id && !store.handover.hand(item, session, "codex")) return;
+    if (id === item.id && !store.handover.hand(item, session, "codex")) return true;
     try {
       mkdirSync(dir, { recursive: true });
       mkdirSync(claimDir(id, session));
     } catch {
       // Claimed already (another sweep, or before a restart).
       claimed.add(key);
-      return;
+      return true;
     }
     claimed.add(key);
     const text = codexQueueMessage(options.commandOf(item, session));
@@ -567,73 +661,90 @@ export function createInboxCodexWake(options: {
     // An idle thread starts its turn while `codex queue` still runs; that turn's tool call is kept until the call exits 0.
     const flight = { at, session, itemId: id, taken: false };
     inFlight.set(key, flight);
-    // A launched session: its host puts it in as a turn now (delivered), or leaves it to `codex queue`.
-    const own = options.deliver ? await options.deliver(session, text, id).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
+    // A launched session: its host puts it in as a turn now (delivered once Codex shows it), or leaves it to `codex queue`.
+    // Held in its app-server's memory first (steered into the running turn, or queued after it): on record with that
+    // turn, so an Inbox that ends first gives it back, and the next delivery looks for it from that turn on.
+    let held = null as string | null;
+    const queuedThere = (turn: string) => {
+      held = turn;
+      try {
+        writeWhole(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, launched: true, turn })}\n`);
+      } catch {
+        // Never thrown into the host's send: an Inbox that ends now leaves it uncertain, as a call cut short.
+      }
+    };
+    const before = handedAgain.get(key);
+    const own = options.deliver ? await options.deliver(session, text, id, { ...(before !== undefined ? { again: before } : {}), queued: queuedThere }).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
+    // Held and not seen in the thread: it may have gone in as its app-server ended, so the next delivery asks `again`.
+    markAgain(key, own === "delivered" || own === "queue" ? null : (held ?? before ?? null));
     if (own === "delivered") {
       inFlight.delete(key);
       retryAt.delete(key);
       delivered(id, session);
-      return;
+      return true;
     }
     if (own === "hold") {
       // Not now, and never `codex queue`: it waits in the Inbox, looked at again when the next line lands.
       inFlight.delete(key);
       retryAt.delete(key);
       dropClaim(id, session);
-      return;
+      return false;
     }
     if (typeof own === "object" && "uncertain" in own) {
       // Sent, and no answer: the turn may have started. Kept claimed and uncertain, never sent again (as a timed-out `codex queue`).
       inFlight.delete(key);
       retryAt.delete(key);
       log(`the Codex launch may have delivered ${item.id} to ${session} (${own.uncertain}); it is not sent again: the agent sees it when it reads the thread.`);
-      if (!claimed.has(key)) return;
+      if (!claimed.has(key)) return true;
       uncertain.add(key);
-      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
-      return;
+      writeWhole(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
+      return true;
     }
     if (own !== "queue") {
       inFlight.delete(key);
       dropClaim(id, session);
-      const wait = Math.min((retry?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
-      retryAt.set(key, { at: now() + wait, wait });
+      retryAt.set(key, nextWakeRetry(retry, now(), RETRY_FIRST_MS, RETRY_MAX_MS));
       log(`the Codex launch could not deliver ${item.id} to ${session}: ${own.failed}. Trying again later.`);
-      return;
+      return false;
     }
     if (path === null) {
       // No Codex CLI that queues: the item waits for the next look.
       inFlight.delete(key);
       dropClaim(id, session);
-      return;
+      return false;
     }
     // `--name=value`: a value that starts with "-" would be read as a flag.
-    const run = await environment.run([path, "queue", `--thread=${session}`, `--message=${text}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
+    const message = environment.platform === "win32" ? codexQueueMessage(options.commandOf(item, session), INBOX_CODEX_WINDOWS_MESSAGE_MAX_BYTES) : text;
+    const run = await environment.run([path, "queue", `--thread=${session}`, `--message=${message}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
     inFlight.delete(key);
     if (stopping.signal.aborted && run.exitCode !== 0) {
       // Stopped mid-call: it may have queued, so it stays claimed (no queued.json: uncertain after a restart).
       uncertain.add(key);
-      return;
+      return true;
     }
     if (run.timedOut) {
       // It may or may not have queued: kept claimed (never twice) and uncertain (never marked delivered by a turn).
       retryAt.delete(key);
       log(`codex queue ran out of time for ${item.id} (thread ${session}); it may not have gone, and is not sent again: the agent sees it when it reads the thread.`);
-      if (!claimed.has(key)) return;
+      if (!claimed.has(key)) return true;
       uncertain.add(key);
-      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
-      return;
+      writeWhole(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, timed_out: true })}\n`);
+      return true;
     }
     if (run.exitCode === 0) {
       retryAt.delete(key);
       unproven.delete(session);
-      if (!claimed.has(key)) return;
+      if (!claimed.has(key)) return true;
+      options.queued?.(session, id, at);
       if (flight.taken) {
         delivered(id, session);
-        return;
+        return true;
       }
-      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at })}\n`);
+      const queuedId = codexQueuedId(run.stdout);
       (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(id, at);
-      return;
+      if (queuedId) queuedIds.set(key, queuedId);
+      saveQueued(key, at);
+      return true;
     }
     dropClaim(id, session);
     const said = `${run.stderr}${run.stdout}`.trim().split("\n")[0]?.slice(0, 300) ?? "";
@@ -646,16 +757,19 @@ export function createInboxCodexWake(options: {
         // Kept in memory.
       }
       log(`Codex does not know thread ${session} (${said}); the reply waits in the Inbox for the next agent.`);
-      return;
+      return false;
     }
-    const wait = Math.min((retry?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
-    retryAt.set(key, { at: now() + wait, wait });
+    retryAt.set(key, nextWakeRetry(retry, now(), RETRY_FIRST_MS, RETRY_MAX_MS));
     const line = `codex queue failed (exit ${run.exitCode}): ${said}`;
     if (!failuresSaid.has(line)) {
       failuresSaid.add(line);
       log(`${line}. Trying again later.`);
     }
+    return false;
   };
+  /** One session's items, in order (`sendInOrder`). */
+  const queueAll = (path: string | null, items: readonly InboxMessage[], session: string): Promise<void> =>
+    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: async (item) => !options.waits?.(item, session) && (await queueOne(path, item, session)), stopped: () => stopping.signal.aborted });
 
   /**
    * An item for a thread T3 Code runs goes into the T3 thread (`options.t3`, `tryThroughT3`), never `codex queue`.
@@ -718,10 +832,8 @@ export function createInboxCodexWake(options: {
       return false;
     }
     const retry = retryAt.get(key);
-    if (retry && retry.at > now()) return false;
-    const later = (first: number, line: string | null) => {
-      const wait = Math.min(Math.max((retry?.wait ?? first / 2) * 2, first), RETRY_MAX_MS);
-      retryAt.set(key, { at: now() + wait, wait });
+    const later = (first: number, line: string | null, reached = true) => {
+      retryAt.set(key, nextWakeRetry(retry, now(), first, RETRY_MAX_MS, reached));
       if (line) sayOnce(`${line}. Trying again later.`);
     };
     const thread = await t3.threadOfCodexThread(session);
@@ -729,7 +841,7 @@ export function createInboxCodexWake(options: {
       // T3 runs, and its state names no thread for this one yet (it may in a moment): saved, and looked up again soon.
       waits(null);
       t3Saved.add(key);
-      later(INBOX_T3_READ_BACK_AFTER_MS, `T3 Code runs Codex thread ${session}, and its T3 thread could not be found`);
+      later(INBOX_T3_READ_BACK_AFTER_MS, `T3 Code runs Codex thread ${session}, and its T3 thread could not be found`, false);
       return false;
     }
     if (!held && id === item.id && !store.handover.hand(item, session, "t3")) return false;
@@ -777,7 +889,7 @@ export function createInboxCodexWake(options: {
       store.handover.giveBack(itemId, session);
       uncertain.add(`${itemId}.${session}`);
       try {
-        writeFileSync(join(claimDir(itemId, session), "queued.json"), `${JSON.stringify({ at: now(), uncertain: true })}\n`);
+        writeWhole(join(claimDir(itemId, session), "queued.json"), `${JSON.stringify({ at: now(), uncertain: true })}\n`);
       } catch {
         // Kept in memory.
       }
@@ -786,6 +898,8 @@ export function createInboxCodexWake(options: {
 
   let sweeping: Promise<void> | null = null;
   let again = false;
+  /** The launched sessions being handed their items now; true: one more look when that is done. */
+  const chains = new Map<string, boolean>();
   const sweepOnce = async (): Promise<void> => {
     const sessions = knownSessions();
     if (sessions.size === 0 && claimed.size === 0) return;
@@ -808,15 +922,25 @@ export function createInboxCodexWake(options: {
         work.push({ item, session });
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight is kept.
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight or transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key) || inFlight.has(key)) continue;
       const dot = key.indexOf(".");
-      dropClaim(key.slice(0, dot), key.slice(dot + 1));
+      const itemId = key.slice(0, dot);
+      const session = key.slice(dot + 1);
+      if (ghostTagUnsettled(store, itemId, session)) continue;
+      // Read whole by the thread: kept until Codex's record of that read says whether the queued copy goes.
+      if (wholeReads.has(key)) continue;
+      dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
+    waits.keep(pendingKeys);
+    for (const key of [...handedAgain.keys()]) if (!pendingKeys.has(key) && !claimed.has(key)) markAgain(key, null);
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
-    for (const key of t3Claims.keys()) if (!pendingKeys.has(key)) t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    for (const key of t3Claims.keys()) {
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
+      t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    }
     // A thread T3 Code runs goes into its T3 thread: T3 runs a turn it did not start out of sight.
     const t3Owned = new Set<string>();
     for (const session of new Set([...work.map((one) => one.session), ...queued.keys()])) {
@@ -824,12 +948,17 @@ export function createInboxCodexWake(options: {
     }
     for (const session of t3Owned) releaseQueued(session);
     if (t3Owned.size > 0) {
-      // In order: once an item of a thread does not go, the thread's later ones wait for it.
-      const waiting = new Set<string>();
-      for (const { item, session } of work) {
+      for (const session of t3Owned) {
         if (stopping.signal.aborted) return;
-        if (!t3Owned.has(session) || waiting.has(session)) continue;
-        if (!(await sendToT3(item, session))) waiting.add(session);
+        await sendInOrder(work.filter((one) => one.session === session).map((one) => one.item), {
+          session: true,
+          retries: retryAt, waits, owed: stillOwed(store, session),
+          keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`,
+          now,
+          send: (item) => sendToT3(item, session),
+          stopped: () => stopping.signal.aborted,
+          early: (item) => !t3Claims.has(store.deliveryIdOf(item, session), session),
+        });
       }
       work = work.filter((one) => !t3Owned.has(one.session));
     }
@@ -838,16 +967,167 @@ export function createInboxCodexWake(options: {
       const found = await cli();
       const sendable = found ? work : options.deliver ? work.filter((one) => options.launched?.(one.session) === true) : [];
       if (sendable.length > 0) {
+        // A launched session's host may take long over a turn (its code goes to boat first, or its machine wakes): each has
+        // a chain of its own, in order, and no session waits for another's. The rest go through one CLI, one by one.
+        const own = new Map<string, InboxMessage[]>();
+        const shared = new Map<string, InboxMessage[]>();
         for (const { item, session } of sendable) {
+          const chain = options.deliver && options.launched?.(session) === true ? own : shared;
+          chain.set(session, [...(chain.get(session) ?? []), item]);
+        }
+        for (const [session, items] of own) {
+          if (chains.has(session)) {
+            chains.set(session, true);
+            continue;
+          }
+          chains.set(session, false);
+          void queueAll(found?.path ?? null, items, session)
+            .catch((error: unknown) => log(`the Codex wake could not hand ${session} its turn: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(() => {
+              // Something came for it meanwhile: looked at now that its turn to be handed it has come.
+              const more = chains.get(session);
+              chains.delete(session);
+              scheduleRetry();
+              if (more) void sweep();
+            });
+        }
+        for (const [session, items] of shared) {
           if (stopping.signal.aborted) return;
-          await queueOne(found?.path ?? null, item, session);
+          await queueAll(found?.path ?? null, items, session);
         }
       }
     }
     scheduleRetry();
   };
+  /** A claim's queued.json: when it was queued, Codex's id for it, and a whole read waiting for its proof. */
+  const saveQueued = (key: string, at: number) => {
+    const read = wholeReads.get(key);
+    const queuedId = queuedIds.get(key);
+    try {
+      writeWhole(join(dir, key, "queued.json"), `${JSON.stringify({ at, ...(queuedId ? { queued_id: queuedId } : {}), ...(read ? { whole_read: read } : {}) })}\n`);
+    } catch {
+      // Dropped meanwhile.
+    }
+  };
+  /** Each thread's rollout, once found; a thread with none found, until when it is not looked for again. */
+  const rollouts = new Map<string, string>();
+  const noRollout = new Map<string, number>();
+  const findRollouts = options.rolloutFiles ?? codexRolloutFiles;
+  const rolloutShows = options.rolloutShows ?? codexRolloutShows;
+  /** A walk under way, so two looks for one thread make one walk. */
+  const walking = new Map<string, Promise<string | null>>();
+  const rolloutFileOf = (session: string): Promise<string | null> => {
+    const known = rollouts.get(session);
+    if (known) return Promise.resolve(known);
+    if ((noRollout.get(session) ?? 0) > now()) return Promise.resolve(null);
+    const under = walking.get(session);
+    if (under) return under;
+    const walk = (async () => {
+      for await (const file of findRollouts(codexHome(environment), session)) {
+        rollouts.set(session, file);
+        noRollout.delete(session);
+        return file;
+      }
+      noRollout.set(session, now() + NO_ROLLOUT_MS);
+      return null;
+    })().finally(() => walking.delete(session));
+    walking.set(session, walk);
+    return walk;
+  };
+  const noteWholeRead = (session: string, ids: readonly string[], meta: unknown, answer: ToolResult) => {
+    const call = codexCallIdOf(meta);
+    if (!call || !codexAnswerFits(answer)) return;
+    const known = rollouts.get(session);
+    // The answer is not in the rollout yet (it is still being made): only what Codex writes from here on is read. A
+    // rollout not known yet is looked at from near its end (-1, codexRolloutShows), never from its start.
+    let from = -1;
+    try {
+      if (known) from = statSync(known).size;
+      else void rolloutFileOf(session);
+    } catch {
+      rollouts.delete(session);
+    }
+    for (const id of ids) {
+      const key = `${id}.${session}`;
+      if (!claimed.has(key) || uncertain.has(key) || wholeReads.has(key)) continue;
+      wholeReads.set(key, { call, at: now(), from, until: now() + INBOX_CODEX_WHOLE_READ_WAIT_MS });
+      const at = queued.get(session)?.get(id);
+      if (at !== undefined) saveQueued(key, at);
+    }
+    // A new read is looked for at the first pace again.
+    misses = 0;
+    if (proofTimer) clearTimeout(proofTimer);
+    proofTimer = null;
+    scheduleProof();
+  };
+  /** Whether Codex's record of the read holds its answer; if so the queued copy is taken out. */
+  const proveOne = async (key: string, read: WholeRead, queuedId: string): Promise<boolean> => {
+    const dot = key.indexOf(".");
+    const itemId = key.slice(0, dot);
+    const session = key.slice(dot + 1);
+    const file = await rolloutFileOf(session);
+    if (!file || stopping.signal.aborted) return false;
+    const seen = await rolloutShows(file, read.from, read.call, itemId);
+    // Moved or removed: found again on the next look; until then nothing is taken out.
+    if (seen.gone) rollouts.delete(session);
+    read.from = seen.next;
+    if (!seen.shown) return false;
+    await unqueue(session, queuedId, itemId);
+    return true;
+  };
+  /** One look for every waiting read; whether any read ended (proved, or its wait over). */
+  let proving: Promise<boolean> | null = null;
+  const prove = (): Promise<boolean> =>
+    (proving ??= (async () => {
+      let ended = false;
+      for (const [key, read] of [...wholeReads]) {
+        if (wholeReads.get(key) !== read) continue;
+        const over = now() >= read.until;
+        const queuedId = queuedIds.get(key);
+        if (!over && (!queuedId || !(await proveOne(key, read, queuedId)))) continue;
+        if (wholeReads.get(key) !== read) continue;
+        // No record of the read in time: never taken out, the copy runs as its turn.
+        if (over) log(`the Codex thread ${sessionOfKey(key)} read ${itemOfKey(key)} whole, but Codex's record of that read was not found in time; its queued copy stays.`);
+        wholeReads.delete(key);
+        ended = true;
+        const at = queued.get(sessionOfKey(key))?.get(itemOfKey(key));
+        if (at !== undefined) saveQueued(key, at);
+      }
+      return ended;
+    })().finally(() => {
+      proving = null;
+    }));
+  const lookMs = options.wholeReadLookMs ?? INBOX_CODEX_WHOLE_READ_LOOK_MS;
+  /** Looks in a row that found nothing: each doubles the wait before the next, up to 15 times the first. */
+  let misses = 0;
+  let proofTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleProof = () => {
+    if (proofTimer || wholeReads.size === 0 || stopping.signal.aborted) return;
+    proofTimer = setTimeout(() => {
+      proofTimer = null;
+      void prove().then((ended) => {
+        misses = ended ? 0 : misses + 1;
+        // A claim waits on the sweep only when a read ended.
+        if (ended) void sweep();
+        scheduleProof();
+      });
+    }, Math.min(lookMs * 2 ** misses, lookMs * 15));
+  };
+  const unqueue = async (session: string, queuedId: string, itemId: string): Promise<void> => {
+    const found = await cli();
+    if (!found || stopping.signal.aborted) return;
+    const taken = await codexUnqueue(environment, found.path, session, queuedId, stopping.signal).catch(() => "failed" as const);
+    const said = {
+      deleted: "its queued copy was taken out of Codex's queue",
+      gone: "Codex no longer held its queued copy (it had started it)",
+      unsupported: "this Codex cannot take an item out of its queue (no thread/queue/delete); the copy stays",
+      failed: "Codex did not answer the removal; the copy stays",
+    }[taken];
+    log(`the Codex thread ${session} had ${itemId} whole from its own read; ${said}.`);
+  };
   const sweep = (): Promise<void> => {
     if (stopping.signal.aborted) return Promise.resolve();
+    scheduleProof();
     if (sweeping) {
       again = true;
       return sweeping;
@@ -886,11 +1166,12 @@ export function createInboxCodexWake(options: {
     sweepQueued = true;
     setTimeout(() => {
       sweepQueued = false;
-      void sweep();
+      syncSection("timer:codex-wake", () => void sweep());
     }, 0);
   });
-  // The first look: items left from before a restart. The CLI is probed only when something waits.
-  void sweep();
+  // The first look: items left from before a restart. The CLI is probed only when something waits. After the caller has
+  // its wake: the look's first part runs at once and reaches its callbacks, which may name the wake (the Inbox's do).
+  const firstLook = setTimeout(() => void sweep(), 0);
 
   const noteToolCall = (session: string, turnStartedAt: number | null) => {
     if (!isCodexThreadId(session)) return;
@@ -906,6 +1187,13 @@ export function createInboxCodexWake(options: {
     }
     unproven.delete(session);
     for (const flight of inFlight.values()) if (flight.session === session && flight.at < turnStartedAt) flight.taken = true;
+    // A turn after a whole read: one last look for its proof, then the claim goes as for any delivery.
+    for (const [key, read] of [...wholeReads]) {
+      const queuedId = queuedIds.get(key);
+      if (!key.endsWith(`.${session}`) || read.at >= turnStartedAt) continue;
+      wholeReads.delete(key);
+      if (queuedId) void proveOne(key, read, queuedId).then(() => sweep());
+    }
     const items = queued.get(session);
     if (!items) return;
     for (const [itemId, at] of [...items]) if (at < turnStartedAt) delivered(itemId, session);
@@ -913,9 +1201,16 @@ export function createInboxCodexWake(options: {
 
   return {
     cli,
-    knownCli: () => cliAnswer?.cli ?? null,
+    // A read past the answer's few minutes looks again in the background (one probe for every reader), so a CLI
+    // removed since stops listing its threads by the next read after that look.
+    knownCli: () => {
+      if (cliAnswer) void cli();
+      return cliAnswer?.cli ?? null;
+    },
     wakes: async (host, session, meta) => {
       if (host !== INBOX_CODEX_HOST || !isCodexThreadId(session)) return false;
+      // One this Inbox launched is handed its items by its host, on this computer or on boat: no Codex CLI here is needed.
+      if (options.deliver && options.launched?.(session) === true) return true;
       // A thread T3 Code runs wakes through its T3 thread, never `codex queue`.
       const throughT3 = async () => options.t3?.installed() === true && (await options.t3.threadOfCodexThread(session)) !== null;
       if (codexCallWakes(meta, session)) return (await ownedByT3(session)) ? throughT3() : (await cli()) !== null;
@@ -931,9 +1226,12 @@ export function createInboxCodexWake(options: {
     uncertain: (session, itemId) => uncertain.has(`${itemId}.${session}`) || t3Saved.has(`${itemId}.${session}`),
     uncertainItems: (session) => [...new Set([...uncertain, ...t3Saved])].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
     noteToolCall,
+    noteWholeRead,
     sweep,
     stop: () => {
       stopping.abort();
+      clearTimeout(firstLook);
+      if (proofTimer) clearTimeout(proofTimer);
       if (retryTimer) clearTimeout(retryTimer);
       unsubscribe();
     },

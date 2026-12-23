@@ -12,8 +12,10 @@
  * only takes the person there.
  */
 
+import { isAgentAuthor } from './inbox-author';
 import type { InboxMessageWire, InboxQuestion } from './inbox-types';
 import { readInboxQuestionKind } from './inbox-types';
+import { inboxPermissionCommandLine, isInboxPermissionSession } from './inbox-permission';
 import { inboxQuestionWaitsOnPerson } from './inbox-questions';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from './question-block';
 import { formatCount } from './inbox-format';
@@ -25,6 +27,8 @@ export interface OpenQuestion {
   messageId: string;
   key: string;
   prompt: string;
+  /** Command preview for display only. The question keeps its original prompt. */
+  command?: string;
   /** The message's time (ISO), which the row names. */
   at: string;
   /** Picked and not sent: the row reads "Draft · <pick>". */
@@ -52,7 +56,7 @@ export function threadOpenQuestions(
   const questions: OpenQuestion[] = [];
   let replaced = 0;
   for (const m of messages) {
-    if (m.author.kind !== 'agent' || !live(m)) continue;
+    if (!isAgentAuthor(m.author) || !live(m)) continue;
     for (const q of m.questions ?? []) {
       if (!isQuestion(q)) continue;
       if (q.state === 'superseded') {
@@ -60,7 +64,8 @@ export function threadOpenQuestions(
         continue;
       }
       if (!waits(q)) continue;
-      questions.push({ id: `${m.id}/${q.key}`, messageId: m.id, key: q.key, prompt: q.prompt, at: m.created_at, picked: q.state === 'picked' && q.answer != null, question: q });
+      const command = isInboxPermissionSession(m.author.session) ? inboxPermissionCommandLine(m.body, q.prompt) : null;
+      questions.push({ ...(command ? { command } : {}), id: `${m.id}/${q.key}`, messageId: m.id, key: q.key, prompt: q.prompt, at: m.created_at, picked: q.state === 'picked' && q.answer != null, question: q });
     }
   }
   return { questions, replaced };
@@ -91,7 +96,7 @@ export function threadOpenActions(
 ): OpenActionItem[] {
   const items: OpenActionItem[] = [];
   for (const m of messages) {
-    if (m.author.kind !== 'agent' || !live(m)) continue;
+    if (!isAgentAuthor(m.author) || !live(m)) continue;
     for (const a of [...(m.questions ?? []), ...(m.actions ?? [])]) {
       if (readInboxQuestionKind(a.kind) !== 'action' || a.state !== 'open' || !waits(a)) continue;
       items.push({ id: `${m.id}/${a.key}`, messageId: m.id, key: a.key, prompt: a.prompt, at: m.created_at, action: a });
@@ -135,6 +140,17 @@ export function openActionState(a: OpenActionItem): OpenQuestionState {
 }
 
 /**
+ * What still waits, as the foot's button says it beside its count: Stopped when an unanswered question or an action
+ * item stopped the agent (it wins, as in the list), else Holds up with the work they hold up, each piece once.
+ */
+export function openItemsUrgency(questions: readonly Pick<OpenQuestion, 'picked' | 'question'>[], actions: readonly Pick<OpenActionItem, 'action'>[]): OpenQuestionState {
+  const waiting = [...questions.filter((q) => !q.picked).map((q) => q.question), ...actions.map((a) => a.action)];
+  if (waiting.some((item) => item.stopped)) return { kind: 'stopped' };
+  const count = new Set(waiting.flatMap((item) => item.holds_up)).size;
+  return count > 0 ? { kind: 'holds', count } : null;
+}
+
+/**
  * "5 open questions" / "1 open question"; `noun` "action item" when only action items wait (`openItemsLabel` names both),
  * and "1 permission waiting" when only a launched agent's permission prompts do.
  */
@@ -157,6 +173,15 @@ export function openQuestionsHeading(n: number, noun: OpenQuestionsNoun = 'quest
  */
 export function reaskItemLabel(asked: number): string {
   return asked === 1 ? 'Re-ask in a new message' : 'Re-ask in one new message';
+}
+
+/**
+ * What the thread's "N open questions" button counts, and the questions view's switch beside Artifacts: the
+ * unanswered questions (one picked and not sent is the draft's to count; its row stays) and the open action items.
+ */
+export function openCounts(questions: readonly Pick<OpenQuestion, 'picked'>[], actions: readonly unknown[]): { questions: number; actions: number; total: number } {
+  const unanswered = questions.filter((q) => !q.picked).length;
+  return { questions: unanswered, actions: actions.length, total: unanswered + actions.length };
 }
 
 /** Where a question's card sits, as a row says it. */

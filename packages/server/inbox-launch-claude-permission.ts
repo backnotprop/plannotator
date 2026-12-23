@@ -22,16 +22,17 @@
  * for 60 s, and a held call keeps it. When it runs out (the hook timed out,
  * crashed, or Claude Code ended it because the person answered in Terminal),
  * a one-line follow-up from the same identity supersedes the question,
- * "No longer waiting.". With no call held, a host read made since the
+ * "No longer waiting.". Claude Code can also resolve a prompt (a timeout, its
+ * own dialog, the turn moving on) and leave the hook long-polling on; a held
+ * call then no longer proves the prompt is live, so a question whose session
+ * is live and idle (the mod's bridge poll: an idle session is blocked on
+ * nothing) is withdrawn "No longer waiting." under the hook. With no call held, a host read made since the
  * question that says the session went on (not waiting, not stopped)
  * withdraws it as "Answered in Terminal." once the hook has not called for
  * 5 s (it calls again at once after `waiting`, so between two held calls no
  * call is held for a moment). Stop and Delete withdraw at once. An Inbox
  * restart forgets the leases: each open question gets a fresh one, counted
- * as just called, and the hook, retrying every 2 s, renews it. A question the host
- * takes no allow for (Approve in Terminal) is never withdrawn as answered in
- * Terminal: its dialog shows only after the hook ends, and may block the call
- * by itself, so "No longer waiting." is all that is known.
+ * as just called, and the hook, retrying every 2 s, renews it.
  *
  * The card states the person's answer, never what Claude did with it: the run
  * line says that ("waiting on a permission prompt" once a host read made after
@@ -49,15 +50,16 @@ import {
   INBOX_PERMISSION_ANSWERED_IN_TERMINAL,
   INBOX_PERMISSION_NO_LONGER_WAITING,
   INBOX_PERMISSION_TERMINAL,
+  INBOX_PERMISSION_TIMED_OUT,
   isInboxPermissionSession,
   readInboxPermissionEvent,
   type InboxPermissionEvent,
   type InboxPermissionOptions,
   type InboxPermissionQuestion,
 } from "@plannotator/core/inbox-permission";
-import { INBOX_HOST_NAMES, type InboxLaunchRecord, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, type InboxLaunchRecord, type InboxMessage, isAgentAuthor } from "@plannotator/core/inbox-types";
 import type { LaunchPermissionContext } from "./inbox-launch-host";
-import { createLaunchQuestions, lastPermissionAnswerAt, openPermissionQuestions, type PermissionAnswer, type PermissionTarget } from "./inbox-launch-permission";
+import { createLaunchQuestions, openPermissionQuestions, type PermissionAnswer, type PermissionTarget } from "./inbox-launch-permission";
 import { powerShellCommandLine } from "./inbox-launch-windows";
 
 export const PERMISSION_HOLD_MS = 25_000;
@@ -85,34 +87,23 @@ const shellWord = (word: string) => (/^[A-Za-z0-9_./:@%+=-]+$/.test(word) ? word
  * quoted for it, so one command works with or without Git Bash.
  */
 export function launchPermissionHooks(self: readonly string[], platform: NodeJS.Platform = process.platform) {
-  const argv = [...self, "inbox", "permission-hook"];
-  const hook =
-    platform === "win32"
-      ? { type: "command", shell: "powershell", command: powerShellCommandLine(argv), timeout: PERMISSION_HOOK_TIMEOUT_S }
-      : { type: "command", command: argv.map(shellWord).join(" "), timeout: PERMISSION_HOOK_TIMEOUT_S };
-  return { PermissionRequest: [{ matcher: "*", hooks: [hook] }] };
+  return { PermissionRequest: [{ matcher: "*", hooks: [{ ...launchHookCommand(self, "permission-hook", platform), timeout: PERMISSION_HOOK_TIMEOUT_S }] }] };
 }
 
-/**
- * Claude Code 2.1.314 takes a PermissionRequest hook's allow only when the ask
- * lets hooks allow it. Its own safety checks (removing the working folder, for
- * one) do not: it awaits the hooks, ignores an allow, takes a deny, and only
- * then shows its own dialog, which blocks the call by itself after about 2
- * minutes. The hook's input does not mark such a check, but it carries the
- * session's `permission_mode`, and in bypass mode only such checks reach the
- * hook (one limit: a `permissions.ask` rule of the person's own, if Claude asks
- * it in bypass mode, gets the same card although a hook could allow it). So a
- * session in bypass mode is offered Deny, or Approve in Terminal: the hook says
- * nothing, Claude's own dialog comes up, and the person approves it there.
- *
- * In any other mode a prompt can be person-only too, and nothing in the hook's
- * input says so (it carries tool_name, tool_input, permission_suggestions,
- * mcp_server and the common fields): a `permissions.ask` rule ("Permission rule
- * … requires confirmation") ignores a hook's allow, and so, very likely, does a
- * safety check. So every card also offers Approve in Terminal, the honest way
- * when Claude wants a person; the run line says when an allow did not count.
- */
-export const CLAUDE_TERMINAL_ONLY = "Claude Code only accepts this approval in Terminal.";
+const launchHookCommand = (self: readonly string[], verb: string, platform: NodeJS.Platform) => {
+  const argv = [...self, "inbox", verb];
+  return platform === "win32" ? { type: "command", shell: "powershell", command: powerShellCommandLine(argv) } : { type: "command", command: argv.map(shellWord).join(" ") };
+};
+
+/** The per-launch Stop hook: the background work a turn left running, for "Waiting on …". `async`: it never holds a turn's end. */
+export function launchWaitingHooks(self: readonly string[], platform: NodeJS.Platform = process.platform) {
+  return { Stop: [{ hooks: [{ ...launchHookCommand(self, "waiting-hook", platform), async: true, timeout: 10 }] }] };
+}
+
+export const CLAUDE_SAFETY_LIMIT_MS = 120_000;
+export const CLAUDE_SAFETY_NOTE = "Claude Code may say no by itself after 2 minutes.";
+const SAFETY_LIMIT_GRACE_MS = 2_000;
+const SAFETY_REREAD_MS = 60_000;
 /** After Approve in Terminal on a safety check: Claude's dialog waits about 2 minutes, then blocks the call. */
 export const CLAUDE_HANDOFF = "Approve it in Claude Code within 2 minutes.";
 /** After Approve in Terminal on any other prompt. */
@@ -123,18 +114,20 @@ export function claudeInBypass(launch: Pick<InboxLaunchRecord, "full_permissions
   return event.permission_mode !== null ? event.permission_mode === "bypassPermissions" : launch.full_permissions === true;
 }
 
-/**
- * What a permission card may offer: Approve in Terminal always; in bypass mode no mode switch and no allow from here
- * (Deny, or Approve in Terminal).
- */
+/** What a permission card may offer: Approve in Terminal always; in bypass mode no mode switch and Allow once alone. */
 export function claudePermissionTerms(
   launch: Pick<InboxLaunchRecord, "full_permissions">,
   event: { permission_mode: string | null },
-): { full: boolean; allowHere: boolean; terminal: true; note: string | null; handoff: string } {
+): { full: boolean; onceOnly: boolean; terminal: true; note: string | null; handoff: string } {
   return claudeInBypass(launch, event)
-    ? { full: true, allowHere: false, terminal: true, note: CLAUDE_TERMINAL_ONLY, handoff: CLAUDE_HANDOFF }
-    : { full: false, allowHere: true, terminal: true, note: null, handoff: CLAUDE_HANDOFF_PLAIN };
+    ? { full: true, onceOnly: true, terminal: true, note: CLAUDE_SAFETY_NOTE, handoff: CLAUDE_HANDOFF }
+    : { full: false, onceOnly: false, terminal: true, note: null, handoff: CLAUDE_HANDOFF_PLAIN };
 }
+
+type HostSession = ReturnType<LaunchPermissionContext["host"]["stateOf"]>;
+const wentOn = (state: HostSession): boolean => state !== null && state !== "absent" && state.status !== "waiting" && state.state !== "stopped" && state.state !== "done";
+const refusedAround = (lease: Lease) => lease.askedAt + CLAUDE_SAFETY_LIMIT_MS - HOST_SETTLE_MS;
+const limitOf = (lease: Lease) => lease.askedAt + CLAUDE_SAFETY_LIMIT_MS + SAFETY_LIMIT_GRACE_MS;
 
 interface Lease {
   launchId: string;
@@ -145,6 +138,8 @@ interface Lease {
   /** When the last held call ended (or an Inbox restart adopted the question): a live hook calls again within 5 s. */
   lastHeldAt?: number;
   askedAt: number;
+  safety?: true;
+  agent?: string | null;
 }
 
 export function createLaunchPermissions(options: LaunchPermissionContext & { holdMs?: number; leaseMs?: number }) {
@@ -156,10 +151,10 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
   const leases = new Map<string, Lease>();
   /** The latest answer handed to a hook, per launch. */
   const answeredAt = new Map<string, number>();
-  const questions = createLaunchQuestions({ store, name: CLAUDE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, forget: (messageId) => leases.delete(messageId) });
+  const questions = createLaunchQuestions({ store, name: CLAUDE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, forget: (messageId) => leases.delete(messageId), remembered: options.remembered });
   /** When a launch's last answer settles: counted from the person's answer, and again from the hook's taking it. Null with no answer. */
   const settledAt = (root: InboxMessage): number | null => {
-    const at = Math.max(lastPermissionAnswerAt(store, root.thread_id) ?? 0, answeredAt.get(root.launch!.id) ?? 0);
+    const at = Math.max(store.permissionAnsweredAt(root.thread_id) ?? 0, answeredAt.get(root.launch!.id) ?? 0);
     return at === 0 ? null : at + ANSWER_SETTLE_MS;
   };
 
@@ -205,7 +200,16 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
 
   const json = (body: unknown, status = 200) => Response.json(body, { status });
 
+  const refusedByItself = (lease: Lease, session: string | null, t: number): boolean => {
+    if (!lease.safety || lease.holding === 0 || t < limitOf(lease)) return false;
+    const askedAgain = [...leases.values()].some((next) => next.launchId === lease.launchId && next.safety && next.agent === lease.agent && next.askedAt >= refusedAround(lease));
+    return askedAgain || (lease.agent === null && options.host.readAt() >= limitOf(lease) && wentOn(options.host.stateOf(session)));
+  };
+
   return {
+    /** Whether `given` is this launch's key (its settings file's). */
+    keyMatches,
+
     /** The hook's long poll (the connection guard already passed). */
     async handle(req: Request, launchId: string): Promise<Response> {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -221,12 +225,16 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
       if (typeof body.message_id === "string") {
         const message = store.message(body.message_id);
         // Only a question of this launch's thread, from a permission identity.
-        if (!message || message.thread_id !== root.thread_id || message.author.kind !== "agent" || !isInboxPermissionSession(message.author.session)) {
+        if (!message || message.thread_id !== root.thread_id || !isAgentAuthor(message.author) || !isInboxPermissionSession(message.author.session)) {
           return json({ error: "No such permission question in this launch.", code: "message_not_found" }, 404);
         }
         messageId = message.id;
       } else {
         if (!requestId) return json({ error: "request_id: 8 to 80 letters, digits, - or _.", code: "validation_error" }, 400);
+        if (questions.allowedBefore(root, event, answerOptions)) {
+          answeredAt.set(launchId, now());
+          return json({ status: "decided", message_id: null, choice: "once", reason: null } satisfies PermissionAnswer);
+        }
         const asked = questions.ask(root, event, requestId, questionFor(root, event, await questions.targetNow(root, event)));
         if (!asked) return json({ status: "withdrawn", message_id: null } satisfies PermissionAnswer);
         messageId = asked;
@@ -242,6 +250,8 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
       if (done) return answered(done);
       const lease: Lease = leases.get(messageId) ?? { launchId, expires: 0, holding: 0, askedAt: Date.parse(store.message(messageId)!.created_at) };
       leases.set(messageId, lease);
+      lease.agent = event.agent_id ?? null;
+      if (claudeInBypass(root.launch!, event)) lease.safety = true;
       lease.holding += 1;
       const deadline = now() + holdMs;
       try {
@@ -270,7 +280,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
     sweep(): void {
       const t = now();
       for (const root of options.roots()) {
-        for (const { message, at } of openPermissionQuestions(store, root.thread_id)) {
+        for (const { message, at } of openPermissionQuestions(store, root)) {
           if (!leases.has(message.id)) leases.set(message.id, { launchId: root.launch!.id, expires: t + leaseMs, holding: 0, lastHeldAt: t, askedAt: at });
         }
       }
@@ -284,14 +294,25 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
           leases.delete(messageId);
           continue;
         }
-        // A held call is the hook, alive and waiting: never withdrawn under it.
-        if (lease.holding > 0) continue;
+        if (refusedByItself(lease, root.launch!.session_ref, t)) {
+          questions.withdraw(messageId, INBOX_PERMISSION_TIMED_OUT);
+          continue;
+        }
+        // A held call alone no longer proves the prompt is live: Claude Code can resolve it (a timeout, its own
+        // dialog, the turn moving on) without ending the hook, which then long-polls on. An idle session is blocked
+        // on nothing (inbox-run-line's rule), so its still-open question is stale and withdrawn as a question no hook
+        // holds is, however the hook keeps calling. An ended hook (the person answered in Terminal) goes on to the rule below.
+        if (lease.holding > 0) {
+          // A subagent in the background waits on its own prompt while the session is idle: its card stays.
+          if (!lease.agent && t >= lease.askedAt + HOST_SETTLE_MS && options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, lease.safety && t >= refusedAround(lease) ? INBOX_PERMISSION_TIMED_OUT : INBOX_PERMISSION_NO_LONGER_WAITING);
+          continue;
+        }
         const state = options.host.stateOf(root.launch!.session_ref);
         const fresh = options.host.readAt() >= lease.askedAt + HOST_SETTLE_MS;
         const polling = lease.lastHeldAt !== undefined && t < lease.lastHeldAt + PERMISSION_POLL_GRACE_MS;
         // Claude Code went on without our answer (a host read since the question): the person answered in Terminal,
         // unless the host takes no allow from here (its dialog may have blocked the call by itself: not known).
-        if (!polling && fresh && state !== null && state !== "absent" && state.status !== "waiting" && state.state !== "stopped" && state.state !== "done") {
+        if (!polling && fresh && wentOn(state)) {
           const offered = store.questionsOf(messageId)[0]?.choices.map((c) => c.label) ?? [];
           const terminalOnly = offered.includes(INBOX_PERMISSION_TERMINAL) && !offered.includes(INBOX_PERMISSION_ALLOW_ONCE);
           questions.withdraw(messageId, terminalOnly ? INBOX_PERMISSION_NO_LONGER_WAITING : INBOX_PERMISSION_ANSWERED_IN_TERMINAL);
@@ -300,6 +321,11 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
         if (t < lease.expires) continue;
         questions.withdraw(messageId, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
+    },
+
+    limitDue(readAt: number): boolean {
+      const t = now();
+      return [...leases.values()].some((lease) => lease.safety && lease.agent === null && t >= limitOf(lease) && (readAt < limitOf(lease) || t - readAt >= SAFETY_REREAD_MS));
     },
 
     /** Whether a lease is held for a launch now (the host's view is worth reading). */

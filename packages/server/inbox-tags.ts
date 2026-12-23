@@ -26,6 +26,13 @@ import { FAR_WOKEN_HOSTS } from "./inbox-far-host-wakes";
 import { syncSection } from "./inbox-perf";
 import type { createInboxLiveSessions } from "./inbox-sessions";
 
+/** A plain `@` (an Ask), not Add or Hand off: it never stops a reply. */
+export const isPlainTag = (item: unknown): boolean => ["ask", null, undefined].includes((item as { mode?: string | null } | null)?.mode);
+
+/** Add and Hand off need a running agent; `names`: the ones that ended. */
+export const endedTagRefusal = (names: readonly string[], sessions: readonly string[]): InboxError =>
+  new InboxError("session_not_live", `${names.join(" and ")} ${names.length > 1 ? "are" : "is"} not running any more: nothing was sent. Remove the tag, or tag another agent.`, { sessions });
+
 /** One session the person may tag, as the window reads it. */
 export interface InboxTaggableSession {
   session: string;
@@ -102,7 +109,9 @@ export function createInboxTagsRoute(options: {
       const project = wrote ? store.project(wrote.project_id) : null;
       return project ? { id: project.id, name: project.name, root: project.root } : null;
     };
-    const liveRows: (InboxTaggableSession & { rank: number; activity: number })[] = live.allLive().map((entry) => {
+    // An own start's agent (`unlisted`) answers its one thread only: never one to tag.
+    const pickable = live.allLive().filter((entry) => !entry.unlisted);
+    const liveRows: (InboxTaggableSession & { rank: number; activity: number })[] = pickable.map((entry) => {
       const project = projectOfRoot(entry.root, entry.session);
       const isOwner = owner?.session === entry.session;
       const sameProject = !!project?.id && store.sameProject(project.id, thread.project.id);
@@ -161,7 +170,7 @@ export function createInboxTagsRoute(options: {
   const liveHere = (): InboxTaggableSession[] =>
     live
       .allLive()
-      .filter((entry) => entry.polls || wokenHere(entry.session, entry.host))
+      .filter((entry) => !entry.unlisted && (entry.polls || wokenHere(entry.session, entry.host)))
       .map((entry) => {
         const known = entry.root !== null ? store.projectByRoot(entry.root) : null;
         const project = entry.root !== null ? { id: null, name: known?.name ?? (basename(entry.root) || entry.root), root: null } : null;

@@ -6,11 +6,13 @@
  * Every word an agent reads from the command is in SWARM_WORDS (DRAFT: the owner approves them before merge).
  */
 
-import { inboxAgentName, type InboxMessage, type InboxTag } from "@plannotator/core/inbox-types";
+import { inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type InboxSwarmMemberWire, type InboxSwarmPlan, type InboxSwarmPlanPart, type InboxSwarmRecord, type InboxThreadSwarm } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
 import { inboxMessageStartsSwarm } from "./swarm-start";
+import { swarmOpenAsks } from "./swarm-asks";
+import { convertedSwarmWaiting } from "./swarm-convert-members";
 
 /** Who runs the command: its session, and, through a linked computer's door, that computer. */
 export interface SwarmCaller {
@@ -21,8 +23,8 @@ export interface SwarmCaller {
   machine_name?: string | null;
 }
 
-/** A member's live state, as this Inbox knows it (null: not known). */
-export type SwarmLiveState = (member: { session: string; machine?: string | null }, threadId: string) => "working" | "idle" | "waiting" | null;
+/** A member's live state, as this Inbox knows it (null: not known). "Waiting on you" is `swarmWire`'s, from the thread. */
+export type SwarmLiveState = (member: { session: string; machine?: string | null }, threadId: string) => "working" | "idle" | null;
 
 /** The longest `swarm say`. */
 export const SWARM_SAY_MAX = 20_000;
@@ -32,7 +34,7 @@ const JOIN_GHOST_CHARS = 400;
 
 /** Every line an agent reads from `plannotator inbox swarm` (DRAFT, awaiting the owner). */
 export const SWARM_WORDS = {
-  off: "Swarm is off in this Inbox (experimental: PLANNOTATOR_EXPERIMENTAL=swarm).",
+  off: "Swarm is off in this Inbox. The person turns it on in Settings → Capabilities, or asks you to run: plannotator inbox capability swarm on",
   notSwarm: (thread: string) => `Thread ${thread} is not a swarm. The person starts a swarm from New message.`,
   turnedOff: (thread: string) => `The person turned off the swarm of thread ${thread}.`,
   notJoined: "You have not joined a swarm. Join first: plannotator inbox swarm join <thread>.",
@@ -44,6 +46,8 @@ export const SWARM_WORDS = {
   tooLong: `Too long: at most ${SWARM_SAY_MAX} characters.`,
   emptyDoing: "Write one line of what you are doing.",
   joined: (name: string, thread: string, again: boolean) => `${again ? "Already in" : "Joined"} the swarm of thread ${thread} as ${name}.`,
+  /** A sub-agent that joined in its parent's session (a Claude Code sub-agent's shell names its parent's session). */
+  sharedSession: (name: string, parent: string) => `You share ${parent}'s session: add --as "${name}" to each other swarm command (propose, say, doing, status, leave), or it runs as ${parent}.`,
   next: 'Next: `swarm propose "<plan>"` puts the plan, or your part of it, in the thread; `swarm doing "<one line>"` now and when it changes; `swarm status` shows every member; `swarm say "<text>" [--to <name>]` talks to them; `swarm leave` when you are done.',
   said: (to: string) => `Said to ${to} in the ghost thread.`,
   saidAlone: "Said in the ghost thread. No other agent has joined yet: they read it when they join.",
@@ -62,7 +66,7 @@ export const SWARM_WORDS = {
   emptyPlan: 'Write the plan: one line per agent, "- <name>: <what it will do>", an indented line for a sub-agent.',
   planLine: (n: number) => `Line ${n}: write "- <name>: <what it will do>".`,
   planFull: (max: number) => `A plan holds at most ${max} lines.`,
-  wake: (from: string, to: string = from) => `${from} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>" --to ${to}. Never reply only to acknowledge.`,
+  wake: (from: string, to: string | null = from) => `${from} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>"${to === null ? "" : ` --to ${to}`}. Never reply only to acknowledge.`,
   wakePerson: "The person wrote to the swarm in the ghost thread. Answer with plannotator inbox swarm say; ask the person in the thread itself.",
 };
 
@@ -95,8 +99,8 @@ function onSwarm(store: InboxStore, threadId: string): InboxSwarmRecord {
   return swarm;
 }
 
-/** Start (or turn back on) the swarm of `threadId`, with its ghost thread. */
-export function startSwarm(store: InboxStore, threadId: string): InboxSwarmRecord {
+/** Start (or turn back on) the swarm of `threadId`, with its ghost thread. `converted`: Make this a swarm's (no plan step). */
+export function startSwarm(store: InboxStore, threadId: string, options: { converted?: boolean } = {}): InboxSwarmRecord {
   const root = store.message(threadId);
   if (!root || root.thread_id !== threadId || store.ghostParentOf(threadId)) throw refuse("thread_not_found", `No thread ${threadId}.`);
   const was = store.swarmOf(threadId);
@@ -104,7 +108,7 @@ export function startSwarm(store: InboxStore, threadId: string): InboxSwarmRecor
   const ghost = store.ghostThreadFor(threadId);
   const at = new Date().toISOString();
   // Turned back on: the store stamps `on_seq`, so what was said before waits for nobody (no burst of old wakes).
-  return store.writeSwarm({ id: threadId, thread_id: threadId, project_id: root.project_id, on: true, ghost_id: ghost.id, members: was?.members ?? [], person_seen_at: was?.person_seen_at ?? null, on_seq: was?.on_seq ?? null, started_at: was?.started_at ?? at, updated_at: at });
+  return store.writeSwarm({ id: threadId, thread_id: threadId, project_id: root.project_id, on: true, ghost_id: ghost.id, members: was?.members ?? [], person_seen_at: was?.person_seen_at ?? null, on_seq: was?.on_seq ?? null, ...(options.converted || was?.converted ? { converted: true } : {}), started_at: was?.started_at ?? at, updated_at: at });
 }
 
 /** Turn a thread's swarm on or off (the person's Turn off). Off keeps its members and ghost thread. */
@@ -122,8 +126,25 @@ export const SWARM_NAME_MAX = 60;
 /** A member name: one clean line, at most `max` characters. */
 const memberName = (text: string, max = SWARM_NAME_MAX) => [...sanitizeSwarmDoing(text)].slice(0, max).join("").trim();
 
-/** `swarm join`: the caller is in, once (again: its name or parent updated). */
-export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCaller, options: { as?: string | null; for?: string | null } = {}): { swarm: InboxSwarmRecord; member: InboxSwarmMember; again: boolean } {
+/**
+ * A sub-agent that runs in its parent's shell (a Claude Code sub-agent) calls with its parent's session. Its own member
+ * is kept under `<session>~<n>`, so its join, say, doing and leave never act on the parent's; `--as` names it after.
+ */
+const SUB_SEP = "~";
+const ofSession = (m: InboxSwarmMember, session: string) => m.session === session || m.session.startsWith(`${session}${SUB_SEP}`);
+
+/** Every command but join: with `--as`, the caller is the member of its session (itself or such a sub-agent) of that name. */
+export function swarmCallerAs(store: InboxStore, caller: SwarmCaller, as?: string | null): SwarmCaller {
+  if (!as?.trim()) return caller;
+  const mine = store.allSwarms().flatMap((swarm) => (swarm.on ? swarm.members.filter((m) => ofSession(m, caller.session)) : []));
+  if (mine.length === 0) return caller;
+  const me = mine.find((m) => sameName(m.name, as));
+  if (!me) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(as, [...new Set(mine.map((m) => m.name))]));
+  return { ...caller, session: me.session };
+}
+
+/** `swarm join`: the caller is in, once (again: its name or parent updated). `shared`: a sub-agent in its parent's session. */
+export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCaller, options: { as?: string | null; for?: string | null } = {}): { swarm: InboxSwarmRecord; member: InboxSwarmMember; again: boolean; shared: boolean } {
   // The join line is handed from the root's own words (inbox-swarm-wake.ts), so a join can come before the Inbox has
   // written the record: a root that starts a swarm starts it here.
   const root = store.message(threadId);
@@ -131,32 +152,44 @@ export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCall
   const swarm = onSwarm(store, threadId);
   // Removed by the person: out until the person adds it again (Add an agent, or any message of theirs to it).
   if (store.swarmRemoved(threadId).has(caller.session)) throw refuse("removed_from_swarm", SWARM_WORDS.removed);
-  const others = swarm.members.filter((m) => m.session !== caller.session);
-  const existing = swarm.members.find((m) => m.session === caller.session) ?? null;
   const asked = options.as ? memberName(options.as) : "";
+  // `--for` names any joined member by its name now, the caller's own session's too: a sub-agent in its parent's shell.
+  const of = options.for ? (inSwarm(store, swarm).find((m) => sameName(m.name, options.for!)) ?? null) : null;
+  if (options.for && !of) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(options.for, inSwarm(store, swarm).map((m) => m.name)));
+  const shared = !!of && ofSession(of, caller.session);
+  let session = caller.session;
+  if (shared) {
+    const subs = swarm.members.filter((m) => m.session.startsWith(`${caller.session}${SUB_SEP}`));
+    const again = asked ? subs.find((m) => sameName(m.name, asked)) : subs.find((m) => m.for && sameName(m.for, of!.name));
+    let n = 1;
+    while (swarm.members.some((m) => m.session === `${caller.session}${SUB_SEP}${n}`)) n++;
+    session = again?.session ?? `${caller.session}${SUB_SEP}${n}`;
+  }
+  if (shared && store.swarmRemoved(threadId).has(session)) throw refuse("removed_from_swarm", SWARM_WORDS.removed);
+  const others = swarm.members.filter((m) => m.session !== session);
+  const existing = swarm.members.find((m) => m.session === session) ?? null;
+  const host = caller.host ?? existing?.host ?? store.hostOfSession(session);
   // The host's own name (a session's title can run long): one clean line of at most SWARM_NAME_MAX, its number too.
-  const given = memberName(inboxAgentName({ kind: "agent", host: caller.host, name: caller.name })) || inboxAgentName({ kind: "agent", host: caller.host, name: null });
+  const given = memberName(inboxAgentName({ kind: "agent", host, name: caller.name })) || inboxAgentName({ kind: "agent", host, name: null });
   let name = asked || existing?.name || given;
   if (asked && others.some((m) => sameName(m.name, asked))) throw refuse("name_taken", SWARM_WORDS.nameTaken(asked));
   if (!asked && !existing) for (let n = 2; others.some((m) => sameName(m.name, name)); n++) name = `${memberName(given, SWARM_NAME_MAX - String(n).length - 1)} ${n}`;
-  let parent: string | null = existing?.for ?? null;
-  if (options.for) {
-    const of = others.find((m) => sameName(m.name, options.for!));
-    if (!of) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(options.for, others.map((m) => m.name)));
-    parent = of.name;
-  }
+  const parent: string | null = of?.name ?? existing?.for ?? null;
   const member: InboxSwarmMember = {
-    session: caller.session,
-    host: caller.host,
+    session,
+    host,
     name,
     ...(caller.machine ? { machine: caller.machine, machine_name: caller.machine_name ?? null } : {}),
     ...(parent ? { for: parent } : {}),
     joined_at: existing?.joined_at ?? new Date().toISOString(),
     doing: existing?.doing ?? null,
   };
+  // Renamed: its sub-agents' `for` follows the new name.
+  const renamed = existing && existing.name !== name ? existing.name : null;
+  const kept = renamed ? others.map((m) => (m.for && sameName(m.for, renamed) ? { ...m, for: name } : m)) : others;
   const changed = !existing || JSON.stringify(existing) !== JSON.stringify(member);
-  const next = changed ? store.writeSwarm({ ...swarm, members: [...others, member].sort((a, b) => a.joined_at.localeCompare(b.joined_at)) }) : swarm;
-  return { swarm: next, member, again: !!existing };
+  const next = changed ? store.writeSwarm({ ...swarm, members: [...kept, member].sort((a, b) => a.joined_at.localeCompare(b.joined_at)) }) : swarm;
+  return { swarm: next, member, again: !!existing, shared };
 }
 
 /** `swarm leave`. */
@@ -256,7 +289,7 @@ export function proposeSwarm(store: InboxStore, threadId: string, caller: SwarmC
     const ids = store.threadMessageIds(threadId);
     // The reply to the person's latest words: the message the agents were handed.
     const answers = [...ids].reverse().find((id) => store.message(id)?.author.kind === "person") ?? threadId;
-    const author: Extract<InboxMessage["author"], { kind: "agent" }> = { kind: "agent", host: caller.host, session: caller.session, name: me.name, ...(caller.machine ? { machine: caller.machine, ...(caller.machine_name ? { machine_name: caller.machine_name } : {}) } : {}) };
+    const author: Extract<InboxMessage["author"], { kind: "agent" }> = { kind: "agent", host: caller.host ?? me.host, session: caller.session, name: me.name, ...(caller.machine ? { machine: caller.machine, ...(caller.machine_name ? { machine_name: caller.machine_name } : {}) } : {}) };
     messageId = store.sendMessage({ author, body: swarmPlanText({ summary, parts }), swarm_plan: true, project_id: root.project_id, reply_to: answers, ...(wakes ? { wakes: true } : {}) }).message.id;
   }
   const plan: InboxSwarmPlan = { ...(summary ? { summary } : {}), parts, message_id: messageId, at: was?.at ?? at };
@@ -287,7 +320,7 @@ export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller 
   }
   const ghost = swarm.ghost_id && store.message(swarm.ghost_id) ? swarm.ghost_id : startSwarm(store, threadId).ghost_id!;
   const author: InboxMessage["author"] = from
-    ? { kind: "agent", host: from.host, session: from.session, name: me!.name, ...(from.machine ? { machine: from.machine, ...(from.machine_name ? { machine_name: from.machine_name } : {}) } : {}) }
+    ? { kind: "agent", host: from.host ?? me!.host, session: from.session, name: me!.name, ...(from.machine ? { machine: from.machine, ...(from.machine_name ? { machine_name: from.machine_name } : {}) } : {}) }
     : { kind: "person" };
   // `key`: a held say from a linked computer (inbox-swarm-far.ts), written once however often it is sent.
   const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), from ? key : null);
@@ -305,9 +338,10 @@ function addressed(store: InboxStore, threadId: string): { session: string; host
   const out = new Map<string, { session: string; host: string | null; name: string; machine: string | null }>();
   for (const id of store.threadMessageIds(threadId)) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "person") continue;
+    if (!message || !isPersonAuthor(message.author)) continue;
     // `machine`: an agent on a linked computer (its tag, or a hand-off's `to`); absent for this computer's.
-    const add = (session: string, host: string | null, name: string | null | undefined, machine: string | undefined) => {
+    const add = (session: string, named: string | null, name: string | null | undefined, machine: string | undefined) => {
+      const host = named ?? store.hostOfSession(session);
       if (!out.has(session)) out.set(session, { session, host, name: name || inboxAgentName({ kind: "agent", host, name: null }), machine: machine ?? null });
     };
     if (message.to) add(message.to.session, message.to.host, null, message.to.machine);
@@ -327,6 +361,12 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
   if (!swarm) return undefined;
   // One the person removed is in neither list until the person adds it again (its ghost words stay).
   const removed = store.swarmRemoved(threadId);
+  // Waiting on you only while it has something open the person must answer here; that wins over busy, so the row,
+  // the summary's count and the thread pane's "Waiting on you" agree (swarm-asks.ts).
+  const stateOf = (m: { session: string; machine?: string | null }) => {
+    const open_asks = swarmOpenAsks(store, threadId, m.session);
+    return { state: open_asks > 0 ? ("waiting" as const) : live(m, threadId), open_asks };
+  };
   const joined: InboxSwarmMemberWire[] = inSwarm(store, swarm).map((m) => ({
     session: m.session,
     host: m.host,
@@ -334,10 +374,13 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     ...(m.machine_name || m.machine ? { machine_name: m.machine_name || (nameOf?.(m.machine!) ?? null) } : {}),
     ...(m.for ? { for: m.for } : {}),
     joined: true,
-    state: live(m, threadId),
+    ...stateOf(m),
     doing: m.doing ?? null,
   }));
-  const waiting = addressed(store, threadId).filter((a) => !swarm.members.some((m) => m.session === a.session) && !removed.has(a.session));
+  // Made from a thread under way (Make this a swarm): only the agents its message went to, and those Add an agent
+  // handed it since, not every agent the thread's history names (one that ended would wait forever).
+  const named = swarm.converted ? convertedSwarmWaiting(store, threadId) : addressed(store, threadId);
+  const waiting = named.filter((a) => !swarm.members.some((m) => m.session === a.session) && !removed.has(a.session));
   const seen = swarm.person_seen_at ?? "";
   const unread = swarm.ghost_id ? store.ghostMessages(swarm.ghost_id).filter((m) => m.author.kind === "agent" && m.created_at > seen).length : 0;
   return {
@@ -346,7 +389,7 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
     members: [
       ...joined,
       ...waiting.map((a) => {
-        return { session: a.session, host: a.host, name: a.name, ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, state: live(a, threadId), doing: null };
+        return { session: a.session, host: a.host, name: a.name, ...(a.machine ? { machine_name: nameOf?.(a.machine) ?? null } : {}), joined: false, ...stateOf(a), doing: null };
       }),
     ],
     ghost_unread: unread,
@@ -357,7 +400,9 @@ export function swarmWire(store: InboxStore, threadId: string, live: SwarmLiveSt
 /** A member's line in `swarm status` and `swarm join`: name, where, state, doing and when. */
 function memberLine(m: InboxSwarmMemberWire, now: number): string {
   const where = m.machine_name ? `on ${m.machine_name}` : "on the thread's computer";
-  const state = !m.joined ? "not joined yet" : (m.state ?? "state not known");
+  // "waiting" is the wire's word; agents read it as the help names it (a bare "waiting" read as waiting for a turn, #5614).
+  const waits = m.state === "waiting" ? "waiting on the person" : null;
+  const state = !m.joined ? `not joined yet${waits ? `, ${waits}` : ""}` : (waits ?? m.state ?? "state not known");
   const doing = m.doing ? `: ${m.doing.text} (${ago(m.doing.at, now)})` : "";
   return `- ${m.name}${m.for ? ` (for ${m.for})` : ""}, ${where}, ${state}${doing}`;
 }
@@ -389,6 +434,7 @@ export function swarmJoinText(store: InboxStore, threadId: string, wire: InboxTh
     SWARM_WORDS.joined(name, threadId, again),
     swarmStatusText(threadId, wire, now),
     ghost.length === 0 ? SWARM_WORDS.ghostNone : [SWARM_WORDS.ghostLatest(latest.length, ghost.length), ...latest].join("\n"),
-    SWARM_WORDS.next,
+    // A thread the person turned into a swarm has no plan step: the "Next" line, which leads with `propose`, is left out.
+    ...(store.swarmOf(threadId)?.converted ? [] : [SWARM_WORDS.next]),
   ].join("\n\n");
 }

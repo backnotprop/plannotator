@@ -1,0 +1,63 @@
+/* The Work and decisions offer (threadPane/WorkDecisionsIntro.tsx): the list-options shell (.ib-lo, 520 px as Snooze's
+   and Priority's), its well with the picture, then the words and one row of actions. The picture is a thread, its
+   header's button pressed, and the pane beside it, with the pane's own pieces at its own sizes. Theme tokens only. */
+dialog.ib-dlg.ib-lo.ib-wdi { width: min(520px, calc(100vw - 32px)); }
+dialog.ib-wdi:focus { outline: none; }
+.ib-wdi {
+  --wdi-edge: 0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent);
+  --bi-bar: color-mix(in oklch, var(--foreground) 22%, transparent);
+  --bi-bar2: color-mix(in oklch, var(--muted-foreground) 24%, transparent);
+}
+.ib-wdi .ib-lo-art.ib-wdi-art { padding: 20px 22px 18px; }
+.ib-wdi-acts { display: flex; align-items: center; gap: 8px; padding: 18px 18px 18px 22px; }
+
+.ib-wdi-frame { display: grid; grid-template-columns: minmax(0, 1fr) 272px; height: 262px; overflow: hidden; border-radius: 10px; background: var(--background); box-shadow: var(--wdi-edge); text-align: left; }
+.ib-wdi-thread { display: flex; flex-direction: column; min-width: 0; }
+.ib-wdi-head, .ib-wdi-side .ib-tp-head { flex: none; display: flex; align-items: center; gap: 2px; height: 42px; padding: 0 6px 0 14px; background: var(--card); border-bottom: 1px solid var(--ib-hair); }
+.ib-wdi-subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
+.ib-wdi-btn { position: relative; }
+.ib-wdi-pointer { position: absolute; left: 13px; top: 17px; z-index: 2; }
+.ib-wdi-dim { opacity: 0.55; }
+/* The subject: short where the thread is a narrow column beside the pane, whole on a phone. */
+.ib-wdi-long, .pn-inbox .ib-wdi-head .ib-iconbtn.ib-wdi-more { display: none; }
+.pn-inbox .ib-wdi-phone .ib-wdi-head .ib-iconbtn.ib-wdi-more { display: inline-flex; }
+.ib-wdi-phone .ib-wdi-long { display: inline; }
+.ib-wdi-phone .ib-wdi-short { display: none; }
+.ib-wdi-msgs { display: flex; flex-direction: column; gap: 16px; padding: 16px 14px; }
+.ib-wdi-msg { display: flex; align-items: flex-start; gap: 9px; }
+.ib-wdi-av { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); }
+.ib-wdi-msg .ib-bi-bars { gap: 6px; padding-top: 3px; }
+.ib-wdi-msg .ib-bi-bars b { height: 4px; }
+.ib-wdi-side { display: flex; flex-direction: column; min-width: 0; background: var(--card); border-left: 1px solid var(--ib-hair); }
+.ib-wdi-side .ib-tp-title { font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-wdi-side .ib-seg.ib-tp-tabs { margin: 10px 8px 2px; }
+.ib-wdi-side .ib-tp-tabs .ib-seg-o { flex: 1 1 auto; height: 24px; padding: 0 3px; gap: 3px; font-size: var(--ib-fs-11-5, 11.5px); }
+.ib-wdi-side .ib-tp-body { overflow: hidden; padding: 6px 6px 0; }
+.ib-wdi-side .ib-tp-item { column-gap: 8px; padding: 6px 4px; }
+.ib-wdi-side .ib-tp-prompt { font-size: var(--ib-fs-13, 13px); }
+.ib-wdi-side .ib-tp-meta { font-size: var(--ib-fs-12, 12px); }
+/* Working on, in the narrow pane: the checklist's rows a little tighter so the list fits whole. */
+.ib-wdi-side .ib-tp-step, .ib-wdi-side .ib-tp-agent { padding: 4px 4px; }
+.ib-wdi-side :is(.ib-tp-steptext, .ib-tp-donebtn) { font-size: var(--ib-fs-13, 13px); }
+.ib-wdi-side .ib-tp-agentname { font-size: var(--ib-fs-13, 13px); }
+.ib-wdi-side .ib-tp-line { gap: 6px; }
+.ib-wdi-side .ib-tp-when { font-size: var(--ib-fs-11-5, 11.5px); }
+/* Beside the thread the pane is too narrow for a step and its time on one line: the desk picture leaves the times out. */
+.ib-wdi:not(.ib-wdi-phone) .ib-wdi-side .ib-tp-when { display: none; }
+
+/* A phone: the bottom sheet (.ib-lo-phone); one row of two buttons, 44 px tall. */
+@media (max-width: 640px) {
+  .ib-wdi-phone .ib-lo-art.ib-wdi-art { padding: 14px; }
+  .ib-wdi-phone .ib-wdi-acts { padding: 14px; }
+  .ib-wdi-phone .ib-wdi-acts .ib-bsp { display: none; }
+  .pn-inbox .ib-wdi-phone .ib-wdi-acts .ib-btn, dialog.ib-wdi-phone .ib-wdi-acts .ib-btn { flex: 1 1 0; min-height: 44px; justify-content: center; font-size: var(--ib-fs-15, 15px); }
+  .ib-wdi-phone .ib-lo-text h2 { font-size: var(--ib-fs-17, 17px); }
+  .ib-wdi-phone .ib-lo-text p { font-size: var(--ib-fs-14, 14px); }
+  /* On a phone the pane is a sheet over the thread: the header's button, then the sheet it opens, one above the other. */
+  .ib-wdi-phone .ib-wdi-frame { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .ib-wdi-phone .ib-wdi-msgs { display: none; }
+  /* The sheet as tall as its checklist (the agent, three steps to go, 2 done). */
+  .ib-wdi-phone .ib-wdi-side { height: auto; padding-bottom: 6px; border-left: 0; border-top: 1px solid var(--ib-hair); }
+  .ib-wdi-phone .ib-wdi-side .ib-tp-tabs .ib-seg-o { font-size: var(--ib-fs-12, 12px); }
+}
+dialog.ib-dlg.ib-lo.ib-wdi.ib-lo-phone { width: calc(100vw - 16px); }

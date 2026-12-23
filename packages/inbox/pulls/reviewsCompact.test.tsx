@@ -205,7 +205,7 @@ test.skipIf(!hasDom)("closed rows are one line; the open row's second line says 
   expect(document.querySelectorAll('[data-reviews-line2]')).toHaveLength(1);
 });
 
-test.skipIf(!hasDom)("groups: today's order and counts under plain labels; the folded ones keep their chevron and fold", () => {
+test.skipIf(!hasDom)("groups: today's order and counts under plain labels; the folded ones fold, their chevron after the count", () => {
   draw(null);
   const groups = [...document.querySelectorAll<HTMLElement>('[data-pulls-group]')];
   expect(groups.map((g) => g.getAttribute('data-pulls-group'))).toEqual(['on_you', 'agents', 'ready', 'waiting', 'not_reviewed']);
@@ -214,10 +214,14 @@ test.skipIf(!hasDom)("groups: today's order and counts under plain labels; the f
   for (const name of ['on_you', 'agents', 'ready']) expect($(`[data-pulls-group="${name}"] > .ib-rvr-gl`)).not.toBeNull();
   const fold = $('[data-reviews-fold="waiting"]')!;
   expect(fold.getAttribute('aria-expanded')).toBe('false');
-  expect(fold.querySelector('svg')).not.toBeNull();
+  // Never left of the label: right after the count.
+  const chev = fold.querySelector('.ib-fold-chev')!;
+  expect(chev.previousElementSibling).toBe(fold.querySelector('.ib-n'));
+  expect(chev.hasAttribute('data-open')).toBe(false);
   expect($('[data-pulls-group="waiting"] [data-reviews-row]')).toBeNull();
   act(() => fold.click());
   expect(fold.getAttribute('aria-expanded')).toBe('true');
+  expect(chev.hasAttribute('data-open')).toBe(true);
   expect($('[data-pulls-group="waiting"] [data-reviews-row]')).not.toBeNull();
   expect(JSON.parse(window.localStorage.getItem('plannotator-inbox-reviews-folds')!)).toEqual({ waiting: true, not_reviewed: false, local: false });
 });
@@ -239,6 +243,7 @@ test.skipIf(!hasDom)('everything at once on one line: High, failing checks, the 
   // The count is its own button beside the row, never one inside it.
   const toggle = $('[data-reviews-stack-toggle="thr_all"]')!;
   expect(toggle.textContent).toBe('120');
+  expect(toggle.lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   expect(toggle.closest('[data-reviews-row]')).toBeNull();
   expect(row('thr_all').querySelector('button')).toBeNull();
   opened.length = 0;

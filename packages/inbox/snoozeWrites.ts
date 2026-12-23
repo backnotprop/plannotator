@@ -27,7 +27,7 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
   const restoreSnooze = async (threadId: string, snooze: InboxRowSnooze | null | undefined) => {
     if (!snooze || !inboxSnoozeRunning(snooze.until)) return;
     try {
-      await inboxApi.snooze(threadId, snooze.until, snooze.at);
+      await inboxApi.snooze(threadId, snooze.until, { at: snooze.at });
     } catch (cause) {
       showError(cause);
       return;
@@ -73,7 +73,7 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
   const putSnooze = async (threadId: string, earlier: InboxRowSnooze | null, drawnBefore: InboxListSection[] | null = null) => {
     snoozeMoved.current.delete(threadId);
     try {
-      await inboxApi.snooze(threadId, earlier && inboxSnoozeRunning(earlier.until) ? earlier.until : null, earlier?.at);
+      await inboxApi.snooze(threadId, earlier && inboxSnoozeRunning(earlier.until) ? earlier.until : null, { at: earlier?.at });
     } catch (cause) {
       showError(cause);
       return;
@@ -101,7 +101,8 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
     const earlier = (rowOf(threadId) ?? (threadRow()?.thread_id === threadId ? threadRow() : null))?.snoozed ?? null;
     const drawnBefore = snoozeMoved.current.get(threadId) ?? null;
     try {
-      await inboxApi.snooze(threadId, null);
+      // Before the list settles the row goes back to its own place, as Undo does.
+      await inboxApi.snooze(threadId, null, drawnBefore ? {} : undefined);
     } catch (cause) {
       showError(cause);
       return;

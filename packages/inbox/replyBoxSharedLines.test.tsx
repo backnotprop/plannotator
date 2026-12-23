@@ -2,21 +2,20 @@
  * Two lines of the Inbox's reply box that its controller (components/reply/useReplyComposer.tsx) now draws for the
  * thread pane the same way it does for any other host:
  *
- * - The line under the box (a Send that did not go, a Send pressed while a file uploads) goes when files come in: a
+ * - The line under the box (a Send that did not go) goes when files come in: a
  *   paste, a drop on the pane, the paperclip (a computer's and a phone's). Another thread and back, it does not come
  *   back. It is one line for the pane, as the Inbox always drew it: the first frame on another thread shows the line
  *   as it was, never that thread's line from an earlier visit.
  * - "Not saved" over a computer's row: shown while a save did not land and the box holds words; never beside a
  *   conflict, whose own line says it.
  *
- * The real thread pane over a scripted Inbox (a stubbed fetch and an upload that never finishes). Assertions compare
+ * The real thread pane over a scripted Inbox (a stubbed fetch and upload). Assertions compare
  * strings and booleans, never elements. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxReplyDraft, InboxThread } from '@plannotator/core/inbox-types';
-import { UPLOADING_LINE } from './sendFailure';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -27,6 +26,7 @@ const A: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'codex
 const ONE = 'msg_01M6RF0000000000000000001';
 const TWO = 'msg_01M6RF0000000000000000002';
 const REFUSED = 'Too many replies at once; try again.';
+const REFUSED_TWO = 'This reply is too long.';
 
 const threadOf = (id: string): InboxThread => ({
   thread_id: id,
@@ -39,18 +39,23 @@ const threadOf = (id: string): InboxThread => ({
   ],
 });
 
-/** An upload that never finishes: its tile stays in the box, uploading. */
-class HeldXhr {
-  status = 0;
+let uploads = 0;
+class FakeXhr {
+  status = 201;
   responseText = '';
   upload = { onprogress: null };
-  onload = null;
+  onload: (() => void) | null = null;
   onerror = null;
   onabort = null;
   open() {}
   setRequestHeader() {}
   abort() {}
-  send() {}
+  send(file: File) {
+    const upload = { upload_id: `upl_${(uploads += 1)}`, name: file.name, kind: 'text', size: file.size, sha256: `sha-${uploads}`, created_at: '2026-11-02T10:10:00.000Z' };
+    files.set(upload.upload_id, upload);
+    this.responseText = JSON.stringify({ upload });
+    queueMicrotask(() => this.onload?.());
+  }
 }
 
 /** The scripted Inbox's drafts (a compare-and-set on `updated_at`, as the server's). */
@@ -58,26 +63,27 @@ let drafts = new Map<string, InboxReplyDraft>();
 let clock = 0;
 /** Draft saves do not land while set (no network). */
 let savesFail = false;
-/** Replies are refused (429, nothing written) while set. */
-let refuseReplies = false;
+/** Replies are refused (429, nothing written) while set, with this line. */
+let refuseReplies: string | null = null;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedXhr: typeof XMLHttpRequest;
 
-function saveElsewhere(thread: string, body: string) {
+const files = new Map<string, object>();
+function saveElsewhere(thread: string, body: string, kept: InboxReplyDraft['files'] = []) {
   clock += 1;
-  drafts.set(thread, { v: 1, thread_id: thread, body, created_at: '2026-11-02T10:10:00.000Z', updated_at: new Date(Date.UTC(2026, 10, 2, 11, 0, clock)).toISOString() });
+  drafts.set(thread, { v: 1, thread_id: thread, body, files: kept, created_at: '2026-11-02T10:10:00.000Z', updated_at: new Date(Date.UTC(2026, 10, 2, 11, 0, clock)).toISOString() });
 }
 
 beforeEach(() => {
   if (!hasDom) return;
   drafts = new Map();
   savesFail = false;
-  refuseReplies = false;
+  refuseReplies = null;
   savedFetch = globalThis.fetch;
   savedXhr = globalThis.XMLHttpRequest;
-  globalThis.XMLHttpRequest = HeldXhr as unknown as typeof XMLHttpRequest;
+  globalThis.XMLHttpRequest = FakeXhr as unknown as typeof XMLHttpRequest;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const draftPath = /\/threads\/([^/]+)\/draft$/.exec(path.split('?')[0]!);
@@ -94,12 +100,14 @@ beforeEach(() => {
         drafts.delete(thread);
         return Response.json({ draft: null });
       }
-      saveElsewhere(thread, String(input.body));
+      const gone = new Set((input.files_remove as string[] | undefined) ?? []);
+      const added = ((input.files_add as { upload_id: string }[] | undefined) ?? []).map((f) => files.get(f.upload_id));
+      saveElsewhere(thread, String(input.body), [...(current?.files ?? []).filter((f) => !gone.has(f.upload_id)), ...added] as InboxReplyDraft['files']);
       return Response.json({ draft: drafts.get(thread) });
     }
     if (/\/draft\/delete$/.test(path)) return Response.json({ ok: true, deleted: true });
     if (/\/messages\/[^/]+\/reply$/.test(path) && init?.method === 'POST') {
-      if (refuseReplies) return Response.json({ error: REFUSED, code: 'rate_limited' }, { status: 429 });
+      if (refuseReplies) return Response.json({ error: refuseReplies, code: 'rate_limited' }, { status: 429 });
       return Response.json({ reply: { id: 'msg_reply' }, questions: [], replayed: false });
     }
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
@@ -200,6 +208,11 @@ async function pressSend(el: HTMLElement) {
   await act(async () => send!.click());
   await settle(2);
 }
+async function refusedSend(el: HTMLElement, why = REFUSED) {
+  refuseReplies = why;
+  await pressSend(el);
+  await until(() => line(el)?.includes(why) === true, 'the refused Send\'s line');
+}
 async function paperclip(el: HTMLElement, file: File) {
   const input = el.querySelector<HTMLInputElement>('.ib-rbox input[type="file"]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [file] });
@@ -229,19 +242,17 @@ test.skipIf(!hasDom)('a computer: the line a Send left goes when files come in, 
   typeOn(el, 'Ship the retry change.');
   await paperclip(el, notes('a.txt'));
   expect(tiles(el)).toBe(1);
-  // The file is still on its way: Send says so, and the box keeps everything.
-  await pressSend(el);
-  expect(line(el)).toBe(UPLOADING_LINE);
+  await refusedSend(el);
+  // Refused: the box has everything back.
+  expect(tiles(el)).toBe(1);
   await paste(el, notes('b.txt'));
   expect(tiles(el)).toBe(2);
   expect(line(el)).toBe(null);
-  await pressSend(el);
-  expect(line(el)).toBe(UPLOADING_LINE);
+  await refusedSend(el);
   await dropOnPane(el, notes('c.txt'));
   expect(tiles(el)).toBe(3);
   expect(line(el)).toBe(null);
-  await pressSend(el);
-  expect(line(el)).toBe(UPLOADING_LINE);
+  await refusedSend(el);
   await paperclip(el, notes('d.txt'));
   expect(tiles(el)).toBe(4);
   expect(line(el)).toBe(null);
@@ -252,15 +263,14 @@ test.skipIf(!hasDom)('a phone: the paperclip clears the line too', async () => {
   const el = await open(true);
   typeOn(el, 'From the phone.');
   await paperclip(el, notes('a.txt'));
-  await pressSend(el);
-  expect(line(el)).toBe(UPLOADING_LINE);
+  await refusedSend(el);
   await paperclip(el, notes('b.txt'));
   expect(tiles(el)).toBe(2);
   expect(line(el)).toBe(null);
 });
 
 test.skipIf(!hasDom)('a refused Send: its line stays until files come in; another thread and back, it does not come back', async () => {
-  refuseReplies = true;
+  refuseReplies = REFUSED;
   const el = await open();
   typeOn(el, 'Refused the first time.');
   await pressSend(el);
@@ -288,7 +298,7 @@ test.skipIf(!hasDom)('a refused Send: its line stays until files come in; anothe
 });
 
 test.skipIf(!hasDom)('one line for the pane: the first frame on another thread shows the line as it was, never that thread\'s line from an earlier visit', async () => {
-  refuseReplies = true;
+  refuseReplies = REFUSED;
   const el = await open();
   typeOn(el, 'Refused the first time.');
   await pressSend(el);
@@ -301,20 +311,20 @@ test.skipIf(!hasDom)('one line for the pane: the first frame on another thread s
   expect(committed[0]).toBe(refused);
   await settle();
   expect(line(el)).toBe(null);
-  // On the other thread, a Send while a file uploads: a line of its own.
+  // On the other thread, a Send refused for another reason: a line of its own.
+  refuseReplies = REFUSED_TWO;
   if (!field(el)) {
     await act(async () => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
     await settle(2);
   }
   typeOn(el, 'For the export.');
-  await paperclip(el, notes('a.txt'));
-  await pressSend(el);
-  expect(line(el)).toBe(UPLOADING_LINE);
+  await refusedSend(el, REFUSED_TWO);
+  const second = line(el)!;
   // Back: the first frame shows that line still, not the refused one left on this thread at the last visit.
   committed = [];
   act(() => draw(ONE));
   expect(committed.length).toBe(1);
-  expect(committed[0]).toBe(UPLOADING_LINE);
+  expect(committed[0]).toBe(second);
   await settle();
   expect(line(el)).toBe(null);
 });

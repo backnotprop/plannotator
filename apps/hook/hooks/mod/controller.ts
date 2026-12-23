@@ -14,7 +14,7 @@ import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
 import { isAbsolutePath } from './paths'
-import { inboxCommandBriefing, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxCommandBriefing, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import {
   aliveArgv,
   hostPidArgv,
@@ -200,6 +200,12 @@ export function classifyHostCloseAnswer(response: HttpResult | null): HostCloseA
 
 export const STORE_LAUNCHES = 'launches'
 export const STORE_APPROVALS = 'approvals'
+/**
+ * "Decide in Claude Code instead", waiting for the plan's next call. Never
+ * under `approvals`: an older mod in another process on the same session
+ * (`claude --continue`) reads every entry there as an approval and allows it.
+ */
+export const STORE_HANDOVERS = 'planHandovers'
 
 const TICK_MS = 1_000
 /** Liveness check of a launch whose server has not decided yet. */
@@ -320,6 +326,12 @@ export interface SessionInfo {
   dataDir: string
   interactive: boolean
   /**
+   * A person sees Claude Code's own plan dialog here (register.ts
+   * `planHostDialog`): the plan review may offer "Decide in Claude Code
+   * instead", and the next call for that plan is passed on to that dialog.
+   */
+  planHostDialog?: boolean
+  /**
    * The Plannotator Inbox tools this process registered as `plannotator_inbox`
    * at its first session start (inbox.ts); absent: no Inbox connection.
    */
@@ -340,6 +352,9 @@ export interface SessionInfo {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  /** When the conversation's context last started fresh (`InboxLinkOptions.contextSince`). */
+  contextSince?: () => string | null
+  planLimits?: () => Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]>
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
@@ -347,7 +362,7 @@ export interface SessionInfo {
   /** Which of those Claude Code itself handed over to it, read after them for each poll (`InboxLinkOptions.handedOver`). */
   handedOver?: () => readonly string[]
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
-  place?: () => Promise<InboxPlace | null>
+  place?: () => Promise<InboxSessionPlace | null>
   /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
   orcaChat?: () => Promise<string | null>
   /** The Inbox reminder a launched session's first wake carries (`InboxLinkOptions.launchReminder`). */
@@ -409,22 +424,32 @@ export class PlannotatorMod {
    */
   private hostPid: number | null | undefined = undefined
   /** This session's connection to the Plannotator Inbox (the tool and the reply wake); null without one. */
-  readonly inbox: InboxLink | null
+  inbox: InboxLink | null = null
   /**
    * Plannotator reloads itself after an update (auto-reload.ts), told by the
    * Inbox link's polls; null without an Inbox link, or a host that cannot read
    * the prompt box or run a command.
    */
-  readonly autoReload: AutoReload | null
+  autoReload: AutoReload | null = null
 
   constructor(
     private readonly host: Host,
     readonly session: SessionInfo,
   ) {
     this.instanceId = host.randomHex(8)
+    if (session.inboxTools) this.linkInbox(session.inboxTools, { touch: !session.healed })
+  }
+
+  /**
+   * Connect this session to the Inbox: at construction when the Inbox was on at `session.start`, or later in a
+   * running session once the person turned the Inbox on here (register.ts `linkLateInbox`). Once per instance.
+   */
+  linkInbox(tools: readonly InboxToolInfo[], options: { touch: boolean } = { touch: true }): void {
+    if (this.inbox || this.disposed) return
+    const { host, session } = this
     const { readPrompt, runReload, loadedPlugin } = host
     this.autoReload =
-      session.inboxTools && readPrompt && runReload && loadedPlugin
+      readPrompt && runReload && loadedPlugin
         ? new AutoReload({
             sessionId: session.sessionId,
             now: () => host.now(),
@@ -443,43 +468,43 @@ export class PlannotatorMod {
             debug: (text) => host.debug(text),
           })
         : null
-    this.inbox = session.inboxTools
-      ? new InboxLink({
-          host,
-          dataDir: session.dataDir,
-          sessionId: session.sessionId,
-          tools: session.inboxTools,
-          isBusy: () => this.turns.busy,
-          blocked: (now) => this.prompts.kind(now),
-          // Send now goes into a running main turn, never into this session's own Ask question, and
-          // never into a turn another plugin's prompt started (that plugin may read its answer as its own).
-          steerableTurn: () => {
-            const turn = this.turns.runningTurn
-            return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
-          },
-          ...(session.cwd ? { cwd: session.cwd } : {}),
-          ...(session.root ? { root: session.root } : {}),
-          ...(session.label ? { label: session.label } : {}),
-          ...(session.title ? { title: session.title } : {}),
-          ...(session.model ? { model: session.model } : {}),
-          ...(session.effort ? { effort: session.effort } : {}),
-          ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
-          ...(session.firstStart ? { firstStart: session.firstStart } : {}),
-          ...(session.continues ? { continues: session.continues } : {}),
-          ...(session.handedOver ? { handedOver: session.handedOver } : {}),
-          ...(session.place ? { place: session.place } : {}),
-          ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
-          instanceId: this.instanceId,
-          ...(session.inboxAs ? { agent: session.inboxAs } : {}),
-          ...(session.inboxWake === false ? { wake: false } : {}),
-          ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
-          turns: this.turns,
-          ...(this.autoReload ? { reload: this.autoReload } : {}),
-          ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
-          ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
-        })
-      : null
-    this.inbox?.start({ touch: !session.healed })
+    this.inbox = new InboxLink({
+      host,
+      dataDir: session.dataDir,
+      sessionId: session.sessionId,
+      tools,
+      isBusy: () => this.turns.busy,
+      blocked: (now) => this.prompts.kind(now),
+      // Send now goes into a running main turn, never into this session's own Ask question, and
+      // never into a turn another plugin's prompt started (that plugin may read its answer as its own).
+      steerableTurn: () => {
+        const turn = this.turns.runningTurn
+        return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
+      },
+      ...(session.cwd ? { cwd: session.cwd } : {}),
+      ...(session.root ? { root: session.root } : {}),
+      ...(session.label ? { label: session.label } : {}),
+      ...(session.title ? { title: session.title } : {}),
+      ...(session.model ? { model: session.model } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+      ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
+      ...(session.contextSince ? { contextSince: session.contextSince } : {}),
+      ...(session.planLimits ? { planLimits: session.planLimits } : {}),
+      ...(session.firstStart ? { firstStart: session.firstStart } : {}),
+      ...(session.continues ? { continues: session.continues } : {}),
+      ...(session.handedOver ? { handedOver: session.handedOver } : {}),
+      ...(session.place ? { place: session.place } : {}),
+      ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
+      instanceId: this.instanceId,
+      ...(session.inboxAs ? { agent: session.inboxAs } : {}),
+      ...(session.inboxWake === false ? { wake: false } : {}),
+      ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
+      turns: this.turns,
+      ...(this.autoReload ? { reload: this.autoReload } : {}),
+      ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
+      ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
+    })
+    this.inbox.start(options)
   }
 
   /**
@@ -594,9 +619,19 @@ export class PlannotatorMod {
    * already used it.
    */
   private async loadApproval(): Promise<void> {
-    const approvals = await this.host.storeGet(STORE_APPROVALS)
-    const approval = approvals && typeof approvals === 'object' ? (approvals as Record<string, PendingApproval>)[this.session.sessionId] : undefined
-    this.approval = approval && typeof approval.hash === 'string' ? approval : null
+    const entryOf = async (key: string) => {
+      const all = await this.host.storeGet(key)
+      const entry = all && typeof all === 'object' ? (all as Record<string, PendingApproval>)[this.session.sessionId] : undefined
+      return entry && typeof entry.hash === 'string' ? entry : null
+    }
+    // A hand-over first: never read as an approval.
+    const handover = await entryOf(STORE_HANDOVERS)
+    if (handover) {
+      this.approval = { ...handover, hostDialog: true }
+      return
+    }
+    const approval = await entryOf(STORE_APPROVALS)
+    this.approval = approval && !approval.hostDialog ? approval : null
   }
 
   /**
@@ -865,12 +900,17 @@ export class PlannotatorMod {
     await this.host.storeSet(STORE_LAUNCHES, [...others, ...mine])
   }
 
+  /** A hand-over goes under its own key, an approval under `approvals`; the other key's entry for this session goes. */
   private async persistApproval(): Promise<void> {
-    const stored = await this.host.storeGet(STORE_APPROVALS)
-    const all = stored && typeof stored === 'object' ? { ...(stored as Record<string, PendingApproval>) } : {}
-    if (this.approval) all[this.session.sessionId] = this.approval
-    else delete all[this.session.sessionId]
-    await this.host.storeSet(STORE_APPROVALS, all)
+    for (const key of [STORE_APPROVALS, STORE_HANDOVERS]) {
+      const stored = await this.host.storeGet(key)
+      const all = stored && typeof stored === 'object' ? { ...(stored as Record<string, PendingApproval>) } : {}
+      const mine = this.approval && !!this.approval.hostDialog === (key === STORE_HANDOVERS) ? this.approval : null
+      if (!mine && !(this.session.sessionId in all)) continue
+      if (mine) all[this.session.sessionId] = mine
+      else delete all[this.session.sessionId]
+      await this.host.storeSet(key, all)
+    }
   }
 
   private hasWork(): boolean {
@@ -1457,7 +1497,9 @@ export class PlannotatorMod {
       : null
     const action = planCallAction(hash, { approval: this.approval, open: openState })
 
-    if (action.kind === 'pass-approved') {
+    // "Decide in Claude Code instead" passes on only where that dialog is seen;
+    // elsewhere (resumed in an Inbox-launched background session) a fresh review.
+    if (action.kind === 'pass-approved' && (!action.approval.hostDialog || this.session.planHostDialog)) {
       this.passing.set(input.tool_use_id, action.approval)
       this.approval = null
       await this.persistApproval()
@@ -1481,7 +1523,13 @@ export class PlannotatorMod {
     const subject = subjectFor('plan', '', version)
     const projectRoot = await this.planHistoryRoot()
     const stdin = (dir: string) =>
-      JSON.stringify({ plan, planFilePath, revisionFile: fileIn(dir, 'revision'), ...(projectRoot ? { projectRoot } : {}) })
+      JSON.stringify({
+        plan,
+        planFilePath,
+        revisionFile: fileIn(dir, 'revision'),
+        ...(projectRoot ? { projectRoot } : {}),
+        ...(this.session.planHostDialog ? { hostDialog: true } : {}),
+      })
     const started = await this.launch('plan', ['plannotator', 'claude-mod-plan'], subject, stdin, {
       version,
       revisionSeq: 0,
@@ -1555,15 +1603,28 @@ export class PlannotatorMod {
     return { deny: revisionPendingDenyText(open.version) }
   }
 
-  /** `classic.PermissionRequest` for ExitPlanMode: the decision, or null to defer. */
+  /**
+   * `classic.PermissionRequest` for ExitPlanMode: the decision, or null to
+   * defer. A plan left with "Decide in Claude Code instead" defers too: the
+   * call goes on to the plugin's classic command hook, which finds its record
+   * and gives no decision, so Claude Code shows its own dialog; the Inbox is
+   * told the session waits on a prompt in its terminal (`onToolAsked`, until
+   * the call runs or settles). `onPlanCall` passes such a call only where
+   * that dialog can be seen (`planHostDialog`).
+   */
   onPlanPermission(toolUseId: string | undefined, toolInput: unknown): ReturnType<typeof approvedPermissionDecision> | null {
-    const approval = toolUseId ? this.passing.get(toolUseId) : undefined
+    let id = toolUseId
+    let approval = id ? this.passing.get(id) : undefined
     if (!approval) {
       // The PermissionRequest input may not carry tool_use_id: take the one
       // approved call in flight, if exactly one.
       if (this.passing.size !== 1) return null
-      const [only] = this.passing.values()
-      return only ? approvedPermissionDecision(toolInput, only) : null
+      ;[id, approval] = this.passing.entries().next().value ?? []
+    }
+    if (!approval) return null
+    if (approval.hostDialog) {
+      if (id) void this.onToolAsked(id).catch(() => undefined)
+      return null
     }
     return approvedPermissionDecision(toolInput, approval)
   }
@@ -1571,6 +1632,8 @@ export class PlannotatorMod {
   /** The approved ExitPlanMode call finished (allowed or not). */
   async onPlanCallSettled(toolUseId: string): Promise<void> {
     this.passing.delete(toolUseId)
+    // Claude Code's own plan dialog, if one was up for it, is over.
+    this.onToolSettled(toolUseId)
     // Its record for the classic hook goes with it: answered or not, the call is over.
     const { path } = planApprovalPathOf(this.session.dataDir, this.session.sessionId, toolUseId)
     await this.host.run(removeFileArgv(path), { timeoutMs: 5_000 }).catch(() => undefined)
@@ -1827,12 +1890,15 @@ export class PlannotatorMod {
 
 
   private async settle(launch: LiveLaunch, record: HostResultRecord): Promise<void> {
-    if (record.surface === 'plan' && record.decision === 'approved' && typeof record.approvedPlan === 'string') {
+    // An approval, or "Decide in Claude Code instead" (`dismissed` with `hostDialog`): the next call for this plan passes.
+    const passes = record.decision === 'approved' || (record.decision === 'dismissed' && record.hostDialog === true)
+    if (record.surface === 'plan' && passes && typeof record.approvedPlan === 'string') {
       this.approval = {
         hash: await this.host.sha256(normalizePlanForHash(record.approvedPlan)),
         plan: record.approvedPlan,
         permissionMode: record.permissionMode,
         version: launch.version ?? this.planVersion,
+        ...(record.hostDialog === true ? { hostDialog: true as const } : {}),
       }
       await this.persistApproval()
     }
@@ -2054,12 +2120,16 @@ export class PlannotatorMod {
     this.pushBridgeStatus()
   }
 
-  onTurnComplete(turnId: string, answer: string, aborted: boolean): void {
+  /** Aborted by anyone but this mod (Esc, or Stop in the Inbox): the person stopped it, and replies wait for their input. */
+  async onTurnComplete(turnId: string, answer: string, aborted: boolean): Promise<void> {
     this.host.debug(`turn.complete ${turnId}${aborted ? ' (aborted)' : ''}: ${answer.length} chars`)
+    const byPerson = aborted && !this.turns.abortedByMod(turnId)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
     this.inbox?.onMainTurnComplete(turnId)
+    if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()
+    if (byPerson) await this.inbox?.onMainTurnAborted().catch(() => undefined)
   }
 
   private pushBridgeStatus(): void {

@@ -166,7 +166,9 @@ export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, acti
               tabIndex={on ? 0 : -1}
               onClick={() => onTab(id)}
             >
-              {TAB_LABEL[id]}
+              <span className="ib-tp-l" data-label={TAB_LABEL[id]}>
+                {TAB_LABEL[id]}
+              </span>
               {n && <span className="ib-tp-n">{n}</span>}
             </button>
           );

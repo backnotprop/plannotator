@@ -68,6 +68,7 @@ function studio(peers: PeerLink[]) {
     peers: () => peers,
     nameOf: (id) => (id === LAPTOP ? "Laptop" : null),
     holdWrite: (machine, route, body) => {
+      if (JSON.stringify(body).length > 256 * 1024) throw new InboxError("validation_error", "Too big to hold.");
       held.push({ machine, route, body });
       keys.add(String(body.idempotency_key));
       return Promise.resolve(null);
@@ -168,7 +169,9 @@ describe("the tag, recorded on the thread's computer", () => {
     const { far, asked } = studio([laptop.link]);
     await far.rows(asked.thread_id, null, new Set());
     const local = () => [];
-    expect(() => far.targets([{ session: "ses_gone", machine: LAPTOP }], local)).toThrow(expect.objectContaining({ code: "session_not_live" }));
+    expect(() => far.targets([{ session: "ses_gone", machine: LAPTOP, mode: "add", label: "Pi" }], local, true)).toThrow(expect.objectContaining({ code: "session_not_live", message: expect.stringContaining("Pi is not running any more") }));
+    // Tagged plainly, it goes out all the same, as one that is not woken.
+    expect(far.targets([{ session: "ses_gone", machine: LAPTOP, host: "pi", label: "Pi" }], local, true)).toEqual([{ host: "pi", session: "ses_gone", label: "Pi", wakes: false, ended: true, machine: LAPTOP }]);
     expect(() => far.targets([{ session: "ses_old", machine: LAPTOP }], local)).toThrow(expect.objectContaining({ code: "tag_needs_update" }));
     // A tag naming this computer itself is this computer's.
     const seen: unknown[] = [];
@@ -226,6 +229,8 @@ describe("the wake, on the agent's own computer", () => {
     expect(farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "B", context: { messages: -1 } }, ids, "u")?.context).toBeUndefined();
     expect(farWakeCommand({ type: "reply", id: "msg_01JZ0000000000000000000009", thread_id: ids.thread_id, body: "B" }, ids, "u")).toBeNull();
     expect(farWakeCommand({ type: "tidy", id: ids.reply_id, thread_id: ids.thread_id, body: "B" }, ids, "u")).toBeNull();
+    // A hand-off with no words, sent on from the thread's computer: still no note here, whatever lines its body holds.
+    expect(farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "(They sent this from their linked computer `Studio`…)", handoff: { from: "Claude Code", no_note: true } }, ids, "u")?.handoff).toEqual({ from: "Claude Code", no_note: true });
   });
 
   test("a restart keeps what waits", () => {
@@ -238,6 +243,18 @@ describe("the wake, on the agent's own computer", () => {
 });
 
 describe("the tagged agent's answer, written on the thread's computer", () => {
+  test("a linked computer's `assistant` claim counts only from a paired cloud session of the assistant's kind (cloud.<hex>, host cloud-dot)", async () => {
+    const { far, asked, sentAs } = studio([peer(LAPTOP, agentsAnswer([])).link]);
+    const send = (session: string, host: string, key: string) => far.agentReply(LAPTOP, { session, host, assistant: { name: "Charlie's dot" }, args: { body: "Use Retry-After.", idempotency_key: key, reply_to: asked.thread_id } });
+    await send("cloud.0123456789ab", "cloud-dot", "d1");
+    expect(sentAs.at(-1)!.assistant).toEqual({ name: "Charlie's dot" });
+    // Any other session or host saying so: an ordinary send.
+    await send("ses_laptop_pi", "cloud-dot", "d2");
+    expect(sentAs.at(-1)!.assistant).toBeUndefined();
+    await send("cloud.0123456789ab", "cloud", "d3");
+    expect(sentAs.at(-1)!.assistant).toBeUndefined();
+  });
+
   test("any session of the sending computer writes, tagged or not; never as this computer's own or another computer's; a reply to it is sent there", async () => {
     const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
     const { far, store, asked, held, sentAs } = studio([laptop.link]);
@@ -352,4 +369,22 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     laptopWakes.receive(STUDIO, held.at(-1)!.body, url);
     expect(laptopWakes.pendingFor(FAR).map((w) => w.reply_id)).toEqual([first.id]);
   });
+});
+
+test("a reply too big to send to the agent's computer stays owed when a later one is delivered there", async () => {
+  const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
+  const { far, store, asked, held } = studio([laptop.link]);
+  await far.rows(asked.thread_id, null, new Set());
+  const [tag] = far.targets([{ session: FAR, machine: LAPTOP }], () => []);
+  far.onPersonMessage(store.sendReply(asked.id, { idempotency_key: "tag", words: "Look here.", tags: [tag!] }).reply);
+  const wrote = await far.agentReply(LAPTOP, { session: FAR, host: "claude-code", args: { reply_to: asked.id, body: "Which order?", idempotency_key: "far-1" } });
+  const messageId = (wrote as { structured: { message_id: string } }).structured.message_id;
+  const big = store.sendReply(messageId, { idempotency_key: "big", words: "x".repeat(300_000) }).reply;
+  far.onPersonMessage(big);
+  const small = store.sendReply(messageId, { idempotency_key: "small", words: "And this." }).reply;
+  far.onPersonMessage(small);
+  expect(held.map((h) => h.body.reply_id)).not.toContain(big.id);
+  far.delivered(LAPTOP, { reply_id: small.id, id: small.id, session: FAR });
+  expect(store.message(small.id)?.delivery).toBeTruthy();
+  expect(store.pendingReplies(FAR).map((m) => m.id)).toContain(big.id);
 });

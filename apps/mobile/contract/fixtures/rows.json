@@ -1,5 +1,5 @@
 {
-  "about": "Invented list rows, as GET threads answers them with no query (archived threads in Quiet, snoozed ones in their sections with `snoozed`), plus the pin order. scripts/mobile/vectors.ts runs the window's own rules over them (packages/core/inbox-snooze.ts, packages/inbox/held.ts, tabCount.ts, markRead.ts, rowMenu.ts, rowSwipe.ts, pins.ts, priority.ts, packages/shared/inbox/list.ts) and writes vectors/rows.json.",
+  "about": "Invented list rows, as GET threads answers them with no query (archived threads in Quiet, snoozed ones in their sections with `snoozed`), plus the pin order. scripts/mobile/vectors.ts runs the window's own rules over them (packages/core/inbox-snooze.ts, packages/inbox/held.ts, tabCount.ts, markRead.ts, rowMenu.ts, rowSwipe.ts, pins.ts, priority.ts, packages/core/inbox-list.ts) and writes vectors/rows.json.",
   "now": "2026-11-18T15:30:00.000Z",
   "pins": [
     "msg_R0000000000000000000000008",

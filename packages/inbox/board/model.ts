@@ -6,9 +6,9 @@
  *   In review, and Done with the cards done in the last seven days.
  *   "All done" and Cancelled (the Dropped column) are links to their own
  *   lists; the Icebox folded into Backlog.
- * - A card (variant C "Lean") is two lines: the title, then "You: …" in the
- *   person's columns or the agent's last word otherwise, and its last-heard
- *   age on the right ("2d ago"). No counts on a card, no amber.
+ * - A card is its project, its title and, while it is with an agent or should
+ *   be, one line that says how it stands (cardState.ts), with its last-heard
+ *   age on the right.
  * - Unread ("type: bold when unread, like mail"): an agent wrote to the card
  *   after the person's last look at the Board (isInboxCardUnread). The look
  *   moves when the Board is opened; the page keeps the marks it opened with
@@ -23,12 +23,10 @@ import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
   inboxAgentName,
-  inboxCardLine,
   inboxCardPriorityOf,
   inboxGroupWaitsOnPerson,
   isInboxCardDropUnseen,
   isInboxCardPersonColumn,
-  isInboxCardSentWaiting,
   isInboxCardUnread,
   isInboxInitiativeId,
   INBOX_NO_INITIATIVE,
@@ -46,6 +44,8 @@ import { cardInTag, projectTagMap } from '../projectTags';
 import type { ProjectFolder } from '../api';
 import type { TagsAcross } from '../tagsAcross';
 import { byPriority, priorityLabel, priorityLabelPart } from './cardPriority';
+import { DEFAULT_BOARD_LAYOUT, type BoardColumnsLayout } from './boardColumnsModel';
+import type { InboxBoardColumnColour } from '@plannotator/core/inbox-types';
 /** The projects as the list gives them, for their tags (projectTags.ts). */
 type TaggedProjects = readonly Pick<ProjectFolder, 'id' | 'tags'>[];
 
@@ -174,25 +174,31 @@ export function inDoneLane(card: Pick<InboxCardWire, 'column' | 'moved_at'>, now
   return !Number.isNaN(at) && now - at < DONE_LANE_MS;
 }
 
-/** One lane: a column and its cards, latest move first (the server's order). */
+/** One lane: one of the person's columns and its cards, latest move first (the server's order). */
 export interface BoardLane {
+  /** The person's column (a state's own id for a default one). */
+  id: string;
+  /** The state it counts as. */
   column: InboxCardColumn;
   label: string;
+  color: InboxBoardColumnColour;
   /** In review: the person owes the next move. */
   onYou: boolean;
   cards: InboxCardWire[];
 }
 
-export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.now()): BoardLane[] {
-  return BOARD_LANE_COLUMNS.map((column) => ({
+/** `rank`: what comes first in In progress (cardState.ts `stateRank`), before the priority. */
+export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.now(), layout: BoardColumnsLayout = DEFAULT_BOARD_LAYOUT, rank: (card: InboxCardWire) => number = () => 0): BoardLane[] {
+  return layout.columns.map(({ id, name, color, counts_as: column }) => ({
+    id,
     column,
-    label: INBOX_CARD_COLUMN_LABELS[column],
+    label: name,
+    color,
     onYou: isInboxCardPersonColumn(column),
-    // A card the person sent to an agent sits at the top of Todo until it moves (step 2 amendment).
     cards: cards
-      .filter((card) => (column === 'done' ? inDoneLane(card, now) : card.column === column))
-      .map((card, index) => ({ card, index }))
-      .sort((a, b) => Number(isInboxCardSentWaiting(b.card)) - Number(isInboxCardSentWaiting(a.card)) || byPriority(column, a.card, b.card) || a.index - b.index)
+      .filter((card) => (column !== 'done' || inDoneLane(card, now)) && layout.laneOf(card)?.id === id)
+      .map((card, index) => ({ card, index, first: column === 'in_progress' ? rank(card) : 0 }))
+      .sort((a, b) => a.first - b.first || byPriority(column, a.card, b.card) || a.index - b.index)
       .map(({ card }) => card),
   }));
 }
@@ -201,7 +207,7 @@ export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.n
  * "Waiting on you" (display only): a card on the lanes before In review with a
  * linked thread the Inbox already lists as waiting on the person (an agent's
  * question, unanswered). It never moves the card: In review stays the agent's
- * deliberate hand-over, and a card already there shows its "You: …". The
+ * deliberate hand-over, and a card already there shows its own ask. The
  * thread to open, or null.
  */
 export function waitingThread(card: Pick<InboxCardWire, 'column' | 'threads'>, rowOf: (threadId: string) => { section?: string } | null | undefined): string | null {
@@ -233,9 +239,9 @@ export const BOARD_HEAD_COMPACT_BELOW = 720;
 export const BOARD_LANE_MIN = 188;
 export const BOARD_LANE_GAP = 10;
 
-/** How many whole lanes fit a width (at least one, at most the five). */
-export function lanesThatFit(width: number): number {
-  return Math.max(1, Math.min(BOARD_LANE_COLUMNS.length, Math.floor((width + BOARD_LANE_GAP) / (BOARD_LANE_MIN + BOARD_LANE_GAP))));
+/** How many whole lanes fit a width (at least one, at most the lanes there are). */
+export function lanesThatFit(width: number, lanes: number = BOARD_LANE_COLUMNS.length): number {
+  return Math.max(1, Math.min(lanes, Math.floor((width + BOARD_LANE_GAP) / (BOARD_LANE_MIN + BOARD_LANE_GAP))));
 }
 
 /** The first lane of the window of `fit` lanes that shows lane `index`: centred on it, held at the ends. */
@@ -257,18 +263,6 @@ export function boardCounts(cards: readonly InboxCardWire[]) {
 /** An agent's drops the person has not seen, newest first: the Board's "N dropped by an agent". */
 export function unseenDrops(cards: readonly InboxCardWire[]): InboxCardWire[] {
   return cards.filter(isInboxCardDropUnseen).sort((a, b) => (b.dropped?.at ?? '').localeCompare(a.dropped?.at ?? ''));
-}
-
-/** The card's second line: "You: …" in the person's columns, the agent's last word otherwise (or nothing). */
-export function cardLine(card: InboxCardWire): { you: boolean; text: string } | null {
-  const line = inboxCardLine(card);
-  if (!line) {
-    // A card the person wrote with no word from an agent yet: its notes' first line.
-    const notes = card.notes?.split('\n').find((part) => part.trim())?.trim();
-    return notes ? { you: false, text: notes } : null;
-  }
-  if (isInboxCardPersonColumn(card.column) && card.you) return { you: true, text: card.you };
-  return { you: false, text: line };
 }
 
 /**
@@ -329,7 +323,7 @@ export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; 
 /** One item of a card's right-click menu. */
 export type CardMenuItem =
   | { kind: 'thread'; threadId: string; label: string }
-  | { kind: 'column'; column: InboxCardColumn; label: string; current: boolean }
+  | { kind: 'column'; column: InboxCardColumn; lane: string; label: string; color: InboxBoardColumnColour; current: boolean }
   | { kind: 'restore'; label: string }
   | { kind: 'drop'; label: string };
 
@@ -341,12 +335,11 @@ export type CardMenuItem =
  * lanes, the card's own checked, then Done); then Cancel…. A cancelled
  * card has no menu (its row has Restore): no groups.
  */
-export function cardMenuItems(card: InboxCardWire, thread: string | null): CardMenuItem[][] {
+export function cardMenuItems(card: InboxCardWire, thread: string | null, layout: BoardColumnsLayout = DEFAULT_BOARD_LAYOUT): CardMenuItem[][] {
   if (card.column === 'dropped') return [];
   const groups: CardMenuItem[][] = [];
   if (thread) groups.push([{ kind: 'thread', threadId: thread, label: 'Open thread' }]);
-  const choices = columnChoices(card).map((choice) => ({ kind: 'column' as const, ...choice }));
-  groups.push(choices.slice(0, INBOX_CARD_LIVE_COLUMNS.length), choices.slice(INBOX_CARD_LIVE_COLUMNS.length));
+  for (const run of columnChoiceGroups(columnChoices(card, layout))) groups.push(run.map((choice) => ({ kind: 'column' as const, ...choice })));
   groups.push([{ kind: 'drop', label: 'Cancel…' }]);
   return groups;
 }
@@ -383,10 +376,10 @@ export function cardUndoStillApplies(moved: Pick<InboxCardWire, 'column' | 'move
 }
 
 /** What the live region says after a move. */
-export function moveSaid(card: InboxCardWire, moved: InboxCardWire): string {
+export function moveSaid(card: InboxCardWire, moved: InboxCardWire, name: string = INBOX_CARD_COLUMN_LABELS[moved.column]): string {
   if (moved.column === 'dropped') return `Cancelled “${card.title}”. It is kept under Cancelled.`;
-  if (card.column === 'dropped') return `Restored “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[moved.column]}.`;
-  return `Moved “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[moved.column]}.`;
+  if (card.column === 'dropped') return `Restored “${card.title}” to ${name}.`;
+  return `Moved “${card.title}” to ${name}.`;
 }
 
 /** The agent's name a card belongs to, or "You" for a card the person made. */
@@ -423,48 +416,37 @@ export function youThread(card: Pick<InboxCardWire, 'threads' | 'sent'>, rowOf: 
   return best;
 }
 
-/** The "You: …" link's accessible name: its visible words first (WCAG 2.5.3), then where it goes: "You: Merge #14, open the thread". */
-export function youLinkLabel(you: string): string {
-  return `You: ${you}, open the thread`;
+/** The "Needs you: …" link's accessible name: its visible words first (WCAG 2.5.3), then where it goes. */
+export function needsLinkLabel(text: string): string {
+  return `Needs you: ${text}, open the thread`;
 }
 
-/** The "Waiting on you" link's name, its words first (WCAG 2.5.3): "Waiting on you: Page numbers, open the thread". */
-export function waitingLinkLabel(subject: string | null): string {
-  return `Waiting on you: ${subject ?? 'a question'}, open the thread`;
+export interface ColumnChoice {
+  /** The state the column counts as. */
+  column: InboxCardColumn;
+  /** The person's column. */
+  lane: string;
+  label: string;
+  color: InboxBoardColumnColour;
+  current: boolean;
 }
 
-/** The agent a sent card went to, while it waits in Todo: "Sent to Codex". */
-export function sentTo(card: InboxCardWire): string | null {
-  return isInboxCardSentWaiting(card) && card.sent ? inboxAgentName(card.sent.to) : null;
+/** The column menu on the opened card: the person's columns in their order (the card's own checked). */
+export function columnChoices(card: Pick<InboxCardWire, 'id' | 'column' | 'moved_at'>, layout: BoardColumnsLayout = DEFAULT_BOARD_LAYOUT): ColumnChoice[] {
+  const own = layout.laneOf(card)?.id ?? null;
+  return layout.columns.map((c) => ({ column: c.counts_as, lane: c.id, label: c.name, color: c.color, current: own === c.id }));
 }
 
-/**
- * The opened card's foot: Send to an agent for a card nobody was asked about
- * (no agent, never sent), Start for a Backlog or Todo card that has an agent
- * and is not waiting on a send, Restore for a cancelled card, else Mark done;
- * Cancel… beside it where it applies.
- */
-export function cardFoot(card: InboxCardWire): { primary: 'send' | 'start' | 'ship' | 'restore' | null; drop: boolean } {
-  if (card.column === 'dropped') return { primary: 'restore', drop: false };
-  const waiting = card.column === 'backlog' || card.column === 'todo';
-  if (waiting && card.agent === null && card.sent === null) return { primary: 'send', drop: true };
-  // Not started, with an agent (not just sent to it): Start tells that agent to begin (owner's note).
-  if (waiting && card.agent !== null && !isInboxCardSentWaiting(card)) return { primary: 'start', drop: true };
-  return { primary: card.column === 'done' ? null : 'ship', drop: true };
+/** The choices drawn as groups, a line between: a line wherever Done columns start or end (the defaults: four, then Done). */
+export function columnChoiceGroups<T extends { column: InboxCardColumn }>(choices: readonly T[]): T[][] {
+  const groups: T[][] = [];
+  for (const choice of choices) {
+    const last = groups.at(-1);
+    if (last && (last[0]!.column === 'done') === (choice.column === 'done')) last.push(choice);
+    else groups.push([choice]);
+  }
+  return groups;
 }
-
-/** The column menu on the opened card: the lanes (the card's own checked), then Done. */
-export function columnChoices(card: InboxCardWire): { column: InboxCardColumn; label: string; current: boolean }[] {
-  const columns: InboxCardColumn[] = [...INBOX_CARD_LIVE_COLUMNS, 'done'];
-  return columns.map((column) => ({ column, label: INBOX_CARD_COLUMN_LABELS[column], current: card.column === column }));
-}
-
-/**
- * The messages the Board sends from a card (core, where the server knows them again: a card's words are not the
- * person's typing, so their pictures are not read from this computer): what a card sent to an agent says, "Ask for
- * an update", and Start.
- */
-export { inboxCardMessageBody as cardMessageBody, inboxCardAskBody as askWhereBody, inboxCardStartBody as startBody } from '@plannotator/core/inbox-types';
 
 /** An idempotency key for one message a dialog sends: its key, the session and the words, so a retry with the same words replays and a changed one is a new message. */
 export function messageKey(key: string, session: string, body: string): string {
@@ -512,12 +494,18 @@ export function historyWords(
       if (priority) return { before: 'Priority: ', bold: priorityLabel(priority), after: ` by ${by}`, quote: null };
       return { before: `Changed by ${by}`, bold: null, after: '', quote: null };
     }
+    case 'moved_here':
+      return { before: 'Moved from ', bold: entry.machine_name, after: '', quote: null };
     case 'created':
       return { before: `Created by ${by}`, bold: null, after: '', quote: null };
     case 'sent':
-      return { before: 'Sent to ', bold: inboxAgentName(entry.to), after: entry.existing_thread ? ' in the card\u2019s thread' : ' in a new thread', quote: null };
+      return { before: 'You gave it to ', bold: inboxAgentName(entry.to), after: entry.session_name ? ` · ${entry.session_name}` : '', quote: null };
+    case 'taken_back':
+      return { before: 'You took it back from ', bold: inboxAgentName(entry.from), after: '', quote: null };
+    case 'unsent':
+      return { before: 'Could not be sent to ', bold: inboxAgentName(entry.to), after: '', quote: entry.why };
     case 'moved':
-      return { before: 'Moved to ', bold: INBOX_CARD_COLUMN_LABELS[entry.column], after: ` by ${by}`, quote: entry.you ? `You: “${entry.you}”` : null };
+      return { before: 'Moved to ', bold: INBOX_CARD_COLUMN_LABELS[entry.column], after: ` by ${by}`, quote: entry.you ? `Needs you: “${entry.you}”` : null };
     case 'restored':
       return { before: 'Restored to ', bold: INBOX_CARD_COLUMN_LABELS[entry.column], after: ` by ${by}`, quote: null };
     case 'dropped':
@@ -574,26 +562,14 @@ function dayOfMonth(iso: string): string {
 }
 
 /**
- * The working state of a card's agent, from the live sessions: working, idle, or ended (not live). Null when unknown,
- * a live host that reports no turns (`busy` null) included: never "idle" for it.
- */
-export function agentState(session: string | null, live: readonly { session: string; busy: boolean | null }[] | null): 'working' | 'idle' | 'ended' | null {
-  if (!session || live === null) return null;
-  const found = live.find((s) => s.session === session);
-  return found ? (found.busy === true ? 'working' : found.busy === false ? 'idle' : null) : 'ended';
-}
-
-/**
- * A card's whole accessible name: the title, its project while the card shows
- * it, its line, the lane, the age, whether it is new, and where a click goes.
+ * A card's whole accessible name: the title, its project, its line, the lane, the age, whether it is new, and where a click goes.
  * The title stays first: it is the button's visible words.
  */
-export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Date.now(), project: string | null = null): string {
+export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Date.now(), project: string | null = null, line: string | null = null, column: string = INBOX_CARD_COLUMN_LABELS[card.column]): string {
   const parts = [card.title];
   if (project) parts.push(project);
-  const line = cardLine(card);
-  if (line) parts.push(line.you ? `You: ${line.text}` : line.text);
-  parts.push(INBOX_CARD_COLUMN_LABELS[card.column]);
+  if (line) parts.push(line);
+  parts.push(column);
   const priority = priorityLabelPart(card);
   if (priority) parts.push(priority);
   const age = cardAge(card.heard_at, now).long;

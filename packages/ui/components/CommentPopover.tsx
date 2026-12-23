@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from '../utils/portalHost';
 import type { ImageAttachment } from '../types';
 import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
@@ -7,7 +8,7 @@ import { CommentCardToolsContext } from './CommentCardTools';
 import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
 import { useDraggable } from '../hooks/useDraggable';
 import { SparklesIcon } from './SparklesIcon';
-import { Icon } from './inbox-thread/icons';
+import { PlanIcon } from './inbox-thread/planIcons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
 import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteCommentDraftSent, onCommentDraftsReset } from '../utils/commentDraftStore';
@@ -1086,18 +1087,20 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           <button
             type="button"
             data-popover-layer="true"
+            data-pn-portal=""
             className="pn-cbox-back"
             data-at={offscreen}
             onClick={scrollToPopover}
             title="Scroll back to your open comment"
           >
-            <Icon name={offscreen === 'above' ? 'chevU' : 'chevD'} size={14} />
+            <PlanIcon name={offscreen === 'above' ? 'chevU' : 'chevD'} size={14} />
             <span>Open comment</span>
           </button>
         )}
         <div
           ref={popoverRef}
           data-comment-popover="true"
+          data-pn-portal=""
           data-comment-card=""
           data-docked={cardGeo.docked ? '' : undefined}
           data-above={cardGeo.above ? '' : undefined}
@@ -1127,7 +1130,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             title="Close (your words are kept)"
             data-comment-card-close=""
           >
-            <Icon name="chevD" size={16} />
+            <PlanIcon name="chevD" size={16} />
           </button>
           {/* The skill list hangs off the card itself, never off the field: the field scrolls, and would clip it. */}
           {skillAc.menu && (
@@ -1177,10 +1180,10 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             <ul className="pn-cbox-files" aria-label="Attached files">
               {images.filter((image) => image.kind === 'file').map((file) => (
                 <li key={file.path} className="pn-cbox-file" title={file.name}>
-                  <Icon name="doc" size={13} />
+                  <PlanIcon name="doc" size={13} />
                   <span className="pn-cbox-file-name">{file.name}</span>
                   <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setImages((prev) => prev.filter((i) => i.path !== file.path))}>
-                    <Icon name="x" size={12} />
+                    <PlanIcon name="x" size={12} />
                   </button>
                 </li>
               ))}
@@ -1223,13 +1226,13 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
                 title={cardExpanded ? 'Make it small again' : 'Open it to full'}
                 aria-pressed={cardExpanded}
               >
-                <Icon name={cardExpanded ? 'collapse' : 'expand'} size={15} />
+                <PlanIcon name={cardExpanded ? 'collapse' : 'expand'} size={15} />
               </button>
             )}
             <span className="pn-cbox-mid" />
             {hasUnsavedContent && (
               <button type="button" className="pn-cbox-tool pn-cbox-bin" onClick={discard} aria-label="Discard this comment" title="Discard this comment" data-comment-card-discard="">
-                <Icon name="trash" size={15} />
+                <PlanIcon name="trash" size={15} />
               </button>
             )}
             <button type="button" className="pn-cbox-save" onClick={handleSubmit} disabled={!canSubmit} data-comment-card-submit="">
@@ -1238,7 +1241,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           </div>
         </div>
       </>,
-      document.body,
+      portalHost(anchorEl),
     );
   }
 
@@ -1247,6 +1250,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     return createPortal(
       <div
         data-comment-popover="true"
+        data-pn-portal=""
         className="pn-visible-viewport-overlay z-[100] flex items-center justify-center"
         style={zIndex !== undefined ? { zIndex } : undefined}
       >
@@ -1404,7 +1408,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           </div>
         </div>
       </div>,
-      document.body
+      portalHost(anchorEl)
     );
   }
 
@@ -1417,6 +1421,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
         <button
           type="button"
           data-popover-layer="true"
+          data-pn-portal=""
           onClick={scrollToPopover}
           title="Scroll back to your open comment"
           className={`fixed left-1/2 -translate-x-1/2 z-[101] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-popover border border-border shadow-lg text-xs text-muted-foreground hover:text-foreground transition-colors ${offscreen === 'above' ? 'top-3' : 'bottom-3'}`}
@@ -1428,6 +1433,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       <div
         ref={popoverRef}
         data-comment-popover="true"
+        data-pn-portal=""
       className={`fixed z-[100] bg-popover border border-border rounded-xl shadow-2xl flex flex-col${yieldClass}`}
       style={dragPosition
         ? {
@@ -1576,7 +1582,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       </div>
       </div>
     </>,
-    document.body
+    portalHost(anchorEl)
   );
 };
 

@@ -99,8 +99,8 @@ describe("cleanInboxSessionLabel", () => {
 
   test("capped at 60 characters, counted as characters and not UTF-16 units", () => {
     expect(cleanInboxSessionLabel("a".repeat(60))).toBe("a".repeat(60));
-    expect(cleanInboxSessionLabel("a".repeat(61))).toBe("a".repeat(60));
-    expect(cleanInboxSessionLabel("圆".repeat(200))).toBe("圆".repeat(60));
+    expect(cleanInboxSessionLabel("a".repeat(61))).toBe(`${"a".repeat(59)}…`);
+    expect(cleanInboxSessionLabel("圆".repeat(200))).toBe(`${"圆".repeat(59)}…`);
     // 61 emoji are 122 UTF-16 units: a cut by units would leave half a pair, or 30 of them.
     const cut = cleanInboxSessionLabel("\u{1F600}".repeat(61))!;
     expect(Array.from(cut)).toHaveLength(60);
@@ -115,7 +115,7 @@ describe("cleanInboxSessionLabel", () => {
     // The cut is in characters too: the 200th here is an emoji, which stays whole.
     expect(cleanInboxSessionLabel(`${stripped(199)}\u{1F600}a`)).toBe("\u{1F600}");
     const emoji = "\u{1F600}".repeat(201);
-    expect(cleanInboxSessionLabel(emoji)).toBe("\u{1F600}".repeat(60));
+    expect(cleanInboxSessionLabel(emoji)).toBe(`${"\u{1F600}".repeat(59)}…`);
   });
 
   test("no cut splits a family emoji: the 60-character cap, the 200 code points read, the first UTF-16 cut", () => {
@@ -123,9 +123,9 @@ describe("cleanInboxSessionLabel", () => {
     const family = "\u{1F468}‍\u{1F469}‍\u{1F467}‍\u{1F466}";
     const graphemes = (text: string) => Array.from(new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text), (s) => s.segment);
     // The 60 cap: the family as the 59th, 60th and 61st character.
-    expect(cleanInboxSessionLabel(`${"a".repeat(58)}${family}bc`)).toBe(`${"a".repeat(58)}${family}b`);
-    expect(cleanInboxSessionLabel(`${"a".repeat(59)}${family}b`)).toBe(`${"a".repeat(59)}${family}`);
-    expect(cleanInboxSessionLabel(`${"a".repeat(60)}${family}`)).toBe("a".repeat(60));
+    expect(cleanInboxSessionLabel(`${"a".repeat(58)}${family}bc`)).toBe(`${"a".repeat(58)}${family}…`);
+    expect(cleanInboxSessionLabel(`${"a".repeat(59)}${family}b`)).toBe(`${"a".repeat(59)}…`);
+    expect(cleanInboxSessionLabel(`${"a".repeat(60)}${family}`)).toBe(`${"a".repeat(59)}…`);
     // The 200 code points read: whole when it ends at 200, left out when it would cross it (never half of it).
     const stripped = (count: number) => "‮".repeat(count);
     expect(cleanInboxSessionLabel(`${stripped(193)}${family}a`)).toBe(family);
@@ -138,7 +138,7 @@ describe("cleanInboxSessionLabel", () => {
 
   test("the cap counts what is left after cleaning, and a cut never ends on a space", () => {
     expect(cleanInboxSessionLabel(`${"‮".repeat(30)}${"a".repeat(60)}`)).toBe("a".repeat(60));
-    expect(cleanInboxSessionLabel(`${"a".repeat(59)} tail`)).toBe("a".repeat(59));
+    expect(cleanInboxSessionLabel(`${"a".repeat(58)} tail`)).toBe(`${"a".repeat(58)}…`);
   });
 });
 
@@ -152,7 +152,7 @@ describe("a poll's label", () => {
     expect((await listed(server, "ses-a"))?.label).toBe("Migrate auth tokens");
 
     await poll(server, "ses-a", project, { label: "x".repeat(500) });
-    expect((await listed(server, "ses-a"))?.label).toBe("x".repeat(60));
+    expect((await listed(server, "ses-a"))?.label).toBe(`${"x".repeat(59)}…`);
   });
 
   test("empty clears it, and a label of nothing visible does too", async () => {

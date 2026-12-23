@@ -8,7 +8,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
@@ -46,8 +46,12 @@ let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 let askerLive = true;
 
+/** The clock, pinned days after the fixtures in the same year: a later year would add the year to every time shown. */
+const NOW = new Date('2026-10-20T12:00:00.000Z');
+
 beforeEach(() => {
   if (!hasDom) return;
+  setSystemTime(NOW);
   savedFetch = globalThis.fetch;
   posted = [];
   askerLive = true;
@@ -79,6 +83,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  setSystemTime();
 });
 
 async function settle() {
@@ -148,6 +153,18 @@ test.skipIf(!hasDom)('the session stopped before it took it: Not delivered, and 
   for (let i = 0; i < 20 && document.activeElement === document.body; i++) await settle();
   expect(el.querySelector('[data-readdress-choice]')).toBeNull();
   expectFocusOn(el.querySelector(`[data-message-article="${ROOT_ID}"] [data-delivery]`), "the message's delivery line");
+});
+
+test.skipIf(!hasDom)('withdrawn from an agent that ended: nothing says it still gets it or offers to move it', async () => {
+  askerLive = false;
+  const el = await render(started({ passed_on: true }));
+  expect([...el.querySelectorAll('[data-delivery]')].map((line) => line.textContent)).toEqual(['Taken back. Claude Code never got it.']);
+  expect(el.querySelector('[data-readdress-open]')).toBeNull();
+
+  const later = { ...started().messages[0]!, id: 'msg_01M4XXVG0ZCPSD10B1KPG7DPMC', reply_to: ROOT_ID, body: 'And the tests.', created_at: '2026-10-14T15:06:00.000Z' };
+  const both = started({ passed_on: true });
+  const two = await render({ ...both, messages: [...both.messages, later] });
+  expect([...two.querySelectorAll('[data-delivery]')].map((line) => line.getAttribute('data-delivery'))).toEqual(['withdrawn', 'undelivered']);
 });
 
 test.skipIf(!hasDom)('delivered: the line says so, and nothing offers to move it', async () => {

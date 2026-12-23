@@ -13,14 +13,15 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -28,9 +29,7 @@ const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./A
 // Each test renders the whole window over the real server and takes 1-5 s; on
 // a slow runner one went past Bun's 5 s default, Bun killed this file's Inbox
 // as a dangling process, and every later test failed with ECONNREFUSED.
-setDefaultTimeout(30_000);
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const CHROME_COOKIE = 'plannotator-html-chrome';
 const DRAWER_COOKIE = 'plannotator-inbox-file-comments';
 const VIEW_COOKIE = 'plannotator-inbox-file-view';
@@ -187,7 +186,12 @@ const choice = () => document.cookie.split('; ').find((c) => c.startsWith(`${VIE
 const addressView = () => new URLSearchParams(window.location.hash.slice(1)).get('view');
 const toast = () => host!.querySelector<HTMLElement>('.ib-toast');
 const liveSaid = () => [...host!.querySelectorAll<HTMLElement>('[data-inbox-live]')].map((n) => n.textContent ?? '').join(' ');
-const sideButton = () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-view-side]');
+async function keepSide() {
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+  const side = document.querySelector<HTMLElement>('[data-view-side]')!;
+  expect(side.textContent).toBe('Always open side by side');
+  await act(async () => side.click());
+}
 const fullButton = () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]');
 const escapeOnPane = async () => {
   const pane = view()!;
@@ -203,20 +207,15 @@ async function tileMenu(name: string): Promise<HTMLElement> {
 }
 const openAsItems = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('[data-open-as]')].map((i) => `${i.getAttribute('data-open-as')}:${i.textContent?.trim()}`);
 
-test.skipIf(!hasDom)('the header switch: a press on its pressed half saves side by side, the frame unchanged; again, no toast; Full screen saves full screen; Undo puts the old choice and the view back', async () => {
+test.skipIf(!hasDom)('choosing side by side in More saves it, the frame unchanged; again, no toast; Full screen saves full screen; Undo puts the old choice and the view back', async () => {
   const el = await renderThread();
   await openTile('plan.md');
   expect(inFullScreen()).toBe(false);
   expect(choice()).toBeNull();
-  const group = el.querySelector('.ib-vhead [data-view-switch]')!;
-  expect(group.getAttribute('role')).toBe('group');
-  expect(sideButton()!.getAttribute('aria-pressed')).toBe('true');
-  expect(fullButton()!.getAttribute('aria-pressed')).toBe('false');
-  expect(sideButton()!.textContent).toBe('Side by side');
-  expect(fullButton()!.textContent).toBe('Full screen');
+  expect(el.querySelector('[data-view-switch]')).toBeNull();
+  expect(fullButton()!.getAttribute('aria-label')).toBe('Full screen');
 
-  // The pressed half: side by side becomes the choice, with the toast; the file stays where it is.
-  await act(async () => sideButton()!.click());
+  await keepSide();
   await until(() => toast() !== null, 'the side-by-side toast');
   expect(choice()).toBe('side');
   expect(inFullScreen()).toBe(false);
@@ -227,7 +226,7 @@ test.skipIf(!hasDom)('the header switch: a press on its pressed half saves side 
   await until(() => toast() === null, 'the toast gone');
 
   // Picking the view already remembered says nothing a second time.
-  await act(async () => sideButton()!.click());
+  await keepSide();
   await act(async () => {
     await new Promise((r) => setTimeout(r, 200));
   });
@@ -304,7 +303,7 @@ test.skipIf(!hasDom)("Escape's last rung goes back where full screen was opened 
   for (let i = 0; i < 4 && view() !== null; i++) await escapeOnPane();
   await until(() => view() === null, 'closed again');
 
-  // Beside the thread first, then the switch: Escape puts it back beside the thread, focus on Side by side.
+  // Beside the thread first, then the switch: Escape puts it back beside the thread, focus on Full screen.
   await openTile('plan.md');
   expect(inFullScreen()).toBe(false);
   await act(async () => fullButton()!.click());
@@ -313,7 +312,7 @@ test.skipIf(!hasDom)("Escape's last rung goes back where full screen was opened 
   for (let i = 0; i < 4 && inFullScreen(); i++) await escapeOnPane();
   await until(() => !inFullScreen() && view() !== null, 'beside the thread');
   expect(view()!.getAttribute('data-attachment-pane')).toBe(world.openIn.ids['plan.md']!);
-  await until(() => document.activeElement === sideButton(), 'focus on Side by side');
+  await until(() => document.activeElement === fullButton(), 'focus on Full screen');
   // The address carries it, so a reload keeps it beside; Escape itself saved nothing.
   expect(addressView()).toBe('side');
   expect(choice()).toBe(picked);
@@ -456,7 +455,9 @@ test.skipIf(!hasDom)('the address wins: a link with view=full opens a document f
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => view() !== null, 'the file');
+  // The file itself, not the pane held while the thread's files are read (filePending.tsx): that one also says
+  // full screen, but only its way out answers, so a step pressed there is not a step.
+  await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['plan.md'], 'plan.md open');
   await until(inFullScreen, 'plan.md full screen from the address');
   expect(choice()).toBe('side');
   // A step keeps the view the address carries, whatever the next file's kind.

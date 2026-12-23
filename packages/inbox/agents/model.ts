@@ -3,9 +3,10 @@
  * Pure: what each machine's group holds, each agent's name, the thread its row opens and the facts its hover card
  * says, from data the window already has (the list's `agents`, its rows and the linked machines). No read of its own.
  */
+import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
 import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
-import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxAgentCloudProvider, inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
@@ -30,7 +31,7 @@ export interface AgentsGroup {
 }
 
 /** A cloud agent (a Claude Code routine, a Grok Bot…): it runs in the cloud, paired to a machine's Inbox, not on it. */
-export const isCloudAgent = (agent: InboxAgent): boolean => isInboxCloudHost(agent.host) || isInboxCloudSession(agent.session);
+export const isCloudAgent = (agent: Pick<InboxAgent, 'host' | 'session'>): boolean => isInboxCloudHost(agent.host) || isInboxCloudSession(agent.session);
 
 /** The status order used by the Agents sidebar when "Show agent status" is on. */
 export function sortAgentEntries(entries: readonly AgentEntry[], statusOn: boolean): AgentEntry[] {
@@ -186,7 +187,12 @@ export interface AgentListFilter {
 export function agentListFilter(id: string, groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel, rows: readonly InboxListRow[]): AgentListFilter {
   const self = machines.self;
   for (const { group, machine } of sectionGroups(groups, machines)) {
-    if (!group?.agents.some((agent) => agent.id === id)) continue;
+    if (!group?.agents.some((agent) => agent.id === id)) {
+      // Adoption can move an open filter's agent out of the forty, including a launch whose id differs from its session.
+      const held = group?.past_cap?.find((agent) => agent.id === id);
+      if (!held) continue;
+      return { id, name: agentRowName(held), machine, sessions: agentSessions(held), launches: held.launch ? [held.launch.thread_id] : [] };
+    }
     const { all, shown, others } = groupEntries(group, machine, self, rows);
     const entry = shown.find((e) => e.agent.id === id);
     if (!entry) {
@@ -257,6 +263,16 @@ export function modelName(id: string): string {
   return `${family} ${parts[2]}${parts[3] ? `.${parts[3]}` : ''}`;
 }
 
+/**
+ * The model a live agent runs on now, in the hover card's words (`modelName`), or null: its poll's (Claude Code), else
+ * the one the Inbox started it on in T3 Code or Orca (`launch.inner`). An ended agent's is not known.
+ */
+export function sessionModel(agent: Pick<InboxAgent, 'live' | 'model' | 'launch'> | null | undefined): string | null {
+  if (!agent?.live) return null;
+  const id = agent.model ?? agent.launch?.inner?.model ?? null;
+  return id ? modelName(id) : null;
+}
+
 export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
   const { agent } = entry;
   // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
@@ -301,7 +317,8 @@ export function agentSessionState(agent: InboxAgent): InboxAgent['state'] | null
 /**
  * One session of a thread as its header and its message lines name it (issue #3108). Found through the sidebar's
  * groups, so a conversation drawn as one row there is one session here. Two unnamed sessions of one agent both read
- * as the agent ("Claude Code"); the header's "2 sessions" says there are two.
+ * as the agent ("Claude Code"); the header's "2 sessions" says there are two. Their messages are named as the reply's
+ * "to" list names them ("Claude Code 2"; thread/authorNames.tsx).
  */
 export interface ThreadSession {
   /** Its first session id in the thread: the id its face is found by. */
@@ -316,6 +333,10 @@ export interface ThreadSession {
   name: string;
   /** What it is doing, from the list's agents; null when the Inbox lists no agents for its machine. */
   state: InboxAgent['state'] | null;
+  /** `name` when it is the session's own (its title, the person's name for it), else null. */
+  own?: string | null;
+  /** What it runs on now, in the hover card's words ("Opus 5"; `sessionModel`), else null. */
+  model?: string | null;
 }
 
 /**
@@ -356,7 +377,15 @@ export function threadSessions(
       if (!same.sessions.includes(p.session)) same.sessions.push(p.session);
       continue;
     }
-    out.push({ session: p.session, sessions: [p.session], host: p.host, machine: group?.machine ?? null, agentId: agent?.id ?? null, name, state: agent ? agentSessionState(agent) : group ? 'ended' : null });
+    out.push({ session: p.session, sessions: [p.session], host: p.host, machine: group?.machine ?? null, agentId: agent?.id ?? null, name, own: (agent && agentOwnName(agent)) || own || null, state: agent ? agentSessionState(agent) : group ? 'ended' : null, model: sessionModel(agent) });
   }
   return out;
+}
+
+/**
+ * Where an agent runs when on no computer of the person's: the service it moved to (until a move lands it is still
+ * here, and on its way back still there), or `cloud` for a cloud agent (`isCloudAgent`). Null: on its computer.
+ */
+export function agentCloudOf(agent: Pick<InboxAgent, 'host' | 'session' | 'moved' | 'boat'>): GridAgentCloud | null {
+  return inboxAgentCloudProvider(agent) ?? (isCloudAgent(agent) ? 'cloud' : null);
 }

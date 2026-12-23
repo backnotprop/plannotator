@@ -1,6 +1,6 @@
 /**
- * Swarm (docs/agent-guides/inbox-swarm.md): a thread whose agents work as one team. Behind the experimental switch
- * `swarm` (PLANNOTATOR_EXPERIMENTAL=swarm, config `experimental.swarm`), off by default.
+ * Swarm (docs/agent-guides/inbox-swarm.md): a thread whose agents work as one team. Behind its switch in Settings →
+ * Capabilities (PLANNOTATOR_EXPERIMENTAL=swarm, config `experimental.swarm`: historical names), off by default.
  *
  * - One quiet record per thread in the event log (kind `swarm`, the project's swarm.jsonl, like `steps` and
  *   `thread_pull`): on or off, its ghost thread, and the agents that joined with `plannotator inbox swarm join`.
@@ -73,6 +73,8 @@ export interface InboxSwarmRecord {
   on_seq?: number | null;
   /** The plan (`swarm propose`); absent until an agent proposes one. */
   plan?: InboxSwarmPlan | null;
+  /** The person turned a thread already under way into this swarm (Make this a swarm): no plan step, so `swarm join` asks for none. */
+  converted?: boolean;
   started_at: string;
   updated_at: string;
 }
@@ -86,12 +88,21 @@ export interface InboxSwarmMemberWire {
   machine_name?: string | null;
   for?: string | null;
   joined: boolean;
-  /** From the live connection: working, idle or waiting on the person; null when not known. */
+  /**
+   * `waiting` when the member has something open the person must answer in this thread (`open_asks` above zero),
+   * whether or not it is busy; else working or idle from the live connection; null when not known.
+   */
   state?: "working" | "idle" | "waiting" | null;
+  /**
+   * The member's questions, action items and permission prompts in this thread that wait on the person (the list's
+   * rule, `inboxQuestionWaitsForList`). Absent from an Inbox older than that rule, whose `waiting` meant only "its
+   * last message is unread": the window then says nothing rather than "waiting on you".
+   */
+  open_asks?: number;
   doing?: { text: string; at: string } | null;
 }
 
-/** `InboxThread.swarm` (additive; only while the experimental switch is on). */
+/** `InboxThread.swarm` (additive; only while the Swarm switch is on). */
 export interface InboxThreadSwarm {
   on: boolean;
   ghost_id: string | null;

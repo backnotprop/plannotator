@@ -255,6 +255,28 @@ test('moved and renamed code is labelled in plain words, and only the TypeScript
   }
 });
 
+test('Power Up marks the edges of a moved block without tinting the code between them', async () => {
+  const session = await review();
+  try {
+    const { context, page } = await open(browser, session.url);
+    await page.route('**/api/sem-diff/opinion/settings', route =>
+      route.fulfill({ json: { configured: true, provider: 'openai' } }),
+    );
+    await page.reload();
+    const moved = '[data-line][data-semantic-origin][data-line-type="change-moved"]';
+    const interior = page.locator(`${moved}:not([data-semantic-start]):not([data-semantic-end])`).first();
+    await expect(interior).toHaveCSS('background-image', /^none(?:, none)*$/, { timeout: 30_000 });
+    for (const boundary of ['start', 'end']) {
+      const edge = page.locator(`${moved}[data-semantic-${boundary}]`).first();
+      await expect(edge).toHaveCSS('background-image', /linear-gradient/);
+      await expect(edge).toHaveCSS('background-size', /^100% 1px(?:, 100% 1px)*$/);
+    }
+    await context.close();
+  } finally {
+    await session.close();
+  }
+});
+
 test('the Semantic diff row opens its own tab that lists what the diff labels, previews it on hover, and a click lands in the diff', async () => {
   const session = await review();
   try {

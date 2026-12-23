@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { MachineView } from '../api';
 import { staleMachineThreads } from './queries/thread';
+import { runStepsMachineBack } from './runSteps';
 
 /**
  * Each linked machine's state as the latest `machines` frame said it (App.tsx `onMachines`).
@@ -22,7 +23,7 @@ export const machineAway = (machine: string): boolean => {
   return state !== undefined && state !== 'online';
 };
 
-/** A `machines` frame: copies of an away machine's threads go stale, and again as it is back. Returns the machines seen again (away before, online now). */
+/** A `machines` frame: copies of an away machine's threads go stale, and again as it is back, when its agents' steps on screen are read again too. Returns the machines seen again (away before, online now). */
 export function hearMachines(client: QueryClient, next: readonly MachineView[]): string[] {
   const back: string[] = [];
   for (const machine of next) {
@@ -34,6 +35,7 @@ export function hearMachines(client: QueryClient, next: readonly MachineView[]):
       // Back: its server says so before it replays the records missed meanwhile, so a copy read while it was away (the
       // forward still sends) is not drawn until a read after this frame (`machineBack` reads the ones on screen).
       staleMachineThreads(client, machine.id);
+      runStepsMachineBack(machine.id);
       back.push(machine.id);
     }
   }

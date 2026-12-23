@@ -13,7 +13,7 @@
  * block of the message changing or moving never moves a pin onto the wrong
  * block; the pinned block itself changing ends its pin, as a deleted file's.
  *
- * The scan follows the block parser's top level (packages/ui/utils/parser.ts):
+ * The scan follows the block parser's top level (packages/core/markdown-blocks.ts):
  * a fence inside a quote, a `:::` directive, a raw HTML block, display math or
  * a table is not a block of the message. Pure.
  */
@@ -160,6 +160,9 @@ const scanned = new Map<string, readonly InboxHtmlBlock[]>();
 const SCANNED_MAX = 400;
 const NONE: readonly InboxHtmlBlock[] = Object.freeze([]);
 const HTML_FENCE_HINT = /```[ \t]*html/i;
+
+/** False when the text has no html block for certain (`inboxMessageHtmlBlocks` is empty). */
+export const mayHoldInboxHtmlBlock = (body: string): boolean => body.includes("```") && HTML_FENCE_HINT.test(body);
 
 /** A message text's live html blocks in text order, each source once (its first place). */
 export function inboxMessageHtmlBlocks(body: string): readonly InboxHtmlBlock[] {

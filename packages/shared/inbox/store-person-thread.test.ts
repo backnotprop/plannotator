@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxClaimDirs } from "./claims";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
 
@@ -157,6 +158,27 @@ describe("a thread the person starts", () => {
     // An archived thread is not re-addressed.
     store.resolveThread(message.thread_id, true);
     expect(code(() => store.readdressMessage(more.reply.id, claude))).toBe("thread_resolved");
+  });
+
+  test("moving a later reply leaves an earlier one its session claimed and may still deliver (never twice)", () => {
+    const { store, project } = world();
+    const pi = { host: "pi", session: "ses_pi" };
+    const { message } = store.startPersonThread({ project_id: project.id, body: "Add a retry budget.", to: claude, idempotency_key: "k" });
+    const more = store.sendReply(message.id, { words: "And log each retry.", idempotency_key: "r1" });
+    // The first is handed to ses_live and its prompt is still pending there (the Claude Code mod's live claim); the
+    // later one is stuck.
+    const [claimed] = inboxClaimDirs(store.dir, message.id, "ses_live");
+    mkdirSync(claimed!, { recursive: true });
+    const stuck = new Set([more.reply.id]);
+    store.readdressMessage(more.reply.id, pi, { askerEnded: true, claimAbandoned: (_session, id) => stuck.has(id) });
+    expect(store.pendingReplies("ses_pi").map((m) => m.id)).toEqual([more.reply.id]);
+    expect(store.pendingReplies("ses_live").map((m) => m.id)).toEqual([message.id]);
+    expect(existsSync(claimed!)).toBe(true);
+    // Once its claim is abandoned too (that session can no longer deliver it), it goes along with a move.
+    const next = store.sendReply(message.id, { words: "And cap it at three.", idempotency_key: "r2" });
+    stuck.add(message.id);
+    store.readdressMessage(next.reply.id, pi, { askerEnded: true, claimAbandoned: (_session, id) => stuck.has(id) });
+    expect(store.pendingReplies("ses_pi").map((m) => m.id)).toEqual([message.id, more.reply.id, next.reply.id]);
   });
 
   test("lastThreadsBySession names the thread each session last wrote in", () => {

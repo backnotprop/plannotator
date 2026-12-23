@@ -11,14 +11,14 @@
  * scaling. The work is bounded: two scales at once, one for the same copy asked twice, none for a picture past the
  * pixel cap or one that already failed. Inbox-only (Bun's `Bun.Image`), like the routes it serves.
  *
- * Scaled on first view, not when the agent sends: most pictures are never looked at, the message image route serves
- * the file as it is on disk now (a copy made at send time would go stale), and a send stays fast.
+ * A stored picture blob also gets its viewer copies made shortly after it is stored and kept on disk beside it
+ * (inbox-image-copies.ts); the message image route serves the file as it is on disk now, scaled here on first view.
  */
 import { MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 import { createConcurrencyLimiter } from "@plannotator/shared/review-image";
 
-/** The widths the window asks for: a tile's icon, the gallery's frames, a message body's pictures. */
-export const INBOX_IMAGE_WIDTHS = [128, 800, 1600] as const;
+/** The widths the window asks for: a tile's icon, artifact cards, the gallery's frames, a message body's pictures. */
+export const INBOX_IMAGE_WIDTHS = [128, 320, 800, 1600] as const;
 /** A file past this many bytes is served as it is (scaling it would hold it whole in memory). */
 const SCALE_MAX_BYTES = 32 * 1024 * 1024;
 /** Scaled copies kept in memory, by total bytes (a 1600-wide WebP of a UI screenshot is about 100 KB, 800 wide about 40 KB). */
@@ -36,6 +36,14 @@ const SCALE_MAX_PIXELS = MAX_REVIEW_IMAGE_PREVIEW_PIXELS;
 const WEBP_MAX_SIDE = 16_383;
 /** Pictures that could not be scaled, remembered so a failure is not paid again on every request. */
 const FAILED_MAX = 512;
+
+/**
+ * A picture answer's `Cache-Control`: kept for good when the address names the bytes served (`h`, the original's
+ * sha256, which the window knows), else revalidated on every use. A changed file has another hash, so another address.
+ */
+export function pictureCacheControl(url: URL | null, sha256: string | null | undefined): string {
+  return url && sha256 && url.searchParams.get("h") === sha256 ? "private, max-age=31536000, immutable" : "private, no-cache";
+}
 
 /** The width the request asks for, or null: absent, or not one the window uses. */
 export function inboxImageWidth(url: URL): number | null {

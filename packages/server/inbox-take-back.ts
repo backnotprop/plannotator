@@ -49,6 +49,8 @@ const filesOf = (taken: string, uploads: readonly InboxUpload[], kept: InboxRepl
 
 export function createInboxTakeBack(options: {
   store: InboxStore;
+  /** What has to be given up elsewhere before this reply is (a coordinator's answers on a linked computer). */
+  first?: (message: InboxMessage) => Promise<void>;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -57,10 +59,21 @@ export function createInboxTakeBack(options: {
   const { store, json } = options;
   const now = options.now ?? (() => new Date());
 
-  const uploadsOf = async (message: InboxMessage): Promise<InboxUpload[]> => {
-    const made = await Promise.all((message.attachments ?? []).map((attachment) => inboxUploadFromAttachment(store.dir, attachment, "sent", { at: now().toISOString() }).catch(() => null)));
-    return made.filter((upload): upload is InboxUpload => upload !== null);
+  /**
+   * The reply's files as pending uploads again. One an answer named (a picture pasted into a question card) goes back
+   * into that answer, not into the box, so the next Send attaches it again; the rest go into the box.
+   */
+  const uploadsOf = async (message: InboxMessage, answerFiles: ReadonlySet<string>): Promise<InboxUpload[]> => {
+    const attachments = message.attachments ?? [];
+    const made = await Promise.all(attachments.map((attachment) => inboxUploadFromAttachment(store.dir, attachment, "sent", { at: now().toISOString() }).catch(() => null)));
+    const answers = new Map(attachments.flatMap((attachment, i) => (made[i] && answerFiles.has(attachment.id) ? [[attachment.id, made[i]!] as const] : [])));
+    store.answerFilesTakenBack(answers);
+    return made.filter((upload, i): upload is InboxUpload => upload !== null && !answerFiles.has(attachments[i]!.id));
   };
+
+  /** The attachments the answers this reply sent name (read before the take-back writes them unsent). */
+  const answerFilesOf = (message: InboxMessage): Set<string> =>
+    new Set(store.threadMessageIds(message.thread_id).flatMap((id) => store.questionsOf(id).filter((q) => q.sent_reply_id === message.id).flatMap((q) => (q.answer?.images ?? []).map((file) => file.path.split("/")[0]!))));
 
   /** Whether the reply sent marks on action items (read before the take-back writes them unsent). */
   const sentActions = (message: InboxMessage): boolean =>
@@ -111,12 +124,15 @@ export function createInboxTakeBack(options: {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+      const asked = store.message(match[1]!);
+      if (asked) await options.first?.(asked);
       const before = store.message(match[1]!);
       const already = before?.taken_back_at;
       const actions = !!before && !already && sentActions(before);
+      const answerFiles = before && !already ? answerFilesOf(before) : new Set<string>();
       const message = store.takeBack(match[1]!);
       if (already) return json({ message, draft: null, compose: null });
-      const uploads = await uploadsOf(message);
+      const uploads = await uploadsOf(message, answerFiles);
       const lone = message.id === message.thread_id;
       return json({ message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null });
     },

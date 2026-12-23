@@ -261,6 +261,7 @@ export const SurfaceDocument = forwardRef<SurfaceDocumentHandle, Props>(function
               maxWidth={null}
               stickyActions={false}
               disableCodePathValidation
+              hideDocumentActions
               allowImages={false}
               readOnly={isCode}
               onHostDraft={onHostDraft}

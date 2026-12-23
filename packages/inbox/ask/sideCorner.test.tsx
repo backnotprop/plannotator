@@ -91,13 +91,14 @@ function rect(b: { left: number; top: number; right: number; bottom: number }): 
   return { ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top, toJSON: () => b } as DOMRect;
 }
 
-/** The thread's pane, 8 px in from the window's right and bottom edges, rounded, with the panes' shadow token. */
+/** The thread's pane, 8 px in from the window's right and bottom edges, rounded, wearing a ring and a shadow; the panes switch on. */
 function paneEl(className = 'ib-pane'): HTMLElement {
   const pane = document.createElement('section');
   pane.className = className;
   pane.style.setProperty('border-radius', '12px');
   pane.style.setProperty('border-top-right-radius', '12px');
-  pane.style.setProperty('--ib-pane-shadow', '0 0 0 1px rgb(0 0 0 / 0.1), 0 6px 18px -8px rgb(0 0 0 / 0.12)');
+  pane.style.setProperty('box-shadow', '0 0 0 1px rgb(0 0 0 / 0.1), 0 6px 18px -8px rgb(0 0 0 / 0.12)');
+  pane.style.setProperty('--ib-pane-r-s', '10px');
   pane.innerHTML = '<div class="ib-pbody"><p class="msg">The retry budget is four calls.</p></div>';
   return pane;
 }
@@ -217,22 +218,35 @@ test.skipIf(!hasDom)("a minimized thread chat is a circle with the agent's mark;
   expect(circle()).toBeNull();
 });
 
-test.skipIf(!hasDom)("the pane against the window's right edge (no gutter there, square right corners) is still cut and the circle shows; a pane flush with both edges is not", async () => {
+test.skipIf(!hasDom)("a pane flush with the window's right and bottom edges (flush panes: square, wearing nothing) is cut and the circle shows and opens the chat; the flat window gets none", async () => {
   const pane = document.querySelector<HTMLElement>('.ib-main > section.ib-pane')!;
+  // Flush with the right edge only, square on the right: cut, and the edge layers keep that square corner.
   pane.style.setProperty('border-top-right-radius', '0px');
   boxes[1] = ['.ib-main > section.ib-pane', { left: 628, top: 4, right: 1440, bottom: 896 }];
   await show(THREAD);
-  await until(() => circle() !== null, 'the circle');
   await until(() => circleShown(), 'the circle shown');
   expect(cutPane()).not.toBeNull();
-  // The edge layers keep the pane's own square top-right corner.
-  const rim = document.querySelector<HTMLElement>('[data-side-scoop-edge] .ib-sc-rim');
-  expect(rim).not.toBeNull();
-  expect(rim!.style.borderTopRightRadius).toBe('0px');
-  // Flush with the bottom edge too: the pocket would be a hole, so nothing is cut and no circle shows uncut.
+  expect(document.querySelector<HTMLElement>('[data-side-scoop-edge] .ib-sc-rim')!.style.borderTopRightRadius).toBe('0px');
+  // The thread re-rendered as flush panes draw it: flush with both edges, square, no ring or shadow. Still cut and the
+  // circle shown, with nothing drawn along the cut.
+  const flush = paneEl();
+  flush.style.setProperty('border-radius', '0px');
+  flush.style.removeProperty('box-shadow');
   boxes[1] = ['.ib-main > section.ib-pane', { left: 628, top: 0, right: 1440, bottom: 900 }];
+  shell!.querySelector('.ib-main')!.replaceChildren(flush);
+  await until(() => cutPane() === flush, 'the flush pane cut');
+  expect(circleShown()).toBe(true);
+  expect(document.querySelector('[data-side-scoop-edge] .ib-sc-rim')).toBeNull();
+  expect(document.querySelectorAll('[data-side-scoop-edge] .ib-sc-shade')).toHaveLength(0);
+  expect(circle()!.hasAttribute('data-chat-launcher')).toBe(true);
+  await act(async () => circle()!.click());
+  await until(() => askWindow() !== null, 'the chat back from the flush corner');
+  await act(async () => askWindow()!.querySelector<HTMLButtonElement>('[aria-label="Minimize"]')!.click());
+  await until(() => circleShown(), 'the circle again');
+  // The flat window (the panes switch off): no ground behind the pane, so no cut and no circle.
+  flush.style.removeProperty('--ib-pane-r-s');
   window.dispatchEvent(new Event('resize'));
-  await until(() => cutPane() === null && !circleShown(), 'no cut on a pane flush with both edges');
+  await until(() => cutPane() === null && !circleShown(), 'no cut in the flat window');
 });
 
 test.skipIf(!hasDom)('the name, the dot and the arc follow a new answer and an answer running', async () => {
