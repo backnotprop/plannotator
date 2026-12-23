@@ -352,6 +352,23 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     }
   });
 
+  test("a stop at any moment of the start ends it", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const proc = join(boat.machines.get(machine)!.home, ".plannotator/proc");
+    for (let round = 0; round < 12; round++) {
+      await Promise.all(Array.from({ length: 6 }, async () => {
+        const { h, on } = heard();
+        const p = await startBoatProcess(calls, machine, { argv: ["sleep", "60"] }, on);
+        await until(() => existsSync(join(proc, p.ref.name, "chan")));
+        await Bun.sleep(Math.random() * 30);
+        await p.stop();
+        await until(() => h.exit !== null, 3_000);
+      }));
+    }
+    expect(running(boat, machine)).toBe(0);
+  }, 60_000);
+
   test("a stop is asked for until boat has it", async () => {
     const { boat, fleet, calls } = await world();
     const { h, on } = heard();
@@ -439,6 +456,7 @@ describe("what an earlier start left never blocks the next, and never costs anot
     const pid = (i: number) => `${others[i]!.pid} ${others[i]!.pid}\n`;
     folder("00000000000000b1", { in: "", pid: pid(0) });
     folder("00000000000000b2", { in: "", pid: pid(1), born: `another start of the machine\n${starts.join("\n")}` });
+    folder("00000000000000b4", { in: "", pid: `${others[2]!.pid} x\n`, born: `${boot}\n${starts.join("\n")}` });
     folder("00000000000000b3", { in: "", pid: pid(2), born: `${boot}\n1\n1\n` });
     await endBoatProcesses(calls, machine);
     expect(others.map((o) => o.exitCode ?? o.signalCode)).toEqual([null, null, null]);
@@ -462,7 +480,9 @@ describe("what an earlier start left never blocks the next, and never costs anot
   test("an agent at work ends whichever of its files are gone, also when its runner is, and a folder before it holds nothing up", async () => {
     // Only Linux says who has its chan open, so only there is one found that outlives its runner.
     const linux = process.platform === "linux";
-    for (const gone of [["pid"], ["born"], ["pid", "born", "chan", "reader", "go", "in"]]) {
+    // `then`: a machine's sleep that changed when its processes seem to have started, and a `pid` cut short.
+    const then: Record<string, (text: string) => string> = { born: (text) => text.replace(/\n.*\n.*\n$/, "\n1\n1\n"), pid: (text) => text.slice(0, -3) };
+    for (const gone of [["pid"], ["born"], ["pid", "born", "chan", "reader", "go", "in"], ["born then"], ["pid then"]]) {
       for (const orphan of [false, true]) {
         if (orphan && !linux) continue;
         const { calls, machine, proc, running, folder } = await machineWith();
@@ -471,7 +491,10 @@ describe("what an earlier start left never blocks the next, and never costs anot
         const dir = join(proc, p.ref.name);
         await until(() => h.out !== "" && existsSync(join(dir, "pid")));
         const runner = Number(readFileSync(join(dir, "pid"), "utf8").trim().split(" ")[1]);
-        for (const file of gone) rmSync(join(dir, file), { recursive: true });
+        for (const [file, cut] of gone.map((g) => g.split(" ") as [string, string?])) {
+          if (cut) writeFileSync(join(dir, file), then[file]!(readFileSync(join(dir, file), "utf8")));
+          else rmSync(join(dir, file), { recursive: true });
+        }
         if (orphan) process.kill(runner, "SIGKILL"); // inbox-guard: own child (the fake machine's runner)
         folder("0000000000000000", { in: "" });
         await endBoatProcesses(calls, machine);

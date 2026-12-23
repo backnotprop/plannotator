@@ -28,33 +28,36 @@ const RETRY_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000];
 /**
  * `born`: when process `$1` started, nothing when it is over (a zombie is); with its number it names one process.
  * `boot`: which start of the machine this is. Process 1's own start is in it, as a container that restarts keeps its
- * host's boot id; neither changes in a sleep.
+ * host's boot id; neither changes in a sleep. Each is left in the variable of its name: see `RUN` for why not in `$( )`.
  */
-const BORN = `born() { local s
-  if [ -d /proc/self ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); set -- \${s##*) }; [ "$1" = Z ] || echo "\${20}"
-  else ps -o lstart= -p "$1"; fi; }
-boot() { echo "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) $(born 1)"; }`;
+const BORN = `born() { born=; if [ -d /proc/self ]; then
+    local s=; read -r s 2>/dev/null < "/proc/$1/stat"; set -- \${s##*) }; [ "$1" = Z ] || born="\${20}"
+  else born=$(ps -o lstart= -p "$1"); fi; }
+boot() { boot=; read -r boot 2>/dev/null < /proc/sys/kernel/random/boot_id; born 1; boot="$boot $born"; }`;
 
 /**
  * The command, with `in` as its input; when it ends, so does the reader, and its exit code is this script's. It is a
  * group of its own (`set -m`), so calling it off takes what it started too. From then on this shell's own errors go
  * nowhere: bash on Linux says there how a job ended, and the agent's errors are the agent's alone. There its `wait` also
  * returns for a job that is only paused, so it is over when it is gone. `CALL_OFF` knows a runner by its `mkfifo` line.
+ *
+ * No `$( )` here once the trap is set: bash 5.2 parses each one as it comes to it and runs a waiting trap from inside
+ * that parse, where the trap's own text is a syntax error. The TERM is gone then, and the agent goes on (2026-12-23).
  */
 const RUN = `d="${DIR}/$1"; shift
 mkdir "$d/go" 2>/dev/null || exit 143
 ${BORN}
-exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d")
+exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d"); r=$!
 mkfifo "$d/chan"; cat < "$d/chan" >&2 & c=$!
 exec 4<>"$d/chan"
 set -m
-trap '{ kill -TERM -- -$!; kill "$(cat "$d/reader")" $c; } 2>/dev/null; exit 143' TERM
+trap '{ kill -TERM -- -$!; kill $r $c; } 2>/dev/null; exit 143' TERM
 "$@" <&3 3<&- 2>&4 4>&- &
 p=$!; exec 3<&- 4>&- 2>/dev/null
-printf '%s\\n' "$(boot)" "$(born $p)" "$(born $$)" > "$d/born"
+boot; { echo "$boot"; born $p; echo "$born"; born $$; echo "$born"; } > "$d/born"
 echo "$p $$" > "$d/pid.new"; mv "$d/pid.new" "$d/pid"
 while wait $p; code=$?; kill -0 $p 2>/dev/null; do sleep 0.2; done
-kill "$(cat "$d/reader")" 2>/dev/null
+kill $r 2>/dev/null
 n=0; while kill -0 $c 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done; kill $c 2>/dev/null
 exit $code`;
 
@@ -62,16 +65,15 @@ exit $code`;
  * Ends the process `$1`, or sees to it that it never begins: whoever makes the folder, then `go` in it, first decides.
  * It is over when this is. Five seconds to end by itself, then it is killed.
  *
- * Numbers in `pid` that nothing has are over. Those in use are signalled only while `born` says they are still the same
- * processes. Any file here may be missing (boat has lost some, seen 2026-12-22) or an older Inbox's, so without that
- * proof the machine is asked: a runner has the folder's name in its command line, and what it started holds `chan` or
- * `in` open (Linux only: a Mac, which only tests use, doesn't tell). The patterns never find this script itself.
+ * The numbers in `pid` are signalled only while `born` says they are still the same processes. Any file here may be
+ * missing or cut (boat has lost some, seen 2026-12-22) or an older Inbox's, so whatever they say, it is over only when
+ * the machine says so too: a runner has the folder's name in its command line, and what it started holds `chan` or `in`
+ * open (Linux only: a Mac, which only tests use, doesn't tell). The patterns never find this script itself.
  */
 const CALL_OFF = `mkdir -p "${DIR}"; cd "${DIR}" || exit 1
 mkdir "$1" 2>/dev/null && { mkdir "$1/off"; exit 0; }
 [ -d "$1/off" ] && exit 0
 ${BORN}
-named() { if [ -d /proc/self ]; then grep -qaF -- "$2" "/proc/$1/cmdline"; else ps -ww -o command= -p "$1" | grep -qF -- "$2"; fi 2>/dev/null; }
 group() { if [ -d /proc/self ]; then cat /proc/[0-9]*/stat 2>/dev/null | sed 's/^.*) //' | awk -v g="$1" '$3 == g && $1 != "Z" { f = 1 } END { exit !f }'
   else ps -axo stat=,pgid= | awk -v g="$1" '$2 == g && $1 !~ /^Z/ { f = 1 } END { exit !f }'; fi; }
 left() { if [ -d /proc/self ]; then
@@ -81,32 +83,30 @@ left() { if [ -d /proc/self ]; then
   fi | sort -u; }
 p=; run=; at=; pb=; rb=
 read -r p run 2>/dev/null < "$1/pid"
+case "$p:$run" in *[!0-9:]*|:*|*:) p=; run=;; esac
 [ -n "$run" ] || mkdir "$1/go" 2>/dev/null
 { IFS= read -r at; IFS= read -r pb; IFS= read -r rb; } 2>/dev/null < "$1/born"
-stop_reader() { r=$(cat "$1/reader" 2>/dev/null); [ -n "$r" ] && kill -0 "$r" 2>/dev/null && named "$r" "$1" && kill "$r" 2>/dev/null; }
-if [ -n "$run" ] && ! kill -0 "$run" 2>/dev/null && ! kill -0 -- "-$p" 2>/dev/null; then stop_reader "$1"
-elif [ -n "$run" ] && [ -n "$pb" ] && [ -n "$rb" ] && [ "$at" = "$(boot)" ]; then
+boot
+if [ -n "$run" ] && [ -n "$pb" ] && [ -n "$rb" ] && [ "$at" = "$boot" ]; then
   n=0; while :; do
-    r=; [ "$(born "$run")" = "$rb" ] && r=1
-    g=; kill -0 -- "-$p" 2>/dev/null && { b=$(born "$p"); [ -z "$b" ] || [ "$b" = "$pb" ]; } && group "$p" && g=1
+    r=; born "$run"; [ "$born" = "$rb" ] && r=1
+    g=; kill -0 -- "-$p" 2>/dev/null && { born "$p"; [ -z "$born" ] || [ "$born" = "$pb" ]; } && group "$p" && g=1
     [ -z "$r$g" ] && break
     case $n in 0) s=TERM;; 50) s=KILL;; 100) exit 1;; *) s=;; esac
     [ -n "$s" ] && [ -n "$r" ] && kill -$s "$run" 2>/dev/null
     [ -n "$s" ] && [ -n "$g" ] && kill -$s -- "-$p" 2>/dev/null
     sleep 0.1; n=$((n+1))
   done
-  stop_reader "$1"
-else
-  told=" "; SECONDS=0
-  while all=$(left "$1"); [ -n "$all" ]; do
-    [ $SECONDS -ge 10 ] && exit 1
-    for x in $all; do
-      if [ $SECONDS -ge 5 ]; then s=KILL; else case "$told" in *" $x "*) continue;; esac; s=TERM; told="$told$x "; fi
-      kill -$s "$x" 2>/dev/null; kill -$s -- "-$x" 2>/dev/null
-    done
-    sleep 0.1
-  done
 fi
+told=" "; SECONDS=0
+while all=$(left "$1"); [ -n "$all" ]; do
+  [ $SECONDS -ge 10 ] && exit 1
+  for x in $all; do
+    if [ $SECONDS -ge 5 ]; then s=KILL; else case "$told" in *" $x "*) continue;; esac; s=TERM; told="$told$x "; fi
+    kill -$s "$x" 2>/dev/null; kill -$s -- "-$x" 2>/dev/null
+  done
+  sleep 0.1
+done
 [ -e "$1/in" ] || mkdir "$1/off" 2>/dev/null; true`;
 
 /**
