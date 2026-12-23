@@ -322,6 +322,7 @@ function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at:
   const style = cell?.s !== undefined ? book.styles[cell.s] : undefined;
   const css = cellCss(cell, style, book.base);
   const gridLines = sheet.data.layout.gridLines;
+  const lines: CSSProperties = { borderRight: gridLines && options.line ? GRIDLINE : undefined, borderBottom: gridLines ? GRIDLINE : undefined };
   // A number or a date wider than its cell shows "####" across it, as Excel does; never a cut-off value.
   const hashes = cell?.kind === 'n' && !style?.align?.wrap && !style?.align?.shrink && style?.align?.rotation === undefined ? numberFillText(cell.text, css, at.width) : null;
   const content = hashes ?? cellContent(cell);
@@ -338,7 +339,7 @@ function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at:
   );
   if (ghost) {
     return (
-      <div key={`g${r}:${c}`} aria-hidden="true" className="pointer-events-none absolute box-border overflow-visible" style={{ ...css, backgroundColor: undefined, position: 'absolute', ...at }}>
+      <div key={`g${r}:${c}`} aria-hidden="true" className="pointer-events-none absolute box-border overflow-visible" style={{ ...lines, ...css, backgroundColor: undefined, position: 'absolute', ...at }}>
         {over}
       </div>
     );
@@ -353,8 +354,7 @@ function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at:
       title={cellTitle(cell)}
       className={cn('absolute box-border', spill ? 'overflow-visible' : 'overflow-hidden', cell?.link && 'underline decoration-dotted')}
       style={{
-        borderRight: gridLines && options.line ? GRIDLINE : undefined,
-        borderBottom: gridLines ? GRIDLINE : undefined,
+        ...lines,
         ...css,
         ...((options.paper || range) && css.backgroundColor === undefined ? { backgroundColor: PAPER } : {}),
         position: 'absolute',

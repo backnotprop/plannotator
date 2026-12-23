@@ -312,7 +312,7 @@ describe.if(hasDom)('SheetViewer', () => {
     const observer = new MutationObserver((records) => changes.push(...records));
     observer.observe(scroller, { subtree: true, childList: true, attributes: true });
     await act(async () => {
-      scroller.scrollTop = 30;
+      scroller.scrollTop = 10;
       scroller.dispatchEvent(new Event('scroll'));
     });
     changes.push(...observer.takeRecords());
