@@ -54,7 +54,7 @@ test("while a folder waits for its answer the Inbox answers everything else, and
   const waiting = send(asked, ["notes.md"]);
   await Bun.sleep(150);
   await quick("/api/inbox/health");
-  expect(await quick(`/api/inbox/messages/${thread}`)).toContain("Hello there.");
+  expect(await quick(`/api/inbox/threads/${thread}`)).toContain("Hello there.");
   expect((await waiting).isError).toBe(true);
   await quick("/api/inbox/health");
 
@@ -62,6 +62,6 @@ test("while a folder waits for its answer the Inbox answers everything else, and
   await Bun.sleep(200);
   const sent = await send(asked, ["notes.md"]);
   expect(sent.isError).toBeFalsy();
-  const read = await quick(`/api/inbox/messages/${idIn(sent)}`);
+  const read = await quick(`/api/inbox/threads/${idIn(sent)}`);
   expect(read).toContain("notes.md");
 }, 60_000);

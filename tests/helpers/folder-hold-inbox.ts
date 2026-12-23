@@ -28,8 +28,10 @@ const fake = { ...real, ...holding, default: { ...real, ...holding } };
 mock.module("node:fs", () => fake);
 mock.module("fs", () => fake);
 
+const { getPlannotatorDataDir } = await import("../../packages/shared/data-dir");
 const { startInboxServer } = await import("../../packages/server/inbox");
 const server = await startInboxServer({
+  dataDir: getPlannotatorDataDir(),
   binaryPath: null,
   folderGate: {
     home,
