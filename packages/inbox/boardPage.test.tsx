@@ -23,6 +23,8 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
+const { setInboxAgents } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
+const { machinesModel } = (hasDom ? await import('./machines') : {}) as typeof import('./machines');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
 const CLAUDE: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' };
@@ -471,6 +473,22 @@ test.if(hasDom)('"Needs you": a card before In review whose thread waits on the 
   expect(threads).toEqual([{ card: 'crd_q', thread: 'msg_ask' }]);
   expect(drawn.opened).toEqual([]);
   expect(drawn.moves).toEqual([]);
+});
+
+test.skipIf(!hasDom)('with no computer linked, a card says its agent was stopped, then that it ended', async () => {
+  scriptFetch();
+  const agents = (of: object[]) => act(() => setInboxAgents([{ machine: 'ibx_here', total: of.length, ended_today: 0, agents: of }]));
+  const codex = { id: 'lch_1', session: 'ses_codex', host: 'codex', state: 'idle', launch: { id: 'lch_1', thread_id: 'msg_1', started: true, run: 'stopped', stopped: 'you' } };
+  agents([codex]);
+  draw({
+    machines: machinesModel([{ id: 'ibx_here', name: 'Here', self: true, state: 'online' }] as unknown as Parameters<typeof machinesModel>[0]),
+    model: { serverSession: 's', cursor: 1, cards: [card('crd_1', { column: 'in_progress', agent: CODEX, said: 'Working on it' })], dropped_unseen: 0, seen_seq: LOOK },
+  });
+  const line = () => document.querySelector('.ib-bcard')!.textContent;
+  expect(line()).toContain('You stopped Codex');
+  agents([]);
+  expect(line()).toContain('Its agent ended');
+  act(() => setInboxAgents(null));
 });
 
 /** An IntersectionObserver that sees every card it is given (happy-dom never scrolls). */
