@@ -206,6 +206,13 @@ if (farAgents > 0) {
   const offered = await here.person("machines/offer", {});
   await there.person("machines/link", { link: offered.link, address: base, back: there.base });
   await Bun.sleep(8_000);
+  // A coordinator here whose workers are agents there: that computer lists them among its 40, this window leaves them out.
+  if (has("--far-workers")) {
+    workers.push(await startWorker(0));
+    await here.person("coordinators", { thread_id: workers[0]!.thread, name: "Near desk" });
+    for (const w of far.slice(0, 3)) await here.person("coordinator", { by: { host: "claude-code", session: workers[0]!.session }, verb: "adopt", thread: w.thread });
+    await Bun.sleep(8_000);
+  }
   const groups = ((await (await fetch(`${base}/api/inbox/threads?machines=1`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { agents: { machine?: string; agents: unknown[]; total: number; past_cap?: unknown[] }[] }).agents;
   const said = groups.map((g) => ({ machine: !!g.machine, listed: g.agents.length, total: g.total, past: g.past_cap?.length ?? 0 }));
   out.farGroups = said;
