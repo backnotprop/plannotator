@@ -321,6 +321,40 @@ test('a page key held on a slow machine stops when it is let go', async ({ brows
   }
 });
 
+/** A page key draws up to six screens ahead and a screen past each end. */
+const MOST_AHEAD_DRAWN = 220;
+for (const [what, go] of [
+  ['End', () => page.keyboard.press('End')],
+  ['Home', () => page.keyboard.press('Home')],
+  ['a far jump', () => body().evaluate((el) => void (el.scrollTop = el.scrollHeight * 0.95))],
+  ['a long wheel', () => page.mouse.wheel(0, 30_000)],
+] as const) {
+  test(`${what} right after a page key draws no more than a few screens of rows`, async () => {
+    await open();
+    await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+    await focusList();
+    const box = (await body().boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await rested();
+    const from = await scrolled();
+    await body().evaluate((el) => {
+      const w = window as unknown as { __most: number };
+      const count = () => void (w.__most = Math.max(w.__most, el.querySelectorAll('.ib-group [data-row]').length));
+      w.__most = 0;
+      count();
+      new MutationObserver(count).observe(el, { childList: true, subtree: true });
+    });
+    await page.keyboard.press('PageDown');
+    await page.waitForTimeout(40);
+    await go();
+    await page.waitForTimeout(1_500);
+    expect(Math.abs((await scrolled()) - from)).toBeGreaterThan(15_000);
+    const most = await page.evaluate(() => (window as unknown as { __most: number }).__most);
+    expect(most).toBeGreaterThan(20);
+    expect(most).toBeLessThan(MOST_AHEAD_DRAWN);
+  });
+}
+
 test('only late repeats of a held page key are dropped, and only the list’s own', async () => {
   await open();
   await rested();
