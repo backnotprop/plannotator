@@ -226,6 +226,20 @@ describe("to an agent already running", () => {
     expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
   });
 
+  test("named with its host in front (`t3:<id>`, as its shell has it) it is the same agent, and an id that has a colon of its own still works alone", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    const thread = "mcp:0b0e7c52-6a0e-4a43-9c0f-3f1f5f0c9a11";
+    await w.poll(thread, "t3");
+    expect((await w.switchTo({ session: `t3:${thread}` })).status).toBe(200);
+    expect(w.store.threadOwner(chat.id)).toMatchObject({ host: "t3", session: thread });
+    expect((await w.switchTo({ session: `claude-code:${OLD}` })).status).toBe(200);
+    expect((await w.switchTo({ session: thread })).status).toBe(200);
+    expect(w.store.threadOwner(chat.id)).toMatchObject({ host: "t3", session: thread });
+    expect((await w.switchTo({ session: `t3:${thread}` })).code).toBe("already_its_agent");
+    expect((await w.switchTo({ session: `codex:${OLD}` })).code).toBe("session_not_live");
+  });
+
   test("refused, with nothing written: its own agent, one of its workers, another coordinator's agent, one that is not running", async () => {
     const w = await world();
     const { chat } = await withRunningCoordinator(w);
