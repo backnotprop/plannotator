@@ -9448,6 +9448,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     errorResponse,
     localOnly,
     port: () => port,
+    windowUrl: () => baseUrl,
     bridge: options.liveBridge ?? null,
     idleMs: options.liveIdleMs,
     fetchImpl: options.liveProbeFetch,
