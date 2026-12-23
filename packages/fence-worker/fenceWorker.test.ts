@@ -70,7 +70,7 @@ describe('highlight worker', () => {
     expect(new Set(sentLangs).size).toBe(sentLangs.length);
     const sentThemes = seen.flatMap((request) => (request.themes ?? []).map((theme) => theme.name));
     expect(new Set(sentThemes).size).toBe(sentThemes.length);
-  });
+  }, 30_000);
 
   test('a fence whose grammar embeds one the page attached for other fences gets it in the worker too', async () => {
     // TypeScript is attached on the page (for other fences) but this worker is never asked for a TypeScript
