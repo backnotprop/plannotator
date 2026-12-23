@@ -811,7 +811,7 @@ export function InboxList(props: InboxListProps) {
     [pinColumn, settled, sections, closedKey, asList]);
   const [openReasons] = useState(() => new Set<string>());
   const [menuRow, setMenuRow] = useState<string | null>(null);
-  // Every row the open groups can draw: 60 or fewer are all drawn. Agents folds its own groups, so there it is the most they can hold.
+  // Every row the open groups can draw: a screen of them or fewer (`DRAW_ALL`) are all drawn. Agents folds its own groups, so there it is the most they can hold.
   const rowsHeld = (flat ? flat.rows.length + listBands.filter((s) => groups.state(s.id).open).reduce((n, s) => n + s.threads.length, 0) : visible.reduce((n, s) => n + s.threads.length, 0)) + archivedRows.length;
   mount.first([...(props.sort?.priority ? [] : counts.first.values()), ...(menuRow ? [menuRow] : [])]);
   const typeKey = useInboxTypeKey();

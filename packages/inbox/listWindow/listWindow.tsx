@@ -22,8 +22,8 @@ const END_PX = 1;
 /** Measure, hold, draw: this often before the paint, the rest in the next frame. */
 const PASSES = 2;
 
-/** A whole list of this many rows or fewer is drawn whole. */
-export const DRAW_ALL = 60;
+/** A whole list of this many rows or fewer, about a screen of them, is drawn whole. */
+export const DRAW_ALL = 20;
 const indexes = new WeakMap<readonly string[], Map<string, number>>();
 /** Each id's place in its order, worked out once an order. */
 const indexOf = (ids: readonly string[]) => {
@@ -360,6 +360,12 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const root = body.current;
       if (!settling && root?.clientHeight && placed.length) note = read(root);
     },
+    /** The rows of an order that were in view, as this render began. */
+    inView(ids: readonly string[]): Range | null {
+      const index = indexOf(ids);
+      const seen = note?.rows.map(({ id }) => index.get(id)).filter((i) => i !== undefined) ?? [];
+      return seen.length ? { start: Math.min(...seen), end: Math.max(...seen) + 1 } : null;
+    },
     settle,
     /** One settle for a commit of the whole list, once every group's rows are in the page: a group alone would hold against half a list. */
     commit: () => void (committing = true),
@@ -519,6 +525,13 @@ function Rows({ win, name, items, idOf, draw }: { win: ListWindow; name: string;
     return held;
   });
   win.before();
+  // Every row takes its other shape in this commit: only those in view, and the view's rest before the paint.
+  const [shapedFor, setShapedFor] = useState(win.now.epoch);
+  if (shapedFor !== win.now.epoch) {
+    setShapedFor(win.now.epoch);
+    const seen = win.inView(ids);
+    if (seen) setRange(seen);
+  }
   const joined = useRef<ListGroup | null>(null);
   useInsertionEffect(() => {
     win.join((joined.current = { key: name, ids, kinds: rowKinds, range, set: setRange, get mark() { return mark.el; } }));

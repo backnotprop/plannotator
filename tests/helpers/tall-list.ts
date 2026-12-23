@@ -1,5 +1,5 @@
 /**
- * happy-dom has no layout, so a list of more than 60 rows (listWindow.tsx `DRAW_ALL`) would draw only its first ones.
+ * happy-dom has no layout, so a list of more than 60 rows (listWindow.tsx `FIRST`) would draw only its first ones.
  * Gives every list a height that holds all its rows. Returns the undo.
  */
 export function tallList(): () => void {
