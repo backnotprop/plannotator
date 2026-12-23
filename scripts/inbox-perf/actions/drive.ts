@@ -136,7 +136,7 @@ export class World {
   /** Points at what the timed press will hit, before the recorder listens. */
   async point(action: Action) {
     let selector = "";
-    const spy = new Proxy(this, { get: (target, name) => (name === "tap" || name === "rightClick" ? async (s: string) => { selector = s; } : name === "page" ? { keyboard: { press: async () => {} } } : name === "phone" ? target.phone : typeof (target as any)[name] === "function" ? async () => {} : (target as any)[name]) });
+    const spy = new Proxy(this, { get: (target, name) => (name === "tap" || name === "rightClick" ? async (s: string) => { selector = s; } : name === "page" ? { keyboard: { press: async () => {}, type: async () => {} } } : name === "phone" ? target.phone : typeof (target as any)[name] === "function" ? async () => {} : (target as any)[name]) });
     await action.press(spy as World);
     if (!selector) return;
     const at = await this.aim(selector);

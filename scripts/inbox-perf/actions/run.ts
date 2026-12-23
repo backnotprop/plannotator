@@ -37,7 +37,7 @@ const job = {
 };
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "inbox-actions-")));
-const manifest = await seedPerfInbox({ out: join(scratch, "world"), preset: "sweep", launched: 0.4 });
+const manifest = await seedPerfInbox({ out: join(scratch, "world"), preset: (flag("--preset") ?? "sweep") as "sweep", launched: 0.4 });
 job.threads = await addThreads(manifest);
 job.project = manifest.projects.find((p) => p.exists)!.root;
 writeFileSync(join(manifest.dataDir, "config.json"), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxScheduledThreads: false, inboxBoard: true, inboxBoardIntro: { shownAt: "2026-10-01T10:00:00.000Z" } }));
