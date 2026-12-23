@@ -18,7 +18,7 @@
 /* A lane's heading: its name takes the room first (select mode's box, the mark and the count keep their size); a name
    still cut shows whole in the heading's tooltip (BoardLanes.tsx). */
 .ib-lane-top > .ib-lane-h { min-width: 0; }
-.ib-lane-h > .ib-smark, .ib-lane-h > .ib-lane-n, .ib-lane-top > .ib-blane-box { flex: none; }
+.ib-lane-h > .ib-smark, .ib-lane-h > .ib-lane-n:not(.ib-lane-w), .ib-lane-top > .ib-blane-box { flex: none; }
 .ib-lane-h > .ib-lane-l { flex: 0 1 auto; min-width: 0; }
 .ib-lane-top > .ib-blane-box + .ib-lane-h { padding-right: 8px; gap: 6px; }
 
