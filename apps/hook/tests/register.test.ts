@@ -1890,6 +1890,7 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
     if (!raisesToolRun($)) return
     on('fs.stat', ($: any, e: any) => ({ value: { kind: String(e.path).endsWith('/work/api') ? 'dir' : 'file', size: 64, mtimeMs: 1, isLink: false } }))
+    on('tool.check', () => ({ decision: 'allow' }))
     const ran: string[] = []
     on('tool.call', ($: any, e: any) => {
       ran.push(e.tool)

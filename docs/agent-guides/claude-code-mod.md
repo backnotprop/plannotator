@@ -1276,10 +1276,8 @@ Inbox call's texts was refused at `tool.call` and again at `tool.run`
 `project_path`, for one. Behind the guard the mod now passes an Inbox call on
 at `tool.call`, as it passes the tool on, and answers it at `tool.run`
 (`openForCompanion`, through `openAtRunOnce`, so a send handed over twice is
-sent once), where the guard has forgotten it. The cost is the tool's: each
-Inbox call goes through the session's permission decision (auto mode's
-classifier, or a prompt for `mcp__plannotator__plannotator_inbox` until it is
-allowed). Two checks decide it (`inboxCallWaitsForCheck`), so nothing changes
+sent once), where the guard has forgotten it. It never costs the person a
+question. Three checks decide it (`inboxCallWaitsForCheck`), so nothing changes
 anywhere else:
 - The guard is there. An Inbox call refuses nothing that would show it, so at
   the first Inbox call of a module load the mod runs the guard probe
@@ -1292,6 +1290,11 @@ anywhere else:
   none, so its hook would never hear a passed-on Inbox call ("no hook answered
   this call"): there the mod answers at `tool.call` as before, and the probe
   does not run.
+- The session's own rules allow the call (`$.tool.check`, which runs nothing
+  and asks nobody): bypass mode, or a rule that covers
+  `mcp__plannotator__plannotator_inbox`. A call they would ask about is
+  answered at `tool.call`, so there a review of a folder an Inbox call named
+  still waits for the person's next prompt in the terminal.
 
 **One hearer at `tool.run`, two plugins (#3915).** From Claude Code 2.1.329
 the engine raises `tool.run` only for a hook registered by that name (`tool.*`,

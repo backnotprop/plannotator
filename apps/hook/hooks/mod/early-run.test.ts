@@ -110,7 +110,7 @@ async function settle() {
  * The engine beneath the mod, with the guard's early-run rule on when `guarded`. One engine is one Claude Code
  * process: its environment is its own; `store` is `$.store`, which processes share (pass one Map to two engines).
  */
-function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?: Record<string, string>; inbox?: boolean } = {}) {
+function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?: Record<string, string>; inbox?: boolean; asks?: boolean } = {}) {
   const files = new Map<string, string>([['/bin/sh', '']])
   if (options.inbox) {
     files.set(inboxRegistryPathOf(DATA), INBOX_REGISTRY)
@@ -214,7 +214,11 @@ function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?:
           return { status: 200, ok: true, headers: {}, text: JSON.stringify({ commands: [] }) }
         },
       },
-      tool: { register: async (spec: { name: string }) => ({ tool: `mcp__plugin_plannotator__${spec.name}` }) },
+      tool: {
+        register: async (spec: { name: string }) => ({ tool: `mcp__plugin_plannotator__${spec.name}` }),
+        // The session's own rules (`asks`: none of them covers the call).
+        check: async () => ({ decision: options.asks ? 'ask' : 'allow' }),
+      },
       command: { list: async () => [], register: async () => undefined },
       ui: { log: () => undefined, status: () => undefined, toast: () => undefined },
       prompt: { submit: async () => undefined, suggest: async () => undefined, read: async () => ({ text: '', cursor: 0 }) },
@@ -345,8 +349,8 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
 // call a hook answered until the person's next prompt, which an Inbox reply's turn is not. So after an Inbox call
 // every review whose start shared its words (the folder `project_path` names) was refused at tool.call and again at
 // tool.run, for as long as the person only answered in the Inbox. Behind the guard, with a companion that hears the
-// Inbox tool, an Inbox call now goes to the session's check like the mod's other tools and is answered at tool.run,
-// where the guard has forgotten it.
+// Inbox tool, an Inbox call the session's rules allow is answered at tool.run, where the guard has forgotten it. One
+// they would ask about is answered at tool.call: an Inbox call never costs the person a question.
 describe('the Inbox tool behind the guard', () => {
   const READ = { tool: INBOX_TOOL, tool_use_id: 'toolu_inbox_read', action: 'read_thread' }
   const SEND = { tool: INBOX_TOOL, tool_use_id: 'toolu_inbox_send', action: 'send_message', body: 'Found it.' }
@@ -361,6 +365,14 @@ describe('the Inbox tool behind the guard', () => {
     const review = await modelCall(setup, TOOL_CALL)
     expect(review.answer.result).toContain('Opened notes.md in Plannotator: http://localhost:4321')
     expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+
+  test('an Inbox call the session would ask about is answered at tool.call, so nobody is asked', async () => {
+    const setup = await started('inbox-would-ask', true, { inbox: true, asks: true })
+    const { answer, reached } = await modelCall(setup, SEND)
+
+    expect(answer).toEqual({ result: expect.stringContaining('send_message: done') })
+    expect([reached.permission, setup.world.inboxCalls.length]).toEqual([0, 1])
   })
 
   test('the guard is probed once per process, not on every Inbox call', async () => {

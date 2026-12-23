@@ -1417,7 +1417,8 @@ let companionHearsInbox = false
 
 /**
  * Behind Claude Code's guard, an Inbox call goes to the session's check and is answered at `tool.run`
- * (early-run.ts): only where the companion's hook hears the Inbox tool, and the guard refused the probe.
+ * (early-run.ts): only where the companion's hook hears the Inbox tool, the guard refused the probe, and the
+ * session's own rules allow the call without asking.
  */
 async function inboxCallWaitsForCheck($: Engine, e: any): Promise<boolean> {
   if (guardSeated === false) return false
@@ -1440,7 +1441,16 @@ async function inboxCallWaitsForCheck($: Engine, e: any): Promise<boolean> {
     )
     if (allowed?.debugPath) hostOf($, allowed.debugPath).debug(`guard probe: ${guardSeated ? "Claude Code's guard holds model calls; Inbox calls are answered at " + RUN_EVENT : 'no guard refused it'}`)
   }
-  return guardSeated === true
+  return guardSeated === true && (await allowedWithoutAsking($, e))
+}
+
+/** The session's rules let this call run with no question. `$.tool.check` runs nothing and asks nobody. */
+async function allowedWithoutAsking($: Engine, e: any): Promise<boolean> {
+  try {
+    return (await $.tool.check({ tool: e.tool, input: toolArgsOf(e) })).decision === 'allow'
+  } catch {
+    return false
+  }
 }
 
 /**

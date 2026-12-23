@@ -43,7 +43,8 @@
  * while it holds that call. It passes an Inbox call on only when the
  * companion says its hook hears the Inbox tool
  * (`$.plannotatorRunCompanion.hears()`); behind an older companion, or none,
- * the Inbox tool is answered at `tool.call` as before.
+ * the Inbox tool is answered at `tool.call` as before. So is a call the
+ * session's rules would ask about (`$.tool.check`): nobody is asked for it.
  */
 
 import { PROBE_SCRIPT, shellArgv } from './shell'
