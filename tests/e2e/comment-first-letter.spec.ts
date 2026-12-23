@@ -210,14 +210,14 @@ test('html: one box at a time', async ({ page }) => {
   await expect(box(page)).toHaveValue(TYPED);
   // Past the time a late letter of the first words may take.
   await page.waitForTimeout(400);
-  // In the frame itself: the open box lies over the words, so a drag may not reach them.
-  const body = page.frameLocator('iframe').first().locator('body');
-  await body.evaluate((el) => {
-    getSelection()!.selectAllChildren(el.querySelector('p')!);
-    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-  });
+  // Words the open box does not lie over.
+  const heading = (await page.frameLocator('iframe').first().locator('h1').boundingBox())!;
+  await page.mouse.move(heading.x + 2, heading.y + heading.height / 4);
+  await page.mouse.down();
+  await page.mouse.move(heading.x + 80, heading.y + heading.height / 4, { steps: 6 });
+  await page.mouse.up();
   await expect(page.locator('.annotation-toolbar')).toBeVisible();
-  await body.evaluate((el) => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true, cancelable: true })); });
+  await page.keyboard.press('q');
   await page.waitForTimeout(500);
   await expect(box(page)).toHaveCount(1);
   await expect(box(page)).toHaveValue(TYPED);
