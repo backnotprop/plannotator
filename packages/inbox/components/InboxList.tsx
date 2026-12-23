@@ -48,7 +48,8 @@ import { useInboxTypeKey } from '../inboxFont';
 import { useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { RowSlot } from './RowSlot';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
-import { bareKeyAllowed, inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
+import { bareKeyAllowed, isComposingKey, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
+import { findKeyIs, useFindKeyPanes } from '../shortcuts/findKey';
 import { listKeyTarget, LIST_STOPS, type ListMove } from '../listKeys';
 import { fitCountsColumn, openCountsOf, useDevicePixelRatio } from './listFit';
 import { useKeyboardFocus } from './useKeyboardFocus';
@@ -688,16 +689,13 @@ export function InboxList(props: InboxListProps) {
       next.scrollIntoView?.({ block: 'nearest' });
     },
   });
+  useFindKeyPanes();
   useShortcutScope({
     scope: inboxListShortcuts,
     handlers: {
       next: listKey('next'), previous: listKey('previous'), first: listKey('first'), last: listKey('last'),
       filter: {
-        when: (event) => {
-          const target = keyTarget(event);
-          if (!props.listFilter || props.selectedThreadId || !bodyRef.current?.clientHeight || isComposingKey(event) || event.defaultPrevented) return false;
-          return !(target && (isEditableTarget(target) || inOverlay(target))) && !modalOpen();
-        },
+        when: (event) => !!props.listFilter && findKeyIs(event, bodyRef.current?.closest('.ib-listcol')),
         handle: () => openTitleField(bodyRef.current, props.listFilter?.place ?? ''),
       },
     },

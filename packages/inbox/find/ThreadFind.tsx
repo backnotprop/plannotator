@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { INBOX_SEARCH_QUERY_MAX } from '@plannotator/core/inbox-search';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
@@ -49,14 +49,13 @@ export function nearestHit(ids: readonly string[], order: ReadonlyMap<string, nu
   return ids.find((id) => seen.includes(id)) ?? ids.find((id) => (order.get(id) ?? -1) >= below) ?? ids[ids.length - 1] ?? null;
 }
 
-export function ThreadFind({ pane, onClose }: { pane: FindPane; onClose: () => void }) {
+export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldRef: RefObject<HTMLInputElement | null>; onClose: () => void }) {
   const [words, setWords] = useState('');
   const [found, setFound] = useState<Found | null>(null);
   const [at, setAt] = useState<string | null>(null);
   const live = useRef(pane);
   live.current = pane;
   const barRef = useRef<HTMLDivElement>(null);
-  const fieldRef = useRef<HTMLInputElement>(null);
   const marks = useRef<FindMarks | null>(null);
   /** Where the person was before the first jump. */
   const origin = useRef<{ place: ThreadPlace | null; refold: () => void } | null>(null);

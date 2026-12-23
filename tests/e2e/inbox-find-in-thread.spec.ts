@@ -30,6 +30,7 @@ let context: BrowserContext;
 let page: Page;
 let checkout: Seeded;
 let far: Seeded;
+let desk = '';
 let proof = proofs;
 let granted: string[] = [];
 const agents: SimAgent[] = [];
@@ -259,6 +260,65 @@ test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ bro
   await phone.close();
 });
 
+test('Cmd/Ctrl+F: the pane used last gets it, and the browser gets the second press', async () => {
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
+  /** Presses it: whether the page took it from the browser. */
+  const press = async () => {
+    await page.evaluate(() => {
+      const w = window as unknown as { took?: boolean };
+      delete w.took;
+      window.addEventListener('keydown', function on(event) {
+        if (event.key.toLowerCase() !== 'f') return;
+        window.removeEventListener('keydown', on, true);
+        setTimeout(() => (w.took = event.defaultPrevented), 0);
+      }, true);
+    });
+    await page.keyboard.press('ControlOrMeta+f');
+    return (await page.waitForFunction(() => (window as unknown as { took?: boolean }).took !== undefined)) && page.evaluate(() => (window as unknown as { took: boolean }).took);
+  };
+  const filter = page.locator('[data-title-filter-input]');
+  const title = (thread: string) => page.locator(`.ib-lbody [data-thread-id="${thread}"]`);
+  await page.goto('about:blank');
+  await page.goto(here.url);
+  await title(far.thread).click();
+  await title(checkout.thread).click();
+  await expect(page.locator(`section.ib-pane[data-thread-id="${checkout.thread}"] [data-message-article]`).first()).toBeVisible();
+  await expect(page.locator('.ib-listcol')).toBeVisible();
+
+  // A thread just opened from its row is the one in use.
+  expect(await press()).toBe(true);
+  await expect(field(page)).toBeFocused();
+  expect(await press()).toBe(false);
+  await page.keyboard.type('rollout');
+  await expect(count(page)).toHaveText('4 of 4');
+  await page.keyboard.press('Escape');
+
+  // The list, once it is scrolled; then the thread again, once it is.
+  await page.locator('.ib-lbody').hover();
+  await page.mouse.wheel(0, 40);
+  await expect.poll(async () => (await press()) && (await filter.count())).toBe(1);
+  await expect(filter).toBeFocused();
+  await expect(field(page)).toHaveCount(0);
+  expect(await press()).toBe(false);
+  await page.keyboard.press('Escape');
+  await expect(filter).toHaveCount(0);
+  await page.locator('.ib-pbody').hover();
+  await page.mouse.wheel(0, -40);
+  await page.waitForTimeout(200);
+  expect(await press()).toBe(true);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  // From the reply box too, its words kept.
+  await page.locator('section.ib-pane').getByRole('button', { name: 'Reply', exact: true }).last().click();
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('section.ib-pane') && (document.activeElement.matches('textarea') || (document.activeElement as HTMLElement).isContentEditable))).toBe(true);
+  await page.keyboard.type('Half a sentence');
+  expect(await press()).toBe(true);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('section.ib-pane textarea, section.ib-pane [contenteditable]')].some((el) => ((el as HTMLTextAreaElement).value ?? el.textContent).includes('Half a sentence')))).toBe(true);
+});
+
 /** A coordinator on Studio whose thread is the checkout. */
 async function coordinator(): Promise<string> {
   const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
@@ -267,10 +327,12 @@ async function coordinator(): Promise<string> {
     expect(res.ok, text).toBe(true);
     return text;
   };
-  const sent = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: {
-    project_path: join(here.root, 'code', 'storefront'), agent_host: 'claude-code', agent_session: COORDINATOR, subject: 'Release desk', body: 'I am looking after the checkout work and its rollout.',
+  const say = (words: Record<string, unknown>) => post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: {
+    project_path: join(here.root, 'code', 'storefront'), agent_host: 'claude-code', agent_session: COORDINATOR, ...words,
   } } }, { Accept: 'application/json, text/event-stream' });
-  const chat = (JSON.parse(sent.startsWith('{') ? sent : sent.split('\n').find((line) => line.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
+  const sent = await say({ subject: 'Release desk', body: 'I am looking after the checkout work and its rollout.' });
+  const { thread_id: chat, message_id: first } = (JSON.parse(sent.startsWith('{') ? sent : sent.split('\n').find((line) => line.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } }).result.structuredContent;
+  await say({ reply_to: first, body: 'The checkout is on its last step.' });
   const { serverSession } = await json<{ serverSession: string }>(`${here.url}/api/inbox/health`);
   await post('/api/inbox/coordinators', { serverSession, thread_id: chat, name: 'Release desk' }, { Origin: here.url });
   await post('/api/inbox/coordinator', { by: { host: 'claude-code', session: COORDINATOR }, verb: 'adopt', thread: checkout.thread });
@@ -279,7 +341,7 @@ async function coordinator(): Promise<string> {
 
 test('a coordinator’s tab: the field is in the strip of tabs, which stay where they are, and closing goes back', async ({ browser, browserName }) => {
   test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
-  const chat = await coordinator();
+  desk = await coordinator();
   const pane = `section.ib-pane[data-thread-id="${checkout.thread}"]`;
   const strip = (p: Page) => p.locator('.ib-co-dock .ib-co-tabs');
   const tabs = (p: Page) => strip(p).locator('[role="tab"]').evaluateAll((all) => all.map((tab) => { const box = tab.getBoundingClientRect(); return [Math.round(box.left), Math.round(box.width)]; }));
@@ -317,7 +379,7 @@ test('a coordinator’s tab: the field is in the strip of tabs, which stay where
     await p.locator(`[data-co-row="${checkout.thread}"]`).click();
     await p.locator(`[data-co-peek="${checkout.thread}"] .ib-co-open-thread`).click();
   };
-  await page.goto(`${here.url}/#thread=${chat}`);
+  await page.goto(`${here.url}/#thread=${desk}`);
   await enter(page);
   await search(page, '7-coordinator-tab', false);
   await strip(page).locator('[data-co-wide-toggle]').click();
@@ -326,11 +388,31 @@ test('a coordinator’s tab: the field is in the strip of tabs, which stay where
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: browserName !== 'firefox', hasTouch: true, colorScheme: 'dark', permissions: granted });
   await dress(phone);
   const p = await phone.newPage();
-  await p.goto(`${here.url}/#thread=${chat}`);
+  await p.goto(`${here.url}/#thread=${desk}`);
   await p.locator('[data-co-phone-toggle]').first().click();
   await enter(p);
   await search(p, '9-coordinator-tab-phone', false);
   await phone.close();
+});
+
+test('Cmd/Ctrl+F beside a coordinator: its chat or the tab, whichever was used last', async () => {
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
+  const tab = page.locator(`section.ib-pane[data-thread-id="${checkout.thread}"]`);
+  const chat = page.locator('section.ib-pane[data-co-chat]');
+  const inTab = page.locator('.ib-co-tabs [data-thread-find]');
+  await page.goto('about:blank');
+  await page.goto(`${here.url}/#thread=${desk}`);
+  await page.locator(`[data-co-row="${checkout.thread}"]`).click();
+  await page.locator(`[data-co-peek="${checkout.thread}"] .ib-co-open-thread`).click();
+  await expect(tab.locator('[data-message-article]').first()).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(inTab.locator('input')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await chat.locator('[data-message-article]').first().click();
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(chat.locator('[data-thread-find] input')).toBeFocused();
+  await expect(inTab).toHaveCount(0);
+  await page.keyboard.press('Escape');
 });
 
 test('1,000 messages: typing never waits for the search', async ({ browserName }) => {

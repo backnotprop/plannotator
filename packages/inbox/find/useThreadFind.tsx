@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
+import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { Tip } from '../components/Tip';
 import { Icon } from '../icons';
 import { firstWindow } from '../panes/firstWindow';
+import { findKeyIs, noteUsed, useFindKeyPanes } from '../shortcuts/findKey';
+import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { drawnMessages } from '../thread/drawnMessages';
 import { NO_IDS, type FoldState } from '../thread/helpers';
 import { ThreadFind, type FindPane } from './ThreadFind';
@@ -10,6 +13,21 @@ import { ThreadFind, type FindPane } from './ThreadFind';
 /** The button, or the field in its place. It keeps for itself whether it is open: the thread does not draw again. */
 function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObject<(() => void) | null>; button: boolean; tab: boolean }) {
   const [open, setOpen] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const section = () => pane.bodyRef.current?.closest('section.ib-pane');
+  useEffect(() => noteUsed(section()), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useShortcutScope({
+    scope: inboxThreadShortcuts,
+    handlers: {
+      find: {
+        when: (event) => findKeyIs(event, section()),
+        handle: () => {
+          setOpen(true);
+          field.current?.select();
+        },
+      },
+    },
+  });
   useEffect(() => {
     start.current = () => setOpen(true);
     return () => {
@@ -21,7 +39,7 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
     const pick = tab ? document.querySelector('[data-worker-tools]') : pane.bodyRef.current?.parentElement;
     requestAnimationFrame(() => pick?.querySelector<HTMLElement>('[data-find-open], [data-thread-more]')?.focus({ preventScroll: true }));
   };
-  if (open) return <ThreadFind pane={pane} onClose={close} />;
+  if (open) return <ThreadFind pane={pane} fieldRef={field} onClose={close} />;
   return button && (
     <Tip content="Search this thread">
       <button type="button" className="ib-iconbtn" onClick={() => setOpen(true)} aria-label="Search this thread" data-find-open=""><Icon name="search" size={16} /></button>
@@ -59,6 +77,9 @@ export function useThreadFind(from: {
       };
     },
   };
+  // Also with no search to offer (one message): the key is then the browser's, not the list's.
+  useFindKeyPanes();
+  useEffect(() => noteUsed(bodyRef.current?.closest('section.ib-pane')), [thread.thread_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = useRef<(() => void) | null>(null);
   const spot: ReactNode = offered && <FindSpot key={`find-${thread.thread_id}`} pane={pane} start={start} button={!phone && !tab} tab={tab} />;
   return { inBar: spot, inMenu: offered && (phone || tab) ? () => start.current?.() : undefined };

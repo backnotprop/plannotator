@@ -336,13 +336,17 @@ test("Cmd/Ctrl+F opens and focuses the field; pressed again in it, or with a thr
   const at = () => list.evaluate((el) => el.scrollTop);
   /** Presses it: whether the page took it from the browser. */
   const press = async () => {
-    const taken = page.evaluate(() => new Promise<boolean>((done) => window.addEventListener('keydown', function on(event) {
-      if (event.key.toLowerCase() !== 'f') return;
-      window.removeEventListener('keydown', on, true);
-      setTimeout(() => done(event.defaultPrevented), 0);
-    }, true)));
+    await page.evaluate(() => {
+      const w = window as unknown as { took?: boolean };
+      delete w.took;
+      window.addEventListener('keydown', function on(event) {
+        if (event.key.toLowerCase() !== 'f') return;
+        window.removeEventListener('keydown', on, true);
+        setTimeout(() => (w.took = event.defaultPrevented), 0);
+      }, true);
+    });
     await page.keyboard.press('ControlOrMeta+f');
-    return taken;
+    return (await page.waitForFunction(() => (window as unknown as { took?: boolean }).took !== undefined)) && page.evaluate(() => (window as unknown as { took: boolean }).took);
   };
   await page.setViewportSize({ width: 1440, height: 320 });
   await expect(field(page)).toHaveCount(0);

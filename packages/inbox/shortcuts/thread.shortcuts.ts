@@ -47,6 +47,7 @@ export const inboxThreadShortcuts = defineShortcutScope({
       preventDefault: true,
       displayOrder: 5.2,
     },
+    find: { description: 'Search this thread', hint: 'Pressed again in the field, the browser’s own find opens.', bindings: ['Mod+F'], section: 'Thread', preventDefault: true, displayOrder: 0.5 },
     reply: {
       description: 'Reply',
       bindings: ['R'],
