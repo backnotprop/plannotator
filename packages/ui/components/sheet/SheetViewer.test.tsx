@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 async function mount(element: React.ReactElement): Promise<HTMLElement> {
-  setSheetParser(async () => parseSheetWorkbook);
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   const host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -296,18 +296,38 @@ describe.if(hasDom)('SheetViewer', () => {
       scroller.scrollLeft = 300;
       scroller.dispatchEvent(new Event('scroll'));
     });
-    expect(cell(host, 'A1').style.top).toBe(`${20 + 800}px`);
-    expect(cell(host, 'A1').style.left).toBe(`${52 + 300}px`);
-    expect(cell(host, 'B1').style.top).toBe(`${20 + 800}px`);
-    expect(cell(host, 'A50').style.left).toBe(`${52 + 300}px`);
+    // The browser keeps them there: they are in the panes that stick to the top and the left, at their own place.
+    const paneOf = (el: HTMLElement) => el.closest('[data-sheet-pane]')?.getAttribute('data-sheet-pane') ?? 'body';
+    expect(['A1', 'B1', 'A50', 'B50'].map((name) => paneOf(cell(host, name)))).toEqual(['corner', 'rows', 'cols', 'body']);
+    expect([cell(host, 'A1').style.top, cell(host, 'A1').style.left]).toEqual(['20px', '52px']);
     expect(host.querySelector('[data-sheet-hidden-col="D"]')).not.toBeNull();
     expect(host.querySelector('[data-sheet-cell="D4"]')).toBeNull();
-    // The frozen row's heading stays above the headings of rows scrolled under it.
-    const frozenHead = host.querySelector<HTMLElement>('[data-sheet-row-head="1"]')!;
-    expect(frozenHead.style.top).toBe(`${20 + 800}px`);
-    for (const head of host.querySelectorAll<HTMLElement>('[data-sheet-row-head]')) {
-      if (head !== frozenHead && head.style.top === frozenHead.style.top) expect(Number(head.style.zIndex)).toBeLessThan(Number(frozenHead.style.zIndex));
-    }
+    expect(paneOf(host.querySelector<HTMLElement>('[data-sheet-row-head="1"]')!)).toBe('corner');
+    expect(paneOf(host.querySelector<HTMLElement>('[data-sheet-row-head="50"]')!)).toBe('cols');
+  });
+  test('a small scroll draws nothing again', async () => {
+    const host = await mount(<SheetViewer data={await styledWorkbook()} />);
+    const scroller = host.querySelector<HTMLElement>('[data-sheet-viewer] .overflow-auto')!;
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(scroller, { subtree: true, childList: true, attributes: true });
+    await act(async () => {
+      scroller.scrollTop = 30;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    changes.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(changes).toHaveLength(0);
+  });
+  test('text that runs over from a frozen column goes on in the scrolling cells, not over them', async () => {
+    const bytes = await revenueWorkbook((wb) => {
+      const ws = wb.sheets[0]!.sheet as Parameters<typeof setCell>[0];
+      setCell(ws, 4, 1, 'A note on the regions, longer than its column');
+      setFreezePanes(ws, 'B1');
+    });
+    const host = await mount(<SheetViewer data={bytes} />);
+    expect(cell(host, 'A4').querySelector('[data-sheet-spill]')).toBeNull();
+    expect(host.querySelector('[data-sheet-layer] [data-sheet-spill]')!.textContent).toBe('A note on the regions, longer than its column');
   });
   test('a range over several columns carries the label of its last column', async () => {
     const added: Annotation[] = [];
@@ -329,23 +349,24 @@ describe.if(hasDom)('SheetViewer', () => {
       sheetAnchor: { v: 1, sheet: 'Styled', range: 'B4', fingerprint: '1,234.50' },
     };
     const host = await mount(<SheetViewer data={await styledWorkbook()} annotations={[note]} />);
-    const mark = () => host.querySelector<HTMLElement>('[data-sheet-mark="1"]')!;
-    expect(mark().style.clipPath).toBe('');
+    const mark = host.querySelector<HTMLElement>('[data-sheet-mark="1"]')!;
+    // B4 is in the scrolling pane, which passes under the frozen ones.
+    expect(mark.closest('[data-sheet-pane]')).toBeNull();
+    expect(mark.style.left).toBe(`${52 + 210}px`);
     const badge = host.querySelector<HTMLElement>('[data-sheet-badge="1"]')!;
-    // Inside the mark, in the corner a right-aligned number leaves free.
+    // Inside the mark, in the corner a right-aligned number leaves free; it sticks right of the frozen column.
     expect(badge.getAttribute('data-sheet-badge-at')).toBe('left');
-    expect(badge.className).toContain('left-0');
-    expect(badge.className).toContain('top-0');
-    const scroller = host.querySelector<HTMLElement>('[data-sheet-viewer] .overflow-auto')!;
-    await act(async () => {
-      scroller.scrollLeft = 300;
-      scroller.dispatchEvent(new Event('scroll'));
-    });
-    // B4 starts at 52 + 210 px; the frozen column A ends 300 px further right once scrolled by 300 px.
-    expect(mark().style.left).toBe(`${52 + 210}px`);
-    expect(mark().style.clipPath).toBe('inset(0px 0 0 300px)');
-    // The badge follows to the corner still in view, right of the frozen column.
-    expect(host.querySelector<HTMLElement>('[data-sheet-badge="1"]')!.style.left).toBe('300px');
+    expect(badge.style.left).toBe(`${52 + 210}px`);
+  });
+  test('a mark over the frozen column and past it is cut at the edge, with one badge', async () => {
+    const note: Annotation = {
+      id: 'n1', blockId: 'sheet', startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT, text: 'x', originalText: 'x', createdA: 1,
+      sheetAnchor: { v: 1, sheet: 'Styled', range: 'A4:C4', fingerprint: '-1,234.50' },
+    };
+    const host = await mount(<SheetViewer data={await styledWorkbook()} annotations={[note]} />);
+    const marks = [...host.querySelectorAll<HTMLElement>('[data-sheet-mark="1"]')];
+    expect(marks.map((el) => [el.closest('[data-sheet-pane]')?.getAttribute('data-sheet-pane') ?? 'body', el.style.width])).toEqual([['body', '128px'], ['cols', '210px']]);
+    expect(host.querySelectorAll('[data-sheet-badge]')).toHaveLength(1);
   });
 
   test('text in a frozen row runs over its empty neighbours, drawn above them', async () => {
@@ -380,7 +401,7 @@ describe.if(hasDom)('SheetViewer', () => {
     expect(parseFloat(cell(host, 'A1000000').style.top)).toBeLessThan(2_000);
     expect(parseFloat(layer.style.top)).toBeLessThanOrEqual(GRID_HEIGHT_MAX);
     // The column headings ride with the view, at the layer's top.
-    expect(parseFloat(host.querySelector<HTMLElement>('[data-sheet-col-head="A"]')!.style.top)).toBeLessThan(1);
+    expect(host.querySelector('[data-sheet-col-head="A"]')!.closest('[data-sheet-pane="rows"]')).not.toBeNull();
   });
 
   test('a number too wide for its column shows ####', async () => {

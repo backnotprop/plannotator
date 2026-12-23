@@ -18,6 +18,7 @@ import { makeFormula } from '@office-kit/xlsx/cell';
 import { setCell, setRowHeight } from '@office-kit/xlsx/worksheet';
 import { setFontSize } from '@office-kit/xlsx/styles';
 import { revenueWorkbook, styledWorkbook } from '../../test-setup/sheetWorkbook';
+import { readCell } from './sheetCells';
 import { pointsToPx } from './sheetStyle';
 import { autofitRowPx, parseSheetWorkbook, SHEET_LIMITS, type SheetData, type SheetWorkbookModel } from './sheetModel';
 
@@ -27,7 +28,7 @@ async function read(bytes: Uint8Array, limits = SHEET_LIMITS): Promise<SheetWork
   return result.model;
 }
 
-const cellAt = (sheet: SheetData, r: number, c: number) => sheet.cells.find((cell) => cell.r === r && cell.c === c);
+const cellAt = (sheet: SheetData, r: number, c: number) => readCell(sheet.cells, r, c);
 
 describe('parseSheetWorkbook', () => {
   test('cells show their display text, formula cells their formula too', async () => {

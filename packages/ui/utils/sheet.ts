@@ -11,8 +11,8 @@
  */
 import type { SheetParseResult } from '../components/sheet/sheetModel';
 
-/** Reads a spreadsheet file's bytes into the grid's data, or the reason it is not shown. Never rejects. */
-export type SheetParse = (bytes: ArrayBuffer | Uint8Array) => Promise<SheetParseResult>;
+/** Reads a spreadsheet file's bytes into the grid's data, or the reason it is not shown. Never rejects. An aborted `signal` stops the read. */
+export type SheetParse = (bytes: ArrayBuffer | Uint8Array, signal?: AbortSignal) => Promise<SheetParseResult>;
 export type SheetParserLoader = () => Promise<SheetParse>;
 
 let loader: SheetParserLoader | null = null;
@@ -42,16 +42,19 @@ export function loadSheetParser(): Promise<SheetParse> {
   return pending;
 }
 
-/** How long one file may take to read before its worker is stopped. */
-export const SHEET_PARSE_TIMEOUT_MS = 10_000;
+/**
+ * How long one file may take to read before its worker is stopped. The page stays free meanwhile and closing the file
+ * stops the read, so this is only for a file that would never end.
+ */
+export const SHEET_PARSE_TIMEOUT_MS = 60_000;
 
 /**
  * A reader that runs each file in a fresh worker (`components/sheet/sheetWorker.ts`, which the host builds, e.g. with
- * Vite's `?worker&inline`), stopped when it answers, fails, or runs past `timeoutMs`. The bytes are copied, so the
+ * Vite's `?worker&inline`), stopped when it answers, fails, runs past `timeoutMs`, or its `signal` is aborted. The bytes are copied, so the
  * caller's buffer is never detached.
  */
 export function sheetParserFromWorker(makeWorker: () => Worker, timeoutMs: number = SHEET_PARSE_TIMEOUT_MS): SheetParse {
-  return (bytes) =>
+  return (bytes, signal) =>
     new Promise<SheetParseResult>((resolve) => {
       let worker: Worker;
       try {
@@ -69,6 +72,8 @@ export function sheetParserFromWorker(makeWorker: () => Worker, timeoutMs: numbe
         resolve(result);
       };
       const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), timeoutMs);
+      if (signal?.aborted) return finish({ ok: false, reason: 'unreadable' });
+      signal?.addEventListener('abort', () => finish({ ok: false, reason: 'unreadable' }), { once: true });
       worker.onmessage = (event: MessageEvent) => {
         const data = event.data as SheetParseResult | null;
         finish(data !== null && typeof data === 'object' && typeof data.ok === 'boolean' ? data : { ok: false, reason: 'unreadable' });

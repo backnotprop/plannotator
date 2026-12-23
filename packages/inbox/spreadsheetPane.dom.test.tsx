@@ -157,7 +157,7 @@ async function send() {
 }
 
 test.skipIf(!hasDom)('an .xlsx opens as its sheets; a comment on a cell is saved with its anchor, badged, and back on reopening', async () => {
-  setSheetParser(async () => parseSheetWorkbook);
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   const calls = serve(await revenueWorkbook());
   const saved: InboxAnnotationRecord[] = [];
   await openPane([], (record) => saved.push(record));
@@ -197,7 +197,7 @@ test.skipIf(!hasDom)('an .xlsx opens as its sheets; a comment on a cell is saved
 });
 
 test.skipIf(!hasDom)('a file the reader refuses, or a window with no reader, shows the Download card with the reason', async () => {
-  setSheetParser(async () => parseSheetWorkbook);
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   // Not a zip at all.
   serve(new TextEncoder().encode('this is not a workbook'));
   await openPane([]);
@@ -229,7 +229,7 @@ test.skipIf(!hasDom)('a file the reader refuses, or a window with no reader, sho
 });
 
 test.skipIf(!hasDom)('in a narrow pane the grid starts at its left edge and the sheet tabs stay in the viewer and switch sheets', async () => {
-  setSheetParser(async () => parseSheetWorkbook);
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   serve(await revenueWorkbook());
   await openPane([]);
   // The file area stretches the viewer and scrolls only inside the grid (inbox.css): no centred, overflowing column.
@@ -263,7 +263,7 @@ test.skipIf(!hasDom)('in a narrow pane the grid starts at its left edge and the 
 });
 
 test.skipIf(!hasDom)('words being written when the spreadsheet closes are back in the box on its cells when it opens again', async () => {
-  setSheetParser(async () => parseSheetWorkbook);
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   const calls = serve(await revenueWorkbook());
   await openPane([]);
   await pick('C7');

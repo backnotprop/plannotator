@@ -3,11 +3,12 @@
  * reason it is not shown (`sheetModel.ts`), and is stopped by its caller (`sheetParserFromWorker` in `utils/sheet.ts`)
  * after the answer or a time limit. Nothing in it touches the page.
  */
+import { cellBuffers } from './sheetCells';
 import { parseSheetWorkbook } from './sheetModel';
 
 const scope = globalThis as unknown as {
   onmessage: ((event: MessageEvent) => void) | null;
-  postMessage: (message: unknown) => void;
+  postMessage: (message: unknown, transfer?: Transferable[]) => void;
 };
 
 scope.onmessage = (event: MessageEvent) => {
@@ -17,5 +18,5 @@ scope.onmessage = (event: MessageEvent) => {
     scope.postMessage({ ok: false, reason: 'unreadable' });
     return;
   }
-  void parseSheetWorkbook(bytes).then((result) => scope.postMessage(result));
+  void parseSheetWorkbook(bytes).then((result) => scope.postMessage(result, result.ok ? result.model.sheets.flatMap((sheet) => cellBuffers(sheet.cells)) : []));
 };

@@ -257,7 +257,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   }, [wantsText, small, attachment, source]);
   const typed = (
     <span className="ib-art-typed">
-      <Icon name={typedIcon(kind)} size={26} />
+      <Icon name={typedIcon(kind, attachment.name)} size={26} />
       <span>{typeMark(attachment)}</span>
     </span>
   );

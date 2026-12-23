@@ -41,6 +41,7 @@ import {
   type SheetColorRef,
   type ThemeColors,
 } from './sheetStyle';
+import { packCells, type SheetCells } from './sheetCells';
 
 /** One cell that shows something. Rows and columns are 1-based. */
 export interface SheetCell {
@@ -121,7 +122,7 @@ export interface SheetData {
   /** The last row and column holding a shown cell or a merge (0 for an empty sheet). */
   readonly rows: number;
   readonly cols: number;
-  readonly cells: readonly SheetCell[];
+  readonly cells: SheetCells;
   readonly merges: readonly SheetMerge[];
   readonly layout: SheetLayout;
 }
@@ -445,7 +446,7 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
       const layout = layoutOf(ws, rows, cols, fontPx);
       rows = Math.max(rows, layout.freezeRows);
       cols = Math.max(cols, layout.freezeCols);
-      sheets.push({ name: ws.title, state: ref.state, rows, cols, cells, merges, layout });
+      sheets.push({ name: ws.title, state: ref.state, rows, cols, cells: packCells(cells), merges, layout });
     });
     if (sheets.length === 0) return { ok: false, reason: 'unreadable' };
     return { ok: true, model: { sheets, active, macros: sniff.macros, styles, base } };

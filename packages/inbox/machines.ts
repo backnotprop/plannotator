@@ -269,10 +269,6 @@ export function deliveredRefusal(refusal: unknown): boolean {
 }
 
 /**
- * What a thread says about a held write: waiting ("Sending to MacBook…", "Will send when MacBook is back"), or
- * why it did not land. Null once it landed (the reply is then in the thread itself).
- */
-/**
  * A held comment on a spreadsheet's cells that the other computer refused as a comment on a download: its store does
  * not know spreadsheets yet (commentSaves.ts `SHEET_COMMENT_TOO_OLD`, for a write it answered at once).
  */
@@ -281,6 +277,10 @@ export function sheetCommentRefused(entry: Pick<OutboxView, 'route' | 'answer'>)
   return entry.route === 'annotations' && answer?.code === 'annotation_not_allowed' && answer.field === 'attachment_id' && typeof answer.error === 'string' && /\.xls[xm] is offered as a download/i.test(answer.error);
 }
 
+/**
+ * What a thread says about a held write: waiting ("Sending to MacBook…", "Will send when MacBook is back"), or
+ * why it did not land. Null once it landed (the reply is then in the thread itself).
+ */
 export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null): { tone: 'waiting' | 'failed'; text: string } | null {
   const name = machine?.name ?? 'the other machine';
   if (outboxPending(entry)) {

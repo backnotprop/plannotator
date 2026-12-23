@@ -115,5 +115,5 @@ setExcalidrawDrawing(() => {
   return import('./excalidrawDrawing').then((mod) => mod.drawExcalidraw);
 });
 // An attached `.xlsx` or `.xlsm` file opens as its sheets (SheetViewer): each file is read in its own worker, loaded
-// only then, stopped when it answers or after ten seconds. Formulas are shown, never run; links are never fetched.
+// only then, stopped when it answers or its file closes. Formulas are shown, never run; links are never fetched.
 setSheetParser(() => import('./sheet.worker?worker&inline').then((module) => sheetParserFromWorker(() => new module.default())));
