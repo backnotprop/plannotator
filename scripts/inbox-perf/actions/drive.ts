@@ -8,7 +8,7 @@ import { ACTIONS, type Action } from "./table.ts";
 import type { Threads } from "./world.ts";
 
 export interface Asked { method: string; path: string; from: number; to: number; kb: number; status: number; again: boolean; same: boolean; dropped: boolean }
-export interface Line { build: string; engine: string; size: string; slow: number; round: number; action: string; error?: string; seen?: Recorded; asked?: Asked[] }
+export interface Line { build: string; engine: string; size: string; slow: number; round: number; action: string; error?: string; seen?: Recorded; asked?: Asked[]; focus?: string }
 interface Job { builds: { label: string; origin: string }[]; threads: Threads; project: string; engine: "chromium" | "webkit"; size: "computer" | "phone"; slow: number; round: number; out: string; only?: string[]; trace?: string; delay?: { path: string; ms: number }; prove?: boolean; tries?: { name: string; code: string }[]; invalidations?: boolean }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -295,6 +295,7 @@ async function main() {
       try {
         if (job.trace) await w.browser.startTracing(w.page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.stack", "disabled-by-default-v8.cpu_profiler", "v8.execute", "blink.user_timing", "loading", "cc", "benchmark", ...(job.invalidations ? ["disabled-by-default-devtools.timeline.invalidationTracking"] : [])] });
         Object.assign(line, await measure(w, action));
+        line.focus = await w.page.evaluate<string>(`(() => { const el = document.activeElement; return !el || el === document.body ? "nothing" : el.tagName.toLowerCase() + "." + String(el.className).split(" ")[0] + (el.closest(".ib-lbody") ? " in the list" : el.closest("section.ib-pane") ? " in the thread" : "") + " " + (el.closest("[data-thread-id]")?.dataset.threadId ?? ""); })()`);
       } catch (error) {
         line.error = String((error as Error).message).split("\n")[0];
         await w.page.screenshot({ path: join(shots, `${action.id}-${label}-${job.engine}-${job.size}.png`), timeout: 5_000 }).catch(() => {});
