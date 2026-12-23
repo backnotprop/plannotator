@@ -1059,7 +1059,7 @@ test('rows brought in above the view stay behind the pill until the person goes 
       await expect(bar).toHaveCount(0);
       await expect(pill).toHaveText(`${n} new`);
       // What arrives while Refresh still reads comes in with it, with no notice.
-      await (await (await read).response())?.finished();
+      await (await read).response();
       await rested();
     }
     await pill.click();
