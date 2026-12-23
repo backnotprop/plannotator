@@ -59,6 +59,7 @@ const open = (kind: Kind, says: string): Action[] => [
 ];
 
 export const ACTIONS: Action[] = [
+  { id: "first-list", says: "Load the page, until the first list", group: "back", from: "list", press: (w) => w.reload(".ib-lbody [data-thread-id]"), done: "false" },
   // Send, open and Back first: the slowest in the owner's own log.
   { id: "open-cold", says: "Open a short thread right after the page loads", group: "thread", from: "fresh", press: click(row("spare1")), done: threadShown("spare1") },
   ...open("short", "a short thread"),

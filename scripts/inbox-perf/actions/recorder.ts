@@ -280,15 +280,22 @@ export function recorder() {
     }, 120);
   }
 
+  const blank = (options: { done: () => boolean; every?: number; quiet?: number }, finish: Run["finish"], fail: Run["fail"]): Run => ({ done: options.done, every: options.every ?? 1, quiet: options.quiet ?? 700, start: 0, input: "", on: "", epoch: 0, prev: new Map(), scrolls: new Map(), noise: new Set(), first: 0, firstWhat: "", content: 0, last: 0, lastWhat: "", frames: [], cost: [], jumps: [], texts: [], loading: new Map(), attr: "", finish, fail, n: 0 });
+  const ready = () => {
+    let finish!: Run["finish"];
+    let fail!: Run["fail"];
+    const result = new Promise<Recorded>((yes, no) => ((finish = yes), (fail = no)));
+    result.catch(() => {});
+    return { finish, fail, result };
+  };
+
   (window as any).__look = {
     /** Ready for one action. Rejects when `done` holds already: an action that changes nothing measures nothing. */
     async arm(options: { done: () => boolean; every?: number; quiet?: number }) {
       if (options.done()) throw new Error("what the action should show is there before it");
-      let finish!: Run["finish"];
-      let fail!: Run["fail"];
-      const result = new Promise<Recorded>((yes, no) => ((finish = yes), (fail = no)));
-      result.catch(() => {});
-      run = { done: options.done, every: options.every ?? 1, quiet: options.quiet ?? 700, start: 0, input: "", on: "", epoch: 0, prev: look(), scrolls: new Map(), noise: new Set(), first: 0, firstWhat: "", content: 0, last: 0, lastWhat: "", frames: [], cost: [], jumps: [], texts: [], loading: new Map(), attr: "", finish, fail, n: 0 };
+      const { finish, fail, result } = ready();
+      run = blank(options, finish, fail);
+      run.prev = look();
       // What moves with nobody touching it (a spinner, a clock) is not the action.
       const mine = run;
       for (let i = 0; i < 12 && run === mine; i++) {
@@ -325,4 +332,19 @@ export function recorder() {
     },
     cancel() { run = null; watch.disconnect(); },
   };
+
+  // A page load is timed from the navigation: the page before it leaves what to wait for.
+  const load = sessionStorage.getItem("__look-load");
+  if (!load) return;
+  sessionStorage.removeItem("__look-load");
+  const { finish, fail, result } = ready();
+  (window as any).__look.result = result;
+  const begun = blank({ done: () => (window as any).__look.drawn(load) }, finish, fail);
+  Object.assign(begun, { start: 0.001, input: "load", on: location.pathname, epoch: performance.timeOrigin });
+  const go = () => {
+    run = begun;
+    frame();
+  };
+  if (document.body) go();
+  else new MutationObserver((_, body) => { if (document.body) { body.disconnect(); go(); } }).observe(document, { childList: true, subtree: true });
 }

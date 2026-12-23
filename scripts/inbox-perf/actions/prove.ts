@@ -10,7 +10,7 @@ const TIMES = 14;
 const quick = ACTIONS.find((a) => a.id === "filter-menu")!;
 const thread = ACTIONS.find((a) => a.id === "open-short-again")!;
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;
-const BUSY = `addEventListener("pointerdown", () => { const end = performance.now() + 50; while (performance.now() < end); }, { capture: true, once: true })`;
+const BUSY = `addEventListener("click", () => { const end = performance.now() + 50; while (performance.now() < end); }, { capture: true, once: true })`;
 const SHIFT = `addEventListener("pointerdown", () => { const look = () => { const body = document.querySelector("section.ib-pane .ib-body"); if (!body) return requestAnimationFrame(look); setTimeout(() => { const box = document.createElement("div"); box.className = "ib-put-in"; box.style.height = "10px"; body.before(box); }, 350); }; look(); }, { capture: true, once: true })`;
 const DEAD = `for (const type of ["pointerdown", "mousedown", "click"]) addEventListener(type, (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, once: true })`;
 
@@ -35,7 +35,8 @@ try {
 } catch (error) {
   refused = (error as Error).message.split("\n")[0]!;
 }
-const good = delay > 35 && delay < 75 && shifts === 5 && without === 0 && refused.includes("did not happen");
+// A frame is 16.7 ms: a delay is seen to the frame.
+const good = Math.abs(delay - 50) <= 17 && shifts === 5 && without === 0 && refused.includes("did not happen");
 console.log(JSON.stringify({ engine: job.engine, delayPutIn: 50, delaySeen: Math.round(delay * 10) / 10, plain: plain.map(Math.round), late: late.map(Math.round), shiftSeen: `${shifts} of 5`, shiftSeenWithout: `${without} of 5`, deadPress: refused, good }));
 await w.browser.close();
 process.exit(good ? 0 : 1);

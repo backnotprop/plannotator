@@ -68,6 +68,12 @@ export class World {
     await this.rest(1_000);
   }
 
+  /** Loads the page again, as a person does; the recorder starts with the document. */
+  async reload(selector: string) {
+    await this.page.evaluate(`(() => { __look.cancel(); sessionStorage.setItem("__look-load", ${JSON.stringify(selector)}); })()`);
+    await this.page.reload({ waitUntil: "commit" });
+  }
+
   async toList() {
     for (let i = 0; i < 8; i++) {
       const at = await this.page.evaluate<string>(`(() => {
@@ -136,7 +142,9 @@ export class World {
     const at = this.aimed?.selector === selector ? this.aimed.at : await this.aim(selector);
     this.aimed = null;
     if (this.phone) return this.page.touchscreen.tap(at.x, at.y);
-    await this.page.mouse.click(at.x, at.y, { button });
+    await this.page.mouse.move(at.x, at.y);
+    // Sent together: waiting for the page to answer the press would add a frame between it and the release.
+    await Promise.all([this.page.mouse.down({ button }), this.page.mouse.up({ button })]);
   }
   tap = (selector: string) => this.press(selector, "left");
   rightClick = (selector: string) => this.press(selector, "right");
