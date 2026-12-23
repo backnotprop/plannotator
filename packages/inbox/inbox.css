@@ -10240,10 +10240,11 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 /* Unread "Dot": an accent dot in the row's left gutter, on line 1 (a wide row: its middle). Its own ::after: a
    three-line or wide row's ::before is its hover and selection pill and its focus ring, which the dot keeps. */
 .ib-lk-dot .ib-mrow { position: relative; }
-.ib-lk-dot :is(.ib-nrow, .ib-row, .ib-mrow).ib-u::after { content: ""; position: absolute; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none; }
+.ib-lk-dot :is(.ib-nrow, .ib-row, .ib-mrow, .ib-lrow).ib-u::after { content: ""; position: absolute; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none; }
 .ib-lk-dot .ib-nrow.ib-u::after { top: calc(var(--ib-nrow-py, 10px) + 7px); }
 .ib-lk-roomy.ib-lk-dot .ib-nrow.ib-u::after { top: 21px; }
 .ib-lk-dot .ib-row.ib-u::after { top: calc(50% - 3px); }
+.ib-lk-dot .ib-lrow.ib-u::after { left: 0; top: calc(50% - 3px); }
 .ib-lk-dot .ib-mrow.ib-u::after { left: 6px; top: 20px; }
 /* "Grey line under the name" 2 lines: the preview wraps to two lines, then "…" (three-line and phone rows). */
 .ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv:not(.ib-pv-command) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
