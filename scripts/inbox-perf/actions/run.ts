@@ -95,8 +95,8 @@ async function linkOther(up: { label: string; origin: string }[], round: number)
     const { link } = await post(`${b.origin}/api/inbox/machines/offer`, {});
     await post(`${origin}/api/inbox/machines/link`, { link, address: b.origin, one_way: true });
     for (let i = 0; ; i++) {
-      const machines = (await (await fetch(`${origin}/api/inbox/machines`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { machines: { self?: boolean; online?: boolean }[] };
-      if (machines.machines.some((m) => !m.self && m.online)) break;
+      const machines = (await (await fetch(`${origin}/api/inbox/machines`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { machines: { self?: boolean; state: string }[] };
+      if (machines.machines.some((m) => !m.self && m.state === "online")) break;
       if (i > 200) throw new Error(`${label}: the linked computer did not come online`);
       await Bun.sleep(100);
     }
