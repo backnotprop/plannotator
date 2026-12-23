@@ -559,13 +559,10 @@ export function FilterMenuRows({
         );
       })}
       {onClear && (
-        <>
-          {drawn.length > 0 && <Menu.Separator className="ib-pm-sep" />}
-          <Menu.Item className="ib-pmi" onClick={onClear} data-list-filter-clear="">
-            <Icon name="x" />
-            <span className="ib-pmi-l">Clear filters</span>
-          </Menu.Item>
-        </>
+        <Menu.Item className="ib-pmi ib-lflt-reset" onClick={onClear} data-list-filter-clear="">
+          <Icon name="x" />
+          <span className="ib-pmi-l">Clear filters</span>
+        </Menu.Item>
       )}
       <div ref={status} className="ib-sr" role="status" data-list-filter-find-status="">
         {said}

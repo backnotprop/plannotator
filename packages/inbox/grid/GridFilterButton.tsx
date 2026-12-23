@@ -1,7 +1,7 @@
 /**
  * Grid's filter in its header: the list's own funnel and menu (ListFilter.tsx, FilterMenuRows), with the picks Grid
  * needs (gridFilter.ts): Needs you and Not moving, then the list's Pull request picks. Each row shows how many lines
- * it would leave and a tick when picked, then Clear filters; with picks the funnel takes the accent colour and a count.
+ * it would leave and a tick when picked, Clear filters at the top right; with picks the funnel takes the accent colour and a count.
  * A phone draws it as the bottom sheet titled "Filter". No shortcut of its own.
  */
 import { useEffect, useRef, useState } from 'react';
