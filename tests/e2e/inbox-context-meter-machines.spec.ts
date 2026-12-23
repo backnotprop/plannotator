@@ -8,6 +8,8 @@
  *  2. MacBook's thread, opened in Studio's window: MacBook's agent's figure (77, amber), never Studio's agent with the
  *     same session id (12). A poll with no figure (an older engine) takes the meter away.
  *  3. The same from MacBook's own window, the other way round: Studio's thread shows Studio's agent's figure.
+ *  5. A coordinator's worker tab with a pull request, a question and a file: the tab's close stays in reach on phones
+ *     and in a narrow dock.
  *
  * Screenshots (light and dark at 1440×900, phone at 390) land in PLANNOTATOR_E2E_PROOF_DIR/context-meter, else
  * .local/proof/context-meter/. Build the binary first (see inbox.spec.ts).
@@ -57,6 +59,7 @@ function machine(name: string): Machine {
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_MACHINE_NAME: name,
+    PLANNOTATOR_EXPERIMENTAL: 'coordinator',
     PLANNOTATOR_INBOX_CONNECT: '0',
     PLANNOTATOR_INBOX_PHONES: '0',
     PLANNOTATOR_INBOX_NOTES: '0',
@@ -91,11 +94,11 @@ async function poll(m: Machine, project: string, context?: number): Promise<void
 }
 
 let rpc = 1;
-async function send(m: Machine, project: string, subject: string): Promise<string> {
+async function send(m: Machine, project: string, subject: string, more: Record<string, unknown> = {}): Promise<string> {
   const res = await fetch(`${base(m)}/mcp`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'send_message', arguments: { agent_host: 'claude-code', agent_name: 'Claude Code', agent_session: SESSION, project_path: project, subject, body: 'Retried the 409 with the same key.' }, _meta: { 'ai.plannotator/inbox-wakes': true } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'send_message', arguments: { agent_host: 'claude-code', agent_name: 'Claude Code', agent_session: SESSION, project_path: project, subject, body: 'Retried the 409 with the same key.', ...more }, _meta: { 'ai.plannotator/inbox-wakes': true } } }),
   });
   const text = await res.text();
   const line = text.split('\n').find((l) => l.startsWith('data:'));
@@ -247,5 +250,82 @@ test('4. a phone: the meter fits beside the title, or leaves before the title do
     expect(await controls()).toEqual(withMeter);
   } finally {
     await phone.close();
+  }
+});
+
+/** The widths a worker's strip is checked at, and whether the meter has its room there. */
+const WORKER_WIDTHS = {
+  phone: [[404, false], [412, false], [430, false], [600, true]],
+  dock: [[360, false], [480, true]],
+} as const;
+
+/** What is wrong in a coordinator dock's tab strip: tabs that scroll, or a button cut, covered or out of reach (inbox-worker-header.spec.ts's hit test). */
+const stripProblems = (p: Page) =>
+  p.locator('.ib-co-dock:visible .ib-co-tabs').evaluate((nav) => {
+    const list = nav.querySelector('[role=tablist]')!;
+    const issues: string[] = [];
+    if (list.scrollWidth > list.clientWidth + 1) issues.push(`scroll ${list.scrollWidth - list.clientWidth}`);
+    for (const el of nav.querySelectorAll('button')) {
+      const b = el.getBoundingClientRect();
+      if (!b.height) continue;
+      const box = (list.contains(el) ? list : nav).getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      if (b.left < box.left - 1 || b.right > box.right + 1 || !el.contains(hit)) issues.push(`${el.getAttribute('aria-label') ?? el.className} at ${Math.round(b.left)}, ${Math.round(b.width)} wide`);
+    }
+    return issues;
+  });
+
+test("5. a coordinator's worker tab: the meter never pushes the tab's close out of reach, on a phone or in a narrow dock", async () => {
+  const lead = 'ses_e2e_context_lead';
+  const chat = await send(studio, studioProject, 'Release desk', { agent_session: lead });
+  writeFileSync(join(studioProject, 'retries.md'), '# Retries\n');
+  // The fullest strip: a pull request, an open question and a file.
+  const worker = await send(studio, studioProject, 'Refund worker', { attachments: ['retries.md'], body: ':::question\nShip the refunds?\n\n- [ ] Yes\n- [ ] No\n:::' });
+  const post = (path: string, body: Record<string, unknown>) => fetch(`${base(studio)}${path}`, { method: 'POST', headers: { Origin: base(studio), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const { serverSession } = (await (await fetch(`${base(studio)}/api/inbox/health`)).json()) as { serverSession: string };
+  const made = await post('/api/inbox/coordinators', { serverSession, thread_id: chat, name: 'Release desk' });
+  expect(made.status, await made.clone().text()).toBe(200);
+  const adopted = await post('/api/inbox/coordinator', { by: { host: 'claude-code', session: lead }, verb: 'adopt', thread: worker });
+  expect(adopted.status, await adopted.clone().text()).toBe(200);
+
+  for (const [phone, figure] of [[true, undefined], [true, 74], [false, undefined], [false, 74]] as const) {
+    // Before the first figure too: the strip keeps the meter's room for it.
+    await poll(studio, studioProject, figure);
+    const view = await context.browser()!.newContext({ viewport: phone ? { width: 404, height: 844 } : { width: 1600, height: 900 }, ...(phone ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}), colorScheme: 'light', reducedMotion: 'reduce' });
+    try {
+      const p = await view.newPage();
+      p.on('pageerror', (error) => errors.push(error.message));
+      const pull = 'github.com/acme/widgets#412';
+      const now = new Date().toISOString();
+      await p.route((u) => u.pathname.endsWith('/pulls') && u.pathname.includes(worker), (route) =>
+        route.fulfill({ json: { pulls: [{ id: `${worker}:${pull}`, thread_id: worker, pull, url: 'https://github.com/acme/widgets/pull/412', state: 'open', title: 'Retry refunds', read_at: now, added_at: now, platform: 'github', host: 'github.com', repo: 'acme/widgets', number: 412, label: '#412', ref: 'acme/widgets#412', added_by: { kind: 'agent', host: 'claude-code', name: 'Claude Code' }, checks: 'passing', review: null }], groups: [{ kind: 'related', pulls: [pull] }], removed: [] } }));
+      await open(studio, chat, p);
+      if (phone) await p.locator('[data-co-phone-toggle]').first().click();
+      const dock = p.locator('.ib-co-dock:visible');
+      await dock.locator(`[data-co-row="${worker}"]`).click();
+      await dock.locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+      const strip = dock.locator('[data-worker-tools]');
+      const inStrip = strip.locator('.ib-ctxm');
+      await expect(strip.locator('[data-pr-button="open"]')).toBeVisible({ timeout: 20_000 });
+      await expect(strip.locator('[data-questions-only-switch]')).toBeVisible();
+      await expect(inStrip).toHaveCount(1, { timeout: 20_000 });
+      for (const [width, drawn] of WORKER_WIDTHS[phone ? 'phone' : 'dock']) {
+        if (phone) await p.setViewportSize({ width, height: 844 });
+        else await dock.evaluate((el, w) => (el as HTMLElement).style.setProperty('--co-dock-user-w', `${w}px`), width);
+        await p.waitForTimeout(300);
+        await p.mouse.move(1, 400);
+        const at = `${phone ? 'phone' : 'dock'} ${width}, ${figure ?? 'no figure yet'}`;
+        expect.soft(await inStrip.evaluate((el) => el.getBoundingClientRect().width > 0), `${at}: the meter's room`).toBe(drawn);
+        const problems = await stripProblems(p);
+        // At 404 px this strip is a few px short without the meter too: there the meter may only make it no worse.
+        await inStrip.evaluate((el) => (el as HTMLElement).style.setProperty('display', 'none', 'important'));
+        const without = await stripProblems(p);
+        await inStrip.evaluate((el) => (el as HTMLElement).style.removeProperty('display'));
+        expect.soft(problems, at).toEqual(width === 404 ? without : []);
+        await p.screenshot({ path: join(shots, `05-worker-${phone ? 'phone' : 'dock'}-${width}.png`) });
+      }
+    } finally {
+      await view.close();
+    }
   }
 });

@@ -1074,7 +1074,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (pointer: coarse) {
   .pn-inbox .ib-co-strip-tile { width: 136px; }
 }
-/* Below 404 px (the width where the strip already gives up Artifacts) the context meter leaves the worker's strip, so its buttons and the tab's close keep their room. */
-@media (max-width: 403px) {
+/* A narrow strip (its own width, `.pn-space-tabbar`: a phone's or a narrow dock's) has no room for the context meter: it leaves, so the tab's close stays in reach. The fullest strip needs 420 px. */
+@container (max-width: 432px) {
   .pn-inbox .ib-phead[data-worker-tools] .ib-ctxm { display: none; }
 }
