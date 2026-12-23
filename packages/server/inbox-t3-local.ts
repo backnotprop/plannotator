@@ -33,13 +33,16 @@
  *    T3 Code server" (decided before any request) gives the claim up at once.
  *    Any other failure, a call that ran out of time, or an Inbox stopped mid-
  *    call keeps it, and the thread is read back (`read`): the reply's id on
- *    its words' first line means T3 took it; its absence, that it may go
- *    again.
+ *    its words' first line means T3 took it. Only T3's state says it is not
+ *    there and may go again (`t3StateHolds`): `t3 thread show` lists the
+ *    latest messages only, with no times, and leaves out one T3 has queued
+ *    behind a running turn.
  *
  * Not on Windows: there `t3.cmd` goes through cmd.exe, which this build does
  * not trust with the text; a reply waits for a grant or the agent's read.
  */
 
+import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -98,7 +101,7 @@ export interface T3Route {
   reason?: string;
 }
 
-/** What the thread's latest messages say of a reply: `present` (T3 took it), `absent`, `gone` (no such thread), or `unknown`. */
+/** What the thread says of a reply: `present` (T3 took it), `absent`, `gone` (no such thread), or `unknown`. */
 export type T3ReadBack = "present" | "absent" | "gone" | "unknown";
 
 export interface T3Local {
@@ -115,7 +118,7 @@ export interface T3Local {
   /** Whether T3 here has the thread (`t3 thread show`); false when it cannot say. */
   has(t3Thread: string): Promise<boolean>;
   send(t3Thread: string, text: string, signal?: AbortSignal): Promise<T3LocalSend>;
-  /** Reads the thread's latest messages for a user message whose first line ends with `(<marker>)`. */
+  /** Reads the thread for a user message whose first line ends with `(<marker>)`. */
   read(t3Thread: string, marker: string): Promise<T3ReadBack>;
   /** The T3 thread that runs this Codex thread; null when T3's state names none or cannot be read. */
   threadOfCodexThread(codexThread: string): Promise<string | null>;
@@ -187,16 +190,8 @@ export function t3ServerRunning(t3Home: string): boolean {
   return t3ServerOf(t3Home) !== null;
 }
 
-/** The columns the lookup reads: T3's state of another shape is not read. */
-const PROVIDER_THREAD_COLUMNS = ["thread_id", "payload_json"];
-
-/**
- * The T3 thread whose Codex provider thread has this native id, from T3's
- * projection (`orchestration_v2_projection_provider_threads`, its row's
- * `thread_id` and `payload_json.nativeThreadRef`). Opened read only; any
- * failure (no file, another schema, a lock) is null.
- */
-export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string): Promise<string | null> {
+/** Reads T3's state database, opened read only; null on any failure (no file, another schema, a lock). */
+async function withT3State<T>(t3Home: string, read: (db: Database) => T | null): Promise<T | null> {
   const path = join(t3Home, "userdata", "statev2.sqlite");
   if (!existsSync(path)) return null;
   try {
@@ -205,19 +200,7 @@ export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string)
     try {
       // T3 writes while it runs: a moment's lock is waited out.
       db.run("PRAGMA busy_timeout = 2000");
-      const columns = new Set((db.query("PRAGMA table_info(orchestration_v2_projection_provider_threads)").all() as { name: unknown }[]).map((column) => column.name));
-      if (!PROVIDER_THREAD_COLUMNS.every((name) => columns.has(name))) return null;
-      const rows = db
-        .query(
-          `SELECT DISTINCT thread_id FROM orchestration_v2_projection_provider_threads
-           WHERE thread_id IS NOT NULL
-             AND json_extract(payload_json, '$.driver') = 'codex'
-             AND lower(json_extract(payload_json, '$.nativeThreadRef.nativeId')) = lower(?)
-           LIMIT 2`,
-        )
-        .all(codexThread) as { thread_id: unknown }[];
-      // Two T3 threads on one Codex thread: not knowing which, none is picked.
-      return rows.length === 1 && typeof rows[0]!.thread_id === "string" ? rows[0]!.thread_id : null;
+      return read(db);
     } finally {
       db.close();
     }
@@ -226,8 +209,59 @@ export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string)
   }
 }
 
-/** Whether T3's answer to `thread show --json` holds a user message whose first line names this reply. */
-export function t3ReadBackOf(json: string, marker: string): "present" | "absent" | "unknown" {
+/** T3's state of another shape is not read. */
+function hasColumns(db: Database, table: string, names: readonly string[]): boolean {
+  const columns = new Set((db.query(`PRAGMA table_info(${table})`).all() as { name: unknown }[]).map((column) => column.name));
+  return names.every((name) => columns.has(name));
+}
+
+/**
+ * The T3 thread whose Codex provider thread has this native id, from T3's
+ * projection (`orchestration_v2_projection_provider_threads`, its row's
+ * `thread_id` and `payload_json.nativeThreadRef`); null when it names none.
+ */
+export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string): Promise<string | null> {
+  return withT3State(t3Home, (db) => {
+    if (!hasColumns(db, "orchestration_v2_projection_provider_threads", ["thread_id", "payload_json"])) return null;
+    const rows = db
+      .query(
+        `SELECT DISTINCT thread_id FROM orchestration_v2_projection_provider_threads
+         WHERE thread_id IS NOT NULL
+           AND json_extract(payload_json, '$.driver') = 'codex'
+           AND lower(json_extract(payload_json, '$.nativeThreadRef.nativeId')) = lower(?)
+         LIMIT 2`,
+      )
+      .all(codexThread) as { thread_id: unknown }[];
+    // Two T3 threads on one Codex thread: not knowing which, none is picked.
+    return rows.length === 1 && typeof rows[0]!.thread_id === "string" ? rows[0]!.thread_id : null;
+  });
+}
+
+/**
+ * Whether T3's state holds this reply in the thread: as a user message, sent or still queued, or as the answer to a
+ * question the thread waited on (what `t3 thread send` makes of it then). "unknown" when the state cannot be read or
+ * knows no message of the thread.
+ */
+export async function t3StateHolds(t3Home: string, t3Thread: string, marker: string): Promise<"present" | "absent" | "unknown"> {
+  const said = await withT3State(t3Home, (db) => {
+    if (!hasColumns(db, "orchestration_v2_projection_messages", ["thread_id", "role", "payload_json"])) return null;
+    if (!hasColumns(db, "orchestration_v2_projection_runtime_requests", ["thread_id", "payload_json"])) return null;
+    if (!db.query("SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ? LIMIT 1").get(t3Thread)) return null;
+    const named = `(${marker})`;
+    const messages = db
+      .query("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user' AND instr(payload_json, ?) > 0")
+      .all(t3Thread, named) as { text: unknown }[];
+    if (messages.some(({ text }) => namesReply(text, marker))) return "present" as const;
+    const answered = db.query("SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ? AND instr(payload_json, ?) > 0 LIMIT 1").get(t3Thread, named);
+    return answered ? ("present" as const) : ("absent" as const);
+  });
+  return said ?? "unknown";
+}
+
+const namesReply = (text: unknown, marker: string) => typeof text === "string" && text.split("\n", 1)[0]!.trimEnd().endsWith(`(${marker})`);
+
+/** Whether T3's answer to `thread show --json` lists a user message whose first line names this reply; never that it is not there. */
+export function t3ReadBackOf(json: string, marker: string): "present" | "unknown" {
   let messages: unknown;
   try {
     messages = (JSON.parse(json) as { messages?: unknown }).messages;
@@ -235,13 +269,18 @@ export function t3ReadBackOf(json: string, marker: string): "present" | "absent"
     return "unknown";
   }
   if (!Array.isArray(messages)) return "unknown";
-  const named = `(${marker})`;
-  for (const message of messages as { role?: unknown; text?: unknown }[]) {
-    if (message?.role !== "user" || typeof message.text !== "string") continue;
-    if (message.text.split("\n", 1)[0]!.trimEnd().endsWith(named)) return "present";
-  }
-  // A full page may have scrolled past it: not known to be absent.
-  return messages.length >= READ_BACK_MESSAGES ? "unknown" : "absent";
+  return (messages as { role?: unknown; text?: unknown }[]).some((message) => message?.role === "user" && namesReply(message.text, marker)) ? "present" : "unknown";
+}
+
+/**
+ * What T3's command says of a call: its last line, since T3 may log first (a fresh home's migrations). When that line
+ * only closes what an error printed over several lines, the whole of it.
+ */
+export function t3SaidOf(output: string): string {
+  const lines = output.split("\n").filter((line) => line.trim());
+  let from = lines.length - 1;
+  if (/^[\s\]})]+[,;]?$/.test(lines[from] ?? "")) while (from > 0 && /^[\s\]})]/.test(lines[from]!)) from--;
+  return lines.slice(Math.max(from, 0)).map((line) => line.trim()).join(" ").slice(0, 300);
 }
 
 /**
@@ -304,10 +343,7 @@ export function createT3Local(options: {
       cleanEnv: true,
       ...extra,
     });
-    // T3 may log first (a fresh home's migrations): what it says of the call is its last line.
-    const said = `${result.stderr}\n${result.stdout}`;
-    const last = said.split("\n").map((line) => line.trim()).filter(Boolean).pop()?.slice(0, 300) ?? "";
-    return { result, last };
+    return { result, last: t3SaidOf(`${result.stderr}\n${result.stdout}`) };
   };
 
   const found = new Map<string, string>();
@@ -354,7 +390,7 @@ export function createT3Local(options: {
         shown.delete(t3Thread);
         return "gone";
       }
-      return t3ReadBackOf(result.stdout, marker);
+      return t3ReadBackOf(result.stdout, marker) === "present" ? "present" : t3StateHolds(home(), t3Thread, marker);
     },
     threadOfCodexThread: async (codexThread) => {
       const known = found.get(codexThread);
