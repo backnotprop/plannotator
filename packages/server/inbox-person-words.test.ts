@@ -15,6 +15,7 @@ import { INBOX_REPLY_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-bl
 import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
 import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { walkthroughMessage } from "../inbox/compose/reviewBox";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -332,6 +333,17 @@ test("a New message: the same, read from the thread's first message", async () =
   const w = await world();
   const { message } = (await w.post("/api/inbox/messages", { to: { session: OWNER }, body: `/tdd add parsing\n\n${pickedBlock("tdd")}`, idempotency_key: "new-1" })) as { message: { id: string } };
   expect((await w.poll(OWNER)).find((c) => c.id === message.id)!.slash).toEqual({ name: "tdd", args: "add parsing", body: "" });
+});
+
+// Catches: what the window puts under the words they typed becoming the command's arguments.
+test.each<[string, "new" | "reply", string, string, string]>([
+  ["New review's walkthrough", "new", walkthroughMessage("/tdd now"), "now", "walk me through this"],
+])("%s: the arguments are the words they typed, the rest goes to Claude", async (_, way, words, args, rest) => {
+  const w = await world();
+  const sent = way === "reply" ? await w.reply(words) : ((await w.post("/api/inbox/messages", { to: { session: OWNER }, body: words, idempotency_key: "new" })) as { message: { id: string } }).message;
+  const { slash } = (await w.poll(OWNER)).find((c) => c.id === sent.id)!;
+  expect(slash).toMatchObject({ name: "tdd", args });
+  expect(slash!.body).toContain(rest);
 });
 
 // Catches: a slash command in a reply that tags another session never running there (the tag path's wake).

@@ -1,4 +1,5 @@
 import { splitPullThreadDetails, type InboxMessage, type InboxSlashOutcome } from "@plannotator/core/inbox-types";
+import { INBOX_WALKTHROUGH_ASK } from "@plannotator/core/inbox-pull-handoff";
 import { inboxSlashOf } from "@plannotator/core/inbox-slash";
 import { splitInboxSkillsBlock, withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
@@ -22,6 +23,12 @@ export function slashOutcomeOf(body: Record<string, unknown>, host: string | nul
 /** `//name …`, also after a message they quote: the person's way to write `/name …` to the agent as words. */
 const ESCAPED_RE = /^((?:>[^\n]*\n)*\n?)\/(?=\/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s|$))/;
 
+/** `text` up to what the window put under the words they typed: New review's walkthrough ask. */
+function typedWords(text: string): string {
+  const ask = text.lastIndexOf(`\n\n${INBOX_WALKTHROUGH_ASK}`);
+  return ask < 0 ? text : text.slice(0, ask);
+}
+
 /** The person's own words, apart from everything the Send and the Inbox add; "" when they did not send them by a press of their own. */
 function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
   if (!reply.pressed) return "";
@@ -31,7 +38,7 @@ function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
   if (command.reask || command.handoff || command.subagent) return "";
   // A reply keeps them apart (`own_words`); a New message is its words and the skills block, a PR's thread also its details.
   const sent = reply.own_words ?? (reply.reply_to ? "" : withoutInboxSkillsBlock(reply.body));
-  return (splitPullThreadDetails(sent)?.words ?? sent).trim();
+  return typedWords(splitPullThreadDetails(sent)?.words ?? sent).trim();
 }
 
 /**
