@@ -308,8 +308,9 @@ export const AgentMark = memo(function AgentMark({
             </span>
           )}
           {corner}
+          {/* Inside the button: a portal's events go up React's tree, so beside it the logo would be outside the button. */}
+          {plain && createPortal(<HostMark host={host} />, plain)}
       </button>
-      {plain && createPortal(<HostMark host={host} />, plain)}
       {fan && button.current && (
         <FaceFan anchor={button.current} open={fan.open} openedBy={fan.by} host={host} agent={id} name={name} face={drawn} sources={sources} onChoose={choose} onOwn={picks === 'all' ? () => openDialog('own') : undefined} onSets={() => openDialog('sets')} onMark={() => toggle(pointer.current === 'touch' ? 'touch' : 'hover')} onClose={() => closeFan()} />
       )}
