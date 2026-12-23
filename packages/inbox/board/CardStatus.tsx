@@ -73,7 +73,7 @@ export function CardStatus({
           <b>Needs you:</b> {text(state.text)}
         </span>
         {onAnswer && (
-          <button type="button" className="ib-cst-do" onClick={onAnswer} data-card-answer="">
+          <button type="button" className="ib-btn ib-sm ib-crdp-ans" onClick={onAnswer} data-card-answer="">
             Answer
             <Icon name="arrowUpRight" size={13} />
           </button>
