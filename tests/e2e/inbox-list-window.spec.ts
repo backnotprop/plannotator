@@ -181,9 +181,15 @@ const finger = (on: Page, type: 'touchstart' | 'touchend') =>
     const box = document.querySelector('.ib-listcol .ib-lbody')!.getBoundingClientRect();
     const target = type === 'touchstart' ? document.elementFromPoint(box.left + 80, box.top + box.height / 2)! : w.__touched!;
     w.__touched = target;
-    const touch = { identifier: 1, target, clientX: box.left + 80, clientY: box.top + box.height / 2, pageX: box.left + 80, pageY: box.top + box.height / 2 };
-    const down = type === 'touchstart' ? [touch] : [];
-    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: down, targetTouches: down, changedTouches: [touch] }));
+    const send = (type: string, by: number) => {
+      const y = box.top + box.height / 2 + by;
+      const touch = { identifier: 1, target, clientX: box.left + 80, clientY: y, pageX: box.left + 80, pageY: y };
+      const down = type === 'touchend' ? [] : [touch];
+      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: down, targetTouches: down, changedTouches: [touch] }));
+    };
+    send(type, 0);
+    // It scrolls: held still it would be a long press, which opens the row's menu.
+    if (type === 'touchstart') send('touchmove', -30);
   }, type);
 /** A row drawn just below the view. */
 const below = () => body().evaluate((el) => {
@@ -457,13 +463,12 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
         document.dispatchEvent(new Event('visibilitychange'));
       });
     });
-    // The row under the finger leaves too: its touch ends on a row no longer in the page.
+    // The row under the finger leaves too: the browser says the touch's end to a row no longer in the page, or to nobody.
     await on.evaluate(() => void (document.querySelector('.ib-lbody')!.scrollTop = 6_000));
     await rest(on);
     const { id, above } = await around(on);
     await finger(on, 'touchstart');
     await leave(on, [...above, id]);
-    await finger(on, 'touchend');
     await rest(on);
     expect(await firstTop(on)).toBeCloseTo(top, 0);
     expect(errors).toEqual([]);

@@ -74,7 +74,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   let placed: Placed[] = [];
   let reader: Reader | null = null;
   let change: Change | null = null;
-  let phase: 'rest' | 'finger' | 'moving' = 'rest';
+  /** Writing the scroll position is safe at rest only. */
+  let phase: 'rest' | 'moving' | { finger: Element } = 'rest';
   let owed = 0;
   /** The next change keeps the rows in view in place at the very top too. */
   let keepsRows = false;
@@ -162,13 +163,16 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const top = root.scrollTop;
     return { top, S: S(root), view: root.clientHeight, atTop: top <= 0 && !owed, atEnd: top > 0 && top >= lastTop(root) - END_PX };
   };
+  const glide = () => {
+    phase = 'moving';
+    clearTimeout(idle);
+    idle = setTimeout(rest, SCROLLING_MS);
+  };
   /** The person scrolled, heard by its event or found first by a render. They win: a change under way lets go of what it held. */
   const hear = (root: HTMLElement) => {
     if (change?.covered || !scrolled(root)) return;
     change = null;
-    if (phase !== 'finger') phase = 'moving';
-    clearTimeout(idle);
-    idle = setTimeout(rest, SCROLLING_MS);
+    if (typeof phase === 'string') glide();
     // The top was reached with rows gone above it: the space still held for them goes as it comes into view.
     if (owed < 0 && root.scrollTop + owed < 0) {
       owed = -Math.max(0, root.scrollTop);
@@ -207,10 +211,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     lead.style.height = owed < 0 ? `${-owed}px` : '';
     lead.style.marginBottom = owed > 0 ? `${-owed}px` : '';
   };
-  /** `moving` ends here only: no scroll event for a while, or the page hidden, which can swallow the end of a touch too. */
+  /** Any phase ends here: no scroll event for a while, or the page hidden, which can swallow the end of a touch. */
   const rest = () => {
     const root = body.current;
-    if (phase === 'finger' && !document.hidden) return;
     clearTimeout(idle);
     phase = 'rest';
     if (!root?.clientHeight || !owed) return;
@@ -292,6 +295,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     if (change?.at) hear(root);
     // A change still waiting for its rows' final shape takes the next one in, and what it holds stays.
     const one = (change ??= begin('change'));
+    // The row under the finger left the page: the end of that touch may never be said.
+    if (typeof phase === 'object' && !phase.finger.isConnected) glide();
     if (now.open) lastOpen = now.open;
     const { reshaped, learnt } = measure(root, one);
     one.fresh ||= learnt;
@@ -460,12 +465,11 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const lift = (e: Event) => {
         if ((e as TouchEvent).touches?.length) return;
         for (const type of ['touchend', 'touchcancel']) e.currentTarget!.removeEventListener(type, lift);
-        phase = 'moving';
-        clearTimeout(idle);
-        idle = setTimeout(rest, SCROLLING_MS);
+        glide();
       };
       const touch = (e: Event) => {
-        phase = 'finger';
+        phase = { finger: e.target as Element };
+        clearTimeout(idle);
         for (const type of ['touchend', 'touchcancel']) e.target!.addEventListener(type, lift, { passive: true });
       };
       const onFocus = (e: Event) => {
