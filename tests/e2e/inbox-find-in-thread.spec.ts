@@ -237,6 +237,23 @@ test('a thread on a linked computer reads the same, and an older one is searched
   await page.unroute('**/search?*');
 });
 
+test('a message that comes in while searching is counted, and moves nothing', async () => {
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
+  const live = await seed(here, 'storefront', 'Live news', STORY.slice(20, 30));
+  const say = (body: string) => agents.at(-1)!.send({ project_path: join(here.root, 'code', 'storefront'), thread: 'Live news', body });
+  await open(page, live.thread);
+  await page.getByRole('button', { name: 'Search this thread' }).click();
+  await field(page).fill('harvest');
+  await expect(count(page)).toHaveText('No matches');
+  const before = await scrollTop(page);
+  await say('The harvest is in.');
+  await expect(count(page)).toHaveText('1 of 1');
+  await say('A second harvest.');
+  await expect(count(page)).toHaveText('1 of 2');
+  expect(await scrollTop(page)).toBe(before);
+  await field(page).press('Escape');
+});
+
 test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ browser }) => {
   test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'dark', permissions: granted });
@@ -313,9 +330,16 @@ test('Cmd/Ctrl+F: the pane used last gets it, and the browser gets the second pr
   await page.locator('section.ib-pane').getByRole('button', { name: 'Reply', exact: true }).last().click();
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('section.ib-pane') && (document.activeElement.matches('textarea') || (document.activeElement as HTMLElement).isContentEditable))).toBe(true);
   await page.keyboard.type('Half a sentence');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
   expect(await press()).toBe(true);
   await expect(field(page)).toBeFocused();
+  await page.keyboard.type('rollout');
+  await expect(count(page)).toHaveText(/ of 4$/);
+  await page.getByRole('button', { name: 'Next match' }).click();
+  // Escape on its button closes the search and not the thread, and the typing goes on at the same letter.
   await page.keyboard.press('Escape');
+  await expect(field(page)).toHaveCount(0);
+  expect(await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).selectionStart)).toBe('Half a sent'.length);
   await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('section.ib-pane textarea, section.ib-pane [contenteditable]')].some((el) => ((el as HTMLTextAreaElement).value ?? el.textContent).includes('Half a sentence')))).toBe(true);
 });
 
@@ -412,7 +436,18 @@ test('Cmd/Ctrl+F beside a coordinator: its chat or the tab, whichever was used l
   await page.keyboard.press('ControlOrMeta+f');
   await expect(chat.locator('[data-thread-find] input')).toBeFocused();
   await expect(inTab).toHaveCount(0);
+
+  // Both searched at once: each keeps its marks when the other closes.
+  await page.keyboard.type('rollout');
+  await expect(chat.locator('[data-thread-find] [role="status"]')).toHaveText('1 of 1');
+  await tab.locator('[data-message-article]').last().click();
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('morning');
+  await expect.poll(async () => (await marked(page, 'ib-find-now')).sort()).toEqual(['morning', 'rollout']);
   await page.keyboard.press('Escape');
+  await expect.poll(() => marked(page, 'ib-find-now')).toEqual(['rollout']);
+  await chat.locator('[data-thread-find] input').press('Escape');
+  await expect.poll(() => marked(page, 'ib-find-now')).toEqual([]);
 });
 
 test('1,000 messages: typing never waits for the search', async ({ browserName }) => {

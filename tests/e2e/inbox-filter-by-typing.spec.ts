@@ -330,7 +330,7 @@ test('a phone, 390 wide: the row in the sheet, the field under the header, typin
   expect(world.errors).toEqual([]);
 });
 
-test("Cmd/Ctrl+F opens and focuses the field; pressed again in it, or with a thread open, the key is the browser's; Escape goes back to the same place", async () => {
+test("Cmd/Ctrl+F opens and focuses the field; pressed again in it, or with a thread of one message just opened, the key is the browser's; Escape goes back to the same place", async () => {
   const { page, ids } = world;
   const list = page.locator('.ib-listcol .ib-lbody');
   const at = () => list.evaluate((el) => el.scrollTop);
