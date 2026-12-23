@@ -1,6 +1,6 @@
 import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { INBOX_CLOUD_SESSION_KINDS, INBOX_CLOUD_STARTED_REF, INBOX_CLOUD_PRESET_NAMES, inboxCloudHostOf, inboxCloudSessionKindOf, type InboxCloudSessionIdentity, type InboxCloudSessionKindId } from "@plannotator/core/inbox-cloud";
+import { CLOUD_INSTALL_COMMAND, INBOX_CLOUD_SESSION_KINDS, INBOX_CLOUD_STARTED_REF, INBOX_CLOUD_PRESET_NAMES, inboxCloudHostOf, inboxCloudSessionKindOf, type InboxCloudSessionIdentity, type InboxCloudSessionKindId } from "@plannotator/core/inbox-cloud";
 import type { InboxProject } from "@plannotator/core/inbox-types";
 import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import type { InboxDevice } from "@plannotator/shared/inbox/devices";
@@ -438,7 +438,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
       const session = cloudSessionOf(request.cloud_session, kind);
       if (!session) {
         const variable = INBOX_CLOUD_SESSION_KINDS[kind].variable;
-        return json({ result: fail("cloud_session_needed", `This pairing is for ${INBOX_CLOUD_PRESET_NAMES[paired.preset]}: each call names the session making it. Run plannotator inbox call inside such a session, where it sends ${variable} itself (update plannotator if it does not).`) });
+        return json({ result: fail("cloud_session_needed", `Nothing was sent: this call does not say which cloud session makes it (${variable}). In a ${INBOX_CLOUD_PRESET_NAMES[paired.preset]} session, the plannotator installed there is too old. Run this, then make the call again: ${CLOUD_INSTALL_COMMAND}\nThen tell the person: new sessions in this environment get the new version once its setup script is changed, or by themselves within about two days. Outside such a session, this pairing does not work.`) });
       }
       try {
         agent = agents.child(paired, session);

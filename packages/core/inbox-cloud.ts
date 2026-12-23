@@ -526,9 +526,11 @@ export const INBOX_CLOUD_SESSION_NOTE = "Plannotator Inbox: run `plannotator inb
 // Every host scripts/install.sh reaches with --minimal: the script, the latest tag, the release and where GitHub serves its files.
 export const INSTALL_HOSTS = ["plannotator.ai", "api.github.com", "github.com", "release-assets.githubusercontent.com"];
 
+export const CLOUD_INSTALL_COMMAND = "curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal --non-interactive";
+
 // A setup script runs before Claude starts, so auto mode never sees the install. The last line fails it when nothing was installed.
 export const CLAUDE_SETUP_SCRIPT = `#!/bin/bash
-curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal --non-interactive
+${CLOUD_INSTALL_COMMAND}
 ln -sf ~/.local/bin/plannotator /usr/local/bin/plannotator
 plannotator --version`;
 
