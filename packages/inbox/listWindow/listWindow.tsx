@@ -72,11 +72,14 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   /** Set while another page covers the list: the rows it will be put back to. */
   let away: Note | null = null;
   let shape = '';
+  /** Each shape of the rows: how tall they were, and which the list had for an epoch. */
+  const tall = new Map<string, number>();
+  const shapeOf = new Map<string, string>();
   let lastOpen: string | null = null;
   let rows: ResizeObserver | null = null;
   let watched = new Set<Element>();
   let later = 0;
-  let inScroll = false;
+  let inFrame = false;
   /** This draw follows a scroll, not a change. */
   let drawsOnly = false;
   /** Where the rows were when the list's width began to change: its rows can take their other shape a commit later, and the last one decides. */
@@ -195,6 +198,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     // The rows can take their other shape a commit after the thread opens (narrower.ts), still before the paint.
     const drawnShape = /ib-(row|nrow|mrow)\b/.exec(ordered()[0]?.mark?.querySelector('[data-thread-id]')?.className ?? '')?.[1] ?? shape;
     const reshaped = shape !== '' && drawnShape !== shape;
+    if (kinds.size) tall.set(shape, learned(''));
+    shapeOf.set(now.epoch, drawnShape);
     shape = drawnShape;
     if (now.open) lastOpen = now.open;
     if (reshaped || now.epoch !== was.epoch || Math.abs(root.clientWidth - width) > 0.5) {
@@ -303,7 +308,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     passes = 0;
     note = null;
   };
-  /** The rest in the next frame. A scroll event comes before its own frame's callbacks, so from there it is one more. */
+  /** The rest after the next paint: what a press or a scroll changed is painted first. A frame's own callback is followed by its paint. */
   const soon = () => {
     if (later) return;
     const run = () => {
@@ -311,12 +316,12 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const root = body.current;
       if (!root?.clientHeight) return;
       note = read(root);
-      drawsOnly = true;
+      inFrame = drawsOnly = true;
       flushSync(() => void draw(root));
-      drawsOnly = false;
+      inFrame = drawsOnly = false;
       note = null;
     };
-    later = requestAnimationFrame(inScroll ? () => void (later = requestAnimationFrame(run)) : run);
+    later = requestAnimationFrame(inFrame ? run : () => void (later = requestAnimationFrame(run)));
   };
   const whole = () => now.total <= DRAW_ALL;
   const wants = (root: HTMLElement) => !whole() && placed.some(({ group, tops, top }) => wanted(tops, S(root) - top, S(root) - top + root.clientHeight, group.range) !== group.range);
@@ -356,11 +361,17 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const root = body.current;
       if (!settling && root?.clientHeight && placed.length) note = read(root);
     },
-    /** The rows of an order that were in view, as this render began. */
+    /** The rows of an order that will be in view once every row has the shape of `now`: as tall as that shape last was, the opened row where it is. */
     inView(ids: readonly string[]): Range | null {
       const index = indexOf(ids);
-      const seen = note?.rows.map(({ id }) => index.get(id)).filter((i) => i !== undefined) ?? [];
-      return seen.length ? { start: Math.min(...seen), end: Math.max(...seen) + 1 } : null;
+      const seen = note?.rows.filter(({ id }) => index.has(id)) ?? [];
+      if (!note || !seen.length) return null;
+      const h = tall.get(shapeOf.get(now.epoch) ?? '');
+      const last = index.get(seen[seen.length - 1]!.id)! + 1;
+      if (!h) return { start: index.get(seen[0]!.id)!, end: last };
+      const stays = seen.find(({ id }) => id === (now.open ?? lastOpen)) ?? seen[0]!;
+      const start = note.atTop ? 0 : Math.max(0, index.get(stays.id)! - Math.ceil(stays.y / h));
+      return { start, end: start + Math.ceil(note.view / h) + 1 };
     },
     settle,
     /** One settle for a commit of the whole list, once every group's rows are in the page: a group alone would hold against half a list. */
@@ -443,10 +454,10 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         note = null;
         fresh = true;
         useUp(root);
-        inScroll = drawsOnly = true;
+        drawsOnly = true;
         flushSync(() => void draw(root, LEAST));
         if (wants(root)) soon();
-        inScroll = drawsOnly = false;
+        drawsOnly = false;
       };
       const touch = (e: Event) => {
         touching = e.type === 'touchstart' || e.type === 'touchmove';
