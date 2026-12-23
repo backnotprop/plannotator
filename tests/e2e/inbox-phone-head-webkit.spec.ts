@@ -1,7 +1,7 @@
 /**
  * The top of an open message on a phone, in iPhone WebKit against the compiled binary: the name, ⋯ and the time never
- * lie over each other or over the words under them, at 320 to 430 px and with text twice its size; ⋯ takes a 44 px tap
- * and fills nothing; Reply to one message is ⋯'s first item, on the person's own message too. HEAD_SHOTS=<dir> also writes pictures.
+ * lie over each other or over the words under them, at 320 to 430 px and with text twice its size; opening a message moves neither its
+ * mark nor its time; ⋯ takes a 44 px tap and fills nothing; Reply to one message is ⋯'s first item, on the person's own message too. HEAD_SHOTS=<dir> also writes pictures.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -39,8 +39,8 @@ async function phone(browser: Browser, width: number, colorScheme: 'light' | 'da
   const { userAgent, isMobile, hasTouch } = devices['iPhone 15'];
   const context = await browser.newContext({ userAgent, deviceScaleFactor: 3, isMobile, hasTouch, viewport: { width, height: 760 }, reducedMotion: 'reduce', colorScheme });
   const page = await context.newPage();
-  // A week on, so a time is at its longest ("Dec 1, 10:00 AM").
-  await page.clock.setFixedTime(Date.now() + 7 * 86_400_000);
+  // Over a year on, so a time is at its longest ("Dec 1, 2026, 10:00 AM").
+  await page.clock.setFixedTime(Date.now() + 400 * 86_400_000);
   return page;
 }
 
@@ -101,7 +101,7 @@ test('a plain thread: Reply is the first item of ⋯, on an older message and on
       expect(await faults(page)).toEqual([]);
       for (const id of [at.first, at.own]) {
         const article = page.locator(`[data-message-article="${id}"]`);
-        await expect(article.locator('[data-message-reply]')).toBeHidden();
+        await expect(article.locator('[data-message-reply]')).toHaveCount(0);
         await article.locator('[data-message-more]').tap();
         const menu = page.locator(`[data-message-menu="${id}"]`);
         await expect(menu.locator('.ib-pmi').first()).toHaveText('Reply');
@@ -138,7 +138,13 @@ test('hard names, narrow and wide phones, text twice its size: nothing in a head
       await expect(page.locator(`[data-message-article="${at.first}"][data-folded]`)).toBeVisible();
       await pane(page).locator('.ib-pbody').evaluate((el) => el.scrollTo(0, 0));
       await shot(page, name);
-      await page.locator(`[data-message-article="${at.first}"] [data-fold-head]`).tap();
+      const first = page.locator(`[data-message-article="${at.first}"]`);
+      const lines = () => first.evaluate((el) => ['.ib-mk', '[data-full-when], button > .ib-fl-tm'].map((s) => { const r = el.querySelector(s)!.getBoundingClientRect(); return Math.round(r.top + r.height / 2 - el.getBoundingClientRect().top); }));
+      const folded = await lines();
+      await first.locator('[data-fold-head]').tap();
+      await expect(first.locator('[data-open-head]')).toBeVisible();
+      // At the window's own sizes the name and the time are one line, where the folded row's is.
+      if (text === 14) expect.soft(await lines(), `${name}: opening moved the mark or the time`).toEqual(folded);
       await shot(page, `${name}-open`);
       await page.context().close();
     }
