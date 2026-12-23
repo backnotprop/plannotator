@@ -35,6 +35,7 @@ import { getImageSrc } from "../ImageThumbnail";
 import { isMermaidLanguage } from "../diagramLanguages";
 import { useLocalLinkMatch, useLocalLinkResolver } from "../LocalLinkContext";
 import { useHighlightCopy } from "../../utils/highlightCopy";
+import { inlineScan } from "../../utils/inlineScan";
 import { splitLinkDestination } from "../../utils/linkDestination";
 
 /**
@@ -1138,6 +1139,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
   const resolveLocalLink = useLocalLinkResolver();
   const matchLocalLink = useLocalLinkMatch();
   const parts: React.ReactNode[] = [];
+  const scan = inlineScan(text);
   let remaining = text;
   let key = 0;
   let previousChar = "";
@@ -1185,8 +1187,10 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       continue;
     }
 
-    // Italic: *text* or _text_ (avoid intraword underscores)
-    match = remaining.match(/^\*([\s\S]+?)\*/);
+    // Italic: *text* or _text_ (avoid intraword underscores). Asterisks pair
+    // as in the plan (opening before a non-space, closing after one, never in
+    // a code span), so globs (`build/*`) and products (`a * b`) stay literal.
+    match = scan.asteriskItalic(text.length - remaining.length);
     if (match) {
       parts.push(<em key={key++}><InlineMarkdown text={match[1]} /></em>);
       remaining = remaining.slice(match[0].length);
