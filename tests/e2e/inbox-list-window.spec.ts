@@ -373,16 +373,23 @@ test('a scroll made as a thread opens wins over the opened row', async () => {
   await rested();
   const { id } = await around(page);
   const went = await body().evaluate(async (el, id) => {
+    // Heard in the same task as the commit that draws the thread, before anything is painted.
+    const came = new Promise<number>((done) => {
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector('section.ib-pane[data-thread-id]')) return;
+        watch.disconnect();
+        const to = el.scrollTop + 8_000;
+        el.scrollTop = to;
+        done(to);
+      });
+      watch.observe(document.body, { childList: true, subtree: true });
+    });
     el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!.click();
-    for (let i = 0; i < 200 && !document.querySelector('section.ib-pane[data-thread-id]'); i++) await Promise.resolve();
-    const opened = !!document.querySelector('section.ib-pane[data-thread-id]');
-    const to = el.scrollTop + 8_000;
-    el.scrollTop = to;
+    const to = await came;
     await new Promise((done) => setTimeout(done, 600));
-    return { opened, by: el.scrollTop - to };
+    return el.scrollTop - to;
   }, id);
-  expect(went.opened).toBe(true);
-  expect(Math.abs(went.by)).toBeLessThan(400);
+  expect(Math.abs(went)).toBeLessThan(400);
 });
 
 test('another view starts at its top', async () => {
