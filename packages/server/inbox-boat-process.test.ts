@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
@@ -352,6 +352,23 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     }
   });
 
+  test("a stop at any moment of the start ends it", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const proc = join(boat.machines.get(machine)!.home, ".plannotator/proc");
+    for (let round = 0; round < 12; round++) {
+      await Promise.all(Array.from({ length: 6 }, async () => {
+        const { h, on } = heard();
+        const p = await startBoatProcess(calls, machine, { argv: ["sleep", "60"] }, on);
+        await until(() => existsSync(join(proc, p.ref.name, "chan")));
+        await Bun.sleep(Math.random() * 30);
+        await p.stop();
+        await until(() => h.exit !== null, 3_000);
+      }));
+    }
+    expect(running(boat, machine)).toBe(0);
+  }, 60_000);
+
   test("a stop is asked for until boat has it", async () => {
     const { boat, fleet, calls } = await world();
     const { h, on } = heard();
@@ -362,6 +379,150 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     await p.stop();
     await until(() => h.exit !== null);
   });
+});
+
+describe("what an earlier start left never blocks the next, and never costs another process its life", () => {
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0); // inbox-guard: own child
+    } catch {
+      return false;
+    }
+  };
+  /** Not the Inbox's, with a group of its own, as anything may be that got a number again. */
+  const stranger = () => {
+    const other = Bun.spawn(["sleep", "60"], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
+    ends.push(() => other.kill("SIGKILL"));
+    return other;
+  };
+  const machineWith = async (options?: Parameters<typeof world>[0]) => {
+    const w = await world(options);
+    const machine = await w.fleet.up(null, "agent");
+    const proc = join(w.boat.machines.get(machine)!.home, ".plannotator/proc");
+    const running = () => [...w.boat.machines.get(machine)!.procs.values()].filter((p) => p.exit === null).length;
+    const folder = (name: string, files: Record<string, string>) => {
+      mkdirSync(join(proc, name), { recursive: true });
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(proc, name, file), text);
+      return join(proc, name);
+    };
+    return { ...w, machine, proc, running, folder };
+  };
+
+  test("a folder that lost its pid, and one that lost its chan too, with a reader's number that is someone else's now", async () => {
+    const { calls, machine, proc, folder } = await machineWith();
+    const other = stranger();
+    const files = { in: "one\n", reader: `${other.pid}\n`, "w.1": "", "w.2": "", "w.3": "" };
+    const first = folder("00000000000000a1", files);
+    Bun.spawnSync(["mkfifo", join(first, "chan")]);
+    folder("00000000000000a2", files);
+    await endBoatProcesses(calls, machine);
+    expect(readdirSync(proc)).toEqual([]);
+    expect(other.exitCode ?? other.signalCode).toBeNull();
+  });
+
+  test("a start called off before it came: the next one goes on, and it still never begins", async () => {
+    const { boat, calls, machine, running } = await machineWith();
+    let late!: () => Promise<Response>;
+    const f: BoatFetch = (url, init) => {
+      if (!JSON.parse(String(init.body)).detached) return boat.fetch(url, init);
+      late = () => boat.fetch(url, init);
+      return Promise.reject(new Error("connection lost"));
+    };
+    await expect(startBoatProcess({ ...calls, fetch: f }, machine, { argv: ["sleep", "30"] }, heard().on)).rejects.toThrow("connection lost");
+    await endBoatProcesses(calls, machine);
+    await endBoatProcesses(calls, machine);
+    await late();
+    await until(() => running() === 0, 3_000);
+  });
+
+  test("a start whose working folder isn't there", async () => {
+    const { calls, machine, proc } = await machineWith();
+    const { h, on } = heard();
+    await startBoatProcess(calls, machine, { argv: ECHO, cwd: "/no/such/folder" }, on);
+    await until(() => h.exit !== null);
+    expect(readdirSync(proc)).toHaveLength(1);
+    await endBoatProcesses(calls, machine);
+    expect(readdirSync(proc)).toEqual([]);
+  });
+
+  test("a recorded number that belongs to another process now: from the released version, before a restart, and in the same one", async () => {
+    const { calls, machine, proc, folder } = await machineWith();
+    const { h, on } = heard();
+    const p = await startBoatProcess(calls, machine, { argv: ["true"] }, on);
+    await until(() => h.exit !== null);
+    const born = join(proc, p.ref.name, "born");
+    const [boot, ...starts] = (existsSync(born) ? readFileSync(born, "utf8") : "").split("\n");
+    const others = [stranger(), stranger(), stranger()];
+    const pid = (i: number) => `${others[i]!.pid} ${others[i]!.pid}\n`;
+    folder("00000000000000b1", { in: "", pid: pid(0) });
+    folder("00000000000000b2", { in: "", pid: pid(1), born: `another start of the machine\n${starts.join("\n")}` });
+    folder("00000000000000b4", { in: "", pid: `${others[2]!.pid} x\n`, born: `${boot}\n${starts.join("\n")}` });
+    folder("00000000000000b3", { in: "", pid: pid(2), born: `${boot}\n1\n1\n` });
+    await endBoatProcesses(calls, machine);
+    expect(others.map((o) => o.exitCode ?? o.signalCode)).toEqual([null, null, null]);
+  });
+
+  test("a start still beginning, with no pid yet, ends", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "boat-bin-"));
+    ends.push(() => rmSync(bin, { recursive: true, force: true }));
+    writeFileSync(join(bin, "mkfifo"), "#!/bin/sh\nexec sleep 20\n");
+    chmodSync(join(bin, "mkfifo"), 0o755);
+    const { calls, machine, proc, running } = await machineWith({ path: `${bin}:${process.env.PATH}` });
+    const { h, on } = heard();
+    await startBoatProcess(calls, machine, { argv: ECHO }, on);
+    await until(() => existsSync(proc) && readdirSync(proc).some((name) => existsSync(join(proc, name, "in"))));
+    await Bun.sleep(200);
+    await endBoatProcesses(calls, machine);
+    expect(readdirSync(proc)).toEqual([]);
+    await until(() => running() === 0);
+    expect(h.out).toBe("");
+  });
+
+  test("an agent at work ends whichever of its files are gone, also when its runner is, and a folder before it holds nothing up", async () => {
+    // Only Linux says who has its chan open, so only there is one found that outlives its runner.
+    const linux = process.platform === "linux";
+    // `then`: a machine's sleep that changed when its processes seem to have started, and a `pid` cut short.
+    const then: Record<string, (text: string) => string> = { born: (text) => text.replace(/\n.*\n.*\n$/, "\n1\n1\n"), pid: (text) => text.slice(0, -3) };
+    for (const gone of [["pid"], ["born"], ["pid", "born", "chan", "reader", "go", "in"], ["born then"], ["pid then"]]) {
+      for (const orphan of [false, true]) {
+        if (orphan && !linux) continue;
+        const { calls, machine, proc, running, folder } = await machineWith();
+        const { h, on } = heard();
+        const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", `${linux ? "trap '' TERM; " : ""}echo $$; while :; do sleep 1; done`] }, on);
+        const dir = join(proc, p.ref.name);
+        await until(() => h.out !== "" && existsSync(join(dir, "pid")));
+        const runner = Number(readFileSync(join(dir, "pid"), "utf8").trim().split(" ")[1]);
+        for (const [file, cut] of gone.map((g) => g.split(" ") as [string, string?])) {
+          if (cut) writeFileSync(join(dir, file), then[file]!(readFileSync(join(dir, file), "utf8")));
+          else rmSync(join(dir, file), { recursive: true });
+        }
+        if (orphan) process.kill(runner, "SIGKILL"); // inbox-guard: own child (the fake machine's runner)
+        folder("0000000000000000", { in: "" });
+        await endBoatProcesses(calls, machine);
+        expect(alive(Number(h.out))).toBe(false);
+        await until(() => running() === 0);
+      }
+    }
+  }, 60_000);
+
+  test("one that can't be ended keeps the next from starting, but not the others from being ended", async () => {
+    const { boat, calls, machine, proc } = await machineWith();
+    const agents = await Promise.all([0, 1].map(async () => {
+      const { h, on } = heard();
+      const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", "echo $$; while :; do sleep 1; done"] }, on);
+      await until(() => h.out !== "" && existsSync(join(proc, p.ref.name, "pid")));
+      return { name: p.ref.name, pid: Number(h.out), runner: Number(readFileSync(join(proc, p.ref.name, "pid"), "utf8").split(" ")[1]) };
+    }));
+    const [stays, goes] = agents.sort((a, b) => (a.name < b.name ? -1 : 1)) as [(typeof agents)[0], (typeof agents)[0]];
+    const env = join(boat.machines.get(machine)!.home, "env.sh");
+    writeFileSync(env, `kill() { case "$*" in "-0 "*) ;; *" ${stays.runner}"|*" -${stays.pid}") return 1;; esac; builtin kill "$@"; }\n`);
+    const f: BoatFetch = (url, init) => boat.fetch(url, { ...init, body: JSON.stringify({ ...JSON.parse(String(init.body)), env: { BASH_ENV: env } }) });
+    await expect(endBoatProcesses({ ...calls, fetch: f }, machine)).rejects.toThrow("could not be ended");
+    expect([alive(stays.pid), alive(goes.pid)]).toEqual([true, false]);
+    expect(readdirSync(proc)).toEqual([stays.name]);
+    await endBoatProcesses(calls, machine);
+    expect(alive(stays.pid)).toBe(false);
+  }, 40_000);
 });
 
 describe("the machines", () => {

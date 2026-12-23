@@ -106,7 +106,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     const words = shellWords(command);
     if (words[0] !== "bash" || words[1] !== "-c") return null;
     // Clearing the machine (`endBoatProcesses`): everything of the Inbox's there ends.
-    if (words[2]?.includes('rm -rf "$HOME/.plannotator/proc"')) {
+    if (words[2]?.includes('for d in */; do')) {
       for (const p of m.procs.values()) if (!p.exit) p.kill();
       m.named?.clear();
       return { exitCode: 0, stdout: "" };
@@ -123,7 +123,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       if (!taken.has(write!)) (taken.add(write!), p.input(stdin));
       return { exitCode: 0, stdout: "" };
     }
-    if (script.includes('mkdir "$1" 2>/dev/null && exit 0')) return procOf(args[0])?.kill(), { exitCode: 0, stdout: "" };
+    if (script.includes('mkdir "$1" 2>/dev/null && {')) return procOf(args[0])?.kill(), { exitCode: 0, stdout: "" };
     if (script.includes('/reader")"')) return procOf(args[0])?.close?.(), { exitCode: 0, stdout: "" };
     return null;
   };
