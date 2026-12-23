@@ -2344,6 +2344,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         {!readOnly && hook.pinVisible && hook.commentPopover &&
           createPortal(
             <CommentPopover
+              // Another comment is another box: it opens, and takes the focus, as the first one did.
+              key={hook.commentPopover.draftKey}
               anchorEl={hook.commentPopover.anchorEl}
               contextText={hook.commentPopover.contextText}
               initialText={hook.commentPopover.initialText}

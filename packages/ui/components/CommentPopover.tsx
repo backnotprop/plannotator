@@ -12,7 +12,7 @@ import { SparklesIcon } from './SparklesIcon';
 import { PlanIcon } from './inbox-thread/planIcons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
-import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteCommentDraftSent, onCommentDraftsReset } from '../utils/commentDraftStore';
+import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteCommentDraftSent, onCommentDraftsReset, type StoredCommentDraft } from '../utils/commentDraftStore';
 import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
 import { useSkillReferenceAutocomplete } from '../hooks/useSkillReferenceAutocomplete';
@@ -224,11 +224,10 @@ export function hasCommentDraft(draftKey: string): boolean {
 const NO_IMAGES: ImageAttachment[] = [];
 
 /** Mirrors the latest text + images into `draftStore[draftKey]` so they outlive popover unmount. No-op without a key. */
-function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, unsaved: React.RefObject<string | null>) {
-  const first = useRef(images);
+function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, unsaved: React.RefObject<StoredCommentDraft | null>) {
   useEffect(() => {
     if (!draftKey) return;
-    if (unsaved.current === text && first.current === images) return;
+    if (unsaved.current?.text === text && unsaved.current.images === images) return;
     unsaved.current = null;
     if (hasUnsavedCommentContent(text, images)) {
       draftStore.set(draftKey, { text, images }, openedAt);
@@ -515,9 +514,10 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const [text, setText] = useState(() => (initialDraft?.text ?? initialText.slice(0, initialText.length - letters.length)) + letters);
   /** Where the letters that opened the box are. */
   const lettersRef = useRef({ at: text.length - letters.length, letters });
-  /** The words shown and not saved: a draft is saved when you type in the box. Null once saving. */
-  const unsavedRef = useRef(typed?.inFrame && initialDraft ? text : null);
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
+  const keptImages = allowImages ? images : NO_IMAGES;
+  /** What is shown and not saved: a draft is saved when you type in the box. Null once saving. */
+  const unsavedRef = useRef<StoredCommentDraft | null>(typed?.inFrame && initialDraft ? { text, images: keptImages } : null);
   const [picturesPending, setPicturesPending] = useState(false);
   const hostDraft = useHostCommentDraft(isGlobal ? draftKey : undefined, text, allowImages ? images : [], (draft) => {
     setText(draft.text);
@@ -613,34 +613,40 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     const was = openedRef.current;
     openedRef.current = { draftKey, initialText, allowImages, typed };
     const same = was.draftKey === draftKey;
-    if (same && typed && (was.typed?.id !== typed.id || was.typed.letters !== typed.letters)) {
+    const typedAgain = !!typed && was.typed?.id !== typed.id;
+    if (same && typed && !typedAgain && was.typed?.letters !== letters) {
+      // More letters of this opening (an HTML page's frame sends them one by one) go before what was typed here since.
       const { at, letters: before } = lettersRef.current;
-      let next = text + letters;
-      if (was.typed?.id === typed.id) {
-        // More letters of this opening (an HTML page's frame sends them one by one) go before what was typed here since.
-        if (text.slice(at, at + before.length) !== before) return;
-        next = text.slice(0, at) + letters + text.slice(at + before.length);
-        if (unsavedRef.current !== null) unsavedRef.current = next;
-        lettersRef.current = { at, letters };
-      } else {
-        lettersRef.current = { at: text.length, letters };
-        textareaRef.current?.focus();
-      }
+      if (text.slice(at, at + before.length) !== before) return;
+      const next = text.slice(0, at) + letters + text.slice(at + before.length);
+      if (unsavedRef.current) unsavedRef.current = { text: next, images: keptImages };
+      lettersRef.current = { at, letters };
       setText(next);
+      return;
+    }
+    if (same && typedAgain) {
+      const before = typed.inFrame && unsavedRef.current ? text.slice(0, lettersRef.current.at) : text;
+      const next = before + letters;
+      unsavedRef.current = typed.inFrame && draftKey && draftStore.has(draftKey) ? { text: next, images: keptImages } : null;
+      lettersRef.current = { at: before.length, letters };
+      setText(next);
+      textareaRef.current?.focus();
       return;
     }
     if (same && was.initialText === initialText && was.allowImages === allowImages) return;
     const nextDraft = draftKey ? draftStore.get(draftKey) : undefined;
     if (!same || was.initialText !== initialText) {
-      const before = nextDraft?.text ?? initialText.slice(0, initialText.length - letters.length);
-      setText(before + letters);
-      lettersRef.current = { at: before.length, letters };
+      const added = typedAgain ? letters : '';
+      const before = nextDraft?.text ?? initialText.slice(0, initialText.length - added.length);
+      setText(before + added);
+      lettersRef.current = { at: before.length, letters: added };
       unsavedRef.current = null;
+      if (typedAgain) textareaRef.current?.focus();
     }
     setImages(allowImages ? nextDraft?.images ?? [] : []);
   }, [draftKey, initialText, allowImages, typed?.id]);
 
-  useCommentDraftSync(draftKey, text, allowImages ? images : NO_IMAGES, openedAt, unsavedRef);
+  useCommentDraftSync(draftKey, text, keptImages, openedAt, unsavedRef);
   // `resetCommentDrafts()` (a host's change of person) while this box is open: the last person's words go from the
   // screen, and what is typed next is kept as the new session's.
   const initialTextRef = useRef(initialText);

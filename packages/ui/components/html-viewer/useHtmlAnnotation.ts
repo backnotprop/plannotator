@@ -1322,8 +1322,7 @@ export function useHtmlAnnotation({
           openTyped(initialText, commentPopoverRef.current.anchorEl, () => setCommentPopover((open) => (open ? { ...open, initialText } : open)), { inFrame: true, more: typed.id });
           return;
         }
-        // One box at a time.
-        if (commentPopoverRef.current || document.querySelector("[data-comment-popover]") || document.activeElement?.matches("textarea, input, [contenteditable]")) return;
+        if (document.activeElement?.matches("textarea, input, [contenteditable]")) return;
         const anchor = anchorRef.current ?? getOrCreateAnchor();
         // Release iframe focus so the popover textarea can take it (and the rest of
         // the typing) — otherwise the iframe keeps focus and the bridge eats keys.

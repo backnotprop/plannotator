@@ -21,7 +21,7 @@ import { expect, test, type Frame, type Page } from './inbox-test';
 
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(__dirname, '../../.local/plannotator'));
 const WORDS = 'Keep the ledger flag on';
-const DOC = `# Cutover\n\nThe cutover is on Thursday.\n\n${WORDS} until then.\n\n\`\`\`sh\nledger set on\n\`\`\`\n`;
+const DOC = `# Cutover\n\nThe cutover is on Thursday.\n\n${WORDS} until then.\n\n\`\`\`sh\nledger set on\n\`\`\`\n\nTo undo it:\n\n\`\`\`sh\nledger set off\n\`\`\`\n`;
 const TYPED = 'Hold this';
 const BOX_CHUNK = /\/CommentPopover-[^/]*\.js$/;
 
@@ -204,45 +204,95 @@ test('html: a draft is saved when you type in its box', async ({ page }) => {
   await expect(box(page)).toHaveValue('it breaksHis');
 });
 
-test('html: one box at a time', async ({ page }) => {
-  await selectWords(page, 'html', false);
-  await page.keyboard.type(TYPED, { delay: 45 });
-  await expect(box(page)).toHaveValue(TYPED);
-  // Past the time a late letter of the first words may take.
-  await page.waitForTimeout(400);
-  // Words the open box does not lie over.
+/** Drags across the HTML page's heading: words the open box does not lie over. */
+async function selectHeading(page: Page): Promise<void> {
   const heading = (await page.frameLocator('iframe').first().locator('h1').boundingBox())!;
   await page.mouse.move(heading.x + 2, heading.y + heading.height / 4);
   await page.mouse.down();
   await page.mouse.move(heading.x + 80, heading.y + heading.height / 4, { steps: 6 });
   await page.mouse.up();
   await expect(page.locator('.annotation-toolbar')).toBeVisible();
-  await page.keyboard.press('q');
-  await page.waitForTimeout(500);
-  await expect(box(page)).toHaveCount(1);
-  await expect(box(page)).toHaveValue(TYPED);
-});
+}
 
-test('annotate, the box on a code block still open: typing on the block again goes after what is there', async ({ page }) => {
-  await selectWords(page, 'annotate', false);
-  await page.keyboard.press('Escape');
-  const code = page.locator('article pre').first();
-  const hover = async () => {
-    await page.locator('article h1').hover();
-    await expect(page.locator('.annotation-toolbar')).toHaveCount(0);
-    await code.hover();
-    await expect(page.locator('.annotation-toolbar')).toBeVisible();
-  };
-  await hover();
-  await page.keyboard.type(TYPED, { delay: 45 });
-  await expect(box(page)).toHaveValue(TYPED);
-  await page.locator('article h1').click();
-  await expect(box(page)).toHaveValue(TYPED);
-  await hover();
-  await page.keyboard.type('xyz', { delay: 45 });
-  await expect(box(page)).toHaveValue(`${TYPED}xyz`);
-  await expect(box(page)).toBeFocused();
-});
+const NEXT = 'New one';
+
+for (const [speed, type] of Object.entries(SPEEDS)) {
+  for (const old of ['', TYPED]) {
+    test(`html, a box ${old ? 'with words' : 'left empty'} still open: other words typed over with ${speed} open their own`, async ({ page }) => {
+      await selectWords(page, 'html', false);
+      await page.keyboard.press('x');
+      await box(page).fill(old);
+      // Past the time a late letter of the first words may take.
+      await page.waitForTimeout(400);
+      await selectHeading(page);
+      await type(page, NEXT);
+      await expect(box(page)).toHaveCount(1);
+      await expect(box(page)).toBeFocused();
+      await expect(box(page)).toHaveValue(NEXT);
+      await closeAndSelect(page, 'html');
+      await page.keyboard.press('s');
+      await expect(box(page)).toHaveValue(`${old}s`);
+    });
+  }
+
+  test(`html, the box still open: the same words typed over with ${speed} go after what is there`, async ({ page }) => {
+    await selectWords(page, 'html', false);
+    await page.keyboard.press('Escape');
+    await selectHeading(page);
+    await page.keyboard.type(TYPED, { delay: 45 });
+    await expect(box(page)).toHaveValue(TYPED);
+    await page.waitForTimeout(400);
+    await selectHeading(page);
+    await type(page, NEXT);
+    await expect(box(page)).toBeFocused();
+    await expect(box(page)).toHaveValue(`${TYPED}${NEXT}`);
+  });
+}
+
+const code = (page: Page, nth: number) => page.locator('article pre').nth(nth);
+
+/** Points at a code block until its toolbar is there. */
+async function hoverCode(page: Page, nth: number): Promise<void> {
+  await page.locator('article h1').hover();
+  await expect(page.locator('.annotation-toolbar')).toHaveCount(0);
+  await code(page, nth).hover();
+  await expect(page.locator('.annotation-toolbar')).toBeVisible();
+}
+
+for (const [speed, type] of Object.entries(SPEEDS)) {
+  test(`annotate, the box on a code block still open: typing on the block again with ${speed} goes after what is there`, async ({ page }) => {
+    await selectWords(page, 'annotate', false);
+    await page.keyboard.press('Escape');
+    await hoverCode(page, 0);
+    await page.keyboard.type(TYPED, { delay: 45 });
+    await expect(box(page)).toHaveValue(TYPED);
+    await page.locator('article h1').click();
+    await hoverCode(page, 0);
+    await type(page, NEXT);
+    await expect(box(page)).toHaveValue(`${TYPED}${NEXT}`);
+    await expect(box(page)).toBeFocused();
+  });
+
+  test(`annotate, the box on a code block still open: another block typed on with ${speed} opens its own`, async ({ page }) => {
+    await selectWords(page, 'annotate', false);
+    await page.keyboard.press('Escape');
+    // The lower one first: its box does not lie over the upper one.
+    await hoverCode(page, 1);
+    await page.keyboard.type(TYPED, { delay: 45 });
+    await expect(box(page)).toHaveValue(TYPED);
+    await page.locator('article h1').click();
+    await hoverCode(page, 0);
+    await type(page, NEXT);
+    await expect(box(page)).toHaveCount(1);
+    await expect(box(page)).toBeFocused();
+    await expect(box(page)).toHaveValue(NEXT);
+    await page.keyboard.press('Escape');
+    await expect(box(page)).toHaveCount(0);
+    await hoverCode(page, 1);
+    await page.keyboard.press('s');
+    await expect(box(page)).toHaveValue(`${TYPED}s`);
+  });
+}
 
 test('letters from an input method, a comment not sent yet on the same words: each once, after it', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'only Chromium lets a test drive an input method');
