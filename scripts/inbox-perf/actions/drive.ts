@@ -9,7 +9,7 @@ import type { Threads } from "./world.ts";
 
 export interface Asked { method: string; path: string; from: number; to: number; kb: number; status: number; again: boolean; same: boolean; dropped: boolean }
 export interface Line { build: string; engine: string; size: string; slow: number; round: number; action: string; error?: string; seen?: Recorded; asked?: Asked[] }
-interface Job { builds: { label: string; origin: string }[]; threads: Threads; project: string; engine: "chromium" | "webkit"; size: "computer" | "phone"; slow: number; round: number; out: string; only?: string[]; trace?: string; delay?: { path: string; ms: number }; prove?: boolean }
+interface Job { builds: { label: string; origin: string }[]; threads: Threads; project: string; engine: "chromium" | "webkit"; size: "computer" | "phone"; slow: number; round: number; out: string; only?: string[]; trace?: string; delay?: { path: string; ms: number }; prove?: boolean; tries?: { name: string; code: string }[]; invalidations?: boolean }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -285,22 +285,26 @@ async function main() {
   const shots = join(job.out, "failed");
   mkdirSync(shots, { recursive: true });
   let turn = job.round;
-  for (const action of actions) {
+  // Each build as it is, then with each change put into its page just before the press.
+  const runs = worlds.flatMap((w) => [{ w, label: w.label, put: "" }, ...(job.tries ?? []).map((t) => ({ w, label: `${w.label}+${t.name}`, put: t.code }))]);
+  for (const listed of actions) {
     turn += 1;
-    for (const w of turn % 2 ? worlds : [...worlds].reverse()) {
-      const line: Line = { build: w.label, engine: job.engine, size: job.size, slow: job.slow, round: job.round, action: action.id };
+    for (const { w, label, put } of turn % 2 ? runs : [...runs].reverse()) {
+      const action = put ? { ...listed, ready: async (w: World) => { await listed.ready?.(w); await w.page.evaluate(put); await w.rest(400, 8_000); } } : listed;
+      const line: Line = { build: label, engine: job.engine, size: job.size, slow: job.slow, round: job.round, action: action.id };
       try {
-        if (job.trace) await w.browser.startTracing(w.page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.stack", "disabled-by-default-v8.cpu_profiler", "v8.execute", "blink.user_timing", "loading", "cc", "benchmark"] });
+        if (job.trace) await w.browser.startTracing(w.page, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.stack", "disabled-by-default-v8.cpu_profiler", "v8.execute", "blink.user_timing", "loading", "cc", "benchmark", ...(job.invalidations ? ["disabled-by-default-devtools.timeline.invalidationTracking"] : [])] });
         Object.assign(line, await measure(w, action));
       } catch (error) {
         line.error = String((error as Error).message).split("\n")[0];
-        await w.page.screenshot({ path: join(shots, `${action.id}-${w.label}-${job.engine}-${job.size}.png`), timeout: 5_000 }).catch(() => {});
+        await w.page.screenshot({ path: join(shots, `${action.id}-${label}-${job.engine}-${job.size}.png`), timeout: 5_000 }).catch(() => {});
         await w.page.evaluate("__look.cancel()").catch(() => {});
         await w.fresh().catch(() => {});
       }
+      if (put) await w.fresh().catch(() => {});
       if (job.trace) {
         const trace = await w.browser.stopTracing();
-        if (!line.error) writeFileSync(join(job.trace, `${action.id}-${w.label}-${job.size}-${job.slow}x-${job.round}.json`), trace);
+        if (!line.error) writeFileSync(join(job.trace, `${action.id}-${label}-${job.size}-${job.slow}x-${job.round}.json`), trace);
       }
       appendFileSync(join(job.out, "presses.jsonl"), `${JSON.stringify(line)}\n`);
       const s = line.seen;

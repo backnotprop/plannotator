@@ -11,7 +11,7 @@ import { InboxStore } from "../../../packages/shared/inbox/store";
 import { png } from "../../../tests/e2e/phone-touch";
 import type { PerfManifest } from "../seed";
 
-export const KINDS = ["short", "long", "heavy", "code", "pictures", "files", "questions", "coordinator", "spare1", "spare2", "spare3", "spare4", "spare5", "spare6"] as const;
+export const KINDS = ["short", "long", "heavy", "code", "pictures", "files", "questions", "coordinator", "spare1", "spare2", "spare3", "spare4", "spare5", "spare6", "open100", "open300", "open1000"] as const;
 export type Kind = (typeof KINDS)[number];
 export type Threads = Record<Kind, string>;
 
@@ -75,10 +75,14 @@ export async function addThreads(manifest: PerfManifest): Promise<Threads> {
   const question = (i: number) => `:::question\nWhich way for part ${i + 1}, ${text(6, i)}?\n\n- [ ] Keep it as it is today\n- [ ] Move it behind the queue\n- [ ] Leave it out of this release\n:::`;
   const plain = (i: number) => `${text(40, i)}.\n\n- ${text(9, i)}\n- ${text(12, i + 1)}\n\n${text(50, i + 2)}.`;
 
+  const step = (i: number) => `## Step ${i + 1}\n\n${text(420, i)}.\n\n${code(36, i)}\n\n${table(8)}\n\n${text(160, i + 3)}.`;
+  // The same messages in three lengths: how a cost grows with what is open.
+  const sized: Record<string, string> = {};
+  for (const n of [1000, 300, 100]) sized[`open${n}`] = await thread(`open${n}`, `Export rewrite, ${n} steps`, n, step);
   const spares: string[] = [];
   for (let i = 0; i < 6; i++) spares.push(await thread(`spare${i + 1}`, `Queue ${i + 1}: ${text(5, i)}`, 5, plain));
   const coordinator = await thread("coordinator", "Release desk", 400, (i) => (i % 5 === 2 ? `${plain(i)}\n\n${table(5)}` : plain(i)));
-  const heavy = await thread("heavy", "Billing rewrite, every step", 600, (i) => `## Step ${i + 1}\n\n${text(420, i)}.\n\n${code(36, i)}\n\n${table(8)}\n\n${text(160, i + 3)}.`);
+  const heavy = await thread("heavy", "Billing rewrite, every step", 600, step);
   const long = await thread("long", "Search index, a long talk", 120, (i) => (i % 6 === 1 ? `${plain(i)}\n\n${code(10, i)}` : plain(i)));
   const codeId = await thread("code", "Three files to read", 6, (i) => `${text(20, i)}.\n\n${code(60, i)}\n\n\`\`\`json\n${JSON.stringify({ queue: text(3, i), limits: [i, 2, 3] }, null, 2)}\n\`\`\`\n\n\`\`\`sh\nbun run build --filter ${i}\n\`\`\``);
   const pictures = await thread("pictures", "Checkout pages, redrawn", 6, plain, (i) => ({ images: i < 5 ? [shots[i]!] : shots.slice(5, 8) }));
@@ -91,5 +95,5 @@ export async function addThreads(manifest: PerfManifest): Promise<Threads> {
   const id = (n: string) => `coo_01KBZ0000000000000000000A${n}`;
   const managed = store.listRows().filter((row) => row.thread_id !== coordinator).slice(20, 80).map((row) => ({ thread_id: row.thread_id, how: "adopted", from_message_id: null, added_at: new Date().toISOString() }));
   writeFileSync(join(manifest.dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: [{ id: id("B"), thread_id: coordinator, created_at: new Date().toISOString(), name: "Release desk", managed }] }));
-  return { short, long, heavy, code: codeId, pictures, files, questions, coordinator, ...Object.fromEntries(spares.map((s, i) => [`spare${i + 1}`, s])) } as Threads;
+  return { short, long, heavy, code: codeId, pictures, files, questions, coordinator, ...sized, ...Object.fromEntries(spares.map((s, i) => [`spare${i + 1}`, s])) } as Threads;
 }

@@ -2,7 +2,7 @@
  * What a person does in the Inbox, timed on one or more builds in turn on this machine: README.md, "Actions".
  *
  *   bun scripts/inbox-perf/actions/run.ts --out <new folder> [--build label=<checkout>]... [--engine chromium|webkit] [--size computer|phone] [--slow 1]
- *     [--rounds 10] [--only send,open-heavy] [--trace] [--delay '<path>:<ms>'] [--prove]
+ *     [--rounds 10] [--only send,open-heavy] [--trace [--invalidations]] [--try name=<script.js>]... [--delay '<path>:<ms>'] [--prove]
  *
  * Each checkout is installed and has apps/inbox built. Every round starts each build's Inbox on its own fresh copy of one
  * world, so a thread sent to, archived or read in one round is as it was in the next. Prints the table, and writes
@@ -32,6 +32,7 @@ if (trace) mkdirSync(trace, { recursive: true });
 const [delayPath, delayMs] = flag("--delay")?.split(/:(?=\d+$)/) ?? [];
 const job = {
   threads: {} as Awaited<ReturnType<typeof addThreads>>, project: "", engine: flag("--engine") ?? "chromium", size: flag("--size") ?? "computer", slow: Number(flag("--slow") ?? 1), out, trace,
+  invalidations: args.includes("--invalidations"), tries: args.flatMap((arg, i) => (args[i - 1] === "--try" ? [{ name: arg.split("=")[0]!, code: readFileSync(resolve(arg.slice(arg.indexOf("=") + 1)), "utf8") }] : [])),
   only: flag("--only")?.split(","), ...(delayPath ? { delay: { path: delayPath, ms: Number(delayMs) } } : {}),
 };
 

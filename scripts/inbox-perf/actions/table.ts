@@ -12,7 +12,7 @@ type Step = (w: World) => Promise<void>;
 export interface Action {
   id: string;
   says: string;
-  group: "thread" | "back" | "send" | "views" | "sidebar" | "file" | "messages" | "scroll" | "row" | "search" | "compose" | "menu" | "place" | "window";
+  group: "thread" | "back" | "press" | "send" | "views" | "sidebar" | "file" | "messages" | "scroll" | "row" | "search" | "compose" | "menu" | "place" | "window";
   /** `fresh`: a page just loaded. A thread's kind: that thread open. */
   from: "fresh" | "list" | Kind;
   on?: "computer" | "phone";
@@ -77,6 +77,10 @@ export const ACTIONS: Action[] = [
   { id: "back-short", says: "Back to the list from a short thread", group: "back", from: "short", press: back, done: listShown },
   { id: "back-heavy", says: "Back to the list from the 3.6 MB thread", group: "back", from: "heavy", press: back, done: listShown },
   { id: "back-heavy-all", says: "Back from the 3.6 MB thread with every message open", group: "back", from: "heavy", ready: (w) => w.expandAll(), press: back, done: listShown },
+  ...([100, 300, 1000] as const).map((n): Action => ({ id: `back-open-${n}`, says: `Back from ${n} messages like those of the 3.6 MB thread, every one open`, group: "press", from: `open${n}`, ready: (w) => w.expandAll(), press: back, done: listShown })),
+  { id: "press-reply", says: "Reply, in the 3.6 MB thread with every message open", group: "press", from: "heavy", ready: (w) => w.expandAll(), press: click(".ib-pfoot [data-reply-button]"), done: shown(".ib-rbox textarea") },
+  { id: "press-fold", says: "Fold a message, in the 3.6 MB thread with every message open", group: "press", from: "heavy", ready: async (w) => { await w.expandAll(); await w.countOpen(); }, press: click("section.ib-pane .ib-message[data-open] [data-fold-head]"), done: "document.querySelectorAll('section.ib-pane .ib-message[data-open]').length < window.__open" },
+  { id: "press-menu", says: "The ⋯ menu, in the 3.6 MB thread with every message open", group: "press", from: "heavy", ready: (w) => w.expandAll(), press: click("section.ib-pane [data-thread-more]"), done: shown("[data-thread-menu]") },
   { id: "back-long-all", says: "Back from 120 messages, every one open", group: "back", from: "long", ready: (w) => w.expandAll(), press: back, done: listShown },
   { id: "back-coordinator", says: "Back to the Inbox from a coordinator's chat", group: "back", from: "coordinator", on: "computer", press: click(".ib-side [data-inbox-nav]"), done: listShown },
   { id: "back-many", says: "Back after 12 opens", group: "back", from: "list", ready: (w) => w.openMany(12), press: back, done: listShown },
