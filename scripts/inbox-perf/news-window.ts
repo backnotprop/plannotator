@@ -100,10 +100,11 @@ await page.call("Page.addScriptToEvaluateOnNewDocument", {
 const TAKE = `(() => {
   const log = window.__news, out = {};
   for (const [name, list] of Object.entries(log)) if (Array.isArray(list)) { out[name] = [...list]; list.length = 0; }
-  const timing = new Map(performance.getEntriesByType("resource").map((e) => [e.name, e]));
+  const timing = new Map();
+  for (const e of performance.getEntriesByType("resource")) timing.set(e.name, [...(timing.get(e.name) ?? []), e]);
   performance.clearResourceTimings();
   for (const r of out.reqs) {
-    const e = timing.get(r.href);
+    const e = timing.get(r.href)?.find((e) => e.startTime >= r.t - 1 && e.responseEnd <= (r.end ?? 0) + 1);
     if (e && r.end) Object.assign(r, { proto: e.nextHopProtocol, wait: e.requestStart - e.startTime, server: e.responseStart - e.requestStart, body: e.responseEnd - e.responseStart, main: r.head - Math.max(e.responseStart, r.t), wire: e.encodedBodySize });
     delete r.href;
   }

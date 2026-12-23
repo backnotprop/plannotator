@@ -174,6 +174,11 @@ const open = async (view: string, thread: string) => {
   await win("clear", { url: origin });
   await win("goto", { url: view === "thread" ? `${origin}/#thread=${thread}` : `${origin}/` });
   await win("wait", { code: `!!document.querySelector(".ib-lbody [data-thread-id]")`, ms: 45_000 });
+  if (has("--agents-in-view")) {
+    await win("wait", { code: `(() => { const s = document.querySelector("[data-agents-section]"); if (!s || !s.innerText.trim()) return false; s.scrollIntoView({ block: "start" }); const b = s.getBoundingClientRect(); return b.top >= 0 && b.top < innerHeight - 300; })()`, ms: 20_000 });
+    // At a list this long the section is held still under a pointer: none is there.
+    await Bun.sleep(1_000);
+  }
   if (view === "thread") await win("wait", { code: `!!document.querySelector('section.ib-pane[data-thread-id="${thread}"] .ib-body[data-message-id]')`, ms: 45_000 });
 };
 const whyFrom = () => (existsSync(why) ? readFileSync(why, "utf8").split("\n").filter(Boolean).length : 0);
