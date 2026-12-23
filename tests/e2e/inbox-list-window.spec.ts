@@ -1,16 +1,14 @@
 /**
- * A computer's list draws the rows on screen first (packages/inbox/components/phoneRowMount.tsx, `on` false): its
- * first rows, then the rest in the next tasks, the rest held by one block as tall as its rows until
- * they come. Against the compiled binary, a 1900 x 1000 window, 1,200 threads waiting on the person and 300 new ones,
- * in Chromium and WebKit (the `webkit` project of playwright.config.ts runs it too):
+ * A computer's list draws the rows on screen and a little past them (packages/inbox/listWindow/listWindow.tsx).
+ * Against the compiled binary, a 1900 x 1000 window, 1,200 threads waiting on the person and 300 new ones, in Chromium
+ * and WebKit (the `webkit` project of playwright.config.ts runs it too):
  *
- *  - from the first frame with rows the list is as tall as it ends (the scroll indicator as long), and its last row,
- *    far down, is there a moment later, with no block left;
- *  - a view scrolled to the middle at once stays where it is while the rows above them come in (Chromium's scroll anchoring, the driver's hold in WebKit);
+ *  - from the first frame the list is as tall as it stays, and it never holds more than a few screens of rows;
+ *  - a view thrown to the middle, or walked down, shows rows in every frame, never a blank;
  *  - a thread link to a row far down draws that row in the first frame, the open row in place;
- *  - End at once goes to the very last row; Select all at once picks every row.
+ *  - End goes to the very last row; Select all picks every row.
  *
- * The rules alone are the DOM test packages/inbox/phoneRowMount.test.tsx. Build the binary first (see inbox.spec.ts).
+ * Build the binary first (see inbox.spec.ts).
  */
 
 import { expect, test, type BrowserContext, type Page } from './inbox-test';
@@ -32,7 +30,7 @@ const QUESTION = ':::question\nShip this step now?\n- Yes\n- Next week\n:::';
 
 /** The store, written before the Inbox starts: the waiting threads' ids, newest first (the list's order). */
 function seedWorld(dataDir: string): string[] {
-  refuseRealDataDir(dataDir, 'tests/e2e/inbox-computer-list-fill.spec.ts');
+  refuseRealDataDir(dataDir, 'tests/e2e/inbox-list-window.spec.ts');
   let clock = Date.parse('2026-11-20T09:00:00Z');
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const projects = ['harbor', 'fern-api', 'quill-docs', 'ledger'].map((name, i) => store.ensureProject({ name, root: `/src/${i}/${name}` }));
@@ -48,6 +46,9 @@ function seedWorld(dataDir: string): string[] {
   return waiting;
 }
 
+/** Far more than the view (22 rows) and a screen each side, far less than the list. */
+const MOST_DRAWN = 120;
+
 let world: { url: string; waiting: string[] };
 let context: BrowserContext;
 let page: Page;
@@ -57,7 +58,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
-  const root = inboxScratch('plannotator-inbox-computer-list-fill-e2e-');
+  const root = inboxScratch('plannotator-inbox-list-window-e2e-');
   const scratch = scratchEnv(root, { home: root });
   const waiting = seedWorld(scratch.PLANNOTATOR_DATA_DIR);
   const env: Record<string, string> = {
@@ -74,25 +75,23 @@ test.beforeAll(async ({ browser }) => {
   rememberInboxOf(scratch.PLANNOTATOR_DATA_DIR);
   world = { url: started.stdout.trim().replace(/\/+$/, ''), waiting };
   context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, reducedMotion: 'reduce' });
-  // Each frame from the first with rows: the rows drawn, the blocks, the list's height, and (once set by a test) the
-  // top of the element it watches. The watch starts before the page's own scripts.
+  // Each frame from the first with rows: the rows drawn, the list's height, and whether the view shows a blank.
   await context.addInitScript(() => {
-    const w = window as unknown as { __fill: { rows: number; rests: number; height: number; watched: number | null; open: boolean; top: number; blank: boolean }[]; __watch: Element | null };
-    w.__fill = [];
-    w.__watch = null;
+    const w = window as unknown as { __frames: unknown[] };
+    w.__frames = [];
     const look = () => {
       const body = document.querySelector('.ib-listcol .ib-lbody');
       const rows = body ? body.querySelectorAll('.ib-group > [data-row]').length : 0;
       if (body && rows > 0) {
-        const watched = w.__watch && w.__watch.isConnected ? w.__watch.getBoundingClientRect().top : null;
+        const view = body.getBoundingClientRect();
         const link = /^#thread=(msg_[\w]+)/.exec(location.hash)?.[1];
-        const open = !!link && !!body.querySelector(`.ib-group > [data-row="${link}"]`);
-        // The view's middle shows no row, band or heading (a block, or nothing).
-        const box = body.getBoundingClientRect();
-        const blank = !document.elementFromPoint(box.left + 40, box.top + box.height / 2)?.closest('[data-row], .ib-band, [data-section-id] > :not([data-rows-rest])');
-        w.__fill.push({ rows, rests: body.querySelectorAll('[data-rows-rest]').length, height: body.scrollHeight, watched, open, top: body.scrollTop, blank });
+        const blank = [...body.querySelectorAll('.ib-gap')].some((gap) => {
+          const box = gap.getBoundingClientRect();
+          return Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top) > 1;
+        });
+        w.__frames.push({ rows, height: body.scrollHeight, open: !!link && !!body.querySelector(`.ib-group > [data-row="${link}"]`), top: body.scrollTop, blank });
       }
-      if (w.__fill.length < 600) requestAnimationFrame(look);
+      if (w.__frames.length < 900) requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
   });
@@ -107,10 +106,10 @@ test.afterAll(async () => {
   }
 });
 
-type Frame = { rows: number; rests: number; height: number; watched: number | null; open: boolean; top: number; blank: boolean };
-const frames = () => page.evaluate(() => (window as unknown as { __fill: Frame[] }).__fill);
+type Frame = { rows: number; height: number; open: boolean; top: number; blank: boolean };
+const frames = () => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames);
 const body = () => page.locator('.ib-listcol .ib-lbody');
-const filled = () => expect.poll(() => body().evaluate((el) => el.querySelectorAll('[data-rows-rest]').length), { timeout: 15_000 }).toBe(0);
+const rested = () => page.waitForTimeout(400);
 /** Opens the Inbox fresh at `hash`, and waits for its first rows. */
 async function open(hash = '') {
   await page.goto('about:blank');
@@ -118,67 +117,52 @@ async function open(hash = '') {
   await expect(body().locator('.ib-group > [data-row]').first()).toBeVisible({ timeout: 30_000 });
 }
 
-test('the first frame with rows is as tall as the list ends, and every row comes a moment later', async () => {
+test('the list is as tall in its first frame as it stays, and holds a few screens of rows', async () => {
   await open();
-  await filled();
+  await rested();
   const seen = await frames();
-  // Drawn in part at first (with a block for the rest), then whole.
-  expect(seen[0]!.rows).toBeLessThan(WAITING + NEW);
-  expect(seen[0]!.rests).toBeGreaterThan(0);
   const end = seen[seen.length - 1]!;
-  expect(end.rows).toBe(WAITING + NEW);
-  // The indicator: every frame's list height within half a row (25 px) of the end's, out of about 75,000 px.
+  expect(end.height).toBeGreaterThan(40 * (WAITING + NEW));
+  // Within half a row (25 px), out of about 66,000 px.
   for (const f of seen) expect(Math.abs(f.height - end.height)).toBeLessThanOrEqual(25);
-  await expect(body().locator(`[data-row="${world.waiting[WAITING - 1]}"]`)).toHaveCount(1);
+  expect(Math.max(...seen.map((f) => f.rows))).toBeLessThan(MOST_DRAWN);
 });
 
-test('a view scrolled to the middle at once shows rows in its first frame there, and they stay where they are while the rest come in', async () => {
+test('thrown to the middle, then walked down, the view shows rows in every frame', async () => {
   await open();
-  // At once, while the rows are coming: half way down. The scroll draws the rows it reaches before its frame paints.
-  const rests = await body().evaluate((el) => {
+  const tops = await body().evaluate(async (el) => {
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    const at: number[] = [];
     el.scrollTop = el.scrollHeight / 2;
-    return el.querySelectorAll('[data-rows-rest]').length;
+    for (let i = 0; i < 60; i++) {
+      await frame();
+      at.push(el.scrollTop);
+      el.scrollTop += el.clientHeight / 2;
+    }
+    return at;
   });
-  expect(rests).toBeGreaterThan(0);
-  // The row then in the view's middle is watched.
-  const row = await body().evaluate(async (el) => {
-    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-    const box = el.getBoundingClientRect();
-    const at = document.elementFromPoint(box.left + 40, box.top + box.height / 2)?.closest('.ib-group > [data-row]') ?? null;
-    (window as unknown as { __watch: Element | null }).__watch = at;
-    return at ? { id: at.getAttribute('data-row'), top: at.getBoundingClientRect().top } : null;
-  });
-  expect(row).not.toBeNull();
-  await filled();
-  const seen = await frames();
-  // Every frame painted with the view down there showed a row in its middle, never a block.
-  const down = seen.filter((f) => f.top > 0);
-  expect(down.length).toBeGreaterThan(0);
+  expect(tops[tops.length - 1]! - tops[0]!).toBeGreaterThan(10_000);
+  const down = (await frames()).filter((f) => f.top > 0);
+  expect(down.length).toBeGreaterThan(30);
   expect(down.filter((f) => f.blank)).toEqual([]);
-  // The row watched never moved, frame by frame, while the rest came in (on a fast machine, in a frame or two).
-  const tops = [row!.top, ...seen.map((f) => f.watched).filter((t): t is number => t !== null)];
-  expect(tops.length).toBeGreaterThan(1);
-  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+  expect(Math.max(...down.map((f) => f.rows))).toBeLessThan(MOST_DRAWN);
 });
 
 test('a thread link to a row far down draws that row in the first frame', async () => {
   const far = world.waiting[900]!;
   await open(`#thread=${far}`);
   await expect(page.locator(`section.ib-pane[data-thread-id="${far}"]`)).toBeVisible({ timeout: 15_000 });
-  await filled();
-  const seen = await frames();
-  expect(seen[0]!.rows).toBeLessThan(WAITING + NEW);
-  expect(seen[0]!.open).toBe(true);
+  expect((await frames())[0]!.open).toBe(true);
 });
 
-test('End at once goes to the very last row; Select all at once picks every row', async () => {
+test('End goes to the very last row; Select all picks every row', async () => {
   await open();
   const firstRow = body().locator('.ib-group > [data-row] [data-thread-id]').first();
   await firstRow.focus();
   await page.keyboard.press('End');
-  await filled();
   const lastId = await body().evaluate((el) => [...el.querySelectorAll('.ib-group > [data-row]')].pop()!.getAttribute('data-row'));
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-thread-id') ?? null), { timeout: 15_000 }).toBe(lastId);
+  await expect(body().locator(`[data-row="${lastId}"]`)).toBeInViewport();
   await open();
   await firstRow.click({ modifiers: ['ControlOrMeta'] });
   await page.locator('[data-pick-bar] [aria-label="Select all"]').click();
