@@ -349,6 +349,11 @@ test('only late repeats of a held page key are dropped, and only the list’s ow
   // Space on a row is its button's.
   await rested();
   expect(await late(row, ' ', true)).toEqual(nothing);
+  await page.locator(row).first().click({ button: 'right' });
+  await expect(page.locator('[role="menu"]')).toHaveCount(1);
+  expect(await late('[role="menu"]', 'PageDown', true)).toEqual(nothing);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[role="menu"]')).toHaveCount(0);
   await page.locator(row).first().click();
   const pane = 'section.ib-pane[data-thread-id]';
   await expect(page.locator(pane)).toHaveCount(1);
@@ -359,16 +364,17 @@ test('only late repeats of a held page key are dropped, and only the list’s ow
   expect(await late('body', 'PageDown', true)).toEqual(nothing);
 });
 
-test('End and Home with the list itself focused go there at once, with rows in every frame', async () => {
+test('End and Home with the list itself focused, and Cmd with ↓ and ↑, go there at once, with rows in every frame', async () => {
   await open();
   await focusList();
   await rested();
-  for (const key of ['End', 'Home']) {
+  for (const key of ['End', 'Home', 'Meta+ArrowDown', 'Meta+ArrowUp']) {
+    const up = key === 'Home' || key === 'Meta+ArrowUp';
     await page.evaluate(() => void ((window as unknown as { __frames: unknown[] }).__frames.length = 0));
     await page.keyboard.press(key);
     await rested();
     expect((await frames()).filter((f) => f.blank), key).toEqual([]);
-    const left = await body().evaluate((el, key) => (key === 'Home' ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop), key);
+    const left = await body().evaluate((el, up) => (up ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop), up);
     expect(left, key).toBeLessThanOrEqual(1);
   }
 });
