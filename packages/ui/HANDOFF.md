@@ -3928,4 +3928,5 @@ Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block
 
 - Only for a host that passes both `deferOffscreenCodeHighlight` and `codeHighlightWorker`. Before, a fence near the screen whose markup was not back was tokenized on the page; now it shows its plain text (same characters, same lines) until the worker answers. **The worker must always answer**: a promise that never settles leaves the fence plain; `null` has the page highlight it.
 - Markup made once is kept (200 fences, 2 million characters, least recently used out first), so a fence drawn again is never plain. While a fence's text grows or its theme changes, the text that did not change keeps its colours until the new ones are in.
-- A swap waits while the person selects or presses in the fence.
+- A swap waits while the person selects or presses in the fence, or has a comment box or toolbar open on it.
+- Every comment highlight inside a fence is put back after a swap by `hooks/useCodeMarksAcrossSwaps`, also one a restore painted by its text search. A new comment inside a fence is saved with `startMeta`/`endMeta` counted from the `<code>` element instead of a token's `<span>` (same shape; comments saved before restore as they did).

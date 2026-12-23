@@ -430,6 +430,23 @@ describe.if(hasDom)('deferOffscreenCodeHighlight', () => {
     expect(el.innerHTML).toBe(markupFor('const themed = 1;', OTHER_THEME));
   });
 
+  test('a new theme that cannot be loaded leaves plain text, not the old colours', async () => {
+    const pierre = {
+      ...fakePierre,
+      getSharedHighlighter: ({ themes }: { themes: string[] }) => (themes[0] === THEME ? Promise.resolve() : Promise.reject(new Error('no theme'))),
+    } as unknown as typeof import('@pierre/diffs');
+    __setCodeHighlightModuleForTests(pierre);
+    await ensureHighlight(LANG, THEME);
+    setDeferOffscreenCodeHighlight(true);
+    const el = fence(50);
+    applyHighlight(el, 'const themed = 1;', LANG, THEME);
+    layoutNotice();
+    expect(el.innerHTML).toBe(markupFor('const themed = 1;'));
+    applyHighlight(el, 'const themed = 1;', LANG, OTHER_THEME);
+    await tick();
+    expect(el.innerHTML).toBe('const themed = 1;');
+  });
+
   test('a fence that loses its language while waiting stays plain', () => {
     setDeferOffscreenCodeHighlight(true);
     const el = fence(screen() * 6);

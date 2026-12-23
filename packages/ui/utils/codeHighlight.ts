@@ -400,6 +400,13 @@ function writeInterim(el: HTMLElement, fence: Fence): void {
     .join('\n');
 }
 
+/** `fence` gets no colours: `el` shows its text, not the ones `writeInterim` left. */
+function writeUncoloured(el: HTMLElement, fence: Fence): void {
+  if (!coloured.delete(el)) return;
+  el.textContent = fence.code;
+  notifyHighlightSwap(el);
+}
+
 /** What the person is pressing: a swap under the pointer would move where the selection they start begins. */
 let pressed: Node | null = null;
 /** Fences with something open on their text, once per holder. */
@@ -459,7 +466,7 @@ function highlightPending(el: HTMLElement, job: PendingHighlight): void {
   let html = job.html ?? null;
   if (html === null) {
     html = highlightToHtml(job.code, job.lang, job.theme);
-    if (html === null) return;
+    if (html === null) return writeUncoloured(el, job);
     keepMade(job, html);
   }
   writeColoured(el, job, html);
@@ -667,7 +674,9 @@ export function applyHighlight(
     if (pierre && ready.has(pairKey(grammar, theme))) waitForView(el, job);
     else
       void ensureHighlight(grammar, theme).then((ok) => {
-        if (ok && renderSeq.get(el) === seq && el.isConnected) waitForView(el, job);
+        if (renderSeq.get(el) !== seq || !el.isConnected) return;
+        if (ok) waitForView(el, job);
+        else writeUncoloured(el, job);
       });
     return;
   }
