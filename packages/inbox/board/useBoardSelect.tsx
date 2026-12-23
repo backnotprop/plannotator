@@ -72,6 +72,8 @@ export interface BoardSelectInput {
   layout: BoardColumnsLayout;
   /** Put this Inbox's cards (in the state the column counts as) in one of the person's columns: the column they are in now, null when that failed. */
   onPlace: (ids: readonly string[], lane: string) => Promise<InboxBoardColumn | null>;
+  /** A card given and not picked up is taken back before it leaves In progress; false when its agent has it. */
+  takeBackFirst: (card: InboxCardWire) => Promise<boolean>;
 }
 
 export interface BoardSelect {
@@ -188,6 +190,7 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     }
     setBusy(true);
     try {
+      if (column !== 'in_progress' && (await Promise.all(asked.map(input.takeBackFirst))).includes(false)) return;
       const { cards: after, error, held } = await sendCardMoves(
         asked.map((card) => ({ card: card.id, column })),
         machine,

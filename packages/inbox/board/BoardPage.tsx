@@ -293,19 +293,22 @@ export function BoardPage(props: BoardPageProps) {
     if (!moves) return setFailed(`“${card.title}” did not move. Try again.`);
     setFailed(`“${card.title}” moved to ${columns.layout.columns.find((c) => c.counts_as === lane.counts_as)?.name ?? lane.name}, not ${lane.name}. Try again.`);
   };
+  /** Its agent has not picked it up: it is taken back before it moves away, so nobody starts on it. False when it stays. */
+  const takeBackFirst = async (card: InboxCardWire): Promise<boolean> => {
+    if (!card.sent || states.of(card)?.kind !== 'waiting' || !gives.places.takes(farMachine(card))) return true;
+    try {
+      await cardApi.unsend(card.id, card.sent.at);
+      return true;
+    } catch (cause) {
+      props.onChanged();
+      setFailed(cause instanceof InboxApiError && cause.code === 'agent_has_it' ? `“${card.title}” did not move: its agent has it already.` : `“${card.title}” did not move. Try again.`);
+      return false;
+    }
+  };
   const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false, name?: string, from?: string): Promise<InboxCardWire | null> => {
     setFailed(null);
-    // Its agent has not picked it up: it is taken back first, so nobody starts on a card the person moved away.
     const leaves = change.op === 'drop' || (change.op === 'move' && change.column !== 'in_progress');
-    if (leaves && card.sent && states.of(card)?.kind === 'waiting' && gives.places.takes(farMachine(card))) {
-      try {
-        await cardApi.unsend(card.id, card.sent.at);
-      } catch (cause) {
-        props.onChanged();
-        setFailed(cause instanceof InboxApiError && cause.code === 'agent_has_it' ? `“${card.title}” did not move: its agent has it already.` : `“${card.title}” did not move. Try again.`);
-        return null;
-      }
-    }
+    if (leaves && !(await takeBackFirst(card))) return null;
     const moved = await props.onMove(card, change);
     if (moved === 'held') return null;
     if (!moved) {
@@ -560,6 +563,7 @@ export function BoardPage(props: BoardPageProps) {
     onToast: props.onToast,
     layout: columns.layout,
     onPlace: columns.place,
+    takeBackFirst,
   });
   const common: CardCommon = {
     picks: select.picks,
