@@ -124,6 +124,9 @@ interface UseAIChatOptions {
   /** Opt into tab-scoped reload persistence. Pass null until the server's
    * identity is known; hosts that omit it keep the in-memory chat behavior. */
   storageKey?: string | null;
+  /** This chat's own wire, in place of the module's (`setAITransport`): the Inbox's side chat of a thread on another
+   * computer asks that computer. Read at call time. */
+  transport?: AITransport | null;
 }
 
 /** `line 41` / `lines 41–44` (the export's spelling) for a selection's
@@ -274,9 +277,9 @@ export const resetAITransport = (): void => {
  * ask() relies on this resolving. Single-sourced so every abort call site stays
  * hardened. Reads `aiTransport` at call time so a late override is honored.
  */
-function safeAbort(sessionId: string, reason?: 'supersede'): Promise<unknown> {
+function safeAbort(sessionId: string, reason?: 'supersede', transport: AITransport = aiTransport): Promise<unknown> {
   return Promise.resolve()
-    .then(() => aiTransport.abort({ sessionId, ...(reason && { reason }) }))
+    .then(() => transport.abort({ sessionId, ...(reason && { reason }) }))
     .catch(() => {});
 }
 
@@ -288,7 +291,11 @@ export function useAIChat({
   buildPrompt = buildDefaultPrompt,
   threadTitle = 'Chat',
   storageKey = null,
+  transport = null,
 }: UseAIChatOptions) {
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
+  const wire = (): AITransport => transportRef.current ?? aiTransport;
   const restoredRef = useRef<AIChatSnapshot | null>(null);
   const [thread, setThread] = useState<AIChatThread>(() => {
     restoredRef.current = readAIChatSnapshot(storageKey);
@@ -335,7 +342,7 @@ export function useAIChat({
     const requestId = ++createRequestRef.current;
     setIsCreatingSession(true);
     try {
-      const res = await aiTransport.session(providerOverride ? {
+      const res = await wire().session(providerOverride ? {
         context,
         providerId: providerOverride,
       } : {
@@ -352,7 +359,7 @@ export function useAIChat({
 
       const data = await res.json() as { sessionId: string };
       if (signal.aborted || epoch !== sessionEpochRef.current) {
-        void safeAbort(data.sessionId); // fire-and-forget cleanup of the orphaned session
+        void safeAbort(data.sessionId, undefined, wire()); // fire-and-forget cleanup of the orphaned session
         throw createAbortError('AI session creation was superseded');
       }
       setSessionId(data.sessionId);
@@ -370,7 +377,7 @@ export function useAIChat({
   const postServerAbort = useCallback((reason?: 'supersede'): Promise<unknown> => {
     const sessionId = sessionIdRef.current; // capture the session being aborted now
     if (!sessionId) return Promise.resolve();
-    return safeAbort(sessionId, reason);
+    return safeAbort(sessionId, reason, wire());
   }, []);
 
   // The params each question was asked with, so a busy answer can be
@@ -478,7 +485,7 @@ export function useAIChat({
           }
         }
       };
-      const sendQuery = (sessionId: string) => aiTransport.query({
+      const sendQuery = (sessionId: string) => wire().query({
         sessionId,
         prompt: fullPrompt,
         ...(params.contextUpdate && { contextUpdate: params.contextUpdate }),
@@ -708,7 +715,7 @@ export function useAIChat({
       prev.map(p => p.requestId === requestId ? { ...p, decided: allow ? 'allow' : 'deny' } : p)
     );
 
-    aiTransport.permission({
+    wire().permission({
       sessionId: sessionIdRef.current,
       requestId,
       allow,

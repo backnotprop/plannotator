@@ -3,7 +3,7 @@
  *
  * What regresses: counting days in UTC instead of the person's local day; a day with one send counting; Inbox notes
  * (an ack, a skip line), a routine's run dividers or an agent's words counting as sends; someone already here not
- * qualifying from their history; any skip condition (Windows, Routines decided on or off, a routine made, launches
+ * qualifying from their history; any skip condition (Routines decided on or off, a routine made, launches
  * off) letting it through; the store walked when a cheaper fact already said no, under its tenure, or again after three
  * good days were found; it showing inside the line's gap after another dialog (a dialog, the agent note, a tip, the
  * star ask) or anything else showing inside the gap after it; a day of its own coming back (the owner, 2026-11-17:
@@ -68,17 +68,16 @@ describe("three good days of sends", () => {
 
 describe("who: each skip condition", () => {
   const good = [local(1, 9), local(1, 10), local(2, 9), local(2, 10), local(3, 9), local(3, 10)];
-  const facts = (over: Partial<RoutinesIntroFacts> = {}): RoutinesIntroFacts => ({ supported: true, saved: () => undefined, routineMade: () => false, launchOn: () => true, goodDays: () => routinesIntroGoodDays(good), ...over });
+  const facts = (over: Partial<RoutinesIntroFacts> = {}): RoutinesIntroFacts => ({ saved: () => undefined, routineMade: () => false, launchOn: () => true, goodDays: () => routinesIntroGoodDays(good), ...over });
   const walked = () => {
     throw new Error("walked the store");
   };
 
-  test("open: offered here, never decided, no routine, launches on, three good days", () => {
+  test("open: never decided, no routine, launches on, three good days", () => {
     expect(routinesIntroOpen(facts())).toBe(true);
   });
 
   for (const [name, over] of [
-    ["Routines are not offered here (Windows)", { supported: false }],
     ["Routines turned on", { saved: () => true }],
     ["Routines turned off by the person", { saved: () => false }],
     ["a routine exists (or existed)", { routineMade: () => true }],

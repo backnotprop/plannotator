@@ -221,10 +221,10 @@ describe('the picker takes this verdict', () => {
     expect(docsOnly(base, git('rev-parse', 'HEAD'), dir)).toBe(false);
   });
 
-  test('Gitleaks always runs, docs only or not', () => {
+  test('Gitleaks runs on every change, docs only or not; only a draft PR skips it', () => {
     const gitleaks = jobsOf('.github/workflows/security.yml').gitleaks!;
-    expect(gitleaks.if).toBeUndefined();
-    expect(gitleaks.needs).toBeUndefined();
+    expect(gitleaks.needs).toBe('changes');
+    expect(gitleaks.if).toBe("${{ !cancelled() && needs.changes.outputs.draft != 'true' }}");
   });
 });
 

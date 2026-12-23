@@ -3,9 +3,11 @@
  * thin rail, built from the model alone (`@plannotator/shared/inbox/thread-pane`). An item of Waiting on you or Decided
  * is a button that takes the person to its card in the thread (the thread's own `jumpTo`).
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useState } from 'react';
 import type { ThreadPaneAgent, ThreadPaneAnswer, ThreadPaneCardTarget, ThreadPaneChecklist, ThreadPaneDecision, ThreadPaneWaitingItem } from '@plannotator/shared/inbox/thread-pane';
 import { agentName, clockTime, dayWords, fullTime, plural, shortTime, whenTime } from '../format';
+import { plainLabel } from '../folding';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { shownCount } from '../components/RowBadge';
@@ -93,9 +95,9 @@ function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string
             </span>
             <span className="ib-tp-main">
               <span className="ib-tp-line">
-                <button type="button" className="ib-tp-donebtn" aria-expanded={doneOpen} onClick={() => setDoneOpen((was) => !was)} data-thread-pane-done="">
+                <button type="button" className="ib-tp-donebtn" data-fold-row="" aria-expanded={doneOpen} onClick={() => setDoneOpen((was) => !was)} data-thread-pane-done="">
                   {doneWords}
-                  <Icon name={doneOpen ? 'chevU' : 'chevD'} size={13} />
+                  <FoldChev open={doneOpen} />
                 </button>
                 {last && <When at={list.lastDoneAt!} words={`last ${last}`} />}
               </span>
@@ -132,7 +134,7 @@ export function WaitingTab({ items, onJump }: { items: readonly ThreadPaneWaitin
             </span>
             <span className="ib-tp-main">
               <span className="ib-tp-prompt" dir="auto">
-                {item.prompt}
+                {plainLabel(item.prompt)}
               </span>
               <span className="ib-tp-meta">
                 {item.stopped !== null && (
@@ -165,11 +167,14 @@ export function WaitingTab({ items, onJump }: { items: readonly ThreadPaneWaitin
 
 // ── Decided ──
 
-/** The answer's words: the main line, a second quiet line (a note beside choices, or Skip's), and whether it came from a reply. */
+/**
+ * The answer's words: the main line, a second quiet line (a note beside choices, or Skip's), and whether it came from a
+ * reply. A picked label reads as its plain words (`plainLabel`), as the prompts here do.
+ */
 export function answerWords(answer: ThreadPaneAnswer): { main: string; aside: string | null; fromReply: boolean } {
   if (answer.kind === 'in_reply') return { main: answer.quote, aside: null, fromReply: true };
   if (answer.kind === 'skipped') return { main: 'Skipped', aside: answer.note, fromReply: false };
-  const picked = [...answer.selected, ...(answer.other ? [answer.other] : [])].join(', ');
+  const picked = [...answer.selected.map(plainLabel), ...(answer.other ? [answer.other] : [])].join(', ');
   const main = answer.text || picked;
   return main ? { main, aside: answer.note, fromReply: false } : { main: answer.note ?? '', aside: null, fromReply: false };
 }
@@ -200,7 +205,7 @@ export function DecidedTab({ items, onJump }: { items: readonly ThreadPaneDecisi
                     </span>
                     <span className="ib-tp-main">
                       <span className="ib-tp-q" dir="auto">
-                        {item.prompt}
+                        {plainLabel(item.prompt)}
                       </span>
                       <span className={`ib-tp-a${item.answer.kind === 'skipped' ? ' ib-tp-askip' : ''}`} dir="auto">
                         {words.fromReply ? `“${words.main}”` : words.main}

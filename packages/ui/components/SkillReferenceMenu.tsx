@@ -313,7 +313,7 @@ export const HumanOnlySkillNotice: React.FC<HumanOnlySkillNoticeProps> = ({ skil
   const names = skills.map((s) => s.name).join(', ');
   return (
     <details data-skill-human-only-notice="true" className="group mt-1 px-1">
-      <summary className="list-none [&::-webkit-details-marker]:hidden inline-flex cursor-pointer select-none items-center gap-1 rounded text-[10px] text-muted-foreground/80 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+      <summary data-fold-row="" className="list-none [&::-webkit-details-marker]:hidden inline-flex cursor-pointer select-none items-center gap-1 rounded text-[10px] text-muted-foreground/80 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
         <DisclosureChevron />
         Includes skill instructions
       </summary>
@@ -334,9 +334,10 @@ export const HumanOnlySkillNotice: React.FC<HumanOnlySkillNoticeProps> = ({ skil
   );
 };
 
+/** In the Inbox, `ib-fold-chev` puts it after the words, shown on hover (inbox.css), as every fold there. */
 const DisclosureChevron: React.FC = () => (
   <svg
-    className="w-2.5 h-2.5 shrink-0 transition-transform group-open:rotate-90"
+    className="ib-fold-chev w-2.5 h-2.5 shrink-0 transition-transform group-open:rotate-90"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"

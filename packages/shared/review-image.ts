@@ -22,11 +22,11 @@ import {
   type PatchFileEntry,
   type ReviewGitRuntime,
   findPatchFileEntry,
+  imagePatchFileEntries,
   readDiffSideBytes,
   validateFilePath,
 } from "./review-core";
 export { createLocalLfsImageReader } from "./review-lfs";
-import { parseDiffToFiles } from "@plannotator/core/diff-files";
 
 export const REVIEW_IMAGE_ENDPOINT = "/api/review-image";
 
@@ -707,10 +707,12 @@ const isLfsImageEntry = (entry: PatchFileEntry): boolean =>
   && (isReviewImagePath(entry.newPath) || isReviewImagePath(entry.oldPath));
 
 function eligibleImageEntries(patch: string, lfs: boolean): PatchFileEntry[] {
-  return parseDiffToFiles(patch)
-    .map((file) => findPatchFileEntry(patch, file.path))
-    .filter((entry): entry is PatchFileEntry => !!entry && (entry.lfsPointers ? lfs && isLfsImageEntry(entry) : isEligibleEntry(entry)))
-    .slice(0, MAX_REVIEW_IMAGE_SIZE_FILES);
+  const entries: PatchFileEntry[] = [];
+  for (const entry of imagePatchFileEntries(patch)) {
+    if (entry.lfsPointers ? lfs && isLfsImageEntry(entry) : isEligibleEntry(entry)) entries.push(entry);
+    if (entries.length === MAX_REVIEW_IMAGE_SIZE_FILES) break;
+  }
+  return entries;
 }
 
 /** Reads every eligible entry's sizes; each entry is written into `sizes` as soon as its own reads finish. */

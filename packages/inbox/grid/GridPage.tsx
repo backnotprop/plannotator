@@ -18,6 +18,7 @@
  * bold stays bold while the person reads it; a sitting begins when the page opens, or when the tab shows again after
  * five minutes away. What it shows is sent as seen (gridSeen.ts).
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { countUsage } from '../usageApi';
@@ -29,14 +30,12 @@ import { useListModel } from '../data/queries/list';
 import { useInboxAgents } from '../agentsList';
 import { useSessionLabels } from '../sessionLabels';
 import { machinesModel } from '../machines';
-import { writeRoute } from '../app/writeRoute';
 import { tabShown } from '../data/shownPoll';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { useTouchScreen } from '../phone';
-import { Icon } from '../icons';
 import { gridClockOf, gridRows, gridThreads } from './gridInput';
 import { useGridSeen } from './gridSeen';
-import { gridShown, useGridOn } from './gridOn';
+import { gridShown } from './gridOn';
 import { useGridHidden } from './gridHide';
 import { gridLineMatches, gridPickCount, NO_GRID_FILTER, type GridFilter } from './gridFilter';
 import { GridFilterButton } from './GridFilterButton';
@@ -47,7 +46,6 @@ import { GridPickBar, GridPickSheet, useGridPicks } from './gridPicks';
 import type { BulkWrites } from '../bulkWrites';
 import type { PickPress } from '../rowPicks';
 
-export { useGridOn };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hm = (ms: number) => clockTime(ms);
@@ -83,19 +81,7 @@ function useClock(): { now: number; sitting: number } {
   return { now, sitting };
 }
 
-/**
- * `outbox`: the writes this Inbox holds for other machines (App's), so a held nudge reads as nudged in every window.
- * `bulk`: the list's picks' writes (bulkWrites.ts), whose toast and Undo the picks' Nudge uses; absent, no Nudge there.
- */
-export function GridRoute({ on, settingsKnown, phone, outbox, bulk, onOpen }: { on: boolean; settingsKnown: boolean; phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
-  useEffect(() => {
-    if (settingsKnown && !on) writeRoute({ page: 'inbox', project: null, thread: null }, { replace: true });
-  }, [settingsKnown, on]);
-  if (!on) return <section className="ib-dpage" aria-busy={!settingsKnown || undefined} data-grid-waiting="" />;
-  return <GridPage phone={phone} outbox={outbox} bulk={bulk} onOpen={onOpen} />;
-}
-
-function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
+export function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
   // The anonymous usage totals: Grid was opened (usageApi.ts).
   useEffect(() => countUsage('inbox.grid.opened'), []);
   const list = useListModel(useQueryClient());
@@ -247,7 +233,7 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
         <GridPickBar {...pickBar} drawn={drawn} phone={phone} />
       ) : (
         <div className="ib-dh ib-grid-h">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 tabIndex={-1}>Grid</h1>
           {!phone && <GridCounts counts={counts} />}
           <span className="ib-grid-clock">{`${day(now)} ${hm(now)}`}</span>
@@ -276,8 +262,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
               </h2>
               {lines.slice(0, cut).map(lineOf)}
               {cut < lines.length && (
-                <button type="button" className="ib-grid-door" onClick={() => setMore((was) => new Set([...was, id]))}>
-                  {lines.length - cut} more <Icon name="chevR" />
+                <button type="button" className="ib-grid-door" data-fold-row="" onClick={() => setMore((was) => new Set([...was, id]))}>
+                  {lines.length - cut} more <FoldChev />
                 </button>
               )}
             </div>
@@ -295,8 +281,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
       </div>
       {shownEarlier.length > 0 && (
         <div className="ib-grid-earlier" data-grid-earlier="">
-          <button type="button" className="ib-grid-door" aria-expanded={earlierShown} onClick={earlierDoor}>
-            Earlier <Icon name={earlierShown ? 'chevD' : 'chevR'} />
+          <button type="button" className="ib-grid-door" data-fold-row="" aria-expanded={earlierShown} onClick={earlierDoor}>
+            Earlier <FoldChev open={earlierShown} />
           </button>
           {earlierShown && (
             <div className="ib-grid-list" role="list" aria-label="Earlier">
@@ -308,8 +294,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
       {model && model.hidden.length > 0 && (
         // What the person hid (gridHide.ts): only counted here, each with Unhide once opened. Never seen, never filtered.
         <div className="ib-grid-earlier" data-grid-hidden="">
-          <button type="button" className="ib-grid-door" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen((was) => !was)}>
-            Hidden {model.hidden.length} <Icon name={hiddenOpen ? 'chevD' : 'chevR'} />
+          <button type="button" className="ib-grid-door" data-fold-row="" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen((was) => !was)}>
+            Hidden {model.hidden.length} <FoldChev open={hiddenOpen} />
           </button>
           {hiddenOpen && (
             <div className="ib-grid-list" role="list" aria-label="Hidden">

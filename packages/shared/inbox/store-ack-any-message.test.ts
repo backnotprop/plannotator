@@ -45,8 +45,8 @@ describe("a reaction on any agent message", () => {
   test("an earlier message takes one: no Mark read, and it is sent after its window even though the agent wrote again", () => {
     const { store, clock, first, later } = setup();
     later("Tagged quill-docs 0.4.");
-    const { thread } = store.ackMessage(first.id, true, { emoji: "🎉", label: "Ship it" });
-    expect(store.message(first.id)!.ack).toMatchObject({ standalone: true, read_seq: null, made_read: false, reaction: { emoji: "🎉", label: "Ship it" } });
+    const { thread } = store.ackMessage(first.id, true, { emoji: "🎉", label: "Well done" });
+    expect(store.message(first.id)!.ack).toMatchObject({ standalone: true, read_seq: null, made_read: false, reaction: { emoji: "🎉", label: "Well done" } });
     expect(store.message(first.id)!.person_read_seq ?? null).toBeNull();
     expect(thread.read_at ?? null).toBeNull();
     expect(thread.ack).toBeNull();
@@ -58,7 +58,7 @@ describe("a reaction on any agent message", () => {
     expect(settled!.ack!.not_sent ?? null).toBeNull();
     const note = store.message(settled!.ack!.note_id!)!;
     // The agent's words are the same as for any reaction.
-    expect(note.body).toBe(`The person reacted 🎉 Ship it to your message (${first.id}).`);
+    expect(note.body).toBe(`The person reacted 🎉 Well done to your message (${first.id}).`);
     expect(store.pendingReplies("ses_a").map((m) => m.id)).toEqual([note.id]);
   });
 

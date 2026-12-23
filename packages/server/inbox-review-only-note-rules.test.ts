@@ -22,6 +22,8 @@ import { addInboxNote, INBOX_NOTE_BLOCK, inboxNoteBlockFor, inboxNoteBlockWith, 
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { createReviewOnly } from "./inbox-review-only";
 import { createAgentNotes } from "./inbox-review-only-notes";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const RULES = "Ask me before you delete any file.\nKeep messages under ten lines.";
 const OTHER = "Only message me when you are blocked or done.";

@@ -18,14 +18,23 @@ import type { IndexedQuestion, QuestionAnswer } from '@plannotator/core/question
 import { QuestionFootProvider, type QuestionFootTools } from '@plannotator/ui/components/QuestionFoot';
 import { inboxDontAskAnswered, inboxDontAskDraft } from '@plannotator/core/inbox-questions';
 import { post } from '../api';
-import { inboxUrl, machineOf } from '../inboxUrl';
+import { linkedMachineFacts, machineOf, messageUrl, selfMachineId } from '../inboxUrl';
+import { INBOX_RULES_MARK } from '@plannotator/core/inbox-types';
 import { Tip } from './Tip';
+import { QuestionMessageContext } from '../questionUploads';
 
 type Press = { on: boolean } | { rule: string } | { undo: true };
 
-/** The window's press: the question as the Inbox now has it. */
+/** The window's press, on the machine that owns the message: the question as that Inbox now has it. */
 export const pressDontAsk = (messageId: string, key: string, press: Press) =>
-  post<{ question: InboxQuestion }>(inboxUrl(`/messages/${encodeURIComponent(messageId)}/questions/${encodeURIComponent(key)}/dont-ask`), press);
+  post<{ question: InboxQuestion }>(messageUrl(messageId, `/questions/${encodeURIComponent(key)}/dont-ask`), press);
+
+/** Whether the machine that owns this message takes "Don't ask again" (this one; a linked one once it says `rules`). */
+export function dontAskServedFor(messageId: string): boolean {
+  const machine = machineOf(messageId);
+  if (!machine || machine === selfMachineId()) return true;
+  return linkedMachineFacts(machine)?.marks.includes(INBOX_RULES_MARK) ?? false;
+}
 
 /** The note's field, as ui's card draws it. */
 const FIELD =
@@ -238,14 +247,18 @@ export function useDontAsk(message: InboxMessageWire, on: boolean): { tools: Que
 export const DontAskFooterEnd = createContext<((key: string) => ReactNode | null) | null>(null);
 
 /**
- * One message's cards with "Don't ask again" (a thread and decision mode; not the tour, not an archived thread, not
- * a linked computer's thread: the rules it writes are this computer's, and its press goes to this Inbox).
+ * One message's cards with "Don't ask again" (a thread and decision mode; not the tour, not an archived thread). On a
+ * linked computer's thread the press goes to that computer, whose rules are the same list (core mark `rules`).
  */
 export function DontAskCards({ message, on, children }: { message: InboxMessageWire; on: boolean; children: ReactNode }) {
-  const { tools, footerEnd } = useDontAsk(message, on && machineOf(message.id) === null);
+  const { tools, footerEnd } = useDontAsk(message, on && dontAskServedFor(message.id));
+  // Which message the cards are (a picture still uploading into one of them: questionUploads.ts).
+  const card = useMemo(() => ({ id: message.id, thread_id: message.thread_id }), [message.id, message.thread_id]);
   return (
     <QuestionFootProvider value={tools}>
-      <DontAskFooterEnd.Provider value={tools ? footerEnd : null}>{children}</DontAskFooterEnd.Provider>
+      <DontAskFooterEnd.Provider value={tools ? footerEnd : null}>
+        <QuestionMessageContext.Provider value={card}>{children}</QuestionMessageContext.Provider>
+      </DontAskFooterEnd.Provider>
     </QuestionFootProvider>
   );
 }

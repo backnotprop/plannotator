@@ -148,6 +148,9 @@ export function useResizablePanel({
 	const movedRef = useRef(false);
 	const latestXRef = useRef(0);
 	const rafRef = useRef<number | null>(null);
+	// Inbox addition: the gesture's own pointer, and its listeners' removal. Another finger neither moves nor ends it.
+	const pointerRef = useRef<number | undefined>(undefined);
+	const endRef = useRef<(() => void) | null>(null);
 
 	// Latest-refs via effect, NOT render-time writes: the React Compiler
 	// treats a ref mutated during render as a rules violation and bails out
@@ -214,7 +217,12 @@ export function useResizablePanel({
 	const onPointerDown = useCallback(
 		(e: React.PointerEvent) => {
 			if (e.button !== 0) return;
+			if (draggingRef.current && e.pointerId !== pointerRef.current) return;
 			e.preventDefault();
+			// The same pointer pressing again: its release never arrived, so that gesture's listeners go first.
+			endRef.current?.();
+			const pointerId = e.pointerId;
+			pointerRef.current = pointerId;
 			startXRef.current = e.clientX;
 			// A width restored or kept from a wider window is drawn clamped to
 			// the room there is now: the drag starts from the drawn width, so
@@ -228,7 +236,7 @@ export function useResizablePanel({
 			setIsDragging(true);
 
 			const onMove = (ev: PointerEvent) => {
-				if (!draggingRef.current) return;
+				if (!draggingRef.current || ev.pointerId !== pointerId) return;
 				latestXRef.current = ev.clientX;
 				if (Math.abs(latestXRef.current - startXRef.current) > clickThreshold)
 					movedRef.current = true;
@@ -238,12 +246,26 @@ export function useResizablePanel({
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onUp);
 				window.removeEventListener("pointercancel", onUp);
+				endRef.current = null;
+			};
+			// A gesture that changed nothing. A consumer with a `container` draws the stored width clamped by its
+			// stylesheet, so it gets that width back and follows the room when it returns; another keeps the drawn one.
+			const restore = () => {
+				widthRef.current = preDragWidthRef.current;
+				applyRef.current?.(container ? preDragWidthRef.current : startWidthRef.current);
+				setWidth(widthRef.current);
 			};
 			function onUp(ev: PointerEvent) {
+				if (ev.pointerId !== pointerId) return;
 				// pointercancel = the browser aborted the gesture (palm
 				// rejection, a system gesture, focus loss). It is NOT a
 				// completed click — only clean up drag state, never collapse.
 				const cancelled = ev.type === "pointercancel";
+				// Inbox addition: a drag released before its last frame ran takes that movement now, not never.
+				if (rafRef.current != null && movedRef.current && !cancelled) {
+					cancelAnimationFrame(rafRef.current);
+					flush();
+				}
 				// Released (or aborted) while snap-closed: the close already
 				// happened and stands; never persist a below-threshold width
 				// (contract §3) and never double-fire collapse via onClick.
@@ -261,16 +283,12 @@ export function useResizablePanel({
 						// click, not a resize — fire onClick (collapse) and leave
 						// the width untouched. Mirrors the package hook (0.26.0).
 						// Inbox addition: the few pixels it moved are undone too.
-						widthRef.current = preDragWidthRef.current;
-						applyRef.current?.(startWidthRef.current);
-						setWidth(widthRef.current);
+						restore();
 						onClickRef.current();
 					} else if (widthRef.current === startWidthRef.current) {
 						// Inbox addition: a drag that ends where it began (an edge with no room to
 						// widen into) changes nothing, so the stored width stays.
-						widthRef.current = preDragWidthRef.current;
-						applyRef.current?.(startWidthRef.current);
-						setWidth(widthRef.current);
+						restore();
 					} else {
 						// widthRef is always clamped ≥ minWidth here, so only
 						// accepted widths ever reach storage.
@@ -284,8 +302,9 @@ export function useResizablePanel({
 			window.addEventListener("pointermove", onMove);
 			window.addEventListener("pointerup", onUp);
 			window.addEventListener("pointercancel", onUp);
+			endRef.current = cleanup;
 		},
-		[flush, storageKey, clickThreshold, effectiveMax],
+		[flush, storageKey, clickThreshold, effectiveMax, container],
 	);
 
 	/**

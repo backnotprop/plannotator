@@ -172,6 +172,9 @@ test('a vivid pick on the square gives a row clearly stronger than a calm tag’
   // By keyboard, nothing written by moving: the arrows go last swatch, strip, Hex and back up, past the square; Tab
   // from a swatch reaches the square and Tab goes on to the strip.
   const before = writes.length;
+  // The opening menu puts focus on the checked swatch again a frame later (focusAfterSwap): let that pass first.
+  await expect(list.locator('[data-colour="#14cc61"]')).toBeFocused();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
   await list.locator('.ib-tagc-swb').last().focus();
   await page.keyboard.press('ArrowDown');
   await expect(list.getByRole('slider', { name: 'Hue' })).toBeFocused();
@@ -253,7 +256,7 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
       const rw = document.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`)!;
       const r = rw.getBoundingClientRect();
       const t = rw.querySelector('.ib-l1 > .ib-rtag')!.getBoundingClientRect();
-      const group = rw.closest('[role="group"]')!.getBoundingClientRect();
+      const group = rw.closest('.ib-group')!.getBoundingClientRect();
       return {
         tag: { x: t.x - r.x, y: t.y - r.y, width: t.width, height: t.height },
         row: { x: r.x, y: r.y - group.y, width: r.width, height: r.height },

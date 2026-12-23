@@ -19,6 +19,8 @@ import { inboxFileQuestionTwin } from '@plannotator/core/inbox-file-question-twi
 import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionAnswer, QuestionStatus } from '@plannotator/core/question-block';
 
+export { FileQuestionEnlarge } from './parts/QuestionEnlarge/FileQuestionEnlarge';
+
 /** The open file's questions, as the thread hands them to the pane. */
 export interface FileQuestions {
   /** The file's question records (each with `attachment`) and the body's questions its cards may repeat, as the thread reads them now. */
@@ -38,7 +40,7 @@ export interface FileQuestions {
 }
 
 /** The status tag a pick not sent shows, as on the body's cards. */
-const DRAFT_STATUS = { label: 'Draft', tone: 'open' } as const;
+const DRAFT_STATUS = { label: 'Draft', tone: 'open', mark: 'picked' } as const;
 /**
  * A question the archive closed (state `closed` with no Mark read): the card's own tag reads its answer, and it has
  * none, so it would say "Open". The words and muted tone an archived action item's badge already has
@@ -121,16 +123,17 @@ export function useFileQuestionViewerProps(questions: FileQuestions | null | und
       questionStatusLabel: (indexed: IndexedQuestion, status: QuestionStatus) => {
         const record = cardRecord(byFileKey, indexed);
         // Closed by the archive of a moved thread: "Closed", as the body's cards (useQuestionCards), never "Open".
-        if (moved && closedByArchive(record)) return ARCHIVE_CLOSED_STATUS;
+        if (moved && closedByArchive(record)) return { ...ARCHIVE_CLOSED_STATUS, ended: footerFor(record!.key) ?? undefined };
         if (status !== 'answered' && status !== 'skipped') return undefined;
         return record && (record.state === 'open' || record.state === 'picked') ? DRAFT_STATUS : undefined;
       },
       renderQuestionFooter: (indexed: IndexedQuestion) => {
         const record = cardRecord(byFileKey, indexed);
-        const text = record ? footerFor(record.key) : null;
+        const text = record && !(moved && closedByArchive(record)) ? footerFor(record.key) : null;
         return text ? <span className="ib-qfoot-st">{text}</span> : null;
       },
       questionContractLines: true,
+      questionLayout: 'ledger' as const,
       questionOptionLines: true,
       questionChangeLines: true,
     };

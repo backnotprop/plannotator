@@ -64,8 +64,8 @@ export function replyRecipientList(input: {
   const names = threadRowNames({ thread, added: [...people, ...fresh], folderOf: (session) => threadFolderOf(session, thread, taggable, live), addedFolderOf: folderOf, groupOf });
   const named = (list: readonly RecipientPerson[]) => recipientRows(list, folderOf, (session) => recipientState(session, taggable, ended), givenNameOf, names);
   const rows = named(people).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
-  // An added one never leads the reply: it rides it as an added agent, as the `@` tag's "Add instead" does.
-  const adds = named(fresh).map((row) => ({ ...row, alone: false, adds: true }));
+  // A pick of an added one rides the reply as an added agent ("Add instead"); a live one left alone takes it (`to`).
+  const adds = named(fresh).map((row) => ({ ...row, alone: canTakeAlone(row.state, false), adds: true }));
   return askerEnded && input.start ? [...rows, ...adds, input.start.row] : [...rows, ...adds];
 }
 

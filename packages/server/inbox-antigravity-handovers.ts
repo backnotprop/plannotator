@@ -65,7 +65,7 @@ import { basename, join } from "node:path";
 import { INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { agyHandoverFields } from "@plannotator/shared/inbox/debug-log";
-import type { InboxPlace } from "@plannotator/shared/inbox/connection";
+import type { InboxSessionPlace } from "@plannotator/shared/inbox/connection";
 import { checkAntigravityLinkFile, readAntigravityLinkFile, type AntigravityHandover, type AntigravityLinkFileOptions, type AntigravityLinkFileRefusal } from "./inbox-antigravity-link-file";
 
 export type { AntigravityHandover };
@@ -196,18 +196,30 @@ export function psProcesses(pids: readonly number[], timeoutMs = PS_TIMEOUT_MS):
   });
 }
 
+/** The span (ms) an agy started in: `ps` counted its elapsed time somewhere between being asked and being heard. */
+export interface AgyStart {
+  from: number;
+  to: number;
+}
+
 /**
- * When a hand-over's agy started (ms), or null when `seen` is not it: not found, not `agy`, or started after the
+ * When a hand-over's agy started, or null when `seen` is not it: not found, not `agy`, or started after the
  * hand-over was written (a reused pid).
  *
- * The start is now minus `ps`'s elapsed time, to the second, hence START_SLACK_MS. On Linux `ps` counts the elapsed
+ * A start is a span, not one moment: the Inbox can hear `ps` seconds after it answered (a busy computer, a blocked
+ * server), and one moment taken then made a running agy look like another one. `ps` counts whole seconds, hence
+ * START_SLACK_MS. On Linux `ps` counts the elapsed
  * time from boot (a clock that does not jump), so a wall clock set forward since the agy started moves this start
  * by as much: such an agy may be refused or dropped until it hands over or calls again. The slack is kept at 2 s.
  */
-export function antigravityHandoverStart(handover: Pick<AntigravityHandover, "writtenAt">, seen: AgyProcess | undefined, nowMs: number): number | null {
+export function antigravityHandoverStart(handover: Pick<AntigravityHandover, "writtenAt">, seen: AgyProcess | undefined, askedAt: number, heardAt: number): AgyStart | null {
   if (!seen || basename(seen.command.split(/\s+/)[0] ?? "") !== "agy") return null;
-  const startedAt = nowMs - seen.elapsedMs;
-  return startedAt <= handover.writtenAt + START_SLACK_MS ? startedAt : null;
+  const start = { from: askedAt - seen.elapsedMs, to: heardAt - seen.elapsedMs };
+  return start.from <= handover.writtenAt + START_SLACK_MS ? start : null;
+}
+
+function sameStart(a: AgyStart, b: AgyStart): boolean {
+  return a.from <= b.to + START_SLACK_MS && b.from <= a.to + START_SLACK_MS;
 }
 
 export interface AntigravityHandovers {
@@ -220,7 +232,7 @@ export interface AntigravityHandovers {
   stop(): void;
 }
 
-type Listed = { handover: AntigravityHandover & { pid: number }; startedAt: number };
+type Listed = { handover: AntigravityHandover & { pid: number }; start: AgyStart };
 
 /**
  * What `ps` shows at a pid: `agy`; `other`, another command for certain (a program name followed by its arguments);
@@ -243,6 +255,11 @@ export function createAntigravityHandovers(options: {
   gone: (conversation: string) => void;
   /** A conversation never looked at here (one the Inbox started itself: it is there through its own path). */
   skip?: (conversation: string) => boolean;
+  /**
+   * Whether agy `pid` has the conversation open (inbox-antigravity-open.ts): `here` needs no `ps` to confirm it;
+   * `elsewhere` (the person switched that agy to another conversation) is not held. Null: not known, `ps` decides.
+   */
+  openAt?: (conversation: string, pid: number) => "here" | "elsewhere" | null;
   lookMs?: number;
   retryMs?: number;
   slowMs?: number;
@@ -289,6 +306,8 @@ export function createAntigravityHandovers(options: {
     else if (++psUnknowns >= PS_UNKNOWN_LIMIT) psNextTry = now() + slowMs;
     return seen;
   };
+
+  const openHere = (conversation: string, pid: number) => options.openAt?.(conversation, pid) === "here";
 
   const drop = (conversation: string) => {
     if (!held.delete(conversation)) return;
@@ -463,8 +482,10 @@ export function createAntigravityHandovers(options: {
       else unsure(conversation);
     }
     const relisting = new Set(toList.map((one) => one.conversation));
-    const pids = [...new Set([...[...held.values()].map((listed) => listed.handover.pid), ...toList.map((one) => one.handover.pid)])];
+    const pids = [...new Set([...[...held].filter(([conversation, listed]) => !openHere(conversation, listed.handover.pid)).map(([, listed]) => listed.handover.pid), ...toList.map((one) => one.handover.pid)])];
+    const askedAt = now();
     const seen = await readProcesses(pids);
+    const heardAt = now();
     if (stopped) return;
     // A listed one whose pid is no longer its agy (not agy now, or started at another time: reused) ends. `ps` could
     // not say: kept (signal 0 still ends it when the pid goes). Its file is removed only when `ps` shows another
@@ -472,10 +493,14 @@ export function createAntigravityHandovers(options: {
     // that pid does).
     if (seen) {
       for (const [conversation, listed] of [...held]) {
-        if (relisting.has(conversation)) continue;
+        if (relisting.has(conversation) || !pids.includes(listed.handover.pid)) continue;
         const shown = seen.get(listed.handover.pid);
-        const startedAt = antigravityHandoverStart(listed.handover, shown, now());
-        if (startedAt !== null && Math.abs(startedAt - listed.startedAt) <= START_SLACK_MS) continue;
+        const start = antigravityHandoverStart(listed.handover, shown, askedAt, heardAt);
+        if (start && sameStart(start, listed.start)) {
+          // The narrowest span heard so far: one slow look never widens what later ones are compared with.
+          if (start.to - start.from < listed.start.to - listed.start.from) listed.start = start;
+          continue;
+        }
         looked.delete(conversation);
         drop(conversation);
         const kind = psCommandKind(shown);
@@ -501,8 +526,8 @@ export function createAntigravityHandovers(options: {
         retryAt.set(one.conversation, now() + retryMs);
         continue;
       }
-      const startedAt = antigravityHandoverStart(one.handover, shown, now());
-      if (startedAt === null) {
+      const start = antigravityHandoverStart(one.handover, shown, askedAt, heardAt);
+      if (!start) {
         looked.set(one.conversation, one.fileMark);
         drop(one.conversation);
         const kind = psCommandKind(shown);
@@ -523,7 +548,7 @@ export function createAntigravityHandovers(options: {
       }
       looked.set(one.conversation, one.fileMark);
       if (answer === true) {
-        held.set(one.conversation, { handover: one.handover, startedAt });
+        held.set(one.conversation, { handover: one.handover, start });
         said.delete(one.conversation);
       } else {
         // Not reached now: asked again after retryMs. The wake's own backoff (a conversation its server says it does
@@ -569,7 +594,7 @@ export function createAntigravityHandovers(options: {
   return {
     holds: (conversation) => {
       const listed = held.get(conversation);
-      return !!listed && alive(listed.handover.pid) === "alive";
+      return !!listed && options.openAt?.(conversation, listed.handover.pid) !== "elsewhere" && alive(listed.handover.pid) === "alive";
     },
     notice: async (conversation) => {
       if (typeof conversation === "string" && isAntigravityConversationId(conversation)) forced.add(conversation.toLowerCase());
@@ -598,7 +623,7 @@ export function antigravityHandoverAdmit(parts: {
     wakes(host: unknown, session: unknown, meta: unknown): Promise<boolean>;
     whyNotFound?(session: string): "no_client" | "absent" | "refused" | "unreachable" | null;
   };
-  live: { seenWakeOnly(session: string, host: string, projectPath: unknown, said?: { place?: InboxPlace | null }): Promise<void> };
+  live: { seenWakeOnly(session: string, host: string, projectPath: unknown, said?: { place?: InboxSessionPlace | null }): Promise<void> };
   names?: { refresh(session: string): Promise<void> };
 }): (handover: AntigravityHandover) => Promise<boolean | AntigravityHandoverWhy> {
   return async (handover) => {

@@ -32,6 +32,13 @@ export const PAGE_MARKS: readonly PageMark[] = [
   { has: '.pn-inbox:has(.ib-dm-pill)', mark: '.pn-inbox[data-ib-dm-pill]' },
   { has: '.pn-inbox:has(.ib-imgcompose)', mark: '.pn-inbox[data-ib-imgcompose]' },
   { has: '.pn-inbox:has(.ib-rpick)', mark: '.pn-inbox[data-ib-rpick]' },
+  // The list's own holders. An element Chromium has once asked such a rule on marks every row again when anything in
+  // the list is added: 1,162 elements for 12 rows on a list of 900, 17 ms. Holders: packages/inbox/pageMarks.ts.
+  { has: '.ib-listcol:has(.ib-notice-stick[data-lines="2"])', mark: '.ib-listcol[data-ib-held-bar][data-ib-held-two]' },
+  { has: '.ib-listcol:has(.ib-notice-stick)', mark: '.ib-listcol[data-ib-held-bar]' },
+  { has: '.ib-lbody:has(> .ib-notice-stick)', mark: '.ib-lbody[data-ib-held-bar]' },
+  { has: '.ib-lbody:has(.ib-notice-stick)', mark: '.ib-lbody[data-ib-held-bar]' },
+  { has: '.ib-listcol:has(> .ib-relink)', mark: '.ib-listcol[data-ib-relink]' },
   // ui's theme.css and review-editor's comments.css. Holders: ui's `pageMarks` option (utils/pageMarks.ts).
   { has: 'body:has([data-popout=true])', mark: 'body[data-pn-popout]' },
   { has: 'html:has([data-selection-chooser])', mark: 'html[data-pn-selection-chooser]' },
@@ -46,11 +53,12 @@ export const PAGE_MARKS: readonly PageMark[] = [
  */
 export const NEVER_IN_THE_INBOX: readonly string[] = ['data-pn-browser-canvas', 'data-pn-document-scroll', 'data-pn-compact-touch-layout'];
 
-/** `[a="b"]` and `[a='b']` read `[a=b]` when b is a name (the same selector), and runs of space one space. */
+/** `[a="b"]` and `[a='b']` read `[a=b]` when b is a name (the same selector), runs of space one space, and `:has(>.a)` (as the build's CSS prints it) `:has(> .a)`. */
 export function normalizeSelector(selector: string): string {
   return selector
     .trim()
     .replace(/\s+/g, ' ')
+    .replace(/:has\( ?([>+~]) ?/g, ':has($1 ')
     .replace(/=\s*(["'])(-?[A-Za-z_][\w-]*)\1\s*\]/g, '=$2]');
 }
 
@@ -226,23 +234,42 @@ export function rewriteInboxCss(css: string): RewriteResult {
   return { css: statements(false), used, dropped };
 }
 
+/**
+ * Tailwind's `space-y-*` and `divide-*` as `:where(.space-y-3 > :not(:last-child))` ask every element of the page
+ * whether it is a last child, before whose child it is. WebKit and Chromium then restyle all of an element once
+ * something is added after it: the thread's pane beside a list of 900 rows cost WebKit about 500 ms each time. With
+ * the parent asked first only those utilities' own children are asked. The same elements match, at the same weight
+ * (none). The order matters: `:where(:not(:last-child)):where(…)` and one `:where()` for both are as slow as before.
+ */
+export function askParentFirst(css: string): string {
+  return css.replace(/:where\(((?:\\.|[^()\\,{};])+?)\s*>\s*:not\(:last-child\)\)/g, ':where($1 > *):where(:not(:last-child))');
+}
+
 /** The Vite plugin: the window's CSS with its page marks. A `PAGE_MARKS` entry no sheet used fails the build. */
 export function inboxPageMarks(): Plugin {
   const used = new Map<string, number>();
   let building = false;
+  let parentAsked = false;
   return {
     name: 'plannotator:inbox-page-marks',
     configResolved(config) {
       building = config.command === 'build';
     },
     transform(code, id) {
-      if (!/\.css(?:$|\?)/.test(id) || !code.includes(':has(')) return null;
-      const result = rewriteInboxCss(code);
-      for (const [has, n] of result.used) used.set(has, (used.get(has) ?? 0) + n);
-      return result.css === code ? null : { code: result.css, map: null };
+      if (!/\.css(?:$|\?)/.test(id)) return null;
+      let css = code;
+      if (code.includes(':has(')) {
+        const result = rewriteInboxCss(code);
+        for (const [has, n] of result.used) used.set(has, (used.get(has) ?? 0) + n);
+        css = result.css;
+      }
+      const asked = askParentFirst(css);
+      parentAsked ||= asked !== css;
+      return asked === code ? null : { code: asked, map: null };
     },
     buildEnd(error) {
       if (!building || error) return;
+      if (!parentAsked) this.error('inbox-page-marks: Tailwind writes space-y-* and divide-* another way now. Teach askParentFirst its new selector, or a pane opening restyles every row of the list again.');
       const unused = PAGE_MARKS.filter(({ has }) => !used.has(has)).map(({ has }) => has);
       if (unused.length) {
         this.error(

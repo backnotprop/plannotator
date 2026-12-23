@@ -6,16 +6,15 @@
  * the card says why: it knows that from the block itself, before and without the computer's answer.
  */
 import { useCallback, useRef, useState } from 'react';
-import { inboxRunBlockHidden, inboxRunShowHidden, inboxRunUnusableWords, type ParsedInboxRun } from '@plannotator/core/inbox-run-blocks';
+import { inboxRunBlockHidden, type ParsedInboxRun } from '@plannotator/core/inbox-run-blocks';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
-import { runApi, type RunStateWire, type RunView } from '../../data/runApi';
+import { runApi, type RunStateWire } from '../../data/runApi';
 import { refreshRunState } from '../../data/runStore';
 import { Icon } from '../../icons';
-import { RunOutput } from './RunOutput';
-import { goToField, runHint, runStatus, useFieldPlaces, useMoreBelow } from './runCardWords';
-import { secretKeptWords } from './SecretCard';
-import { SecretField } from './SecretField';
+import { useMoreBelow } from './runCardWords';
+import { OpenInTerminalButton, openRunInTerminal, RunHiddenWarning } from './RunCardParts';
+import { RunDetails, RunStatusLine } from './RunDetails';
 
 export function RunCard({ messageId, block, state, agent, cardRef }: { messageId: string; block: ParsedInboxRun; state: RunStateWire | null; agent: string; cardRef?: (element: Element | null) => (() => void) | undefined }) {
   const view = state?.blocks[block.key] ?? null;
@@ -33,11 +32,8 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
   const hidden = inboxRunBlockHidden(block);
   const computer = state?.computer ?? 'your computer';
   const needs = view?.needs ?? [];
-  const fromShell = view?.from_shell ?? [];
-  const using = view?.uses.filter((name) => !needs.includes(name) && !fromShell.includes(name)) ?? [];
   const [card, setCard] = useState<HTMLElement | null>(null);
   const [commandRef, commandMore] = useMoreBelow<HTMLPreElement>(block.command);
-  const places = useFieldPlaces(card, needs.filter((name) => !(view?.fields.includes(name) ?? false)), view?.field_at);
   // Stable, so the store sees each card come on and off screen once, not on every redraw.
   const sectionRef = useCallback(
     (element: HTMLElement | null) => {
@@ -50,7 +46,6 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
     },
     [cardRef],
   );
-  const unusable = inboxRunUnusableWords(block.uses_unusable);
 
   const act = async (work: () => Promise<unknown>) => {
     if (pressingRef.current) return;
@@ -70,16 +65,7 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
   const start = () => act(() => runApi.start(messageId, block.key, block.command));
   const stop = () => act(() => runApi.stop(messageId, block.key));
   const copy = async () => setCopied((await copyTextToClipboard(block.command)) ? 'ok' : 'failed');
-  const terminal = () =>
-    act(async () => {
-      const opened = await runApi.terminal(messageId, block.key, block.command);
-      const where = `Opened ${opened.terminal} on ${computer} in ${view?.folder ?? 'the project folder'}.`;
-      const paste = opened.copied ? 'The command is on its clipboard: paste it there.' : 'Copy the command from this card and paste it there.';
-      // Names the person's own shell sets are set in that terminal too: only the saved ones are not.
-      const names = (view?.uses ?? []).filter((name) => !(view?.from_shell ?? []).includes(name));
-      const unset = names.length > 0 ? ` ${names.join(' and ')} ${names.length === 1 ? "isn't" : "aren't"} set in that terminal.` : '';
-      setNote(`${where} ${paste}${unset}`);
-    });
+  const terminal = () => act(async () => setNote(await openRunInTerminal(messageId, block, view, computer)));
 
   const stopping = live || leftRunning;
   const waiting = needs.length > 0 && !stopping;
@@ -108,13 +94,7 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
         </p>
       )}
       {hidden ? (
-        <div className="ib-rb-refused" data-run-refused="">
-          <p className="ib-rb-warn" role="note">
-            <Icon name="warn" />
-            <span>{`${hidden.words} Ask ${agent} to send it again without it.`}</span>
-          </p>
-          <pre className="ib-rb-cmd">{hidden.where === 'folder' ? `Folder: ${inboxRunShowHidden(block.folder ?? '')}` : inboxRunShowHidden(block.command)}</pre>
-        </div>
+        <RunHiddenWarning block={block} hidden={hidden} agent={agent} />
       ) : (
         <>
           <div className="ib-rb-cmdrow">
@@ -126,100 +106,17 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
               {copied === 'ok' ? 'Copied' : copied === 'failed' ? "Couldn't copy" : 'Copy'}
             </button>
           </div>
-          <p className="ib-rb-where" data-run-where="">
-            {view?.folder_missing ? `That folder isn't on ${computer}: ${view.folder ?? 'the project has no folder'}` : `On ${computer} · in ${view?.folder ?? '…'}`}
-          </p>
-          {using.length > 0 && (
-            <p className="ib-rb-uses" data-run-uses="">
-              <Icon name="lock" />
-              {`Uses ${using.join(', ')}`}
-            </p>
-          )}
-          {fromShell.length > 0 && (
-            <p className="ib-rb-uses" data-run-from-shell="">
-              <Icon name="lock" />
-              {`Uses ${fromShell.join(', ')} from your shell`}
-            </p>
-          )}
-          {unusable && (
-            <p className="ib-rb-warn" data-run-unusable="">
-              <Icon name="warn" />
-              <span>{unusable}</span>
-            </p>
-          )}
-          {view?.lookalike && (
-            <p className="ib-rb-warn" data-run-lookalike="">
-              <Icon name="warn" />
-              <span>{view.lookalike}</span>
-            </p>
-          )}
-          {view?.shell_note && (
-            <p className="ib-rb-warn" data-run-shell-note="">
-              <Icon name="warn" />
-              <span>{view.shell_note}</span>
-            </p>
-          )}
-          {needs.map((name) => {
-            const here = view?.fields.includes(name) ?? false;
-            return (
-              <div key={name} className="ib-rb-need" data-run-needs={name}>
-                <p className="ib-rb-needs-l">
-                  <Icon name="lock" />
-                  {`Needs ${name}`}
-                  {!here && (
-                    <button type="button" className="ib-btn ib-ghost ib-sm" onClick={() => void goToField(name, view?.field_at?.[name])} data-run-needs-go="">
-                      {places[name] ? `Save it ${places[name]}` : 'Save it in its card'}
-                    </button>
-                  )}
-                </p>
-                {here && (
-                  <>
-                  <SecretField
-                    messageId={messageId}
-                    name={name}
-                    // The last secret it waits for: one press saves it and runs.
-                    {...(needs.length === 1 && !live
-                      ? {
-                          saveLabel: 'Save and run',
-                          onDone: () => {
-                            mainRef.current?.focus();
-                            void start();
-                          },
-                        }
-                      : {})}
-                  />
-                  <p className="ib-rb-hint" data-secret-kept="">
-                    {secretKeptWords(state, agent)}
-                  </p>
-                  </>
-                )}
-              </div>
-            );
-          })}
-          {run && !((run.error || run.interrupted === 'lost') && run.total_lines === 0) && <RunOutput run={run} />}
-          {run?.error && (
-            <p className="ib-rb-warn" data-run-error="">
-              <Icon name="warn" />
-              <span>{run.error}</span>
-            </p>
-          )}
-          {run?.waiting_for_input && (
-            <p className="ib-rb-warn" data-run-waiting="">
-              <Icon name="keyboard" />
-              <span>It looks like it's waiting for you to type something. You can't type into it here: stop it and run it in your terminal.</span>
-            </p>
-          )}
-          {run?.needs_terminal && (
-            <p className="ib-rb-warn" data-run-needs-terminal="">
-              <Icon name="keyboard" />
-              <span>It needs a terminal to finish (it asked for a password or a sign-in). Run it in your terminal instead.</span>
-            </p>
-          )}
-          {run && !live && (
-            <p className="ib-rb-hint" data-run-hint="">
-              {runHint(run, agent, computer)}
-            </p>
-          )}
+          <RunDetails
+            messageId={messageId}
+            block={block}
+            state={state}
+            agent={agent}
+            card={card}
+            onSaveAndRun={() => {
+              mainRef.current?.focus();
+              void start();
+            }}
+          />
           <div className="ib-rb-acts">
             <button
               ref={mainRef}
@@ -237,19 +134,7 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
               <Icon name={main.icon} />
               {main.label}
             </button>
-            <button
-              type="button"
-              className={`ib-btn ${run?.needs_terminal || run?.waiting_for_input ? 'ib-pri' : 'ib-ghost'}`}
-              disabled={!view || view.folder_missing}
-              aria-disabled={pressing || undefined}
-              onClick={() => {
-                if (!pressing) void terminal();
-              }}
-              data-run-terminal=""
-            >
-              <Icon name="terminal" />
-              Open in terminal
-            </button>
+            <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />
           </div>
         </>
       )}
@@ -257,20 +142,5 @@ export function RunCard({ messageId, block, state, agent, cardRef }: { messageId
         {note ?? ''}
       </p>
     </section>
-  );
-}
-
-function RunStatusLine({ run }: { run: RunView }) {
-  const status = runStatus(run);
-  // Screen readers hear the state as it changes, not each second's count.
-  const heard = run.state === 'running' ? 'Running' : status.text;
-  return (
-    <span className={`ib-rb-status ib-${status.tone}`} data-run-status="">
-      {status.tone === 'live' && <span className="ib-rb-dot" aria-hidden="true" />}
-      <span aria-hidden="true">{status.text}</span>
-      <span className="ib-sr" aria-live="polite">
-        {heard}
-      </span>
-    </span>
   );
 }

@@ -74,7 +74,8 @@ export function SwarmSummary({
       <button type="button" className="ib-swarm-tog" aria-expanded={open} aria-label={`Swarm: ${label}. ${open ? 'Close' : 'Show'} who does what`} onClick={() => setOpen((was) => !was)} data-swarm-toggle="">
         <span className="ib-ss-pile" aria-hidden="true">
           {marks.map((m) => (
-            <HostMark key={m.session} host={m.host} agent={m.session} />
+            // No status marks in the pile: its words say how many work and wait, the open list says whose.
+            <HostMark key={m.session} host={m.host} agent={m.session} noStatus tip={false} />
           ))}
         </span>
         <span className="ib-swarm-sum" aria-hidden="true">

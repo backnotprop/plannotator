@@ -10,6 +10,7 @@
  */
 
 import { INBOX_PLAN_HELP } from "@plannotator/core/inbox-actions";
+import { INBOX_HELP_QUESTIONS_TOPIC, INBOX_QUESTIONS_HELP } from "./inbox-help-questions";
 
 /** The topic's word, after `plannotator inbox --help`. */
 export const INBOX_HELP_BEFORE_AFTER_TOPIC = "before-after";
@@ -239,6 +240,7 @@ export const INBOX_HELP_PLAN_TOPIC = "plan";
 export const INBOX_HELP_TOPICS: Readonly<Record<string, string>> = {
   [INBOX_HELP_BEFORE_AFTER_TOPIC]: INBOX_BEFORE_AFTER_HELP,
   [INBOX_HELP_PLAN_TOPIC]: ["# Plan", "", INBOX_PLAN_HELP].join("\n"),
+  [INBOX_HELP_QUESTIONS_TOPIC]: INBOX_QUESTIONS_HELP,
 };
 
 /** The main `--help`'s closing list of topics. */
@@ -249,6 +251,7 @@ export const INBOX_HELP_TOPICS_LINES: readonly string[] = [
   "",
   "- `plannotator inbox --help before-after`: every form of `Where:` / `Before:` / `After:` in a question (several places, versions per choice, pictures, new or removed), each with an example and what the person sees.",
   "- `plannotator inbox --help plan`: the `:::plan` block, a plan the person starts.",
+  "- `plannotator inbox --help questions`: every line a question card can carry (Stopped, Holds up, Stakes, Shows, Goal, Assumes, Details, pictures, Where/Before/After, Pros/Cons/Prototype, scenario tables), with the full rules on when to ask.",
 ];
 
 /**

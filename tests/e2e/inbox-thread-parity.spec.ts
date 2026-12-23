@@ -35,6 +35,7 @@
  */
 
 import { expect, test, type Page, type TestInfo } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -352,10 +353,9 @@ test('every seeded thread', async ({ page }, info) => {
         await page.mouse.move(0, 0);
       }
 
-      // Expand all, when the thread folds.
-      const expand = page.locator('section.ib-pane [data-expand-all]');
-      if ((await expand.count()) > 0 && (await expand.getAttribute('aria-label')) === 'Expand all messages') {
-        await expand.click();
+      // Every message opened, when the thread folds.
+      if ((await page.locator('section.ib-pane :is([data-folded], [data-middle-fold])').count()) > 0) {
+        await openEveryMessage(page.locator('section.ib-pane'));
         await page.mouse.move(0, 0);
         await pages(page, info, name, 'expanded-');
       }
@@ -379,13 +379,7 @@ test('every seeded thread', async ({ page }, info) => {
 
   await step('list-end', async () => {
     await list(page, info, 'end');
-    // The Quiet band open (the 👍 thread), then each delivery tick's tooltip.
-    const quiet = page.locator('[data-section-id="quiet"] .ib-band');
-    if ((await quiet.count()) > 0 && (await quiet.getAttribute('aria-expanded')) !== 'true') {
-      await quiet.click();
-      await page.mouse.move(0, 0);
-      await capture(page, info, 'list', 'end-quiet', '.ib-lbody');
-    }
+    // Each delivery tick's tooltip.
     if (hover) {
       const rowActionOff = await page.addStyleTag({ content: ROW_ACTION_OFF });
       await tooltips(page, info, 'list', LIST_TIPS);
@@ -411,7 +405,8 @@ test('every seeded thread', async ({ page }, info) => {
     await page.clock.setFixedTime(new Date(run.seed.frozenAt));
     await open(page, `thread=${id('files')}`);
     await page.addStyleTag({ content: '.ib-toast { visibility: hidden !important; }' });
-    await page.locator('section.ib-pane [data-ack]').click();
+    await page.locator('section.ib-pane [data-message-more]').last().click();
+    await page.locator('[data-menu-reaction="👍"]').first().click();
     await page.mouse.move(0, 0);
     await expect(page.locator('section.ib-pane [data-ack-pill="pending"]')).toBeVisible();
     // The 👍 and the Mark read it brings are stamped by the Inbox's clock as the capture runs.

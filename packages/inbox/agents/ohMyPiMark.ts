@@ -6,8 +6,7 @@
  */
 import { createContext, createElement, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { INBOX_OH_MY_PI_RUNTIME, type InboxAgentsGroup } from '@plannotator/core/inbox-types';
-import { inboxAgentsNow, onInboxAgentsSet } from '../agentsList';
-import { usePictureWorld } from '../pictureWorld';
+import { inboxAgentsNow, onInboxAgentsSet, withPastCap } from '../agentsList';
 
 const NONE: ReadonlySet<string> = new Set();
 const cache = new WeakMap<readonly InboxAgentsGroup[], ReadonlySet<string>>();
@@ -32,32 +31,29 @@ export function ohMyPiSessionsOf(groups: readonly InboxAgentsGroup[] | null): Re
 
 /** The host an icon of `agent` draws the mark of: `oh-my-pi` for a `pi` session the agents list says runs in Oh My Pi. */
 export function useMarkHost(host: string | null | undefined, agent: string | null | undefined): string | null | undefined {
-  const world = usePictureWorld();
   const asks = host === 'pi' && !!agent;
-  const isOmp = () => !!agent && ohMyPiSessionsOf(world ? world.agents : inboxAgentsNow()).has(agent);
+  const isOmp = () => !!agent && ohMyPiSessionsOf(withPastCap(inboxAgentsNow())).has(agent);
   const [omp, setOmp] = useState(() => asks && isOmp());
   useEffect(() => {
     if (!asks) return;
     const read = () => setOmp(isOmp());
     read();
-    if (world) return;
     return onInboxAgentsSet(read);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asks, agent, world]);
+  }, [asks, agent]);
   return asks && omp ? INBOX_OH_MY_PI_RUNTIME : host;
 }
 
 const ListOhMyPi = createContext<ReadonlySet<string> | null>(null);
-const ompNow = () => ohMyPiSessionsOf(inboxAgentsNow());
+const ompNow = () => ohMyPiSessionsOf(withPastCap(inboxAgentsNow()));
 
 /**
  * Around a list's rows (rowParts.tsx `ListRows`): the Oh My Pi sessions heard once for every row's icon, as the faces
  * and Rex marks are (a list mounts about 2,200 rows; `useMarkHost` in each was a state, an effect and a listener per row).
  */
 export function ListOhMyPiScope({ children }: { children: ReactNode }) {
-  const world = usePictureWorld();
   const live = useSyncExternalStore(onInboxAgentsSet, ompNow, ompNow);
-  return createElement(ListOhMyPi.Provider, { value: world ? ohMyPiSessionsOf(world.agents) : live }, children);
+  return createElement(ListOhMyPi.Provider, { value: live }, children);
 }
 
 /** The list's Oh My Pi sessions (`ListOhMyPiScope`); null outside a list's rows, where an icon reads its own (`useMarkHost`). */

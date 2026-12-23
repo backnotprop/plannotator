@@ -56,7 +56,7 @@ describe('the tool list remembered for a stopped Inbox: what config.json says no
 })
 
 describe('the bundled list (nothing remembered)', () => {
-  test('never set: the default sentence, once, right after the first words', async () => {
+  test('never set: the default sentence, once, right after the body\'s first words (the field\'s first words open the body)', async () => {
     const body = sendBodyOf(await discoverInboxTools(stopped(null), '/data'))
     expect(body.startsWith(`The message, markdown. ${INBOX_BRO_LINE} `)).toBe(true)
     expect(body.split(INBOX_BRO_LINE).length - 1).toBe(1)

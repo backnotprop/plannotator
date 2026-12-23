@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUsageReport, USAGE_INBOX_CAPS, type UsageInboxCap } from "@plannotator/core/usage-metrics";
 import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type PlannotatorConfig } from "@plannotator/shared/config";
+import { usageDayInputOf } from "@plannotator/shared/inbox/usage-days";
 import { buildUsageReport } from "@plannotator/shared/usage-report";
 import { createInboxUsage } from "./inbox-usage";
 import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, UsageFactsBudgetError, type UsageFactsStore, usageAgentKind, usageInboxCaps } from "./inbox-usage-facts";
@@ -66,19 +67,23 @@ function seeded(threads: number, perThread: number) {
     }
   }
   const store: UsageFactsStore = {
-    decisionDataInput: () => ({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRETS[0]!, closedByArchive: () => false, reaskListedIds: () => [] }) as any,
-    launchedRoots: () => [
-      { launch: { started_at: `${DAY}T09:00:00Z`, agent: "codex", folder: SECRETS[2] } },
-      { launch: { started_at: `${DAY}T09:30:00Z`, agent: "claude-code", t3: { thread: SECRETS[3] }, error: { code: "failed" } } },
-      { launch: { started_at: "2026-11-01T09:00:00Z", agent: "pi" } },
-    ] as any,
+    usageDayInput: () =>
+      usageDayInputOf(
+        { messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRETS[0]!, closedByArchive: () => false, reaskListedIds: () => new Set() } as any,
+        [
+          { launch: { started_at: `${DAY}T09:00:00Z`, agent: "codex", folder: SECRETS[2] } },
+          { launch: { started_at: `${DAY}T09:30:00Z`, agent: "claude-code", t3: { thread: SECRETS[3] }, error: { code: "failed" } } },
+          { launch: { started_at: "2026-11-01T09:00:00Z", agent: "pi" } },
+        ] as any,
+      ),
     initiatives: () => [{ name: SECRETS[4] }, { name: SECRETS[0], deleted_at: "2026-11-01T00:00:00Z" }] as any,
     threadTagMarkList: () => [
       { thread_id: "msg_t0", tag: SECRETS[4], at: `${DAY}T08:00:00Z` },
       { thread_id: "msg_t0", tag: SECRETS[0], at: `${DAY}T08:10:00Z` },
       { thread_id: "msg_t1", tag: SECRETS[4], at: "2026-11-02T08:00:00Z" },
     ],
-    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }] as any,
+    // A super thread (with triggers) is in the same list and is no routine.
+    scheduledThreads: () => [{ enabled: true, name: SECRETS[3] }, { enabled: false }, { enabled: true, triggers: [{ kind: "github" }] }] as any,
     artifactPins: () => [{ key: SECRETS[2] }],
     threadIds: () => messages.filter((m) => m.reply_to === null).map((m) => m.id),
     replyDraft: (id: string) => (id === "msg_t3" ? { words: SECRETS[3] } : null),
@@ -132,7 +137,7 @@ describe("inboxUsageFacts", () => {
   test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
     // Experimental features waiting on the next usage schema version (#4764 owns v3);
     // the assertion below fails as soon as one is added to USAGE_INBOX_CAPS so this list stays temporary.
-    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant"];
+    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant", "spaces", "cloud-agents", "subagents", "views", "priority-ranking"];
     const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;
     for (const name of NOT_REPORTED_YET) {
       expect({ name, listed: (USAGE_INBOX_CAPS as readonly string[]).includes(capOf(name)) }).toEqual({ name, listed: false });
@@ -172,7 +177,7 @@ describe("inboxUsageFacts", () => {
 
   test("2,000 threads and 50,000 messages: inside the budget (the measured time is printed)", () => {
     const deps = seeded(2_000, 25);
-    expect(deps.store.decisionDataInput().messages.length).toBe(50_000);
+    expect(deps.store.threadIds().length).toBe(2_000);
     const runs: number[] = [];
     for (let i = 0; i < 3; i++) {
       const start = performance.now();
@@ -186,8 +191,8 @@ describe("inboxUsageFacts", () => {
 
   test("past the budget the run is abandoned", () => {
     let t = 0;
-    // Each look at the clock is 100 ms later: the third look is past 250 ms.
-    expect(() => inboxUsageFacts(DAY, { ...seeded(200, 25), clock: () => (t += 100) })).toThrow(UsageFactsBudgetError);
+    // Each look at the clock is 300 ms later: the look at the end is past 250 ms.
+    expect(() => inboxUsageFacts(DAY, { ...seeded(200, 25), clock: () => (t += 300) })).toThrow(UsageFactsBudgetError);
   });
 });
 

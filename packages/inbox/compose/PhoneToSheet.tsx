@@ -17,6 +17,7 @@ import { Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineChips } from './MachineSwitch';
 import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
+import { giveStateWords, type ToGive } from './ToPicker';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
@@ -40,6 +41,7 @@ export function PhoneToSheet({
   onAdd,
   aside,
   assistant,
+  give,
 }: {
   open: boolean;
   groups: readonly ComposeGroup[];
@@ -65,6 +67,8 @@ export function PhoneToSheet({
   aside?: ReactNode;
   /** Offer "Inbox assistant" (while it is on): only a plain New message's To, as ToPicker's `assistant`. */
   assistant?: boolean;
+  /** Giving a Board card, as ToPicker's `give`. */
+  give?: ToGive;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
@@ -113,12 +117,12 @@ export function PhoneToSheet({
     onClose();
   };
   const onKey = (event: ReactKeyboardEvent) => {
-    if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
+    if (event.defaultPrevented || holdsImeEscape(event) || isImeCompositionKey(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (navKeys.length === 0) return;
       setHl(hl < 0 ? 0 : (hl + (event.key === 'ArrowDown' ? 1 : -1) + navKeys.length) % navKeys.length);
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'Enter' && !(event.target as Element).closest('button')) {
       event.preventDefault();
       if (hl >= 0 && navKeys[hl] === ASSISTANT_ROW_KEY) pickAssistantRow();
       else pick(hl >= 0 ? options.find((o) => o.key === navKeys[hl]) : undefined);
@@ -128,7 +132,7 @@ export function PhoneToSheet({
   const assistantIndex = indexOf.get(ASSISTANT_ROW_KEY) ?? -1;
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }} aside={aside}>
+    <BottomSheet open={open} onClose={onClose} title={give ? 'Give to' : 'To'} host={host} attrs={{ 'data-compose-to-sheet': '' }} aside={aside}>
       <div className="ib-sheet-body" onKeyDown={onKey}>
         <label className="ib-sheet-filter">
           <Icon name="search" size={18} />
@@ -167,7 +171,7 @@ export function PhoneToSheet({
               onClick={pickAssistantRow}
             />
           )}
-          {items.length === 0 && <div className="ib-sheet-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
+          {items.length === 0 && <div className="ib-sheet-none">{typing && parts ? `Nothing matches “${query.trim()}”` : (give?.none ?? 'No live session matches.')}</div>}
           {items.map((item) => {
             const i = indexOf.get(item.key) ?? -1;
             if (item.type === 'cap') {
@@ -207,11 +211,11 @@ export function PhoneToSheet({
                   key={item.key}
                   id={optionId(i)}
                   host={s.agent}
-                  title={s.name}
+                  title={give ? `New ${s.name}` : s.name}
                   detail={`in ${s.project.name}`}
                   selected={on}
                   highlighted={i === hl}
-                  end={check || (m.asleep ? <span className="ib-cp-stend">starts when it's back</span> : null)}
+                  end={give?.model(s, m.machine) || check || (m.asleep ? <span className="ib-cp-stend">starts when it's back</span> : null)}
                   ariaLabel={`New ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : ''}`}
                   attrs={{ 'data-compose-start': s.agent, 'data-compose-start-machine': m.key, 'data-compose-start-project': s.project.name }}
                   onClick={() => pick(item)}
@@ -219,6 +223,23 @@ export function PhoneToSheet({
               );
             }
             const { target } = item.row;
+            if (give) {
+              const state = giveStateWords(target, item.machine.asleep);
+              return (
+                <SheetRow
+                  key={item.key}
+                  id={i >= 0 ? optionId(i) : undefined}
+                  host={target.host}
+                  agent={target.session}
+                  title={hostLabel(target.host, target.runtime)}
+                  detail={[target.label, target.project.name, state].filter(Boolean).join(' · ')}
+                  highlighted={i >= 0 && i === hl}
+                  disabled={item.machine.asleep}
+                  attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': item.machine.key }}
+                  onClick={() => pick(item)}
+                />
+              );
+            }
             const agent = hostLabel(target.host, target.runtime);
             // Where it lives, working, or when it started: what the computer's list says (toRowWhen.ts).
             const when = toRowWhen(target, parts);
@@ -262,6 +283,7 @@ export function PhoneToSheet({
             );
           })}
         </div>
+        {give?.foot}
       </div>
     </BottomSheet>
   );

@@ -73,7 +73,8 @@ export async function fetchGlMRStack(runtime: PRRuntime, ref: GitlabMRRef, metad
 
   const descendants: PRStackNode[] = [];
   let nextTarget = metadata.headBranch;
-  for (let i = 0; i < STACK_MAX_DEPTH; i++) {
+  // The default branch is a stack's base, never a step in it: the MRs into it are not this MR's layers.
+  for (let i = 0; i < STACK_MAX_DEPTH && nextTarget !== defaultBranch; i++) {
     const mr = await stackMR(runtime, ref, "target_branch", nextTarget);
     if (!mr) break;
     descendants.push(stackNode(mr));

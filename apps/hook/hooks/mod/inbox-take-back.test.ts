@@ -138,13 +138,15 @@ describe('take back against the Claude Code mod', () => {
     await session.startTurn('a long tool call')
     const first = await w.reply('k-a', 'First words: ARM.')
     const second = await w.reply('k-b', 'Second words: x86.')
-    const third = await w.reply('k-c', 'Third words: RISC-V.')
     await Bun.sleep(1_200)
     expect((await w.takeBack(first)).ok).toBe(true)
     session.holdPluginTurns = true
     session.endTurn()
     await until('the second words', () => took(session, 'Second words: x86.'))
     await until('its delivery', () => w.delivered(second))
+    // Written while the turn the second started runs: it waits for the next one, and is free until then.
+    const third = await w.reply('k-c', 'Third words: RISC-V.')
+    await Bun.sleep(1_200)
     expect(await w.takeBack(third)).toEqual({ ok: true, by: null })
     await Bun.sleep(1_500)
     expect(took(session, 'First words: ARM.')).toBe(false)

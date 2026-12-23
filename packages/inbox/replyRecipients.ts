@@ -13,6 +13,7 @@
  * `aimable`, `canAddRecipient`) are in ui with the recipient chip (inbox-thread/reply/types.ts, recipients/
  * recipientRules.ts); the rules that read the window's live list and threads stay here.
  */
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { RecipientRow, RecipientState } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TaggableModel } from './api';
@@ -53,7 +54,7 @@ export function sessionFolder(session: string, thread: InboxThread, model: Tagga
  * message, or, for a message from before that was kept, read from the live list), else the thread's.
  */
 export function headFolder(message: InboxMessageWire, thread: InboxThread, model: TaggableModel | null): string {
-  if (message.author.kind !== 'agent') return thread.project.name;
+  if (!isAgentAuthor(message.author)) return thread.project.name;
   // A session tagged in from another computer: its computer after the folder, as the list names another machine's project.
   const author = message.author;
   if (author.machine) {

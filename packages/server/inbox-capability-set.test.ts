@@ -34,7 +34,7 @@ const MINI = `ibx_${"0".repeat(25)}3`;
  * One computer: its switches, its config.json flips, its clock, what it turned and how often it told its links.
  * `start`: switches the person chose before flips were kept (their keys set); `defaults`: switches at an untouched
  * default that is on (Chapter diagrams); every other switch is at its untouched default, off. `slow`: switches whose
- * save waits (Routines' login item) until `release()`.
+ * save waits until `release()`.
  */
 function computer(
   id: string,
@@ -60,7 +60,7 @@ function computer(
             applied.push(`${key} ${value}`);
             on[key] = value;
             chosen.add(key);
-            // Saved at once, as Routines' switch is; then the wait for its login item.
+            // Saved at once; then a wait, as a slow save has.
             if (options.slow?.includes(key)) return new Promise<void>((resolve) => (release = resolve));
           },
         },
@@ -265,7 +265,7 @@ describe("one set of switches across linked computers", () => {
     expect([laptop.state.told, studio.state.told, mini.state.told]).toEqual(told);
   });
 
-  test("the person's flip here while a take waits (Routines' login item) stands: not turned back, its time kept", async () => {
+  test("the person's flip here while a take waits (a slow save) stands: not turned back, its time kept", async () => {
     const laptop = computer(LAPTOP);
     const studio = computer(STUDIO, { thread_pane:true }, { slow: ["scheduled_threads"] });
     studio.flip("board", false, 500);

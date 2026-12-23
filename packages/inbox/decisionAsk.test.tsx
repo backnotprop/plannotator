@@ -9,6 +9,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const hasDom = typeof document !== 'undefined';
+const { setLinkedMachines, resetMachineRoutes } = await import('./inboxUrl');
+const { resetMachineLaunchesForTests } = await import('./compose/useMachineLaunches');
 const { DecisionAsk } = (hasDom ? await import('./components/DecisionAsk') : {}) as typeof import('./components/DecisionAsk');
 
 type Session = { session: string; host: string; started_at: string; last_seen_at: string; busy: boolean; idle_since: null; last_thread: null };
@@ -23,18 +25,32 @@ let live: ReturnType<typeof group>[] = [];
 let sends: Record<string, unknown>[] = [];
 let answer: (body: Record<string, unknown>) => Response = () => new Response(JSON.stringify({ thread_id: 'msg_answer', message: {}, replayed: false }));
 let copied: string[] = [];
+const LAPTOP = 'ibx_01HZZZZZZZZZZZZZZZZZZZZZZZ';
+let far: ReturnType<typeof group>[] = [];
+let farSends: Record<string, unknown>[] = [];
+const linkLaptop = (both_ways: boolean) => setLinkedMachines([{ id: LAPTOP, name: 'Laptop', marks: ['agent-search'], both_ways, list_cursor: 1, state: 'online' }]);
 
 beforeEach(() => {
   if (!hasDom) return;
   savedFetch = globalThis.fetch;
   savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   live = [];
+  far = [];
+  farSends = [];
+  resetMachineRoutes();
+  resetMachineLaunchesForTests();
   sends = [];
   copied = [];
   answer = () => new Response(JSON.stringify({ thread_id: 'msg_answer', message: {}, replayed: false }));
   window.location.hash = '#settings/activity';
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes(`/api/inbox/m/${LAPTOP}/sessions`)) return new Response(JSON.stringify({ serverSession: 'l', home: '/made/up', projects: far }));
+    if (url.includes(`/api/inbox/m/${LAPTOP}/messages`)) {
+      farSends.push(JSON.parse(String(init!.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify({ thread_id: 'msg_far_answer', message: {}, replayed: false }));
+    }
+    if (url.includes('/api/inbox/machines')) return new Response(JSON.stringify({ machines: [{ id: LAPTOP, self: false, name: 'Laptop', state: 'online', launch: false, since: null }] }));
     if (url.includes('/api/inbox/sessions')) return new Response(JSON.stringify({ serverSession: 's', home: '/made/up', projects: live }));
     if (url.includes('/api/inbox/messages') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -215,4 +231,20 @@ test.skipIf(!hasDom)('a press that fails says so and keeps the words; pressing a
   expect(el.querySelector('[data-ask-error]')).toBeNull();
   await press(el);
   expect(sends[2]!.idempotency_key).not.toBe(sends[0]!.idempotency_key);
+});
+
+test.skipIf(!hasDom)('nobody runs here: the agent running on a linked computer is asked there, and only a link both ways offers it', async () => {
+  far = [group('fern', [session('ses-far', 'codex')])];
+  linkLaptop(true);
+  const el = await open();
+  expect(go(el)!.textContent).toContain('Codex');
+  expect((el.querySelector('[data-ask-who]') as HTMLSelectElement).selectedOptions[0]!.textContent).toBe('Codex in fern · Laptop');
+  type(el, 'Why did we drop DockView?');
+  await press(el);
+  expect(sends).toEqual([]);
+  expect(farSends[0]).toMatchObject({ to: { host: 'codex', session: 'ses-far' }, body: 'Why did we drop DockView?', decision_ask: true });
+  act(() => root?.unmount());
+  host?.remove();
+  linkLaptop(false);
+  expect(go(await open())).toBeNull();
 });

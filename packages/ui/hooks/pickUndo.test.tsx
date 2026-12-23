@@ -296,6 +296,18 @@ describe.if(hasDom)('a pick from the list is its own undo step', () => {
     expect(editing.outOfBand).toBe(0);
   });
 
+  test('words typed right after an @ pick, before its caret timer runs, stay in the order typed', async () => {
+    const field = await mount();
+    await step(() => editing.type(field, 'ask @An'));
+    await act(async () => {
+      api!.mention.select(0);
+      editing.type(field, 'please check.');
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    await step(() => editing.type(field, ' Thanks'));
+    expect(field.value).toBe('ask @Ann please check. Thanks');
+  });
+
   test('a command pick takes its typed trigger out as one step: undo brings the trigger back', async () => {
     const field = await mount();
     await step(() => editing.type(field, 'ship it /go'));

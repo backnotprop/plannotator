@@ -4,3 +4,4 @@
  * existing import and test keeps working.
  */
 export * from '@plannotator/core/inbox-open-questions';
+export { inboxStillAnswerable as stillAnswerable } from '@plannotator/core/inbox-questions';

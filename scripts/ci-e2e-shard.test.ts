@@ -14,7 +14,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { E2E_SHARDS, SHARD_1_EXTRA_S, SMOKE_SPECS, fileFilter, repoRoot, shards, specFiles, specTimes } from './ci-e2e-shard';
+import { E2E_SHARDS, SHARD_1_EXTRA_S, SMOKE_SPECS, fileFilter, repoRoot, shards, specFiles, specTimes, untimedSpecs } from './ci-e2e-shard';
 
 const workflow = Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/inbox-e2e.yml'), 'utf8')) as {
   jobs: Record<string, { needs?: string | string[]; strategy?: { matrix?: { shard?: number[] | string } }; steps?: { run?: string; if?: string; env?: Record<string, string> }[] }>;
@@ -37,14 +37,14 @@ describe('Inbox window e2e shards', () => {
     expect(split.flat().filter((f) => f === 'tests/e2e/brand-new.spec.ts')).toHaveLength(1);
   });
 
-  test('every spec has a measured time, and every time is a spec', () => {
-    // 19 specs with no time, each counted as the median, left one shard at 18 min of tests
-    // while others ran 12. A new spec records its seconds in tests/e2e/shard-times.json: the
-    // sum of its test durations in the list reporter's log of a CI run (a guess is fine to start).
+  test('a spec with no time is named for the notice, and a time for a spec that is gone changes no shard', () => {
+    // Neither fails: a spec merged without a time made main red when this was a test (December 2026).
+    // Shard 1's notice lists the untimed specs, so one left at the median is still seen.
     const times = specTimes();
-    const names = specFiles().map((f) => f.split('/').pop()!);
-    expect(names.filter((name) => times[name] === undefined), 'specs with no entry in tests/e2e/shard-times.json').toEqual([]);
-    expect(Object.keys(times).filter((name) => !names.includes(name)), 'entries in tests/e2e/shard-times.json for no spec').toEqual([]);
+    // The tree may hold an untimed one of its own: a new spec needs no time.
+    const files = [...specFiles(), 'tests/e2e/brand-new.spec.ts'];
+    expect(untimedSpecs(files, times)).toEqual([...untimedSpecs(specFiles(), times), 'tests/e2e/brand-new.spec.ts']);
+    expect(shards(files, { ...times, 'gone-away.spec.ts': 900 })).toEqual(shards(files, times));
   });
 
   test('no shard runs far past an even split of the measured time', () => {

@@ -9,6 +9,7 @@ import { useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { Icon } from '../icons';
 import { lightScope } from './ListLookIntro';
 import { Modal } from './Updates';
+import { useVoiceSettings, voiceRoute } from '../voice';
 
 const BARS = [0.3, 0.55, 0.8, 0.45, 0.62, 0.9, 0.5, 0.12, 0.1, 0.34, 0.7, 0.95, 0.6, 0.76, 0.4, 0.84, 0.58, 0.3, 0.42, 0.66, 0.88, 0.52];
 
@@ -48,6 +49,9 @@ function Picture() {
 
 export function VoiceIntro({ phone, onTurnOn, onKeep }: { phone: boolean; onTurnOn: (phonesOnly: boolean) => void; onKeep: () => void }) {
   const { lightTheme } = useTheme();
+  const voice = useVoiceSettings();
+  // The own server picked: the recordings go there, not through Codex.
+  const ownServer = voice?.engine === 'server' ? voice.api_server : undefined;
   const [phonesOnly, setPhonesOnly] = useState(false);
   const base = `ib-vo-${useId().replace(/:/g, '')}`;
   return (
@@ -60,7 +64,7 @@ export function VoiceIntro({ phone, onTurnOn, onKeep }: { phone: boolean; onTurn
       <div className="ib-lo-text">
         <h2 id="ib-vo-title">Talk instead of typing</h2>
         <p id="ib-vo-desc">Hold the microphone in a reply box, or tap it, and speak. Your words land in the box, and nothing goes out until you press Send.</p>
-        <p className="ib-vo-route">Your audio goes to OpenAI through your ChatGPT login in Codex. This route isn’t an official OpenAI API, so it can stop working without notice.</p>
+        <p className="ib-vo-route">{ownServer ? voiceRoute(ownServer, voice?.server_unencrypted) : 'Your audio goes to OpenAI through your ChatGPT login in Codex. This route isn’t an official OpenAI API, so it can stop working without notice.'}</p>
       </div>
       <div className="ib-lo-sw">
         <label className="ib-lo-opt" htmlFor={base}>

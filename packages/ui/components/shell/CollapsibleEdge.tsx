@@ -49,6 +49,7 @@ export function CollapsibleEdge({
 	isDragging,
 	resize,
 	tipActions,
+	side = "left",
 	children,
 }: {
 	onCollapse?: () => void;
@@ -63,6 +64,9 @@ export function CollapsibleEdge({
 	resize: EdgeKeyboardResize;
 	/** Inbox addition: closes the tooltip from outside (the list's edge stays drawn, hidden, after its click hides the list). */
 	tipActions?: RefObject<Tooltip.Root.Actions | null>;
+	/** Inbox addition: which side of its panel the edge sits on. "right" (a panel on the window's right, such as the
+	 * coordinator's Threads panel) widens it with ArrowLeft and puts the tip on the edge's right, over the panel. */
+	side?: "left" | "right";
 	children: ReactNode;
 }) {
 	const own = useRef<Tooltip.Root.Actions | null>(null);
@@ -82,8 +86,10 @@ export function CollapsibleEdge({
 			return;
 		}
 		let target: number | undefined;
-		if (e.key === "ArrowRight") target = resize.value + KEYBOARD_STEP;
-		else if (e.key === "ArrowLeft") target = resize.value - KEYBOARD_STEP;
+		const widen = side === "right" ? "ArrowLeft" : "ArrowRight";
+		const narrow = side === "right" ? "ArrowRight" : "ArrowLeft";
+		if (e.key === widen) target = resize.value + KEYBOARD_STEP;
+		else if (e.key === narrow) target = resize.value - KEYBOARD_STEP;
 		else if (e.key === "Home") target = resize.min;
 		else if (e.key === "End") target = resize.max;
 		if (target === undefined) return;
@@ -94,7 +100,17 @@ export function CollapsibleEdge({
 
 	return (
 		<Tooltip.Provider delay={EDGE_TIP_DELAY_MS}>
-			<Tooltip.Root trackCursorAxis="y" actionsRef={actions}>
+			<Tooltip.Root
+				trackCursorAxis="y"
+				actionsRef={actions}
+				// Escape closes the tip and still reaches the window: a tip left open under a full-window review must not keep it open.
+				onOpenChange={(open, details) => {
+					if (open || details.reason !== "escape-key") return;
+					details.cancel();
+					details.allowPropagation();
+					queueMicrotask(() => actions.current?.close());
+				}}
+			>
 				<Tooltip.Trigger
 					render={
 						<div
@@ -115,7 +131,7 @@ export function CollapsibleEdge({
 				</Tooltip.Trigger>
 				{!isDragging && (
 					<Tooltip.Portal>
-						<Tooltip.Positioner side="left" sideOffset={14} className="ib-edge-tip-pos">
+						<Tooltip.Positioner side={side} sideOffset={14} className="ib-edge-tip-pos">
 							<Tooltip.Popup className="ib-edge-tip">
 								{onCollapse ? collapseTip : "Drag to resize"}
 							</Tooltip.Popup>

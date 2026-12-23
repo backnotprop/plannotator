@@ -313,3 +313,28 @@ test.skipIf(!hasDom)("Escape in a header band tile's ⋯ menu closes the menu on
   await act(async () => void keyDown(dotsOf(plan)!, 'Escape'));
   expect(bandEscapes).toEqual([1]);
 });
+
+test.skipIf(!hasDom)('in coordinator chat the picture keeps the tile menu on a phone, including in a mixed message', async () => {
+  const picture = file('att_01K7PPPPPPPPPPPPPPPPPPPPPP', 'release.png', 'image');
+  const chat = (files: InboxAttachmentState[]) => (
+    <Reply toggles={[]}>
+      <AttachmentTiles placement="coordinator" attachments={files} annotationCounts={new Map()} onOpen={() => {}} openIn="tab" />
+    </Reply>
+  );
+  await render(chat([picture]));
+  expect(host!.querySelector('.ib-attach-h, .ib-tiles')).toBeNull();
+  const more = host!.querySelector<HTMLButtonElement>('.ib-gal-w [data-open-in-more]')!;
+  await act(async () => more.click());
+  await until(() => !!menuOf(picture), 'the picture menu');
+  const items = labelsOf(menuOf(picture)!);
+  expect(items).toContain('Download');
+  expect(items).toContain('Copy image');
+  expect(items).toContain('Copy path');
+  expect(items).toContain('Add to your reply');
+  await closeMenu(picture);
+  await act(async () => root!.render(chat([picture, plan])));
+  expect(host!.querySelectorAll('.ib-gal-item')).toHaveLength(1);
+  expect(host!.querySelectorAll('.ib-att-t')).toHaveLength(1);
+  expect(dotsOf(plan)).not.toBeNull();
+  expect(dotsOf(picture)).toBeNull();
+});

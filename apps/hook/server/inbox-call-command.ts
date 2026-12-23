@@ -19,6 +19,8 @@
  *    DeepSeek Harness's). A T3 thread beside Claude's own CLAUDECODE is that
  *    thread: T3 runs Claude through the Agent SDK, where the mod and its tag
  *    are off. Beside anything else it is ambiguous, as below.
+ *  - Else Antigravity's conversation, in a shell with no other agent's session
+ *    or marker (`inboxShellSessionFromEnv`).
  *  - Else none, as a raw MCP client: not a fresh id per process, which would
  *    make every call a stranger with no threads or cards of its own.
  * The JSON cannot name a session. A script must never write as another agent
@@ -43,10 +45,12 @@
 
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { decodeInboxAgentPairing, INBOX_AGENT_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE, INBOX_AGENT_ROUTE, INBOX_AGENT_UPLOAD_FINISH, INBOX_AGENT_UPLOAD_PIECE, type InboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { callInboxThroughRelay, inboxAgentSignalUrl, type InboxAgentRelayOutcome } from "@plannotator/shared/inbox/agent-relay-client";
-import { INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, INBOX_VIBE_HOST, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, INBOX_VIBE_HOST, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
 import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inboxOffRefuses, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -59,8 +63,9 @@ import { hasHelpFlag, INBOX_CALL_ACTIONS, INBOX_CALL_USAGE, INBOX_PAIRED_CALL_US
 import { fetchPairedFile, type PairedCall } from "./inbox-call-fetch";
 import { fetchFarFile } from "./inbox-call-far-fetch";
 import { pairedAttachments } from "./inbox-call-pieces";
+import { readTextFile } from "./text-file";
 import { writeWholeToStdout } from "./write-whole-stdout";
-import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
+import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv, inboxShellSessionFromEnv } from "./inbox-mcp-shim";
 
 /** One request never waits longer: a wedged Inbox must not hang a script. */
 const REQUEST_TIMEOUT_MS = 90_000;
@@ -70,7 +75,7 @@ const PIECE_WAIT_MS = 60_000;
 const IDENTITY_FIELDS = ["agent_session", "agent_host", "agent_name"] as const;
 
 /** Each variable that names a host session, read on its own by the shim's own rule. */
-const SESSION_VARIABLES = ["PLANNOTATOR_SESSION_TAG", INBOX_T3_THREAD_ENV, "PI_SESSION_ID", "CODEX_THREAD_ID", INBOX_QWEN_SESSION_ENV, INBOX_VIBE_SESSION_ENV, "DSH_SESSION_ID"] as const;
+const SESSION_VARIABLES = ["PLANNOTATOR_SESSION_TAG", INBOX_T3_THREAD_ENV, "PI_SESSION_ID", "CODEX_THREAD_ID", INBOX_QWEN_SESSION_ENV, INBOX_VIBE_SESSION_ENV, INBOX_ANTIGRAVITY_SESSION_ENV, "DSH_SESSION_ID"] as const;
 
 /**
  * The hosts that mark the shells they start (`detectOrigin`), each here for a
@@ -136,6 +141,13 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
     variables.push(variable === "DSH_SESSION_ID" && found.session !== env.DSH_SESSION_ID ? INBOX_DSH_ROOT_SESSION_ENV : variable);
     if (!named.some((other) => other.host === found.host && other.session === found.session)) named.push(found);
   }
+  if (named.length === 0) {
+    const shell = inboxShellSessionFromEnv(env);
+    if (shell?.host === INBOX_ANTIGRAVITY_HOST) {
+      named.push(shell);
+      variables.push("ANTIGRAVITY_CONVERSATION_ID");
+    }
+  }
   const sessionless = SESSIONLESS_HOSTS.filter(({ variable, host }) => env[variable] && !named.some((other) => other.host === host)).filter(
     (entry, index, all) => all.findIndex((other) => (other.host ?? other.name) === (entry.host ?? entry.name)) === index,
   );
@@ -170,14 +182,21 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
 const INBOX_LOCAL_CALL_ACTIONS: readonly string[] = [...INBOX_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE];
 
 export type ParsedCallCommand =
-  | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null }
+  | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null; file?: string }
   | { ok: false; code: string; error: string };
 
-export function parseCallCommand(argv: readonly string[], actions: readonly string[] = INBOX_CALL_ACTIONS): ParsedCallCommand {
+/** `hidden`: actions taken but named in no usage or refusal (local spaces' tools, while experimental.spaces is on). */
+export function parseCallCommand(argv: readonly string[], actions: readonly string[] = INBOX_CALL_ACTIONS, hidden: readonly string[] = []): ParsedCallCommand {
   const positional: string[] = [];
   let session: string | null = null;
+  let file: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    if (arg === "--file") {
+      file = argv[++i] ?? "";
+      if (!file.trim()) return { ok: false, code: "usage", error: "--file takes a path." };
+      continue;
+    }
     if (arg === "--session") {
       const value = argv[++i];
       if (value === undefined) return { ok: false, code: "invalid_session", error: "--session takes a value." };
@@ -191,13 +210,14 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
   // `steps` is left out of the list, as in the usage: the guide's steps section names it (and `plannotator inbox steps`),
   // and it is not served while code review only (the Inbox's setting, not known here). This list was always the same
   // with the Checklist on, the words every agent gets since 2026-12-04.
-  if (!actions.includes(action)) {
+  if (!actions.includes(action) && !hidden.includes(action)) {
     // A paired agent's list (INBOX_AGENT_CALL_ACTIONS) names them all, as its usage does.
     const named = actions === INBOX_CALL_ACTIONS || actions === INBOX_LOCAL_CALL_ACTIONS ? actions.filter((name) => name !== "steps" && name !== "routine" && name !== INBOX_AGENT_FETCH_FILE) : actions;
     return { ok: false, code: "unknown_action", error: `${action} is not an Inbox action. Actions: ${named.join(", ")}.` };
   }
   if (more.length > 0) return { ok: false, code: "usage", error: "inbox call takes one JSON argument (quote it), or - to read it from stdin." };
-  return { ok: true, action, json: json === "-" ? null : (json ?? null), stdin: json === "-", session };
+  if (file !== null && json !== undefined) return { ok: false, code: "usage", error: "inbox call takes its JSON once: in quotes, - for stdin, or --file <path>." };
+  return { ok: true, action, json: json === "-" ? null : (json ?? null), stdin: json === "-", session, ...(file !== null ? { file } : {}) };
 }
 
 /** The tool's arguments from the JSON text, or why they are not. PowerShell's pipe may start with a BOM. */
@@ -233,6 +253,8 @@ export interface CallCommandDeps {
   timeoutMs?: number;
   /** Print the tool's lines of text instead of its structured result (`plannotator routine` without --json). */
   text?: boolean;
+  /** Whether the experimental switch `spaces` is on here (its tools are then taken). Default: config.json and PLANNOTATOR_EXPERIMENTAL. */
+  spacesOn?: () => boolean;
   /** Tests: a paired call's one request (the relay or the door), so it runs with no relay and no Inbox. */
   pairedTransport?: (tool: string, body: Record<string, unknown>, waitMs?: number) => Promise<InboxAgentRelayOutcome>;
 }
@@ -251,7 +273,8 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
     await out(`${usage}\n`);
     return 0;
   }
-  const parsed = parseCallCommand(argv, paired ? INBOX_AGENT_CALL_ACTIONS : INBOX_LOCAL_CALL_ACTIONS);
+  const spacesOn = !paired && (deps.spacesOn ?? (() => resolveExperimental(loadConfig({ quiet: true }), "spaces")))();
+  const parsed = parseCallCommand(argv, paired ? INBOX_AGENT_CALL_ACTIONS : INBOX_LOCAL_CALL_ACTIONS, spacesOn ? INBOX_SPACE_TOOLS : []);
   if (!parsed.ok) {
     err(`${parsed.code}: ${parsed.error}\n${usage}\n`);
     return 2;
@@ -261,8 +284,9 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
   const caller = inboxCallerOf(parsed.session, deps.env);
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
   if (caller.caller && deps.dataDir && inboxOffRefuses({ action: parsed.action }) && isInboxSessionOffOnFile(deps.dataDir, caller.caller.session)) return refused("inbox_off", INBOX_OFF_TOOL_TEXT);
-  const text = parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}");
-  const input = argumentsOf(text, deps.cwd);
+  const read = parsed.file === undefined ? { text: parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}") } : await readTextFile(parsed.file, deps.cwd);
+  if ("error" in read) return refused("invalid_file", read.error, 2);
+  const input = argumentsOf(read.text, deps.cwd);
   if ("error" in input) return refused(input.code, input.error, 2);
   if (parsed.action === INBOX_AGENT_FETCH_FILE) {
     let running: InboxRegistryEntry;
@@ -430,8 +454,10 @@ async function runPairedCall(
   if (!link.ok) return refused(link.code, link.message, link.exit);
   if (parsed.session !== null) return refused("invalid_session", "--session is not taken with PLANNOTATOR_PAIRING: the pairing names the agent.", 2);
   let args: Record<string, unknown>;
+  const read = parsed.file === undefined ? { text: parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}") } : await readTextFile(parsed.file, deps.cwd);
+  if ("error" in read) return refused("invalid_file", read.error, 2);
   try {
-    const value = JSON.parse((parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}")).replace(/^\uFEFF/, "")) as unknown;
+    const value = JSON.parse(read.text.replace(/^\uFEFF/, "")) as unknown;
     if (!value || typeof value !== "object" || Array.isArray(value)) return refused("invalid_json", "The arguments are not one JSON object, so nothing was sent.", 2);
     args = value as Record<string, unknown>;
   } catch (error) {
@@ -538,6 +564,8 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
   }
   // Pictures sent only as attachments: the result text's advice, on stderr too.
   const attachedOnly = result?.structuredContent?.attached_images_not_in_body;
+  const threadHint = result?.structuredContent?.thread_context_hint;
+  if (typeof threadHint === "string") err(threadHint + "\n");
   if (Array.isArray(attachedOnly) && attachedOnly.length > 0) err(`${attachedImagesNotInBodyText(attachedOnly.length).trim()}\n`);
   // A pick-one block with no choices, or a `Recommended:` line naming none of the choices: the result text's advice, on stderr too.
   const noChoices = result?.structuredContent?.questions_to_check;

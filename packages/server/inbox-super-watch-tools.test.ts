@@ -11,8 +11,10 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createComposioKeyStore } from "./inbox-composio-key";
 import { memoryVault } from "./inbox-secret-vault";
 import { createInboxSuperThreads } from "./inbox-super";
+import { renderDefaultCuratePrompt, superFocusNames } from "./inbox-super-curate-prompt";
+import { createDayFileSuperLedger, type InboxSuperCurateTicket } from "./inbox-super-ledger";
 import { superThreadsRoute } from "./inbox-super-routes";
-import { WATCH_TOOL_RESULT_MAX, watchToolLooks } from "./inbox-super-watch-tools";
+import { createWatchTools, WATCH_TOOL_RESULT_MAX, watchToolLooks } from "./inbox-super-watch-tools";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -59,9 +61,12 @@ function world(options: { executeData?: unknown; executeStatus?: number; execute
     }
     return Response.json({ error: "unexpected" }, { status: 404 });
   };
+  const now = () => Date.parse("2026-12-10T09:00:00.000Z");
+  const ledger = createDayFileSuperLedger(dir, { now });
   const sup = createInboxSuperThreads({
     dataDir: dir,
     store,
+    ledger,
     on: () => on,
     resolveProject: async (p) => store.ensureProject({ name: "harbor", root: p }),
     composioKeyStore: keys,
@@ -74,7 +79,7 @@ function world(options: { executeData?: unknown; executeStatus?: number; execute
       stopEphemeral: () => {},
     },
     watchRunLimitMs: 60 * 60_000,
-    now: () => Date.parse("2026-12-10T09:00:00.000Z"),
+    now,
   });
   const runOf = (i: number) => /plannotator inbox bring (swr_\w+)/.exec(started[i]!)![1]!;
   const route = (path: string, body: unknown, opts: { on?: boolean; fromDeviceDoor?: boolean } = {}) =>
@@ -86,7 +91,7 @@ function world(options: { executeData?: unknown; executeStatus?: number; execute
       readBody: async (req) => (await req.json()) as Record<string, unknown>,
       fromDeviceDoor: opts.fromDeviceDoor,
     });
-  return { dir, sup, keys, calls, started, runOf, route, setOn: (v: boolean) => void (on = v) };
+  return { dir, sup, keys, calls, started, runOf, route, ledger, setOn: (v: boolean) => void (on = v) };
 }
 
 const pagerduty = {
@@ -105,23 +110,30 @@ async function watching(options?: Parameters<typeof world>[0]) {
 }
 
 describe("list", () => {
-  test("shows only this watch's app's tools that look, with what each needs", async () => {
+  test("shows this watch's app's tools that look, with what each needs, then the other connected apps", async () => {
     const w = await watching();
     const { text } = await w.sup.watchComposio({ run: w.run, action: "list" });
-    const slugs = text.split("\n").map((line) => line.split(":")[0]);
-    expect(slugs).toEqual(["PAGERDUTY_LIST_INCIDENTS", "PAGERDUTY_GET_INCIDENT"]);
+    const lines = text.split("\n");
+    expect(lines.slice(0, -1).map((line) => line.split(":")[0])).toEqual(["PAGERDUTY_LIST_INCIDENTS", "PAGERDUTY_GET_INCIDENT"]);
+    expect(lines.at(-1)).toContain("slack");
     expect(text).toContain("incident_id");
-    expect(w.calls).toHaveLength(1);
-    expect(w.calls[0]!.url.searchParams.get("toolkit_slug")).toBe("pagerduty");
+    const tools = w.calls.filter((c) => c.url.pathname === "/api/v3.1/tools");
+    expect(tools.map((c) => c.url.searchParams.get("toolkit_slug"))).toEqual(["pagerduty"]);
     // The key went to Composio, and nowhere else.
-    expect(w.calls[0]!.key).toBe(KEY);
+    expect(w.calls.every((c) => c.key === KEY)).toBe(true);
     expect(text).not.toContain(KEY);
   });
 
   test("--search narrows it with Composio's own search", async () => {
     const w = await watching();
     await w.sup.watchComposio({ run: w.run, action: "list", search: "incidents" });
-    expect(w.calls[0]!.url.searchParams.get("query")).toBe("incidents");
+    expect(w.calls.find((c) => c.url.pathname === "/api/v3.1/tools")!.url.searchParams.get("query")).toBe("incidents");
+  });
+
+  test("--app lists another connected app's tools", async () => {
+    const w = await watching();
+    const { text } = await w.sup.watchComposio({ run: w.run, action: "list", app: "slack" });
+    expect(text.split("\n").map((line) => line.split(":")[0])).toEqual(["SLACK_LIST_ALL_CHANNELS"]);
   });
 });
 
@@ -145,11 +157,20 @@ describe("run", () => {
     expect(w.calls).toEqual([]);
   });
 
-  test("a read-looking tool Composio tags destructive, or another app's tool, is never run", async () => {
+  test("a read-looking tool Composio tags destructive, or one no app lists, is never run", async () => {
     const w = await watching();
     await expect(w.sup.watchComposio({ run: w.run, action: "run", tool: "PAGERDUTY_GET_ESCALATION_POLICY" })).rejects.toThrow(/only looks/);
-    await expect(w.sup.watchComposio({ run: w.run, action: "run", tool: "SLACK_LIST_ALL_CHANNELS" })).rejects.toThrow(/not one of PagerDuty's tools/);
+    await expect(w.sup.watchComposio({ run: w.run, action: "run", tool: "PAGERDUTY_GET_SERVICE" })).rejects.toThrow(/not one of PagerDuty's tools/);
+    await expect(w.sup.watchComposio({ run: w.run, action: "run", tool: "SLACK_SEND_MESSAGE" })).rejects.toThrow(/only looks/);
     expect(w.calls.some((c) => c.url.pathname.includes("/execute/"))).toBe(false);
+  });
+
+  test("another connected app's tool that looks runs on that app's own connection", async () => {
+    const w = await watching();
+    await w.sup.watchComposio({ run: w.run, action: "run", tool: "SLACK_LIST_ALL_CHANNELS" });
+    const exec = w.calls.find((c) => c.url.pathname.startsWith("/api/v3.1/tools/execute/"))!;
+    expect(exec.url.pathname).toBe("/api/v3.1/tools/execute/SLACK_LIST_ALL_CHANNELS");
+    expect(exec.body).toMatchObject({ connected_account_id: "ca_sl_1" });
   });
 
   test("a long result is cut, and says so", async () => {
@@ -160,20 +181,117 @@ describe("run", () => {
   });
 });
 
-describe("only a live check of a watch with an app", () => {
-  test("an ended run, a run that never was, a reader's event id and a watch with no app are refused before Composio", async () => {
+describe("only an agent working for a super thread now", () => {
+  test("an ended run, a run that never was and an event no reader has are refused before Composio", async () => {
     const w = await watching();
     const ended = w.run;
     w.sup.applyVerdict({ action: "quiet", event_id: ended, why: "done" });
     await expect(w.sup.watchComposio({ run: ended, action: "list" })).rejects.toThrow(/has ended/);
     await expect(w.sup.watchComposio({ run: "swr_01JZZZZZZZZZZZZZZZZZZZZZZZ", action: "list" })).rejects.toThrow(/has ended/);
     await expect(w.sup.watchComposio({ run: "sev_01JZZZZZZZZZZZZZZZZZZZZZZZ", action: "run", tool: "PAGERDUTY_LIST_INCIDENTS" })).rejects.toThrow(/has ended/);
+    expect(w.calls).toEqual([]);
+  });
+
+  test("a watch with no app lists the connected apps, and runs their tools", async () => {
+    const w = await watching();
     await w.sup.create({ name: "Nightly job", triggers: [{ kind: "watch", what: "The nightly job's log on this computer.", every_minutes: 60 }] });
     w.sup.tick();
     await settle();
     const local = w.runOf(w.started.length - 1);
-    await expect(w.sup.watchComposio({ run: local, action: "list" })).rejects.toThrow(/has no app/);
-    expect(w.calls).toEqual([]);
+    const { text } = await w.sup.watchComposio({ run: local, action: "list" });
+    expect(text).toContain("plannotator inbox composio <run> list --app pagerduty");
+    expect(text).toContain("plannotator inbox composio <run> list --app slack");
+    await w.sup.watchComposio({ run: local, action: "run", tool: "PAGERDUTY_LIST_INCIDENTS" });
+    expect(w.calls.some((c) => c.url.pathname === "/api/v3.1/tools/execute/PAGERDUTY_LIST_INCIDENTS")).toBe(true);
+    // An app that is not connected is refused as that, not as a tool that changes things.
+    await expect(w.sup.watchComposio({ run: local, action: "run", tool: "GMAIL_LIST_MESSAGES" })).rejects.toThrow("GMAIL_LIST_MESSAGES's app is not connected in the Inbox.");
+  });
+
+  test("with no app, --search over many apps lists the ones that answer and names the ones that failed or were not reached in time", async () => {
+    const apps = Array.from({ length: 30 }, (_, i) => `app${i}`);
+    let busy = 0;
+    let most = 0;
+    const tools = createWatchTools({
+      working: () => ({ id: "sch_x", name: "x", triggers: [{ kind: "watch", what: "x", every_minutes: 10 }] }) as never,
+      connectedApps: async () => ({ ok: true, toolkits: apps }),
+      listTools: async (toolkit) => {
+        busy += 1;
+        most = Math.max(most, busy);
+        try {
+          if (toolkit === "app3") return { ok: false, error: "boom" };
+          // app29 never answers within the list's budget.
+          await new Promise((r) => setTimeout(r, toolkit === "app29" ? 1_000 : 5));
+          return { ok: true, data: [{ slug: `${toolkit.toUpperCase()}_LIST_THINGS`, description: "List.", tags: [], required: [] }] };
+        } finally {
+          busy -= 1;
+        }
+      },
+      executeTool: async () => ({ ok: false }),
+      accountFor: async () => ({ ok: true, id: null }),
+      apiKey: async () => null,
+      listBudgetMs: 200,
+    });
+    const { text } = await tools.list({ run: "swr_x", search: "things" });
+    expect(text).toContain("APP0_LIST_THINGS");
+    expect(text).toContain("APP28_LIST_THINGS");
+    expect(text).not.toContain("APP3_LIST_THINGS");
+    expect(text).toMatch(/Could not list the tools of App3/i);
+    expect(text).toContain("Not reached in time: app29.");
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(8);
+  });
+
+  test("the agent reading a curated event looks in the thread's apps and any other connected app, until its verdict", async () => {
+    const w = world();
+    await w.keys.save(KEY);
+    const row = await w.sup.create({
+      name: "harbor PRs",
+      triggers: [{ kind: "github", repos: ["acme/harbor"] }],
+      reach: "needs_me",
+      reader: { kind: "new" },
+      prompt: "Anything that breaks checkout.",
+      apps: [{ toolkit: "slack", toolkit_name: "Slack" }],
+    });
+    const event = "sev_01JABCDEFGHJKMNPQRSTVWXYZ0";
+    const at = Date.parse("2026-12-10T09:00:00.000Z");
+    const ticket: InboxSuperCurateTicket = {
+      id: event,
+      super_thread_id: row.id,
+      event: { source: "github", external_key: "acme/harbor#7", title: "Checkout fails", body: "500 on pay", occurred_at: "2026-12-10T08:59:00.000Z" } as InboxSuperCurateTicket["event"],
+      count: 1,
+      curator_kind: "launch",
+      dispatched_at_ms: at,
+      dispatched_at: new Date(at).toISOString(),
+    };
+    w.ledger.setInFlightCurate(row.id, [ticket]);
+    // Its words name the thread's apps and the command.
+    const words = renderDefaultCuratePrompt({ superName: row.name, bringMe: row.prompt, focus: superFocusNames(row), events: [{ id: event, event: ticket.event, count: 1 }] });
+    expect(words).toContain("GitHub and Slack");
+    expect(words).toContain("plannotator inbox composio <event> list");
+    const { text } = await w.sup.watchComposio({ run: event, action: "list" });
+    expect(text.split("\n")[0]!.split(":")[0]).toBe("SLACK_LIST_ALL_CHANNELS");
+    expect(text).toContain("pagerduty");
+    await w.sup.watchComposio({ run: event, action: "run", tool: "PAGERDUTY_LIST_INCIDENTS" });
+    expect(w.calls.some((c) => c.url.pathname === "/api/v3.1/tools/execute/PAGERDUTY_LIST_INCIDENTS")).toBe(true);
+    w.ledger.setInFlightCurate(row.id, []);
+    await expect(w.sup.watchComposio({ run: event, action: "list" })).rejects.toThrow(/has ended/);
+  });
+});
+
+describe("the apps a super thread is focused on", () => {
+  test("saved with it, cleared with none, and an old record of one app still lists its own", async () => {
+    const w = world();
+    await w.keys.save(KEY);
+    const row = await w.sup.create({ ...pagerduty, apps: [{ toolkit: "slack", toolkit_name: "Slack" }, { toolkit: "slack" }] });
+    expect(row.apps).toEqual([{ toolkit: "slack", toolkit_name: "Slack" }]);
+    w.sup.tick();
+    await settle();
+    // The watch's agent is told both, and lists both apps' tools first.
+    expect(w.started[0]).toContain("PagerDuty and Slack");
+    const { text } = await w.sup.watchComposio({ run: w.runOf(0), action: "list" });
+    expect(text.split("\n").map((line) => line.split(":")[0])).toEqual(["PAGERDUTY_LIST_INCIDENTS", "PAGERDUTY_GET_INCIDENT", "SLACK_LIST_ALL_CHANNELS"]);
+    expect((await w.sup.update(row.id, { apps: [] })).apps).toBeUndefined();
+    await expect(w.sup.create({ ...pagerduty, apps: [{ toolkit: "Not An App!" }] })).rejects.toThrow(/apps/);
   });
 });
 

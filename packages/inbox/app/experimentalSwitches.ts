@@ -9,10 +9,11 @@ import { useThreadPaneOn } from '../threadPane/threadPaneOn';
 import { useSuperOn, useSuperOnFromSettings } from '../super/superOn';
 import { useQuietOpen } from '../super/quietList';
 import { useAssistantSwitchFromSettings } from '../assistant/assistantStore';
+import { useViewsOnFromSettings } from '../views/viewsOn';
 
 export { useWorkDecisionsIntro } from '../threadPane/useWorkDecisionsIntro';
 /** Super threads' dialog (super/SuperDialog.tsx): App mounts it once; it draws nothing while the switch is off. */
-export { SuperDialogHost } from '../super/SuperDialog';
+export { SuperDialogHost } from '../super/SuperDialogHost';
 /** Whether the Inbox page is a first run: rows in super threads' hidden project count (App.tsx's imports are at its size ceiling). */
 export { isFirstRun } from './firstRun';
 
@@ -25,6 +26,7 @@ export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimen
   useThreadPaneOn(settings);
   useSuperOnFromSettings(settings);
   useAssistantSwitchFromSettings(settings);
+  useViewsOnFromSettings(settings);
   const open = useQuietOpen();
   return { quietOpen: useSuperOn() && open !== null };
 }

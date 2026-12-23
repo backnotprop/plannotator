@@ -13,11 +13,11 @@
  *  - `inbox/inbox.json` (packages/shared/inbox/registry.ts: the running Inbox's port and token)
  *  - `inbox/tls/` (packages/server/inbox-lan.ts: the Wi-Fi door's key)
  *  - `inbox/secrets/` and `inbox/secrets.json` (packages/server/inbox-run-setup.ts: run setups' secrets)
- *  - `inbox/linear-key`, `inbox/voice-key` (inbox-linear-key.ts, inbox-voice.ts: saved API keys)
+ *  - `inbox/linear-key`, `inbox/voice-key`, `inbox/voice-server-key` (inbox-linear-key.ts, inbox-voice.ts: saved API keys)
  *  - `inbox/antigravity/links/` (apps/hook/server/inbox-antigravity-command.ts: each running Antigravity CLI
  *    conversation's language server address and its CSRF token, which starts a turn in it)
  *  - `cloudflare-access/` (cf-tunnel.ts, cf-access-door.ts: the tunnel token and door sessions)
- *  - `secrets/` (packages/shared/spaces/credential.ts, sem-diff-opinion.ts)
+ *  - `secrets/` (sem-diff-opinion.ts, and an older build's `secrets/spaces.json`)
  */
 
 import { realpathSync } from "node:fs";
@@ -35,6 +35,7 @@ export const INBOX_OWN_SECRET_PATHS: readonly string[] = [
   "inbox/secrets.json",
   "inbox/linear-key",
   "inbox/voice-key",
+  "inbox/voice-server-key",
   "inbox/antigravity/links",
   "cloudflare-access",
   "secrets",

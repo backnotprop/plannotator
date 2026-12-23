@@ -5,6 +5,7 @@ import { Icon } from '../icons';
 import type { AttachmentStep } from '../stepping';
 import { peekTile } from './AttachmentStepper';
 import { FileName } from './FileName';
+import { useFileAway } from '../data/artifactMarks';
 
 /**
  * The file a phone's swipe is bringing in (fileSwipe.ts): "Next · name" (or
@@ -24,8 +25,10 @@ export function FileSwipeCard({ swipe, steps, index, skip }: { swipe: FileSwipe;
 
 function SwipeCard({ swipe, step }: { swipe: FileSwipe; step: AttachmentStep }) {
   const progress = useSwipeProgress(swipe);
+  const away = useFileAway(step.attachment.id);
   if (!progress) return null;
   const { attachment } = step;
+  const picture = readInboxAttachmentKind(attachment.kind) === 'image' && !away;
   const next = progress.dir > 0;
   return (
     <div
@@ -35,8 +38,8 @@ function SwipeCard({ swipe, step }: { swipe: FileSwipe; step: AttachmentStep }) 
       data-file-swipe-card={next ? 'next' : 'previous'}
     >
       {!next && <Icon name="chevL" size={16} />}
-      <span className={`ib-swipecard-th${readInboxAttachmentKind(attachment.kind) === 'image' ? '' : ' ib-swipecard-th-tile'}`}>
-        {readInboxAttachmentKind(attachment.kind) === 'image' ? (
+      <span className={`ib-swipecard-th${picture ? '' : ' ib-swipecard-th-tile'}`}>
+        {picture ? (
           <img src={attachmentImageUrl(attachment, readableVersion(attachment))} alt="" width={28} height={28} draggable={false} />
         ) : (
           <span className="ib-swipecard-tile">{peekTile(attachment)}</span>

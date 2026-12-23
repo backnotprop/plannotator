@@ -65,7 +65,7 @@ test.skipIf(!hasDom)('an app with no triggers checks on a schedule: Watch for an
   expect(save.disabled).toBe(true);
   await click($('[data-super-value="runs-as"]'));
   // A watch starts a new agent each check: no running sessions, no folder.
-  expect($$('[data-super-runs-session]')).toEqual([]);
+  expect($$('[data-super-runs-session]')).toHaveLength(0);
   // The agent's cheap model is picked first when it offers one.
   const claude = SESSIONS.launch!.agents.find((a) => a.agent === 'claude-code')!.choices!;
   const models = claude.models;
@@ -95,10 +95,13 @@ test.skipIf(!hasDom)('GitHub offers the schedule beside its kinds; a kind ticked
   await click($('[data-super-every="10"]'));
   expect($('[data-super-add-repo]')).toBeNull();
   expect($('[data-super-bring="watch"]')).not.toBeNull();
+  // A watch is one rolling thread: Group into is not offered.
+  expect($('[data-super-value="group"]')).toBeNull();
   await click($('[data-super-value="listen"]'));
   await click($('[data-super-reason="mention"]'));
   expect($('[data-super-bring="watch"]')).toBeNull();
   expect($('[data-super-add-repo]')).not.toBeNull();
+  expect($('[data-super-value="group"]')).not.toBeNull();
   expect($('[data-super-try]')).not.toBeNull();
 });
 
@@ -111,7 +114,7 @@ test.skipIf(!hasDom)('"On this computer" goes straight to a watch with no app: n
   expect($('[data-super-bring="watch"]')).not.toBeNull();
   expect($('[data-super-add-repo]')).toBeNull();
   await click($('[data-super-value="listen"]'));
-  expect($$('[data-super-reason]')).toEqual([]);
+  expect($$('[data-super-reason]')).toHaveLength(0);
   expect($$('[data-super-every]').length).toBe(4);
   await click($('[data-super-every="60"]'));
   await typeWatch("The nightly job's log in ~/jobs/nightly.log: any run that failed or did not finish.");

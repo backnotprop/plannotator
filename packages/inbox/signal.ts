@@ -7,19 +7,19 @@
  */
 export interface Signal {
   /** Hear each emit until the returned call. */
-  subscribe(listener: () => void): () => void;
-  emit(): void;
+  subscribe(listener: (revision?: string) => void): () => void;
+  emit(revision?: string): void;
 }
 
 export function createSignal(): Signal {
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(revision?: string) => void>();
   return {
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    emit() {
-      for (const listener of [...listeners]) listener();
+    emit(revision) {
+      for (const listener of [...listeners]) listener(revision);
     },
   };
 }
@@ -28,7 +28,7 @@ export function createSignal(): Signal {
 export interface KeyedSignal {
   /** The same signal for a thread every time, so a pane's subscription holds across renders. */
   of(key: string): Signal;
-  emit(key: string): void;
+  emit(key: string, revision?: string): void;
 }
 
 export function createKeyedSignal(): KeyedSignal {
@@ -38,5 +38,5 @@ export function createKeyedSignal(): KeyedSignal {
     if (!signal) signals.set(key, (signal = createSignal()));
     return signal;
   };
-  return { of, emit: (key) => signals.get(key)?.emit() };
+  return { of, emit: (key, revision) => signals.get(key)?.emit(revision) };
 }

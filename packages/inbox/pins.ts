@@ -60,7 +60,8 @@ export function pinnedState(row: InboxListRow): PinnedState {
   }
 }
 
-const quietState = (row: InboxListRow): PinnedState => ({ kind: 'quiet', words: (row.read_at ?? null) !== null ? 'Read' : 'Quiet', n: 0, calm: true });
+// Marked read or not, a Quiet star says "Quiet" in its tooltip and name: no "Read" (the owner, 2026-12-16).
+const quietState = (_row: InboxListRow): PinnedState => ({ kind: 'quiet', words: 'Quiet', n: 0, calm: true });
 const sectionLabel = (id: InboxSectionId): string => INBOX_SECTIONS.find((section) => section.id === id)?.label ?? id;
 
 /**
@@ -110,10 +111,7 @@ export function pinEnds(pins: readonly InboxListRow[], index: number): { first: 
   return { first: index === 0 || (pins[index - 1]!.machine ?? null) !== machine, last: index === pins.length - 1 || (pins[index + 1]!.machine ?? null) !== machine };
 }
 
-/** Where an unpinned thread still is, for the toast: "Still in Waiting on you", "Still in Archived". */
+/** Where an unpinned thread still is, for the toast. */
 export function unpinnedWhere(row: InboxListRow | null | undefined): string {
-  if (!row) return 'Still in the Inbox';
-  if (inboxRowArchived(row)) return 'Still in Archived';
-  const label = INBOX_SECTIONS.find((section) => section.id === row.section)?.label;
-  return label ? `Still in ${label}` : 'Still in the Inbox';
+  return row && inboxRowArchived(row) ? 'Still in Archived' : 'Still in the Inbox';
 }

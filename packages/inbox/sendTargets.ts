@@ -4,7 +4,7 @@
  */
 import { parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { planHoldsFiles } from '@plannotator/ui/components/plan-card/planModel';
-import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAnnotationRecord, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAnnotationRecord, type InboxMessageWire, type InboxThread, isAgentAuthor } from '@plannotator/core/inbox-types';
 
 /**
  * One reply of a Send: the message it answers, its picks and the questions it
@@ -46,7 +46,7 @@ export function routeSendAnnotations(
     const onPlanFile = !record.guide && record.attachment_id !== '' && thread.messages.some((m) => m.id === record.message_id && planHoldsFiles(m));
     const aboutSender = !!record.message || onPlanFile || parseDiagramAnchor(record.annotation.diagramAnchor)?.family === 'plannotator-diagram';
     const message = aboutSender ? thread.messages.find((m) => m.id === record.message_id) : undefined;
-    if (!message || message.author.kind !== 'agent' || message.id === last.message.id || sameSession(message, last.message)) {
+    if (!message || !isAgentAuthor(message.author) || message.id === last.message.id || sameSession(message, last.message)) {
       put(last.message.id, record);
       continue;
     }
@@ -85,7 +85,7 @@ export function routeReplyContents(thread: InboxThread, plain: readonly SendTarg
 
 /** Two agent messages one session wrote (a message with no session matches none). */
 export function sameSession(a: InboxMessageWire, b: InboxMessageWire): boolean {
-  if (a.author.kind !== 'agent' || b.author.kind !== 'agent') return false;
+  if (!isAgentAuthor(a.author) || !isAgentAuthor(b.author)) return false;
   return !!a.author.session && a.author.session === b.author.session && (a.author.host ?? '') === (b.author.host ?? '');
 }
 
@@ -107,7 +107,7 @@ export function sameSession(a: InboxMessageWire, b: InboxMessageWire): boolean {
 export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = new Set(), wordsAt?: InboxMessageWire): SendTarget[] {
   const groups = new Map<string, SendTarget>();
   for (const m of thread.messages) {
-    if (m.author.kind !== 'agent') continue;
+    if (!isAgentAuthor(m.author) || (!m.questions?.length && !m.actions?.length)) continue;
     const picks = (m.questions ?? []).filter((q) => q.state === 'picked');
     const skips = (m.questions ?? []).filter((q) => q.state === 'open' && skip.has(`${m.id}/${q.key}`));
     const drafted = (m.actions ?? []).filter((a) => inboxActionInDraft(a));
@@ -128,8 +128,10 @@ export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = n
     skip: t.skip.map((q) => (q.message_id === t.message.id ? { key: q.key } : q)),
     actions: t.actions.map((a) => (a.message_id === t.message.id ? { key: a.key } : a)),
   }));
-  const order = new Map(thread.messages.map((m, index) => [m.id, index]));
-  targets.sort((a, b) => (order.get(a.message.id) ?? 0) - (order.get(b.message.id) ?? 0));
+  if (targets.length > 1) {
+    const order = new Map(thread.messages.map((m, index) => [m.id, index]));
+    targets.sort((a, b) => (order.get(a.message.id) ?? 0) - (order.get(b.message.id) ?? 0));
+  }
   const latest = wordsAt ?? wordsMessage(thread);
   const words = targets.findIndex((t) => t.message.id === latest.id || sameSession(t.message, latest));
   if (words < 0) targets.push({ message: latest, questions: [], skip: [], actions: [] });
@@ -227,4 +229,13 @@ export function replyKeysToRenew(before: ReadonlyMap<string, SentContents> | nul
     if (last && (last.value !== next.value || next.answers.some((a) => !last.answers.includes(a)))) renew.push(id);
   }
   return renew;
+}
+
+/** The targets with only the answers and action items that were in the draft at the press (`<message id>/<key>`): a Send that waited for its files leaves those made since. Null: all of them. */
+export function targetsAtPress(targets: SendTarget[], pressed: readonly string[] | null): SendTarget[] {
+  if (!pressed) return targets;
+  return targets.map((t) => {
+    const ours = (one: { message_id?: string; key: string }) => pressed.includes(`${one.message_id ?? t.message.id}/${one.key}`);
+    return { ...t, questions: t.questions.filter(ours), actions: t.actions.filter(ours) };
+  });
 }

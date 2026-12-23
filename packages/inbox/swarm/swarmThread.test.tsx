@@ -149,12 +149,12 @@ function type(input: HTMLTextAreaElement, text: string) {
   });
 }
 
-test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, with the new count; pressed it takes the accent, the count goes and the ghost thread is marked seen', async () => {
+test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, the new count on its icon and in its name; pressed it takes the accent, the count goes and the ghost thread is marked seen', async () => {
   adoptSwarmOn(true);
   await render(swarmThread(SWARM));
   const button = q<HTMLButtonElement>('[data-ghost-button]')!;
   expect(button.getAttribute('aria-label')).toBe('Ghost thread · 3 new');
-  expect(button.querySelector('[data-ghost-unread]')?.textContent).toBe('3');
+  expect(button.querySelector('[data-ghost-unread]')!.textContent).toBe('3');
   expect(button.getAttribute('aria-pressed')).toBe('false');
   const title = q('.ib-phead h2')!;
   const barButtons = [...document.querySelectorAll('.ib-phead .ib-iconbtn')].filter((b) => title.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -163,8 +163,8 @@ test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, with t
 
   await press(button);
   expect(button.getAttribute('aria-pressed')).toBe('true');
-  expect(button.querySelector('[data-ghost-unread]')).toBeNull();
   expect(button.getAttribute('aria-label')).toBe('Ghost thread');
+  expect(button.querySelector('[data-ghost-unread]')).toBeNull();
   expect(q('[data-ghost-pane]')).not.toBeNull();
   expect(swarmPosts).toEqual([{ seen: true }]);
   // Pressed again, the pane closes.
@@ -177,7 +177,6 @@ test.skipIf(!hasDom)('no ghost thread is looked at again when nothing is new: op
   await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
   const button = q<HTMLButtonElement>('[data-ghost-button]')!;
   expect(button.getAttribute('aria-label')).toBe('Ghost thread');
-  expect(button.querySelector('[data-ghost-unread]')).toBeNull();
   await press(button);
   expect(swarmPosts).toEqual([]);
   expect(swarmReads).toBeGreaterThan(0);
@@ -236,6 +235,23 @@ test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box wr
   expect(back.getAttribute('aria-label')).toBe('Back to Split the refunds work');
   await press(back);
   expect(q('[data-ghost-pane]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a ghost message draws its markdown as a thread message does: bold, a list, code, a link; no raw HTML runs', async () => {
+  adoptSwarmOn(true);
+  const body = ['**Plan** for `refunds`:', '', '- the routes', '- the [tests](https://example.com/tests)', '', '```ts', 'const a = 1;', '```', '', '<img src=x onerror="window.__ghostRan=1">'].join('\n');
+  ghost = [ghostMessage('msg_g1', { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' }, body, [])];
+  await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
+  await press(q('[data-ghost-button]'));
+  const words = q('[data-ghost-message="msg_g1"] .ib-ghost-words')!;
+  expect(words.querySelector('strong')?.textContent).toBe('Plan');
+  // The renderer's list items (ui BlockRenderer).
+  expect([...words.querySelectorAll('[data-rich-list-level]')].map((li) => li.textContent?.replace('•', '').trim())).toEqual(['the routes', 'the tests']);
+  expect(words.querySelector('a[href="https://example.com/tests"]')).not.toBeNull();
+  expect(words.querySelector('pre')?.textContent).toContain('const a = 1;');
+  expect(words.textContent).not.toContain('**');
+  expect(words.querySelector('img[onerror]')).toBeNull();
+  expect((window as unknown as { __ghostRan?: number }).__ghostRan).toBeUndefined();
 });
 
 test.skipIf(!hasDom)('the ghost pane with nothing in it says so', async () => {

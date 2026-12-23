@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { InboxCloudSetup } from '@plannotator/core/inbox-cloud';
+import { INBOX_CLOUD_PRESET_LABELS, INBOX_CLOUD_PRESETS, type InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { CloudAgentCard } from './CloudAgentCard';
@@ -8,8 +8,12 @@ import type { Fresh } from './cloudShared';
 
 const LIVE_POLL_MS = 3_000;
 const IDLE_POLL_MS = 30_000;
+const EXAMPLES = new Intl.ListFormat('en', { type: 'disjunction' }).format(
+  INBOX_CLOUD_PRESETS.filter((id) => id !== 'other').map((id) => (id === 'claude-routine' ? 'a Claude Code routine' : INBOX_CLOUD_PRESET_LABELS[id])),
+);
 
-export function CloudAgentsSection() {
+/** `grouped`: under its own heading, below "Start agents in the cloud". Alone on the page it has none. */
+export function CloudAgentsSection({ grouped = false }: { grouped?: boolean }) {
   const [model, setModel] = useState<CloudAgentsModel | null>(null);
   const [hidden, setHidden] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -45,7 +49,13 @@ export function CloudAgentsSection() {
   const empty = model.agents.length === 0;
 
   return (
-    <section className="ib-sgroup ib-sgroup-first" data-settings-cloud="" aria-label="Cloud agents">
+    <section className={`ib-sgroup${grouped ? '' : ' ib-sgroup-first'}`} data-settings-cloud="" aria-label={grouped ? undefined : 'Cloud agents'}>
+      {grouped && (
+        <>
+          <h2>Paired agents</h2>
+          <p>An agent in the cloud or on a server, such as {EXAMPLES}, that reads and writes across this Inbox.</p>
+        </>
+      )}
       <div className="ib-agents ib-cl-card">
         {model.agents.map((agent) => (
           <CloudAgentCard

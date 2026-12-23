@@ -5,6 +5,7 @@ import { machineAway } from '../data/machineStates';
 import { heldThread, isThreadStale } from '../data/queries/thread';
 import { machineOf } from '../inboxUrl';
 import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch } from '../openThreadReads';
+import { noteDeliveriesReads } from '../readCauses';
 import type { KeyedSignal } from '../signal';
 import { STALE_OPEN_MS } from '../threadFlights';
 import type { PaneReads } from './paneReads';
@@ -41,7 +42,7 @@ export interface ShownReadsDeps {
  */
 export function createShownReads({ reads, latest, filesSignals, split, open, ownStart }: ShownReadsDeps) {
   const machineTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  let oneTimer: ReturnType<typeof setTimeout> | null = null;
+  let single: { timer: ReturnType<typeof setTimeout>; thread: string } | null = null;
   const shown = (): readonly string[] => {
     if (split()) return reads.shown();
     const thread = open();
@@ -116,8 +117,13 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
       }
       return readAll(owed) ?? Promise.resolve(null);
     },
+    /** A list read after a deletion's frame (`event: pins`): a thread on screen it no longer lists is read again, so it says it is gone. */
+    afterDeletion: (next: ListModel): void => {
+      owe((threadId) => !listsThread(next, threadId));
+      void readAll(shown().filter((threadId) => !listsThread(next, threadId)));
+    },
     /**
-     * A record from a linked machine: its threads on screen read again once its frames pause, by the rule this Inbox's
+     * A record from a linked machine: its threads on screen read again in batches as its frames arrive, by the rule this Inbox's
      * own records follow for its own threads (openThreadReads.ts `openThreadRead`, which the server test
      * inbox-open-thread-reads.test.ts holds to every kind of write): the thread the record names; every one of that
      * machine's threads for a record that names none (a project, a card, a kind this build does not know); and one whose
@@ -137,15 +143,22 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
         // Main's: the open thread of that machine, on one timer whichever thread set it.
         const thread = open();
         if (!thread || !concerns(thread)) return;
-        if (oneTimer) clearTimeout(oneTimer);
-        oneTimer = setTimeout(() => void reads.refreshThread(thread), MACHINE_THREAD_WAIT_MS);
+        if (single) {
+          single.thread = thread;
+          return;
+        }
+        const timer = setTimeout(() => {
+          const latest = single?.thread;
+          single = null;
+          if (latest) void reads.refreshThread(latest);
+        }, MACHINE_THREAD_WAIT_MS);
+        single = { thread, timer };
         return;
       }
       owe((threadId) => decide(threadId) !== 'none');
       for (const threadId of shown()) {
         if (!concerns(threadId)) continue;
-        const timer = machineTimers.get(threadId);
-        if (timer) clearTimeout(timer);
+        if (machineTimers.has(threadId)) continue;
         machineTimers.set(
           threadId,
           setTimeout(() => {
@@ -163,13 +176,15 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
     /** The live sessions moved: a launched thread on screen reads its run line again, a swarm's thread its members' states. */
     launched: () => {
       owe(isLaunched);
-      return readAll(shown().filter(isLaunched));
+      const launched = shown().filter(isLaunched);
+      noteDeliveriesReads('launched', launched.length);
+      return readAll(launched);
     },
     stop: () => {
       for (const timer of machineTimers.values()) clearTimeout(timer);
       machineTimers.clear();
-      if (oneTimer) clearTimeout(oneTimer);
-      oneTimer = null;
+      if (single) clearTimeout(single.timer);
+      single = null;
     },
   };
 }

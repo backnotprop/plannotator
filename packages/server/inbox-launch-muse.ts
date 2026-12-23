@@ -1,6 +1,6 @@
 /**
  * Meta's Muse Code as a `LaunchHost` (inbox-launch-host.ts): "New Muse Code session" in compose's To, wherever `muse`
- * is on the PATH (macOS and Linux). On by default (the owner, 2026-12-10: "definitely need Muse").
+ * is on the PATH. On by default (the owner, 2026-12-10: "definitely need Muse").
  *
  * The ACP host Vibe and Antigravity use (inbox-launch-acp.ts), with Muse's terms: one `muse acp` per launched session,
  * in its folder, with the person's own login env through the launch filter (their own Muse sign-in, settings and MCP
@@ -21,21 +21,21 @@
  * `muse acp` run. Each thing a real run must settle is one named function or constant below, marked ASSUMPTION, and
  * listed in docs/agent-guides/inbox-launch.md ("Muse Code").
  *
- * macOS and Linux only for now: To never offers it on Windows.
  */
 
-import { isAbsolute, resolve } from "node:path";
-import { findCli } from "@plannotator/shared/cli-lookup";
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
 import { INBOX_MUSE_BIN, INBOX_MUSE_HOST, INBOX_MUSE_LAUNCH_SESSION_ENV, INBOX_MUSE_NAME, INBOX_MUSE_SESSION_ENV, INBOX_QWEN_SESSION_ENV, INBOX_T3_THREAD_ENV } from "@plannotator/core/inbox-types";
-import { envPathOf, pathFoldersOf } from "./env-path";
 import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
 import type { AcpInboxToolNames } from "./inbox-launch-acp-inbox-tool";
 import { ANTIGRAVITY_PERMISSION_TERMS, antigravityDecision, antigravityPermissionEvent } from "./inbox-launch-antigravity-permission";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
+import { findLaunchCli } from "./inbox-launch-cli-lookup";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
 import { createVibePermissions, type AcpPermissionAgent } from "./inbox-launch-vibe-permission";
+import { powerShellAgentCommand } from "./inbox-launch-windows";
 
 /** The run line's cause when Muse has no sign-in (Antigravity's words, the agent and its command changed). */
 export const MUSE_SIGNED_OUT = "Muse Code isn't signed in. Run muse in Terminal, then try again.";
@@ -120,21 +120,26 @@ export const MUSE_INBOX_TOOL_NAMES: AcpInboxToolNames = "vibe";
  * launch with full permissions is answered `allow_once` by the host, as Vibe's. And a server passed in `session/new`
  * under the name of one in the person's settings (`plannotator-inbox`) replaces it for that session, as Vibe's does.
  */
-export const museArgv = (path: string, _full: boolean): string[] => [path, "acp"];
+export const museArgv = (path: string, _full: boolean): string[] => [...museProgram(path), "acp"];
+
+const MUSE_WINDOWS_LAUNCHER = ".muse-launcher.ps1";
+
+/** On Windows Meta's installer puts `muse.cmd` on PATH, one PowerShell line that runs the script beside it: that line without cmd.exe. */
+function museProgram(path: string): string[] {
+  const launcher = /\.cmd$/i.test(path) ? win32.join(win32.dirname(path), MUSE_WINDOWS_LAUNCHER) : null;
+  if (!launcher || !existsSync(launcher)) return [path];
+  const powershell = win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launcher];
+}
 
 /** ASSUMPTION: Muse's ACP has no `session/close` (it is not in what Meta lists); Stop closes stdin. */
 export const MUSE_CLOSE_SESSION = false;
 
 // ── Pure helpers ──
 
-/** `muse`'s absolute path on `env`'s PATH (never in `folder`), as Antigravity's lookup; null on Windows (not offered there). */
+/** `muse`'s absolute path on `env`'s PATH (never in `folder`), as Antigravity's lookup. */
 export function findMuse(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string): string | null {
-  if (platform === "win32") return null;
-  const project = folder && isAbsolute(folder) ? resolve(folder) : null;
-  const pathValue = pathFoldersOf(envPathOf(env, platform), platform)
-    .filter((entry) => !project || !isAbsolute(entry) || resolve(entry) !== project)
-    .join(":");
-  return findCli(INBOX_MUSE_BIN, { platform, pathValue, loginFolders: [], folders: [] })?.file ?? null;
+  return findLaunchCli(INBOX_MUSE_BIN, platform, env, folder);
 }
 
 /** The Inbox MCP server a started session runs (ACP `McpServerStdio`), with the session's identity in its own env. */
@@ -167,12 +172,14 @@ const DROPPED_MARKERS = [INBOX_T3_THREAD_ENV, INBOX_QWEN_SESSION_ENV, INBOX_MUSE
 const museResume = (ref: string): string => ["muse", ...museResumeArgs(ref).map((word) => (/^[A-Za-z0-9._-]+$/.test(word) ? word : shellQuote(word)))].join(" ");
 
 /** What Copy attach command copies: the session, in Muse, in its folder. */
-export function museAttachCommand(folder: string, ref: string): string {
+export function museAttachCommand(folder: string, ref: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellAgentCommand(folder, ["muse", ...museResumeArgs(ref)]);
   return `cd ${shellQuote(folder)} && ${museResume(ref)}`;
 }
 
 /** Open in Terminal while the Inbox's `muse acp` `pid` runs: it waits for that process to end (Muse opens a session in one process at a time). */
-export function museHandoffCommand(folder: string, ref: string, pid: number): string {
+export function museHandoffCommand(folder: string, ref: string, pid: number, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellAgentCommand(folder, ["muse", ...museResumeArgs(ref)], pid);
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; ${museResume(ref)}`)}`;
 }
 
@@ -218,7 +225,7 @@ export function createMuseLaunchHost(ctx: LaunchHostContext, options: { readyMs?
     stopNote: museStopNote,
     attachCommand: museAttachCommand,
     handoffCommand: museHandoffCommand,
-    freshCommand: (folder) => `cd ${shellQuote(folder)} && muse`,
+    freshCommand: (folder, platform) => (platform === "win32" ? powerShellAgentCommand(folder, ["muse"]) : `cd ${shellQuote(folder)} && muse`),
     stopped: {
       itself: (code) => `Muse Code ended on its own (exit ${code ?? "unknown"}). Your reply continues it.`,
       handoff: "It was opened in Terminal. Your reply continues it here once Muse Code there has quit.",
@@ -230,12 +237,11 @@ export function createMuseLaunchHost(ctx: LaunchHostContext, options: { readyMs?
   return {
     ...host,
     /**
-     * `muse` on the plain env's PATH, on macOS or Linux, as Antigravity's `agy`: nothing is run to list it. Its version
+     * `muse` on the plain env's PATH, as Antigravity's `agy`: nothing is run to list it. Its version
      * and whether its ACP is on are read at start (`initialize`, or its stderr), never here; a start that can't go fails
      * soft, with one plain line on that thread.
      */
     async available(): Promise<LaunchAvailability> {
-      if (ctx.platform === "win32") return { ok: false, missing: true, reason: "Muse Code starts from the Inbox on macOS and Linux only", code: "missing" };
       const e = await ctx.environment();
       const path = findMuse(e.platform, e.env);
       if (!path) return { ok: false, missing: true, reason: "muse is not on the Inbox's PATH", code: "missing" };

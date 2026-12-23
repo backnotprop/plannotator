@@ -33,10 +33,9 @@ import { ANNOTATE_LIVE_VERSION_PATH, annotateLiveVersionFilePath, saveAnnotateLi
 import { annotateVscodeDiffFiles } from "../generated/annotate-vscode-diff.ts";
 import { openEditorDiff } from "./ide.ts";
 import { htmlDiff } from "../generated/html-diff.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision, type FeedbackSurface } from "../generated/feedback-archive.ts";
-import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
 import { getAnnotateFileFeedbackTemplate, getAnnotateMessageFeedbackTemplate } from "../generated/prompts.ts";
 import {
 	disabledSourceSave,
@@ -99,7 +98,6 @@ import { closeAllFileBrowserWatchers, handleFileBrowserStreamRequest } from "./f
 import { getExtraMarkdownExtensions, isAnnotatableTextPath, MAX_ANNOTATABLE_FILE_BYTES, resolveUserPath, warmFileListCache } from "../generated/resolve-file.ts";
 import { annotateBundleDocumentCounts, annotateBundleRoot, type AnnotateBundleFile } from "../generated/annotate-bundle.ts";
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
-import { createNodeAgentTerminalBridge } from "./agent-terminal.ts";
 import {
 	HTML_ASSET_DOCUMENT_CSP,
 	HTML_ASSET_ERROR_CSP,
@@ -115,10 +113,6 @@ import {
 	rewriteHtmlAssetReferences,
 } from "../generated/html-assets.ts";
 import { folderSessionAssetAllowed, htmlAssetContext, htmlAssetFileState, htmlAssetPathRefused, inlineHtmlLocalAssets, isWithinDirectory, MAX_HTML_ASSET_BYTES, OUTSIDE_ROOT_HTML_DOCUMENT_CSP, outsideRootAssetAllowsCors, refusesOutsideRootHtmlAsset } from "../generated/html-assets-node.ts";
-import {
-	supportsAnnotateAgentTerminalMode,
-	type AgentTerminalCapability,
-} from "../generated/agent-terminal.ts";
 import {
 	ANNOTATE_CLIENT_LEASE_GRACE_MS,
 	ANNOTATE_CLIENT_LEASE_HEARTBEAT_MS,
@@ -347,7 +341,7 @@ export async function startAnnotateServer(options: {
 	convertHtml?: boolean;
 	/**
 	 * The Pi session's folder (`ctx.cwd`), which can differ from the folder Pi
-	 * was started in (#2438): the agent terminal, the Files tab, relative links
+	 * was started in (#2438): the Files tab, relative links
 	 * and images resolve against it; absent, the process's folder.
 	 */
 	agentCwd?: string;
@@ -387,12 +381,9 @@ export async function startAnnotateServer(options: {
 	const bundleRoot = bundleFiles ? annotateBundleRoot(bundlePaths) : null;
 
 	const gitUser = detectGitUser();
-	const sharingEnabled =
-		options.sharingEnabled ?? resolveSharingEnabled(loadConfig());
-	const shareBaseUrl =
-		(options.shareBaseUrl ?? process.env.PLANNOTATOR_SHARE_URL) || undefined;
-	const pasteApiUrl =
-		(options.pasteApiUrl ?? process.env.PLANNOTATOR_PASTE_URL) || undefined;
+	const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled);
+	const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
+	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 
 	let resolveDecision!: (result: {
 		feedback: string;
@@ -592,6 +583,8 @@ export async function startAnnotateServer(options: {
 	function computeFolderAnnotateHistory(resolvedFilePath: string, content: string): FolderAnnotateHistory | null {
 		const cached = folderAnnotateHistoryCache.get(resolvedFilePath);
 		if (cached !== undefined) return cached;
+		// Leave an empty file uncached so its first content can still become version one.
+		if (content.length === 0) return null;
 		const full = computeAnnotateHistory(annotateProjectName, resolvedFilePath, content);
 		const result: FolderAnnotateHistory | null = full
 			? { slug: full.slug, previousPlan: full.previousPlan, versionInfo: full.versionInfo }
@@ -738,12 +731,6 @@ export async function startAnnotateServer(options: {
 		(htmlFilePath) => isPathAllowed(htmlFilePath, getReferenceRootPaths()),
 		isThisMachineRequest,
 	);
-	let agentTerminalCapability: AgentTerminalCapability = {
-		enabled: false,
-		reason: "unsupported-runtime",
-	};
-	// Per request once the bridge exists: an SSH session offers the terminal to its own tunnel only.
-	let agentTerminalCapabilityFor = (_req: IncomingMessage): AgentTerminalCapability => agentTerminalCapability;
 
 	// The fallback is silent to the reviewer, so the reason is logged once per
 	// process: a genuine bug in the read must not hide behind the snapshot.
@@ -1020,7 +1007,6 @@ export async function startAnnotateServer(options: {
 				projectRoot: sessionRoot(),
 				serverConfig: getServerConfig(gitUser, currentPiHost(), { cookieHost: !isRemoteSession() }),
 				...piUpdateAdvert(options.origin),
-				agentTerminal: agentTerminalCapabilityFor(req),
 				feedbackTemplates: {
 					fileFeedback: getAnnotateFileFeedbackTemplate(
 						(options.origin ?? "pi") as PromptRuntime,
@@ -1100,7 +1086,6 @@ export async function startAnnotateServer(options: {
 				...(annotateDrafts.documentsEnabled ? { documentDrafts: true } : {}),
 				serverConfig: getServerConfig(gitUser, currentPiHost(), { cookieHost: !isRemoteSession() }),
 				...piUpdateAdvert(options.origin),
-				agentTerminal: agentTerminalCapabilityFor(req),
 				...(options.recentMessages ? { recentMessages: options.recentMessages } : {}),
 				// Resolved copy-wrapper templates (config-aware, placeholders
 				// intact) so clipboard Copy matches what Send Feedback produces
@@ -1260,7 +1245,7 @@ export async function startAnnotateServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; quickLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; quickLabels?: unknown[] | null };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -1275,15 +1260,12 @@ export async function startAnnotateServer(options: {
 					toSave.displayOptions = displayOptions;
 				}
 				if (body.theme !== undefined) toSave.theme = body.theme;
-				if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
 				if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
 				if (typeof body.updateCheck === "boolean") toSave.updateCheck = body.updateCheck;
 				// The agent tool switch: boolean only; it applies to the next session.
 				if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
 				if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
 				if (body.quickLabels !== undefined) toSave.quickLabels = body.quickLabels;
-				if (isAgentTerminalSide(body.agentTerminalSide)) toSave.agentTerminalSide = body.agentTerminalSide;
-				if (typeof body.agentTerminalDefaultAgent === "string") toSave.agentTerminalDefaultAgent = body.agentTerminalDefaultAgent;
 				// The cookie switch (#2184): its own write, which never replaces another urlHost;
 				// refused in remote mode.
 				const cookieHostWrite = cookieHostConfigWrite((body as { cookieHost?: unknown }).cookieHost, isRemoteSession());
@@ -1651,25 +1633,6 @@ export async function startAnnotateServer(options: {
 	const { port, portSource } = listened;
 	boundPort = port;
 
-	// Attach the agent terminal only once the port is ours. Its WebSocket
-	// server re-emits every http server "error" as its own and has no handler
-	// for it, so attached before listen, a busy fixed port (PLANNOTATOR_PORT in
-	// a local session) turned the first EADDRINUSE into an unhandled "error"
-	// that killed the whole Pi process before the port-in-use retry and the
-	// self-preemption that takes the port over could run.
-	let agentTerminal: Awaited<ReturnType<typeof createNodeAgentTerminalBridge>>;
-	try {
-		agentTerminal = await createNodeAgentTerminalBridge({
-			enabled: supportsAnnotateAgentTerminalMode(options.mode || "annotate"),
-			cwd: sessionRoot(),
-			server,
-		});
-	} catch (error) {
-		disposeFailedStart();
-		throw error;
-	}
-	agentTerminalCapability = agentTerminal.capability;
-	agentTerminalCapabilityFor = agentTerminal.capabilityFor;
 	// Remote sessions serve the app page compressed (#1617); start gzip (what
 	// browsers ask for over plain http) now so the first load does not wait.
 	if (isRemoteSession()) prewarmAppHtml(app.page(), likelyAppHtmlEncoding(false));
@@ -1704,7 +1667,7 @@ export async function startAnnotateServer(options: {
 		} catch (error) {
 			// Same disposal set the normal stop() runs, each step guarded so
 			// the original startup error is what propagates.
-			disposeFailedStart([() => closeAllFileBrowserWatchers(), () => agentTerminal.dispose()]);
+			disposeFailedStart([closeAllFileBrowserWatchers]);
 			throw error;
 		}
 	}
@@ -1722,9 +1685,7 @@ export async function startAnnotateServer(options: {
 		hostControl,
 		stop: () => {
 			// Per-step guard (mirrors the Bun server's runGuardedShutdown): one
-			// throwing disposal must not skip the steps after it — agent-terminal
-			// teardown is historically fragile (#1314) — and must never leave the
-			// listener bound.
+			// throwing disposal must not skip the steps after it or leave the listener bound.
 			const disposals: Array<[string, () => void]> = [
 				// First: watchers hold the embedded host process alive, and a
 				// throwing disposal below must not strand them.
@@ -1737,11 +1698,6 @@ export async function startAnnotateServer(options: {
 					clientLease.closeSessions();
 				}],
 				["AI runtime", () => aiRuntime?.dispose()],
-				["agent terminal", () => agentTerminal.dispose()],
-				// Live proxy last, mirroring the Bun server's guarded order: a
-				// throw in the historically fragile agent-terminal teardown
-				// (#1314) must never orphan the proxy's listener or its
-				// upstream sockets.
 				["live proxy", () => liveProxy?.stop()],
 			];
 			try {

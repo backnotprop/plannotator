@@ -9,6 +9,7 @@ import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import { inboxPullIsOpen, inboxPullRepoKey, inboxPullRepoOfKey, inboxReviewGroups, type InboxPull, type InboxPullHidden, type InboxRepoHidden, type InboxPullsAnswer, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { Icon } from '../icons';
 import { useRelativeClock } from '../relativeTime';
 import { pullFilterEmptyWords, stackTitle, type PullFilter } from './model';
@@ -113,9 +114,9 @@ function HiddenFold({
   };
   return (
     <div ref={fold} className="ib-group ib-pr-fold" role="group" aria-label="Hidden" data-pulls-hidden={count}>
-      <button type="button" className="ib-pr-foldbtn" onClick={() => setOpen((was) => !was)} aria-expanded={open} data-pulls-hidden-toggle="">
-        <Icon name={open ? 'chevD' : 'chevR'} size={14} />
+      <button type="button" className="ib-pr-foldbtn" onClick={() => setOpen((was) => !was)} aria-expanded={open} data-fold-row="" data-pulls-hidden-toggle="">
         Hidden <span className="ib-n">{formatCount(count)}</span>
+        <FoldChev open={open} />
       </button>
       {open &&
         shownRepos.map((repo) => (
@@ -596,8 +597,7 @@ export function ReviewsList({
   const notRankedLine =
     notRanked.length > 0 ? (
       <div className="ib-group ib-pr-fold" role="group" aria-label="Not ranked" data-pulls-risk-not-ranked={notRanked.length}>
-        <button type="button" className="ib-pr-foldbtn" onClick={() => setNotRankedOpen((v) => !v)} aria-expanded={notRankedOpen} data-pulls-risk-not-ranked-toggle="">
-          <Icon name={notRankedOpen ? 'chevD' : 'chevR'} size={14} />
+        <button type="button" className="ib-pr-foldbtn" onClick={() => setNotRankedOpen((v) => !v)} aria-expanded={notRankedOpen} data-fold-row="" data-pulls-risk-not-ranked-toggle="">
           {notRankedOpen ? (
             <>
               Not ranked <span className="ib-n">{formatCount(notRanked.length)}</span>
@@ -605,6 +605,7 @@ export function ReviewsList({
           ) : (
             `${formatCount(notRanked.length)} not ranked`
           )}
+          <FoldChev open={notRankedOpen} />
         </button>
         {notRankedOpen && notRanked.map(draw)}
       </div>

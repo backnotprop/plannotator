@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { openCountsKey } from './rowParts';
 
 const COUNTS_COLUMN_PX = 84;
 
@@ -35,6 +37,22 @@ export function fitCountsColumn(list: HTMLElement, pinColumn: boolean): boolean 
     else list.style.removeProperty('--ib-cq-w');
   }
   return drawn;
+}
+
+/**
+ * The counts the drawn sections' rows show (`openCountsKey`): `key`, each once, sorted (what `fitCountsColumn` is fitted
+ * again on), and `first`, the first row of each. The column is fitted from the cells drawn, so a computer's list draws
+ * those rows in its first commit (phoneRowMount.tsx `first`).
+ */
+export function openCountsOf(sections: readonly { threads: readonly InboxListRow[] }[]): { key: string; first: Map<string, string> } {
+  const first = new Map<string, string>();
+  for (const section of sections) {
+    for (const row of section.threads) {
+      const key = openCountsKey(row);
+      if (key && !first.has(key)) first.set(key, row.thread_id);
+    }
+  }
+  return { key: [...first.keys()].sort().join(' '), first };
 }
 
 export function useDevicePixelRatio(): number {

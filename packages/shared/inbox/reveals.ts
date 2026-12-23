@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "simple_intro" | "smart_suggest" | "deep_inbox" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -76,6 +76,8 @@ export interface RevealEntry {
    * the view choice, whose "who" (the view in use, a cookie of each browser) only the page can see. Only for `offer`.
    */
   ahead?: boolean;
+  /** An offer that never retires (`revealRetired`): it waits for its moment however long that takes ("A lot of threads?"). */
+  waits?: boolean;
   /** First use must be on an earlier local calendar day (`revealDay`): from the second day of use. */
   laterDay?: boolean;
   /**
@@ -179,16 +181,12 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // the later group, which is later only by its tenure (`tenureMs`: days since first use). Nothing else separates
   // them: there is no one-a-day rule.
   //
-  // 1. "Which favicon do you prefer?" (the owner, 2026-11-09: "Ship it as shown"): due for someone who used an earlier
-  // Inbox and never chose a favicon (config.json `favicon` unset), decided at the release start; fresh installs never.
-  // It opens 15 s into the page (packages/inbox/tabIconChoice.ts).
-  { id: "tab_icon", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
+  // 1. "Which favicon do you prefer?" (`tab_icon`) is retired (the owner, 2026-12-16: one favicon for everybody, Tater
+  // sitting). Its old `inboxReveals.tab_icon` stamps stay in config.json, unread.
   // 2. The "themes" dialog (approval "inbox-theme-chooser", 2026-11-10; who: config.json `inboxThemeChooser`,
-  // theme-chooser.ts: only someone still on the default theme). The owner (2026-11-10): "it can't compete with the
-  // favicon one… The favicon one should come first. Themes must come only after, like thirty minutes after. If favicon's
-  // already done, themes can show up fifteen seconds after opening." So: right after the tab icon dialog, never offered
-  // while that one is still due (the server keeps it closed meanwhile, so patience cannot let it pass), the line's own
-  // gap after it, and 15 s into the page (packages/inbox/themeChooser.ts). It never retires and has no Not now.
+  // theme-chooser.ts: only someone still on the default theme). The owner (2026-11-10): "If favicon's already done,
+  // themes can show up fifteen seconds after opening." The favicon dialog is gone, so it is first of the same-day group,
+  // 15 s into the page (packages/inbox/themeChooser.ts). It never retires and has no Not now.
   { id: "theme_chooser", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
   // 3. "Which view do you prefer?" (`view_choice`): Agents, Smart groups or Simple list, one pick. It replaced List
   // view's two-choice dialog (`list_view`, retired: its old `inboxReveals.list_view` stamps stay in config.json, unread,
@@ -197,6 +195,10 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // `viewChoiceWanted`). `ahead` because only the page knows that view: a person on Agents never claims it, and an
   // `ahead` entry never holds the line, so the others go on without it.
   { id: "view_choice", kind: "offer", tenureMs: 0, minThreads: 5, ahead: true, enabled: true },
+  // Simple list's three dialogs are retired (2026-12-21) with Smart groups: the server keeps them closed.
+  { id: "simple_intro", kind: "offer", tenureMs: 0, minThreads: 3, ahead: true, enabled: true },
+  { id: "smart_suggest", kind: "offer", tenureMs: 0, minThreads: 5, ahead: true, enabled: true },
+  { id: "deep_inbox", kind: "offer", tenureMs: 0, minThreads: 0, ahead: true, waits: true, enabled: true },
   // 4. "Choose how your list looks", "Rows" (approval "inbox-rows-dialog"; q-2c590791: "It's when they have more
   // threads, that's the point"): due for everyone, fresh installs too, once the machine holds five threads.
   { id: "list_intro", kind: "update", tenureMs: 0, minThreads: 5, enabled: true },
@@ -213,10 +215,7 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // connecting one drops it. "Tags first" when both ship: a tags entry goes between Snooze and this one.
   // Either button settles it; Escape is its Not now.
   { id: "personal_agents", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: true },
-  // 9. Priority (the owner, 2026-11-13: after tags and personal agents, "only if users haven't used priority yet"):
-  // open while the person never added a thread to Priority (packages/server/inbox-priority-intro.ts). After personal
-  // agents (a tags entry goes before those). 8 threads is the server's stand-in for "order matters"; the page
-  // also waits for 3 threads waiting on the person (priorityIntro.ts). Got it and Try it settle it; Escape is its Not now.
+  // 9. Priority's dialog is retired (2026-12-21) with the Priority group it showed: the server keeps it closed.
   { id: "priority", kind: "offer", tenureMs: 3 * DAY_MS, minThreads: 8, enabled: true },
   // Work and decisions (`THREAD_PANE_OFFER_SHOWN`): after Priority, two days of use as Snooze. `ahead`: its moment (a
   // thread open that would fill the pane) is one only the page sees, so it never holds the line back and, never
@@ -380,8 +379,8 @@ export function revealLineFree(kind: "setup" | "spaced", state: RevealState, now
 }
 
 /** The offer has been next so long without its moment that it retires. An update-day dialog never retires. */
-export function revealRetired(entry: Pick<RevealEntry, "id" | "kind">, state: Pick<RevealState, "waitingSince">, now: Date): boolean {
-  if (entry.kind !== "offer") return false;
+export function revealRetired(entry: Pick<RevealEntry, "id" | "kind" | "waits">, state: Pick<RevealState, "waitingSince">, now: Date): boolean {
+  if (entry.kind !== "offer" || entry.waits) return false;
   const since = time(state.waitingSince?.[entry.id]);
   return since !== null && now.getTime() - since >= REVEAL_RETIRE_MS;
 }
@@ -482,7 +481,8 @@ export function revealMayClaim(id: RevealId, state: RevealState, now: Date, tabl
       (asideToday === null || revealDay(asideToday) !== revealDay(now.getTime())) &&
       !table.some((other) => other.aside && other.id !== entry.id && other.enabled && state.open[other.id] === true) &&
       !revealFresh(state, now, table) &&
-      revealAhead(state, now, table).length === 0
+      // An offer that `waits` stands ahead for good (only the page sees its moment): it does not keep the tip away.
+      revealAhead(state, now, table).every((id) => table.find((other) => other.id === id)?.waits)
     );
   }
   return revealNext(state, now, table) === id || revealAhead(state, now, table).includes(id);
@@ -529,7 +529,7 @@ export function revealAgainAt(state: RevealState, now: Date, table: readonly Rev
       }
     }
     after(state.waitingSince?.[entry.id], REVEAL_PATIENCE_MS);
-    if (entry.kind === "offer") after(state.waitingSince?.[entry.id], REVEAL_RETIRE_MS);
+    if (entry.kind === "offer" && !entry.waits) after(state.waitingSince?.[entry.id], REVEAL_RETIRE_MS);
   }
   const ahead = moments.filter((at): at is number => at !== null && at > now.getTime());
   return ahead.length === 0 ? null : Math.min(...ahead);

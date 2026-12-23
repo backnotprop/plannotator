@@ -5,12 +5,30 @@
  * `./ImageLightbox` re-exports both names.
  */
 
+import type { MutableRefObject, ReactNode } from 'react';
+import type { ImageZoomStageHandle, WheelHintGate, ZoomMode } from './ImageZoomStage';
+import type { ZoomSize } from './imageZoom';
+
+/** What the lightbox hands an image that draws its own stage: its zoom, and the stage's handle for its keys and swipe. */
+export interface LightboxStageProps {
+  stageRef: MutableRefObject<ImageZoomStageHandle | null>;
+  mode: ZoomMode;
+  onModeChange: (mode: ZoomMode) => void;
+  onScaleChange: (scale: number) => void;
+  onImageLoad: (size: ZoomSize) => void;
+  wheelHint: WheelHintGate;
+}
+
 /** One image of a document, for the lightbox's stepping (`images`). */
 export interface LightboxImage {
   src: string;
   alt: string;
   /** What the viewer calls the image (a picture choice: "B · Quiet hover menu"). Absent: the file name its src names. */
   name?: string;
+  /** Draws the zoom stage itself (two pictures to compare), with what the lightbox keeps of it. */
+  stage?: (zoom: LightboxStageProps) => ReactNode;
+  /** This image's own control in the header. */
+  tools?: ReactNode;
   /** The heading the image sits under ("Options"), for "2 of 4 · in “Options”" and the peek's rows. */
   section?: string | null;
   /**

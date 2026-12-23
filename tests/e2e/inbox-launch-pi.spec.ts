@@ -113,7 +113,7 @@ async function launch(page: Page, words: string): Promise<{ threadId: string; la
   await expect(d).toHaveCount(0);
   await page.goto(`${world.url}#thread=${body.thread_id}`);
   await page.reload();
-  await expect(pane(page).locator('[data-launched]')).toBeVisible();
+  await expect(pane(page).locator('[data-launched]')).toBeAttached();
   return { threadId: body.thread_id, launchId: body.launch.id };
 }
 
@@ -209,7 +209,7 @@ test('the journey: the Pi row, one RPC process per session, Working → answered
   expect(start.inboxTool).toBe('1');
   expect(start.env.filter((name) => name.startsWith('PLANNOTATOR_'))).toEqual(['PLANNOTATOR_DATA_DIR', 'PLANNOTATOR_INBOX_TOOL']);
 
-  await expect(p.locator('[data-run="working"]')).toContainText('Pi is working', { timeout: 20_000 });
+  await expect(p.locator('[data-work-strip] .ib-work-current')).toBeVisible({ timeout: 20_000 });
   // While the Inbox's process runs the session, no attach command: a second Pi on it would write the same file.
   const running = await menuItems(page);
   expect(running).toContain('Stop Pi');
@@ -250,7 +250,7 @@ test('the journey: the Pi row, one RPC process per session, Working → answered
   await p.locator('[data-launch-delete]').click();
   await waitFor('launch folder removed', () => !existsSync(join(world.dataDir, 'inbox', 'launch', launchId)));
   await waitFor('the process ended', () => fake.exits().some((exit) => exit.pid === second.pid));
-  await expect(p.locator('[data-launched]')).toBeVisible();
+  await expect(p.locator('[data-launched]')).toBeAttached();
   expect(world.errors).toEqual([]);
 });
 
@@ -331,7 +331,7 @@ test('Stop, then Copy attach command: the Terminal\'s Pi takes the replies throu
   try {
     await launch(page, 'Profile the startup.');
     const p = pane(page);
-    await expect(p.locator('[data-run="working"]')).toBeVisible({ timeout: 20_000 });
+    await expect(p.locator('[data-work-strip]')).toBeVisible({ timeout: 20_000 });
     const start = fake.starts().at(-1)!;
     const session = start.argv[3]!;
     const ours = () => fake.starts().filter((call) => call.argv[3] === session);

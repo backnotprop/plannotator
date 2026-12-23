@@ -1,14 +1,14 @@
 /**
  * Whether the thread's message rail (parts/ThreadTickRail.tsx) shows: the person's one choice, kept by the Inbox
- * (config.json `inboxThreadTicks`, through data/actions/threadTicks.ts) so every window and every load agree. The
- * owner, 2026-11-30: "right clicking on the thread or right clicking on the content rail should allow me to like hide
- * it". Hidden from the rail's right-click menu (parts/TickRailMenu.tsx), the thread's ⋯ menu (TickRailMenuItem) or
- * the rail's one-time tip (thread/tickRailTip.ts); shown again from the thread's ⋯ menu, or Undo on the toast.
+ * (config.json `inboxThreadTicks`, through data/actions/threadTicks.ts) so every window and every load agree. Off
+ * until the person shows it (the owner, 2026-12-13: "I don't think we should show the content rail by default, but in
+ * the drop-down above the message, we can have an option to show the content rail"): shown from the thread's ⋯ menu
+ * (TickRailMenuItem), hidden from there or the rail's right-click menu (parts/TickRailMenu.tsx), with Undo on the toast.
  *
  * A small store outside React, so neither Thread nor App takes a prop for it: App hands it the settings it holds
  * (`useTickRailHost`, which another window's save reaches through `event: capabilities`), the rail and the ⋯ menu
  * read it. A change shows at once, then is saved; a refused save puts it back and says so. This browser keeps a copy
- * (`TICK_RAIL_HIDDEN_KEY`) only to draw the last choice before the settings read: it is never the truth.
+ * (`TICK_RAIL_SHOWN_KEY`) only to draw the last choice before the settings read: it is never the truth.
  */
 import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import type { SettingsModel } from '../api';
@@ -25,7 +25,7 @@ export const TICK_RAIL_WORDS = {
   showFailed: 'Couldn’t show the message rail',
 } as const;
 
-export const TICK_RAIL_HIDDEN_KEY = 'plannotator-inbox-thread-ticks-hidden';
+export const TICK_RAIL_SHOWN_KEY = 'plannotator-inbox-thread-ticks-shown';
 
 type Toast = (toast: Omit<InboxToastModel, 'id'>) => void;
 
@@ -34,13 +34,13 @@ interface State {
   saved: boolean;
   /** The person's choice while its save is on its way. */
   asked: boolean | null;
-  /** The one-time tip is offered on this page (App: the Inbox has it and nothing else one-time holds it back). */
+  /** The one-time pointer is offered on this page (App: the Inbox has it and nothing else one-time holds it back). */
   tip: boolean;
 }
 
-function readHiddenHere(): boolean {
+function readShownHere(): boolean {
   try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(TICK_RAIL_HIDDEN_KEY) === '1';
+    return typeof localStorage !== 'undefined' && localStorage.getItem(TICK_RAIL_SHOWN_KEY) === '1';
   } catch {
     return false;
   }
@@ -48,35 +48,26 @@ function readHiddenHere(): boolean {
 
 function keepHere(shown: boolean): void {
   try {
-    if (shown) localStorage.removeItem(TICK_RAIL_HIDDEN_KEY);
-    else localStorage.setItem(TICK_RAIL_HIDDEN_KEY, '1');
+    if (shown) localStorage.setItem(TICK_RAIL_SHOWN_KEY, '1');
+    else localStorage.removeItem(TICK_RAIL_SHOWN_KEY);
   } catch {
     // Storage refused (private mode): the settings read still draws the right choice.
   }
 }
 
-let state: State = { saved: !readHiddenHere(), asked: null, tip: false };
+let state: State = { saved: readShownHere(), asked: null, tip: false };
 let fromSettings: boolean | null = null;
-/**
- * The rail was hidden on this load (here, or in another window): the tip is never offered again on it, as the Inbox
- * then never reports it due (ticks-tip.ts `hiddenAt`). Someone who hid the rail knows it.
- */
-let hidThisLoad = false;
-/** App offers the tip but for the gap after a one-time thing shown on this load (the tour, a stale page, another up: no). */
+/** App offers the pointer but for the gap after a one-time thing shown on this load (the tour, a stale page, another up: no). */
 let hostFree = false;
 /** And no one-time thing was shown on this load within the gap. */
 let gapFree = false;
 /**
- * This load drew the tip and it was not seen yet (thread/tickRailTip.ts): still offered, though the tip's own show
- * starts this load's gap for the other one-time things, so the next rail can draw it again. Never past App's own holds.
+ * This load drew the pointer and it was not seen yet (thread/tickRailTip.ts): still offered, though its own show starts
+ * this load's gap for the other one-time things, so the next long thread can draw it again. Never past App's own holds.
  */
 let owedHere = false;
-const tipNow = () => hostFree && (gapFree || owedHere) && !hidThisLoad;
-function hid(): void {
-  hidThisLoad = true;
-  if (state.tip) emit({ tip: false });
-}
-/** The tip drawn on this load and not seen yet (true), or seen (false). */
+const tipNow = () => hostFree && (gapFree || owedHere);
+/** The pointer drawn on this load and not seen yet (true), or seen (false). */
 export function setTickRailTipOwed(owed: boolean): void {
   owedHere = owed;
   if (state.tip !== tipNow()) emit({ tip: tipNow() });
@@ -117,7 +108,6 @@ export function useTickRailHost(settings: SettingsModel | null, tipFree: boolean
     fromSettings = setting;
     keepHere(setting);
     emit({ saved: setting });
-    if (!setting) hid();
   }, [setting]);
   useEffect(() => {
     hostFree = tipFree;
@@ -128,10 +118,10 @@ export function useTickRailHost(settings: SettingsModel | null, tipFree: boolean
 
 /** The rail shows: the person's choice on its way, else what the Inbox kept. */
 export function useTickRailShown(): boolean {
-  return useSyncExternalStore(subscribe, () => state.asked ?? state.saved, () => true);
+  return useSyncExternalStore(subscribe, () => state.asked ?? state.saved, () => false);
 }
 
-/** The one-time tip is offered on this page. */
+/** The one-time pointer is offered on this page. */
 export function useTickRailTipOffered(): boolean {
   return useSyncExternalStore(subscribe, () => state.tip, () => false);
 }
@@ -146,7 +136,6 @@ export const tickRailTipOffered = (): boolean => state.tip;
 export function setTickRailShown(next: boolean, options: { quiet?: boolean } = {}): void {
   if ((state.asked ?? state.saved) === next) return;
   emit({ asked: next });
-  if (!next) hid();
   if (!next && !options.quiet) {
     toast?.({ icon: 'check', lead: TICK_RAIL_WORDS.hidden, detail: TICK_RAIL_WORDS.where, onUndo: () => setTickRailShown(true, { quiet: true }) });
   }
@@ -189,9 +178,8 @@ export function useThreadHasRail(threadId: string): boolean {
 
 /** A test starts each case as a fresh load. */
 export function resetTickRailForTests(): void {
-  state = { saved: !readHiddenHere(), asked: null, tip: false };
+  state = { saved: readShownHere(), asked: null, tip: false };
   fromSettings = null;
-  hidThisLoad = false;
   hostFree = false;
   gapFree = false;
   owedHere = false;

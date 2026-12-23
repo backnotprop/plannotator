@@ -19,6 +19,12 @@ export function spaced(before: string | undefined, after: string | undefined, wo
  */
 export function textareaField(textarea: HTMLTextAreaElement, touch: () => boolean): VoiceField {
   return {
+    recoveryKey: () => {
+      const id = (name: string) => textarea.closest(`[data-${name}]`)?.getAttribute(`data-${name}`) ?? '';
+      // Portalled comment fields have no thread ancestor. Use only the route's thread id, never field contents.
+      const thread = id('thread-id') || new URLSearchParams(location.hash.slice(1)).get('thread') || '';
+      return JSON.stringify([thread, id('message-id'), id('question-key'), id('attachment-id'), id('comment-id')]);
+    },
     selection: () => ({ start: textarea.selectionStart, end: textarea.selectionEnd }),
     text: () => textarea.value,
     readOnly: () => textarea.readOnly,

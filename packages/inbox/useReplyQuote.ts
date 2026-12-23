@@ -55,8 +55,8 @@ export function useReplyQuote({ threadId, messages, replyDraft, boxOpen, boxOpen
     setQuoteState(null);
     replyDraft.quote(null);
   };
-  const removeQuote = () => {
-    setQuote(null);
+  const removeQuote = (clear = setQuote) => {
+    clear(null);
     announce(REPLY_QUOTE_WORDS.removed);
     textRef.current?.focus();
   };

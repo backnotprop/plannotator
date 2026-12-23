@@ -8,7 +8,7 @@
  *   a pointer's hover only; keyboard users hear the state in the row's name,
  *   and reach the card from the thread's button.
  * - The thread's button (`ThreadPullsButton`), left of the artifacts icon:
- *   the same icon and count, at the shapes icon's size. Hover or a click
+ *   the same icon, the count of PRs after it (several only), at the shapes icon's size. Hover or a click
  *   opens the card; a click keeps it open.
  * - The card (`PullsCard`): one PR is the existing hover card (RefCardView) as a
  *   recap, its comment count in its numbers; several are a list in the same
@@ -43,6 +43,7 @@ import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
+import { formatCount } from '../format';
 import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
@@ -57,12 +58,13 @@ const GAP = 6;
 
 const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
-/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. */
-export function PullsMarkIcon({ summary, size }: { summary: InboxThreadPullsSummary; size: number }) {
+/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's button carries the count as a number after it). */
+export function PullsMarkIcon({ summary, size, badge = true }: { summary: InboxThreadPullsSummary; size: number; badge?: boolean }) {
+  const counted = badge && summary.count > 1;
   return (
-    <span className="ib-prc ib-cnt-host" data-pr-count={summary.count > 1 ? countBadgeText(summary.count) : undefined} data-state={summary.headline.state}>
+    <span className={counted ? 'ib-prc ib-cnt-host' : 'ib-prc'} data-pr-count={counted ? countBadgeText(summary.count) : undefined} data-state={summary.headline.state}>
       <RefMarkIcon kind="pr" state={summary.headline.state} size={size} />
-      {summary.count > 1 && <CountBadge count={summary.count} />}
+      {counted && <CountBadge count={summary.count} />}
     </span>
   );
 }
@@ -372,11 +374,11 @@ function shortOf(pull: InboxThreadPullWire): string {
 }
 
 /**
- * Decisions post on GitHub and GitLab PRs only: the server refuses a Bitbucket one (`forge_unsupported`), so no Post
- * decisions button or menu row is offered for it.
+ * Decisions post on GitHub and GitLab PRs only: the server refuses a Bitbucket or Forgejo one (`forge_unsupported`), so
+ * no Post decisions button or menu row is offered for it.
  */
 export function canPostDecisionsOn(pull: Pick<InboxThreadPullWire, 'platform'>): boolean {
-  return pull.platform !== 'bitbucket';
+  return pull.platform === 'github' || pull.platform === 'gitlab';
 }
 
 /**
@@ -822,8 +824,8 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
 }
 
 /**
- * The thread's button, left of the artifacts icon: the state icon only (no number), the count over its corner for
- * several. Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
+ * The thread's button, left of the artifacts icon: the state icon with the count after it (several PRs only; its name
+ * and card say how many too). Hover opens the card; a click opens it and keeps it open (a tap: the sheet). `adding`: the thread's ⋯
  * menu asked to add a PR, so the button shows with none and its card opens on the Add field. `review` (Code review
  * on): each open PR's "Open review thread"; following one closes the card.
  */
@@ -859,7 +861,7 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
       <button
         ref={button}
         type="button"
-        className="ib-iconbtn ib-prbtn"
+        className="ib-iconbtn ib-artbtn ib-prbtn"
         aria-label={words}
         aria-haspopup="dialog"
         aria-expanded={!!open}
@@ -872,7 +874,12 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
           setOpen((now) => (now?.pinned ? null : { anchor, sheet: isPhone(), pinned: true }));
         }}
       >
-        {shown ? <PullsMarkIcon summary={shown} size={17} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {shown ? <PullsMarkIcon summary={shown} size={17} badge={false} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {shown && shown.count > 1 && (
+          <span className="ib-artbtn-n" aria-hidden="true">
+            {formatCount(shown.count)}
+          </span>
+        )}
       </button>
       {open && (
         <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={closeAll} cardHover={cardHover}>

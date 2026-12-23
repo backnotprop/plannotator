@@ -26,6 +26,7 @@ import {
   outputs,
   type Deps,
 } from './release-test-reuse';
+import { PICK_JOB } from './ci-heavy';
 
 const REPO = 'owner/repo';
 const ENV = { GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: REPO, GITHUB_REF: 'refs/tags/v1.0.1' };
@@ -109,9 +110,12 @@ const deps = (runs: FakeRun[] | Error, calls: string[] = []): Deps => ({
   gitCode: (args) => spawnGit(args).exitCode ?? -1,
   api: (path) => {
     if (runs instanceof Error) throw runs;
-    // A run's jobs: its heavy-ci job passed, unless the run is marked `skippedHeavy`.
+    // A run's jobs: its heavy-ci job passed, unless the run is marked `skippedHeavy`; a `partial` run's pick job passed.
     const jobs = /actions\/runs\/(\d+)\/jobs/.exec(path);
-    if (jobs) return { jobs: [{ name: 'Heavy CI (all green)', conclusion: runs.find((r) => String(r.id) === jobs[1])?.skippedHeavy ? 'skipped' : 'success' }] };
+    if (jobs) {
+      const run = runs.find((r) => String(r.id) === jobs[1]);
+      return { jobs: [{ name: 'Heavy CI (all green)', conclusion: run?.skippedHeavy ? 'skipped' : 'success' }, ...(run?.partial ? [{ name: PICK_JOB, conclusion: 'success' }] : [])] };
+    }
     calls.push(path);
     return { workflow_runs: runs };
   },
@@ -167,6 +171,49 @@ describe('a version-only tag reuses the nearest passed Test run on main', () => 
     fresh();
     const bump = commit(bumpFiles('1.0.1'), 'bump');
     expect(decide({ ...ENV, GITHUB_EVENT_NAME: 'workflow_dispatch' }, deps([passedRun(5, bump)])).reuse).toBe(true);
+  });
+});
+
+describe('a tag whose commit main has moved past reuses the full heavy run dispatched on the tag', () => {
+  /** A tag on a commit with a source change since main's last passed heavy run, and `runs` on the tag's commit. */
+  const onTag = (runs: (tagSha: string) => FakeRun[]) => {
+    const base = fresh();
+    const tagSha = commit({ ...bumpFiles('1.0.1'), 'src/a.ts': 'export const a = 2;\n' }, 'feature and bump');
+    return decide(ENV, deps([passedRun(9, base), ...runs(tagSha)]));
+  };
+  const tagRun = (id: number, sha: string, over: FakeRun = {}) => passedRun(id, sha, { event: 'workflow_dispatch', head_branch: 'v1.0.1', ...over });
+
+  test('a passed full run dispatched on the tag, on the tagged commit, is reused', () => {
+    const d = onTag((sha) => [tagRun(12, sha)]);
+    expect(d).toMatchObject({ reuse: true, indexChanged: false, run: { id: 12 } });
+    expect(d.run?.sha).toBe(d.why.match(/[0-9a-f]{40}/)?.[0]);
+  });
+
+  test('a partial or failed run on the tag, a run on another commit, another tag or branch, or another repository is not', () => {
+    const not: ((sha: string) => FakeRun)[] = [
+      (sha) => tagRun(12, sha, { partial: true }),
+      (sha) => tagRun(12, sha, { conclusion: 'failure' }),
+      (sha) => tagRun(12, sha, { skippedHeavy: true }),
+      (sha) => tagRun(12, sha, { status: 'in_progress', conclusion: null }),
+      () => tagRun(12, 'f'.repeat(40)),
+      (sha) => tagRun(12, sha, { head_branch: 'v1.0.0' }),
+      (sha) => tagRun(12, sha, { head_branch: 'feature' }),
+      (sha) => tagRun(12, sha, { event: 'push' }),
+      (sha) => tagRun(12, sha, { head_repository: { full_name: 'fork/repo' } }),
+    ];
+    for (const run of not) {
+      const d = onTag((sha) => [run(sha)]);
+      expect(d.reuse).toBe(false);
+      expect(d.why).toContain('src/a.ts changed');
+      expect(d.why).toContain('no full heavy run dispatched on v1.0.1 passed');
+    }
+  });
+
+  test('a run that is not on a tag never looks for one', () => {
+    const base = fresh();
+    const head = commit({ ...bumpFiles('1.0.1'), 'src/a.ts': 'export const a = 2;\n' }, 'feature and bump');
+    const d = decide({ ...ENV, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch' }, deps([passedRun(9, base), passedRun(12, head, { event: 'workflow_dispatch', head_branch: 'v1.0.1' })]));
+    expect(d.reuse).toBe(false);
   });
 });
 

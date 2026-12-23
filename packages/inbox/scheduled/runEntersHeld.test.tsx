@@ -102,9 +102,8 @@ function draw(sections: InboxListSection[], phone = false): HTMLElement {
   );
   return host;
 }
-const inNew = (el: HTMLElement, id = 'msg_nightly') => el.querySelector(`[data-section-id="new"] [data-thread-id="${id}"]`);
-const badge = (el: HTMLElement) => inNew(el)?.querySelector('[data-scheduled-badge]')?.getAttribute('data-scheduled-badge') ?? null;
-const newCount = (el: HTMLElement) => el.querySelector('[data-section-id="new"] .ib-n')?.textContent ?? null;
+const inList = (el: HTMLElement, id = 'msg_nightly') => el.querySelector(`[data-section-id="list"] [data-thread-id="${id}"]`);
+const badge = (el: HTMLElement) => inList(el)?.querySelector('[data-scheduled-badge]')?.getAttribute('data-scheduled-badge') ?? null;
 const placed = (sections: InboxListSection[], id = 'msg_nightly'): InboxSectionId | string | null => drawnSection(sections, id);
 
 for (const phone of [false, true]) {
@@ -119,10 +118,8 @@ for (const phone of [false, true]) {
     const el = draw(next, phone);
     expect(badge(el)).toBe('running');
     // Not bold: every drawing of its row (the wide and the three-line one) reads as read.
-    const rows = [...el.querySelectorAll('[data-section-id="new"] [data-thread-id="msg_nightly"]')];
+    const rows = [...el.querySelectorAll('[data-section-id="list"] [data-thread-id="msg_nightly"]')];
     expect([rows.length > 0, rows.some((r) => r.classList.contains('ib-u'))]).toEqual([true, false]);
-    // New's header counts the rows in it: the running one is one of them.
-    expect(newCount(el)).toBe('2');
   });
 }
 
@@ -161,7 +158,7 @@ test.skipIf(!hasDom)('the run ends: Running goes, the row keeps its place under 
   expect(placed(held)).toBe('new');
   resetScheduledForTests([routine('ended')], true);
   const el = draw(held);
-  expect(inNew(el)).not.toBeNull();
+  expect(inList(el)).not.toBeNull();
   expect(badge(el)).not.toBe('running');
   expect(placed(settleOwn(held, listGroups(model([ended, news]))))).toBe('quiet');
 });

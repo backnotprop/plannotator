@@ -64,6 +64,12 @@ const OWN_START_AGENTS: Readonly<Record<InboxLaunchAgent, true>> = {
   "mistral-vibe": true,
   antigravity: true,
   muse: true,
+  grok: true,
+  kiro: true,
+  copilot: true,
+  devin: true,
+  droid: true,
+  conductor: true,
 };
 
 /** SIGTERM now, SIGKILL after the grace if it still runs: a command that ignores SIGTERM can't run on. */

@@ -7,7 +7,8 @@
 import type { InboxScheduledFolder } from '@plannotator/core/inbox-scheduled-types';
 import { isInboxStartIn, type InboxLaunchNotReady, type InboxStartIn, type InboxSuperCountEntry, type InboxSuperEventMeta, type InboxSuperSource } from '@plannotator/core/inbox-types';
 import { get, inboxApi, post, type ComposeSessionsModel } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { superDialogMachine } from './dialogState';
+import { superIdUrl } from './superWhere';
 
 /** Who reads the events: a running session, or a new agent for each event (its settings in `agent`, `model`, `effort`, `folder`). */
 export type CurateReader = { kind: 'session'; host: string; session: string } | { kind: 'new' };
@@ -24,7 +25,7 @@ export interface QuietEntry {
   at: string;
   url?: string;
   why: string;
-  by: { agent: string; name: string } | null;
+  by: { agent: string; name: string; session?: string } | null;
 }
 export interface QuietPage {
   items: QuietEntry[];
@@ -33,7 +34,7 @@ export interface QuietPage {
 
 /** The agent's line on a brought event (`super_event.brought`). */
 export interface Brought {
-  by: { agent: string; name: string };
+  by: { agent: string; name: string; session?: string };
   why: string;
   at: string;
 }
@@ -86,8 +87,8 @@ export function readerStateOf(record: unknown): CurateReaderState {
   return { state: 'ok' };
 }
 
-/** Whether the pick is whole: a session, or a new agent with a folder. */
-export const readerReady = (pick: ReaderPick | null): pick is ReaderPick => !!pick && (pick.kind === 'session' || pick.folder !== null);
+/** Whether an agent is picked (a new agent with no folder starts in a scratch folder, as the server does). */
+export const readerReady = (pick: ReaderPick | null): pick is ReaderPick => !!pick;
 
 /**
  * What Start watching and Save send for the agent mode: exactly the contract's fields. `clear` (a Save): a model or
@@ -103,26 +104,27 @@ export function curateInputOf(pick: ReaderPick, prompt: string, clear = false): 
     ...(pick.model || clear ? { model: pick.model ?? '' } : {}),
     ...(pick.effort || clear ? { effort: pick.effort ?? '' } : {}),
     ...(pick.start_in ? { start_in: pick.start_in } : {}),
-    ...(pick.folder ? { folder: pick.folder } : {}),
+    folder: pick.folder ?? { scratch: true },
   };
 }
 
 /**
- * Today's counts: brought (the existing `today`) and handled quietly; `quietTotal`, every entry handled quietly and not
+ * Today's counts: brought (`brought_today`, else an older server's `today`) and handled quietly; `quietTotal`, every entry handled quietly and not
  * brought since (the server's `quiet`; null when it sends none); `capped`, the events held over the hourly cap alone
  * (never the ones about to go with the next batch: `waiting` counts those too, so the window does not read it).
  */
 export function curateCountsOf(counts: InboxSuperCountEntry | null | undefined): { brought: number; quiet: number; quietTotal: number | null; capped: number } {
   const c = rec(counts);
   const n = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
-  return { brought: n(c?.today), quiet: n(c?.quiet_today), quietTotal: typeof c?.quiet === 'number' ? n(c.quiet) : null, capped: n(c?.capped) };
+  // `brought_today`: only what the agent brought; an older server sends `today` alone.
+  return { brought: n(typeof c?.brought_today === 'number' ? c.brought_today : c?.today), quiet: n(c?.quiet_today), quietTotal: typeof c?.quiet === 'number' ? n(c.quiet) : null, capped: n(c?.capped) };
 }
 
 export function broughtOf(event: InboxSuperEventMeta | null | undefined): Brought | null {
   const b = rec(rec(event)?.brought);
   const by = rec(b?.by);
   const name = str(by?.name), agent = str(by?.agent), why = str(b?.why);
-  return b && name && why ? { by: { agent: agent ?? '', name }, why, at: str(b.at) ?? '' } : null;
+  return b && name && why ? { by: { agent: agent ?? '', name, session: str(by?.session) ?? undefined }, why, at: str(b.at) ?? '' } : null;
 }
 
 const entryOf = (raw: unknown): QuietEntry | null => {
@@ -140,7 +142,7 @@ const entryOf = (raw: unknown): QuietEntry | null => {
     at,
     ...(str(e.url) ? { url: str(e.url)! } : {}),
     why: typeof e.why === 'string' ? e.why : '',
-    by: by && str(by.name) ? { agent: str(by.agent) ?? '', name: str(by.name)! } : null,
+    by: by && str(by.name) ? { agent: str(by.agent) ?? '', name: str(by.name)!, session: str(by.session) ?? undefined } : null,
   };
 };
 
@@ -155,21 +157,22 @@ export interface CurateServer {
 
 const enc = encodeURIComponent;
 const realServer: CurateServer = {
-  sessions: () => inboxApi.composeSessions(null, null, null),
+  // The agents and sessions of the computer the dialog is about: a super thread's agent starts there.
+  sessions: () => inboxApi.composeSessions(null, null, superDialogMachine()),
   quiet: async (id, before, limit) => {
     const query = new URLSearchParams({ limit: String(limit), verdicts: 'quiet' });
     if (before) query.set('before', before);
-    const page = rec(await get<unknown>(inboxUrl(`/super/${enc(id)}/quiet?${query}`)));
+    const page = rec(await get<unknown>(superIdUrl(id, '/quiet', String(query))));
     const items = Array.isArray(page?.items) ? page.items.map(entryOf).filter((e): e is QuietEntry => e !== null) : [];
     return { items, next: str(page?.next) };
   },
   bring: async (id, entry) => {
-    const answer = rec(await post<unknown>(inboxUrl(`/super/${enc(id)}/quiet/${enc(entry)}/bring`), {}));
+    const answer = rec(await post<unknown>(superIdUrl(id, `/quiet/${enc(entry)}/bring`), {}));
     const thread = str(answer?.thread_id);
     if (!thread) throw new Error('Nothing came back.');
     return { thread_id: thread };
   },
-  readNow: (id) => post<unknown>(inboxUrl(`/super/${enc(id)}/read-now`), {}),
+  readNow: (id) => post<unknown>(superIdUrl(id, '/read-now'), {}),
 };
 
 let server: CurateServer = realServer;

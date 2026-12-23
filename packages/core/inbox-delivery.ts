@@ -5,6 +5,7 @@
  * "Ticks"), so a row and its thread never disagree. Pure, browser-safe.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "./inbox-author";
 import { isInboxPermissionSession } from "./inbox-permission";
 import { inboxRemovedNow, type RemovalMessage } from "./inbox-removed";
 import type { InboxT3WaitReason } from "./inbox-t3";
@@ -317,7 +318,7 @@ export function inboxTagsOnly(
   message: { author: { kind: string }; to?: unknown; tags?: readonly unknown[] | null },
   answers: { author: { kind: string; session?: string | null } } | null | undefined,
 ): boolean {
-  if (message.author.kind !== "person" || message.to || (message.tags?.length ?? 0) === 0) return false;
+  if (!isPersonAuthor(message.author) || message.to || (message.tags?.length ?? 0) === 0) return false;
   return !(answers?.author.kind === "agent" && answers.author.session);
 }
 
@@ -325,19 +326,23 @@ export function inboxTagsOnly(
 export const INBOX_SCRIPT_AUTHOR_NAME = "Script";
 
 /** The author fields the words rule reads. */
-type WordsAuthorMessage = { author: { kind: string; host?: string | null; session?: string | null; name?: string | null }; wakes?: boolean; scheduled_change?: unknown };
+type WordsAuthorMessage = { author: { kind: string; host?: string | null; session?: string | null; name?: string | null }; wakes?: boolean; scheduled_change?: unknown; coordinator_guest?: boolean };
 
 /**
  * The agent message a plain reply's words answer by default, one rule for the window's `wordsMessage`, the
  * phone's mirror and `inboxAskingMessage`: the latest agent message that is not a permission prompt's (`perm:…`)
  * and not a routine's change line. When that is a sessionless send (`inboxSessionlessSend`), the latest such
  * message that has a session instead (a script's post does not steal the thread), unless `answersItself` (the
- * person answered its own questions or action items in the draft) or no session wrote. Null when none is left.
+ * person answered its own questions or action items in the draft) or no session wrote. Another agent's message in a
+ * coordinator's chat (`coordinator_guest`) is passed over the same way. Null when none is left.
  */
 export function inboxWordsDefault<M extends WordsAuthorMessage>(messages: readonly M[], answersItself: (message: M) => boolean): M | null {
   // An agent the person removed from the thread is never the default (inbox-removed.ts): its messages are passed over.
   const out = inboxRemovedNow(messages as unknown as readonly RemovalMessage[]);
-  const agents = messages.filter((m) => m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !(m.author.session && out.has(m.author.session)));
+  const all = messages.filter((m) => m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !(m.author.session && out.has(m.author.session)));
+  const newest = all.at(-1);
+  if (newest?.coordinator_guest && answersItself(newest)) return newest;
+  const agents = all.filter((m) => !m.coordinator_guest);
   const latest = agents.at(-1);
   if (!latest) return null;
   if (!inboxSessionlessSend(latest) || answersItself(latest)) return latest;
@@ -363,7 +368,7 @@ export function inboxAskingMessage<M extends WordsAuthorMessage>(
   let latest: M | null = null;
   let answered: M | null = null;
   for (const message of messages) {
-    if (message.author.kind !== "agent") continue;
+    if (!isAgentAuthor(message.author)) continue;
     latest = message;
     if (statesOf(message).some((state) => state === "picked" || (skip && state === "open"))) answered = message;
   }
@@ -428,4 +433,6 @@ export interface InboxRowDelivery {
   turn_ended?: boolean;
   /** It waits on T3 (`waitsOnT3`): why, as the thread's line words it (`inboxT3WaitLine`). Absent otherwise. Additive. */
   t3_wait?: InboxT3WaitReason;
+  /** Its session is gone, and it has this message or may have it (its queue, an unsure send), so Take back is refused. Additive. */
+  may_have_gone?: boolean;
 }

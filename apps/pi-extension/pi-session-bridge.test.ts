@@ -232,14 +232,36 @@ describe("Pi session bridge", () => {
 		expect(hub.hasActiveAsk).toBe(false);
 	});
 
+	test("a question that arrives after the session switched, or after a run started, is refused and never sent", () => {
+		const switched = fakePi();
+		const bridge = createPiSessionBridgeHub(switched.pi).createBridge(switched.ctx as never, {});
+		expect(bridge.status()).toBe("ready");
+		// /new or /resume between the "ready" the asker saw and the question arriving.
+		switched.kill();
+		const gone = sink();
+		bridge.ask({ askId: "a", text: "t", mode: "turn" }, gone.sink, new AbortController().signal);
+		expect(gone.calls.map((call) => call.slice(0, 2))).toEqual([["error", "gone"]]);
+		expect(switched.sent).toEqual([]);
+
+		const running = fakePi();
+		const hub = createPiSessionBridgeHub(running.pi);
+		const busyBridge = hub.createBridge(running.ctx as never, {});
+		running.setIdle(false);
+		const busy = sink();
+		busyBridge.ask({ askId: "b", text: "t", mode: "turn" }, busy.sink, new AbortController().signal);
+		expect(busy.calls.map((call) => call.slice(0, 2))).toEqual([["error", "busy"]]);
+		expect(running.sent).toEqual([]);
+		expect(hub.hasActiveAsk).toBe(false);
+	});
+
 	test("a question Pi never starts fails once the session is idle, however long it was busy", async () => {
 		const host = fakePi();
 		const hub = createPiSessionBridgeHub(host.pi, { startWatchdogMs: 20 });
 		const bridge = hub.createBridge(host.ctx as never, {});
 		const out = sink();
-		// Pi is busy (the question was steered into a running turn) past the first check.
-		host.setIdle(false);
+		// Pi is busy (still preparing the run, or the person typed in the same instant) past the first check.
 		bridge.ask({ askId: "a", text: "t", mode: "turn" }, out.sink, new AbortController().signal);
+		host.setIdle(false);
 		await new Promise((resolve) => setTimeout(resolve, 60));
 		expect(out.calls).toEqual([]);
 		// The turn ends without ever reading it (e.g. the user aborted it in Pi).

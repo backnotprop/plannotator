@@ -35,6 +35,7 @@ import {
   bulkMoved,
   bulkMovedNow,
   bulkUndoPlan,
+  cardsStayed,
   pickCards,
   sendCardMoves,
   takesCardMoves,
@@ -72,6 +73,8 @@ export interface BoardSelectInput {
   layout: BoardColumnsLayout;
   /** Put this Inbox's cards (in the state the column counts as) in one of the person's columns: the column they are in now, null when that failed. */
   onPlace: (ids: readonly string[], lane: string) => Promise<InboxBoardColumn | null>;
+  /** A card given and not picked up is taken back before it leaves In progress; why, when its agent keeps it. */
+  takeBackFirst: (card: InboxCardWire) => Promise<string | null>;
 }
 
 export interface BoardSelect {
@@ -141,7 +144,15 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       }
     : null;
   const chosen = cards.filter((card) => picked.has(card.id));
-  const focusSelect = () => requestAnimationFrame(() => page.current?.querySelector<HTMLElement>('[data-board-select]')?.focus());
+  // A frame requested from the network callback can beat the commit and try
+  // to focus the disabled Done button. Wait until Select is back in the header.
+  const returnToSelect = useRef(false);
+  useEffect(() => {
+    if (selecting || !returnToSelect.current) return;
+    returnToSelect.current = false;
+    const frame = requestAnimationFrame(() => page.current?.querySelector<HTMLElement>('[data-board-select="select"]')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [selecting, page]);
   /** The toast says it where there is one (its live region, with Undo); the Board's own live region only otherwise. */
   const tell = (toast: Omit<InboxToastModel, 'id'>, said: string) => (input.onToast ? input.onToast(toast) : input.setSaid(said));
 
@@ -152,15 +163,15 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     const refused = bulkMoveRefusal(chosen, input.machineNames);
     if (refused) return input.setFailed(refused);
     const finish = () => {
+      returnToSelect.current = true;
       leave();
-      focusSelect();
     };
     // One computer holds them all (bulkMoveRefusal): this one, or a linked one through its forward.
     const machine = chosen.length > 0 ? farMachine(chosen[0]!) : null;
     // This Inbox's cards also take the column: those already in its state but shown in another column move there.
     const shifted = machine === null ? chosen.filter((card) => card.column === column && input.layout.laneOf(card)?.id !== lane.id) : [];
     // A card already in that state is not sent (it would not move): every one already there, nothing is.
-    const asked = chosen.filter((card) => card.column !== column);
+    let asked = chosen.filter((card) => card.column !== column);
     // The column deleted in another window: the cards went to the first of its state, and the Board's line says so (as
     // one card's), the toast naming that column.
     const placedSaid = (placed: InboxBoardColumn, count: number) => {
@@ -180,6 +191,11 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     }
     setBusy(true);
     try {
+      // Each card on its own: one its agent keeps stays with it, the others go.
+      const kept = column === 'in_progress' ? [] : await Promise.all(asked.map(input.takeBackFirst));
+      const stayed = asked.flatMap((card, i) => (kept[i] ? [{ card, why: kept[i]! }] : []));
+      asked = asked.filter((_, i) => !kept[i]);
+      if (asked.length === 0) return input.setFailed(cardsStayed(stayed));
       const { cards: after, error, held } = await sendCardMoves(
         asked.map((card) => ({ card: card.id, column })),
         machine,
@@ -200,7 +216,7 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       if (!placed) input.setFailed(`${bulkCardsWord(moved.length + shifted.length)} did not go to ${name}${moved.length > 0 ? `: ${bulkCardsWord(moved.length)} moved to ${landed.name}` : ''}.`);
       // Moves held for an asleep computer land when it is back: neither moved nor failed, the clock toast says they wait.
       const waits = held ? { ...errorToast(held.cause, ''), ...(moved.length > 0 ? { detail: bulkMovedNow(moved.length, column) } : {}) } : null;
-      if (error === null) {
+      if (error === null && stayed.length === 0) {
         finish();
         if (waits) return tell(waits, waits.lead);
         return count > 0 ? tell(toast, placing && placed ? placedSaid(placed, count) : bulkMoveSaid(count, column, landed.name)) : undefined;
@@ -209,7 +225,8 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       const went = new Set([...moved.map((m) => m.was.id), ...(held?.cards ?? [])]);
       setPicked((was) => new Set([...was].filter((id) => !went.has(id))));
       const left = asked.filter((card) => !went.has(card.id));
-      input.setFailed(moved.length === 0 ? bulkMoveFailed(held ? left : chosen, error) : bulkMovePartial(moved.length, left, column, error, name));
+      const failed = error === null ? '' : moved.length === 0 ? bulkMoveFailed(held ? left : asked, error) : bulkMovePartial(moved.length, left, column, error, name);
+      input.setFailed([failed, stayed.length > 0 ? cardsStayed(stayed) : ''].filter(Boolean).join(' '));
       if (waits) input.onToast?.(waits);
       else if (moved.length > 0) input.onToast?.(toast);
     } catch (cause) {

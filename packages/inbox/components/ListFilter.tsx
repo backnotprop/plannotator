@@ -13,7 +13,8 @@
  *   Not seen (only the rows drawn bold; its count), Recent activity (the cursor mark, not Updated's clock; no count) and
  *   Last sent (no count); each ticked while on, a pick closes the menu and switches, the one on goes back to every
  *   thread; then Updated (Today, Last 7 days, Last 30 days, Custom range…), Agent (several; only
- *   with two agents or more), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
+ *   with two agents or more), Swarm threads (one row, the Swarm mark; only while Swarm is on and a thread in the list
+ *   has a swarm), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
  *   is in the list), Pull request (Open, Draft, Merged, Closed, Has a PR, No PR, several; only once a thread in the list has a PR), Tag (several, each
  *   with the `#` mark; only once a tag holds a thread in the list, never on a tag's own list), then Project last, since the
  *   sidebar already narrows by project (each project, several; only on the Inbox page and with two projects or
@@ -38,9 +39,11 @@ import { Tip } from './Tip';
 import { RefMarkIcon } from '../board/RefMark';
 import { TagIcon } from './InitiativePeek';
 import { CountBadge } from './CountBadge';
+import { SwarmGlyph } from '../swarm/SwarmBadge';
+import { useSwarmSwitch } from '../swarm/swarmOn';
 import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
-import { useRoutineThreads } from '../listFilterRoutines';
+import { routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
 import { useSentViewShown } from '../listSentView';
 import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
@@ -48,7 +51,7 @@ import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
-import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { LIST_VIEWS, PRIORITY_LABEL, anyViewOn, switchListView, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
 import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
@@ -140,7 +143,8 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const liveTags = host?.tags ?? null;
   // Super threads: a saved pick steps aside until the switch reads on, then applies (no reload).
   const superOn = useSuperOn();
-  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, liveTags]);
+  const routineIds = routineIdsOf(routineThreads);
+  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn, routineIds), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, routineIds, liveTags]);
   // A row's tags as the Tag group reads them: its own and its project's (projectTags.ts).
   const tagsOf = host?.filterTags ?? host?.rowTags;
   const routineTest = isRoutine ?? undefined;
@@ -183,6 +187,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const picked = pickCount(filter);
   const count = picked - (filter.notSeen ? 1 : 0);
   const views = useViewsOn(source);
+  const chipsShown = useViewChipsShown();
   // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
   const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
@@ -216,14 +221,16 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
   // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
-  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label;
+  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label ?? (views.priority ? PRIORITY_LABEL : undefined);
   const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
   const name = ['Filter', ...said].join(', ');
 
   // Offered once a thread here has a PR, and while a pick of it is remembered (so it can be unticked).
   const pulls = source.filter.pulls.length > 0 || rows.some((row) => rowPullStates(row).length > 0);
+  const swarmOn = useSwarmSwitch();
+  const swarm = source.filter.swarm === true || (swarmOn && rows.some((row) => row.swarm === true));
   // Offered while Routines are on, once a routine's thread is in the list, and while a pick of it is remembered.
-  const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some(isRoutine));
+  const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some((row) => isRoutine(row)));
 
   // The menu as data, in its order (the owner, 2026-11-08): what the sidebar cannot do first, Project last (the sidebar
   // has its own). Not seen first: what every row shows, bold or not. A long Agent, Tag or Project section
@@ -245,6 +252,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
         { key: 'notSeen', label: 'Not seen', on: views.notSeen, count: unseen, closes: true, onToggle: switchTo('notSeen'), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
         { key: 'recent', label: 'Recent activity', on: views.recent, count: null, closes: true, onToggle: switchTo('recent'), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
         { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
+        { key: 'priority', label: PRIORITY_LABEL, on: views.priority, count: null, closes: true, onToggle: switchTo('priority'), mark: <Icon name="toTop" />, data: { 'data-list-filter-priority': '' } },
       ],
     },
     {
@@ -293,6 +301,13 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             ),
             data: { 'data-list-filter-agent': a.name },
           }))
+        : [],
+    },
+    {
+      id: 'swarm',
+      title: null,
+      rows: swarm
+        ? [{ key: 'swarm', label: 'Swarm threads', on: filter.swarm === true, count: counts?.swarm ?? 0, onToggle: () => set({ swarm: !source.filter.swarm }), mark: <SwarmGlyph size={16} />, data: { 'data-list-filter-swarm': '' } }]
         : [],
     },
     {
@@ -354,6 +369,12 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             data: { 'data-list-filter-project': p.id },
           }))
         : [],
+    },
+    {
+      // The chips above the list (ViewSwitchBar.tsx): ticked while shown.
+      id: 'chips',
+      title: null,
+      rows: [{ key: 'chips', label: VIEW_CHIPS_LABEL, on: chipsShown, count: null, onToggle: () => setViewChipsShown(!chipsShown), mark: <Icon name="eye" />, data: { 'data-list-filter-chips': '' } }],
     },
   ];
 
@@ -462,8 +483,9 @@ function FilterMenu({
  * list all but the Tag picks: they stepped aside there and come back on Inbox.
  */
 export function clearedFrom(filter: ListFilter, scoped: boolean, tagScoped = false): ListFilter {
-  if (!scoped && !tagScoped) return NO_LIST_FILTER;
-  return { ...NO_LIST_FILTER, ...(scoped ? { projects: filter.projects } : {}), ...(tagScoped ? { tags: filter.tags } : {}) };
+  const kept = filter.priority ? { ...NO_LIST_FILTER, priority: true } : NO_LIST_FILTER;
+  if (!scoped && !tagScoped) return kept;
+  return { ...kept, ...(scoped ? { projects: filter.projects } : {}), ...(tagScoped ? { tags: filter.tags } : {}) };
 }
 
 function RangePanel({
@@ -550,6 +572,15 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
       >
         Clear filters
       </button>
+    </div>
+  );
+}
+
+/** Priority with nothing in it. */
+export function PriorityViewEmpty() {
+  return (
+    <div className="ib-empty-list" data-priority-view-empty="">
+      Nothing waits on you.
     </div>
   );
 }

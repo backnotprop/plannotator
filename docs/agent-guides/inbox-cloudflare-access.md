@@ -35,7 +35,7 @@ After the checks, `Cf-*`, `Tailscale-*`, `X-Forwarded-*`, `Plannotator-Door*` an
 - On the Inbox's name every request goes to the Inbox, dispatched as `served(req, "tailnet")`, exactly the tailnet owner's path: no `/mcp`, no connection routes, no device door.
 - On the sessions' name an unattributed request gets `403 wrong_origin` on an Inbox route and `410 session_ended` otherwise, as does a key with no live session: never the Inbox, never another session's data.
 - Session HTML is asked for with identity encoding. Its root-absolute `<script src>` and `<link href>` gain the prefix, and the shim (one inline script, only in pages served through the door) prefixes root-absolute same-origin URLs given to fetch, XMLHttpRequest, EventSource, WebSocket and sendBeacon.
-- WebSocket upgrades are not relayed (`501`): the agent terminal stays off for published sessions.
+- WebSocket upgrades are not relayed (`501`).
 
 **Sessions.**
 - `--cloudflare-access` on review, annotate and annotate-last/last is refused with `--tailscale`, and with live app annotation.

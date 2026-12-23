@@ -1,12 +1,9 @@
 name: Security Scanning
 
+# No pull_request or push trigger: a PR and a merge to main start no run.
+# It runs weekly and by hand. It is not in the heavy run: a scanner's own
+# failure (a stale database, a failed download) would block releases.
 on:
-  pull_request:
-    branches:
-      - main
-  push:
-    branches:
-      - main
   schedule:
     - cron: "23 15 * * 6"
   workflow_dispatch:
@@ -40,7 +37,8 @@ env:
   ZIZMOR_VERSION: 1.29.0
   ZIZMOR_LINUX_X64_SHA256: dd96df044a6e8538d5f423790f453bdd03d49e5b2bcc38214acc41a2f1297839
 
-# On a PR, Gitleaks always runs. The `changes` job (scripts/ci-affected.ts gate
+# A draft PR runs only the `changes` job's live draft read; every scan skips
+# until the PR is marked ready. On a ready PR, Gitleaks always runs. The `changes` job (scripts/ci-affected.ts gate
 # security) decides the rest: Semgrep scans only the changed files it reads
 # (its rules are intrafile), the whole tree when its config changed or when the
 # picker cannot decide, and nothing on a docs-only change or one with no file
@@ -53,15 +51,43 @@ jobs:
     name: Security scans (path gate)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # pull-requests: read reads whether a PR is a draft now (the first step,
+    # before any of the PR's code is checked out).
     permissions:
       contents: read
+      pull-requests: read
     outputs:
+      # 'true' on a draft PR: every scan skips until it is marked ready.
+      draft: ${{ steps.draft.outputs.draft }}
       semgrep: ${{ steps.gate.outputs.semgrep }}
       semgrep_files: ${{ steps.gate.outputs.semgrep_files }}
       trivy: ${{ steps.gate.outputs.trivy }}
       zizmor: ${{ steps.gate.outputs.zizmor }}
     steps:
+      # Is the PR a draft NOW? Read live, as test.yml's plan job does: the
+      # event's copy can be stale (a push and "ready" seconds apart). Any error
+      # reads as "not a draft" (more scanning, not less).
+      - name: Is the PR a draft now (read live, not from the event)
+        id: draft
+        # A ready_for_review event is ready by definition: no read, so a stale
+        # answer can never skip the scans that marking ready starts.
+        if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          live=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .draft) || live=error
+          if [ "$live" = "true" ]; then
+            echo "draft=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Scans run when marked ready::Nothing was scanned: the PR is a draft. Its scans run when it is marked ready, and on every push after that."
+            echo "**Draft PR: scans run when marked ready.** Nothing was scanned." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout repository
+        if: steps.draft.outputs.draft != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -69,11 +95,13 @@ jobs:
           fetch-depth: 2
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.draft.outputs.draft != 'true'
         with:
           bun-version: 1.4.4
 
       - name: Which scans does this change need?
         id: gate
+        if: steps.draft.outputs.draft != 'true'
         env:
           CI_AFFECTED: ${{ vars.CI_AFFECTED }}
           CI_AFFECTED_AS_IF: ${{ inputs.as_if_changed }}
@@ -81,6 +109,8 @@ jobs:
 
   gitleaks:
     name: Gitleaks
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -225,7 +255,7 @@ jobs:
   semgrep:
     name: Semgrep CE
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.semgrep != 'skip' }}
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' && needs.changes.outputs.semgrep != 'skip' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -242,17 +272,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in 1 2 3; do
-            if docker pull "$SEMGREP_IMAGE"; then
-              break
-            fi
-            if (( attempt == 3 )); then
-              echo 'Semgrep image pull failed after three attempts.' >&2
-              exit 1
-            fi
-            echo "Semgrep image pull failed; retrying (attempt $((attempt + 1))/3)." >&2
-            sleep $((attempt * 5))
-          done
+          # Docker Hub, then without the login GitHub's machines bring along (on 2026-12-16 Docker Hub refused it and
+          # every pull request's scan failed), then Google's mirror of Docker Hub. The digest pins the same image on each.
+          mirror="mirror.gcr.io/${SEMGREP_IMAGE%%:*}@${SEMGREP_IMAGE##*@}"
+          if docker pull "$SEMGREP_IMAGE"; then
+            :
+          elif DOCKER_CONFIG=$(mktemp -d) docker pull "$SEMGREP_IMAGE"; then
+            echo 'Pulled without the login.' >&2
+          elif DOCKER_CONFIG=$(mktemp -d) docker pull "$mirror"; then
+            echo 'Pulled from the mirror.' >&2
+            SEMGREP_IMAGE=$mirror
+            echo "SEMGREP_IMAGE=$mirror" >> "$GITHUB_ENV"
+          else
+            echo 'Semgrep image pull failed from Docker Hub and from the mirror.' >&2
+            exit 1
+          fi
 
           repo_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$SEMGREP_IMAGE")
           expected_digest=${SEMGREP_IMAGE##*@}
@@ -504,7 +538,7 @@ jobs:
   trivy:
     name: Trivy
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.trivy != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' && needs.changes.outputs.trivy != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -947,7 +981,7 @@ jobs:
   zizmor:
     name: zizmor
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.zizmor != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' && needs.changes.outputs.zizmor != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

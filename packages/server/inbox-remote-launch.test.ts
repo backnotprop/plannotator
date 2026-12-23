@@ -26,15 +26,17 @@
  *  6. Readiness: A's machine list says B takes launches; B's Claude Code signed out shows in B's launch block, read
  *     through the forward, with the SSH cause when B's Inbox was started over SSH; a launch is refused in words that
  *     name B, nothing starts, and once signed in it starts at once. Launch off on B: its health says 0.
- *  7. A permission prompt of an agent started on B: answered from A's window, never by an agent's bare call through
+ *  7. A safety check of a full-permission agent started on B: approved from A's window, runs on B, never by an agent's bare call through
  *     the forward, which B refuses in words that name A.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stopInbox, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -246,11 +248,34 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       await Bun.sleep(500);
       expect(there.fake.starts().length).toBe(starts);
 
-      // Stop: refused bare, done from the window.
+      // Stop and Open: refused bare, done from the window.
       const thread = (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-stop-${here.name}`, there.project.id)).then((r) => r.json())) as Json;
       const own = await getJson(there, `/api/inbox/threads/${thread.thread_id}`);
       const launchId = (own.thread.messages as Json[])[0]!.launch.id as string;
       await waitFor("it started", async () => (await getJson(there, `/api/inbox/threads/${thread.thread_id}`)).thread.messages[0].launch.session_ref !== null);
+      // A permission card's Answer in Terminal: it opens on the computer the agent runs on, only for a press in a window.
+      const opened = [here.fake.osascript().length, there.fake.osascript().length];
+      const open = `/api/inbox/m/${there.id}/launch/${launchId}/open`;
+      expect((await barePost(here, open, { idempotency_key: `k-bare-open-${here.name}` })).status).toBe(403);
+      // Another site's page in a browser here, and this machine's token without the window's mark.
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const site = await fetch(`${base(here)}${open}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example", "Sec-Fetch-Site": "cross-site" }, body: JSON.stringify({ serverSession, idempotency_key: `k-site-open-${here.name}` }) });
+      expect([site.status, ((await site.json()) as Json).code]).toEqual([403, "cross_origin"]);
+      const doorOpen = (key: string) => fetch(`${base(there)}/api/inbox/device/launch/${launchId}/open`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(here, there)}` },
+        body: JSON.stringify({ idempotency_key: key }),
+      });
+      const unmarked = await doorOpen(`k-door-open-${here.name}`);
+      expect([unmarked.status, ((await unmarked.json()) as Json).code]).toEqual([403, "window_only"]);
+      expect([here.fake.osascript().length, there.fake.osascript().length]).toEqual(opened);
+      const ran = () => there.fake.calls().filter((c) => c.argv[0] !== "agents" && c.argv[0] !== "--version").length;
+      const ranBefore = ran();
+      expect((await windowPost(here, open, { idempotency_key: `k-open-${here.name}` })).status).toBe(200);
+      // It starts, restarts and stops nothing: the window that opens attaches to the session there.
+      expect(ran()).toBe(ranBefore);
+      expect([here.fake.osascript().length, there.fake.osascript().length]).toEqual([opened[0]!, opened[1]! + 1]);
+      expect(there.fake.osascript().at(-1)!.at(-1)).toContain("claude attach ");
       const stopsBefore = there.fake.calls().filter((c) => c.argv[0] === "stop").length;
       const bareStop = await barePost(here, `/api/inbox/m/${there.id}/launch/${launchId}/stop`, { idempotency_key: `k-bare-stop-${here.name}` });
       expect(bareStop.status).toBe(403);
@@ -266,9 +291,80 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       const stop = await windowPost(here, `/api/inbox/m/${there.id}/launch/${launchId}/stop`, { idempotency_key: `k-stop-press-${here.name}` });
       expect(stop.status).toBe(200);
       expect(((await stop.json()) as Json).run.state).toBe("stopped");
+      // Stopped, there is no window to bring up: nothing opens, and nothing starts it.
+      const late = await windowPost(here, open, { idempotency_key: `k-open-late-${here.name}` });
+      expect(((await late.json()) as Json).code).toBe("open_unavailable");
+      expect(there.fake.osascript().length).toBe(opened[1]! + 1);
       expect(there.fake.calls().filter((c) => c.argv[0] === "stop").length).toBe(stopsBefore + 1);
-      // Open in Terminal is this computer's: never a route through the forward.
-      expect((await windowPost(here, `/api/inbox/m/${there.id}/launch/${launchId}/open`, { idempotency_key: `k-open-${here.name}` })).status).toBe(404);
+    }
+  }, 90_000);
+
+  test("3b. Open from the other machine needs proof that this very session runs now", async () => {
+    for (const [here, there] of both()) {
+      const sent = (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-proof-${here.name}`, there.project.id)).then((r) => r.json())) as Json;
+      const launched = async () => (await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages[0].launch as Json;
+      await waitFor("it started", async () => (await launched()).session_ref !== null);
+      const launch = await launched();
+      const row = () => there.fake.agents().find((a) => a.id === launch.session_ref)!;
+      await waitFor("its process is listed", async () => !!row().pid);
+      const windows = () => there.fake.osascript().length;
+      const before = windows();
+      let presses = 0;
+      const press = async () => {
+        const res = await windowPost(here, `/api/inbox/m/${there.id}/launch/${launch.id}/open`, { idempotency_key: `k-proof-${here.name}-${++presses}` });
+        return [res.status, ((await res.json()) as Json).code, windows() - before];
+      };
+      expect((await windowPost(here, `/api/inbox/m/${there.id}/launch/${launch.id}/stop`, { idempotency_key: `k-proof-stop-${here.name}` })).status).toBe(200);
+      // What the list can say of it. The pid is nobody's: the fake's Stop and the cleanup signal what is listed.
+      const file = join(there.fake.state, "agents", `${row().sessionId}.json`);
+      const listed = JSON.parse(readFileSync(file, "utf8")) as Json;
+      const alive = { ...listed, pid: 999_999_999, status: "waiting", state: "blocked" };
+      const other = "0badc0de-0000-4000-8000-000000000001";
+      const second = join(there.fake.state, "agents", `${other}.json`);
+      const said: [string, Json, Json | null][] = [
+        ["done", { ...listed, pid: null, status: null, state: "done" }, null],
+        ["stopped", { ...listed, pid: null, status: null, state: "stopped" }, null],
+        ["failed", { ...listed, pid: null, status: null, state: "failed" }, null],
+        ["no state", { ...listed, pid: null, status: null, state: null }, null],
+        ["no process", { ...alive, pid: null, status: null }, null],
+        ["a word it doesn't know", { ...alive, state: "paused" }, null],
+        ["another session under its short id", { ...alive, sessionId: other }, null],
+        ["two sessions under its short id", alive, { ...alive, sessionId: other }],
+      ];
+      const answers: unknown[] = [];
+      for (const [name, first, more] of said) {
+        writeFileSync(file, JSON.stringify(first));
+        if (more) writeFileSync(second, JSON.stringify(more));
+        answers.push([name, ...(await press())]);
+      }
+      expect(answers).toEqual(said.map(([name]) => [name, 409, "open_unavailable", 0]));
+      rmSync(second);
+      writeFileSync(file, JSON.stringify(alive));
+      expect(await press()).toEqual([200, undefined, 1]);
+      expect(there.fake.osascript().at(-1)!.at(-1)).toEndWith(`claude attach ${launch.session_ref}`);
+      writeFileSync(file, JSON.stringify({ ...listed, pid: null }));
+    }
+  }, 90_000);
+
+  test("3c. Open from the other machine while the agent is being stopped: nothing opens on an answer that is past", async () => {
+    for (const [here, there] of both()) {
+      const sent = (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-past-${here.name}`, there.project.id)).then((r) => r.json())) as Json;
+      const launched = async () => (await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages[0].launch as Json;
+      await waitFor("it started", async () => (await launched()).session_ref !== null);
+      const launch = await launched();
+      await waitFor("its process is listed", async () => !!there.fake.agents().find((a) => a.id === launch.session_ref)?.pid);
+      const windows = there.fake.osascript().length;
+      const path = `/api/inbox/m/${there.id}/launch/${launch.id}`;
+      there.fake.configure({ agentsDelayMs: 1_500 });
+      try {
+        const open = windowPost(here, `${path}/open`, { idempotency_key: `k-past-open-${here.name}` });
+        await Bun.sleep(500);
+        expect((await windowPost(here, `${path}/stop`, { idempotency_key: `k-past-stop-${here.name}` })).status).toBe(200);
+        expect((await open).status).toBe(409);
+        expect(there.fake.osascript().length).toBe(windows);
+      } finally {
+        there.fake.configure({ agentsDelayMs: 0 });
+      }
     }
   }, 90_000);
 
@@ -377,17 +473,24 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       expect((await getJson(there, "/api/inbox/health")).launch_from_machines).toBe(1);
     }
   }, 90_000);
-  test("7. a permission prompt of an agent started there: A's window answers it, an agent's bare call through the forward does not", async () => {
+  test("7. a full-permission agent's safety check on the other machine: approved from this machine's window, and it runs there; an agent's bare call does not answer it", async () => {
     for (const [here, there] of both()) {
       await waitFor(`${here.name} sees ${there.name} online`, async () => (await stateOf(here, there)) === "online", 30_000);
-      there.fake.configure({ prompts: [{ tool_name: "Bash", tool_input: { command: "bun run build" } }] });
+      const config = join(there.w.dataDir, "config.json");
+      const settings = join(agentsHome(there), ".claude", "settings.json");
+      const before = [config, settings].map((path) => [path, readFileSync(path, "utf8")] as const);
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(before[0]![1]), inboxLaunch: { enabled: true, fullPermissions: true } }));
+      writeFileSync(settings, JSON.stringify({ ...JSON.parse(before[1]![1]), skipDangerousModePermissionPrompt: true }));
+      const asked = there.fake.permissions().length;
+      there.fake.configure({ prompts: [{ tool_name: "Bash", tool_input: { command: "rm -rf logs/*/*" }, safetyCheck: true }] });
       try {
         const sent = (await (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-perm-${here.name}`, there.project.id))).json()) as Json;
         const card = async () => ((await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages as Json[]).find((m) => String(m.author?.session ?? "").startsWith("perm:") && m.questions?.length);
         await waitFor(`the prompt on ${there.name}`, async () => (await card()) !== undefined, 30_000);
         const message = (await card())!;
         const question = (message.questions as Json[])[0]!;
-        const pick = (key: string) => ({ idempotency_key: key, questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: "single", prompt: question.prompt, selected: ["Deny"] } }] });
+        const pick = (key: string) => ({ idempotency_key: key, questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: "single", prompt: question.prompt, selected: ["Allow once"] } }] });
+        expect((question.choices as Json[]).map((c) => c.label)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
 
         const bare = await barePost(here, `/api/inbox/m/${there.id}/messages/${message.id}/picks`, pick(`k-perm-bare-${here.name}`));
         expect(bare.status).toBe(403);
@@ -398,9 +501,14 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
 
         const pressed = await windowPost(here, `/api/inbox/m/${there.id}/messages/${message.id}/picks`, pick(`k-perm-press-${here.name}`));
         expect(pressed.status).toBe(200);
-        expect(((await card())!.questions as Json[])[0]!.state).not.toBe("open");
+        const { revision } = ((await card())!.questions as Json[])[0]!;
+        const replied = await windowPost(here, `/api/inbox/m/${there.id}/messages/${message.id}/reply`, { idempotency_key: `k-perm-reply-${here.name}`, words: "", questions: [{ key: question.key, revision }], seen_through_seq: (await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).cursor });
+        expect(replied.status).toBe(200);
+        await waitFor(`the call ran on ${there.name}`, async () => there.fake.permissions().length > asked);
+        expect(there.fake.permissions()[asked]).toMatchObject({ outcome: "ran", mode: "bypassPermissions", input: { command: "rm -rf logs/*/*" } });
       } finally {
         there.fake.configure({ prompts: [] });
+        for (const [path, text] of before) writeFileSync(path, text);
       }
     }
   }, 120_000);

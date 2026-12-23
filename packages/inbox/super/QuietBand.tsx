@@ -20,9 +20,10 @@ import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { GroupBand } from '../components/GroupBand';
+import { QUIET, useSayListRows, type ListRowsGroup } from '../listRows';
 import { useListFilter } from '../listFilter';
 import { readRoute } from '../app/route';
-import { hashOf } from '../app/writeRoute';
+import { hashOf, writeRoute } from '../app/writeRoute';
 import { recordApp, SuperMark } from './rowLook';
 import { useSuperOn } from './superOn';
 import { useSuperCounts, useSuperThreads, type SuperRecord } from './superStore';
@@ -35,6 +36,10 @@ import { byName, readerName, useReaderName } from './readerName';
 import { SUPER_WORDS as W } from './words';
 
 const PAGE = 20;
+
+/** Its header is a stop of the list's keys; its entries are no threads. */
+const sayBand = (): readonly ListRowsGroup[] => [{ at: QUIET, name: W.quietBand, head: 'band', ids: [] }];
+const sayNothing = (): readonly ListRowsGroup[] => [];
 
 /** `newer`, then the entries of `older` it does not already hold (by id). */
 const withOlder = (newer: readonly QuietEntry[], older: readonly QuietEntry[]): QuietEntry[] => {
@@ -200,6 +205,7 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
   }, [record.id, reread, total, retry]);
   const items = page?.id === record.id ? page.items : [];
   const said = unread?.id === record.id && (unread.more || items.length === 0) ? unread : null;
+  useSayListRows('quiet', items.length === 0 && !said ? sayNothing : sayBand);
   if (items.length === 0 && !said) return null;
   const by = (entry: QuietEntry) => byName(entry.by, record, reader);
   const showMore = async () => {
@@ -223,7 +229,7 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
   const openEntry = (entry: QuietEntry) => {
     openQuietEntry({ superId: record.id, entry, by: by(entry) });
     const route = readRoute();
-    if (route.thread) window.location.hash = hashOf({ ...route, thread: null });
+    if (route.thread) writeRoute({ ...route, thread: null });
   };
   return (
     <div className="ib-group sp-quiet" role="group" aria-label={W.quietBand} data-super-quiet={record.id}>
