@@ -80,7 +80,7 @@ function pickedUp(card: InboxCardWire, rowOf: RowOf): boolean {
   return !isInboxCardSentWaiting(card) || !!card.said || !!card.you || row?.delivery?.state === 'delivered' || !!row?.delivery?.may_have_gone || row?.run === 'working';
 }
 
-export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: CardAgents; give: Give | undefined; now: number; asleep: boolean; resting: (session: string) => boolean }): CardState | null {
+export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: CardAgents; give: Give | undefined; now: number; asleep: boolean; resting: (session: string, agent: InboxAgent) => boolean }): CardState | null {
   const { give, rowOf } = facts;
   if (give) return give.why === null ? { kind: 'giving' } : { kind: 'unsent', why: give.why };
   if (card.route) return facts.now - Date.parse(card.route.at) < GIVE_LOST_MS ? { kind: 'giving' } : { kind: 'unsent', why: null };
@@ -97,8 +97,18 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   const agent = typeof known === 'object' ? known : null;
   if (agent?.launch?.stopped) return card.column === 'in_progress' ? { kind: 'stopped', name: inboxAgentName(card.agent!), you: agent.launch.stopped === 'you' } : null;
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
-  const resting = known === 'unheard' || (agent?.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session))));
+  const resting = known === 'unheard' || (agent?.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session, agent))));
   return { kind: 'working', atWork: !facts.asleep && agent?.state === 'working', resting: facts.asleep || resting };
+}
+
+/**
+ * Whether an agent the list calls idle is known to be between turns: this computer's by its own sessions, a linked
+ * one's by its list, which marks one that reports no turns. An Inbox from before that mark (it came before `agent-read`)
+ * calls both idle, so nothing is known.
+ */
+export function agentRests(card: InboxCardWire, agent: InboxAgent, session: string, idle: ReadonlySet<string>, marksOf: (machine: string) => readonly string[]): boolean {
+  if (!card.machine) return idle.has(session);
+  return agent.live && !agent.turns_unknown && marksOf(card.machine).includes('agent-read');
 }
 
 /** Nobody works on it any more, though it was not done. */
