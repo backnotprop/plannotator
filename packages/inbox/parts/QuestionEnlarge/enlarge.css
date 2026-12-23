@@ -4,7 +4,8 @@
 .pn-inbox .ib-qx-open { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -2px -7px -2px -4px; border: 0; border-radius: var(--ib-lr-xs, 6px); background: none; color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-qx-open:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
 @media (hover: hover) { .pn-inbox .ib-qx-open:hover { background: var(--muted); color: var(--foreground); } }
-@media (pointer: coarse) { .ib-qx-open::before { content: ""; position: absolute; inset: -8px; } }
+/* A finger's 44 px. Its right side ends at the card's edge: 7 px past the button, which stands 7 px into the 14 px of padding. */
+@media (pointer: coarse) { .ib-qx-open::before { content: ""; position: absolute; inset: -8px -7px -8px -9px; } }
 .ib-qx { position: fixed; inset: 0; z-index: 60; }
 .ib-qx[data-closing] { pointer-events: none; }
 .ib-qx-scrim { position: absolute; inset: 0; background: oklch(0 0 0 / 0.45); opacity: 0; transition: opacity 200ms ease-out; }
