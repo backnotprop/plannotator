@@ -26,7 +26,8 @@
  *
  * Entries are cleared as they are made, so a window open for weeks keeps none: an observer hears each one first.
  */
-import { debugLogOn, debugMemory, debugNote, whenDebugLogStops } from './debugLog';
+import { debugLogOn, debugMemory, debugNote, openRoute, whenDebugLogStops } from './debugLog';
+import { listRowOrder } from './listRows';
 import { breakdownSpent, noteRecordHeard, startBreakdown, writeSlowMoment } from './perfBreakdown';
 
 export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'refresh' | 'refresh-read' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke' | 'send';
@@ -342,6 +343,30 @@ function stopListening(): void {
   hiddenTimes++;
 }
 
+let opens: number[] = [];
+let refreshes: number[] = [];
+
+/** One line for a minute in which threads were opened or the list refreshed: how long they took, and how much of the list the page holds. */
+function noteListMinute(): void {
+  if (opens.length === 0 && refreshes.length === 0) return;
+  const spread = (name: string, ms: number[]) => {
+    const sorted = ms.toSorted((a, b) => a - b);
+    const at = (share: number) => (sorted.length ? Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]!) : undefined);
+    return { [`${name}_p50`]: at(0.5), [`${name}_p90`]: at(0.9), [`${name}_max`]: at(1) };
+  };
+  debugNote('list_minute', {
+    ...openRoute(window.location.hash),
+    rows: listRowOrder(document.querySelector('.ib-listcol .ib-lbody')).length,
+    opens: opens.length,
+    ...spread('open', opens),
+    refreshes: refreshes.length,
+    ...spread('refresh', refreshes),
+    ...debugMemory(),
+  });
+  opens = [];
+  refreshes = [];
+}
+
 function startListening(): void {
   listening = true;
   teardown.push(whenDebugLogStops(stopListening));
@@ -359,6 +384,12 @@ function startListening(): void {
   window.addEventListener('hashchange', onRoute, true);
   teardown.push(() => window.removeEventListener('hashchange', onRoute, true));
   teardown.push(startBreakdown());
+  const everyMinute = setInterval(noteListMinute, 60_000);
+  teardown.push(() => {
+    clearInterval(everyMinute);
+    opens = [];
+    refreshes = [];
+  });
   if (typeof PerformanceObserver === 'undefined') return;
   try {
     const measures = new PerformanceObserver((list) => {
@@ -366,6 +397,8 @@ function startListening(): void {
         if (!entry.name.startsWith('pn:')) continue;
         const what = entry.name.slice(3);
         const detail = (entry as PerformanceMeasure).detail as Record<string, number> | undefined;
+        if (what === 'thread-open') opens.push(entry.duration);
+        else if (what === 'refresh') refreshes.push(entry.duration);
         const seen: Seen = { what, ms: entry.duration, at: entry.startTime, detail: detail ?? undefined };
         recent.push(seen);
         if (recent.length > 50) recent.splice(0, recent.length - 50);

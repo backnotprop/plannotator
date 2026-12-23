@@ -262,7 +262,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const opened = beside ? (now.open ?? lastOpen) : null;
       const row = opened ? before.rows.find((r) => r.id === opened) : undefined;
       const lands = row ? yOf(row.id) : undefined;
-      // As today (holdView.ts `useBesideHold`): at the very top the list stays there, unless the opened row would leave the view.
+      // At the very top the list stays there, unless the opened row would leave the view.
       const leaves = before.atTop && lands !== undefined && lands + (heights.get(row!.id) ?? 0) > before.view;
       if (leaves || holdsAt(why, before.atTop)) {
         if (row && lands !== undefined) {

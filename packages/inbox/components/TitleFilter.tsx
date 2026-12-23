@@ -65,7 +65,7 @@ export function useTitleFilterList(sections: readonly InboxListSection[], archiv
       <b>{TITLE_FILTER_NONE}</b>
     </div>
   ) : null;
-  // `query`: the words narrowing the rows ('' none), for a phone's list to keep its place (phoneRowMount.tsx).
+  // `query`: the words narrowing the rows ('' none): other words start the list at its top.
   return { sections: shown, archived: archivedShown, field, empty, query: typed ? query : '' };
 }
 
