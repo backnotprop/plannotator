@@ -365,13 +365,6 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     };
   }, [waits]);
 
-  // A pop is over: left on, it would play again when the mark's row moves in the page.
-  useEffect(() => {
-    if (!pop) return;
-    const timer = setTimeout(() => setPop(''), 1000);
-    return () => clearTimeout(timer);
-  }, [pop]);
-
   const d = rexMarkDiameter(measured, key);
   const corner = rexMarkOffsets(measured, side);
   // The sidebar's mark is 24 px in its 28 px button: placed from the mark's corner, 2 px inside the button's.
@@ -390,6 +383,8 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
         data-rx-arrive={how.arrive || undefined}
         data-rx-out={how.out ?? undefined}
         data-rx-pop={!how.out && pop ? pop : undefined}
+        // Left on, the pop would play again when the mark's row moves in the page.
+        onAnimationEnd={pop ? (event) => event.animationName.startsWith('rex-pop') && setPop('') : undefined}
         style={{ width: ld, height: ld, left: (d - ld) / 2, top: (d - ld) / 2 }}
       >
         <span className="ib-rxm-jump">
