@@ -21,7 +21,7 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
     const pick = tab ? document.querySelector('[data-worker-tools]') : pane.bodyRef.current?.parentElement;
     requestAnimationFrame(() => pick?.querySelector<HTMLElement>('[data-find-open], [data-thread-more]')?.focus({ preventScroll: true }));
   };
-  if (open) return <ThreadFind pane={pane} floating={tab} onClose={close} />;
+  if (open) return <ThreadFind pane={pane} onClose={close} />;
   return button && (
     <Tip content="Search this thread">
       <button type="button" className="ib-iconbtn" onClick={() => setOpen(true)} aria-label="Search this thread" data-find-open=""><Icon name="search" size={16} /></button>
@@ -29,10 +29,7 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
   );
 }
 
-/**
- * Search in the open thread. A phone and a coordinator's tab have no room for its button (`inMenu`: the ⋯ menu's row),
- * and the tab's field floats over its messages.
- */
+/** Search in the open thread. A phone and a coordinator's tab have no room for its button (`inMenu`: the ⋯ menu's row). */
 export function useThreadFind(from: {
   thread: InboxThread;
   bodyRef: RefObject<HTMLDivElement | null>;
@@ -64,5 +61,5 @@ export function useThreadFind(from: {
   };
   const start = useRef<(() => void) | null>(null);
   const spot: ReactNode = offered && <FindSpot key={`find-${thread.thread_id}`} pane={pane} start={start} button={!phone && !tab} tab={tab} />;
-  return { inBar: tab ? null : spot, floating: tab ? spot : null, inMenu: offered && (phone || tab) ? () => start.current?.() : undefined };
+  return { inBar: spot, inMenu: offered && (phone || tab) ? () => start.current?.() : undefined };
 }

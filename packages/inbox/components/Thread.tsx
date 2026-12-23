@@ -4701,7 +4701,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       )}
       {worker && <WorkerHeading threadId={thread.thread_id} name={workerName} controls={headRef} />}
       {worker ? worker.slot && createPortal(controls, worker.slot) : controls}
-      {headLine}{find.floating}<div
+      {headLine}<div
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
         ref={bodyRef}
         hidden={artifactsOn || questionsOnly.on}

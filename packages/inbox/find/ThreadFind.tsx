@@ -49,7 +49,7 @@ export function nearestHit(ids: readonly string[], order: ReadonlyMap<string, nu
   return ids.find((id) => seen.includes(id)) ?? ids.find((id) => (order.get(id) ?? -1) >= below) ?? ids[ids.length - 1] ?? null;
 }
 
-export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane; floating?: boolean; onClose: () => void }) {
+export function ThreadFind({ pane, onClose }: { pane: FindPane; onClose: () => void }) {
   const [words, setWords] = useState('');
   const [found, setFound] = useState<Found | null>(null);
   const [at, setAt] = useState<string | null>(null);
@@ -84,8 +84,9 @@ export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane
   useLayoutEffect(() => {
     fieldRef.current?.focus({ preventScroll: true });
     from.current = inTheView(live.current.bodyRef.current);
-    const head = barRef.current?.parentElement;
-    if (!head || floating) return;
+    // A coordinator's tab has its controls in the strip of tabs: that strip is the bar.
+    const head = barRef.current?.closest<HTMLElement>('.ib-co-tabs') ?? barRef.current?.parentElement;
+    if (!head) return;
     const fit = () => head.toggleAttribute('data-find-whole', head.clientWidth < WHOLE_BELOW);
     fit();
     const size = new ResizeObserver(fit);
@@ -94,7 +95,7 @@ export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane
       size.disconnect();
       head.removeAttribute('data-find-whole');
     };
-  }, [floating]);
+  }, []);
 
   useEffect(() => {
     const section = live.current.bodyRef.current?.parentElement;
@@ -197,7 +198,7 @@ export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane
 
   const count = !q || !found ? '' : ids.length === 0 ? 'No matches' : `${formatCount(n + 1)} of ${formatCount(ids.length)}`;
   return (
-    <div className="ib-find" ref={barRef} role="search" data-find-floating={floating ? '' : undefined} data-thread-find="">
+    <div className="ib-find" ref={barRef} role="search" data-thread-find="">
       <Icon name="search" size={15} />
       <input
         ref={fieldRef} type="text" value={words} maxLength={INBOX_SEARCH_QUERY_MAX} placeholder="Search this thread" aria-label="Search this thread"

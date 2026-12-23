@@ -1,9 +1,10 @@
 /**
  * Search in the open thread, against the compiled binary: the count over the whole thread, a hit inside a folded message
  * opened and marked, back to the same place when closed, a thread on a linked computer, an older
- * computer that ignores the thread (what is loaded is searched), a phone, and what typing costs in 1,000 messages.
+ * computer that ignores the thread (what is loaded is searched), a phone, a coordinator's tab, and what typing costs in
+ * 1,000 messages. WebKit runs it too, but for the 1,000 messages and the recording.
  *
- * Pictures and numbers.json land in .local/proof/find-in-thread. Build the binary first (see inbox.spec.ts).
+ * Pictures and numbers.json land in .local/proof/find-in-thread (-webkit). Build the binary first (see inbox.spec.ts).
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -15,9 +16,10 @@ import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
-const proof = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'find-in-thread');
+const proofs = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'find-in-thread');
 const WIDE = { width: 1900, height: 1100 };
 const LONG = 1000;
+const COORDINATOR = 'ses-release-desk';
 
 interface Inbox { root: string; env: Record<string, string>; url: string; id: string }
 interface Seeded { thread: string; messages: string[] }
@@ -28,7 +30,8 @@ let context: BrowserContext;
 let page: Page;
 let checkout: Seeded;
 let far: Seeded;
-let long: Seeded;
+let proof = proofs;
+let granted: string[] = [];
 const agents: SimAgent[] = [];
 const numbers: Record<string, unknown> = {};
 
@@ -38,7 +41,7 @@ async function inbox(name: string): Promise<Inbox> {
   const root = inboxScratch(`plannotator-find-${name}-`);
   const env = {
     PATH: '/usr/bin:/bin', HOME: root, PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER,
-    PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+    PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
   };
   const run = spawnSync(binary, ['inbox', '--background'], { env, cwd: root, encoding: 'utf8', timeout: 60_000 });
   rememberInboxOf(env.PLANNOTATOR_DATA_DIR);
@@ -83,14 +86,14 @@ const STORY = Array.from({ length: 46 }, (_, i) => {
 const field = (p: Page) => p.getByRole('textbox', { name: 'Search this thread' });
 const count = (p: Page) => p.locator('[data-thread-find] [role="status"]');
 const article = (p: Page, id: string) => p.locator(`[data-message-article="${id}"]`);
-const scrollTop = (p: Page) => p.locator('.ib-pbody').evaluate((body) => body.scrollTop);
+const scrollTop = (p: Page, pane = '') => p.locator(`${pane} .ib-pbody`).evaluate((body) => body.scrollTop);
 const marked = (p: Page, name: string) => p.evaluate((key) => [...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get(key) ?? [])].map((range) => range.toString().toLowerCase()), name);
-const wordInView = (p: Page) => p.evaluate(() => {
+const wordInView = (p: Page, pane = '') => p.evaluate((within) => {
   const [range] = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('ib-find-now') ?? [];
   const word = range?.getBoundingClientRect();
-  const view = document.querySelector('.ib-pbody')!.getBoundingClientRect();
+  const view = document.querySelector(`${within} .ib-pbody`)!.getBoundingClientRect();
   return !!word && word.height > 0 && word.top >= view.top && word.bottom <= view.bottom;
-});
+}, pane);
 
 async function open(p: Page, thread: string): Promise<void> {
   await p.goto(`${here.url}/#thread=${thread}`);
@@ -105,19 +108,21 @@ async function dress(c: BrowserContext): Promise<void> {
 
 const shot = (p: Page, name: string) => p.screenshot({ path: join(proof, `${name}.png`) });
 
-test.beforeAll(async ({ browser }: { browser: Browser }) => {
+test.beforeAll(async ({ browser, browserName }: { browser: Browser; browserName: string }) => {
   test.setTimeout(420_000);
+  if (browserName !== 'chromium') proof = `${proofs}-${browserName}`;
+  // Only Chromium's contexts take it.
+  granted = browserName === 'chromium' ? ['notifications'] : [];
   mkdirSync(proof, { recursive: true });
   here = await inbox('Studio');
   other = await inbox('MacBook');
   checkout = await seed(here, 'storefront', 'Checkout redesign, step by step', STORY);
   far = await seed(other, 'billing', 'Billing move, step by step', STORY);
-  long = await seed(here, 'warehouse', 'A thousand small steps', Array.from({ length: LONG }, (_, i) => `${STORY[i % 45]}\n\nPart ${i + 1} of the long road${i % 10 === 3 ? ', near the harbour' : ''}.`));
   const offer = await json<{ link: string }>(`${other.url}/api/inbox/machines/offer`, { method: 'POST', body: '{}' });
   const linked = await fetch(`${here.url}/api/inbox/machines/link`, { method: 'POST', body: JSON.stringify({ link: offer.link, address: other.url, back: here.url }) });
   expect(linked.status).toBe(201);
   await expect.poll(async () => JSON.stringify(await json(`${here.url}/api/inbox/threads?machines=1`)).includes(far.thread), { timeout: 20_000 }).toBe(true);
-  context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', permissions: ['notifications'] });
+  context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', permissions: granted });
   await dress(context);
   page = await context.newPage();
 });
@@ -233,7 +238,7 @@ test('a thread on a linked computer reads the same, and an older one is searched
 
 test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ browser }) => {
   test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'dark', permissions: ['notifications'] });
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'dark', permissions: granted });
   await dress(phone);
   const p = await phone.newPage();
   await open(p, checkout.thread);
@@ -254,9 +259,84 @@ test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ bro
   await phone.close();
 });
 
-test('1,000 messages: typing never waits for the search', async () => {
+/** A coordinator on Studio whose thread is the checkout. */
+async function coordinator(): Promise<string> {
+  const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${here.url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: here.url, ...headers }, body: JSON.stringify(body) });
+    const text = await res.text();
+    expect(res.ok, text).toBe(true);
+    return text;
+  };
+  const sent = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: {
+    project_path: join(here.root, 'code', 'storefront'), agent_host: 'claude-code', agent_session: COORDINATOR, subject: 'Release desk', body: 'I am looking after the checkout work and its rollout.',
+  } } }, { Accept: 'application/json, text/event-stream' });
+  const chat = (JSON.parse(sent.startsWith('{') ? sent : sent.split('\n').find((line) => line.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
+  const { serverSession } = await json<{ serverSession: string }>(`${here.url}/api/inbox/health`);
+  await post('/api/inbox/coordinators', { serverSession, thread_id: chat, name: 'Release desk' });
+  await post('/api/inbox/coordinator', { by: { host: 'claude-code', session: COORDINATOR }, verb: 'adopt', thread: checkout.thread });
+  return chat;
+}
+
+test('a coordinator’s tab: the field is in the strip of tabs, which stay where they are, and closing goes back', async ({ browser, browserName }) => {
   test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
-  test.setTimeout(240_000);
+  const chat = await coordinator();
+  const pane = `section.ib-pane[data-thread-id="${checkout.thread}"]`;
+  const strip = (p: Page) => p.locator('.ib-co-dock .ib-co-tabs');
+  const tabs = (p: Page) => strip(p).locator('[role="tab"]').evaluateAll((all) => all.map((tab) => { const box = tab.getBoundingClientRect(); return [Math.round(box.left), Math.round(box.width)]; }));
+  const inside = async (p: Page) => {
+    const [bar, at] = [(await strip(p).boundingBox())!, (await p.locator('[data-thread-find]').boundingBox())!];
+    expect(at.y).toBeGreaterThanOrEqual(bar.y);
+    expect(at.y + at.height).toBeLessThanOrEqual(bar.y + bar.height);
+    expect(at.x).toBeGreaterThanOrEqual(bar.x);
+    expect(at.x + at.width).toBeLessThanOrEqual(bar.x + bar.width);
+  };
+  const search = async (p: Page, name: string, moves: boolean) => {
+    await expect(p.locator(`${pane} [data-message-article]`).first()).toBeVisible();
+    await p.waitForTimeout(900);
+    const [before, places, box] = [await scrollTop(p, pane), await tabs(p), await p.locator(pane).boundingBox()];
+    await strip(p).locator('[data-thread-more]').click();
+    await p.getByRole('menuitem', { name: 'Search this thread' }).click();
+    await expect(field(p)).toBeFocused();
+    await p.keyboard.type('rollout', { delay: 40 });
+    await expect(count(p)).toHaveText('4 of 4');
+    await inside(p);
+    expect(await p.locator(pane).boundingBox()).toEqual(box);
+    if (!moves) expect(await tabs(p)).toEqual(places);
+    await p.keyboard.press('Enter');
+    await expect(count(p)).toHaveText('1 of 4');
+    await expect.poll(() => wordInView(p, pane)).toBe(true);
+    await p.waitForTimeout(300);
+    await shot(p, name);
+    await p.keyboard.press('Escape');
+    await expect(field(p)).toHaveCount(0);
+    await expect.poll(() => scrollTop(p, pane)).toBe(before);
+    expect(await tabs(p)).toEqual(places);
+    await expect(strip(p).locator('[data-thread-more]')).toBeFocused();
+  };
+  const enter = async (p: Page) => {
+    await p.locator(`[data-co-row="${checkout.thread}"]`).click();
+    await p.locator(`[data-co-peek="${checkout.thread}"] .ib-co-open-thread`).click();
+  };
+  await page.goto(`${here.url}/#thread=${chat}`);
+  await enter(page);
+  await search(page, '7-coordinator-tab', false);
+  await strip(page).locator('[data-co-wide-toggle]').click();
+  await search(page, '8-coordinator-tab-full-screen', true);
+
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: browserName !== 'firefox', hasTouch: true, colorScheme: 'dark', permissions: granted });
+  await dress(phone);
+  const p = await phone.newPage();
+  await p.goto(`${here.url}/#thread=${chat}`);
+  await p.locator('[data-co-phone-toggle]').first().click();
+  await enter(p);
+  await search(p, '9-coordinator-tab-phone', false);
+  await phone.close();
+});
+
+test('1,000 messages: typing never waits for the search', async ({ browserName }) => {
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY || browserName !== 'chromium', 'its clocks are Chromium’s');
+  test.setTimeout(420_000);
+  const long = await seed(here, 'warehouse', 'A thousand small steps', Array.from({ length: LONG }, (_, i) => `${STORY[i % 45]}\n\nPart ${i + 1} of the long road${i % 10 === 3 ? ', near the harbour' : ''}.`));
   const measure = async (name: string) => {
     await page.evaluate(() => {
       const w = window as unknown as { keys: number[]; tasks: { at: number; ms: number }[]; counted: number; watch: PerformanceObserver[] };
@@ -332,9 +412,9 @@ test('1,000 messages: typing never waits for the search', async () => {
   expect(Math.max(0, ...keys.map(({ ms }) => ms))).toBeLessThan(60);
 });
 
-test('a recording', async ({ browser }) => {
-  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
-  const film = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', permissions: ['notifications'], recordVideo: { dir: join(proof, 'film'), size: WIDE } });
+test('a recording', async ({ browser, browserName }) => {
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY || browserName !== 'chromium');
+  const film = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', permissions: granted, recordVideo: { dir: join(proof, 'film'), size: WIDE } });
   await dress(film);
   const p = await film.newPage();
   await open(p, checkout.thread);
