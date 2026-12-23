@@ -77,7 +77,7 @@ export async function addThreads(manifest: PerfManifest): Promise<Threads> {
 
   const spares: string[] = [];
   for (let i = 0; i < 6; i++) spares.push(await thread(`spare${i + 1}`, `Queue ${i + 1}: ${text(5, i)}`, 5, plain));
-  const coordinator = await thread("coordinator", "Release desk", 60, (i) => (i % 5 === 2 ? `${plain(i)}\n\n${table(5)}` : plain(i)));
+  const coordinator = await thread("coordinator", "Release desk", 400, (i) => (i % 5 === 2 ? `${plain(i)}\n\n${table(5)}` : plain(i)));
   const heavy = await thread("heavy", "Billing rewrite, every step", 600, (i) => `## Step ${i + 1}\n\n${text(420, i)}.\n\n${code(36, i)}\n\n${table(8)}\n\n${text(160, i + 3)}.`);
   const long = await thread("long", "Search index, a long talk", 120, (i) => (i % 6 === 1 ? `${plain(i)}\n\n${code(10, i)}` : plain(i)));
   const codeId = await thread("code", "Three files to read", 6, (i) => `${text(20, i)}.\n\n${code(60, i)}\n\n\`\`\`json\n${JSON.stringify({ queue: text(3, i), limits: [i, 2, 3] }, null, 2)}\n\`\`\`\n\n\`\`\`sh\nbun run build --filter ${i}\n\`\`\``);

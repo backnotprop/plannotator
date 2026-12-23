@@ -77,6 +77,8 @@ export const ACTIONS: Action[] = [
   { id: "back-short", says: "Back to the list from a short thread", group: "back", from: "short", press: back, done: listShown },
   { id: "back-heavy", says: "Back to the list from the 3.6 MB thread", group: "back", from: "heavy", press: back, done: listShown },
   { id: "back-heavy-all", says: "Back from the 3.6 MB thread with every message open", group: "back", from: "heavy", ready: (w) => w.expandAll(), press: back, done: listShown },
+  { id: "back-long-all", says: "Back from 120 messages, every one open", group: "back", from: "long", ready: (w) => w.expandAll(), press: back, done: listShown },
+  { id: "back-coordinator", says: "Back to the Inbox from a coordinator's chat", group: "back", from: "coordinator", on: "computer", press: click(".ib-side [data-inbox-nav]"), done: listShown },
   { id: "back-many", says: "Back after 12 opens", group: "back", from: "list", ready: (w) => w.openMany(12), press: back, done: listShown },
   { id: "back-news", says: "Back with 12 threads' news waiting", group: "back", from: "long", ready: (w) => w.news(12), press: back, done: listShown },
   { id: "back-escape", says: "Back to the list with Escape", group: "back", from: "short", on: "computer", press: key("Escape"), done: listShown },
