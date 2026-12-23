@@ -11,7 +11,7 @@ type RowOf = (threadId: string) => InboxListRow | null | undefined;
  * - `waiting`: given, not picked up. `needs`: the person's turn. `ended`: its agent went before it was done.
  * - `stopped`: its session was stopped (`you`: by the person); a reply starts it again.
  * - `working`: an agent has it; `atWork` while its list says it works now, `resting` once its turn is known to be over
- *   (or its computer sleeps): neither for a session that reports no turns. `none`: In progress, no agent.
+ *   (or its computer sleeps, or the list has it no more and nobody knows whether it ended): neither for a session that reports no turns. `none`: In progress, no agent.
  */
 export type CardState =
   | { kind: 'giving' }
@@ -33,21 +33,24 @@ export function nextLostGive(cards: readonly InboxCardWire[], now: number): numb
 }
 
 export interface CardAgents {
-  /** Its agent as the agents list has it, `ended` when it is gone from it, or null while that is not known. */
-  of: (card: InboxCardWire) => InboxAgent | 'ended' | null;
+  /**
+   * Its agent as the agents list has it, `ended` when its computer knows it ended, `unheard` when the list has it no
+   * more and nobody knows, or null while the list says nothing.
+   */
+  of: (card: InboxCardWire) => InboxAgent | 'ended' | 'unheard' | null;
   /** When an ended one was last seen, when the list still has it. */
   endedAt: (card: InboxCardWire) => string | null;
 }
 
 /** `self`: this computer's id in the merged list. A session past a list's cap is not known to have ended. */
 export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: string | null): CardAgents {
-  const machines = new Map<string, { by: Map<string, InboxAgent>; whole: boolean }>();
+  const machines = new Map<string, { by: Map<string, InboxAgent>; ended: Set<string>; whole: boolean }>();
   for (const group of groups ?? []) {
     const by = new Map<string, InboxAgent>();
     for (const agent of [...group.agents, ...(group.past_cap ?? [])]) {
       for (const id of [...(agent.continues ?? []), ...(agent.launch ? [`launch:${agent.launch.id}`, agent.launch.thread_id] : []), agent.session]) if (!by.has(id) || id === agent.session) by.set(id, agent);
     }
-    machines.set(group.machine && group.machine !== self ? group.machine : '', { by, whole: group.agents.length >= group.total || group.agents.some((agent) => agent.state === 'ended') });
+    machines.set(group.machine && group.machine !== self ? group.machine : '', { by, ended: new Set(group.cards_ended), whole: group.agents.length >= group.total || group.agents.some((agent) => agent.state === 'ended') });
   }
   const find = (card: InboxCardWire) => {
     const list = machines.get(card.machine ?? '');
@@ -60,7 +63,9 @@ export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: str
       const list = machines.get(card.machine ?? '');
       if (!list || card.agent?.kind !== 'agent') return null;
       const found = find(card);
-      return found ? (found.state === 'ended' ? 'ended' : found) : list.whole ? 'ended' : null;
+      if (found && found.state !== 'ended') return found;
+      if (found?.launch || list.ended.has(card.agent.session ?? '')) return 'ended';
+      return found || list.whole ? 'unheard' : null;
     },
   };
 }
@@ -90,12 +95,14 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   if (asks) return { kind: 'needs', text: rowOf(asks)?.latest_preview || rowOf(asks)?.subject || 'a question', thread: asks };
   if (card.column !== 'in_progress' && !card.sent) return null;
   if (!cardHolder(card)) return { kind: 'none' };
-  const agent = facts.agents.of(card);
+  const known = facts.agents.of(card);
   if (!pickedUp(card, rowOf)) return { kind: 'waiting' };
-  if (agent === 'ended' && !facts.asleep) return card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null;
-  if (agent && agent !== 'ended' && agent.launch?.stopped) return card.column === 'in_progress' ? { kind: 'stopped', name: inboxAgentName(card.agent!), you: agent.launch.stopped === 'you' } : null;
+  if (known === 'ended' && !facts.asleep) return card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null;
+  const agent = typeof known === 'object' ? known : null;
+  if (agent?.launch?.stopped) return card.column === 'in_progress' ? { kind: 'stopped', name: inboxAgentName(card.agent!), you: agent.launch.stopped === 'you' } : null;
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
-  return { kind: 'working', atWork: !facts.asleep && !!agent && agent !== 'ended' && agent.state === 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
+  const resting = known === 'unheard' || (agent?.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session))));
+  return { kind: 'working', atWork: !facts.asleep && agent?.state === 'working', resting: facts.asleep || resting };
 }
 
 /** Nobody works on it any more, though it was not done. */
@@ -108,8 +115,8 @@ export const agentHasIt = (state: CardState | null, column: InboxCardColumn): bo
   column === 'in_review' || column === 'done' || state?.kind === 'waiting' || state?.kind === 'needs' || state?.kind === 'working' || state?.kind === 'ended';
 
 /** Its launch, when the Inbox can stop it. */
-export function stoppable(agent: InboxAgent | 'ended' | null): string | null {
-  const launch = agent && agent !== 'ended' ? agent.launch : null;
+export function stoppable(agent: ReturnType<CardAgents['of']>): string | null {
+  const launch = typeof agent === 'object' ? agent?.launch : null;
   return launch && inboxLaunchStops(launch.started === true, launch.run ?? null, !!launch.rex, launch.t3 === true || launch.orca === true, launch.turn_error === true) ? launch.id : null;
 }
 

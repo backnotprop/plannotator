@@ -18,7 +18,7 @@ const card = (over: Partial<InboxCardWire> = {}) =>
   ({ id: 'crd_1', title: 'x', column: 'in_progress', agent: CLAUDE, created_by: CLAUDE, heard_by: PERSON, heard_at: ago(60_000), moved_at: ago(60_000), moved_by: PERSON, said: null, you: null, threads: ['msg_1'], sent: { at: ago(60_000), to: CLAUDE, thread_id: 'msg_1' }, prs: [], refs: [], ...over }) as unknown as InboxCardWire;
 const agent = (over: Partial<InboxAgent> = {}) => ({ id: 'agt', session: 'ses_a', host: 'claude-code', state: 'working', live: true, ...over }) as InboxAgent;
 /** As the server lists them: this computer's group names it too, linked or not. */
-const group = (agents: InboxAgent[], total = agents.length, machine = 'ibx_self') => ({ agents, total, machine }) as InboxAgentsGroup;
+const group = (agents: InboxAgent[], total = agents.length, machine = 'ibx_self', cards_ended?: string[]) => ({ agents, total, machine, cards_ended }) as InboxAgentsGroup;
 const state = (one: InboxCardWire, groups: InboxAgentsGroup[] | null, more: { row?: Partial<InboxListRow>; asleep?: boolean; why?: string | null; idle?: boolean } = {}) =>
   cardState(one, {
     rowOf: () => (more.row ?? null) as InboxListRow | null,
@@ -33,8 +33,9 @@ test('given and not picked up, picked up, asking, ended', () => {
   expect(state(card(), [group([agent()])])).toBe('waiting');
   expect(state(card(), [group([agent()])], { row: { delivery: { state: 'delivered' } } as never })).toBe('working');
   expect(state(card({ said: 'Halfway' }), [group([agent()])], { row: { section: 'waiting', latest_preview: 'Which month?' } as never })).toBe('needs');
-  expect(state(card({ said: 'Halfway' }), [group([agent({ state: 'ended' })])])).toBe('ended');
-  expect(state(card({ said: 'Halfway' }), [group([])])).toBe('ended');
+  expect(state(card({ said: 'Halfway' }), [group([agent({ state: 'ended' })], 1, 'ibx_self', ['ses_a'])])).toBe('ended');
+  expect(state(card({ said: 'Halfway' }), [group([], 0, 'ibx_self', ['ses_a'])])).toBe('ended');
+  expect(state({ ...card({ said: 'Halfway' }), machine: 'ibx_far' }, [group([]), group([], 0, 'ibx_far', ['ses_a'])])).toBe('ended');
 });
 
 test('In progress: what waits on the person, then stopped, then no agent; an ended one keeps its place', () => {
@@ -58,7 +59,16 @@ test('never ended on a guess: the list not read, cut short, or its computer asle
   const said = card({ said: 'Halfway' });
   expect(state(said, null)).toBe('working');
   expect(state(said, [group([agent({ session: 'ses_b' })], 41)])).toBe('working');
-  expect(state({ ...said, machine: 'ibx_far' }, [group([]), group([], 0, 'ibx_far')], { asleep: true })).toBe('working');
+  expect(state({ ...said, machine: 'ibx_far' }, [group([]), group([], 0, 'ibx_far', ['ses_a'])], { asleep: true })).toBe('working');
+});
+
+test('its computer has it no more and does not say it ended (heard only through its tools): not ended, not at work, and it can be given on', () => {
+  for (const listed of [[], [agent({ state: 'ended' })]])
+    for (const machine of [undefined, 'ibx_far']) {
+      const one = { ...card({ said: 'Halfway' }), machine } as InboxCardWire;
+      const facts = { rowOf: () => null, agents: cardAgents([group([]), group(listed, listed.length, machine ?? 'ibx_self')], 'ibx_self'), give: undefined, now: NOW, asleep: false, resting: () => false };
+      expect(cardState(one, facts)).toEqual({ kind: 'working', atWork: false, resting: true });
+    }
 });
 
 test('no agent has it: said only in In progress, and a send that failed or was never finished says so', () => {
@@ -99,7 +109,7 @@ describe('given on to one that ended before taking it: the failed give shows unt
     if (wrote === 'after') store.updateCard(id, { by: CLAUDE, say: 'Tests next' });
     const now = store.cardWire(store.card(id)!);
     expect(now).toMatchObject({ column, agent: { session: 'ses_a' } });
-    return state(now, [group([AGENTS[as]])], { idle: as === 'idle' });
+    return state(now, [group([AGENTS[as]], 1, 'ibx_self', as === 'ended' ? ['ses_a'] : [])], { idle: as === 'idle' });
   }
   const AFTER = { todo: { idle: 'working', working: 'working', ended: undefined }, in_progress: { idle: 'working', working: 'working', ended: 'ended' }, in_review: { idle: 'needs', working: 'needs', ended: 'needs' } } as const;
   for (const column of ['todo', 'in_progress', 'in_review'] as const) {
@@ -182,7 +192,7 @@ test('a card given on to an agent that ends: who has it and what the Board shows
       does('ses_a', row.after, 'after');
       const card = store.cardWire(store.card(id)!);
       const has = card.sent ? { ses_a: 'A', ses_b: 'B' }[card.sent.to.kind === 'agent' ? card.sent.to.session! : ''] : null;
-      const shows = state(card, [group([row.stopped ? STOPPED : agent(), agent({ id: 'b', session: 'ses_b', state: 'ended' })])]);
+      const shows = state(card, [group([row.stopped ? STOPPED : agent(), agent({ id: 'b', session: 'ses_b', state: 'ended' })], 2, 'ibx_self', ['ses_b'])]);
       return has === row.has && shows === row.shows ? [] : [`${rowName(row)}: ${row.has ?? 'nobody'} has it, "${row.shows}"; was ${has ?? 'nobody'}, "${shows}"`];
     });
     expect(wrong).toEqual([]);
@@ -199,6 +209,6 @@ test('what the card’s own Inbox says of the pickup stands, over its thread’s
   expect(state(todo({ picked_up: true }), [group([agent()])])).toBe('working');
   expect(state(todo({ picked_up: false }), [group([agent()])])).toBe('waiting');
   // It ended: nobody works on it, and Todo is where it stands.
-  expect(state(todo({ picked_up: true }), [group([])])).toBeUndefined();
+  expect(state(todo({ picked_up: true }), [group([], 0, 'ibx_self', ['ses_a'])])).toBeUndefined();
   expect(cardHolder(todo({}))?.session).toBe('ses_a');
 });

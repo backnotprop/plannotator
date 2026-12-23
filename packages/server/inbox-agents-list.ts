@@ -47,7 +47,7 @@
 import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
-import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
 import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -135,6 +135,8 @@ export interface InboxAgentsEvidence {
    * its conversation continues, and given what this list worked out. Absent: nothing kept.
    */
   kept?: Pick<InboxFirstSeen, "get" | "note">;
+  /** The Board cards' agent sessions this Inbox knows ended (`cardAgentEnded` in inbox-sessions.ts). Absent: none. */
+  cardSessions?: readonly { session: string; ended: boolean }[];
   /** Now (epoch ms), for `kept`. Default Date.now. */
   now?: () => number;
   /** This machine's records, before the cap so badges also reach agents with no listed row. */
@@ -226,6 +228,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   // A routine is one agent however many runs it has: its newest run's. An earlier run's session is listed
   // only while it is live.
   const newestRun = new Map<string, InboxAgentLaunch>();
+  const done = new Set<string>();
   for (const launch of evidence.launches) {
     const was = launch.scheduled ? newestRun.get(launch.thread_id) : undefined;
     if (launch.scheduled && (!was || launch.started_at > was.started_at)) newestRun.set(launch.thread_id, launch);
@@ -240,6 +243,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     }
     // A launch that is done (its thread archived) is listed only while its session is still live.
     if (evidence.archived.has(launch.thread_id) && !known?.live) {
+      done.add(launch.session);
       bySession.delete(session);
       continue;
     }
@@ -351,6 +355,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     if (agent.launch) ids.push(`launch:${agent.launch.id}`);
   }
   const marked = kept.map(mark);
+  const ended = (evidence.cardSessions ?? []).filter((card) => (card.ended || done.has(card.session)) && !bySession.get(nowAs(card.session))?.live).map((card) => card.session);
   // Ended on an earlier day: heard from last before today (only an ended session the evidence gave is dated).
   const earlier = new Set(evidence.today === undefined ? [] : evidence.sessions.filter((entry) => !entry.live && entry.lastSeen < evidence.today!).map((entry) => entry.session));
   return {
@@ -360,6 +365,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
     ...(boats.length > 0 ? { boats: [...new Set(boats)] } : {}),
     ...(Object.keys(places).length ? { places } : {}),
+    ...(ended.length > 0 ? { cards_ended: [...new Set(ended)].sort() } : {}),
   };
 }
 
@@ -420,5 +426,5 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   const tiles = raw.faces !== undefined && raw.face_tiles === true ? { face_tiles: true as const } : {};
   // Its boat account, linked there: its agents move from there (mark `cloud-move`).
   const boat = raw.boat === true ? { boat: true as const } : {};
-  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}), ...inboxBadgeIdsChecked(raw) };
+  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}), ...inboxBadgeIdsChecked(raw), ...inboxCardsEndedChecked(raw) };
 }

@@ -230,6 +230,7 @@ describe("an Inbox restart during a Codex turn", () => {
     const last = t.inbox();
     await last.reply(idle.root.id, "Another SLOW job.");
     process.kill(t.pidOf("Another SLOW job."), "SIGKILL"); // inbox-guard: own child (the fake codex)
+    t.clock.ahead += 120_000;
     await until("the dead one reads stopped", () => by(last, idle.root) === "other");
   }, 60_000);
 

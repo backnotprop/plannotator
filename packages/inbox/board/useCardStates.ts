@@ -6,7 +6,7 @@ import type { MachinesModel } from '../machines';
 import { cardAgents, cardState, type CardAgents, type CardState } from './cardState';
 import { useGives } from './gives';
 
-const stateKey = (groups: readonly InboxAgentsGroup[] | null): string => JSON.stringify((groups ?? []).map((g) => [g.machine, g.total, [...g.agents, ...(g.past_cap ?? [])].map((a) => [a.session, a.state, a.launch?.run, a.launch?.started, a.launch?.stopped])]));
+const stateKey = (groups: readonly InboxAgentsGroup[] | null): string => JSON.stringify((groups ?? []).map((g) => [g.machine, g.total, g.cards_ended, [...g.agents, ...(g.past_cap ?? [])].map((a) => [a.session, a.state, a.launch?.run, a.launch?.started, a.launch?.stopped])]));
 
 /** Every agent, drawn again only when one starts, ends, or begins or ends its turn: never for a poll. */
 function useAgentStates(): readonly InboxAgentsGroup[] | null {

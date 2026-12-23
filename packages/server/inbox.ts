@@ -64,6 +64,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import {
   INBOX_APP_ID,
   INBOX_CARD_COLUMNS,
+  INBOX_CARD_LIVE_COLUMNS,
   INBOX_CARD_AUTO_SHIP_COLUMNS,
   inboxCardAutoShip,
   inboxCardColumnOf,
@@ -3293,6 +3294,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   const withCoordinator = coordinatorPanel(coordinators, store);
+  const CARDS_WITH_AGENTS = new Set(INBOX_CARD_LIVE_COLUMNS);
   /** This Inbox's agents for the list model (inbox-agents-list.ts), from its own rows (decorated) and the live sessions. */
   const agentsOf = (own: InboxListRow[], now: Date, listed?: ReadonlySet<string>, agentsRead: "listed" | "held" | "every" = "listed", machineRead = false): InboxAgentsGroup => {
     const projectById = (id: string) => {
@@ -3344,6 +3346,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return wrote ? projectById(wrote.project_id) : null;
       },
       projectById,
+      cardSessions: store.listCards({ columns: CARDS_WITH_AGENTS }).flatMap(({ agent }) => (agent?.kind === "agent" && agent.session ? [{ session: agent.session, ended: live.cardAgentEnded(agent.session, agent.host) }] : [])),
       lastHeardOf: live.lastHeardOf,
       continuedBy: live.continuedBy,
       continuesOf: live.continuesOf,

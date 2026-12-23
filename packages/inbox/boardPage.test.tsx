@@ -492,6 +492,7 @@ const ONE_COMPUTER: [string, Partial<InboxCardWire>, object | null, [string | nu
   ['stopped by another', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'other' } }, ['Codex stopped', null, true, 0]],
   ['ended, no word', TAKEN, { state: 'ended' }, ['Its agent ended', 'resting', true, 0]],
   ['ended after its last word', { ...TAKEN, said: 'Merged' }, null, ['Merged', 'resting', false, 0]],
+  ['heard only through its tools, no word', TAKEN, { state: 'ended', session: 'ses_codex', unheard: true }, ['Picked up', 'resting', false, 0]],
   ['could not be sent', { ...TAKEN, sent: null, column: 'todo', unsent: { why: null } } as never, LIVE, ['Could not be sent', null, false, 0]],
   ['no agent', { column: 'in_progress', agent: null, created_by: PERSON }, null, ['No agent', 'none', true, 0]],
   ['asks, its agent gone', { ...TAKEN, column: 'in_review', you: 'Merge it' }, null, ['Needs you: Merge it', null, false, 0]],
@@ -499,7 +500,9 @@ const ONE_COMPUTER: [string, Partial<InboxCardWire>, object | null, [string | nu
 ];
 const listed = (agent: object | null) => {
   const agents = agent ? [{ id: 'lch_1', session: 'ses_codex', host: 'codex', waiting: 0, live: true, ...agent }] : [];
-  act(() => setInboxAgentsRead({ agents: [{ machine: HERE.id, total: agents.length, ended_today: 0, agents }] } as unknown as Parameters<typeof setInboxAgentsRead>[0]));
+  const of = agent as { state?: string; unheard?: boolean } | null;
+  const ended = of && (of.state !== 'ended' || of.unheard) ? [] : ['ses_codex'];
+  act(() => setInboxAgentsRead({ agents: [{ machine: HERE.id, total: agents.length, ended_today: 0, agents, cards_ended: ended }] } as unknown as Parameters<typeof setInboxAgentsRead>[0]));
 };
 const onOneComputer = (cards: InboxCardWire[], view: BoardPageProps['view'] = 'lanes') =>
   draw({ view, machines: machinesModel([HERE] as unknown as Parameters<typeof machinesModel>[0]), model: { serverSession: 's', cursor: 1, cards, dropped_unseen: 0, seen_seq: LOOK } });
@@ -534,6 +537,9 @@ test.skipIf(!hasDom)('an ended agent: its card keeps its icon, its dot and its n
     expect(document.querySelector('.ib-bcard .ib-bc-who')).not.toBeNull();
     listed(WORKS);
     expect([standing(), !!sign()]).toEqual([['Merged', 'working', false, 1], false]);
+    expect(name()).not.toContain('ended');
+    listed({ state: 'ended', unheard: true });
+    expect([standing(), !!sign()]).toEqual([['Merged', 'resting', false, 0], false]);
     expect(name()).not.toContain('ended');
   } finally {
     act(() => setInboxAgents(null));

@@ -166,7 +166,7 @@ export function OpenedCard({
   };
   const onStopFailed = (cause: unknown) => setStopFailed(words(cause, 'Its agent did not stop. Try again.'));
   const project = projectRoot === null ? null : { id: card.project_id, name: projectName, root: projectRoot };
-  const holderName = cardHolder(card) ? (card.sent?.session_name ?? (agent && agent !== 'ended' ? (agent.label ?? agent.title ?? null) : null)) : null;
+  const holderName = cardHolder(card) ? (card.sent?.session_name ?? (typeof agent === 'object' ? (agent?.label ?? agent?.title ?? null) : null)) : null;
 
   return (
     <CardPanel

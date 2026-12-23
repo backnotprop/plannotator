@@ -5456,6 +5456,16 @@ export interface InboxAgentsGroup {
   boats?: string[];
   /** Other place badges past the cap, keyed by badge. Boat retains its original field for older readers. */
   places?: { "conductor-app"?: string[]; conductor?: string[] };
+  /**
+   * The sessions of its unfinished Board cards' agents that this machine knows ended. A card's agent that is in neither
+   * this nor `agents` may still work (heard only through tool calls): nothing is said of it. Absent when none. Additive.
+   */
+  cards_ended?: string[];
+}
+
+export function inboxCardsEndedChecked({ cards_ended: raw }: { cards_ended?: unknown }): Pick<InboxAgentsGroup, "cards_ended"> {
+  const ids = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string" && id !== "" && id.length <= 200) : [];
+  return ids.length ? { cards_ended: ids } : {};
 }
 
 /** Only session and launch ids, including those from an older linked machine that only sends boat ids. */
