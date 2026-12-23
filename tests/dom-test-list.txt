@@ -645,7 +645,6 @@ packages/review-editor/components/AllFilesCodeView.fileCommentAttachments.test.t
 packages/review-editor/components/AllFilesCodeView.retryClearsSelection.test.tsx
 packages/review-editor/components/DiffViewer.fileCommentAttachments.test.tsx
 packages/ui/utils/highlightCopy.test.ts
-packages/ui/utils/selectionMarkdown.test.tsx
 packages/ui/utils/copyShimmer.test.ts
 packages/ui/components/Settings.copyShimmer.test.tsx
 packages/inbox/copyShimmerRow.test.tsx
@@ -880,6 +879,7 @@ packages/ui/components/CommentPopover.mobile.test.tsx
 packages/ui/components/CommentPopover.forcedDialog.test.tsx
 packages/ui/components/ConfirmDialog.mobile.test.tsx
 packages/ui/components/ThemeProvider.test.tsx
+packages/ui/components/ModeToggle.test.tsx
 packages/ui/components/MarkdownEditor.embedPicker.test.ts
 packages/ui/hooks/useViewportEnvironment.test.tsx
 packages/ui/hooks/useIsMobile.test.tsx

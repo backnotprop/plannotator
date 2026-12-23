@@ -23,6 +23,7 @@ import { INBOX_MAX_REQUEST_BYTES } from "@plannotator/shared/inbox/connection";
 import { inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
 import { inboxMessageImageRefsInOrder, pathCandidates } from "@plannotator/shared/inbox/message-images";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { AUTHOR_TOOLS } from "@plannotator/shared/inbox/author-tools";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { inboxUploadAttachments, readInboxUpload, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -182,7 +183,6 @@ const PUT = `d="${ANSWERS}"; mkdir -p "$d" && cat > "$d/.a.$1" && mv "$d/.a.$1" 
 const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "card", "steps", "thread_pulls", "routine", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
-const AUTHOR_TOOLS = new Set(["send_message", "submit_guide", "card", "steps", "thread_pulls", "routine", ...INBOX_SPACE_TOOLS]);
 /** The tools whose words can name a file. */
 const WRITES = new Set(["send_message", "submit_guide", "card", "routine"]);
 /** The tools that take an idempotency key: a call sent again keeps the same one. */

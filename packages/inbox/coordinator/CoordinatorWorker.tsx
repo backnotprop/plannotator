@@ -18,6 +18,7 @@ import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
 import { reasonOf } from './rowReason';
 import { StatusOnTop } from './statusOnTop';
+import { because, noteDeliveriesReads } from '../readCauses';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
@@ -136,6 +137,7 @@ export function useWorkerLook(host: Pick<ThreadSlotHost, 'trackLook' | 'refreshL
     send: (key, seq) => inboxApi.seen(key, seq, openingSeq.current === seq),
     landed: (_, seq) => {
       setThrough((old) => Math.max(seq, old ?? 0));
+      because('look');
       return host.refreshList(false);
     },
   }), [host.trackLook, host.refreshList]);
@@ -188,6 +190,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   useEffect(() => {
     if (!visible) return;
     return host.stepsBus.subscribe((change) => {
+      if (change === 'presence' && launched) noteDeliveriesReads('launched');
       if (change === '*' || (change === 'presence' && launched)) retry();
     });
   }, [visible, launched, host.stepsBus, retry]);
@@ -207,6 +210,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           onSentRead={async (model) => {
             if (model.thread.thread_id !== id) return false;
             putThread(client, id, model);
+            because('own-act');
             void host.refreshList(false);
             return true;
           }}

@@ -4,15 +4,18 @@
  *
  * What regresses if this fails: the running Inbox's tool holds nothing; the other computer's decision queue shows a
  * question before its moment is up, or never shows one that stayed; a question withdrawn on one computer reaches the
- * person on the other.
+ * person on the other; an Antigravity conversation's question waits out the minute after its turn ended, in a thread here
+ * or on the linked computer.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { INBOX_ANTIGRAVITY_STEPS_ROUTE } from "@plannotator/core/inbox-types";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer } from "./inbox";
+import { INBOX_OUTBOX_DIR, type OutboxEntry } from "./inbox-outbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
 
@@ -32,6 +35,17 @@ afterAll(() => {
   }
   rmSync(root, { recursive: true, force: true });
 });
+
+// A stopped Inbox lets a write on its way end by itself (its key makes the next start's try safe), so one still out
+// would write its answer into the folder removed below.
+const outboxesEmpty = (...names: string[]) =>
+  waitFor("the writes between the two are answered", () =>
+    names.every((name) => {
+      const dir = join(root, name, "inbox", INBOX_OUTBOX_DIR);
+      const lines = existsSync(dir) ? readdirSync(dir).flatMap((file) => readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean)) : [];
+      const latest = new Map(lines.map((line) => JSON.parse(line) as OutboxEntry).map((entry) => [entry.key, entry.state]));
+      return [...latest.values()].every((state) => state !== "queued" && state !== "sending");
+    }), 10_000);
 
 const ASK = (what: string) => `:::question\n${what}\n\n- [ ] Keep them\n- [ ] Archive them\n\nRecommended: Archive them\n:::`;
 
@@ -74,6 +88,68 @@ test("the other computer hears of a question only once its moment is up, and nev
     expect(laptop.store.questionsOf(String(withdrawn.message_id))[0]!.state).toBe("superseded");
   } finally {
     await client.close().catch(() => {});
+    await outboxesEmpty("studio", "laptop").catch(() => {});
+    studio.stop();
+    laptop.stop();
+  }
+}, 60_000);
+
+test("an Antigravity conversation's Stop lets go of what it asked here and on the linked computer, not while its work still runs", async () => {
+  const start = (name: string) => {
+    const dataDir = join(root, name);
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, "config.json"), "{}");
+    return startInboxServer({ dataDir, binaryPath: null, phones: false, alertHoldMs: 60_000, antigravityWake: { appClients: [] }, tailscale: () => ({ status: 1, stdout: "", stderr: "" }) });
+  };
+  const studio = await start("agy-studio");
+  const laptop = await start("agy-laptop");
+  const client = new Client({ name: "inbox-alert-hold-linked-test", version: "1.0.0" });
+  const conv = "7c2e3f40-5162-4c7d-8e8f-90a1b2c3d4e5";
+  try {
+    const at = (port: number) => `http://127.0.0.1:${port}`;
+    const post = (url: string, body: Json, headers: Record<string, string> = {}) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const project = studio.store.ensureProject({ name: "shop", root: "/work/shop" });
+    const far = studio.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session: "ses_studio", name: null }, body: "The import is done." }).message;
+    const offered = (await (await post(`${at(laptop.port)}/api/inbox/machines/offer`, {})).json()) as Json;
+    expect((await post(`${at(studio.port)}/api/inbox/machines/link`, { link: offered.link, address: at(laptop.port), back: at(studio.port) })).status).toBe(201);
+    await waitFor("the laptop has the studio's list", async () => {
+      const machines = ((await (await fetch(`${at(laptop.port)}/api/inbox/machines`)).json()) as Json).machines as Json[];
+      return machines.some((m) => m.state === "online" && (m.marks as string[]).includes("tag-across"));
+    }, 15_000);
+
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${at(laptop.port)}/mcp`)));
+    const folder = join(root, "agy-shop");
+    mkdirSync(folder, { recursive: true });
+    const send = async (args: Json) => {
+      const result = await client.callTool({
+        name: "send_message",
+        _meta: { "antigravity.google/conversation_id": conv, "antigravity.google/root_conversation_id": conv },
+        arguments: { project_path: folder, agent_session: conv, agent_host: "antigravity", ...args },
+      });
+      expect(result.isError).toBeFalsy();
+      return String((result.structuredContent as Json).message_id);
+    };
+    const stop = async (idle: boolean) => expect((await post(`${at(laptop.port)}${INBOX_ANTIGRAVITY_STEPS_ROUTE}`, { event: "Stop", conversation: conv, idle }, { Authorization: `Bearer ${laptop.token}` })).status).toBe(200);
+    const wanted = () => existsSync(join(root, "agy-laptop", "inbox", "antigravity", "steps", conv));
+
+    // Two turns: the agent's next message lets go of an earlier one, so each asks once.
+    for (const [store, ask] of [
+      [laptop.store, { body: ASK("Archive the old customers?") }],
+      [studio.store, { body: ASK("Archive the old bookings?"), reply_to: far.id }],
+    ] as const) {
+      expect(wanted()).toBe(false);
+      const asked = await send(ask);
+      expect(store.alertHeld(asked)).toBe(true);
+      expect(wanted()).toBe(true);
+      await stop(false);
+      expect(store.alertHeld(asked)).toBe(true);
+      await stop(true);
+      await waitFor("its alert is let go", async () => !store.alertHeld(asked), 15_000);
+      expect(wanted()).toBe(false);
+    }
+  } finally {
+    await client.close().catch(() => {});
+    await outboxesEmpty("agy-studio", "agy-laptop").catch(() => {});
     studio.stop();
     laptop.stop();
   }

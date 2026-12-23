@@ -161,6 +161,13 @@ describe('a read landing after records', () => {
     expect(later.thread.messages[0]!.questions?.[0]).toMatchObject({ revision: 3, state: 'sent' });
     expect(later.saved).toBeUndefined();
   });
+  test('a read that left before a newer version of a file never brings back the older one as waiting', () => {
+    const before = [msg(T, { seq: 1, approval_waits: true }), base[1]!];
+    const after = applyRecord(model(before), { ...message(11, msg('msg_N')), approval_waits: ['msg_N'] } as InboxEvent);
+    if (after.kind !== 'applied') throw new Error('not applied');
+    const kept = reconcileRead(after.model, read(10, before));
+    expect(kept.thread.messages.filter((m) => m.approval_waits).map((m) => m.id)).toEqual(['msg_N']);
+  });
   test('an older read never brings back a reply taken back after it left', () => {
     const after = applyRecord(model(base), message(12, msg('msg_R', { author: person, taken_back_at: at }), false));
     if (after.kind !== 'applied') throw new Error('not applied');

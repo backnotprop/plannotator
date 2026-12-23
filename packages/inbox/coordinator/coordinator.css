@@ -404,7 +404,9 @@
 @container style(--pn-window-controls-height) {
   .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs, .ib-co-paneltoggle { height: var(--ib-host-head-h, 46px); }
 }
-.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px; }
+/* In place of the chat, the panel is the column at the window's buttons (inbox.css "Window controls"). */
+.ib-co-dock:is([data-co-wide], [data-compact]) { --ib-controls-left: inherit; }
+.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px 0 max(8px, var(--ib-controls-left, 0px)); }
 .ib-co-tabs > .ib-co-btn { flex: none; }
 .ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .pn-inbox :is(.ib-co-tabs, .ib-co-paneltoggle) .ib-co-wide {
@@ -827,6 +829,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline > :not(.ib-fl-tm) { display: none; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:hover, :has(> .ib-fline :focus-visible)) > .ib-fline,
 .pn-inbox [data-co-chat] .ib-message[data-author="person"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+/* No hover fill: the strip is beside the bubble, and a fill as wide as its words left ⋯ sticking out of it. */
+.pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline:hover { background: none; }
 /* A narrow chat keeps the room for the words: the buttons stay, the time is left to a screen reader. */
 @container ib-thread (max-width: 600px) {
   .pn-inbox [data-co-chat] .ib-message { --co-side: 84px; }

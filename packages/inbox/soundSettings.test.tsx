@@ -11,7 +11,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -24,7 +24,7 @@ const hasDom = typeof document !== 'undefined';
 const { SettingsPage } = (hasDom ? await import('./components/Settings') : {}) as typeof import('./components/Settings');
 const { NotificationAsk } = (hasDom ? await import('./components/NotificationAsk') : {}) as typeof import('./components/NotificationAsk');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { useInboxSound, endRingHold, DING_DONG } = (hasDom ? await import('./sound') : {}) as typeof import('./sound');
+const { useInboxSound, endRingHold, DING_DONG, DING_DONG_MS } = (hasDom ? await import('./sound') : {}) as typeof import('./sound');
 const { inboxApi } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 
 let root: Root | null = null;
@@ -327,6 +327,42 @@ describe.if(hasDom)('useInboxSound', () => {
     } finally {
       window.requestIdleCallback = real.ric;
       window.cancelIdleCallback = real.cic;
+    }
+  });
+
+  test('in Chromium the audio output closes after a press and after a ring, and the next ring opens it again', () => {
+    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: {} });
+    let made: { state: string } | null = null;
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      constructor() {
+        super();
+        made = this;
+      }
+      suspend() {
+        this.state = 'suspended';
+        return Promise.resolve();
+      }
+    };
+    jest.useFakeTimers();
+    try {
+      mount(<Probe />);
+      act(() => void window.dispatchEvent(new Event('pointerdown')));
+      expect(made!.state).toBe('running');
+      act(() => void jest.advanceTimersByTime(3000));
+      expect(made!.state).toBe('suspended');
+      front = { visible: false, focused: false };
+      act(() => void api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+      expect(made!.state).toBe('running');
+      // Never while the sound still plays.
+      act(() => void jest.advanceTimersByTime(DING_DONG_MS));
+      expect(made!.state).toBe('running');
+      act(() => void jest.advanceTimersByTime(3000));
+      expect(made!.state).toBe('suspended');
+    } finally {
+      jest.useRealTimers();
+      Reflect.deleteProperty(navigator, 'userAgentData');
     }
   });
 

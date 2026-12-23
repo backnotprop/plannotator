@@ -76,7 +76,7 @@ import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResul
 // The result helpers live in inbox-mcp-result.ts (no import cycle for the tool modules); re-exported for older importers.
 export { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult };
 import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
-import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
+import { isInsideFolder, projectUnresolved, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
 import { registerInboxAddRuleTool, withRulesChanged, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
@@ -319,9 +319,9 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * the project at its root, plus the one an older Inbox kept for the very
    * worktree it lies in. `unresolved` when git did not answer in time and no
    * existing repository project holds the folder. Absent: search finds no
-   * project for a path.
+   * project for a path. `known`: the path's root, when the caller has it.
    */
-  findProjects?: (path: string) => Promise<{ projects: InboxProject[]; unresolved: boolean; every?: boolean }>;
+  findProjects?: (path: string, known?: InboxProjectRoot) => Promise<{ projects: InboxProject[]; unresolved: boolean; every?: boolean }>;
   /**
    * A cloud agent's call (inbox-agent-door.ts): the files it attached as bytes in this send. A picture the body names
    * by one of their names shows that file (inbox-cloud-pictures.ts); every other picture is read as for any agent.
@@ -809,7 +809,7 @@ export function listScopedRows(store: InboxStore, projectIds: ReadonlySet<string
  * or when it is the folder the connection says the agent works in (`working`,
  * `callerWorkingFolder`).
  */
-async function sendBasePath(context: InboxMcpContext, projectPath: string | undefined, project: InboxProject, working = false, senderRoot?: string): Promise<string | null> {
+async function sendBasePath(context: InboxMcpContext, projectPath: string | undefined, project: InboxProject, resolved: InboxProjectRoot | null, working = false, senderRoot?: string): Promise<string | null> {
   if (!projectPath || !isAbsolute(projectPath)) return null;
   let real: string;
   try {
@@ -821,10 +821,9 @@ async function sendBasePath(context: InboxMcpContext, projectPath: string | unde
   // The folder the connection says the agent works in, wherever it is: before the project
   // stopped following a shell `cd`, that folder was the project_path, so its paths resolved there.
   if (working || isInsideFolder(real, project.root)) return real;
-  const resolved = await context.projectRootOf?.(projectPath).catch(() => null);
   // A linked worktree, of this project or of the sender's own when it replies from another: that copy is the agent's.
   if (resolved && resolved.worktree !== null && (resolved.root === project.root || resolved.root === senderRoot)) return real;
-  const found = await context.findProjects?.(projectPath).catch(() => null);
+  const found = await context.findProjects?.(projectPath, resolved ?? undefined).catch(() => null);
   return found?.projects.some((other) => context.store.sameProject(other.id, project.id)) ? real : null;
 }
 
@@ -837,9 +836,7 @@ async function sendBasePath(context: InboxMcpContext, projectPath: string | unde
  * with it or folded into it, or a root git could not settle. Never makes a
  * project.
  */
-async function senderProject(context: InboxMcpContext, projectPath: string | undefined, project: InboxProject): Promise<{ name: string; root: string } | null> {
-  if (!projectPath || !isAbsolute(projectPath) || !context.projectRootOf) return null;
-  const resolved = await context.projectRootOf(projectPath).catch(() => null);
+function senderProject(context: InboxMcpContext, resolved: InboxProjectRoot | null, project: InboxProject): { name: string; root: string } | null {
   if (!resolved || !resolved.settled || resolved.root === project.root) return null;
   const known = context.store.projectByRoot(resolved.root);
   if (known && context.store.sameProject(known.id, project.id)) return null;
@@ -1030,6 +1027,10 @@ export async function sendAgentMessage(
   if (!look.ok) throw new InboxError("validation_error", `${look.field}: ${look.reason}`, { field: look.field });
   // Before anything is copied: a question that says it stands for another's must be able to. A replay was checked when it was sent.
   const replayed = !!input.idempotency_key && !!store.agentMessageByKey(project.id, input.idempotency_key);
+  // Asked once: a git that doesn't answer is not remembered, so each ask would wait for it again.
+  const from = (input.project_path && isAbsolute(input.project_path) && (await context.projectRootOf?.(input.project_path).catch(() => null))) || null;
+  // A reply names its thread, so nothing above asked where its sender's repository is: unanswered, its folder would be lost.
+  if (from?.waits && !replayed) throw projectUnresolved(from.folder);
   const into = input.reply_to ? (store.message(ownMessageId(store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? store.threadRoutedBy(project.id, input.thread) : null;
   const standsFor = replayed ? [] : (context.standIn?.()?.check({ body: input.body, session: input.agent_session?.trim() || null, thread_id: into, supersedes: input.supersedes }) ?? []);
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
@@ -1055,8 +1056,8 @@ export async function sendAgentMessage(
   // Only from a file that says to ask, or the one to approve; the others are just read.
   const { asked: attachmentQuestions, unasked } = await readInboxAttachmentQuestions(store.dir, attachments ?? []);
   const pictureIt = attachments && attachments.length > 0 ? await readInboxPictureItPage(store.dir, attachments) : null;
-  const fromProject = await senderProject(context, input.project_path, project);
-  const basePath = await sendBasePath(context, here, project, working, fromProject?.root);
+  const fromProject = senderProject(context, from, project);
+  const basePath = await sendBasePath(context, here, project, from, working, fromProject?.root);
   // A question's prototypes (`Prototype:` lines): each file one of these attachments, each running app checked and
   // probed, before anything is written. A replay of a message already sent probes nothing: an app stopped since the
   // first send must not make a retry read as "not sent".

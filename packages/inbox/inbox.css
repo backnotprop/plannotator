@@ -1642,7 +1642,7 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-hover); }
 /* No line under the bar, as the list's has none (a phone keeps its line: its block below). */
 .ib-phead { height: 60px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(var(--ib-phead-lead, 14px), var(--ib-controls-left, 0px)); }
 .ib-phead .ib-sp { flex: 1; }
-.ib-pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 30px 18px; container: ib-thread / inline-size; }
+.ib-pbody { flex: 1; min-height: 0; overflow: hidden auto; padding: 18px 30px 18px; container: ib-thread / inline-size; }
 .ib-subject { font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; margin: 0 0 14px; line-height: 1.3; }
 .ib-message + .ib-message { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--ib-hair); }
 /* The body lines up with the head row's name: the 24 px mark and its 10 px gap (inbox-polish, item 5). */
@@ -2008,7 +2008,10 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-hover); }
 .pn-inbox .ib-sback { display: inline-flex; align-items: center; gap: 7px; height: 28px; margin: 0 0 18px -6px; padding: 0 6px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--muted-foreground); border-radius: 6px; }
 .pn-inbox .ib-sback:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 55%, transparent); }
 .ib-scols { display: flex; gap: 44px; align-items: flex-start; }
-.ib-snav { width: 184px; flex: none; position: sticky; top: 0; }
+/* "← Inbox" stays with the nav at the frame's top padding while the page scrolls. A short window scrolls the column itself. The side padding keeps hover fills and focus rings inside its clip. */
+.ib-sside { width: 196px; margin: 0 -6px; padding: 0 6px; flex: none; position: sticky; top: 26px; max-height: calc(100dvh - 82px - var(--pn-window-controls-height, 0px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ib-sside + .ib-spg { padding-top: 46px; }
+.ib-snav { width: 184px; }
 .ib-snav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .ib-eyebrow { font-size: var(--ib-fs-11, 11px); font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted-foreground); padding: 0 10px 8px; }
 .ib-snav a { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: 7px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--muted-foreground); text-decoration: none; }
@@ -3676,12 +3679,12 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* The row's own buttons, and the time (its tooltip is the whole moment) take the pointer. */
 .ib-fline > .ib-fl-hit ~ * :is(.ib-hcount, .ib-fl-tm > button, .ib-fl-tm > [data-full-when]), .ib-fline > .ib-fl-hit ~ .ib-hcount { pointer-events: auto; }
 .ib-fline.ib-is-open .ib-fl-nm { font-weight: 600; }
-/* The open row's third column: the project gives way first ("in plann…"); "to you", the session-ended mark
-   and the attachments count never shrink, and the column wraps rather than cut them (the row grows). */
+/* The open row's third column: the project gives way first ("in plann…"); the count never shrinks, and "to …"
+   takes its own line and wraps there when many agents are named, so the thread never scrolls sideways (the row grows). */
 .ib-fl-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-fl-in { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-fl-to, .ib-fl-files { flex: none; white-space: nowrap; }
-.ib-fl-files { display: inline-flex; align-items: center; gap: 6px; }
+.ib-fl-to { min-width: 0; overflow-wrap: anywhere; }
+.ib-fl-files { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 /* the space after "·" made as wide as the column's gap before it */
 .ib-fl-to > .ib-to-sep { margin-inline-end: 2.5px; }
 /* One row: the open head keeps the folded line's 44 px and its centres (10 px above a 24 px line), and grows
@@ -5549,10 +5552,15 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-filterable]) { width: min(480px, calc(100% - 28px)); }
 /* OpenCode's Agent column (build, plan) beside the model and the variant: the same room as a filterable list. */
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-compose-choice-menu="primary_agent"]) { width: min(480px, calc(100% - 28px)); }
-/* A new session's To is one line too (no second row under it): "in <project>" keeps its words, the name (down to its
-   5ch, never under its neighbour) and the agents' stack give way, and the draft's saved line shows whole or not at all: where it does not fit it wraps inside its own
+/* A new session's To is one line too (no second row under it): the name (down to its 5ch, never under its neighbour),
+   the agents' stack (before the name, with Swarm on), the project's name (down to its 3em) and OpenCode's default model's
+   name (down to its 2.5em) are cut with "…", "in" and the rest of the model button never are, and the draft's saved line shows whole or not at all: where it does not fit it wraps inside its own
    one-line box (after the empty ::before) and is clipped, never cut to "Dra…" nor sent to a line of its own. */
-.ib-cp-to[data-start] > .ib-cp-startin { flex: none; }
+.ib-cp-to[data-start] > .ib-cp-startin { flex: 0 1 auto; }
+.ib-cp-startin > :is(.ib-cp-in, .ib-cp-lchbtn) { flex: none; }
+.ib-cp-startin > .ib-cp-lchbtn:has(> .ib-cp-lchw) { flex: 0 1 auto; min-width: 0; }
+.ib-cp-startin > [data-compose-folder] { flex: 0 1 auto; }
+.ib-cp-startin > [data-compose-folder] > :is(bdi, s) { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-to[data-start] > .ib-cp-toname { min-width: min-content; }
 .ib-cp-to[data-start] > .ib-cp-dsaved { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 1 1 0; min-width: 0; height: var(--ib-cp-tdlh, 20px); align-self: center; overflow: hidden; margin-left: 0; line-height: var(--ib-cp-tdlh, 20px); }
 .ib-cp-to[data-start] > .ib-cp-dsaved::before { content: ""; flex: 1 0 0; height: var(--ib-cp-tdlh, 20px); }
@@ -7846,7 +7854,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-thumb { width: 72px; height: 54px; flex: none; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); background: var(--card); }
 .ib-dm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ib-dm-prompt { margin: 0; font-size: var(--ib-fs-24, 24px); line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; outline: none; }
-.ib-dm-stakes, .ib-dm-stop, .ib-dm-hold { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.45; }
+.ib-dm-stakes, .ib-dm-stop, .ib-dm-hold { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.45; overflow-wrap: anywhere; }
 .ib-dm-stakes svg, .ib-dm-stop svg, .ib-dm-hold svg { flex: none; margin-top: 2px; }
 .ib-dm-stop { color: var(--ib-badge-stop-fg-soft, var(--destructive)); }
 .ib-dm-hold { color: var(--muted-foreground); }
@@ -10203,10 +10211,11 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 /* Unread "Dot": an accent dot in the row's left gutter, on line 1 (a wide row: its middle). Its own ::after: a
    three-line or wide row's ::before is its hover and selection pill and its focus ring, which the dot keeps. */
 .ib-lk-dot .ib-mrow { position: relative; }
-.ib-lk-dot :is(.ib-nrow, .ib-row, .ib-mrow).ib-u::after { content: ""; position: absolute; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none; }
+.ib-lk-dot :is(.ib-nrow, .ib-row, .ib-mrow, .ib-lrow).ib-u::after { content: ""; position: absolute; left: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none; }
 .ib-lk-dot .ib-nrow.ib-u::after { top: calc(var(--ib-nrow-py, 10px) + 7px); }
 .ib-lk-roomy.ib-lk-dot .ib-nrow.ib-u::after { top: 21px; }
 .ib-lk-dot .ib-row.ib-u::after { top: calc(50% - 3px); }
+.ib-lk-dot .ib-lrow.ib-u::after { left: 0; top: calc(50% - 3px); }
 .ib-lk-dot .ib-mrow.ib-u::after { left: 6px; top: 20px; }
 /* "Grey line under the name" 2 lines: the preview wraps to two lines, then "…" (three-line and phone rows). */
 .ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv:not(.ib-pv-command) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
@@ -10674,6 +10683,9 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .pn-inbox :is(.ib-rpick-name, .ib-rpick-tick, .ib-rpick-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-rpick-more { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+/* The reply goes to an ended session: it can be sent, and waits for it. */
+.pn-inbox .ib-rpick-held { margin: 0; padding: 6px 10px; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pn-inbox .ib-sheet-list > .ib-rpick-held { padding: 4px 16px 8px; font-size: var(--ib-fs-13, 13px); }
 /* The ended sessions' one quiet line (endedFold.ts): "12 ended", its arrow at the right end, turned up while open. */
 .pn-inbox .ib-rpick-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); text-align: left; cursor: pointer; }
 .ib-rpick-fold-c { flex: none; transition: transform 120ms ease; }
