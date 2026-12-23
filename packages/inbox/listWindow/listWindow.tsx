@@ -555,13 +555,10 @@ function Rows({ win, name, label, items, idOf, draw }: { win: ListWindow; name: 
 
   const out: ReactNode[] = [];
   const put = (i: number, row: ReactNode) => out.push(<div key={ids[i]} role="listitem" aria-posinset={i + 1} aria-setsize={ids.length} data-item={ids[i]}>{row}</div>);
-  const list = () => <div role="list" aria-label={label} ref={mark.set}>{out}</div>;
-  if (win.now.total <= DRAW_ALL) {
-    items.forEach((item, i) => put(i, draw(item)));
-    return list();
-  }
+  if (!ids.length) return null;
   const want = new Set<number>([0, ids.length - 1, ...firstOfKind]);
-  for (let i = Math.max(0, range.start); i < Math.min(ids.length, range.end); i++) want.add(i);
+  const [from, to] = win.now.total <= DRAW_ALL ? [0, ids.length] : [range.start, range.end];
+  for (let i = Math.max(0, from); i < Math.min(ids.length, to); i++) want.add(i);
   const { open, firsts } = win.now;
   if (open || firsts.size || win.focused) {
     ids.forEach((id, i) => {
@@ -577,7 +574,7 @@ function Rows({ win, name, label, items, idOf, draw }: { win: ListWindow; name: 
     put(i, rowOf(items[i]));
     next = i + 1;
   }
-  return list();
+  return <div role="list" aria-label={label} ref={mark.set}>{out}</div>;
 }
 
 type DrawRows = <T>(key: string, items: readonly T[], idOf: (item: T) => string, draw: (item: T) => ReactNode, label?: string) => ReactNode;
