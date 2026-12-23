@@ -181,8 +181,8 @@ test.skipIf(!hasDom)('the header: an Artifacts button with its count on the icon
   const order = [...head.querySelectorAll('[data-artifacts-button], [data-expand-all], [data-thread-more], .ib-vsep, [aria-label="Close the thread"]')].map((n) =>
     n.hasAttribute('data-artifacts-button') ? 'artifacts' : n.hasAttribute('data-expand-all') ? 'expand' : n.hasAttribute('data-thread-more') ? 'more' : n.classList.contains('ib-vsep') ? '|' : 'close',
   );
-  // Archive is in the ⋯ menu now, not the header; Expand all is gone (the owner, 2026-12-19).
-  expect(order).toEqual(['artifacts', 'more', '|', 'close']);
+  // Archive is in the ⋯ menu now, not the header.
+  expect(order).toEqual(['artifacts', 'expand', 'more', '|', 'close']);
   // A thread with no artifact has no button.
   act(() => root?.unmount());
   host?.remove();

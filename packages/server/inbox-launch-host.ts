@@ -24,7 +24,8 @@ import type { ChildInput } from "./child-input";
 import type { CloudFacts } from "./inbox-cloud-facts";
 import type { LaunchBoat } from "./inbox-launch-boat";
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
 import type { INBOX_T3_HOST, InboxCloudFacts, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
@@ -278,6 +279,18 @@ export interface LaunchChild {
   kill(signal?: NodeJS.Signals): void;
 }
 
+const DATA_DIR_ARG_MS = 10_000;
+
+/** The Inbox's data dir for an agent it starts or a terminal runs; null when that agent finds it alone. Asked per launch on every list read, so the folders are looked at once per `DATA_DIR_ARG_MS`. */
+export function launchDataDirArg(ctx: Pick<LaunchHostContext, "dataDir" | "homeDir">): () => string | null {
+  let known: { arg: string | null; at: number } | null = null;
+  return () => {
+    const at = Date.now();
+    if (!known || at - known.at >= DATA_DIR_ARG_MS || at < known.at) known = { arg: resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir, at };
+    return known.arg;
+  };
+}
+
 export interface LaunchHostContext {
   dataDir: string;
   homeDir: string;
@@ -359,6 +372,8 @@ export interface LaunchPermissionContext {
    */
   sessionIdle?: (launchId: string) => boolean | null;
   onChange: () => void;
+  /** A session's turn is over and it can take its next one. */
+  turnOver?: () => void;
   now?: () => number;
   log?: (line: string) => void;
   /** The person's rule lines, and how a command they allowed is added to them (inbox-permission-scope.ts). */
@@ -382,6 +397,7 @@ export interface LaunchHostPermissions {
   settledAfter?(launchId: string): number | null;
   /** An answer settled since a host read made at `readAt`: one more read says where the session is. */
   readDue?(readAt: number): boolean;
+  limitDue?(readAt: number): boolean;
   /** A deleted launch: nothing kept for it. */
   forget?(launchId: string): void;
 }
@@ -533,8 +549,8 @@ export interface LaunchHost {
   runsNow?(ref: string, session: string): Promise<boolean>;
   /** The session connected to the Inbox now; null when not. `polls` must rise whenever it shows new life (Stop waits for a higher count). */
   live(session: string, launch?: InboxLaunchRecord): LaunchLive | null;
-  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and whether a call is open; null: can't tell (nothing found to read). */
-  output?(launch: InboxLaunchRecord, session: string): { at: number; callOpen: boolean } | null;
+  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and, only when that was at or before `quietBefore` (it may be silent), whether a call is open; null: can't tell (nothing found to read). */
+  output?(launch: InboxLaunchRecord, session: string, quietBefore: number): { at: number; callOpen?: boolean } | null;
   /**
    * Whether `resume` can take a session this Inbox never started (one the person ran in a terminal): `session` is one
    * of this agent's own ids. A reply's Resume row (inbox-reply-launch.ts) is offered and taken only for such a host.
@@ -575,6 +591,8 @@ export interface LaunchHost {
   processEnded?(ref: string): boolean;
   /** An earlier Inbox's exit cut a turn of the launch's session short: its next `resume` tells it to go on (ACP agents). */
   turnCut?(launch: InboxLaunchRecord): boolean;
+  /** Its last turn was cut short and nothing goes on with it by itself. */
+  turnLost?(launch: InboxLaunchRecord): boolean;
   /** Its permission transport, made once. */
   permissions(context: LaunchPermissionContext): LaunchHostPermissions;
   /**

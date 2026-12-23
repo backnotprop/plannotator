@@ -954,84 +954,6 @@ describe("a reply moved back to the Codex thread told to stop", () => {
   }, 30_000);
 });
 
-describe("ghost messages queued for a Codex thread", () => {
-  const PEER = "peer-session-1";
-
-  async function ghostSetup(options: { env?: Record<string, string>; queueTimeoutMs?: number } = {}) {
-    const clock = { now: Date.now() };
-    const w = await world({ sessionsNow: () => clock.now, ...options });
-    const sent = await codexSends(w.client, w.project, "Hello from Codex.", THREAD);
-    const peerPoll = () =>
-      fetch(`${base(w.server)}${INBOX_BRIDGE_POLL_PATH}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${w.server.token}` },
-        body: JSON.stringify({ session: PEER, host: "pi", waitMs: 0, [INBOX_TAGS_POLL_FIELD]: true }),
-      });
-    expect((await peerPoll()).status).toBe(200);
-    const peerHello = await w.client.callTool({
-      name: "send_message",
-      arguments: { reply_to: sent.message_id, body: "Hello from Peer.", project_path: w.project, agent_session: PEER, agent_host: "pi", agent_name: "Pi" },
-    });
-    expect(peerHello.isError).not.toBe(true);
-    const ghostSay = async (text: string) => {
-      const res = await fetch(`${base(w.server)}/api/inbox/ghost`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${w.server.token}` },
-        body: JSON.stringify({ thread: sent.thread_id, text, to: THREAD, by: { session: PEER, host: "pi", name: "Pi" } }),
-      });
-      expect(res.status).toBe(200);
-      return (await res.json()) as { message_id: string; thread_id: string };
-    };
-    const ghostSaid = await ghostSay("Check the diff.");
-    const claimPath = join(w.dataDir, "inbox", "codex-queue", `${ghostSaid.message_id}.${THREAD}`);
-    return { ...w, clock, sent, peerPoll, ghostSaid, claimPath };
-  }
-
-  test("keeps its claim when the other peer temporarily ends and reconnects: never queued twice", async () => {
-    const w = await ghostSetup();
-    await w.server.codexWake.sweep();
-    expect(queues(w.fake)).toHaveLength(1);
-    expect(existsSync(w.claimPath)).toBe(true);
-
-    // Peer temporarily goes away, dropping the two-agent ghost roster below 2.
-    w.clock.now += INBOX_ASKER_RESTART_GRACE_MS + 1;
-    await w.server.codexWake.sweep();
-    expect(existsSync(w.claimPath)).toBe(true);
-
-    // Peer reconnects and another sweep runs: the unsettled ghost message must not replay.
-    expect((await w.peerPoll()).status).toBe(200);
-    await w.server.codexWake.sweep();
-    expect(queues(w.fake)).toHaveLength(1);
-    expect(existsSync(w.claimPath)).toBe(true);
-
-    // Once Codex takes it via a later turn's MCP call, delivery is recorded and the claim is cleaned up.
-    await w.client.callTool({
-      name: "send_message",
-      arguments: { reply_to: w.sent.message_id, body: "Done.", project_path: w.project, agent_session: THREAD, agent_host: "codex", agent_name: "Codex" },
-      _meta: codexMeta(THREAD, Date.now() + 1_000),
-    });
-    await w.server.codexWake.sweep();
-    expect(existsSync(w.claimPath)).toBe(false);
-    expect(queues(w.fake)).toHaveLength(1);
-  }, 30_000);
-
-  test("a timed-out uncertain ghost wake keeps its claim across a peer reconnect", async () => {
-    const w = await ghostSetup({ env: { FAKE_CODEX_QUEUE_DELAY_MS: "20000" }, queueTimeoutMs: 400 });
-    await w.server.codexWake.sweep();
-    for (let waited = 0; waited < 2000 && w.fake.live().length > 0; waited += 50) await Bun.sleep(50);
-    expect(w.server.codexWake.uncertain(THREAD, w.ghostSaid.message_id)).toBe(true);
-    expect(queues(w.fake)).toHaveLength(1);
-
-    w.clock.now += INBOX_ASKER_RESTART_GRACE_MS + 1;
-    await w.server.codexWake.sweep();
-    expect((await w.peerPoll()).status).toBe(200);
-    await w.server.codexWake.sweep();
-    expect(queues(w.fake)).toHaveLength(1);
-    expect(w.server.codexWake.uncertain(THREAD, w.ghostSaid.message_id)).toBe(true);
-    expect(existsSync(w.claimPath)).toBe(true);
-  }, 30_000);
-});
-
 describe("review: the queued copy is taken out only when the thread had the whole item", () => {
   test("a reply the read showed only as one clipped line keeps its queued copy", async () => {
     const w = await world();
@@ -1158,5 +1080,50 @@ describe("a queued copy is taken out only once Codex recorded the read that show
     await Bun.sleep(300);
     expect(unqueues(w.fake)).toHaveLength(1);
     expect(queues(w.fake)).toHaveLength(1);
+  });
+});
+
+describe("replies the person sends one after another", () => {
+  const failing = (root: string) => ({ FAKE_CODEX_QUEUE_FAIL_FILE: join(root, "fail") });
+  const words = (w: World) => queues(w.fake).map((call) => /FIRST|SECOND/.exec(call.args.join(" "))![0]);
+  const turn = (w: World, at: number) => w.client.callTool({ name: "search", arguments: { query: "nothing", project_path: w.project }, _meta: codexMeta(THREAD, at) });
+
+  test("one whose codex queue failed goes before the next, at once, and both are delivered", async () => {
+    let clock = Date.now();
+    const w = await world({ now: () => clock, env: failing });
+    const sent = await codexSends(w.client, w.project, "Ship?");
+    writeFileSync(join(w.fake.root, "fail"), "1");
+    await reply(w.server, sent.message_id, { idempotency_key: "a", words: "FIRST" });
+    await settle(() => queues(w.fake).length === 1);
+    await w.server.codexWake.sweep();
+    writeFileSync(join(w.fake.root, "fail"), "0");
+    clock += 2_000;
+    await reply(w.server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+    await settle(() => queues(w.fake).length === 3);
+    await w.server.codexWake.sweep();
+    expect(words(w)).toEqual(["FIRST", "FIRST", "SECOND"]);
+    await turn(w, clock + 5_000);
+    expect((await thread(w.server, sent.thread_id)).messages.slice(1).map((m) => !!m.delivery)).toEqual([true, true]);
+  });
+
+  test("one that may not have gone stays marked so after the next is delivered, until the agent reads the thread", async () => {
+    const w = await world({ queueTimeoutMs: 700, env: (root) => ({ FAKE_CODEX_QUEUE_DELAY_FILE: join(root, "slow") }) });
+    const sent = await codexSends(w.client, w.project, "Ship?");
+    writeFileSync(join(w.fake.root, "slow"), "30000");
+    await reply(w.server, sent.message_id, { idempotency_key: "a", words: "FIRST" });
+    const first = (await thread(w.server, sent.thread_id)).messages[1]!.id;
+    await settle(() => w.server.codexWake.uncertain(THREAD, first));
+    writeFileSync(join(w.fake.root, "slow"), "0");
+    await reply(w.server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+    await settle(() => queues(w.fake).length === 2);
+    await w.server.codexWake.sweep();
+    await turn(w, Date.now() + 5_000);
+    await w.server.codexWake.sweep();
+    expect((await thread(w.server, sent.thread_id)).messages.slice(1).map((m) => !!m.delivery)).toEqual([false, true]);
+    expect(w.server.codexWake.uncertain(THREAD, first)).toBe(true);
+    await w.client.callTool({ name: "read_thread", arguments: { thread_id: sent.thread_id, agent_session: THREAD, project_path: w.project }, _meta: codexMeta(THREAD) });
+    await w.server.codexWake.sweep();
+    expect(w.server.codexWake.uncertain(THREAD, first)).toBe(false);
+    expect(words(w)).toEqual(["FIRST", "SECOND"]);
   });
 });

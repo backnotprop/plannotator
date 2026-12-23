@@ -7,6 +7,7 @@ import type { TaggableModel, TaggableSession } from './api';
 import {
   TAG_READERS_GROUP,
   effectiveTagMode,
+  recipientTag,
   sendTagsByTarget,
   sentRecipientsWords,
   tagDeliveryLine,
@@ -128,6 +129,24 @@ describe('the picker', () => {
     // A coordinator's chat (no options: the pane's tagSeam): a tag in a comment or the words goes to no one.
     const toNoOne = sendTagsByTarget(targets, ['pi-1'], new Map([['msg-a', ['codex-1']], ['msg-b', ['cc-two']]]), null);
     expect([...toNoOne]).toEqual([['msg-a', []], ['msg-b', []]]);
+  });
+
+  test("the last reply's own agent, picked in the words or in a comment: named apart from the tags that wake", () => {
+    const options = tagOptions(model, 'cc-owner', billing.id, time);
+    const targets = [
+      { id: 'msg-a', owner: 'cc-two' },
+      { id: 'msg-b', owner: 'cc-owner' },
+    ];
+    const own = { recipient_tag: { host: 'claude-code', session: 'cc-owner', label: options.find((o) => o.id === 'cc-owner')!.label } };
+    expect(recipientTag(targets, ['pi-1', 'cc-owner'], new Map(), options)).toEqual(own);
+    expect(recipientTag(targets, [], new Map([['msg-a', ['cc-owner']]]), options)).toEqual(own);
+    expect(recipientTag(targets, ['pi-1'], new Map([['msg-a', ['cc-two']]]), options)).toEqual({});
+    expect(recipientTag(targets, ['cc-owner'], new Map(), null)).toEqual({});
+    // A long name is cut in the words: the label is what stands there, not the whole title.
+    const long = tagOptions({ ...model, sessions: model.sessions.map((s) => (s.session === 'cc-owner' ? { ...s, label: 'Move the billing webhooks to the new queue before Friday' } : s)) }, 'cc-owner', billing.id, time);
+    const cut = recipientTag(targets, ['cc-owner'], new Map(), long).recipient_tag!.label;
+    expect(cut).toContain('…');
+    expect(`@${cut}`).toBe(mentionToken(tagPeople(long).find((p) => p.id === 'cc-owner')!));
   });
 
   test('the heads-ups: one for a session that does not own the thread, another for one that cannot be woken', () => {

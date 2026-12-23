@@ -13,7 +13,7 @@
  * initiatives once), as store-log/budget.test.ts does; the share of messages whose body gets a character above
  * U+00FF on every line (37% of the owner's lines carry one). `live` starts the Inbox in the sandbox of
  * live-inbox.sh and reads its memory from /proc (Linux): peak at ready, RSS 10 s later, the first and a warm list,
- * a thread never opened and the same again. `store` opens the store alone: open time and peak, heap after a full
+ * a thread never opened and the same again, and its debug log's loop stalls (`loop_stall`: count, largest, total). `store` opens the store alone: open time and peak, heap after a full
  * collection, the first list, a thread read cold and warm, an agent's keyed send and a poll's store reads.
  * `server-loops` opens the store with the thread cache's limits, reads the list, empties the cache, then times each server
  * read of every thread twice (cold, then again) with the threads it read back from disk (with `keep`, every thread held
@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { heapStats } from "bun:jsc";
 import { ownApprovals } from "../../packages/shared/inbox/approvals";
 import { InboxStore } from "../../packages/shared/inbox/store";
+import { inboxSavedIndex } from "../../packages/shared/inbox/store-log/saved-index-bun";
 import { INBOX_THREAD_CACHE_LIMITS } from "../../packages/shared/inbox/store-log/thread-cache";
 import { inboxTidyPlan, inboxTidyRun } from "../../packages/shared/inbox/tidy";
 import { InboxSearchIndex } from "../../packages/shared/inbox/search";
@@ -175,17 +176,33 @@ async function live(dataDir: string, port: number): Promise<void> {
     out.threadColdMs = (await get(`/api/inbox/threads/${pick}`)).ms;
     out.threadWarmMs = (await get(`/api/inbox/threads/${pick}`)).ms;
   }
+  await Bun.sleep(5_000);
   out.atEnd = procStatus(pid);
   proc.kill("SIGTERM");
   await Promise.race([proc.exited, Bun.sleep(5000)]);
   if (proc.exitCode === null) proc.kill("SIGKILL");
+  // The Inbox's own debug log: every stall of its loop (`loop_stall`) and when the store was read.
+  const stalls: number[] = [];
+  for (const file of ["debug.log.1", "debug.log"]) {
+    const path = join(dataDir, "inbox", file);
+    if (!existsSync(path)) continue;
+    for (const text of readFileSync(path, "utf8").split("\n")) {
+      if (!text.includes('"loop_stall"')) continue;
+      try {
+        stalls.push(Number((JSON.parse(text) as { ms: number }).ms));
+      } catch {
+        // A torn last line.
+      }
+    }
+  }
+  out.loopStalls = { count: stalls.length, maxMs: stalls.length > 0 ? Math.max(...stalls) : 0, totalMs: stalls.reduce((a, b) => a + b, 0) };
   console.log(JSON.stringify(out));
 }
 
 async function store(dataDir: string, savedIndex: boolean): Promise<void> {
   refuseRealDataDir(dataDir, "memory store");
   const t0 = performance.now();
-  const store = InboxStore.open(dataDir, { savedIndex });
+  const store = InboxStore.open(dataDir, savedIndex ? { savedIndex: inboxSavedIndex } : {});
   const out: Record<string, unknown> = { openMs: Math.round(performance.now() - t0), fromIndex: store.indexStatus?.().restored, afterOpen: procStatus("self") };
   Bun.gc(true);
   out.heapMb = Math.round(heapStats().heapSize / 1048576);
@@ -546,7 +563,7 @@ async function walks(dataDir: string, keep: boolean, collect: boolean, skip: rea
 /** Write the saved index as the Inbox's child does, at a zstd level: how long, how large, the child's peak memory. */
 function saveIndex(dataDir: string, zstd: number): void {
   refuseRealDataDir(dataDir, "memory save-index");
-  const saved = InboxStore.saveIndexFromFiles(dataDir, { zstd });
+  const saved = InboxStore.saveIndexFromFiles(dataDir, inboxSavedIndex, { zstd });
   console.log(JSON.stringify({ ...saved, zstd, indexMb: Math.round(saved.bytes / 1048576), peak: procStatus("self") }));
 }
 
@@ -556,7 +573,7 @@ function saveIndex(dataDir: string, zstd: number): void {
  */
 async function saveStall(dataDir: string): Promise<void> {
   refuseRealDataDir(dataDir, "memory save-stall");
-  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS, savedIndex: true });
+  const store = InboxStore.open(dataDir, { threadCache: INBOX_THREAD_CACHE_LIMITS, savedIndex: inboxSavedIndex });
   const entry = join(mkdtempSync(join(tmpdir(), "inbox-index-entry-")), "entry.ts");
   writeFileSync(entry, `import { runInboxIndexCommand } from ${JSON.stringify(join(import.meta.dir, "..", "..", "packages", "server", "inbox-index.ts"))};\nprocess.exit(await runInboxIndexCommand());\n`);
   let maxLagMs = 0;

@@ -6,9 +6,9 @@
  *   In review, and Done with the cards done in the last seven days.
  *   "All done" and Cancelled (the Dropped column) are links to their own
  *   lists; the Icebox folded into Backlog.
- * - A card (variant C "Lean") is two lines: the title, then "You: …" in the
- *   person's columns or the agent's last word otherwise, and its last-heard
- *   age on the right ("2d ago"). No counts on a card, no amber.
+ * - A card is its project, its title and, while it is with an agent or should
+ *   be, one line that says how it stands (cardState.ts), with its last-heard
+ *   age on the right.
  * - Unread ("type: bold when unread, like mail"): an agent wrote to the card
  *   after the person's last look at the Board (isInboxCardUnread). The look
  *   moves when the Board is opened; the page keeps the marks it opened with
@@ -23,12 +23,10 @@ import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
   inboxAgentName,
-  inboxCardLine,
   inboxCardPriorityOf,
   inboxGroupWaitsOnPerson,
   isInboxCardDropUnseen,
   isInboxCardPersonColumn,
-  isInboxCardSentWaiting,
   isInboxCardUnread,
   isInboxInitiativeId,
   INBOX_NO_INITIATIVE,
@@ -189,18 +187,18 @@ export interface BoardLane {
   cards: InboxCardWire[];
 }
 
-export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.now(), layout: BoardColumnsLayout = DEFAULT_BOARD_LAYOUT): BoardLane[] {
+/** `rank`: what comes first in In progress (cardState.ts `stateRank`), before the priority. */
+export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.now(), layout: BoardColumnsLayout = DEFAULT_BOARD_LAYOUT, rank: (card: InboxCardWire) => number = () => 0): BoardLane[] {
   return layout.columns.map(({ id, name, color, counts_as: column }) => ({
     id,
     column,
     label: name,
     color,
     onYou: isInboxCardPersonColumn(column),
-    // A card the person sent to an agent sits at the top of Todo until it moves (step 2 amendment).
     cards: cards
       .filter((card) => (column !== 'done' || inDoneLane(card, now)) && layout.laneOf(card)?.id === id)
-      .map((card, index) => ({ card, index }))
-      .sort((a, b) => Number(isInboxCardSentWaiting(b.card)) - Number(isInboxCardSentWaiting(a.card)) || byPriority(column, a.card, b.card) || a.index - b.index)
+      .map((card, index) => ({ card, index, first: column === 'in_progress' ? rank(card) : 0 }))
+      .sort((a, b) => a.first - b.first || byPriority(column, a.card, b.card) || a.index - b.index)
       .map(({ card }) => card),
   }));
 }
@@ -209,7 +207,7 @@ export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.n
  * "Waiting on you" (display only): a card on the lanes before In review with a
  * linked thread the Inbox already lists as waiting on the person (an agent's
  * question, unanswered). It never moves the card: In review stays the agent's
- * deliberate hand-over, and a card already there shows its "You: …". The
+ * deliberate hand-over, and a card already there shows its own ask. The
  * thread to open, or null.
  */
 export function waitingThread(card: Pick<InboxCardWire, 'column' | 'threads'>, rowOf: (threadId: string) => { section?: string } | null | undefined): string | null {
@@ -265,18 +263,6 @@ export function boardCounts(cards: readonly InboxCardWire[]) {
 /** An agent's drops the person has not seen, newest first: the Board's "N dropped by an agent". */
 export function unseenDrops(cards: readonly InboxCardWire[]): InboxCardWire[] {
   return cards.filter(isInboxCardDropUnseen).sort((a, b) => (b.dropped?.at ?? '').localeCompare(a.dropped?.at ?? ''));
-}
-
-/** The card's second line: "You: …" in the person's columns, the agent's last word otherwise (or nothing). */
-export function cardLine(card: InboxCardWire): { you: boolean; text: string } | null {
-  const line = inboxCardLine(card);
-  if (!line) {
-    // A card the person wrote with no word from an agent yet: its notes' first line.
-    const notes = card.notes?.split('\n').find((part) => part.trim())?.trim();
-    return notes ? { you: false, text: notes } : null;
-  }
-  if (isInboxCardPersonColumn(card.column) && card.you) return { you: true, text: card.you };
-  return { you: false, text: line };
 }
 
 /**
@@ -430,34 +416,9 @@ export function youThread(card: Pick<InboxCardWire, 'threads' | 'sent'>, rowOf: 
   return best;
 }
 
-/** The "You: …" link's accessible name: its visible words first (WCAG 2.5.3), then where it goes: "You: Merge #14, open the thread". */
-export function youLinkLabel(you: string): string {
-  return `You: ${you}, open the thread`;
-}
-
-/** The "Waiting on you" link's name, its words first (WCAG 2.5.3): "Waiting on you: Page numbers, open the thread". */
-export function waitingLinkLabel(subject: string | null): string {
-  return `Waiting on you: ${subject ?? 'a question'}, open the thread`;
-}
-
-/** The agent a sent card went to, while it waits in Todo: "Sent to Codex". */
-export function sentTo(card: InboxCardWire): string | null {
-  return isInboxCardSentWaiting(card) && card.sent ? inboxAgentName(card.sent.to) : null;
-}
-
-/**
- * The opened card's foot: Send to an agent for a card nobody was asked about
- * (no agent, never sent), Start for a Backlog or Todo card that has an agent
- * and is not waiting on a send, Restore for a cancelled card, else Mark done;
- * Cancel… beside it where it applies.
- */
-export function cardFoot(card: InboxCardWire): { primary: 'send' | 'start' | 'ship' | 'restore' | null; drop: boolean } {
-  if (card.column === 'dropped') return { primary: 'restore', drop: false };
-  const waiting = card.column === 'backlog' || card.column === 'todo';
-  if (waiting && card.agent === null && card.sent === null) return { primary: 'send', drop: true };
-  // Not started, with an agent (not just sent to it): Start tells that agent to begin (owner's note).
-  if (waiting && card.agent !== null && !isInboxCardSentWaiting(card)) return { primary: 'start', drop: true };
-  return { primary: card.column === 'done' ? null : 'ship', drop: true };
+/** The "Needs you: …" link's accessible name: its visible words first (WCAG 2.5.3), then where it goes. */
+export function needsLinkLabel(text: string): string {
+  return `Needs you: ${text}, open the thread`;
 }
 
 export interface ColumnChoice {
@@ -486,13 +447,6 @@ export function columnChoiceGroups<T extends { column: InboxCardColumn }>(choice
   }
   return groups;
 }
-
-/**
- * The messages the Board sends from a card (core, where the server knows them again: a card's words are not the
- * person's typing, so their pictures are not read from this computer): what a card sent to an agent says, "Ask for
- * an update", and Start.
- */
-export { inboxCardMessageBody as cardMessageBody, inboxCardAskBody as askWhereBody, inboxCardStartBody as startBody } from '@plannotator/core/inbox-types';
 
 /** An idempotency key for one message a dialog sends: its key, the session and the words, so a retry with the same words replays and a changed one is a new message. */
 export function messageKey(key: string, session: string, body: string): string {
@@ -540,12 +494,18 @@ export function historyWords(
       if (priority) return { before: 'Priority: ', bold: priorityLabel(priority), after: ` by ${by}`, quote: null };
       return { before: `Changed by ${by}`, bold: null, after: '', quote: null };
     }
+    case 'moved_here':
+      return { before: 'Moved from ', bold: entry.machine_name, after: '', quote: null };
     case 'created':
       return { before: `Created by ${by}`, bold: null, after: '', quote: null };
     case 'sent':
-      return { before: 'Sent to ', bold: inboxAgentName(entry.to), after: entry.existing_thread ? ' in the card\u2019s thread' : ' in a new thread', quote: null };
+      return { before: 'You gave it to ', bold: inboxAgentName(entry.to), after: entry.session_name ? ` · ${entry.session_name}` : '', quote: null };
+    case 'taken_back':
+      return { before: 'You took it back from ', bold: inboxAgentName(entry.from), after: '', quote: null };
+    case 'unsent':
+      return { before: 'Could not be sent to ', bold: inboxAgentName(entry.to), after: '', quote: entry.why };
     case 'moved':
-      return { before: 'Moved to ', bold: INBOX_CARD_COLUMN_LABELS[entry.column], after: ` by ${by}`, quote: entry.you ? `You: “${entry.you}”` : null };
+      return { before: 'Moved to ', bold: INBOX_CARD_COLUMN_LABELS[entry.column], after: ` by ${by}`, quote: entry.you ? `Needs you: “${entry.you}”` : null };
     case 'restored':
       return { before: 'Restored to ', bold: INBOX_CARD_COLUMN_LABELS[entry.column], after: ` by ${by}`, quote: null };
     case 'dropped':
@@ -602,25 +562,13 @@ function dayOfMonth(iso: string): string {
 }
 
 /**
- * The working state of a card's agent, from the live sessions: working, idle, or ended (not live). Null when unknown,
- * a live host that reports no turns (`busy` null) included: never "idle" for it.
- */
-export function agentState(session: string | null, live: readonly { session: string; busy: boolean | null }[] | null): 'working' | 'idle' | 'ended' | null {
-  if (!session || live === null) return null;
-  const found = live.find((s) => s.session === session);
-  return found ? (found.busy === true ? 'working' : found.busy === false ? 'idle' : null) : 'ended';
-}
-
-/**
- * A card's whole accessible name: the title, its project while the card shows
- * it, its line, the lane, the age, whether it is new, and where a click goes.
+ * A card's whole accessible name: the title, its project, its line, the lane, the age, whether it is new, and where a click goes.
  * The title stays first: it is the button's visible words.
  */
-export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Date.now(), project: string | null = null, column: string = INBOX_CARD_COLUMN_LABELS[card.column]): string {
+export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Date.now(), project: string | null = null, line: string | null = null, column: string = INBOX_CARD_COLUMN_LABELS[card.column]): string {
   const parts = [card.title];
   if (project) parts.push(project);
-  const line = cardLine(card);
-  if (line) parts.push(line.you ? `You: ${line.text}` : line.text);
+  if (line) parts.push(line);
   parts.push(column);
   const priority = priorityLabelPart(card);
   if (priority) parts.push(priority);

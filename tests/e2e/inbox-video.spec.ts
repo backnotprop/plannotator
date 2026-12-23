@@ -7,12 +7,12 @@
  * `plannotator inbox mcp` (scripts/inbox-sim.ts); Chromium drives the window.
  *
  * Proves: the film is kind `video` and its tile offers Play; it plays in the
- * pane's native `<video>` from the `video` route by HTTP Range (a 206 is
- * seen); typing pauses it and pins the moment; Comment keeps the paused
+ * pane from the `video` route by HTTP Range (a 206 is seen) over its strip of
+ * frames; a drag on the strip lands the film there, with or without frames; typing pauses it and pins the moment; Comment keeps the paused
  * frame (a real JPEG in the Inbox's markups) and lists the comment with its
- * time; C and a drag draw a line on the frame, shown again at its moment; a dot on the rail and the panel's time pill seek back to it; Send
+ * time; C and a drag draw a line on the frame, shown again at its moment; a bubble on the strip and the panel's time pill seek back to it; Send
  * carries "At 0:02 (…)" and the frame's path, read back by read_thread;
- * and the pane on a phone (the comments under the rail, the row in full screen's composer).
+ * and the pane on a phone (the comments under the timeline, the row in full screen's composer).
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-video.spec.ts`.
@@ -198,7 +198,7 @@ test('the film plays in the pane by HTTP Range; typing pauses it and pins the mo
   await expect(chip).toHaveAttribute('data-pinned', '');
   await expect(chip).toHaveText('0:02');
   await expect(pane.locator('[data-video-frame] img')).toBeVisible();
-  await expect(pane.locator('[data-video-draft-dot]')).toBeVisible();
+  await expect(pane.locator('[data-film-grip]')).toHaveCount(2);
   await shot('3-compose-at-a-moment');
 
   await pane.getByRole('button', { name: 'Comment', exact: true }).click();
@@ -257,6 +257,60 @@ test('C starts comment mode; a drag draws on the frame; the mark shows at its mo
   await shot('7-two-comments-by-time');
 });
 
+test('a drag on the strip lands the film there; Shift and a drag choose a stretch, whose comment has both ends', async () => {
+  const page = world.page;
+  const pane = page.locator(`[data-attachment-pane="${world.filmId}"]`);
+  const length = await page.evaluate(() => document.querySelector<HTMLVideoElement>('video[data-video-player]')!.duration);
+  const strip = (await pane.locator('[data-film-scrub]').boundingBox())!;
+  const y = strip.y + strip.height - 20;
+  const drag = async (from: number, to: number) => {
+    await page.mouse.move(strip.x + strip.width * from, y);
+    await page.mouse.down();
+    await page.mouse.move(strip.x + strip.width * to, y, { steps: 10 });
+    await page.mouse.up();
+  };
+  await drag(0.9, 0.25);
+  await expect.poll(async () => Math.abs((await currentTime(page)) - length * 0.25)).toBeLessThan(0.05);
+  // The strip has the film's frames: its pixels differ from one end to the other.
+  await expect.poll(() => pane.locator('[data-film-scrub] canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const pick = (x: number) => [...canvas.getContext('2d')!.getImageData(Math.floor(canvas.width * x), 8, 1, 1).data].join();
+    return new Set([pick(0.1), pick(0.5), pick(0.9)]).size;
+  })).toBeGreaterThan(1);
+  await page.keyboard.down('Shift');
+  await drag(0.1, 0.35);
+  await page.keyboard.up('Shift');
+  await expect(pane.locator('[data-video-composer] [data-video-time]')).toHaveText('0:00 to 0:01');
+  await expect(pane.locator('[data-video-frame] img')).toBeVisible();
+  await pane.locator('[data-video-composer] textarea').fill('Hold this part longer.');
+  await pane.locator('[data-video-comment-save]').click();
+  await expect(pane.locator('.ib-apanel [data-video-card-time]').first()).toHaveText('0:00 to 0:01');
+  // Opened, it plays its stretch and stops at the end.
+  await pane.locator('[data-video-dot]').first().click();
+  await expect.poll(() => page.evaluate(() => document.querySelector<HTMLVideoElement>('video[data-video-player]')!.paused), { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => Math.abs((await currentTime(page)) - length * 0.35)).toBeLessThan(0.3);
+});
+
+test('with no frames to read, the strip is a slim bar that still scrubs', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  try {
+    await page.addInitScript(() => {
+      CanvasRenderingContext2D.prototype.drawImage = () => {
+        throw new Error('no frames');
+      };
+    });
+    await page.goto(`${world.url}#thread=${world.threadId}&file=${world.filmId}`);
+    await videoReady(page);
+    const length = await page.evaluate(() => document.querySelector<HTMLVideoElement>('video[data-video-player]')!.duration);
+    await expect(page.locator('[data-film-strip="slim"]')).toBeVisible();
+    const strip = (await page.locator('[data-film-scrub]').boundingBox())!;
+    await page.mouse.click(strip.x + strip.width * 0.5, strip.y + strip.height - 4);
+    await expect.poll(async () => Math.abs((await currentTime(page)) - length * 0.5)).toBeLessThan(0.05);
+  } finally {
+    await context.close();
+  }
+});
+
 test('Send carries the moment and the frame; the agent reads both', async () => {
   const page = world.page;
   await page.locator('[data-attachment-pane]').getByRole('button', { name: /^Close / }).click();
@@ -266,6 +320,8 @@ test('Send carries the moment and the frame; the agent reads both', async () => 
   const reply = await world.claude.nextReply(world.threadId, 40);
   const body = reply.body as string;
   expect(body).toContain('## film/launch-cut-v3.webm');
+  expect(body).toMatch(/### 1\. Feedback on: "launch-cut-v3\.webm at 0:00 to 0:01"\nFrom 0:00 to 0:01 \([\d.]+ s to [\d.]+ s\)\n> Hold this part longer/);
+  expect(body).toMatch(/- \[launch-cut-v3 at 0:00\] `[^`]+`\n- \[launch-cut-v3 at 0:01\] `[^`]+`/);
   expect(body).toMatch(/Feedback on: "launch-cut-v3\.webm at 0:02"\nAt 0:02 \(2\.2 s\)\n> The title holds too long here/);
   const frame = /- \[launch-cut-v3 at 0:02\] `([^`]+)`/.exec(body);
   expect(frame).not.toBeNull();
@@ -273,7 +329,7 @@ test('Send carries the moment and the frame; the agent reads both', async () => 
   expect(frame![1]!.startsWith(join(world.dataDir, 'inbox', 'markups'))).toBe(true);
   expect([...readFileSync(frame![1]!).subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
   // The second comment, after the first by time: where the line is, and the frame with it drawn on.
-  expect(body).toMatch(/### 2\. Feedback on: "launch-cut-v3\.webm at 0:03"\nAt 0:03 \(3\.4 s\), a line drawn 30% to 70% from the left, 30% to 60% from the top\n> The counter jumps here/);
+  expect(body).toMatch(/### 3\. Feedback on: "launch-cut-v3\.webm at 0:03"\nAt 0:03 \(3\.4 s\), a line drawn 30% to 70% from the left, 30% to 60% from the top\n> The counter jumps here/);
   const marked = /- \[launch-cut-v3 at 0:03, marked up\] `([^`]+)`/.exec(body);
   expect(marked).not.toBeNull();
   expect([...readFileSync(marked![1]!).subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
@@ -290,7 +346,8 @@ test('on a phone: the film on top, the comments under the rail, and the comment 
     const pane = page.locator(`[data-attachment-pane="${film.id}"]`);
     await expect(pane.locator('video[data-video-player]')).toBeVisible();
     await videoReady(page);
-    await expect(pane.locator('[data-video-meta]')).toContainText('0 comments');
+    // A finger on the strip moves the film, and the page stays where it is.
+    expect(await pane.locator('[data-film-scrub]').evaluate((el) => getComputedStyle(el).touchAction)).toBe('none');
     await shot('8-phone-player', page);
     // Full screen's composer (approval "inbox-fullscreen-composer") holds the row in its Comment tab: no "Comment at" step.
     await expect(pane.locator('[data-video-compose]')).toHaveCount(0);
@@ -316,7 +373,7 @@ test('on a phone: the film on top, the comments under the rail, and the comment 
     await expect(chip).toHaveText('0:03');
     await shot('9-phone-compose', page);
     await pane.locator('[data-fcomp] [data-video-comment-save]').tap();
-    await expect(pane.locator('[data-video-meta]')).toContainText('1 comment');
+    await expect(pane.locator('[data-video-dot]')).toHaveCount(1);
     await expect(pane.locator('.ib-apanel [data-video-card-time]').first()).toHaveText('0:03');
   } finally {
     await context.close();

@@ -44,7 +44,7 @@ import type {
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
-import { goalLinkKey, goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
+import { coordinatorThreadIds, goalLinkKey, goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
 import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { isCoordinatorFacePick, type CoordinatorFacePick } from "@plannotator/shared/inbox/coordinator-tot";
@@ -60,12 +60,22 @@ export const INBOX_ASK_DETAILS_FILE = "coordinator-ask-details.json";
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  /**
+   * What `read` works out from the records as they stand, uncopied: `list()` copies every thread each ever held. `read`
+   * edits nothing, keeps none of them and does not wait. An ask here has no `details_at`.
+   */
+  readNow<T>(read: (records: readonly InboxCoordinator[]) => T): T;
   /** A switch checks the chats after every record. It needs none of their worker history. */
   switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
   /** Chat and unreleased worker ids, including done threads shown in history. */
   agentThreads(): ReadonlySet<string>;
   /** The same threads apart: the live chats, the chats whose first launch is still their agent, and the threads held. */
   panelThreads(): { chats: ReadonlySet<string>; launches: ReadonlySet<string>; held: ReadonlySet<string> };
+  /**
+   * The threads the coordinators not ended name (`coordinatorThreadIds`), and those held on a linked computer with that
+   * computer. Kept until the record changes: every list read asks, and `list()` copies the whole record.
+   */
+  namedThreads(): { all: ReadonlySet<string>; there: ReadonlyMap<string, string> };
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -154,7 +164,7 @@ export interface InboxCoordinatorStore {
   /** When the watch first saw each of these threads' current stop, finish or failure (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none), from when agents' words are reports to tell (`reports_from`). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; slips_to?: string; pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; slips_to?: string; checklist_at?: string; pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
   setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
   /** The folders its ticked projects open by. Nothing for an ended coordinator. */
@@ -347,7 +357,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const { ended_at, welcome, asks: rawAsks, review: rawReview, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, hidden: rawHidden, files: rawFiles, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(isText(rawWatched.slips_to) ? { slips_to: rawWatched.slips_to } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(isText(rawWatched.slips_to) ? { slips_to: rawWatched.slips_to } : {}), ...(isText(rawWatched.checklist_at) ? { checklist_at: rawWatched.checklist_at } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null) : [];
   const pass = passOf(rawPass);
   const asks = coordinatorAsksOf(rawAsks);
@@ -503,9 +513,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   let agentThreads: Set<string> | undefined;
   let panelThreads: ReturnType<InboxCoordinatorStore["panelThreads"]> | undefined;
+  let namedThreads: ReturnType<InboxCoordinatorStore["namedThreads"]> | undefined;
   const save = () => {
     agentThreads = undefined;
     panelThreads = undefined;
+    namedThreads = undefined;
     writeFile(file, { v: 1, coordinators: load() });
     tell();
   };
@@ -565,6 +577,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    readNow: (read) => read(load()),
     switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
     agentThreads() {
       return agentThreads ??= new Set(load().flatMap(c => c.ended_at ? [] : [c.thread_id, ...c.managed.filter(m => !m.released_at).map(m => m.thread_id)]));
@@ -577,6 +590,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         launches: new Set(live.filter((c) => !c.switched).map((c) => c.thread_id)),
         held: new Set(live.flatMap((c) => c.managed.filter((m) => !m.released_at).map((m) => m.thread_id))),
       });
+    },
+    namedThreads() {
+      if (namedThreads) return namedThreads;
+      const all = new Set<string>();
+      const there = new Map<string, string>();
+      for (const c of load()) {
+        if (c.ended_at) continue;
+        const named = new Set(coordinatorThreadIds(c));
+        for (const id of named) all.add(id);
+        for (const m of c.managed) if (m.machine && named.has(m.thread_id)) there.set(m.thread_id, m.machine);
+      }
+      return (namedThreads = { all, there });
     },
     workerSessions(store) {
       const workers = new Set<string>();

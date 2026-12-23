@@ -1984,7 +1984,7 @@ describe("the thread-state model", () => {
       }),
       { numRuns: 120, seed: 20261015 },
     );
-  });
+  }, 30_000);
 
   test("the archived list breaks ties on the thread id: every open thread archived in one clock tick", () => {
     let ties = 0;

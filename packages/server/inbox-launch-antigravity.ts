@@ -17,8 +17,6 @@
  * agentapi wake and its hand-over (inbox-antigravity-wake.ts). The two never meet: a started session's MCP server
  * carries INBOX_ANTIGRAVITY_SESSION_ENV, and the shim drops Antigravity's `_meta` conversation keys from its calls.
  *
- * macOS and Linux only for now: To never offers it on Windows.
- *
  * What is not known without a real install is kept in one small function each, below: (a) the conversation id a
  * session's id names, (b) a refused `mcpServers`, (e) the signed-out error, (f) the oldest agy, (g) the model and
  * thinking lists and how a pick is set, and the title update.
@@ -27,14 +25,11 @@
  */
 
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import { readEffortSelect, readModelSelect } from "@plannotator/acp-client/client";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { probeAcpReviewChoices, type AcpReviewChoices } from "./acp-review";
-import { findCli } from "@plannotator/shared/cli-lookup";
 import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION, INBOX_ANTIGRAVITY_NAME, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_MUSE_SESSION_ENV, INBOX_QWEN_SESSION_ENV, INBOX_T3_THREAD_ENV } from "@plannotator/core/inbox-types";
-import { envPathOf, pathFoldersOf } from "./env-path";
 import { agentVersionRun, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME, runUntilExit } from "./inbox-agents";
 import { ANTIGRAVITY_USAGE_ARGV, ANTIGRAVITY_USAGE_ENV, ANTIGRAVITY_USAGE_MIN_VERSION } from "./inbox-antigravity-usage";
 import { runFolder } from "./inbox-claude-usage";
@@ -42,9 +37,11 @@ import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-lau
 import { ANTIGRAVITY_PERMISSION_AGENT } from "./inbox-launch-antigravity-permission";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
+import { findLaunchCli } from "./inbox-launch-cli-lookup";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
 import { createVibePermissions } from "./inbox-launch-vibe-permission";
+import { powerShellAgentCommand } from "./inbox-launch-windows";
 
 /**
  * The off switch (docs/agent-guides/environment.md): a new start may name Antigravity unless the Inbox server runs with
@@ -190,14 +187,9 @@ export function antigravityRefusedFullFlag(stderr: string): boolean {
 
 // ── Pure helpers ──
 
-/** `agy`'s absolute path on `env`'s PATH (never in `folder`), as Vibe's lookup; null on Windows (not offered there). */
+/** `agy`'s absolute path on `env`'s PATH (never in `folder`), as Vibe's lookup. */
 export function findAgy(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string): string | null {
-  if (platform === "win32") return null;
-  const project = folder && isAbsolute(folder) ? resolve(folder) : null;
-  const pathValue = pathFoldersOf(envPathOf(env, platform), platform)
-    .filter((entry) => !project || !isAbsolute(entry) || resolve(entry) !== project)
-    .join(":");
-  return findCli("agy", { platform, pathValue, loginFolders: [], folders: [] })?.file ?? null;
+  return findLaunchCli("agy", platform, env, folder);
 }
 
 /** The Inbox MCP server a started session runs (ACP `McpServerStdio`), named for `session`, with the data dir. */
@@ -233,12 +225,14 @@ const OUTRANKING_MARKERS = [INBOX_T3_THREAD_ENV, INBOX_QWEN_SESSION_ENV, INBOX_M
 const VERSION_MS = 10_000;
 
 /** What Copy attach command copies: the conversation, in agy, in its folder. */
-export function antigravityAttachCommand(folder: string, ref: string): string {
+export function antigravityAttachCommand(folder: string, ref: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellAgentCommand(folder, ["agy", "--conversation", antigravityConversationOf(ref)]);
   return `cd ${shellQuote(folder)} && agy --conversation ${shellQuote(antigravityConversationOf(ref))}`;
 }
 
 /** Open in Terminal while the Inbox's `agy acp` `pid` runs: it waits for that process to end. */
-export function antigravityHandoffCommand(folder: string, ref: string, pid: number): string {
+export function antigravityHandoffCommand(folder: string, ref: string, pid: number, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellAgentCommand(folder, ["agy", "--conversation", antigravityConversationOf(ref)], pid);
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; agy --conversation ${shellQuote(antigravityConversationOf(ref))}`)}`;
 }
 
@@ -275,7 +269,7 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     },
     attachCommand: antigravityAttachCommand,
     handoffCommand: antigravityHandoffCommand,
-    freshCommand: (folder) => `cd ${shellQuote(folder)} && agy`,
+    freshCommand: (folder, platform) => (platform === "win32" ? powerShellAgentCommand(folder, ["agy"]) : `cd ${shellQuote(folder)} && agy`),
     stopped: {
       itself: (code) => `Antigravity ended on its own (exit ${code ?? "unknown"}). Your reply continues it.`,
       handoff: "It was opened in Terminal. Your reply continues it here once Antigravity there has quit.",
@@ -298,11 +292,10 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     /** Named by a new start unless the off switch is set (`antigravityLaunchOn`, the server's own env). */
     offered: () => antigravityLaunchOn(),
     /**
-     * `agy` on the plain env's PATH, on macOS or Linux; whatever the switch says, so a session started before it was
+     * `agy` on the plain env's PATH; whatever the switch says, so a session started before it was
      * turned off reads as before. Its version is read at start (`initialize`), never by running it here.
      */
     async available(): Promise<LaunchAvailability> {
-      if (ctx.platform === "win32") return { ok: false, missing: true, reason: "Antigravity starts from the Inbox on macOS and Linux only", code: "missing" };
       const e = await ctx.environment();
       const path = findAgy(e.platform, e.env);
       if (!path) return { ok: false, missing: true, reason: "agy is not on the Inbox's PATH", code: "missing" };

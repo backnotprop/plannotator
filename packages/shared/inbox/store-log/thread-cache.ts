@@ -30,11 +30,12 @@ export interface InboxThreadCacheLimits {
   idleMs: number;
 }
 
-/** 64 MB or 300 threads, whichever comes first; idle threads go after 10 minutes. */
-export const INBOX_THREAD_CACHE_LIMITS: InboxThreadCacheLimits = { maxThreads: 300, maxBytes: 64 * 1024 * 1024, idleMs: 10 * 60_000 };
-
-/** While the start's replay runs (`replaying`), this many times `maxBytes` stay, so a thread it writes again soon is not read back. */
-const REPLAY_WINDOW = 8;
+/**
+ * 512 MB or 5,000 threads, whichever comes first; idle threads go after 12 hours, or at once when memory is short
+ * (`sweep`'s `pressure`). The limits must hold every thread
+ * a timer or a list passes over: one that does not fit is read from disk again on every pass, on the server's only thread.
+ */
+export const INBOX_THREAD_CACHE_LIMITS: InboxThreadCacheLimits = { maxThreads: 5_000, maxBytes: 512 * 1024 * 1024, idleMs: 12 * 60 * 60_000 };
 
 /**
  * Memory a message takes per byte of its JSON line, measured on generated data: a message held about 4 KB for a
@@ -153,7 +154,7 @@ export class InboxThreadCache {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** The start's replay runs (`on`) until it ends: only bytes bound it, `REPLAY_WINDOW` times `maxBytes`. */
+  /** The start's replay runs (`on`) until it ends: only `maxBytes` bounds it. */
   replaying(on: boolean): void {
     this.replay = on;
     if (!on) this.trim(null);
@@ -232,6 +233,12 @@ export class InboxThreadCache {
     for (const [threadId, slot] of [...this.slots]) this.evict(threadId, slot);
   }
 
+  /** The thread was deleted: it leaves memory whatever holds it, and nothing of it is worked out. */
+  forget(threadId: string): void {
+    const slot = this.slots.get(threadId);
+    if (slot) this.evict(threadId, slot, true);
+  }
+
   clear(): void {
     this.slots.clear();
     this.newest = null;
@@ -275,7 +282,7 @@ export class InboxThreadCache {
   /** Back under the limits, least recently used first; `keep`: the thread just read or written. */
   private trim(keep: string | null): void {
     if (this.holding > 0) return;
-    const within = () => (this.replay ? this.bytes <= this.limits.maxBytes * REPLAY_WINDOW : this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes);
+    const within = () => (this.replay ? this.bytes <= this.limits.maxBytes : this.slots.size <= this.limits.maxThreads && this.bytes <= this.limits.maxBytes);
     if (within()) return;
     // The live map, not a copy: copying every slot on each trim made a replay with a wide window quadratic.
     for (const [threadId, slot] of this.slots) {

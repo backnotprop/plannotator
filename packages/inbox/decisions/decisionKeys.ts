@@ -6,7 +6,7 @@ import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, single
 /**
  * The control a decision key presses on the card in view, or null when the key is not the dialog's: typed into a
  * field, held down, Enter on a button or link (its own press), Single-key shortcuts off, or a picture viewer,
- * prototype or menu open.
+ * enlarged question, prototype or menu open.
  * Focus anywhere in the dialog counts, the card's title included, and so does none (a click on blank space).
  */
 export function decisionKeyTarget(dialog: HTMLDialogElement | null, event: KeyboardEvent, layered: boolean): HTMLElement | null {
@@ -14,7 +14,7 @@ export function decisionKeyTarget(dialog: HTMLDialogElement | null, event: Keybo
   if (!singleKeysLive(undefined, { onTouchPhone: true })) return null;
   const from = keyTarget(event);
   if (from && from !== document.body && !dialog.contains(from)) return null;
-  if (isEditableTarget(from) || from?.closest('[role="menu"], [role="listbox"]') || dialog.querySelector('[role="menu"]') || document.querySelector('[data-image-lightbox]')) return null;
+  if (isEditableTarget(from) || from?.closest('[role="menu"], [role="listbox"]') || dialog.querySelector('[role="menu"]') || document.querySelector('[data-image-lightbox], [data-question-enlarged]')) return null;
   const card = dialog.querySelector('[data-decision-card]');
   if (event.key === 'Enter') {
     if (from?.closest('button, a, summary, [role="menuitem"]')) return null;

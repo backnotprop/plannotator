@@ -1,5 +1,11 @@
 /* A question card enlarged into a dialog (parts/QuestionEnlarge): the picture in a stage as large as the window
    allows, the card beside it. Only `transform` and `opacity` move. */
+/* Its button at the card's top right, after the state: a square whose margins keep the heading as tall as its words. */
+.pn-inbox .ib-qx-open { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -2px -7px -2px -4px; border: 0; border-radius: var(--ib-lr-xs, 6px); background: none; color: var(--muted-foreground); cursor: pointer; }
+.pn-inbox .ib-qx-open:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+@media (hover: hover) { .pn-inbox .ib-qx-open:hover { background: var(--muted); color: var(--foreground); } }
+/* A finger's 44 px. Its right side ends at the card's edge: 7 px past the button, which stands 7 px into the 14 px of padding. */
+@media (pointer: coarse) { .ib-qx-open::before { content: ""; position: absolute; inset: -8px -7px -8px -9px; } }
 .ib-qx { position: fixed; inset: 0; z-index: 60; }
 .ib-qx[data-closing] { pointer-events: none; }
 .ib-qx-scrim { position: absolute; inset: 0; background: oklch(0 0 0 / 0.45); opacity: 0; transition: opacity 200ms ease-out; }
@@ -17,7 +23,7 @@
 .ib-qx[data-shown] .ib-qx-in { opacity: 1; transition: opacity 170ms ease-out 90ms; }
 .ib-qx[data-instant] :is(.ib-qx-scrim, .ib-qx-panel, .ib-qx-in) { transition: none; }
 .ib-qx-head { display: none; }
-.ib-qx-panel { --qx-bg: var(--ib-ground, var(--background)); --qx-line: color-mix(in oklab, var(--border) 55%, transparent); }
+.ib-qx-panel { --qx-pad: 24px; --qx-zoom: 1; --qx-bg: var(--ib-ground, var(--background)); --qx-line: color-mix(in oklab, var(--border) 55%, transparent); }
 /* The pictures: a stage as tall as the dialog, the picture whole and centred on it; their names in a row under it. */
 .ib-qx-left { display: flex; flex: 1; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; margin: 24px 0 24px 24px; }
 .ib-qx[data-stage="none"] .ib-qx-left { display: none; }
@@ -36,8 +42,9 @@
 .ib-qx-list [data-question-seen-pick] > span > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 .ib-qx-list [data-question-seen-pick] > span > span:nth-child(2) { -webkit-line-clamp: 2; }
 /* The card: a column as tall as the dialog. The question stays at its top and the foot at its bottom; the rest scrolls between them. */
-.ib-qx-side { --qx-x: 36px; --qx-top: 26px; isolation: isolate; display: flex; flex: none; flex-direction: column; width: clamp(380px, 30%, 500px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 24px 0 28px; }
-.ib-qx[data-stage="none"] .ib-qx-side { flex: 1; width: auto; padding-inline: 32px; }
+.ib-qx-side { --qx-x: 30px; --qx-top: 26px; isolation: isolate; display: flex; flex: none; flex-direction: column; width: clamp(380px, 30%, 500px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 var(--qx-pad) 0 28px; }
+.ib-qx[data-stage="none"] .ib-qx-panel { --qx-pad: 32px; }
+.ib-qx[data-stage="none"] .ib-qx-side { flex: 1; width: auto; padding-inline: var(--qx-pad); }
 .ib-qx-side :not(fieldset):has(fieldset.question-block) { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 0; margin: 0 !important; padding: 0 !important; }
 /* The panel is the card's surface here: no box inside the box. */
 .pn-inbox .ib-qx-side fieldset.question-block { display: flex; flex: 1 0 auto; flex-direction: column; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
@@ -47,9 +54,10 @@
   position: sticky; bottom: 0; z-index: 1; margin: auto -12px 0 !important; padding: 22px 12px var(--qx-foot, 20px) !important; border-top: 0 !important;
   background: linear-gradient(var(--qx-line), var(--qx-line)) 12px 12px / calc(100% - 24px) 1px no-repeat, var(--qx-bg);
 }
-/* A line over the question (which question of how many) keeps the panel's top margin, on Close's line; the question follows close under it. */
-.pn-inbox .ib-qx-side fieldset.question-block > div.annotation-exclude:first-child:not([data-question-heading]) { margin-bottom: 0 !important; padding: var(--qx-top) var(--qx-x) 0 0; }
-.pn-inbox .ib-qx-side fieldset.question-block > div.annotation-exclude:first-child:not([data-question-heading]) + [data-question-heading] { padding-top: 6px; }
+/* A line over the question (which question of how many) keeps the panel's top margin, on Close's line, and stays there;
+   the question follows close under it, its state at the column's right edge under Close. */
+.pn-inbox .ib-qx-side fieldset.question-block > div.annotation-exclude:first-child:not([data-question-heading]) { position: sticky; top: 0; z-index: 1; margin: 0 -12px !important; padding: var(--qx-top) calc(12px + var(--qx-x)) 0 12px; background: var(--qx-bg); }
+.pn-inbox .ib-qx-side fieldset.question-block > div.annotation-exclude:first-child:not([data-question-heading]) + [data-question-heading] { top: calc(var(--qx-top) + 16px); padding-top: 6px; padding-right: 12px; }
 /* One step between the parts of the question: its paragraphs, what rides on it, its choices. */
 .pn-inbox .ib-qx-side fieldset.question-block > [data-question-part] + [data-question-part], .pn-inbox .ib-qx-side fieldset.question-block > [data-question-seen-staged] + [data-question-part] { margin-top: 12px !important; }
 /* Picture choices take the room the dialog has: one line of them, or two for four to six. */
@@ -68,8 +76,16 @@
   }
   .pn-inbox .ib-qx[data-stage="none"] .ib-qx-side .question-block [data-question-tiles]:is([data-question-tiles-count="1"], [data-question-tiles-count="2"], [data-question-tiles-count="3"], [data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-bare], [data-question-tiles-shape="pano"], :has([data-question-choice-change])) [data-question-tile-picture] > img { position: absolute; inset: 0; margin: auto; width: 100%; height: 100%; max-width: var(--question-picture-width, 100%); max-height: none; aspect-ratio: auto; object-fit: contain; object-position: center; }
 }
-/* Close: on the question's line. */
-.ib-qx-close { position: absolute; z-index: 1000; top: 24px; right: 20px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+/* Words alone: a column to read, in the middle of the window, as tall as it needs. */
+@media (min-width: 768px) {
+  .ib-qx[data-words] .ib-qx-panel { inset: calc(24px + var(--pn-window-controls-height, 0px)) 24px 24px; width: min(860px, 100% - 48px); height: fit-content; max-height: calc(100% - 48px - var(--pn-window-controls-height, 0px)); margin: auto; }
+  .ib-qx[data-words] .ib-qx-in { flex: 0 1 auto; }
+  .ib-qx[data-words] .ib-qx-panel { --qx-zoom: 1.15; }
+  .ib-qx[data-words] .ib-qx-side { zoom: var(--qx-zoom); }
+  .pn-inbox .ib-qx[data-words] .ib-qx-side fieldset.question-block > [data-question-heading]:first-child { padding-top: 20px; }
+}
+/* Close: on the first line, its middle over the middle of the state's 15 px icon at the column's right edge. */
+.ib-qx-close { position: absolute; z-index: 1000; top: 24px; right: calc((var(--qx-pad) + 7.5px) * var(--qx-zoom) - 14px); display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .ib-qx-close:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 @media (hover: hover) { .ib-qx-close:hover { background: var(--muted); color: var(--foreground); } }
 /* A narrow window: the pictures on top, the card under them; Close in the corner of the stage, which the picture keeps clear of. */
@@ -78,8 +94,10 @@
   .ib-qx-left { flex: none; height: min(50%, 66vw); margin: 16px 16px 0; }
   .ib-qx-stage { --qx-mat: 16px 48px; }
   .ib-qx-side { --qx-x: 0px; --qx-top: 14px; flex: 1; width: auto; padding: 0 16px; }
-  .ib-qx[data-stage="none"] .ib-qx-side { --qx-x: 36px; --qx-top: 24px; padding-inline: 16px; }
-  .ib-qx-close { top: 22px; right: 22px; }
+  .ib-qx[data-stage="none"] .ib-qx-panel { --qx-pad: 24px; }
+  .ib-qx[data-stage="none"] .ib-qx-side { --qx-x: 30px; --qx-top: 24px; padding-inline: var(--qx-pad); }
+  .ib-qx-close { top: 22px; }
+  .ib-qx:not([data-stage="none"]) .ib-qx-close { right: 22px; }
 }
 /* A phone: a sheet over the whole screen, up from the bottom edge, as the other sheets move (phoneComposer.css). Its head holds the grab handle and Close. */
 @media (max-width: 767px) {
@@ -98,8 +116,8 @@
   .pn-inbox .ib-qx-side fieldset.question-block > div.border-t { row-gap: 0 !important; padding-top: 10px !important; background-position: 12px 4px; }
   .pn-inbox .ib-qx-side fieldset.question-block > div.border-t > div.ml-auto { row-gap: 0 !important; }
   .pn-inbox .ib-qx-side fieldset.question-block > div.border-t > div.ml-auto > [data-question-host-footer] { padding-top: 4px; font-size: 12px; line-height: 16px; }
-  .pn-inbox .ib-qx-side fieldset.question-block > [data-question-heading] { position: static; }
-  .ib-qx-close { top: 0; right: 4px; width: 44px; height: 44px; }
+  .pn-inbox .ib-qx-side fieldset.question-block > :is([data-question-heading], div.annotation-exclude:first-child) { position: static !important; }
+  .ib-qx .ib-qx-panel .ib-qx-close { top: 0; right: 1.5px; width: 44px; height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ib-qx .ib-qx-panel, .ib-qx[data-shown] .ib-qx-panel { transform: none !important; opacity: 0; transition: opacity 150ms ease-out; }

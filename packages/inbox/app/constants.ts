@@ -24,6 +24,10 @@ export const SEEN_RETRY_MS = 1000;
 export const LOOK_RECORD_WAIT_MS = 250;
 /** How long records gather from the first one, even while more keep arriving. */
 export const RECORD_PAUSE_MS = 80;
+/** A record after this long with none is read at once; the ones that follow it gather for the pause. */
+export const RECORD_QUIET_MS = 500;
+/** One write's records (a message, its questions, its thread's own line) reach the window within this. */
+export const RECORD_GATHER_MS = 16;
 /** The What's new page asks again this often while the server fetches the notes (its request gives up after 10 s). */
 export const WHATS_NEW_RETRIES = 15;
 export const WHATS_NEW_RETRY_MS = 1000;

@@ -145,7 +145,7 @@ test.skipIf(!hasDom)('Any app finds an app with no triggers and lands on a check
   await settle();
   expect($('[data-super-value="listen"]')?.textContent).toBe(W.checkEvery(10));
   await click($('[data-super-value="listen"]'));
-  expect($$('[data-super-reason]')).toEqual([]);
+  expect($$('[data-super-reason]')).toHaveLength(0);
   expect($$('[data-super-every]').length).toBe(4);
 
   // Back to the search, then the key goes: More apps is offered again.

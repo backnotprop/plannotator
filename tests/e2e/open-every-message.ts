@@ -1,4 +1,4 @@
-/** Opens every message of the thread in `pane` as a person does (the bar has no Expand all): each fold, then each folded line. */
+/** Opens every message of the thread in `pane` by hand, without the bar's Expand all: each fold, then each folded line. */
 import type { Locator } from '@playwright/test';
 
 export async function openEveryMessage(pane: Locator): Promise<void> {

@@ -24,9 +24,9 @@ export function ChatRow({ phone, action, tools, editor, clip, mic, status, files
         <div className="ib-chat-context">
           {pill}
           {files}
+          {carried}
           {summary}
           {hint && <span className="ib-rhint" data-reply-hint="">{hint}</span>}
-          {carried}
         </div>
       )}
       <div className="ib-rmid ib-chat-voice">{status}</div>

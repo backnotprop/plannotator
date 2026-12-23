@@ -283,10 +283,11 @@ export function remoteThere(url: string): string | null {
   return web ? `${url.startsWith("https") ? "https" : "http"}://${web[1]!.split(/[?#]/)[0]}` : null;
 }
 
+const realFolder = process.platform === "win32" ? realpathSync.native : realpathSync;
 async function repoOf(folder: string): Promise<Repo> {
   const plain: Repo = { mode: "plain", folder, objects: null, index: null, shallow: null, format: "sha1" };
   const top = await git(["-C", folder, "rev-parse", "--show-toplevel"]).catch(() => null);
-  if (!top || realpathSync(top) !== realpathSync(folder)) return plain;
+  if (!top || realFolder(top) !== realFolder(folder)) return plain;
   const [objects, index, shallow, format] = (await git(["-C", folder, "rev-parse", "--path-format=absolute", "--git-path", "objects", "--git-path", "index", "--git-path", "shallow", "--show-object-format"])).split("\n");
   return { mode: "git", folder, objects: objects!, index: index!, shallow: shallow!, format: format || "sha1" };
 }

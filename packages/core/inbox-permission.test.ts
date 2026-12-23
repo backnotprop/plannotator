@@ -524,7 +524,13 @@ describe("the answer and the decision", () => {
     expect(inboxPermissionAnswer(answer(["Allow and switch to Auto mode"]), e, { full: true }).choice).toBe("once");
   });
 
-  // Claude Code ignores a hook's allow for a check only a person may approve: such a card offers no allow at all.
+  test("a host's own safety check: Allow once and no wider allow", () => {
+    const terms = { onceOnly: true, terminal: true, full: true } as const;
+    expect(inboxPermissionChoices(e, terms)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
+    expect(inboxPermissionAnswer(answer(["Allow once"]), e, terms).choice).toBe("once");
+    expect(inboxPermissionAnswer(answer(["Approve in Terminal"]), e, terms).choice).toBe("terminal");
+  });
+
   test("a host that takes no allow from here: Deny or Approve in Terminal, its two lines over the block, read back for the card", () => {
     expect(inboxPermissionChoices(e, { allowHere: false, fullPermissions: true })).toEqual(["Deny", "Approve in Terminal"]);
     const note = "Claude Code only accepts this approval in Terminal.";

@@ -207,7 +207,6 @@ const menu = () => $('[data-list-filter-menu]');
 const bar = () => $('[data-view-switch]');
 const rowIds = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id'));
 const bands = () => [...host!.querySelectorAll('.ib-lbody .ib-band')].map((n) => n.closest('[data-section-id]')!.getAttribute('data-section-id'));
-const bandCount = (id: string) => host!.querySelector(`[data-section-id="${id}"] .ib-n`)?.textContent ?? null;
 /** Every menu row's words and count, top to bottom ("Today 3"; a row with no count, its words alone). */
 const menuRows = () => [...menu()!.querySelectorAll('.ib-pmi')].map((n) => [n.querySelector('.ib-pmi-l')?.textContent, n.querySelector('.ib-pmi-n')?.textContent].filter(Boolean).join(' '));
 
@@ -235,10 +234,9 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).not.toBeNull();
     expect(bar()!.querySelector('[data-view-switch-to="recent"]')?.getAttribute('aria-pressed')).toBe('true');
     expect($('[data-view-switch-done]')).toBeNull();
-    // One list, newest act first; the Snoozed band folded under it with its own count (its row was never acted in).
+    // One list, newest act first; no Snoozed band under it (its row was never acted in).
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
-    expect(bands()).toEqual(['snoozed']);
-    expect(bandCount('snoozed')).toBe('1');
+    expect(bands()).toEqual([]);
     // Not a filter: no badge and no "N active", nothing written; the funnel takes the accent colour, so it never looks idle,
     // and its name says the view is on.
     expect(badge()).toBeNull();
@@ -263,8 +261,8 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).toBeNull();
     expectFocusOn(funnel(), 'the filter funnel');
     expect(funnel().hasAttribute('data-set')).toBe(false);
-    expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(bands()).toEqual(['snoozed']);
+    expect(rowIds().sort()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-old']);
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
     await press(funnel());
     const row = $('[data-list-filter-menu] [data-list-filter-recent]')!;
@@ -290,9 +288,9 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
     expect(bar()).toBeNull();
     expect($('[data-view-bar]')).not.toBeNull();
-    // The list as it was: its groups, every thread.
-    expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    // The list as it was: every thread.
+    expect(bands()).toEqual(['snoozed']);
+    expect(rowIds().sort()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-old']);
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
   });
 
@@ -301,8 +299,8 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     draw();
     expect(bar()).toBeNull();
     expect(badge()).toBeNull();
-    expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(bands()).toEqual(['snoozed']);
+    expect(rowIds().sort()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-old']);
   });
 
   test('a saved Not seen beside it comes back as the Not seen view: its rows, the bar with Not seen on (the way out), the colour and no badge', () => {
@@ -327,7 +325,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).toBeNull();
     draw(INBOX);
     expect(bar()).toBeNull();
-    expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
+    expect(bands()).toEqual(['snoozed']);
     // Another page (Artifacts), then back.
     await turnOn();
     draw({ page: 'artifacts', project: null, thread: null } as Route);
@@ -442,7 +440,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     expectFocusOn(on, 'the button that was on');
   });
 
-  test("from a row (where closing a thread puts focus): focus stays on that thread's row where the groups draw it; a row they fold away hands it to the funnel, never to the page", async () => {
+  test("from a row (where closing a thread puts focus): focus stays on that thread's row, in the whole list", async () => {
     draw();
     await turnOn();
     const harbor = $('.ib-lbody [data-thread-id="t-harbor"]')!;
@@ -450,14 +448,6 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     await escape(harbor);
     expect(bar()).toBeNull();
     expect(document.activeElement?.getAttribute('data-thread-id')).toBe('t-harbor');
-    await turnOn();
-    // Charlie Dunn's ledger thread: in Quiet, folded once the groups are back.
-    const ledger = $('.ib-lbody [data-thread-id="t-ledger"]')!;
-    ledger.focus();
-    await escape(ledger);
-    expect(bar()).toBeNull();
-    expect(rowIds()).not.toContain('t-ledger');
-    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test('an open layer keeps its Escape (the Customize sidebar panel, any dialog), and a held Escape never runs on to the view', async () => {
@@ -516,12 +506,12 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
   });
 });
 
-test("the folded Done band keeps the filter's rows, as Snoozed does: the view never thins its count", async () => {
+test("the folded Done band holds only threads acted in lately: an open one never draws every finished thread under the view", async () => {
   const { recentViewSections } = await import('./listRecentView');
   const done = { at: hoursAgo(30), how: { kind: 'pulls', merged: ['github.com/acme/harbor#214'], closed: [] } };
-  const listed = listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [{ ...row('t-done', 'harbor', 'quiet'), done }, row('t-ledger', 'ledger', 'quiet', { acted: 1 })] }] as InboxListSection[] });
+  const listed = listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [{ ...row('t-done', 'harbor', 'quiet'), done }, { ...row('t-done-acted', 'harbor', 'quiet', { acted: 2 }), done }, row('t-ledger', 'ledger', 'quiet', { acted: 1 })] }] as InboxListSection[] });
   const kept = listed.map((section) => ({ ...section, threads: [...section.threads] }));
   const shown = recentViewSections(listed, kept, (_listed, recent) => recent, NOW.getTime());
-  expect(shown.find((section) => section.id === 'done')?.threads.map((r) => r.thread_id)).toEqual(['t-done']);
+  expect(shown.find((section) => section.id === 'done')?.threads.map((r) => r.thread_id)).toEqual(['t-done-acted']);
   expect(shown.find((section) => section.id === 'quiet')?.threads.map((r) => r.thread_id)).toEqual(['t-ledger']);
 });

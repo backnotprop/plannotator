@@ -472,8 +472,11 @@ describe("a coordinator's agents on a linked computer", () => {
       const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Rounding", body: "Fix the rounding." });
       expect(started).toMatchObject({ status: 200, json: { computer: there.name, started_open: 1 } });
       const thread = started.json.thread as string;
+      // Told before its session is known: it gets that too, once.
+      const early = (await command(here, { verb: "tell", thread, text: "Mind the cents." })).json.message as string;
       await waitFor("the agent there", async () => there.fake.starts().some((s) => s.cwd === there.project.root));
       expect(here.fake.starts().some((s) => s.cwd === there.project.root)).toBe(false);
+      await waitFor("the early tell there", async () => there.fake.delivered().includes(early));
 
       // The coordinator reads it as its own thread, with the answer the agent wrote there.
       await waitFor("its answer, read here", async () => String((await command(here, { verb: "show", thread })).json.last_activity?.words).startsWith("Done: "));
@@ -492,6 +495,7 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(await stuckHere(here)).toEqual({ commands: [], window: {} });
       expect((await command(here, { verb: "restart", thread, text: "Go on." })).json).toMatchObject({ restarted: true });
       await waitFor("the restart's words there", async () => words(there) === before + 2);
+      expect(there.fake.delivered().filter((id) => id === early)).toHaveLength(1);
 
       expect((await command(here, { verb: "close", thread })).code).toBe("not_finished");
       expect((await command(here, { verb: "done", thread })).status).toBe(200);
@@ -884,6 +888,40 @@ describe("a coordinator's agents on a linked computer", () => {
       }, 45_000);
       expect(told).toContain(`Claude limit on ${there.name}, 5 hours: 83% used, back`);
       expect((await command(here, { verb: "inbox", kind: "limit", state: "open" })).json.matched).toBe(1);
+    }
+  }, 120_000);
+
+  test("a tell to an agent that takes nothing now says so and why, there and on its own computer; never that it is its next turn", async () => {
+    for (const [here, there] of pairs()) {
+      const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Held up", body: "Go." })).json;
+      const worker = (await waitFor("its agent", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")?.author.session as string | undefined))!;
+      const own = await agentThread(here, join(here.w.root, `${here.name.toLowerCase()}-held-up`), `ses-${here.name}-held-up`);
+      expect((await command(here, { verb: "adopt", thread: own.thread })).status).toBe(200);
+      const since = Date.parse("2026-12-21T02:20:56Z");
+      for (const [on, session, id] of [[there, worker, thread], [here, `ses-${here.name}-held-up`, own.thread]] as [Machine, string, string][]) {
+        // As Plannotator's mod says it with each poll.
+        const tellAfter = async (said: Json) => {
+          const polled = await fetch(`${base(on)}/api/inbox/bridge/poll`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${registry(on.w).token}` },
+            body: JSON.stringify({ session, host: "claude-code", waitMs: 0, busy: false, inbox_off: false, ...said }),
+          });
+          expect(polled.status).toBe(200);
+          const told = await command(here, { verb: "tell", thread: id, text: "Go on." });
+          expect(told.status).toBe(200);
+          // The fake agent there takes it whatever was said, and polls without a pause until it answered.
+          if (on === there) await waitFor("its answer", async () => ((await getJson(there, `/api/inbox/threads/${id}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent" && m.reply_to === told.json.message));
+          return { by: told.json.held_up ?? null, next: told.text.includes("next turn"), text: told.text };
+        };
+        // Its poll each second says none of these words: told again when one came between.
+        const heldUp = (by: string, said: Json) => waitFor(`a tell held up: ${by}`, async () => { const told = await tellAfter(said); return told.by === by ? told : null; });
+        const stuck = await heldUp("not_taking", { undeliverable: { id: "msg_earlier", reason: "handover_unsettled", since } });
+        expect(stuck).toMatchObject({ next: false, text: expect.stringContaining("since 2026-12-21T02:20:56.000Z") });
+        expect((await heldUp("held", { held: true }))!.next).toBe(false);
+        expect((await heldUp("inbox_off", { inbox_off: true }))!.next).toBe(false);
+        expect(await tellAfter({})).toMatchObject({ by: null, next: true });
+      }
+      for (const id of [thread, own.thread]) await command(here, { verb: "release", thread: id });
     }
   }, 120_000);
 

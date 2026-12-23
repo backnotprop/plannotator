@@ -184,6 +184,7 @@ async function runInChild(job: InboxCompactJob, signal: AbortSignal, invocation:
 export async function runInboxCompactCommand(version = "dev"): Promise<number> {
   const job = JSON.parse(await new Response(Bun.stdin.stream()).text()) as InboxCompactJob;
   const result: InboxCompactResult = job.version === version ? compactProject(job) : { compacted: [], skipped: [], same: null, ms: 0 };
-  process.stdout.write(JSON.stringify({ ...result, version }));
+  // Whole before the caller's process.exit: a big project's answer is megabytes, and an exit drops what the pipe has not taken.
+  await Bun.write(Bun.stdout, JSON.stringify({ ...result, version }));
   return 0;
 }

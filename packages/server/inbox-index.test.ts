@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxSavedIndex } from "@plannotator/shared/inbox/store-log/saved-index-bun";
 import { everyRead, usageComparedFrom } from "../shared/inbox/store-log/reads";
 import { writeInboxWorld } from "../shared/inbox/store-log/world";
 import { startInboxIndexSaves } from "./inbox-index";
@@ -25,7 +26,7 @@ test("the child writes the index as the Inbox writes, and the next start reads i
   const { now } = writeInboxWorld({ dataDir, seed: 21, steps: 300 });
   const entry = join(dataDir, "index-entry.ts");
   writeFileSync(entry, `import { runInboxIndexCommand } from ${JSON.stringify(resolve(import.meta.dir, "inbox-index.ts"))};\nprocess.exit(await runInboxIndexCommand());\n`);
-  const store = InboxStore.open(dataDir, { now, savedIndex: true });
+  const store = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   expect(store.indexStatus().restored).toBe(false);
   const project = store.ensureProject({ name: "web", root: "/work/web" });
   const events: { event: string; data: Record<string, unknown> }[] = [];
@@ -39,7 +40,7 @@ test("the child writes the index as the Inbox writes, and the next start reads i
   expect(events.map((e) => [e.event, e.data.written, e.data.error])).toEqual([["index_saved", true, null]]);
   expect(store.indexStatus().seqsSince).toBeLessThan(sent + 1);
   store.sendMessage({ project_id: project.id, author: AGENT, thread: "After the save", body: "Replayed from the tail." });
-  const restarted = InboxStore.open(dataDir, { now, savedIndex: true });
+  const restarted = InboxStore.open(dataDir, { now, savedIndex: inboxSavedIndex });
   expect(restarted.indexStatus().restored).toBe(true);
   const rebuilt = InboxStore.open(dataDir, { now });
   // The child reads its own clock: its usage counts start two weeks before it ran (usageCountsFrom).
@@ -123,5 +124,69 @@ test("a written: false result counts as a failure, and no child starts while one
   clock += 30_000;
   saves.tick();
   expect(runs).toBe(2);
+  saves.stop();
+});
+
+test("an installed update writes its index at once, past an earlier failure's wait, and again after a save that was running", async () => {
+  let runs = 0;
+  let release: () => void = () => {};
+  const saves = startInboxIndexSaves(fakeStore({ value: 0 }), "/nowhere", {
+    now: () => 0,
+    afterStaleMs: 5,
+    run: () => {
+      runs++;
+      return new Promise((resolve, reject) => {
+        release = () => (runs === 1 ? reject(new Error("inbox-index ended with 1")) : resolve({ ...failedSave, written: true, error: null }));
+      });
+    },
+  });
+  saves.stale();
+  await Bun.sleep(20);
+  release();
+  await Bun.sleep(20);
+  saves.installed();
+  expect(runs).toBe(2);
+  saves.installed();
+  expect(runs).toBe(2);
+  release();
+  await Bun.sleep(20);
+  expect(runs).toBe(3);
+  saves.stop();
+});
+
+test("a compaction saves the index soon after, again when one lands during a save, and never inside a failure's wait", async () => {
+  let clock = 0;
+  const since = { value: 0 };
+  let runs = 0;
+  let release: () => void = () => {};
+  let fail = false;
+  const saves = startInboxIndexSaves(fakeStore(since), "/nowhere", {
+    now: () => clock,
+    afterStaleMs: 5,
+    run: () => {
+      runs++;
+      return new Promise((resolve, reject) => {
+        release = () => (fail ? reject(new Error("inbox-index ended with 1")) : resolve({ ...failedSave, written: true, error: null }));
+      });
+    },
+  });
+  saves.stale();
+  saves.stale();
+  await Bun.sleep(20);
+  expect(runs).toBe(1);
+  saves.stale();
+  release();
+  await Bun.sleep(20);
+  expect(runs).toBe(2);
+  fail = true;
+  release();
+  await Bun.sleep(20);
+  saves.stale();
+  await Bun.sleep(20);
+  expect(runs).toBe(2);
+  clock += 60_000;
+  saves.stale();
+  await Bun.sleep(20);
+  expect(runs).toBe(3);
   saves.stop();
 });

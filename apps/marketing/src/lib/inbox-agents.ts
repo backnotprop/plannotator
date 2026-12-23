@@ -428,7 +428,6 @@ export const AGENTS: Agent[] = [
         text: 'In `claude -p` and other SDK runs nothing wakes the session: Claude reads your reply when it checks the thread. The chat panel of Claude Code’s VS Code extension and Claude threads in T3 Code get the tool and the wake.',
         src: 'docs/agent-guides/claude-code-mod.md (the session kinds: headless gets the tool with no wake; panel and t3 get both)',
       },
-      { text: 'Starting Claude Code from the Inbox is off on Windows by default.', src: 'LCH:5' },
       { text: 'Claude’s own `AskUserQuestion` stays in Claude Code. Questions reach the Inbox when Claude sends them there.', src: 'LCH:84' },
     ],
     examples: [
@@ -457,7 +456,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Pi session in a new message. Pi 0.79.1 or newer with the extension. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        detail: 'Pick New Pi session on macOS, Linux, or native Windows. Use Pi 0.79.1 or newer on PATH with a configured provider and the Plannotator extension. A reply continues the session after the Inbox stops.',
         src: 'LCH:183-200',
       },
       permissions: { level: 'no', label: 'No', detail: 'Pi has no permission prompts of its own.', src: 'LCH:201' },
@@ -519,7 +518,6 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'Ask this session doesn’t work in remote mode.', src: 'apps/pi-extension/README.md:268' },
-      { text: 'Starting Pi from the Inbox is macOS and Linux for now.', src: 'LCH:271' },
     ],
     examples: [
       'Start Pi with `--plan` and review its plan in Plannotator.',
@@ -912,7 +910,7 @@ export const AGENTS: Agent[] = [
         detail: 'With Codex 0.149 or newer your reply arrives in the thread that asked as its next turn, never in the middle of one. An older Codex sees it when it reads the thread.',
         src: 'IB:338; WAKE; packages/server/inbox-codex-wake.ts',
       },
-      start: { level: 'yes', label: 'Yes', detail: 'Pick New Codex session in a new message. Codex 0.149 or newer and signed in.', src: 'LCH:214-216 (CODEX_LAUNCH_MIN_VERSION 0.149.0)' },
+      start: { level: 'yes', label: 'Yes', detail: 'Pick New Codex session on macOS, Linux, or native Windows. Use Codex 0.149 or newer on PATH, signed in and connected to Inbox through MCP.', src: 'LCH:214-216 (CODEX_LAUNCH_MIN_VERSION 0.149.0)' },
       permissions: launchedOnly(
         'In a session the Inbox started, Codex’s approvals for commands and file changes come to the Inbox as cards.',
         'LCH:220 (inbox-launch-codex-permission.ts)',
@@ -988,7 +986,6 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'Plan review doesn’t work on Windows, because Codex hooks are off there.', src: 'scripts/install.ps1:1314-1322; INST:431' },
-      { text: 'Starting Codex from the Inbox is macOS and Linux for now.', src: 'LCH:271' },
       { text: 'In a session the Inbox started, a question Codex asks on its own is answered Cancel for now. Questions it sends to the Inbox work.', src: 'LCH:221' },
     ],
     examples: [
@@ -1091,7 +1088,7 @@ export const AGENTS: Agent[] = [
         fix: 'Use the same `PLANNOTATOR_DATA_DIR` for the sign-in and the Inbox and the hook.',
         src: 'packages/t3-code/README.md (data directory)',
       },
-      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox, and not on Windows. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command, or Windows)' },
+      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command)' },
       {
         symptom: 'Your reply says `Waiting for T3 Code`',
         fix: 'In a Claude thread, T3 stopped the thread’s Claude and no sign-in can put your reply in. Run the sign-in the line shows. If it says T3 isn’t answering, open T3. The reply goes in by itself after that.',
@@ -1111,7 +1108,7 @@ export const AGENTS: Agent[] = [
       },
       { text: 'Plannotator doesn’t review plans in T3: T3 shows its own plan card.', src: 'packages/t3-code/README.md:70' },
       { text: 'The review hook adds about 320 ms to each Bash call in any Agent SDK session.', src: 'packages/t3-code/README.md:17' },
-      { text: 'No Send now. No row in Settings → Agents yet. Not on Windows yet.', src: 'packages/inbox/components/AgentsSettings.tsx (no t3 row); scripts/install.ps1 (no T3 flag)' },
+      { text: 'No Send now. No row in Settings → Agents yet. On Windows the installer has no T3 option yet.', src: 'packages/inbox/components/AgentsSettings.tsx (no t3 row); scripts/install.ps1 (no T3 flag)' },
       { text: 'Tested on T3 Nightly 0.0.46.', src: 'packages/t3-code/README.md' },
     ],
     examples: ['Ask Claude in a T3 thread to run `plannotator review`. Your comments go back to that thread.'],
@@ -1133,7 +1130,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Antigravity session in a new message, on macOS or Linux. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        detail: 'Pick New Antigravity session in a new message. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
         src: 'packages/server/inbox-launch-antigravity.ts:1-19,226-237 (on unless PLANNOTATOR_ANTIGRAVITY_LAUNCH is off); packages/core/inbox-antigravity.ts:50 (1.5.9)',
       },
       permissions: launchedOnly(

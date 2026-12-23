@@ -25,6 +25,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { endsWithTest } from "./ends-with-test";
 
 export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp"] as const;
 export type FakeAgentBin = (typeof FAKE_AGENT_BINS)[number];
@@ -132,7 +133,8 @@ function main() {
     // As Codex says it: the queued item's own id (what thread/queue/delete takes).
     if (code === 0) process.stdout.write("Queued message fq-" + process.pid + " for thread " + thread + ".\n");
     // FAKE_CODEX_QUEUE_DELAY_MS: the call takes that long (a thread's turn can start before it returns).
-    const delay = Number(process.env.FAKE_CODEX_QUEUE_DELAY_MS || 0);
+    // FAKE_CODEX_QUEUE_DELAY_FILE: the same, changed while the test runs.
+    const delay = Number(read(process.env.FAKE_CODEX_QUEUE_DELAY_FILE) || process.env.FAKE_CODEX_QUEUE_DELAY_MS || 0);
     if (delay > 0) setTimeout(() => process.exit(code), delay);
     else process.exit(code);
     return;
@@ -329,7 +331,7 @@ export function createFakeAgents(prefix = "plannotator-agents-"): FakeAgents {
   const pids = join(root, "pids");
   mkdirSync(pids, { recursive: true });
   const script = join(root, "fake-agent.js");
-  writeFileSync(script, FAKE);
+  writeFileSync(script, endsWithTest() + FAKE);
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,

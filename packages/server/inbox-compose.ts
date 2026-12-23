@@ -34,15 +34,15 @@
  */
 
 import { inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
-import { inboxCommentDraftUploadIds } from "@plannotator/shared/inbox/comment-drafts";
+import { inboxCommentDraftUploadFiles, removeInboxCommentDraftsOfGoneThreads } from "@plannotator/shared/inbox/comment-drafts";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import { inboxHasUnsent, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
-import type { InboxReplyDraftRow, InboxTag } from "@plannotator/core/inbox-types";
+import { readInboxCardGive, type InboxCardGive, type InboxCardWire, type InboxReplyDraftRow, type InboxTag } from "@plannotator/core/inbox-types";
 import type { InboxComposeProject, InboxComposeSession, InboxDraft, InboxDraftStatus, InboxLaunchFrom, InboxMessage, InboxProject, InboxSentFrom } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { deleteInboxDraft, inboxDraftUploadIds, listInboxDrafts, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
+import { deleteInboxDraft, inboxDraftUploadFiles, listInboxDraftsAsync, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import {
@@ -55,7 +55,10 @@ import {
   removeInboxAttachmentFiles,
   removeInboxUploads,
   sweepInboxUploads,
+  type InboxSweepStage,
 } from "@plannotator/shared/inbox/uploads";
+import { inboxReplyDraftUploadFiles } from "@plannotator/shared/inbox/reply-drafts";
+import type { FolderFiles } from "@plannotator/shared/inbox/folder-files";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
@@ -63,7 +66,7 @@ import type { InboxLaunch } from "./inbox-launch";
 import { agentCommandNote, agentCommandReplay, agentCommandSend, checkSenderKnown } from "./inbox-agent-command";
 import { commandByOf } from "./inbox-command-by";
 import type { InboxOwnStarts } from "./inbox-own-start";
-import { syncSection } from "./inbox-perf";
+import { perfPhase, syncSection } from "./inbox-perf";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
@@ -116,10 +119,16 @@ export function createInboxCompose(options: {
   machine?: () => string;
   /** Uploads something else keeps for later (a Combine's files copied from a linked computer): the sweep leaves them. */
   keepUploads?: () => Iterable<string>;
+  /** The same, by files on disk: read ahead off the event loop, then again only where they changed. */
+  keepUploadFiles?: () => FolderFiles<string[]>[];
+  /** Where the upload sweep says what stops it (default: stderr). */
+  log?: (line: string) => void;
   /** A compose draft was saved, deleted or sent: every window's stream says `event: drafts`, so its Drafts count follows (#2593). */
   onDraftsChange?: () => void;
   /** Background runs' sessions (the Inbox assistant's own): never a To to pick. */
   background?: () => ReadonlySet<string>;
+  /** A message to this session goes into the turn it is in, not after it (InboxComposeSession.reads_now). */
+  readsNow?: (host: string, session: string) => boolean;
   coordinatorWorkers?: () => ReadonlySet<string>;
   coordinator?: {
     on: () => boolean;
@@ -189,6 +198,7 @@ export function createInboxCompose(options: {
         started_at: iso(entry.startedAt),
         last_seen_at: iso(entry.lastSeen),
         busy: entry.busy,
+        ...(options.readsNow?.(entry.host, entry.session) ? { reads_now: true as const } : {}),
         idle_since: entry.idleSince === null ? null : iso(entry.idleSince),
         last_thread: last ? { id: last.id, subject: last.subject, at: last.at } : null,
         ...(root !== group.project.root ? { root } : {}),
@@ -210,6 +220,12 @@ export function createInboxCompose(options: {
   const draftStatus = (draft: InboxDraft): InboxDraftStatus => (draft.to === null ? "none" : live.isSessionLive(draft.to.session) ? "live" : "ended");
   const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
 
+  /** A Send that gives a Board card (`card`): the card is given with the message, and answered (absent: it went elsewhere since). */
+  const givenCard = (give: InboxCardGive, message: InboxMessage): { card?: InboxCardWire } => {
+    const card = store.cardGiven(give, message);
+    return card ? { card: store.cardWire(card) } : {};
+  };
+
   /** A new thread the person writes, addressed to one live session (compose's Send). */
   const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
@@ -229,13 +245,15 @@ export function createInboxCompose(options: {
     // New coordinator with nothing written: it starts and waits for its goal. None of it is the person's words.
     const noGoal = !!setup && typeof body.body === "string" && body.body.trim() === "" && !(Array.isArray(body.uploads) && body.uploads.length > 0);
     if (noGoal) body = { ...body, body: COORDINATOR_NO_GOAL, ...(body.thread_name ? {} : { thread_name: "Coordinator", thread_name_auto: true, thread_name_numbered: true }) };
+    const give = readInboxCardGive(body.card);
     // A replayed Send answers the thread it wrote, whatever the session's state now.
     const replay = store.personThreadByKey(key);
     if (replay) {
       // A replayed launch answers its thread and never starts a second agent.
       const result = store.startPersonThread({ project_id: replay.project_id, body: body.body, to: replay.to ?? null, idempotency_key: key, thread_name: body.thread_name, thread_name_auto: body.thread_name_auto });
-      return json({ thread_id: result.message.thread_id, message: result.message, replayed: true, coordinator: coordinator?.byChat(result.message.thread_id), ...launchAnswer(result.message) });
+      return json({ thread_id: result.message.thread_id, message: result.message, replayed: true, coordinator: coordinator?.byChat(result.message.thread_id), ...launchAnswer(result.message), ...(give ? givenCard(give, result.message) : {}) });
     }
+    if (give) store.checkCardGive(give);
     const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
     if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
     // New message's `/ship`: the agent reads the instruction after the person's words, if any (inbox-ship-it.ts).
@@ -317,6 +335,8 @@ export function createInboxCompose(options: {
           }
         });
       }
+      // Given to another while this start waited: nothing is written, and the new agent never starts.
+      if (give) store.checkCardGive(give);
       result = store.startPersonThread({
         project_id: project.id,
         body: body.body,
@@ -368,6 +388,7 @@ export function createInboxCompose(options: {
           coordinatorError = error instanceof Error ? error.message : "Could not make this chat a coordinator.";
         }
       }
+      if (give) givenCard(give, result.message);
       sent?.(result.message);
       if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
@@ -395,6 +416,7 @@ export function createInboxCompose(options: {
       coordinator: made,
       coordinator_error: coordinatorError,
       ...launchAnswer(result.message),
+      ...(give ? givenCard(give, result.message) : {}),
     });
   };
 
@@ -428,6 +450,7 @@ export function createInboxCompose(options: {
       tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
       // An earlier reply that session claimed and may still deliver stays with it (never twice).
       claimAbandoned: live.stuck,
+      sessionName: target ? (live.labelOf(target.session) ?? live.titleOf(target.session)) : null,
     });
     return json({ message: next, row: store.listRow(next.thread_id) });
   };
@@ -507,9 +530,18 @@ export function createInboxCompose(options: {
       // `replies` (additive, approval "inbox-reply-drafts"): every open thread holding unsent work
       // (reply words, picks, comments), for the Drafts page's "Replies not sent" and the sidebar's count.
       // A linked machine's threads too (its rows say `machine`), newest draft first across both.
-      const far = (await options.farReplies?.().catch(() => [])) ?? [];
-      const replies = far.length === 0 ? replyDraftRows() : [...replyDraftRows(), ...far].sort(newestDraftFirst);
-      return json({ serverSession, drafts: listInboxDrafts(store.dir).map(withStatus), replies });
+      const [far, rawDrafts] = await Promise.all([
+        options.farReplies?.().catch(() => []) ?? Promise.resolve([]),
+        listInboxDraftsAsync(store.dir),
+      ]);
+      const { drafts, replies } = perfPhase("drafts", () => {
+        const local = replyDraftRows();
+        return {
+          drafts: rawDrafts.map(withStatus),
+          replies: far.length === 0 ? local : [...local, ...far].sort(newestDraftFirst),
+        };
+      });
+      return json({ serverSession, drafts, replies });
     }
     const draftMatch = /^\/api\/inbox\/drafts\/([A-Za-z0-9_]+)(\/delete)?$/.exec(path);
     if (draftMatch) {
@@ -571,33 +603,62 @@ export function createInboxCompose(options: {
    */
   const replyDraftRows = (): InboxReplyDraftRow[] =>
     store
-      .unsentRows()
+      .unsentRows({ openOnly: true })
       .filter((row) => inboxHasUnsent(row.unsent) && !inboxRowArchived(row))
       // A draft holding only files reads as its first: a long paste's first words, another file's name.
       .map((row) => ({ ...row, reply_preview: replyDraftPreview(store.replyDraft(row.thread_id)) }))
       .sort(newestDraftFirst);
 
-  /** Forget uploads older than a day that no draft names, and the blobs only they held. */
-  const sweep = () => {
+  let sweeping: Promise<void> | null = null;
+  let sweepStopped = false;
+  const stopSweep = () => {
+    sweepStopped = true;
+  };
+  /** What stopped a sweep, each said once a start. */
+  const sweepTold = new Set<string>();
+  const tellSweepStopped = (error: unknown) => {
+    const why = error instanceof Error ? error.message : String(error);
+    if (sweepTold.has(why)) return;
+    sweepTold.add(why);
+    (options.log ?? ((line) => process.stderr.write(`${line}\n`)))(`Inbox: old uploads are kept until this can be read: ${why}`);
+  };
+  /** Forget uploads older than a day that nothing names, and the blobs only they held, off the event loop: one sweep at a time. */
+  const sweep = (): Promise<void> => (sweeping ??= sweepOnce().finally(() => (sweeping = null)));
+  const sweepOnce = async () => {
+    const steps = {
+      stage: ((name, run) => syncSection(`timer:upload-sweep:${name}`, run)) as InboxSweepStage,
+      stopped: () => sweepStopped,
+    };
     try {
-      // Every sweep, not only when an upload may go: this also removes a deleted thread's comment drafts.
-      const commentDrafts = syncSection("timer:upload-sweep:comment-drafts", () => inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null));
-      sweepInboxUploads(store.dir, {
+      const comments = inboxCommentDraftUploadFiles(store.dir);
+      await comments.read();
+      // Every sweep, not only when an upload may go.
+      await removeInboxCommentDraftsOfGoneThreads(comments, (threadId) => store.isThreadRoot(threadId), steps).catch(tellSweepStopped);
+      const files = [inboxDraftUploadFiles(store.dir), inboxReplyDraftUploadFiles(store.dir), ...(options.keepUploadFiles?.() ?? [])];
+      await sweepInboxUploads(store.dir, {
+        ...steps,
+        prepare: async () => {
+          for (const folder of files) await folder.read();
+        },
         keep: () => {
-          const keep = inboxDraftUploadIds(store.dir);
           // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
-          for (const id of store.replyDraftUploadIds()) keep.add(id);
+          const keep = store.replyDraftUploadIds();
           for (const id of store.commentPictureUploadIds()) keep.add(id);
           for (const id of options.keepUploads?.() ?? []) keep.add(id);
-          for (const id of commentDrafts) keep.add(id);
+          comments.level();
+          for (const [, draft] of comments.entries()) for (const id of draft.uploads) keep.add(id);
+          for (const folder of files) {
+            folder.level();
+            for (const [, uploads] of folder.entries()) for (const id of uploads) keep.add(id);
+          }
           return keep;
         },
-        usedBlobs: () => store.usedBlobs(),
+        usedBlobs: () => ({ has: (sha256) => store.blobUses(sha256) > 0 }),
         now: now().getTime(),
-        stage: (name, run) => syncSection(`timer:upload-sweep:${name}`, run),
       });
-    } catch {
-      // Best effort: the next sweep tries again.
+    } catch (error) {
+      // What was not decided stays, and the next sweep tries again.
+      tellSweepStopped(error);
     }
   };
 
@@ -616,5 +677,11 @@ export function createInboxCompose(options: {
   /** A coordinator another agent makes for the person (inbox-coordinator-manage.ts): New coordinator's own Send, its first words marked as that agent's. */
   const startCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => (await startThread(body, null, () => {}, null, note)).json() as Promise<{ thread_id: string; coordinator?: InboxCoordinator; coordinator_error?: string }>;
 
-  return { route, sweep, sessionsModel, startForCoordinator, startRouted, startCoordinator };
+  /** The folder a live session works in, or null. */
+  const rootOf = (session: string): string | null => {
+    const entry = live.allLive().find((one) => one.session === session);
+    return entry ? placeOf(entry.root, entry.session, store.lastThreadsBySession()) : null;
+  };
+
+  return { route, sweep, stopSweep, sessionsModel, rootOf, startForCoordinator, startRouted, startCoordinator };
 }

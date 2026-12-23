@@ -1,6 +1,6 @@
 /**
  * Kiro CLI, GitHub Copilot CLI, Devin (the Devin CLI) and Factory Droid as `LaunchHost`s (inbox-launch-host.ts), one
- * row each: "New <name> session" in compose's To wherever the agent's command is on the PATH (macOS and Linux). On by
+ * row each: "New <name> session" in compose's To wherever the agent's command is on the PATH. On by
  * default, no switch, as Grok Build (inbox-launch-grok.ts), whose shape each row has on the shared ACP host
  * (inbox-launch-acp.ts): one ACP process per launched session, in its folder, with the person's own login env through
  * the launch filter; `initialize`, `session/new { cwd, mcpServers: [the Inbox's own MCP server] }`; the root and every
@@ -15,8 +15,6 @@
  * settle is marked ASSUMPTION below.
  */
 
-import { isAbsolute, resolve } from "node:path";
-import { findCli } from "@plannotator/shared/cli-lookup";
 import {
   INBOX_ACP_TABLE_AGENTS,
   INBOX_GROK_LAUNCH_SESSION_ENV,
@@ -26,15 +24,16 @@ import {
   INBOX_T3_THREAD_ENV,
   type InboxAcpTableAgent,
 } from "@plannotator/core/inbox-types";
-import { envPathOf, pathFoldersOf } from "./env-path";
 import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
 import { createAcpLaunchHost, type AcpAgentSpec, type AcpRpc } from "./inbox-launch-acp";
 import { grokClosesSession } from "./inbox-launch-grok";
 import { ANTIGRAVITY_PERMISSION_TERMS, antigravityDecision, antigravityPermissionEvent } from "./inbox-launch-antigravity-permission";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
+import { findLaunchCli } from "./inbox-launch-cli-lookup";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchTurnErrorNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
 import { createVibePermissions } from "./inbox-launch-vibe-permission";
+import { powerShellAgentCommand } from "./inbox-launch-windows";
 
 type Meta = (typeof INBOX_ACP_TABLE_AGENTS)[number];
 
@@ -108,21 +107,17 @@ export function acpTableSignedOut(code: number | null, message: string): boolean
   return code === -32000 && /auth|credential|sign.?in|log.?in|api.?key|token/i.test(message);
 }
 
-/** The agent's command on `env`'s PATH (never in `folder`); null on Windows (not offered there). */
+/** The agent's command on `env`'s PATH (never in `folder`). */
 export function findAcpTableCli(agent: InboxAcpTableAgent, platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string): string | null {
-  if (platform === "win32") return null;
-  const project = folder && isAbsolute(folder) ? resolve(folder) : null;
-  const pathValue = pathFoldersOf(envPathOf(env, platform), platform)
-    .filter((entry) => !project || !isAbsolute(entry) || resolve(entry) !== project)
-    .join(":");
-  return findCli(metaOf(agent).bin, { platform, pathValue, loginFolders: [], folders: [] })?.file ?? null;
+  return findLaunchCli(metaOf(agent).bin, platform, env, folder);
 }
 
 const DROPPED_MARKERS = [INBOX_T3_THREAD_ENV, INBOX_QWEN_SESSION_ENV, INBOX_MUSE_SESSION_ENV, INBOX_MUSE_LAUNCH_SESSION_ENV, INBOX_GROK_LAUNCH_SESSION_ENV, ...INBOX_ACP_TABLE_AGENTS.map((a) => a.sessionEnv)];
 
 const commandLine = (bin: string, words: readonly string[]): string => [bin, ...words.map((word) => (/^[A-Za-z0-9._=-]+$/.test(word) ? word : shellQuote(word)))].join(" ");
 
-export function acpTableAttachCommand(agent: InboxAcpTableAgent, folder: string, ref: string): string {
+export function acpTableAttachCommand(agent: InboxAcpTableAgent, folder: string, ref: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") return powerShellAgentCommand(folder, [metaOf(agent).bin, ...ROWS[agent].resume(ref)]);
   return `cd ${shellQuote(folder)} && ${commandLine(metaOf(agent).bin, ROWS[agent].resume(ref))}`;
 }
 
@@ -172,9 +167,9 @@ export function acpTableSpec(agent: InboxAcpTableAgent): AcpAgentSpec {
       if (stopReason === "max_turn_requests") return launchTurnErrorNote(name, "it reached its turn limit");
       return null;
     },
-    attachCommand: (folder, ref) => acpTableAttachCommand(agent, folder, ref),
-    handoffCommand: (folder, ref, pid) => `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; ${resume(ref)}`)}`,
-    freshCommand: (folder) => `cd ${shellQuote(folder)} && ${commandLine(bin, row.fresh)}`,
+    attachCommand: (folder, ref, platform) => acpTableAttachCommand(agent, folder, ref, platform),
+    handoffCommand: (folder, ref, pid, platform) => platform === "win32" ? powerShellAgentCommand(folder, [bin, ...row.resume(ref)], pid) : `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; ${resume(ref)}`)}`,
+    freshCommand: (folder, platform) => (platform === "win32" ? powerShellAgentCommand(folder, [bin, ...row.fresh]) : `cd ${shellQuote(folder)} && ${commandLine(bin, row.fresh)}`),
     stopped: {
       itself: (code) => `${name} ended on its own (exit ${code ?? "unknown"}). Your reply continues it.`,
       handoff: `It was opened in Terminal. Your reply continues it here once ${name} there has quit.`,
@@ -194,13 +189,12 @@ function tooOld(initialized: AcpRpc, min: string): boolean {
 
 /** Every row as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
 export function createAcpTableLaunchHosts(ctx: LaunchHostContext, options: { readyMs?: number; requestMs?: number; interruptMs?: number } = {}): (LaunchHost & { readonly agent: InboxAcpTableAgent })[] {
-  return INBOX_ACP_TABLE_AGENTS.map(({ host: agent, name, bin }) => {
+  return INBOX_ACP_TABLE_AGENTS.map(({ host: agent, bin }) => {
     const host = createAcpLaunchHost(ctx, acpTableSpec(agent), options);
     return {
       ...host,
-      /** The command on the plain env's PATH, on macOS or Linux: nothing is run to list it. Sign-in is read at start. */
+      /** The command on the plain env's PATH: nothing is run to list it. Sign-in is read at start. */
       async available(): Promise<LaunchAvailability> {
-        if (ctx.platform === "win32") return { ok: false, missing: true, reason: `${name} starts from the Inbox on macOS and Linux only`, code: "missing" };
         const e = await ctx.environment();
         if (!findAcpTableCli(agent, e.platform, e.env)) return { ok: false, missing: true, reason: `${bin} is not on the Inbox's PATH`, code: "missing" };
         return { ok: true, version: "" };

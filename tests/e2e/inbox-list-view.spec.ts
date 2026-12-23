@@ -1,14 +1,12 @@
 /**
- * The List view and two steadiness fixes (approval "inbox-list-view", 2026-11-05, issue #2714), in Chromium against
+ * The list and two steadiness fixes (approval "inbox-list-view", 2026-11-05, issue #2714), in Chromium against
  * the compiled binary, with agents writing through `plannotator inbox mcp` (scripts/inbox-sim.ts):
  *
- *  - Held order in List as in the groups: news arriving while the pointer rests on a row reorders nothing and
+ *  - Held order: news arriving while the pointer rests on a row reorders nothing and
  *    brings no row in; "N new · Show" comes in its place above the rows (the owner kept it there), so every row
- *    moves down by its height alike, in the grouped view and in List, on a desktop and on a 390 px phone; Show still
- *    brings the news in.
- *  - List: the ⋮ menu's View choice (Grouped, List; `menuitemradio` with its state). List shows every thread the
- *    grouped view shows (Quiet and Sent included; the snoozed stay in their folded band), newest first, no bands; the
- *    choice survives a reload; ↓ steps through its rows.
+ *    moves down by its height alike, on a desktop and on a 390 px phone; Show still brings the news in.
+ *  - The list shows every thread the Inbox holds (Quiet and Sent included; the snoozed stay in their folded band),
+ *    newest first, in one run; a browser that kept the old grouped view opens it too; ↓ steps through its rows.
  *  - R7: a hover Mark read with news waiting behind "N new" brings none of it in: the row stays where it is, not
  *    bold; Undo makes it bold again in place; Show still works after. With a read waiting in place, a snooze made
  *    elsewhere moves only its own row (#2716 review P1); an Archive's Undo after the list settled brings the row
@@ -114,7 +112,7 @@ async function closeMenu(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
-async function chooseView(page: Page, view: 'grouped' | 'list'): Promise<void> {
+async function chooseView(page: Page, view: 'agents' | 'list'): Promise<void> {
   await openMenu(page);
   await page.locator(`[data-tidy-menu-popup] [data-list-view="${view}"]`).click();
   await closeMenu(page);
@@ -223,50 +221,29 @@ test.afterAll(async () => {
   }
 });
 
-test('grouped: news arriving under a resting pointer reorders no row; "N new · Show" above the rows, as before; Show brings it in', async () => {
-  const { page } = world;
-  await expect(page.locator('.ib-listcol [data-section-id="quiet"] .ib-band')).toBeVisible();
-  const id = await newsKeepsOrder(page, world.threads.new1, '');
-  await expect(notice(page)).toHaveText(/^New from Codex: “Nightly check \d+”\s*Show$/);
-  await expect(notice(page)).toHaveClass(/\bib-notice\b/);
-  await expect(page.locator('.ib-listcol .ib-lhead [data-inbox-notice]')).toHaveCount(0);
-  await notice(page).click();
-  await expect(notice(page)).toHaveCount(0);
-  await expect(page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`)).toBeVisible();
-});
-
-test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows every thread the groups show, no bands', async () => {
-  const { page } = world;
-  // Every thread the grouped view shows, folded Quiet opened.
-  const quiet = page.locator('.ib-listcol [data-section-id="quiet"] .ib-band');
-  if ((await quiet.getAttribute('aria-expanded')) === 'false') await quiet.click();
-  const grouped = new Set(await shownIds(page));
-  expect(grouped.has(world.threads.quiet1)).toBe(true);
-  expect(grouped.has(world.threads.sent)).toBe(true);
-  await quiet.click();
-  await expectWordsColumnsPlain(page, 'in Smart groups');
+test('the ⋮ menu: View, Simple list or Agents, each heard with its state; Simple list shows every thread, no bands but the Snoozed one', async () => {
+  const { page, threads } = world;
   await openMenu(page);
   const radios = page.locator('[data-tidy-menu-popup] [role="menuitemradio"]');
-  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Smart groups', 'Simple list', 'Agents']);
-  // Smart groups carries the Experimental tag, the other two none.
-  await expect(radios.nth(0).locator('[data-list-view-experimental]')).toHaveText('Experimental');
-  await expect(page.locator('[data-tidy-menu-popup] [data-list-view-experimental]')).toHaveCount(1);
+  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Simple list', 'Agents']);
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
   await page.mouse.move(1300, 400);
   await page.waitForTimeout(200);
   await shot(page, 'menu-open');
-  await page.locator('[data-tidy-menu-popup] [data-list-view="list"]').click();
+  await page.locator('[data-tidy-menu-popup] [data-list-view="agents"]').click();
   await expect(radios.nth(1)).toHaveAttribute('aria-checked', 'true');
-  await shot(page, 'menu-open-list-chosen', false);
+  await expect(page.locator('.ib-listcol [data-agent-head]').first()).toBeVisible();
+  await page.locator('[data-tidy-menu-popup] [data-list-view="list"]').click();
+  await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
   await closeMenu(page);
   const listed = await shownIds(page);
-  expect(new Set(listed)).toEqual(grouped);
+  const { snoozed, ...live } = threads;
+  expect(new Set(listed)).toEqual(new Set(Object.values(live)));
+  expect(listed).not.toContain(snoozed);
   await expectWordsColumnsPlain(page, 'in Simple list');
-  expect(listed.length).toBe(grouped.size);
   // No bands but the folded Snoozed one; the snoozed thread stays in it.
   await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
   await expect(page.locator('.ib-listcol .ib-lbody [data-section-id="snoozed"] .ib-band')).toHaveAttribute('aria-expanded', 'false');
-  expect(listed).not.toContain(world.threads.snoozed);
   // Newest first: the times on the rows' threads go down the list.
   const times = await Promise.all(listed.map(async (id) => ((await (await fetch(`${world.url}/api/inbox/threads/${id}`)).json()) as { row: { last_at: string } }).row.last_at));
   expect([...times].sort().reverse()).toEqual(times);
@@ -280,6 +257,14 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   await settled(page);
   await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
   expect(await shownIds(page)).toEqual(listed);
+  // A browser that kept Smart groups (removed 2026-12-21) opens on the same list.
+  await world.context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'grouped', url: world.url }]);
+  await page.reload();
+  await settled(page);
+  expect(await shownIds(page)).toEqual(listed);
+  await openMenu(page);
+  await expect(page.locator('[data-tidy-menu-popup] [data-list-view="list"]')).toHaveAttribute('aria-checked', 'true');
+  await closeMenu(page);
 });
 
 test('List: ↓ steps through the rows in their order', async () => {
@@ -326,54 +311,32 @@ test('List: news arriving reorders no row; a hover Mark read with news waiting b
   await expect(notice(page)).toHaveCount(0);
 });
 
-test('grouped: the same hover Mark read keeps the row in its group, not bold, and brings no news in', async () => {
-  const { page } = world;
-  await chooseView(page, 'grouped');
-  const held = await agentNews();
-  await expect(notice(page)).toBeVisible();
-  const target = world.threads.new3;
-  const row = page.locator(`.ib-listcol .ib-lbody [data-section-id="new"] [data-thread-id="${target}"]`);
-  await expect(row).toHaveClass(/\bib-u\b/);
-  const before = await rowTops(page);
-  await restOn(page, target);
-  await page.locator(`.ib-listcol .ib-rw[data-row="${target}"] [data-row-mark-read]`).click();
-  await expect(row).not.toHaveClass(/\bib-u\b/);
-  await page.waitForTimeout(500);
-  expectHeld(before, await rowTops(page));
-  expect(await page.locator(`.ib-listcol .ib-lbody [data-thread-id="${held}"]`).count()).toBe(0);
-  await page.screenshot({ path: join(shots, 'grouped-mark-read-in-place.png') });
-  await notice(page).click();
-  await expect(page.locator(`.ib-listcol .ib-lbody [data-thread-id="${held}"]`)).toBeVisible();
-});
-
-test('grouped: with a read waiting in place, a snooze made elsewhere moves only its own row (review P1)', async () => {
+test('with a read waiting in place, a snooze made elsewhere moves only its own row (review P1)', async () => {
   const { page, threads } = world;
-  const waiting = page.locator(`.ib-listcol .ib-lbody [data-section-id="waiting"] [data-thread-id="${threads.waiting}"]`);
+  const waiting = page.locator(`.ib-listcol .ib-lbody [data-thread-id="${threads.waiting}"]`);
   await expect(waiting).toBeVisible();
-  // Mark read from the row's menu (a question thread: it goes to Quiet at the next tidy).
+  // Mark read from the row's menu (a question thread).
   await waiting.click({ button: 'right' });
   await page.locator('[data-row-action="read"]').click({ timeout: 10_000 });
   await expect(page.locator('[data-inbox-toast]')).toContainText('Marked read');
-  await expect(waiting).toBeVisible();
+  await expect(waiting).not.toHaveClass(/\bib-u\b/);
   const snoozed = threads.new1;
+  const order = await shownIds(page);
   await expect(page.locator(`.ib-listcol .ib-lbody [data-thread-id="${snoozed}"]`)).toBeVisible();
   // Another tab snoozes a row: `event: snoozes` reaches this one.
   expect((await post(`/api/inbox/threads/${snoozed}/snooze`, { until: new Date(Date.now() + 86_400_000).toISOString() })).status).toBe(200);
   await expect(page.locator(`.ib-listcol .ib-lbody [data-thread-id="${snoozed}"]`)).toHaveCount(0);
   await page.waitForTimeout(600);
-  // The read waiting in place stays in Waiting: no tidy came with the snooze.
-  await expect(waiting).toBeVisible();
-  await expect(page.locator('.ib-listcol [data-section-id="quiet"] .ib-band')).toBeVisible();
+  // Every other row keeps its place: no tidy came with the snooze.
+  expect(await shownIds(page)).toEqual(order.filter((id) => id !== snoozed));
   // Unsnoozed there: it comes back alone, and the read still waits in place.
   expect((await post(`/api/inbox/threads/${snoozed}/snooze`, { until: null })).status).toBe(200);
   await expect(page.locator(`.ib-listcol .ib-lbody [data-thread-id="${snoozed}"]`)).toBeVisible();
   await expect(waiting).toBeVisible();
 });
 
-test('grouped: an Archive takes the row away at once; after the list settles too, its Undo brings the row back (review N1)', async () => {
+test('an Archive takes the row away at once; after the list settles too, its Undo brings the row back (review N1)', async () => {
   const { page, threads } = world;
-  // Its own view: the quarantined test above, which chose Grouped, may be left out.
-  await chooseView(page, 'grouped');
   const id = threads.new2;
   const wrap = page.locator(`.ib-listcol .ib-lbody .ib-rw[data-row="${id}"]`);
   await page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`).click({ button: 'right', timeout: 10_000 });
@@ -389,7 +352,6 @@ test('grouped: an Archive takes the row away at once; after the list settles too
   await expect(wrap).toBeVisible();
   await expect(wrap).not.toHaveAttribute('data-archived', '');
   await expect(notice(page)).toHaveCount(0);
-  await chooseView(page, 'list');
 });
 
 test('a 390 px phone: List from the ⋮ sheet; news reorders no row; "N new · Show" above the rows; Show works', async ({ browser }) => {
@@ -398,8 +360,6 @@ test('a 390 px phone: List from the ⋮ sheet; news reorders no row; "N new · S
     const page = await context.newPage();
     await page.goto(`${world.url}/`);
     await settled(page);
-    // A new browser: Grouped until it chooses.
-    await expect(page.locator('.ib-listcol [data-section-id="quiet"] .ib-band')).toBeVisible();
     await page.locator('.ib-listcol [data-tidy-menu]').tap();
     await expect(page.locator('[data-tidy-menu-popup]')).toBeVisible();
     await page.waitForTimeout(300);

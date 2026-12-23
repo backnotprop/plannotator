@@ -36,7 +36,7 @@ import { everyReadDigest, storeSessions, threadSessions } from "./reads";
 const FILES: Record<(typeof COMPACTED_FILES)[number], { kind: InboxLine["kind"]; latestOnly: ReadonlySet<string> }> = {
   [MESSAGES_FILE]: { kind: "message", latestOnly: new Set(["person_seen_seq", "person_seen_before_read", "person_read_at", "person_read_seq", "agent_checked_at", "agent_checked_seq"]) },
   [QUESTIONS_FILE]: { kind: "question", latestOnly: new Set(["answer", "revision", "set_aside"]) },
-  [STEPS_FILE]: { kind: "steps", latestOnly: new Set(["steps", "updated_at", "corrections"]) },
+  [STEPS_FILE]: { kind: "steps", latestOnly: new Set(["steps", "updated_at", "checked_at", "corrections"]) },
   [PULLS_FILE]: { kind: "thread_pull", latestOnly: new Set(["state", "title", "base", "head", "read_at"]) },
   [SWARM_FILE]: { kind: "swarm", latestOnly: new Set(["on", "ghost_id", "members", "person_seen_at", "on_seq", "plan", "converted", "started_at", "updated_at"]) },
 };

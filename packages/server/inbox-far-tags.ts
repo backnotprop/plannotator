@@ -76,10 +76,10 @@ export interface FarReplyInput {
 /**
  * The send_message fields a far answer carries (its paths are the other computer's: `project_path` stays there).
  * `approval_index`: the place in `attachments` of the file the person approves (send_message's `approval`, which
- * names a path there); farSendMessage makes it `approval` again. A field not listed here is dropped, so an older
+ * names a path there); farSendMessage makes it `approval` again. `priority_item`: `priority` is the ranking's. A field not listed here is dropped, so an older
  * Plannotator, which lists none of this, shows that file as an ordinary attachment.
  */
-const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "look", "look_name", "supersedes", "reason", "done", "answered_in_reply", "priority", "pulls", "steps", "branch", "key", "archive"] as const;
+const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "look", "look_name", "supersedes", "reason", "done", "answered_in_reply", "priority", "priority_item", "pulls", "steps", "branch", "key", "archive"] as const;
 
 const isMachineId = (value: unknown): value is string => typeof value === "string" && /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
 const shortText = (value: unknown, max: number): string | null => (typeof value === "string" && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : null);
@@ -360,6 +360,15 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return null;
   };
 
+  /** The host a far session's computer lists it with, or null. */
+  const hostOf = (session: string): string | null => {
+    for (const entry of agents.values()) {
+      const row = entry.rows.find((r) => r.session === session);
+      if (row) return row.host;
+    }
+    return null;
+  };
+
   /**
    * The linked computers' agents as last read, as a window shows them (who is live there and whether each works: a
    * swarm member's state, inbox-swarm-context.ts): it moves only when one of those does, so the delivery watch in
@@ -371,7 +380,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;

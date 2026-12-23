@@ -8,12 +8,12 @@
  * this after its label and count. The look lives in inbox.css (`.ib-fold-chev`). Purely visual: the row's own button
  * carries `aria-expanded`. In a `<details>` put both on its `<summary>` and leave `open` out: the browser holds it.
  */
-import { Icon } from './icons';
+import { PlanIcon } from './planIcons';
 
 export function FoldChev({ open }: { open?: boolean }) {
   return (
     <span className="ib-fold-chev" data-open={open ? '' : undefined} aria-hidden="true">
-      <Icon name="chevR" />
+      <PlanIcon name="chevR" />
     </span>
   );
 }

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_COMMENT_PICTURES_MAX, INBOX_MESSAGE_COMMENT_TEXT_MAX, inboxCommentPicture, isInboxId } from "@plannotator/core/inbox-types";
+import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
-import { readInboxUpload } from "./uploads";
+import { inInboxSweepSteps, inboxUploadIdsIn, readInboxUpload, type InboxSweepSteps } from "./uploads";
 
 export interface InboxCommentDraftImage {
   path: string;
@@ -21,6 +22,12 @@ export interface InboxCommentDraft {
 }
 
 export type InboxCommentDraftSave = { draft: InboxCommentDraft | null } | { conflict: InboxCommentDraft | null };
+
+/** What a comment draft holds, whatever its times: two drafts the same here are the same draft to the person (null: none). */
+export function sameCommentDraftContent(a: InboxCommentDraft | null, b: InboxCommentDraft | null): boolean {
+  const content = (draft: InboxCommentDraft | null) => (draft === null ? null : JSON.stringify({ text: draft.text, images: draft.images }));
+  return content(a) === content(b);
+}
 
 const DIR = "comment-drafts";
 /**
@@ -120,36 +127,42 @@ export function deleteInboxCommentDraft(inboxDir: string, threadId: string, key:
   return remove(inboxDir, threadId, checked);
 }
 
-export function inboxCommentDraftUploadIds(inboxDir: string, threadExists: (threadId: string) => boolean): Set<string> {
-  const keep = new Set<string>();
-  let names: string[] = [];
-  try {
-    names = readdirSync(folder(inboxDir)).filter((name) => name.endsWith(".json"));
-  } catch {
-    return keep;
-  }
-  for (const name of names) {
-    const path = join(folder(inboxDir), name);
-    let draft: InboxCommentDraft | null = null;
-    try {
-      draft = parse(readFileSync(path, "utf8"));
-    } catch {
-      continue;
-    }
-    if (!draft) continue;
+/** What the upload sweep asks of a comment draft: its thread (null: kept whatever threads are here) and the uploads it names. */
+export interface InboxCommentDraftUploads {
+  thread_id: string | null;
+  uploads: string[];
+}
+
+export function inboxCommentDraftUploadFiles(inboxDir: string): FolderFiles<InboxCommentDraftUploads> {
+  return new FolderFiles(folder(inboxDir), (name) => name.endsWith(".json"), (text) => {
+    const draft = parse(text);
     // A decision reason kept here for a linked computer's thread (packages/server/inbox-comment-drafts.ts): its thread is
-    // on that computer, never in this store, and it holds no pictures.
-    if (FAR_REASON_KEY.test(draft.key)) continue;
-    if (!threadExists(draft.thread_id)) {
+    // on that computer, never in this store.
+    return { thread_id: draft && !FAR_REASON_KEY.test(draft.key) ? draft.thread_id : null, uploads: inboxUploadIdsIn(text) };
+  });
+}
+
+/** Remove the drafts of threads no longer here, each looked at again in the step that removes it. */
+export async function removeInboxCommentDraftsOfGoneThreads(
+  drafts: FolderFiles<InboxCommentDraftUploads>,
+  threadExists: (threadId: string) => boolean,
+  options: InboxSweepSteps = {},
+): Promise<void> {
+  const gone = (name: string) => {
+    const thread = drafts.get(name)?.thread_id;
+    return !!thread && !threadExists(thread);
+  };
+  const names = [...drafts.entries()].map(([name]) => name).filter(gone);
+  await inInboxSweepSteps("comment-drafts", names, options, (next) => {
+    drafts.level();
+    for (let name = next(); name !== undefined; name = next()) {
+      if (!gone(name)) continue;
       try {
-        unlinkSync(path);
-      } catch {}
-      continue;
+        unlinkSync(join(drafts.dir, name));
+        drafts.forget(name);
+      } catch {
+        // The next sweep tries again.
+      }
     }
-    for (const image of draft.images) {
-      const upload = inboxCommentPicture(image.path);
-      if (upload) keep.add(upload.upload_id);
-    }
-  }
-  return keep;
+  });
 }

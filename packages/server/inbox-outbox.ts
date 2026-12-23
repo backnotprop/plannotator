@@ -331,6 +331,11 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // A Board card lives on its project's machine (mark `cards`): a move, an edit, a link or a tag puts a state there,
   // and a link already on the card is kept once. The look never moves back; a drop seen stays seen.
   "POST cards/(crd_[^/]+)": "set",
+  // A New card for an agent there: made while that machine is online or not at all. One held would land later in its
+  // Backlog, with the message it was made for never sent.
+  "POST cards": "now",
+  // The card is already on another machine: it leaves here now, or the person is told; a held one could drop an edit unseen.
+  "POST cards/(crd_[^/]+)/moved": "now",
   // The Board's bulk move (select mode): every card named to its column on that machine, every one or none.
   "POST cards/move": "set",
   "POST cards/seen": "set",
@@ -490,9 +495,6 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/swarm/add": "append",
   // Make this a swarm: the swarm and its one message to the agents, written once under its key, as Add an agent's.
   "POST threads/:id/swarm/start": "append",
-  // The ghost pane of a thread with two or more agents (inbox-ghost-route.ts), on another computer's thread: the
-  // person's words to the agents, or "looked at", as Swarm's pane.
-  "POST threads/:id/ghost": "now",
   // Ship it and its Stop (inbox-ship-it.ts) on another computer's thread: a press, sent while that computer is there.
   "POST threads/:id/ship-it": "now",
   // Send later (inbox-later.ts) on another computer's thread or agent: scheduled, changed or cancelled there now, or

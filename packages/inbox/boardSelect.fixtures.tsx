@@ -16,7 +16,7 @@ const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeo
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
-const CLAUDE: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' };
+export const CLAUDE: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' };
 export const OLD = '2026-10-20T09:00:00.000Z';
 export const LAPTOP = 'ibx_01JZ0000000000000000000000';
 
@@ -37,10 +37,12 @@ type Answer = Response | null;
 export const net = {
   stored: new Map<string, string>(),
   /** Every card write: `bulk` (cards/move) or `one` (cards/:id), its path, and what it asked. */
-  writes: [] as { kind: 'bulk' | 'one'; path: string; moves: { card: string; column: string }[] }[],
+  writes: [] as { kind: 'bulk' | 'one' | 'unsend'; path: string; moves: { card: string; column: string }[] }[],
   reads: [] as string[],
   bulk: null as null | ((moves: { card: string; column: string }[]) => Answer),
   one: null as null | ((id: string, column: string) => Answer),
+  /** Take back: null puts the card back in Todo. */
+  unsend: null as null | ((id: string) => Answer),
   /** The server's cards: the default answers move them here, and a read answers them. */
   cards: new Map<string, InboxCardWire>(),
   /** The Board's columns (board/boardColumns.tsx): each write to `/board/columns` or `/board/columns/place`, and what it saved. */
@@ -63,6 +65,7 @@ export function useBoardHarness() {
     net.reads = [];
     net.bulk = null;
     net.one = null;
+    net.unsend = null;
     net.cards = new Map(CARDS.map((c) => [c.id, c]));
     net.columnWrites = [];
     net.board = null;
@@ -84,7 +87,14 @@ export function useBoardHarness() {
       }
       const one = /^\/cards\/(crd_[^/]+)$/.exec(route);
       if (one && init?.method === 'POST') {
-        const column = (JSON.parse(String(init.body)) as { column: string }).column;
+        const { op, column } = JSON.parse(String(init.body)) as { op: string; column: string };
+        if (op === 'unsend') {
+          net.writes.push({ kind: 'unsend', path, moves: [] });
+          const back = net.unsend?.(one[1]!);
+          if (back) return back;
+          net.cards.set(one[1]!, { ...net.cards.get(one[1]!)!, sent: null, column: 'todo' });
+          return json({ card: net.cards.get(one[1]!) });
+        }
         net.writes.push({ kind: 'one', path, moves: [{ card: one[1]!, column }] });
         return net.one?.(one[1]!, column) ?? json({ card: moved(one[1]!, column) });
       }
@@ -157,7 +167,6 @@ export function draw(over: Partial<BoardPageProps> = {}): Drawn {
     onChanged: (changed) => void (changed && drawn.changed.push(('id' in changed ? [changed] : [...changed]).map((c) => `${c.id}:${c.column}`))),
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     onToast: (toast) => void drawn.toasts.push(toast),
     ...over,
   };

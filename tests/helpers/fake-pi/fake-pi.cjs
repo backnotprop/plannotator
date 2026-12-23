@@ -310,8 +310,14 @@ if (terminal) {
       process.exit(0);
     });
   }
-  // Up until the person quits, connected or not (the Inbox tool off: no bridge poll keeps it running).
-  setInterval(() => {}, 1 << 30);
+  // Up until the person quits, connected or not (the Inbox tool off: no bridge poll keeps it running), or the test's process is gone.
+  setInterval(() => {
+    try {
+      process.kill(Number(fs.readFileSync(path.join(STATE, "owner.pid"), "utf8")), 0);
+    } catch (e) {
+      if (e.code === "ESRCH") process.exit(0);
+    }
+  }, 1000);
 } else process.stdin.setEncoding("utf8");
 /**
  * Oh My Pi reads stdin from its start but holds every frame except a dialog's answer until its extensions'

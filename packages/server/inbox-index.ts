@@ -2,13 +2,17 @@
  * The saved index (`store-log/saved-index.ts`), written by a child of this binary at background priority: it reads
  * the store as this Inbox writes it (from the last index and the lines since, or every line) and writes the index, so
  * the Inbox's loop and memory never carry it. Written a minute after a start that read every line, once
- * `SAVE_SEQS` were written after the last one, and when the store has been quiet `QUIET_TICKS` minutes with
- * anything written since or its files compacted (`stale`: a swapped file is never read from an index). Never at stop: a restart replays the lines after the last one.
+ * `SAVE_SEQS` were written after the last one, when the store has been quiet `QUIET_TICKS` minutes with anything
+ * written since, and `AFTER_STALE_MS` after its files were compacted or a thread deleted (`stale`: a swapped file is
+ * never read from an index, so a restart before the next save reads every line). Never at stop: a restart replays the lines after the last one.
+ * And at once when an update is installed (`installed`): the child is the binary on disk, so the new version writes the
+ * index it will start from while this Inbox still runs. A restart before it is done reads every line, as without it.
  * One child at a time; after a save that fails, the next waits `RETRY_MS`, doubling each failure to `RETRY_MAX_MS`.
  */
 import { setPriority, constants as osConstants } from "node:os";
 import { childEnv } from "@plannotator/shared/child-env";
 import { InboxStore, type InboxIndexSave } from "@plannotator/shared/inbox/store";
+import { inboxSavedIndex } from "@plannotator/shared/inbox/store-log/saved-index-bun";
 import { updatePrepareInvocation } from "./auto-update";
 import { atBackgroundPriority } from "./update-stage";
 
@@ -16,6 +20,7 @@ import { atBackgroundPriority } from "./update-stage";
 export const INBOX_INDEX_COMMAND = "inbox-index";
 
 const AFTER_REBUILD_MS = 60_000;
+const AFTER_STALE_MS = 60_000;
 const SAVE_SEQS = 20_000;
 const QUIET_TICKS = 10;
 const RETRY_MS = 60_000;
@@ -27,12 +32,13 @@ export interface InboxIndexSavesOptions {
   run?: InboxIndexRun;
   invocation?: { binary: string; entry: string };
   afterRebuildMs?: number;
+  afterStaleMs?: number;
   log?: (event: string, data: Record<string, unknown>) => void;
   now?: () => number;
 }
 
-/** Start the saves; returns `tick` (call it each minute), `stale` (a file was compacted) and `stop` (a child running is killed). */
-export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "noteIndexWritten">, dataDir: string, options: InboxIndexSavesOptions = {}): { tick: () => void; stale: () => void; stop: () => void } {
+/** Start the saves; returns `tick` (call it each minute), `stale` (a file was compacted), `installed` (another version is on disk) and `stop` (a child running is killed). */
+export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "noteIndexWritten">, dataDir: string, options: InboxIndexSavesOptions = {}): { tick: () => void; stale: () => void; installed: () => void; stop: () => void } {
   const run = options.run ?? ((dir, signal) => runInChild(dir, signal, options.invocation ?? updatePrepareInvocation()));
   const now = options.now ?? Date.now;
   const abort = new AbortController();
@@ -42,6 +48,15 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
   let stale = false;
   let failures = 0;
   let retryAt = 0;
+  let soon: ReturnType<typeof setTimeout> | null = null;
+  const saveSoon = () => {
+    if (soon) clearTimeout(soon);
+    soon = setTimeout(() => {
+      soon = null;
+      void save();
+    }, options.afterStaleMs ?? AFTER_STALE_MS);
+    soon.unref?.();
+  };
   const failed = (wasStale: boolean) => {
     stale ||= wasStale;
     failures += 1;
@@ -66,6 +81,7 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
       options.log?.("index_save_failed", { error: String(error).slice(0, 200), failures });
     } finally {
       running = false;
+      if (stale && failures === 0 && !abort.signal.aborted) saveSoon();
     }
   };
   const first = store.indexStatus().restored ? null : setTimeout(() => void save(), options.afterRebuildMs ?? AFTER_REBUILD_MS);
@@ -79,10 +95,18 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
     },
     stale: () => {
       stale = true;
+      saveSoon();
+    },
+    installed: () => {
+      failures = 0;
+      retryAt = 0;
+      stale = true;
+      void save();
     },
     stop: () => {
       abort.abort();
       if (first) clearTimeout(first);
+      if (soon) clearTimeout(soon);
     },
   };
 }
@@ -113,6 +137,6 @@ async function runInChild(dataDir: string, signal: AbortSignal, invocation: { bi
 /** `plannotator inbox-index`: write the saved index of the Inbox named on stdin. */
 export async function runInboxIndexCommand(): Promise<number> {
   const { dataDir } = JSON.parse(await new Response(Bun.stdin.stream()).text()) as { dataDir: string };
-  process.stdout.write(JSON.stringify(InboxStore.saveIndexFromFiles(dataDir)));
+  process.stdout.write(JSON.stringify(InboxStore.saveIndexFromFiles(dataDir, inboxSavedIndex)));
   return 0;
 }

@@ -5,16 +5,18 @@
  * not run again, a session the person stopped or opened in Terminal stays theirs, a pickup is never picked up again by
  * itself (a crash loop sends the words at most once per cut), a failed pickup is not tried again by a later start, a
  * record skipped at a start is never picked up later, the pickup never loads the session while the last Inbox's process
- * of it still runs (and, when `ps` is missing or hangs, signals nothing and still goes on), and Windows keeps the reply. Against the fake `agy`,
+ * of it still runs (and, when `ps` is missing or hangs, signals nothing and still goes on). Against the fake `agy`,
  * `vibe-acp`, `muse` and `grok` (tests/helpers), never the real ones; the real launch engine and wake. No Inbox server is
  * started, and the osascript is a fake.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { pacedLook } from "../../tests/helpers/paced-look";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
 import { installFakeGrokLaunch } from "../../tests/helpers/fake-grok-launch";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
@@ -27,6 +29,7 @@ import { createInboxVibeWake } from "./inbox-vibe-wake";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
 
+const WINDOWS = process.platform === "win32";
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const undo of cleanup.splice(0).reverse()) await undo();
@@ -64,7 +67,7 @@ const VIBE = AGENTS[1]!;
 
 function setup(which: (typeof AGENTS)[number]) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-restart-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
@@ -78,9 +81,11 @@ function setup(which: (typeof AGENTS)[number]) {
   });
   const fake = which.install(join(root, "fake"), { turnMs: 100 });
   // Terminal "opens"; never the real one.
-  writeFileSync(join(fake.bin, "osascript"), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(fake.bin, "osascript"), 0o755);
-  const path = `${fake.bin}:/usr/bin:/bin`;
+  if (!WINDOWS) {
+    writeFileSync(join(fake.bin, "osascript"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(fake.bin, "osascript"), 0o755);
+  }
+  const path = fakeProgramPath(fake.bin);
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agent)
   });
@@ -89,14 +94,14 @@ function setup(which: (typeof AGENTS)[number]) {
   const clock = { ahead: 0 };
 
   /** One Inbox run: the launch engine and the agent's wake, on the same data dir as the runs before it. */
-  const inbox = (platform: NodeJS.Platform = process.platform) => {
+  const inbox = () => {
     const launch = createInboxLaunch({
       store,
       live: { runStateOf: () => null },
       dataDir,
       serverSession: "srv",
       homeDir: home,
-      platform,
+      platform: process.platform,
       loginEnv: async () => ({ HOME: home, PATH: path, VIBE_HOME: join(home, ".vibe"), PLANNOTATOR_TEST_SANDBOX: "1" }),
       ownEnv: () => ({ HOME: home, PATH: path }),
       installDirs: [],
@@ -135,10 +140,9 @@ function setup(which: (typeof AGENTS)[number]) {
     /** The person's reply, driven in as the Inbox's sweeps would (past a start's first minute). */
     const reply = async (rootId: string, words: string) => {
       const id = store.sendReply(rootId, { words, idempotency_key: words }).reply!.id;
+      const look = pacedLook(clock, () => (launch.sweep(true), void wake.sweep()));
       await until(`"${words}" went in`, () => {
-        clock.ahead += 31_000;
-        launch.sweep(true);
-        void wake.sweep();
+        look();
         return !!store.message(id)!.delivery && sent(words) > 0;
       });
     };
@@ -351,10 +355,11 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     await until("it went on again", () => t.goOns(cut.ref) === 2, 15_000);
     const again = ordered(cut.ref, stuck);
     expect(again.load).toBeGreaterThan(again.gone);
-    expect(again.why).toBe("SIGTERM");
+    expect(t.fake.alive(stuck)).toBe(false);
+    if (!WINDOWS) expect(again.why).toBe("SIGTERM");
   }, 40_000);
 
-  test("Open in Terminal cancels the pickup before its process exists and while it loads: no go-on, now or after a restart", async () => {
+  test.skipIf(WINDOWS)("Open in Terminal cancels the pickup before its process exists and while it loads: no go-on, now or after a restart", async () => {
     const t = setup(VIBE);
     const early = await t.send("Early SLOW job.");
     const loading = await t.send("Loading SLOW job.");
@@ -385,7 +390,7 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     ]);
   }, 60_000);
 
-  test("Open in Terminal after a failed pickup: the next reply goes in without the go-on, and no later start loads it", async () => {
+  test.skipIf(WINDOWS)("Open in Terminal after a failed pickup: the next reply goes in without the go-on, and no later start loads it", async () => {
     const t = setup(VIBE);
     const cut = await t.send("Cut SLOW job.");
     await t.first.exit();
@@ -437,23 +442,8 @@ describe("an Inbox restart during a turn of an ACP agent", () => {
     expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
   }, 40_000);
 
-  test("Windows: no pickup (the old process cannot be waited for); the person's reply continues it, and no later start picks it up", async () => {
-    const t = setup(VIBE);
-    const cut = await t.send("Cut SLOW job.");
-    const starts = t.fake.starts().length;
-    await t.first.exit();
-    const second = t.inbox("win32");
-    await Bun.sleep(1_500);
-    expect([t.fake.starts().length, t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([starts, 0, 0]);
-    expect((await second.launch.runOf(cut.root.id))?.state).not.toBe("failed");
-    await second.exit();
-    t.inbox();
-    await Bun.sleep(1_500);
-    expect([t.loadsOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([0, 0]);
-  }, 40_000);
-
   for (const how of ["missing", "hung"] as const) {
-    test(`\`ps\` ${how}: the pickup still goes on once, signals nothing, never freezes the Inbox, and later replies work`, async () => {
+    test.skipIf(WINDOWS)(`\`ps\` ${how}: the pickup still goes on once, signals nothing, never freezes the Inbox, and later replies work`, async () => {
       const t = setup(VIBE);
       const cut = await t.send("Cut SLOW job.");
       const left = await until("the turn's record", () => existsSync(cut.record) && readFileSync(cut.record, "utf8"));

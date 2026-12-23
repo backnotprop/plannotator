@@ -55,13 +55,9 @@ test.describe.configure({ mode: 'serial' });
 const funnel = (page: Page) => page.locator('.ib-lhead [data-list-filter]');
 const titleRow = (page: Page) => page.locator('[data-list-filter-menu] [data-list-filter-title]');
 const field = (page: Page) => page.locator('[data-title-filter-input]');
-/** The list's thread ids, top to bottom (Quiet's folded rows are not drawn). */
+/** The list's thread ids, top to bottom. */
 const listOrder = (page: Page) => page.locator('.ib-lbody [data-thread-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-thread-id')));
 const sorted = (ids: (string | null)[]) => [...ids].sort();
-/** Each band drawn and its count, "New since you looked 3". */
-const bands = (page: Page) =>
-  page.locator('.ib-lbody .ib-group[data-section-id]').evaluateAll((groups) => groups.map((g) => (g.querySelector('.ib-band')?.textContent ?? '').replace(/\s+/g, ' ').trim()));
-
 async function shot(page: Page, name: string) {
   // The menu's entrance, or the field's ease (200 ms), has played.
   await page.waitForTimeout(400);
@@ -146,7 +142,7 @@ test('the row closes the menu; the field eases in under the header, focused; the
   expect(await page.locator('[data-title-filter]').evaluate((el) => (el.previousElementSibling?.matches('[data-view-bar]') && el.previousElementSibling.previousElementSibling?.classList.contains('ib-lhead')) ?? false)).toBe(true);
   await expect(page.locator('.ib-lhead [data-title-filter]')).toHaveCount(0);
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
-  // The field sits above the first band, which moved down by the field's height only.
+  // The field sits above the rows, which moved down by the field's height only.
   const fieldBox = (await page.locator('[data-title-filter]').boundingBox())!;
   const bandBox = (await page.locator('.ib-lbody .ib-group[data-section-id]').first().boundingBox())!;
   expect(bandBox.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height - 1);
@@ -195,7 +191,7 @@ const release = (page: Page) =>
     }
   });
 
-test('typing narrows the list on every key, no Enter; band counts follow', async () => {
+test('typing narrows the list on every key, no Enter', async () => {
   const { page, ids } = world;
   // "p": the two rows that stop matching shrink and fade where they were (a copy each, never taken for a row).
   const caught = await typeAndCatch(page, 'p', 40);
@@ -207,9 +203,6 @@ test('typing narrows the list on every key, no Enter; band counts follow', async
   await expect.poll(async () => sorted(await listOrder(page))).toEqual(sorted([ids.trash, ids.invoice, ids.search, ids.history]));
   await page.keyboard.type('age');
   await expect.poll(async () => sorted(await listOrder(page))).toEqual(sorted([ids.trash, ids.search, ids.history]));
-  // Every band drawn counts only its matches: three rows in all.
-  const counts = (await bands(page)).map((words) => Number(/(\d+)$/.exec(words)?.[1] ?? 0));
-  expect(counts.reduce((a, b) => a + b, 0)).toBe(3);
   await pointerAway(page);
   await shot(page, '03-typing.png');
   expect(world.errors).toEqual([]);
@@ -264,16 +257,7 @@ test('a thread opened and closed, and a reload, keep the field and its words', a
   await expect.poll(async () => sorted(await listOrder(page))).toEqual(sorted([ids.trash, ids.search, ids.history]));
   await page.reload();
   await expect(field(page)).toHaveValue('page');
-  // The thread opened is read now, so the reload sorts it into Quiet, folded: two rows drawn, Quiet counts the third.
-  await expect.poll(async () => sorted(await listOrder(page))).toEqual(sorted([ids.trash, ids.history]));
-  const quiet = page.locator('.ib-lbody [data-section-id="quiet"] .ib-band');
-  await expect(quiet).toHaveAttribute('aria-expanded', 'false');
-  await expect(quiet.locator('.ib-n')).toHaveText(/^1(\D|$)/);
-  // Unfolded, the third match is there (and stays unfolded for the tests after this one).
-  await quiet.click();
-  await expect(quiet).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(async () => sorted(await listOrder(page))).toEqual(sorted([ids.trash, ids.search, ids.history]));
-  await expect(page.locator(`.ib-lbody [data-section-id="quiet"] [data-thread-id="${ids.search}"]`)).toBeVisible();
   expect(world.errors).toEqual([]);
 });
 

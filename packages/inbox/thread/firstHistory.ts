@@ -14,10 +14,10 @@ export function completeFold(fold: FoldState, thread: InboxThread): FoldState {
 }
 
 export function useFirstHistory(thread: InboxThread,
-  load: (() => Promise<unknown>) | undefined, needed: boolean, step: (index: number, all: boolean) => void) {
+  load: (() => Promise<unknown>) | undefined, needed: boolean, step: (index: number, all: boolean) => void, expand: () => void) {
   const partial = !!firstWindow(thread);
-  const pending = useRef<{ id: string; action?: 'step' | 'all' } | null>(null);
-  const ask = (action?: 'step' | 'all') => {
+  const pending = useRef<{ id: string; action?: 'expand' | 'step' | 'all' } | null>(null);
+  const ask = (action?: 'expand' | 'step' | 'all') => {
     if (!partial || !load) return;
     const id = thread.thread_id;
     if (pending.current?.id === id) {
@@ -36,7 +36,8 @@ export function useFirstHistory(thread: InboxThread,
     if (partial) return;
     const action = pending.current?.action;
     pending.current = null;
-    if (action) step(0, action === 'all');
+    if (action === 'expand') expand();
+    else if (action) step(0, action === 'all');
   });
   // Initial placement, image loads and the dock can all scroll the feed.
   // The first step is already local, so only an explicit action needs more.
@@ -44,6 +45,7 @@ export function useFirstHistory(thread: InboxThread,
     if (partial && needed) ask();
   }, [thread.thread_id, partial, needed]);
   return {
+    expand: () => partial ? ask('expand') : expand(),
     step(index: number, all: boolean, remaining: number) {
       if (partial && index === 0) {
         if (all || remaining < FOLD_STEP) return ask(all ? 'all' : 'step');

@@ -1,18 +1,19 @@
 /**
- * What this window tells the server for "Recent activity" (approval "inbox-recent-activity-filter"; the filter is
- * listFilterRecent.ts, the record shared's inbox/acted.ts). Only what no other write already says:
+ * What this window tells the server about the person's doing in a thread (approval "inbox-recent-activity-filter"; the
+ * "Recent activity" filter is listFilterRecent.ts, the record shared's inbox/acted.ts). Only what no other write says:
  *
  * - The person opened a thread: the opening look (`POST /seen`) says `opened` when the person chose the thread, so
- *   opening adds no request. Chosen: the route moved to that thread within `CHOSEN_MS` of the person's own click, tap
- *   or opening key in this window (a row, search, a star, a link in a message; `keyChooses`: Enter, Space, the list's
- *   arrows and Home / End, J / K), or of their click on a notification about it (notify.ts calls `gestured`). Typing
- *   is not: a key in the reply box or another field (Enter in a one-line field, search's, aside) never makes an
- *   agent's open land as the person's. Not chosen: a thread shown on load, or because an agent or a
- *   launch link opened it (no gesture here). The browser's user activation is not read: it lasts about 5 s, long
- *   enough for an agent's open after an unrelated click to pass as the person's.
- * - The person played a film or a recording in the open thread (a `play` with a gesture just before it): one
- *   `POST /threads/:id/acted`, at most once per thread per `PLAY_EVERY_MS`, and the window's own note
- *   (`noteActedHere`) until the list reads it back.
+ *   opening adds no request. Opening is a look, not an act: `opened` never sets "Recent activity" (it feeds the seen
+ *   state and the anonymous usage total), and this window marks no local recent act for it. Chosen: the route moved to
+ *   that thread within `CHOSEN_MS` of the person's own click, tap or opening key in this window (a row, search, a star,
+ *   a link in a message; `keyChooses`: Enter, Space, the list's arrows and Home / End, J / K), or of their click on a
+ *   notification about it (notify.ts calls `gestured`). Typing is not: a key in the reply box or another field (Enter
+ *   in a one-line field, search's, aside) never makes an agent's open land as the person's. Not chosen: a thread shown
+ *   on load, or because an agent or a launch link opened it (no gesture here). The browser's user activation is not
+ *   read: it lasts about 5 s, long enough for an agent's open after an unrelated click to pass as the person's.
+ * - The person played a film or a recording in the open thread (a `play` with a gesture just before it) — this is an
+ *   act, so it does feed Recent: one `POST /threads/:id/acted`, at most once per thread per `PLAY_EVERY_MS`, and the
+ *   window's own note (`noteActedHere`) until the list reads it back.
  *
  * Sends, picks, comments and drafts are already the server's records: nothing here for them.
  */
