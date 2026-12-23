@@ -15,6 +15,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxApiError, InboxHeldError } from '../api';
 import { createHeldPicks, heldPickLostWords, type HeldPick } from '../heldPicks';
 import { createPickQueue } from '../pickQueue';
+import { typedBack } from '../typedBack';
 import { saveOverConflicts } from '../pickConflict';
 import { createTypedSaves, isTypedChange, type TypedSavesTimers } from '../typedAnswers';
 
@@ -149,6 +150,7 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
         deps.onSaved(id, outcome.saved.questions);
         return true;
       } catch (cause) {
+        if (!newer(id)) void typedBack(cause, messageId, [answer?.other, answer?.note]);
         if (cause instanceof InboxHeldError) {
           // Held for the computer the thread lives on: it applies there, and the next answer goes on top of it.
           kept = true;

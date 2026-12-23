@@ -35,6 +35,7 @@ import { RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
 import { useMessageRefRepos } from '../messageRefRepo';
 import { InboxApiError, InboxHeldError, inboxApi, type OutboxView, type TagMode, type ThreadModel } from '../api';
 import { createHeldPicks, heldPickLostWords } from '../heldPicks';
+import { typedBack } from '../typedBack';
 import { ThreadSessions } from './ThreadSessions';
 import { useSuperLine, useSwarmAddLink, useSwarmParticipants, useSwarmReply, useThreadSwarm } from '../swarm/useThreadSwarm';
 import { snoozeBackAbove } from '../snoozeBack';
@@ -2442,6 +2443,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onQuestions(messageId, result.questions, stateKept);
         return true;
       } catch (cause) {
+        const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
+        if (!newer) void typedBack(cause, messageId, [answer?.other, answer?.note]);
         if (cause instanceof InboxHeldError) {
           kept = true;
           // Queued picks on one question apply there in order: the next one goes with the revision this one makes.
@@ -2451,7 +2454,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           settleHeldPicks(outboxNow.current);
           return true;
         }
-        const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
         // The agent replaced the question meanwhile: reading the thread again redraws it as Replaced. The words have
         // nowhere to go: the toast says so, and a Send stops at the stale guard, even with no answer saved on it.
         if (isSuperseded(cause)) {
