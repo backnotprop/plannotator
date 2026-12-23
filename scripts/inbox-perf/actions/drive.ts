@@ -210,6 +210,23 @@ export class World {
     await this.wait(`__look.drawn("dialog[data-search-palette] input")`);
     await this.rest();
   }
+  /** The search index is built: what a search costs once the Inbox has been searched before. */
+  async indexReady() {
+    for (let i = 0; i < 200; i++) {
+      const answer = (await (await fetch(`${this.origin}/api/inbox/search?q=queue`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { indexing?: boolean };
+      if (!answer.indexing) return;
+      await sleep(100);
+    }
+    throw new Error("getting ready: the search index was not built in 20 s");
+  }
+  /** Search is open with all of "queue" but its last letter; `settled`: and its answer is there. */
+  async typeAllButOne(settled = true) {
+    await this.openSearch();
+    await this.page.keyboard.type("queu", { delay: 60 });
+    if (settled) await this.rest(400, 8_000);
+    await this.page.evaluate(`window.__was = document.querySelector("dialog[data-search-palette]").innerText`);
+  }
+  arrive = () => this.say({ project_path: this.job.project, subject: "Queue is drained", body: "The queue is empty again.", agent_session: `ses_arrive_${this.job.round}` });
   async openMany(n: number) {
     const rows = await this.page.evaluate<string[]>(`[...document.querySelectorAll(".ib-lbody [data-thread-id]")].slice(12, ${12 + n}).map((el) => el.dataset.threadId)`);
     for (const id of rows) await this.go(`#thread=${id}`, `section.ib-pane[data-thread-id="${id}"]`);

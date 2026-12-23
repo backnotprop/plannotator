@@ -2,7 +2,7 @@
  * What a person does in the Inbox, timed on one or more builds in turn on this machine: README.md, "Actions".
  *
  *   bun scripts/inbox-perf/actions/run.ts --out <new folder> [--build label=<checkout>]... [--engine chromium|webkit] [--size computer|phone] [--slow 1]
- *     [--rounds 10] [--only send,open-heavy] [--trace [--invalidations]] [--try name=<script.js>]... [--delay '<path>:<ms>'] [--prove]
+ *     [--rounds 10] [--only send,open-heavy] [--trace [--invalidations]] [--try name=<script.js>]... [--delay '<path>:<ms>'] [--linked] [--prove]
  *
  * Each checkout is installed and has apps/inbox built. Every round starts each build's Inbox on its own fresh copy of one
  * world, so a thread sent to, archived or read in one round is as it was in the next. Prints the table, and writes
@@ -43,10 +43,10 @@ job.project = manifest.projects.find((p) => p.exists)!.root;
 writeFileSync(join(manifest.dataDir, "config.json"), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxScheduledThreads: false, inboxBoard: true, inboxBoardIntro: { shownAt: "2026-10-01T10:00:00.000Z" } }));
 markTourDecided(manifest.dataDir);
 
-async function serve(label: string, checkout: string, round: number) {
+async function serve(label: string, checkout: string, round: number, from = manifest.dataDir) {
   const home = join(scratch, `${label}-${round}`);
   const dataDir = join(home, "data");
-  cpSync(manifest.dataDir, dataDir, { recursive: true });
+  cpSync(from, dataDir, { recursive: true });
   refuseRealDataDir(dataDir, "scripts/inbox-perf/actions/run.ts");
   for (const dir of ["home", "bin", "gh", "xdg", "codex"]) mkdirSync(join(home, dir), { recursive: true });
   symlinkSync(process.execPath, join(home, "bin", "bun"));
@@ -80,12 +80,38 @@ async function serve(label: string, checkout: string, round: number) {
   return { label, origin, stop: async () => { agents.abort(); proc.kill("SIGTERM"); await Promise.race([proc.exited, Bun.sleep(5_000)]); if (proc.exitCode === null) proc.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); } };
 }
 
+/** A second Inbox per build, with 200 threads of its own, linked to it as a person's other computer is. */
+async function linkOther(up: { label: string; origin: string }[], round: number) {
+  other ??= await seedPerfInbox({ out: join(scratch, "other"), preset: "small", launched: 0.4 });
+  const post = async (url: string, body: object) => {
+    const response = await fetch(url, { method: "POST", body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(`${url}: ${response.status} ${(await response.text()).slice(0, 300)}`);
+    return (await response.json()) as { link: string };
+  };
+  const out = [];
+  for (const { label, origin } of up) {
+    const b = await serve(`${label}-other`, builds.find((x) => x.label === label)!.checkout, round, other.dataDir);
+    out.push(b);
+    const { link } = await post(`${b.origin}/api/inbox/machines/offer`, {});
+    await post(`${origin}/api/inbox/machines/link`, { link, address: b.origin, one_way: true });
+    for (let i = 0; ; i++) {
+      const machines = (await (await fetch(`${origin}/api/inbox/machines`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { machines: { self?: boolean; online?: boolean }[] };
+      if (machines.machines.some((m) => !m.self && m.online)) break;
+      if (i > 200) throw new Error(`${label}: the linked computer did not come online`);
+      await Bun.sleep(100);
+    }
+  }
+  return out;
+}
+let other: Awaited<ReturnType<typeof seedPerfInbox>> | undefined;
+
 try {
   const rounds = Number(flag("--rounds") ?? 10);
   const first = Number(flag("--first-round") ?? 0);
   for (let round = first; round < first + rounds; round++) {
     const up = [];
     for (const { label, checkout } of builds) up.push(await serve(label, checkout, round));
+    const linked = args.includes("--linked") ? await linkOther(up, round) : [];
     if (round === first) for (const { label, origin } of up) {
       const bytes = (await (await fetch(`${origin}/api/inbox/threads/${job.threads.heavy}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).arrayBuffer()).byteLength;
       const rows = (await (await fetch(`${origin}/api/inbox/threads?archived=exclude&snoozed=exclude`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { sections: { threads: unknown[] }[] };
@@ -95,7 +121,7 @@ try {
     }
     const child = Bun.spawn([Bun.which("node")!, "--no-warnings", join(import.meta.dir, args.includes("--prove") ? "prove.ts" : "drive.ts")], { stdin: new TextEncoder().encode(JSON.stringify({ ...job, round, builds: up.map(({ label, origin }) => ({ label, origin })) })), stdout: "inherit", stderr: "inherit" });
     const code = await child.exited;
-    for (const one of up) await one.stop();
+    for (const one of [...up, ...linked]) await one.stop();
     if (code !== 0) throw new Error(`the ${job.engine} run failed`);
   }
   if (!args.includes("--prove")) {
