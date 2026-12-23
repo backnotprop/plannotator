@@ -127,6 +127,34 @@ test('a card goes to an agent on another computer, both ways, and to nobody else
   }
 });
 
+test('a second agent is pointed to the thread of the one before, and can read it from its own computer, both ways', async ({ browser }) => {
+  test.setTimeout(400_000);
+  const TITLE = 'Berths by arrival';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [TITLE]));
+  const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' });
+  await ready(studio, laptop);
+  await link(studio, laptop);
+  const pages = new Map([[studio, await wide(browser, studio)], [laptop, await wide(browser, laptop)]]);
+  const [here, there] = [await live(studio, IMPORT), await live(laptop, TIDES)];
+  let before: { thread: string; name: string } | null = null;
+  let from = studio;
+  for (const [on, one, agent, name] of [[studio, IMPORT, here, 'Claude Code'], [laptop, TIDES, there, 'Codex'], [studio, IMPORT, here, 'Claude Code']] as const) {
+    const page = pages.get(from)!;
+    await open(page, from, TITLE);
+    await choosing(page, one, on, from);
+    await row(page, one).click();
+    await expect.poll(async () => (await only(on, TITLE)).sent?.to.session, { timeout: 30_000 }).toBe(one.session);
+    const { thread_id } = (await only(on, TITLE)).sent!;
+    await expect.poll(() => agent.got.get(thread_id) ?? '', { timeout: 30_000 }).toContain(TITLE);
+    const line = agent.got.get(thread_id)!.split('\n').find((text) => text.includes('had this card before you'));
+    expect(line).toBe(before ? `${before.name} had this card before you. Read its thread first (${before.thread}) and go on from what it did.` : undefined);
+    if (before) expect(cli(on, 'call', 'read_thread', JSON.stringify({ thread_id: before.thread }))).toContain(`Please start on “${TITLE}”`);
+    expect(await agent.deliver(thread_id)).toBe(200);
+    before = { thread: thread_id, name };
+    from = on;
+  }
+});
+
 test('taken back it is in its column and the agent has nothing; a take back that races the pickup leaves one of the two', async ({ browser }) => {
   test.setTimeout(400_000);
   const BACK = 'Payouts by week';
