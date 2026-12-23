@@ -353,6 +353,8 @@ export function ThreadMore(
     /** Details (parts/ThreadDetails.tsx): what the thread's top no longer says, one press away above Archive. */
     details?: ThreadDetailsProps;
     /** The coordinator keeps space for the active tab and its neighbors. */
+    /** Search this thread, where the bar has no room for its button. */
+    find?: () => void;
     chatActions?: {
       steps?: WorkerSteps;
       artifacts: { label: string; open: () => void } | null;
@@ -641,6 +643,12 @@ export function ThreadMore(
                 {props.chatActions?.artifacts && (
                   <Menu.Item className="ib-pmi" label={props.chatActions.artifacts.label} onClick={props.chatActions.artifacts.open}>
                     <Icon name="artifacts" size={15} />{props.chatActions.artifacts.label}
+                  </Menu.Item>
+                )}
+                {props.find && (
+                  <Menu.Item className="ib-pmi" label="Search this thread" onClick={() => { toField.current = true; props.find?.(); }} data-thread-find-item="">
+                    <Icon name="search" size={15} />
+                    Search this thread
                   </Menu.Item>
                 )}
                 {phone && <PaneMenuItem trigger={ref} />}

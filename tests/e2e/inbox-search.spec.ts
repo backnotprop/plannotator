@@ -716,21 +716,3 @@ test('a phone, from a project list: a result keeps the project, and ‹ is the b
     await phone.close();
   }
 });
-
-test('Search this thread opens the exact message without leaving the thread', async () => {
-  await page.goto(`${url}/#thread=${world.threads.retry}`);
-  await page.getByRole('button', { name: 'Search this thread', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Search this thread', exact: true });
-  const field = dialog.getByRole('searchbox', { name: 'Search messages in this thread' });
-  await expect(field).toBeFocused();
-  await field.fill('rate limit');
-  await expect(dialog.getByRole('status')).toHaveText('1 matching message');
-  await dialog.getByRole('button', { name: /rate limit/ }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.locator(`[data-message-article="${world.retryBudget}"]`)).toBeFocused();
-  await expect.poll(() => page.evaluate(() => window.location.hash)).toContain(`thread=${world.threads.retry}`);
-  await expect.poll(() => page.evaluate(() => {
-    const h = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get('ib-search-hit');
-    return h ? [...h].map((range) => range.toString().toLowerCase()) : [];
-  })).toEqual(expect.arrayContaining(['rate', 'limit']));
-});

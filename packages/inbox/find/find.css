@@ -1,0 +1,21 @@
+::highlight(ib-find) { background-color: color-mix(in oklch, var(--primary) 22%, transparent); }
+::highlight(ib-find-now) { background-color: color-mix(in oklch, var(--primary) 52%, transparent); color: var(--foreground); }
+
+.pn-inbox .ib-find { flex: none; display: flex; align-items: center; width: 380px; height: 34px; padding: 0 2px 0 10px; border-radius: 9px; background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--foreground); }
+.pn-inbox .ib-find > svg.ib-ic { flex: none; color: var(--muted-foreground); }
+.pn-inbox .ib-find > input { flex: 1; min-width: 0; height: 100%; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); }
+.pn-inbox .ib-find > input:focus-visible { outline: none; }
+.ib-find > input::placeholder { color: var(--muted-foreground); }
+.ib-find-n { flex: none; min-width: 72px; padding-right: 6px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pn-inbox .ib-find > .ib-iconbtn:disabled { opacity: 0.4; }
+
+.pn-inbox .ib-phead[data-find-whole] > :not(.ib-find) { display: none; }
+.pn-inbox .ib-phead[data-find-whole] > .ib-find { flex: 1; width: auto; min-width: 0; }
+
+.pn-inbox .ib-find[data-find-floating] { position: absolute; top: 8px; right: 16px; z-index: 4; width: min(380px, calc(100% - 32px)); background: var(--popover); box-shadow: 0 0 0 1px var(--border), 0 8px 24px -8px oklch(0 0 0 / 0.35); }
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .pn-inbox .ib-find { height: 44px; padding: 0 0 0 14px; }
+  .pn-inbox .ib-phead > .ib-find { background: none; }
+  .pn-inbox .ib-find > input { font-size: 16px; }
+}

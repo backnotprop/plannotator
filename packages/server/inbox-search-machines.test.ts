@@ -191,6 +191,7 @@ test("thread search scopes before paging and goes to the exact owner in both dir
     const next = await get(base, `${url}&q=zebracorn&limit=1&sort=newest&offset=1`);
     for (const page of [first, next]) {
       expect(page.thread).toBe(target.thread);
+      expect(page.hits).toEqual(target.messages);
       expect(page.totals).toMatchObject({ messages: 2, threads: 0, projects: 0, files: 0 });
       expect(page.groups.messages[0].thread_id).toBe(target.thread);
     }

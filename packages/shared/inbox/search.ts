@@ -40,6 +40,7 @@ import {
   inboxSearchRanges,
   inboxSearchSnippet,
   parseInboxSearchQuery,
+  type InboxSearchParsedQuery,
   scanInboxSearchTokens,
   tokenizeInboxSearchText,
   INBOX_SEARCH_BROWSE_LIMIT,
@@ -1305,15 +1306,7 @@ export class InboxSearchIndex {
         const doc = this.docs[hit.doc]!;
         const admitted = admit(doc);
         if (!admitted) continue;
-        // The message index also contains author names and structured cards. In a thread search
-        // require the query in the actual body, before counting or paging.
-        if (query.thread) {
-          const field = this.fieldsOf(doc)?.other[0];
-          if (!field || typeof field === "string") continue;
-          const tokens = tokenizeInboxSearchText(inboxSearchBodyText(field.body)).map(({ token }) => token);
-          if (!terms.every((term, i) => tokens.some((token) => parsed.prefixLast && i === terms.length - 1 ? token.startsWith(term) : token === term))) continue;
-          if (!inboxSearchPhrasesHold([inboxSearchBlockText(field.body)], parsed.exact)) continue;
-        }
+        if (query.thread && !this.saysInThread(doc, parsed)) continue;
         const held = reader === "agent" && doc.type === "message" && doc.from === "me" ? this.heldBody(doc.ref) : null;
         if (held !== null && inboxSearchMarksFound(replyWordsMarkdown(held), parsed.marks) < parsed.marks.length) continue;
         const archived = admitted.facts?.archived ?? false;
@@ -1352,7 +1345,28 @@ export class InboxSearchIndex {
       answer[id] = rows;
       scores[id] = ranks;
     }
-    return { ...base, took_ms: this.now() - started, totals, groups: answer, recent: null, ...(query.scores ? { scores } : {}) };
+    const hits = query.thread ? groups.messages.map(({ doc }) => this.docs[doc]!).sort((a, b) => a.at - b.at).map((doc) => doc.ref) : null;
+    return { ...base, took_ms: this.now() - started, totals, groups: answer, recent: null, ...(query.scores ? { scores } : {}), ...(hits ? { hits } : {}) };
+  }
+
+  /** Whether the message itself, not only its author's name, holds the query. */
+  private saysInThread(doc: Doc, parsed: InboxSearchParsedQuery): boolean {
+    if (parsed.exact.length === 0) {
+      const author = this.store.message(doc.ref)?.author;
+      if (!author || isPersonAuthor(author)) return !!author;
+      const last = parsed.terms.length - 1;
+      const name = tokenizeInboxSearchText(inboxAgentName(author));
+      if (!name.some(({ token }) => parsed.terms.some((term, i) => (parsed.prefixLast && i === last ? token.startsWith(term) : token === term)))) return true;
+    }
+    const fields = this.fieldsOf(doc)?.other ?? [];
+    const said = doc.from === "agent" ? fields.slice(0, -1) : fields;
+    const texts = said.map((field) => (typeof field === "string" ? field : inboxSearchBlockText(field.body)));
+    return inboxSearchPhrasesHold(texts, parsed.exact) && this.holdsTerms(texts, parsed);
+  }
+
+  private holdsTerms(texts: readonly string[], { terms, prefixLast }: InboxSearchParsedQuery): boolean {
+    const tokens = texts.flatMap((text) => tokenizeInboxSearchText(text).map(({ token }) => token));
+    return terms.every((term, i) => tokens.some((token) => (prefixLast && i === terms.length - 1 ? token.startsWith(term) : token === term)));
   }
 
   /** The threads the person looked at last (`person_seen_seq`), newest look first. */

@@ -1,0 +1,334 @@
+/**
+ * Search in the open thread, against the compiled binary: the count over the whole thread, a hit inside a folded message
+ * opened and marked, back to the same place when closed, a thread on a linked computer in both directions, an older
+ * computer that ignores the thread (what is loaded is searched), a phone, and what typing costs in 1,000 messages.
+ *
+ * Pictures and numbers.json land in .local/proof/find-in-thread. Build the binary first (see inbox.spec.ts).
+ */
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { NO_BROWSER } from '../helpers/no-browser';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const proof = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'find-in-thread');
+const WIDE = { width: 1900, height: 1100 };
+const LONG = 1000;
+
+interface Inbox { root: string; env: Record<string, string>; url: string; id: string }
+interface Seeded { thread: string; messages: string[] }
+
+let here: Inbox;
+let other: Inbox;
+let context: BrowserContext;
+let page: Page;
+let checkout: Seeded;
+let far: Seeded;
+let long: Seeded;
+const agents: SimAgent[] = [];
+const numbers: Record<string, unknown> = {};
+
+const json = async <T>(url: string, init?: RequestInit): Promise<T> => (await (await fetch(url, init)).json()) as T;
+
+async function inbox(name: string): Promise<Inbox> {
+  const root = inboxScratch(`plannotator-find-${name}-`);
+  const env = {
+    PATH: '/usr/bin:/bin', HOME: root, PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER,
+    PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+  };
+  const run = spawnSync(binary, ['inbox', '--background'], { env, cwd: root, encoding: 'utf8', timeout: 60_000 });
+  rememberInboxOf(env.PLANNOTATOR_DATA_DIR);
+  expect(run.status, run.stderr).toBe(0);
+  const url = new URL(run.stdout.trim()).origin;
+  return { root, env, url, id: (await json<{ inbox_id: string }>(`${url}/api/inbox/health`)).inbox_id };
+}
+
+async function seed(at: Inbox, project: string, subject: string, bodies: readonly string[]): Promise<Seeded> {
+  const agent = await SimAgent.connect({ binary, env: at.env, name: 'Claude Code', host: 'claude-code', cwd: at.root });
+  agents.push(agent);
+  const path = scratchProject(join(at.root, 'code'), project);
+  const messages: string[] = [];
+  let thread = '';
+  for (const [i, body] of bodies.entries()) {
+    const sent = await agent.send({ project_path: path, thread: subject, subject: i === 0 ? subject : undefined, body });
+    messages.push(sent.message_id as string);
+    thread ||= sent.thread_id as string;
+  }
+  const { serverSession } = await json<{ serverSession: string }>(`${at.url}/api/inbox/health`);
+  await fetch(`${at.url}/api/inbox/threads/${thread}/seen`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession }) });
+  return { thread, messages };
+}
+
+const TOPICS = [
+  'The summary card now sits beside the form on a wide window and under it on a phone.',
+  'The Pay button says what it costs, tax included, as soon as the address is known.',
+  'I moved the card fields into the provider’s own frame, so no card number ever reaches our server.',
+  'The coupon field stays closed until someone asks for it. It opened on every visit before.',
+  'Shipping options load once the postcode is complete, and the old ones stay until the new ones are here.',
+  'The order email repeats the delivery window in the customer’s own time zone.',
+];
+const STORY = Array.from({ length: 46 }, (_, i) => {
+  const body = `Step ${i + 1}. ${TOPICS[i % TOPICS.length]}\n\n- checked on a small phone and a wide window\n- the tests for this step pass`;
+  if (i === 6) return `Step 7. About the rollout.\n\nThe new checkout goes to 5% of visitors first. If the error rate stays under 0.2% for a day, it goes to everyone.\n\n1. Turn on the flag \`checkout_v2\` for 5%\n2. Watch the payment errors for 24 hours\n3. Finish the rollout, or turn the flag off again`;
+  if (i === 19) return `${body}\n\nNothing here blocks the rollout.`;
+  if (i === 33) return `${body}\n\n\`\`\`ts\nexport const rollout = { flag: 'checkout_v2', share: 0.05 };\n\`\`\``;
+  if (i === 45) return `Step 46. Everything is in place.\n\nThe rollout can start on Monday morning. I will watch the payment errors and write here if anything moves.`;
+  return body;
+});
+
+const field = (p: Page) => p.getByRole('textbox', { name: 'Search this thread' });
+const count = (p: Page) => p.locator('[data-thread-find] [role="status"]');
+const article = (p: Page, id: string) => p.locator(`[data-message-article="${id}"]`);
+const scrollTop = (p: Page) => p.locator('.ib-pbody').evaluate((body) => body.scrollTop);
+const marked = (p: Page, name: string) => p.evaluate((key) => [...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get(key) ?? [])].map((range) => range.toString().toLowerCase()), name);
+const wordInView = (p: Page) => p.evaluate(() => {
+  const [range] = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('ib-find-now') ?? [];
+  const word = range?.getBoundingClientRect();
+  const view = document.querySelector('.ib-pbody')!.getBoundingClientRect();
+  return !!word && word.height > 0 && word.top >= view.top && word.bottom <= view.bottom;
+});
+
+async function open(p: Page, thread: string): Promise<void> {
+  await p.goto(`${here.url}/#thread=${thread}`);
+  await expect(p.locator('.ib-pbody [data-message-article]').first()).toBeVisible();
+  await p.waitForTimeout(900);
+}
+
+async function dress(c: BrowserContext): Promise<void> {
+  await c.addCookies(['plannotator-theme=dark', 'plannotator-color-theme=plannotator', 'plannotator-inbox-sidebar-open=false'].map((pair) => ({ name: pair.split('=')[0]!, value: pair.split('=')[1]!, url: here.url })));
+  await c.addInitScript(() => localStorage.setItem('plannotator-inbox-sidebar-open', 'false'));
+}
+
+const shot = (p: Page, name: string) => p.screenshot({ path: join(proof, `${name}.png`) });
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(420_000);
+  mkdirSync(proof, { recursive: true });
+  here = await inbox('Studio');
+  other = await inbox('MacBook');
+  checkout = await seed(here, 'storefront', 'Checkout redesign, step by step', STORY);
+  far = await seed(other, 'billing', 'Billing move, step by step', STORY);
+  long = await seed(here, 'warehouse', 'A thousand small steps', Array.from({ length: LONG }, (_, i) => `${STORY[i % 45]}\n\nPart ${i + 1} of the long road${i % 10 === 3 ? ', near the harbour' : ''}.`));
+  const offer = await json<{ link: string }>(`${other.url}/api/inbox/machines/offer`, { method: 'POST', body: '{}' });
+  const linked = await fetch(`${here.url}/api/inbox/machines/link`, { method: 'POST', body: JSON.stringify({ link: offer.link, address: other.url, back: here.url }) });
+  expect(linked.status).toBe(201);
+  await expect.poll(async () => JSON.stringify(await json(`${here.url}/api/inbox/threads?machines=1`)).includes(far.thread), { timeout: 20_000 }).toBe(true);
+  context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark' });
+  await dress(context);
+  page = await context.newPage();
+});
+
+test.afterAll(async () => {
+  writeFileSync(join(proof, 'numbers.json'), JSON.stringify(numbers, null, 2));
+  await Promise.all(agents.map((agent) => agent.close().catch(() => {})));
+  await context?.close();
+  await removeInboxScratch();
+});
+
+test('today: the open thread', async () => {
+  await open(page, checkout.thread);
+  await shot(page, process.env.FIND_TODAY ? '1-today' : '1b-closed');
+});
+
+test('counts the whole thread, opens the folded message, marks the word, and goes back when closed', async () => {
+  test.skip(!!process.env.FIND_TODAY);
+  await open(page, checkout.thread);
+  const before = await scrollTop(page);
+  const folded = await page.locator('[data-message-article][data-folded]').count();
+  const box = () => page.locator('.ib-phead').boundingBox();
+  const [head, first] = [await box(), await page.locator('.ib-pbody').boundingBox()];
+  const target = checkout.messages[6]!;
+  await expect(article(page, target)).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Search this thread' }).click();
+  await expect(field(page)).toBeFocused();
+  expect(await box()).toEqual(head);
+  expect(await page.locator('.ib-pbody').boundingBox()).toEqual(first);
+  expect(await scrollTop(page)).toBe(before);
+
+  await page.keyboard.type('rollout', { delay: 40 });
+  await expect(count(page)).toHaveText('4 of 4');
+  await expect.poll(() => marked(page, 'ib-find-now')).toEqual(['rollout']);
+  await shot(page, '2-open-with-hits');
+
+  await page.keyboard.press('Enter');
+  await expect(count(page)).toHaveText('1 of 4');
+  await expect(article(page, target)).toBeVisible();
+  await expect(article(page, target)).not.toHaveAttribute('data-folded');
+  await expect.poll(() => marked(page, 'ib-find-now')).toEqual(['rollout', 'rollout']);
+  await expect.poll(() => wordInView(page)).toBe(true);
+  await expect(field(page)).toBeFocused();
+  await page.waitForTimeout(300);
+  await shot(page, '3-hit-in-a-folded-message');
+
+  await page.getByRole('button', { name: 'Next match' }).click();
+  await expect(count(page)).toHaveText('2 of 4');
+  await page.getByRole('button', { name: 'Previous match' }).click();
+  await expect(count(page)).toHaveText('1 of 4');
+  await field(page).press('Escape');
+  await expect(field(page)).toHaveCount(0);
+  await expect.poll(() => scrollTop(page)).toBe(before);
+  expect(await page.locator('[data-message-article][data-folded]').count()).toBe(folded);
+  await expect(article(page, target)).toHaveCount(0);
+  expect(await marked(page, 'ib-find-now')).toEqual([]);
+  await expect(page.getByRole('button', { name: 'Search this thread' })).toBeFocused();
+  await expect(page.locator('section.ib-pane')).toBeVisible();
+});
+
+test('a click in the message found keeps the person there; the agent’s name is no match; nothing found says so', async () => {
+  test.skip(!!process.env.FIND_TODAY);
+  await open(page, checkout.thread);
+  await page.getByRole('button', { name: 'Search this thread' }).click();
+  await field(page).fill('checkout_v2');
+  await expect(count(page)).toHaveText('2 of 2');
+  await field(page).press('Shift+Enter');
+  await field(page).press('Shift+Enter');
+  await expect(count(page)).toHaveText('1 of 2');
+  const target = article(page, checkout.messages[6]!);
+  await expect(target).toBeVisible();
+  await target.locator('p').first().click();
+  const there = await scrollTop(page);
+  await field(page).fill('claude');
+  await expect(count(page)).toHaveText('No matches');
+  await expect(page.getByRole('button', { name: 'Next match' })).toBeDisabled();
+  await shot(page, '4-nothing-found');
+  await page.getByRole('button', { name: 'Close search' }).click();
+  await expect(target).toBeVisible();
+  expect(await scrollTop(page)).toBe(there);
+});
+
+test('a thread on a linked computer reads the same, and an older one is searched in what is loaded', async () => {
+  test.skip(!!process.env.FIND_TODAY);
+  await page.goto(here.url);
+  await page.locator(`.ib-lbody [data-thread-id="${far.thread}"]`).click();
+  await expect(page.locator('.ib-pbody [data-message-article]').first()).toBeVisible();
+  await page.waitForTimeout(900);
+  const asked: string[] = [];
+  page.on('request', (request) => { if (request.url().includes('/search?')) asked.push(new URL(request.url()).pathname); });
+  const search = async () => {
+    await page.getByRole('button', { name: 'Search this thread' }).click();
+    await field(page).fill('rollout');
+    await expect(count(page)).toHaveText('4 of 4');
+    await field(page).press('Enter');
+    await field(page).press('Enter');
+    await expect(article(page, far.messages[6]!)).toBeVisible();
+  };
+  await search();
+  expect(asked[0]).toBe(`/api/inbox/m/${other.id}/search`);
+  await field(page).press('Escape');
+  await page.route('**/search?*', async (route) => {
+    const answer = (await (await route.fetch()).json()) as Record<string, unknown>;
+    delete answer.thread;
+    delete answer.hits;
+    await route.fulfill({ json: answer });
+  });
+  await search();
+  await field(page).press('Escape');
+  await page.unroute('**/search?*');
+});
+
+test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ browser }) => {
+  test.skip(!!process.env.FIND_TODAY);
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  await dress(phone);
+  const p = await phone.newPage();
+  await open(p, checkout.thread);
+  await p.locator('[data-thread-more]').tap();
+  await p.getByRole('menuitem', { name: 'Search this thread' }).tap();
+  await expect(field(p)).toBeFocused();
+  await p.keyboard.type('rollout');
+  await expect(count(p)).toHaveText('4 of 4');
+  await p.getByRole('button', { name: 'Next match' }).tap();
+  await expect(count(p)).toHaveText('1 of 4');
+  await expect.poll(() => wordInView(p)).toBe(true);
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await p.waitForTimeout(300);
+  await shot(p, '5-phone');
+  await p.getByRole('button', { name: 'Close search' }).tap();
+  await expect(field(p)).toHaveCount(0);
+  await expect(p.locator('[data-thread-more]')).toBeVisible();
+  await phone.close();
+});
+
+test('1,000 messages: typing never waits for the search', async () => {
+  test.skip(!!process.env.FIND_TODAY);
+  test.setTimeout(240_000);
+  const measure = async (name: string) => {
+    await page.evaluate(() => {
+      const w = window as unknown as { keys: number[]; tasks: { at: number; ms: number }[]; counted: number; watch: PerformanceObserver[] };
+      Object.assign(w, { keys: [], tasks: [], counted: 0 });
+      const keys = new PerformanceObserver((list) => list.getEntries().forEach((e) => { if (e.name === 'keydown') w.keys.push(e.duration); }));
+      keys.observe({ type: 'event', durationThreshold: 16 } as PerformanceObserverInit);
+      const tasks = new PerformanceObserver((list) => list.getEntries().forEach((e) => w.tasks.push({ at: Math.round(e.startTime), ms: Math.round(e.duration) })));
+      tasks.observe({ type: 'longtask' });
+      w.watch = [keys, tasks];
+    });
+    await page.getByRole('button', { name: 'Search this thread' }).click();
+    await page.keyboard.type('harbour', { delay: 90 });
+    const typed = await page.evaluate(() => performance.now());
+    await expect(count(page)).toHaveText('100 of 100');
+    const counted = await page.evaluate(() => performance.now());
+    await page.waitForTimeout(700);
+    const steps: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      steps.push(await page.evaluate(async () => {
+        const start = performance.now();
+        document.querySelector<HTMLButtonElement>('[aria-label="Previous match"]')!.click();
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return Math.round(performance.now() - start);
+      }));
+      await page.waitForTimeout(150);
+    }
+    await expect.poll(() => wordInView(page)).toBe(true);
+    const seen = await page.evaluate(() => {
+      const w = window as unknown as { keys: number[]; tasks: { at: number; ms: number }[]; watch: PerformanceObserver[] };
+      w.watch.forEach((o) => o.disconnect());
+      return { keys: w.keys, tasks: w.tasks };
+    });
+    numbers[name] = {
+      keysOver16ms: seen.keys, longTasksWhileTyping: seen.tasks.filter(({ at }) => at < typed), longTasksAfter: seen.tasks.filter(({ at }) => at >= typed),
+      lastKeyToCountMs: Math.round(counted - typed), stepMs: steps, drawn: await page.locator('[data-message-article]').count(),
+    };
+    await field(page).press('Escape');
+  };
+  await open(page, long.thread);
+  await measure('folded');
+  await page.locator('[data-expand-all]').click();
+  await expect.poll(() => page.locator('[data-message-article]:not([data-folded])').count(), { timeout: 60_000 }).toBe(LONG);
+  await page.waitForTimeout(2000);
+  await measure('allOpen');
+  const took: Record<string, number[]> = {};
+  for (const q of ['harbour', 'the', '"long road"']) {
+    took[q] = [];
+    for (let i = 0; i < 5; i++) took[q]!.push((await json<{ took_ms: number }>(`${here.url}/api/inbox/search?thread=${long.thread}&limit=1&q=${encodeURIComponent(q)}`)).took_ms);
+  }
+  numbers.serverMs = took;
+  const keys = (numbers.allOpen as { longTasksWhileTyping: { ms: number }[] }).longTasksWhileTyping;
+  expect(Math.max(0, ...keys.map(({ ms }) => ms))).toBeLessThan(100);
+});
+
+test('a recording', async ({ browser }) => {
+  test.skip(!!process.env.FIND_TODAY);
+  const film = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', recordVideo: { dir: join(proof, 'film'), size: WIDE } });
+  await dress(film);
+  const p = await film.newPage();
+  await open(p, checkout.thread);
+  await p.waitForTimeout(600);
+  await p.getByRole('button', { name: 'Search this thread' }).click();
+  await p.waitForTimeout(500);
+  await p.keyboard.type('rollout', { delay: 110 });
+  await p.waitForTimeout(1400);
+  for (let i = 0; i < 4; i++) {
+    await p.keyboard.press('Shift+Enter');
+    await p.waitForTimeout(1100);
+  }
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(1200);
+  await film.close();
+});

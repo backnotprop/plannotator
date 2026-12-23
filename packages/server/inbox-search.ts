@@ -13,7 +13,7 @@
  *   answers `indexing: true` with no groups, and the window asks again. An
  *   empty `q` with no filters answers `recent` (the threads the person looked
  *   at last) and `recent_searches`.
- *   `thread=msg_…` scopes messages on the owning Inbox, never a merged search.
+ *   `thread=msg_…` scopes messages on the owning Inbox, never a merged search, and adds `hits`: every match's id, oldest first.
  * - `POST /api/inbox/search/recent`: the window's recent searches, written
  *   only when the person opens a result (`{ q }`) or clears them
  *   (`{ clear: true }`): the last 6 in `inbox/recent-searches.json`.
