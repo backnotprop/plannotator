@@ -764,6 +764,7 @@ test('a row above the view that grows by itself moves no row they see', async ()
   await open();
   await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
   await rested();
+  await expect.poll(async () => (await around(page)).above.length).toBe(3);
   const { id, top, above } = await around(page);
   const grown = await page.evaluate(async (above) => {
     const row = document.querySelector<HTMLElement>(`.ib-listcol .ib-group [data-item="${above}"]`)!;
