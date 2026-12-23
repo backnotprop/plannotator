@@ -134,12 +134,14 @@ test('a second agent is pointed to the thread of the one before, and can read it
   const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' });
   await ready(studio, laptop);
   await link(studio, laptop);
-  const page = await wide(browser, studio);
+  const pages = new Map([[studio, await wide(browser, studio)], [laptop, await wide(browser, laptop)]]);
   const [here, there] = [await live(studio, IMPORT), await live(laptop, TIDES)];
   let before: { thread: string; name: string } | null = null;
+  let from = studio;
   for (const [on, one, agent, name] of [[studio, IMPORT, here, 'Claude Code'], [laptop, TIDES, there, 'Codex'], [studio, IMPORT, here, 'Claude Code']] as const) {
-    await open(page, studio, TITLE);
-    await choosing(page, one, on, studio);
+    const page = pages.get(from)!;
+    await open(page, from, TITLE);
+    await choosing(page, one, on, from);
     await row(page, one).click();
     await expect.poll(async () => (await only(on, TITLE)).sent?.to.session, { timeout: 30_000 }).toBe(one.session);
     const { thread_id } = (await only(on, TITLE)).sent!;
@@ -149,6 +151,7 @@ test('a second agent is pointed to the thread of the one before, and can read it
     if (before) expect(cli(on, 'call', 'read_thread', JSON.stringify({ thread_id: before.thread }))).toContain(`Please start on “${TITLE}”`);
     expect(await agent.deliver(thread_id)).toBe(200);
     before = { thread: thread_id, name };
+    from = on;
   }
 });
 
