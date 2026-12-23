@@ -306,6 +306,8 @@ export class PeerLink {
   private deliveriesSessions = false;
   private deliveriesAgents = false;
   private deliveriesLabels = false;
+  /** Moves when what its `sessions` read answers can have: a session or a project there changed, or its line did. */
+  sessionsRev = Date.now();
   private flushDelay = 0;
   private readonly t: PeerLinkTimings;
   /** Held answers' files, in their own lane (inbox-outbox-file-lane.ts): nothing in the write queue waits on one. */
@@ -348,6 +350,7 @@ export class PeerLink {
 
   private setState(state: PeerLinkState, reason: string | null = null) {
     if (this.state === state && this.reason === reason) return;
+    this.sessionsMoved();
     if (this.state !== state) this.since = Date.now();
     const left = this.state === "online" && state !== "online";
     this.state = state;
@@ -395,6 +398,11 @@ export class PeerLink {
     if (this.listRetryTimer) clearTimeout(this.listRetryTimer);
     this.listRetryTimer = null;
     this.owed.clear();
+  }
+
+  private sessionsMoved(): void {
+    // A clock's time, so a count from before this Inbox restarted never comes again.
+    this.sessionsRev = Math.max(this.sessionsRev + 1, Date.now());
   }
 
   /** That machine's live sessions moved: one read of its list for all that moved in `deliveriesMs`, at its end. */
@@ -576,6 +584,7 @@ export class PeerLink {
             wasOnline = true;
             this.upSince = Date.now();
             this.listPlain = false;
+            this.sessionsMoved();
             this.setState("online");
             // The online event can reach a window before this read. A deletion while away moves
             // no cursor, so use the same list invalidation as a live deletion once the read lands.
@@ -593,6 +602,7 @@ export class PeerLink {
             this.cursor = Math.max(this.cursor ?? 0, seq);
             const record = JSON.parse(parsed.data) as Json;
             this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
+            if (record?.kind === "project") this.sessionsMoved();
             if (record?.kind === "steps") this.stepsChanged();
             else void this.refreshList();
             if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
@@ -621,6 +631,7 @@ export class PeerLink {
             } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
+            this.sessionsMoved();
             this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
           } else if (parsed.event === "canvas" || parsed.event === "canvas-job") {
             // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.

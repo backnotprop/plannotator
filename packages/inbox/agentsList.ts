@@ -50,6 +50,7 @@ export function setInboxAgents(next: unknown): void {
             agents,
             total: typeof group.total === 'number' && group.total >= agents.length ? group.total : agents.length,
             ended_today: typeof group.ended_today === 'number' && group.ended_today >= 0 ? group.ended_today : 0,
+            ...(typeof group.machine === 'string' && typeof group.sessions_rev === 'number' ? { sessions_rev: group.sessions_rev } : {}),
             // A linked machine's faces and given names, kept there (agents/agentFaces.ts draws them).
             ...(typeof group.machine === 'string' && group.faces !== undefined ? { faces: readInboxAgentFaces(group.faces), faces_rev: typeof group.faces_rev === 'number' ? group.faces_rev : 0 } : {}),
             // And whether it keeps a tile choice (agents/projectFace.tsx): only when it says so.
