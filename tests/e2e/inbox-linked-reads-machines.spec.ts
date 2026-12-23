@@ -390,6 +390,11 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]`);
     const noon = pane.locator('label[data-question-option]', { hasText: 'At noon' });
     const reply = page.getByRole('textbox', { name: 'Reply to Claude Code' });
+    const openReply = async () => {
+      if (!(await reply.isVisible())) await pane.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+    };
+    await expect(noon).toBeVisible({ timeout: 20_000 });
+    await openReply();
     await reply.fill(words);
     await noon.click();
     await expect(noon.locator('input')).toBeChecked();
@@ -414,7 +419,8 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
       await page.goto(`${studio.url}#thread=${thread}`);
       await expect(pane.getByText(news)).toBeVisible({ timeout: 3_000 });
       await expect(noon.locator('input')).toBeChecked();
-      await expect(reply).toHaveText(words);
+      await openReply();
+    await expect(reply).toHaveValue(words);
 
       for (const other of others) {
         await page.goto(`${studio.url}#thread=${other}`);
@@ -431,7 +437,8 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     }
     await expect(pane.getByText(news)).toBeVisible();
     await expect(noon.locator('input')).toBeChecked();
-    await expect(reply).toHaveText(words);
+    await openReply();
+    await expect(reply).toHaveValue(words);
 
     const model = await read<{ thread: { messages: { attachments?: { id: string; name: string }[] }[] } }>(on, `/api/inbox/threads/${thread}`);
     const file = model.thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === 'plan.md')!;
@@ -442,6 +449,7 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     await expect(filePane.getByText('The plan for noon')).toBeVisible();
     await expect(pane.getByText(news)).toBeAttached();
     await page.goto(`${studio.url}#thread=${thread}`);
+    await openReply();
     await reply.fill('');
   }
 });
