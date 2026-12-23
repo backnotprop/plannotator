@@ -492,10 +492,10 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const onPress = (e: Event) => void (pressed = root.contains(e.target as Node));
       const onKey = (e: KeyboardEvent) => {
         const on = e.target as Element;
-        // From a row or a group's header End and Home are the app's: they move the focus (listKeys.ts).
-        if ((e.key === 'End' || e.key === 'Home') && on !== root && (on !== document.body || now.open)) return;
         const end = e.key === 'End' || (e.metaKey && e.key === 'ArrowDown');
         const top = e.key === 'Home' || (e.metaKey && e.key === 'ArrowUp');
+        // From a row or a group's header End and Home are the app's: they move the focus (listKeys.ts).
+        if ((end || top) && (on === document.body ? now.open : on !== root && !e.metaKey)) return;
         const down = e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey);
         if (!(end || top || down || e.key === 'PageUp' || e.key === ' ') || e.defaultPrevented || e.ctrlKey || e.altKey || (e.metaKey && !end && !top) || !root.clientHeight) return;
         // With nothing focused the browser scrolls what was pressed last.
