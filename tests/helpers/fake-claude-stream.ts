@@ -159,7 +159,7 @@ const REVOKED = "Failed to authenticate: OAuth token revoked. Set CLAUDE_CODE_OA
 let jobs = 0;
 // What a refused turn left in the conversation: its message, and the tools it ran. "Go on where you left off." takes it up.
 const cutFile = path.join(sessions, session + ".cut");
-const transcript = path.join(process.env.HOME || process.cwd(), ".claude", "projects", "-work", session + ".jsonl");
+const transcript = path.join(sessions, "../.claude/projects/-work", session + ".jsonl");
 const saysTo = (text, uuid) => { fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.appendFileSync(transcript, JSON.stringify({ parentUuid: null, type: "user", message: { role: "user", content: [{ type: "text", text }] }, uuid, sessionId: session }) + "\n"); };
 const cutOff = (value) => fs.writeFileSync(cutFile, JSON.stringify(value));
 /** A background shell of the turn's, and at its end the agent's own turn. */
