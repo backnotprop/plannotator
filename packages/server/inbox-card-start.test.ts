@@ -159,6 +159,7 @@ test("a card given again in its launched thread, to an agent that ended first, c
   const again = store.sendNewMessage(root, { body: "Please start again.", idempotency_key: `card-start:${key}`, to: { host: FAKE, session } }).message;
   store.cardGiven({ id: w.id, key }, again);
   store.takeBack(again.id);
-  expect(w.card().sent).toBeNull();
+  // The first start reached that agent: the card is as it was before the second.
+  expect(w.card().sent).toMatchObject({ message_id: root });
   expect((await w.route({ session: "ses_b", host: "claude-code", name: null })).status).toBe(200);
 }, 60_000);

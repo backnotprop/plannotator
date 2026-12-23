@@ -753,7 +753,7 @@ export interface InboxCardSent {
   /** The new session it started, for Try again when that did not start. */
   launch?: InboxCardRouteLaunch;
   /** The card before it was given: what a take-back puts back. */
-  before?: Pick<InboxCard, "column" | "moved_at" | "moved_by" | "agent" | "said" | "you">;
+  before?: Pick<InboxCard, "column" | "moved_at" | "moved_by" | "agent" | "said" | "you"> & { /** The give before this one, when its agent had it. */ sent?: Omit<InboxCardSent, "before"> };
 }
 
 /** The longest card notes, in characters: any length (4,000 through core 0.25.27, for no stated reason). Kept so an importer still builds. */
@@ -838,7 +838,7 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
       continue;
     }
     // Taken back, or never got there: the card stands as it did before, which is no move and no new word.
-    if (before.sent && !card.sent) {
+    if (before.sent && (!card.sent || card.sent.at < before.sent.at)) {
       out.push(card.unsent ? { at, by, kind: "unsent", to: before.sent.to, why: card.unsent.why } : { at, by, kind: "taken_back", from: before.sent.to });
       before = card;
       continue;

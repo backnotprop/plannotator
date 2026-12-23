@@ -298,6 +298,7 @@ describe("a card its agent has not picked up", () => {
 
 describe("the card is with whoever has the message that gave it", () => {
   const START = "Do it.";
+  const SESSIONS = ["ses_a", "ses_b", "ses_c"];
   /** A card given to A, whose session then ended before it took the message; `why` its message stays. */
   function cameBack(why: "a later message" | "an older Inbox") {
     const w = world();
@@ -311,7 +312,7 @@ describe("the card is with whoever has the message that gave it", () => {
     expect(w.store.returnUnsentCards(() => null)).toBe(1);
     expect(w.store.card(card.id)).toMatchObject({ column: "todo", agent: AGENT, sent: null });
     live.add("ses_a");
-    return { ...w, id: card.id, first: sent.thread_id };
+    return { ...w, live, id: card.id, first: sent.thread_id };
   }
   const later = (store: InboxStore, thread: string, session: string, key: string) => store.sendNewMessage(thread, { body: "And the tests.", to: { host: "claude-code", session }, idempotency_key: key });
   const asOlder = (store: InboxStore, id: string) => {
@@ -339,6 +340,16 @@ describe("the card is with whoever has the message that gave it", () => {
       expect(owes(w.store, "ses_b")).toBe(0);
     });
 
+    test(`kept for ${why}: claimed by a session that is gone again, given to another and taken back: nobody has it`, () => {
+      const w = cameBack(why);
+      w.store.handover.hand(w.store.message(w.first)!, "ses_a", "poll");
+      w.live.delete("ses_a");
+      give(w.store, w.id, "ses_b", w.project.id);
+      w.store.unsendCard(w.id, w.store.card(w.id)!.sent!.at, PERSON);
+      expect(w.store.card(w.id)!.sent).toBeNull();
+      expect(SESSIONS.map((session) => owes(w.store, session))).toEqual([0, 0, 0]);
+    });
+
     test(`kept for ${why}: given to another first, the one that comes back gets no start message`, () => {
       const w = cameBack(why);
       give(w.store, w.id, "ses_b", w.project.id);
@@ -350,6 +361,17 @@ describe("the card is with whoever has the message that gave it", () => {
       if (why === "a later message") expect(w.store.threadMessages(w.first).map((m) => [m.body, !!m.delivery])).toEqual([[START, false], ["And the tests.", true]]);
     });
   }
+
+  test("picked up, given to another and taken back from it: the first agent has it still", () => {
+    const w = world();
+    const card = made(w);
+    const { message_id } = send(w, card.id, "ses_a", "k1").sent!;
+    takes(w.store, "ses_a");
+    give(w.store, card.id, "ses_b", w.project.id);
+    w.store.unsendCard(card.id, w.store.card(card.id)!.sent!.at, PERSON);
+    expect(w.open().card(card.id)).toMatchObject({ column: "in_progress", agent: { session: "ses_a" }, sent: { message_id } });
+    expect(w.store.cardHistory(card.id)[0]!.kind).toBe("taken_back");
+  });
 
   test("a delivery recorded with no hold before it brings the card back too", () => {
     const w = cameBack("a later message");
@@ -368,7 +390,6 @@ describe("the card is with whoever has the message that gave it", () => {
 
   // Every two changes, in both orders, from each way a card can be given. What regresses: any new way for a message to
   // change hands that leaves the card with someone else, or two agents owed one card.
-  const SESSIONS = ["ses_a", "ses_b", "ses_c"];
   type Walk = { store: InboxStore; id: string; project: string; live: Set<string>; n: number; first: string };
   const start = (w: Walk) => w.store.card(w.id)!.sent?.thread_id ?? w.first;
   const CHANGES: Record<string, (w: Walk) => void> = {
@@ -395,6 +416,10 @@ describe("the card is with whoever has the message that gave it", () => {
     given: () => {},
     "given, with a later message": (w) => CHANGES["a later message"]!(w),
     "given by an older Inbox": (w) => asOlder(w.store, w.id),
+    "asked for": (w) => (CHANGES["a later message"]!(w), CHANGES["A asks"]!(w)),
+    "picked up": (w) => CHANGES["A takes it"]!(w),
+    "picked up, then given to B": (w) => (CHANGES["A takes it"]!(w), CHANGES["given to B"]!(w)),
+    "sent on to C": (w) => (CHANGES["a later message"]!(w), CHANGES["the first sent on to C"]!(w)),
     "came back with its message kept": (w) => (CHANGES["a later message"]!(w), CHANGES["A goes"]!(w)),
     "came back from an older Inbox": (w) => (asOlder(w.store, w.id), CHANGES["A goes"]!(w)),
   };
