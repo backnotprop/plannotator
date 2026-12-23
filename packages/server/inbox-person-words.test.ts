@@ -50,6 +50,8 @@ async function world({ ask = "Which page first?", ...options }: { ask?: string; 
   let base = `http://127.0.0.1:${server.port}`;
   const poll = async (session: string, folder = project, extra: Record<string, unknown> = {}): Promise<InboxReplyCommand[]> => {
     const response = await fetch(`${base}${INBOX_BRIDGE_POLL_PATH}`, {
+      // Never a kept socket of the Inbox a restart closed: the new one has the same port.
+      keepalive: false,
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
       body: JSON.stringify({ session, host: "claude-code", project_path: folder, waitMs: 0, tags: true, ...extra }),
