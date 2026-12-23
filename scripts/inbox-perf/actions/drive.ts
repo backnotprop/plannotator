@@ -190,6 +190,18 @@ export class World {
   countOpen = async () => void (await this.page.evaluate("window.__open = document.querySelectorAll('section.ib-pane .ib-message[data-open]').length"));
   async expandAll() {
     if (await this.is(`document.querySelector("section.ib-pane .ib-message:not([data-open]), [data-middle-fold]")`)) await this.tap(this.phone ? "[data-middle-fold], [data-expand-all]" : "[data-expand-all]");
+    await this.allOpen();
+  }
+  /** Expand all opens a few messages at a time, most of them out of view: it is done when the thread no longer grows. */
+  async allOpen() {
+    let was = -1;
+    for (let same = 0, i = 0; same < 4; i++) {
+      if (i > 360) throw new Error("getting ready: Expand all was not done in 3 minutes");
+      await sleep(500);
+      const now = await this.page.evaluate<number>(`document.querySelectorAll("section.ib-pane *").length`);
+      same = now === was ? same + 1 : 0;
+      was = now;
+    }
     await this.rest(600, 12_000);
   }
   async write(open: (w: World) => Promise<void>, words: string) {
