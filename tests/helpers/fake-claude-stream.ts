@@ -35,6 +35,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
+import { endsWithTest } from "./ends-with-test";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "../../packages/core/inbox-permission";
 import { InboxStore } from "../../packages/shared/inbox/store";
 import { writeInboxRegistry } from "../../packages/shared/inbox/registry";
@@ -296,7 +297,7 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
   mkdirSync(bin, { recursive: true });
   mkdirSync(state, { recursive: true });
   const script = join(dir, "fake-claude-stream.cjs");
-  writeFileSync(script, SCRIPT);
+  writeFileSync(script, endsWithTest() + SCRIPT);
   writeFileSync(join(bin, "claude"), `#!/bin/sh\nFAKE_CLAUDE_STREAM_STATE='${state}' exec '${process.execPath}' '${script}' "$@"\n`);
   chmodSync(join(bin, "claude"), 0o755);
   writeFileSync(join(state, "config.json"), "{}");
