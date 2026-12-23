@@ -1,6 +1,7 @@
 import { type MouseEvent, type ReactNode, useEffect, useRef } from 'react';
 import type { AskKind, TabSlept, TurnOnResult } from '../notify';
 import { addressOf, browserName } from '../notifyStatus';
+import { phonePlace } from '../phonePush';
 import { Icon } from '../icons';
 import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 
@@ -70,6 +71,8 @@ export function NotificationAsk({
   firstRun?: boolean;
 }) {
   const browser = browserName();
+  const onPhone = phonePlace() !== null;
+  const needsYou = `Get a ${onPhone ? 'notification' : 'desktop notice'} when an agent needs you.`;
   // Allowed: the line goes. Blocked: it turns into the blocked line (notify.ts). Otherwise it says so here.
   const [tried, ask] = useTurnOnAsk();
   // Pressed while focused (a keyboard, or a click that focuses): if the ask ends `unavailable` the button goes, so
@@ -92,7 +95,7 @@ export function NotificationAsk({
       <AskShell
         className="ib-askline ib-askquiet"
         icon="bell"
-        label="Desktop notifications"
+        label={onPhone ? 'Notifications' : 'Desktop notifications'}
         data={{ 'data-notification-ask': kind }}
         actions={
           <>
@@ -117,7 +120,7 @@ export function NotificationAsk({
     <AskShell
       className={kind === 'moved' ? 'ib-askline ib-askmoved' : 'ib-askline'}
       icon={kind === 'moved' ? 'warn' : tried === 'no-answer' || tried === 'unavailable' ? 'info' : 'bell'}
-      label="Desktop notifications"
+      label={onPhone ? 'Notifications' : 'Desktop notifications'}
       data={{ 'data-notification-ask': kind, ...(tried && { 'data-notification-tried': tried }) }}
       actions={
         <>
@@ -141,7 +144,7 @@ export function NotificationAsk({
     >
       {triedText ? (
         <>
-          <b>{kind === 'moved' ? 'Notifications are off at this address.' : firstRun ? 'Get a desktop notice when the first question arrives.' : 'Get a desktop notice when an agent needs you.'}</b>{' '}
+          <b>{kind === 'moved' ? 'Notifications are off at this address.' : firstRun ? 'Get a desktop notice when the first question arrives.' : needsYou}</b>{' '}
         </>
       ) : kind === 'ask' && firstRun ? (
         <>
@@ -152,7 +155,7 @@ export function NotificationAsk({
         </>
       ) : kind === 'ask' ? (
         <>
-          <b>Get a desktop notice when an agent needs you.</b>{' '}
+          <b>{needsYou}</b>{' '}
           <span className="ib-mut">
             When an agent starts a thread or asks you something. Your browser asks once.{soundOn && ' Sound is on.'}
           </span>

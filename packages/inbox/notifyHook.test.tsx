@@ -908,7 +908,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     afterEach(() => {
       act(() => root?.unmount());
       root = null;
-      for (const name of ['serviceWorker', 'standalone']) {
+      for (const name of Object.keys(savedNav)) {
         const before = savedNav[name];
         if (before) Object.defineProperty(navigator, name, before);
         else delete (navigator as unknown as Record<string, unknown>)[name];
@@ -937,6 +937,8 @@ describe.if(hasDom)('useInboxNotifications', () => {
       try {
         const subscription = { options: {}, toJSON: () => ({ endpoint: 'https://web.push.apple.com/one' }) };
         push = { getSubscription: async () => null, subscribe: async () => subscription };
+        savedNav.userAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)' });
         await remount({ installed: true, throws: false });
         await settle();
         expect(posts.at(-1)).toMatchObject({ subscription: { endpoint: 'https://web.push.apple.com/one' } });

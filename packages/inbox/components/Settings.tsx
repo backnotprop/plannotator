@@ -24,7 +24,8 @@ import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
 import type { TestResult, TurnOnResult } from '../notify';
 import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
-import { blockedSteps, browserName, closedReachText, isMac, notifyStatusKind, notifyStatusText, reachText, testMissHint } from '../notifyStatus';
+import { phonePlace } from '../phonePush';
+import { blockedSteps, browserName, IOS_APP_BLOCKED_STEPS, IOS_APP_MISS_HINT, isMac, notifyStatusKind, notifyStatusText, phoneNotifyProblem, phoneReachText, reachText, testMissHint } from '../notifyStatus';
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
 import { CloudAccountsSection } from '../cloud/CloudAccounts';
@@ -141,6 +142,8 @@ export interface SettingsPageProps {
   onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   /** Whether any open Inbox tab can show a notification (the server's live report). */
   notifyReach?: InboxNotifyReach | null;
+  /** This Inbox pushes to the phone this page is on (notify.ts `pushed`). */
+  notifyPushed?: boolean;
   /** Raise a test notice now (notify.ts `sendTest`). */
   onTestNotification?: () => Promise<TestResult>;
   /** Delete a thread or a project with its files as they were sent (blobs no other thread uses). */
@@ -250,6 +253,7 @@ function GeneralSection({
   permission,
   onToggleNotifications,
   notifyReach,
+  notifyPushed = false,
   onTestNotification,
   sound,
   onToggleCookieHost,
@@ -266,6 +270,7 @@ function GeneralSection({
   permission: NotificationPermission | 'unsupported';
   onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   notifyReach?: InboxNotifyReach | null;
+  notifyPushed?: boolean;
   onTestNotification?: () => Promise<TestResult>;
   sound?: InboxSound;
 }) {
@@ -279,10 +284,14 @@ function GeneralSection({
   const turnOn = () => ask(() => onToggleNotifications(true));
   const unanswered = permission === 'default' && (tried === 'no-answer' || tried === 'unavailable') ? tried : null;
   const reach = notifyReach ?? settings.notify_reach ?? null;
+  const place = phonePlace();
+  const problem = phoneNotifyProblem(place, typeof window === 'undefined' || window.isSecureContext !== false, permission);
   const reachLine =
-    permission === 'unsupported'
+    permission === 'unsupported' || problem
       ? null
-      : reachText({ here: notificationsOn, enabled: settings.notifications.enabled, reach, origin: typeof window !== 'undefined' ? window.location.origin : '' });
+      : place
+        ? phoneReachText({ here: notificationsOn, enabled: settings.notifications.enabled, pushed: notifyPushed })
+        : reachText({ here: notificationsOn, enabled: settings.notifications.enabled, reach, origin: typeof window !== 'undefined' ? window.location.origin : '' });
   return (
     <>
       {updateRow}
@@ -312,10 +321,10 @@ function GeneralSection({
           <div className="ib-prow">
             <span className="ib-txt">
               <span className="ib-l" id="ib-notify-label">
-                Desktop notifications
+                {place ? 'Notifications' : 'Desktop notifications'}
               </span>
               <span className="ib-desc" data-notify-status={status} aria-live="polite">
-                {notifyStatusText(status, browser)} ({address}) · new threads and questions
+                {problem ? problem.status : `${notifyStatusText(status, browser)} (${address})`} · new threads and questions
               </span>
             </span>
             <span className="ib-ctl">
@@ -335,7 +344,7 @@ function GeneralSection({
               <Switch
                 on={notificationsOn}
                 labelledBy="ib-notify-label"
-                disabled={permission === 'unsupported' || permission === 'denied'}
+                disabled={permission === 'unsupported' || permission === 'denied' || !!problem}
                 busy={tried === 'asking'}
                 onClick={() => (notificationsOn ? void onToggleNotifications(false) : turnOn())}
               />
@@ -353,11 +362,17 @@ function GeneralSection({
               )}
             </div>
           )}
-          {permission === 'denied' && (
+          {problem && (
+            <div className="ib-callout ib-in-card" data-notify-problem="">
+              <Icon name="info" />
+              <span>{problem.fix}</span>
+            </div>
+          )}
+          {permission === 'denied' && !problem && (
             <div className="ib-callout ib-warn ib-in-card" data-notifications-blocked="">
               <Icon name="warn" />
               <span>
-                <b>Blocked in {browser} for {address}.</b> {blockedSteps(browser, address)}
+                <b>{place === 'ios-app' ? 'Blocked on this device.' : `Blocked in ${browser} for ${address}.`}</b> {place === 'ios-app' ? IOS_APP_BLOCKED_STEPS : blockedSteps(browser, address)}
               </span>
             </div>
           )}
@@ -367,7 +382,7 @@ function GeneralSection({
                 <span className="ib-l">Test notification</span>
                 <span className="ib-desc" aria-live="polite">
                   {tested === 'sent'
-                    ? testMissHint(browser, isMac())
+                    ? place === 'ios-app' ? IOS_APP_MISS_HINT : testMissHint(browser, isMac())
                     : tested === 'failed'
                       ? 'The browser would not show it. Reload this page and try again.'
                       : tested === 'not-allowed'
@@ -392,7 +407,7 @@ function GeneralSection({
             <div className="ib-prow" data-notify-reach={reachLine.yes ? 'yes' : 'no'}>
               <span className="ib-txt">
                 <span className="ib-l">Notifications reach you</span>
-                <span className="ib-desc">{reachLine.text} {closedReachText(settings.notifications.enabled ? (reach?.phones ?? 0) : 0)}</span>
+                <span className="ib-desc">{reachLine.text}</span>
               </span>
             </div>
           )}
@@ -916,6 +931,7 @@ export function SettingsPage(props: SettingsPageProps) {
     permission,
     onToggleNotifications,
     notifyReach,
+    notifyPushed,
     onTestNotification,
     onDeleteThread,
     onDeleteProject,
@@ -1118,6 +1134,7 @@ export function SettingsPage(props: SettingsPageProps) {
             permission={permission}
             onToggleNotifications={onToggleNotifications}
             notifyReach={notifyReach}
+            notifyPushed={notifyPushed}
             onTestNotification={onTestNotification}
             sound={sound}
             onToggleCookieHost={props.onToggleCookieHost}

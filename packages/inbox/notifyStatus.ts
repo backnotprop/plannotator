@@ -15,6 +15,7 @@
  */
 
 import type { InboxNotifyReach } from '@plannotator/core/inbox-types';
+import type { PhonePlace } from './phonePush';
 
 export type PermissionState = NotificationPermission | 'unsupported';
 
@@ -52,7 +53,7 @@ export function addressOf(origin: string): string {
   }
 }
 
-/** The status under "Desktop notifications" in Settings. */
+/** The status under "Desktop notifications" ("Notifications" on a phone) in Settings. */
 export type NotifyStatusKind = 'on' | 'off' | 'not-allowed' | 'blocked' | 'unsupported';
 
 export function notifyStatusKind(enabled: boolean, permission: PermissionState): NotifyStatusKind {
@@ -84,18 +85,38 @@ export function blockedSteps(browser: string, address: string): string {
   return `Click the icon left of ${address} in the address bar → Site settings → Notifications → Allow. Then reload this page.`;
 }
 
+/** iOS keeps a home-screen app's permission in its own Settings, never in Safari. */
+export const IOS_APP_BLOCKED_STEPS = 'On this device: Settings → Notifications → Plannotator → Allow Notifications. Then open the Inbox again.';
+export const IOS_APP_MISS_HINT = "Didn't see it? Check this device's Settings → Notifications → Plannotator, and Focus.";
+
+/** Why notifications cannot work where this phone has the Inbox open, and what to do; null when they can. */
+export function phoneNotifyProblem(place: PhonePlace | null, secure: boolean, permission: PermissionState): { status: string; fix: string } | null {
+  if (!place) return null;
+  if (!secure) {
+    return {
+      status: 'Not available at this address',
+      fix: 'Phones allow notifications only at an https:// address. On your computer, turn on Settings → Remote devices → Over your tailnet, then open the address it shows on this phone.',
+    };
+  }
+  if (permission !== 'unsupported') return null;
+  if (place === 'ios-tab') return { status: 'Not available in a browser tab', fix: 'Add the Inbox to your home screen: tap Share, then Add to Home Screen. Open it from there and turn notifications on.' };
+  if (place === 'ios-app') return { status: 'Not available on this version of iOS', fix: 'Update this device to iOS 16.4 or later, then open the Inbox again.' };
+  return { status: 'This browser cannot show notifications', fix: 'Open the Inbox in Chrome on this phone.' };
+}
+
+/** "Notifications reach you", said on the phone itself. `pushed`: this Inbox pushes to it (phonePush.ts). */
+export function phoneReachText(input: { here: boolean; enabled: boolean; pushed: boolean }): { yes: boolean; text: string } {
+  if (!input.enabled) return { yes: false, text: 'No: notifications are off.' };
+  if (!input.here) return { yes: false, text: 'No: not allowed on this phone.' };
+  return { yes: true, text: input.pushed ? 'Yes, also when the Inbox is closed.' : 'Yes, while the Inbox is open.' };
+}
+
 /** Under the test button: why a test the browser accepted may still not show. */
 export function testMissHint(browser: string, mac: boolean): string {
   const app = browserAppName(browser);
   return mac
     ? `Didn't see it? Check System Settings → Notifications → ${app}, and Focus.`
     : `Didn't see it? Check your system's notification settings for ${app}, and Do Not Disturb.`;
-}
-
-/** Under "Notifications reach you": what happens with every Inbox tab closed. */
-export function closedReachText(phones: number): string {
-  if (phones === 0) return 'With no Inbox tab open, nothing can notify you.';
-  return phones === 1 ? 'With no Inbox tab open, your phone still notifies you.' : `With no Inbox tab open, your ${phones} phones still notify you.`;
 }
 
 /**
@@ -105,6 +126,15 @@ export function closedReachText(phones: number): string {
  * does not report it (then only this tab is known).
  */
 export function reachText(input: { here: boolean; enabled: boolean; reach: InboxNotifyReach | null | undefined; origin: string }): { yes: boolean; text: string } {
+  const phones = input.enabled ? (input.reach?.phones ?? 0) : 0;
+  const tabs = tabReachText(input);
+  if (phones === 0) return { yes: tabs.yes, text: `${tabs.text} With no Inbox tab open, nothing can notify you.` };
+  const mine = phones === 1 ? 'your phone' : `your ${phones} phones`;
+  if (!tabs.yes) return { yes: true, text: `Yes, on ${mine}. No open Inbox tab may notify.` };
+  return { yes: true, text: `${input.here ? 'Yes, while an Inbox tab is open.' : tabs.text} Y${mine.slice(1)} ${phones === 1 ? 'gets' : 'get'} them either way.` };
+}
+
+function tabReachText(input: { here: boolean; enabled: boolean; reach: InboxNotifyReach | null | undefined; origin: string }): { yes: boolean; text: string } {
   const { here, enabled, reach, origin } = input;
   if (!enabled) return { yes: false, text: 'No: notifications are off.' };
   if (!reach) return here ? { yes: true, text: 'Yes, through this tab, while it stays open.' } : { yes: false, text: 'No: this tab may not notify.' };
@@ -119,7 +149,6 @@ export function reachText(input: { here: boolean; enabled: boolean; reach: Inbox
     const elsewhere = reach.allowed_origins.filter((o) => o !== origin).map(addressOf);
     return { yes: true, text: `Yes, through another Inbox tab${elsewhere.length > 0 ? ` (${elsewhere.join(', ')})` : ''}.` };
   }
-  if (reach.phones) return { yes: true, text: reach.phones === 1 ? 'Yes, on your phone.' : `Yes, on your ${reach.phones} phones.` };
   if (reach.windows === 0) return { yes: false, text: 'No: no Inbox tab is open.' };
   return {
     yes: false,

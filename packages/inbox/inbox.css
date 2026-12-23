@@ -2191,7 +2191,7 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .pn-inbox .ib-callout.ib-warn > svg.ib-ic { color: var(--warning, oklch(0.75 0.15 85)); }
 .ib-callout.ib-err { border-color: color-mix(in oklch, var(--destructive) 38%, transparent); background: color-mix(in oklch, var(--destructive) 7%, transparent); color: var(--foreground); }
 .pn-inbox .ib-callout.ib-err > svg.ib-ic { color: var(--destructive); }
-.ib-callout.ib-in-card { margin: 0 16px 12px; }
+.ib-callout.ib-in-card { margin: 12px 16px; }
 .pn-inbox .ib-sframe .ib-lnk { margin-top: 0; display: inline; font-size: inherit; }
 .pn-inbox .ib-sframe .ib-lnk:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ib-sframe .ib-note { align-items: flex-start; margin-top: 8px; line-height: 1.5; }

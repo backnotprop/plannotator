@@ -4,10 +4,20 @@
  */
 import type { InboxNotifyReach } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
+import { isIOSWebKit } from './phone';
 
-/** An iPhone or iPad home-screen app, or a browser on Android. A computer keeps the open page's notices. */
-export function phoneTakesPush(nav: Navigator = navigator): boolean {
-  return (nav as Navigator & { standalone?: boolean }).standalone === true || /Android/i.test(nav.userAgent);
+export type PhonePlace = 'ios-app' | 'ios-tab' | 'android';
+
+/** The phone or tablet this page is on: iOS as a home-screen app or a browser tab, or Android. Null on a computer. */
+export function phonePlace(nav: Navigator | undefined = typeof navigator === 'undefined' ? undefined : navigator): PhonePlace | null {
+  if (!nav) return null;
+  if (isIOSWebKit(nav)) return (nav as Navigator & { standalone?: boolean }).standalone === true ? 'ios-app' : 'ios-tab';
+  return /Android/i.test(nav.userAgent) ? 'android' : null;
+}
+
+/** A computer keeps the open page's notices, and Safari gives push to a home-screen app only. */
+export function phoneTakesPush(place: PhonePlace | null = phonePlace()): boolean {
+  return place === 'ios-app' || place === 'android';
 }
 
 const base64url = (bytes: ArrayBuffer) =>

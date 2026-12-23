@@ -159,7 +159,7 @@ test('with every Inbox page closed, a push shows its notice with its thread', as
   await other.close();
 });
 
-test('Settings says a phone is told with every Inbox tab closed', async ({ browser }) => {
+test('Settings says who is told with the Inbox closed, on the computer and on the phone, and what to do where a phone cannot be', async ({ browser }) => {
   // A made-up phone at an address that does not exist; nothing is written after it, so nothing is sent to it.
   const added = await page.request.post(new URL('/api/inbox/web-push', url).href, {
     data: { subscription: { endpoint: 'https://nowhere.push.apple.com/phone', keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } } },
@@ -167,22 +167,43 @@ test('Settings says a phone is told with every Inbox tab closed', async ({ brows
   expect(added.ok()).toBe(true);
   const shots = join(process.env.PLANNOTATOR_E2E_SHOTS_DIR ?? join(repo, '.local/proof'), 'phone-push');
   mkdirSync(shots, { recursive: true });
-  for (const [name, viewport] of [['1-computer', { width: 1900, height: 1100 }], ['2-phone', { width: 390, height: 844 }]] as const) {
-    const look = await browser.newContext({ viewport, colorScheme: 'dark', deviceScaleFactor: 2 });
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+  const computer = { viewport: { width: 1900, height: 1100 }, deviceScaleFactor: 1 };
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: iphone };
+  const looks = [
+    { name: '1-computer', place: 'computer', as: computer, reads: 'Yes, while an Inbox tab is open. Your phone gets them either way.' },
+    { name: '2-phone', place: 'app', as: phone, reads: 'Yes, also when the Inbox is closed.' },
+    { name: '3-iphone-in-safari', place: 'tab', as: phone, reads: 'tap Share, then Add to Home Screen' },
+    { name: '4-phone-http-address', place: 'http', as: phone, reads: 'only at an https:// address' },
+  ] as const;
+  for (const { name, place, as, reads } of looks) {
+    const look = await browser.newContext({ ...as, colorScheme: 'dark', serviceWorkers: 'allow' });
     await look.grantPermissions(['notifications'], { origin: new URL(url).origin });
-    // The sidebar closed, as the person keeps it.
-    await look.addInitScript(() => {
+    await look.addInitScript((at) => {
+      // The sidebar closed, as the person keeps it.
       document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
       try {
         localStorage.setItem('plannotator-inbox-sidebar-open', 'false');
       } catch {}
-    });
+      if (at === 'computer') return;
+      // What an iPhone's page finds: push in the home-screen app (the made-up phone above), no Notification in a tab.
+      if (at === 'app') {
+        Object.defineProperty(navigator, 'standalone', { value: true });
+        PushManager.prototype.getSubscription = async () => null;
+        PushManager.prototype.subscribe = async () =>
+          ({ options: {}, toJSON: () => ({ endpoint: 'https://nowhere.push.apple.com/phone', keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } }) }) as unknown as PushSubscription;
+        return;
+      }
+      Object.defineProperty(window, 'Notification', { value: undefined });
+      if (at === 'http') Object.defineProperty(window, 'isSecureContext', { value: false });
+    }, place);
     const at = await look.newPage();
     await at.goto(`${url}#settings/general`);
-    const row = at.locator('[data-notify-reach="yes"]');
-    await expect(row).toContainText('With no Inbox tab open, your phone still notifies you.');
-    await row.scrollIntoViewIfNeeded();
-    await at.mouse.move(viewport.width / 2, 4);
+    const block = at.locator('[data-settings-notifications]');
+    await expect(block).toContainText(reads);
+    await expect(block.getByRole('switch', { name: place === 'computer' ? 'Desktop notifications' : 'Notifications', exact: true })).toBeVisible();
+    await block.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    if (place !== 'computer') await block.evaluate((el) => el.scrollIntoView({ block: 'start' }));
     await at.waitForTimeout(400);
     await at.screenshot({ path: join(shots, `${name}.png`) });
     await look.close();

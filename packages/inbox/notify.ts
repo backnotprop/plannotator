@@ -325,6 +325,8 @@ export interface InboxNotifications {
   /** Whether any open Inbox tab can show a notification (the server's report; null until known). */
   reach: InboxNotifyReach | null;
   setReach: (reach: InboxNotifyReach) => void;
+  /** This Inbox pushes to the phone this page is on. */
+  pushed: boolean;
   /** This window as the event stream reports it. */
   windowReport: () => InboxWindowReport;
   /** Tell the server this window's permission now (the event stream's hello calls it: a reconnect's URL may be stale). */
@@ -471,6 +473,7 @@ export function useInboxNotifications(options: {
 
   /** This Inbox pushes to this phone, open or closed, so the page raises no notice of its own: each comes once. */
   const pushed = useRef(false);
+  const [pushedHere, setPushedHere] = useState(false);
   const notifying = permission === 'granted' && options.settings?.enabled === true;
   useEffect(() => {
     const container = serviceWorkerContainer();
@@ -479,6 +482,7 @@ export function useInboxNotifications(options: {
     void subscribePhone(container).then((answer) => {
       if (gone || !answer) return;
       pushed.current = true;
+      setPushedHere(true);
       setReach(answer);
     });
     return () => {
@@ -993,5 +997,5 @@ export function useInboxNotifications(options: {
   const ask = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, hasThreads) : null;
   const firstRunAsk = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, true) : null;
 
-  return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, queueChanged, turnOn, notNow, setEnabled };
+  return { permission, ask, firstRunAsk, reach, setReach, pushed: pushedHere, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, queueChanged, turnOn, notNow, setEnabled };
 }
