@@ -1,3 +1,4 @@
+import { THREAD_KEEP } from "../packages/inbox/data/client";
 import { expect, test } from "bun:test";
 import type { ThreadModel } from "../packages/core/inbox-wire-models";
 import { createThreadReader } from "../packages/inbox/threadUpdates";
@@ -48,7 +49,7 @@ for (const path of ["/threads/desk", "/m/other/threads/desk"]) {
 test("going back to a long thread after others brings only what changed there, not the whole thread", async () => {
   const read = createThreadReader();
   const answer = createThreadUpdates();
-  const chats = new Map(["desk", ...Array.from({ length: 8 }, (_, i) => "other" + i)].map((id) => {
+  const chats = new Map(["desk", ...Array.from({ length: THREAD_KEEP }, (_, i) => "other" + i)].map((id) => {
     const model = chat(40);
     model.thread.thread_id = id;
     return ["/threads/" + id, model] as const;
@@ -63,7 +64,7 @@ test("going back to a long thread after others brings only what changed there, n
   const [desk, ...others] = [...chats.keys()];
   const current = chats.get(desk!)!;
   await read(desk!, get);
-  for (const path of others.slice(0, 7)) await read(path, get);
+  for (const path of others.slice(0, THREAD_KEEP - 1)) await read(path, get);
   current.thread.messages.push({ ...current.thread.messages[0]!, id: "new", body: "Next" });
   expect(await read(desk!, get)).toEqual(current);
   expect(sent).toBe(1);
