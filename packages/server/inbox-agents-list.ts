@@ -40,7 +40,8 @@
  *
  * Names (the window's ladder, packages/inbox/agents/model.ts `agentRowName`): `label`, `title` (the host's own title
  * for the session) and `first_thread` (the thread it got first, with that thread's name as it read when first kept: a
- * rename or deletion of the thread later changes neither).
+ * rename or deletion of the thread later changes neither). A session started for a Board card has the card's title for
+ * it; one that ran already has no `first_thread` when that thread is a card's: the name would be another piece of work's.
  */
 
 import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
@@ -120,6 +121,8 @@ export interface InboxAgentsEvidence {
   firstThreadOf?: (sessions: readonly string[]) => { id: string; name: string | null; at: string } | null;
   /** A thread's name as the list shows it (its short name, else its subject); null when unknown. */
   threadNameOf?: (threadId: string) => string | null;
+  /** The title of the Board card a thread began with; null for any other thread. */
+  cardTitleOf?: (threadId: string) => string | null;
   /**
    * A launched session's title from its own host (Antigravity's ACP title update, inbox-launch-antigravity.ts), for a
    * launch no live session names; null when none. Absent: none.
@@ -296,7 +299,9 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const launched = agent.launch ? { id: agent.launch.thread_id, name: evidence.threadNameOf?.(agent.launch.thread_id) ?? null } : null;
     const named = launched ?? first;
     // The first thread's name as it read when first kept: a rename or deletion of that thread later changes nothing.
-    const thread = kept.find((k) => k.thread)?.thread ?? (named?.name ? { id: named.id, name: named.name } : null);
+    const got = kept.find((k) => k.thread)?.thread ?? (named?.name ? { id: named.id, name: named.name } : null);
+    const card = got && evidence.cardTitleOf?.(got.id);
+    const thread = !got || !card ? got : agent.launch?.thread_id === got.id ? { id: got.id, name: card } : null;
     // Never heard start (it only owns a waiting thread): its first message, else when it last wrote.
     let at = earliest(seen.get(key), ...sessions.map((session) => seen.get(session)), kept[0]?.first, ms(first?.at), ms(agent.started_at)) ?? ms(agent.last_seen_at) ?? 0;
     if (evidence.kept && at > 0) at = evidence.kept.note(agent.session, at, (evidence.now ?? Date.now)(), thread).first;
