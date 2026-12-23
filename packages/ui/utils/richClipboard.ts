@@ -215,7 +215,7 @@ function visibleTextOfHtml(html: string): string {
   }
   // In a shadow root the page's own CSS neither slows this nor changes the words (an uppercase heading).
   const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;top:0;left:-9999px;contain:content';
+  host.style.cssText = 'position:fixed;top:0;left:-9999px;width:1000px;contain:content';
   host.attachShadow({ mode: 'open' }).appendChild(box);
   document.body.appendChild(host);
   try {

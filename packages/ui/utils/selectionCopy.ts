@@ -18,8 +18,8 @@ function isField(node: Node | null): boolean {
 
 /** What a copy of `range` puts on the clipboard: its words as shown and the rendered HTML; null when it is too large for that. */
 export function rangeCopy(range: Range): { text: string; html: string } | null {
-  const copy = richCopySourceFromRange(range, range.toString());
-  return copy && 'html' in copy ? copy : null;
+  const copy = richCopySourceFromRange(range, '');
+  return copy && 'html' in copy && copy.text ? copy : null;
 }
 
 /** The same for a pending highlight, from the marks that show it. */
