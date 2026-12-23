@@ -36,6 +36,7 @@ import {
 import { startCodeReviewBrowserSession, type PlanReviewDecision } from "./plannotator-browser.ts";
 import { getProcessPiReviewRegistry } from "./plannotator-tool-host.ts";
 import { HISTORY_HOSTS, historyAnswer, type HistoryHost } from "../../tests/helpers/pi-session-history.ts";
+import { NO_BROWSER } from "../../tests/helpers/no-browser.ts";
 import { startAnnotateServer } from "./server/serverAnnotate.ts";
 import { startReviewServer } from "./server/serverReview.ts";
 
@@ -675,7 +676,7 @@ describe("plannotator tool on Pi", () => {
 	});
 
 	test("review serves the selected patch relative to the invoking cwd and rejects directories", async () => {
-		process.env.PLANNOTATOR_BROWSER = "none";
+		process.env.PLANNOTATOR_BROWSER = NO_BROWSER;
 		const htmlPath = join(import.meta.dir, "review-editor.html");
 		const needsStub = !existsSync(htmlPath);
 		const harness = createHarness({ deps: { startCodeReview: startCodeReviewBrowserSession } });
