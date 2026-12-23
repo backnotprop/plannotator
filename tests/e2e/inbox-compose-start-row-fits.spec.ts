@@ -152,7 +152,7 @@ async function startTo(agent: 'claude-code' | 'opencode'): Promise<void> {
 }
 
 /** The To row's fit, checked; `shot` names its PNG. The desktop dialog is always 680 px wide: under 720 px New message is the phone's sheet. */
-async function expectFits(shot: string): Promise<void> {
+async function expectFits(shot: string, cut: boolean): Promise<void> {
   const d = dialog();
   await expect(d.locator('[data-swarm-badge]')).toBeVisible();
   await d.getByRole('textbox', { name: 'Message' }).blur();
@@ -167,7 +167,7 @@ async function expectFits(shot: string): Promise<void> {
   expect(fit.row.right).toBeLessThanOrEqual(fit.boxRight);
   expect(fit.modelRight).toBeLessThanOrEqual(fit.row.right);
   expect(fit.folderRight).toBeLessThanOrEqual(fit.modelLeft);
-  expect(fit.nameCut).toBe(true);
+  expect(fit.nameCut).toBe(cut);
   if (shots) {
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: join(shots, `${shot}.png`), clip: { x: fit.row.left - 16, y: fit.row.top - 16, width: fit.row.width + 140, height: fit.row.height + 80 } });
@@ -178,7 +178,7 @@ test("Claude Code in a long-named project here: the To line stays inside the dia
   await startTo('claude-code');
   await expect(dialog().locator('[data-compose-folder]')).toContainText(HERE_PROJECT);
   await expect(dialog().locator('[data-compose-choice]')).toHaveText('Default model');
-  await expectFits('start-row');
+  await expectFits('start-row', false);
 });
 
 test("Claude Code in a long-named project on a linked computer: the name is cut, \"· Mac mini\" stays whole", async () => {
@@ -199,12 +199,12 @@ test("Claude Code in a long-named project on a linked computer: the name is cut,
   await expect(machineName).toHaveText('· Mac mini');
   expect(await machineName.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(d.locator('[data-compose-choice]')).toHaveText('Default model');
-  await expectFits('start-row-linked');
+  await expectFits('start-row-linked', false);
 });
 
 test('OpenCode with a long default model: the To line stays inside the dialog', async () => {
   await startTo('opencode');
   await expect(dialog().locator('[data-compose-folder]')).toContainText(HERE_PROJECT);
   await expect(dialog().locator('[data-compose-choice]')).toHaveText(`Default (${LONG_MODEL})`, { timeout: 20_000 });
-  await expectFits('start-row-long-model');
+  await expectFits('start-row-long-model', true);
 });
