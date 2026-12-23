@@ -9,6 +9,7 @@ export interface SheetCells {
   readonly keys: Float64Array;
   /** Each cell's strings, as indices into the pool; 0 is none. */
   readonly text: Uint32Array;
+  readonly plain: Uint32Array;
   readonly formula: Uint32Array;
   readonly link: Uint32Array;
   readonly color: Uint32Array;
@@ -31,7 +32,7 @@ export function packCells(cells: readonly SheetCell[]): SheetCells {
   const sorted = cells.every((cell, i) => i === 0 || cellKey(cells[i - 1]!.r, cells[i - 1]!.c) < cellKey(cell.r, cell.c)) ? cells : [...cells].sort((a, b) => cellKey(a.r, a.c) - cellKey(b.r, b.c));
   const n = sorted.length;
   const out = {
-    keys: new Float64Array(n), text: new Uint32Array(n), formula: new Uint32Array(n), link: new Uint32Array(n), color: new Uint32Array(n), look: new Uint32Array(n), kind: new Uint8Array(n),
+    keys: new Float64Array(n), text: new Uint32Array(n), plain: new Uint32Array(n), formula: new Uint32Array(n), link: new Uint32Array(n), color: new Uint32Array(n), look: new Uint32Array(n), kind: new Uint8Array(n),
   };
   const strings: string[] = [];
   const at = new Map<string, number>();
@@ -47,6 +48,7 @@ export function packCells(cells: readonly SheetCell[]): SheetCells {
   sorted.forEach((cell, i) => {
     out.keys[i] = cellKey(cell.r, cell.c);
     out.text[i] = indexOf(cell.text);
+    out.plain[i] = indexOf(cell.plain);
     out.formula[i] = indexOf(cell.formula);
     out.link[i] = indexOf(cell.link);
     out.color[i] = indexOf(cell.color);
@@ -60,7 +62,7 @@ export function packCells(cells: readonly SheetCell[]): SheetCells {
 
 /** The buffers to hand over with `postMessage`. */
 export function cellBuffers(cells: SheetCells): ArrayBuffer[] {
-  return [cells.keys, cells.text, cells.formula, cells.link, cells.color, cells.look, cells.kind, cells.ends].map((array) => array.buffer as ArrayBuffer);
+  return [cells.keys, cells.text, cells.plain, cells.formula, cells.link, cells.color, cells.look, cells.kind, cells.ends].map((array) => array.buffer as ArrayBuffer);
 }
 
 function find(cells: SheetCells, r: number, c: number): number {
@@ -79,9 +81,10 @@ function find(cells: SheetCells, r: number, c: number): number {
 
 const stringAt = (cells: SheetCells, index: number): string => (index === 0 ? '' : cells.pool.slice(cells.ends[index - 1]!, cells.ends[index]!));
 
+/** The cell's text in no reader's language (`SheetCell.plain`, else what it shows). */
 export function cellText(cells: SheetCells, r: number, c: number): string {
   const i = find(cells, r, c);
-  return i === -1 ? '' : stringAt(cells, cells.text[i]!);
+  return i === -1 ? '' : stringAt(cells, cells.plain[i]! || cells.text[i]!);
 }
 
 /** Whether nothing is written in the cell (a formula with no saved result is written). */
@@ -98,6 +101,7 @@ export function readCell(cells: SheetCells, r: number, c: number): SheetCell | u
     r,
     c,
     text: stringAt(cells, cells.text[i]!),
+    ...(cells.plain[i] ? { plain: stringAt(cells, cells.plain[i]!) } : {}),
     ...(cells.formula[i] ? { formula: stringAt(cells, cells.formula[i]!) } : {}),
     ...(cells.link[i] ? { link: stringAt(cells, cells.link[i]!) } : {}),
     ...(cells.kind[i]! >= NO_RESULT ? { noResult: true as const } : {}),

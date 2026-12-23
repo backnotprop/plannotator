@@ -368,7 +368,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   );
 
   // A spreadsheet reads its bytes from the download route (sheetRead.ts); a refusal is the Download card.
-  const workbook = useSheetAttachment(kind === 'spreadsheet' ? source.downloadUrl(attachment, effectiveVersion) : null, attachment, setError);
+  const workbook = useSheetAttachment(kind === 'spreadsheet' ? source.downloadUrl(attachment, effectiveVersion) : null, attachment, setError, () => {
+    // Rewritten on disk while open: words being written are kept, and are back once the new sheets are drawn, on their value.
+    keepDraftsRef.current();
+    putBackRef.current();
+  });
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   useFileFocus(sectionRef, attachment.id, props.focusRequest);
@@ -1884,9 +1888,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       waiting.current = [...waiting.current, draft];
     };
     if (kind === 'spreadsheet') {
-      if (!sheetRef.current) return void (reopenNext.current = draft);
-      trackReopen(draft, popoverShown);
-      return void sheetRef.current.reopenComment(annotation, missing);
+      if (sheetRef.current?.reopenComment(annotation, missing)) trackReopen(draft, popoverShown);
+      // Not drawn yet: its `onReady` asks again.
+      else if (!missed) reopenNext.current = draft;
+      return;
     }
     if (!view) return;
     const range = isCode ? codeRangeOf(annotation) : null;

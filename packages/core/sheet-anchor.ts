@@ -16,11 +16,12 @@
  * The range is A1 notation, upper case, without `$`, the top-left corner
  * first, a single cell written once ("C7", never "C7:C7"), inside Excel's
  * grid (XFD1048576). The fingerprint is the text the top-left cell showed
- * when the comment was written (at most 200 characters): the comment
- * restores only on a sheet of that name where the range is still inside the
- * sheet and the top-left cell still shows that text. Anything else (a renamed
- * sheet, inserted rows that moved the value, an edited cell) leaves the
- * comment unanchored but listed, the standing rule for every anchor.
+ * when the comment was written (at most 200 characters), a short date in no
+ * language ("2025-12-09"): the comment restores only on a sheet of that name
+ * where the range is still inside the sheet, the top-left cell still shows
+ * that text and its row and column still have the labels stored. Anything
+ * else (a renamed sheet, inserted rows that moved the value, an edited cell)
+ * leaves the comment unanchored but listed, the standing rule for every anchor.
  *
  * Same contract as `diagram-anchor.ts`: `parseSheetAnchor` is the one
  * fail-closed validator every ingest (external-annotation POST and PATCH, the
@@ -275,19 +276,46 @@ export interface SheetAnchorTarget {
   /** The last row and column that hold anything (cells or merges). */
   readonly rows: number;
   readonly cols: number;
-  /** The text the cell at (row, col), 1-based, shows; '' when empty. */
+  /** The text the cell at (row, col), 1-based, shows, the same in every reader's language; '' when empty. */
   text(row: number, col: number): string;
+}
+
+const NUMERIC = /^[\s\-+(]*[$€£¥]?[\d.,\s]+%?\)?$/u;
+
+/** The label of the row (its first word cell left of `col`) or of the column (its first word cell above `row`). */
+function labelOf(sheet: SheetAnchorTarget, along: 'row' | 'col', row: number, col: number): string | undefined {
+  const end = along === 'row' ? col : row;
+  for (let i = 1; i < end && i <= 1_000; i += 1) {
+    const text = (along === 'row' ? sheet.text(row, i) : sheet.text(i, col)).trim();
+    if (text !== '' && !NUMERIC.test(text)) return cutSheetText(text, SHEET_HEADER_MAX);
+  }
+  return undefined;
+}
+
+/** The labels an anchor on `range` stores: its first row's and column's, and the last ones' where it spans several. */
+export function sheetRangeLabels(sheet: SheetAnchorTarget, range: SheetRange): NonNullable<SheetAnchor['headers']> {
+  const labels = {
+    row: labelOf(sheet, 'row', range.top, range.left),
+    col: labelOf(sheet, 'col', range.top, range.left),
+    lastRow: range.bottom > range.top ? labelOf(sheet, 'row', range.bottom, range.left) : undefined,
+    lastCol: range.right > range.left ? labelOf(sheet, 'col', range.top, range.right) : undefined,
+  };
+  return Object.fromEntries(Object.entries(labels).filter(([, text]) => text !== undefined));
 }
 
 /**
  * Whether the anchor lands on this workbook: a sheet with its name exists,
- * the range is inside that sheet, and the top-left cell shows the
- * fingerprint. Otherwise the comment is unanchored.
+ * the range is inside that sheet, the top-left cell shows the fingerprint,
+ * and every label stored is still there. An empty cell has only its labels
+ * to be known by, so one it did not have counts too. Otherwise the comment
+ * is unanchored.
  */
 export function sheetAnchorRestores(anchor: SheetAnchor, sheets: readonly SheetAnchorTarget[]): boolean {
   const sheet = sheets.find((s) => s.name === anchor.sheet);
   if (sheet === undefined) return false;
   const bounds = rangeBounds(anchor.range);
   if (bounds === null || bounds.bottom > sheet.rows || bounds.right > sheet.cols) return false;
-  return sheetFingerprint(sheet.text(bounds.top, bounds.left)) === anchor.fingerprint;
+  if (sheetFingerprint(sheet.text(bounds.top, bounds.left)) !== anchor.fingerprint) return false;
+  const labels = sheetRangeLabels(sheet, bounds);
+  return HEADER_KEYS.every((key) => (anchor.headers?.[key] === undefined && anchor.fingerprint !== '') || anchor.headers?.[key] === labels[key]);
 }

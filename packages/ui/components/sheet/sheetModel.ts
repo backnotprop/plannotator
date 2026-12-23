@@ -26,7 +26,7 @@ import { getFormulaText, type Cell } from '@office-kit/xlsx/cell';
 import { builtinFormatId, getCellAlignment, getCellBorder, getCellDisplayText, getCellFill, getCellFont, getCellNumberFormat, isDateFormat, resolveIndexedColor } from '@office-kit/xlsx/styles';
 import { iterCells, getMergedCells, listHyperlinks } from '@office-kit/xlsx/worksheet';
 import { OpenXmlDecompressionBombError, OpenXmlUnsupportedFormatError } from '@office-kit/xlsx/utils';
-import { rangeBounds, SHEET_FORMULA_MAX } from '@plannotator/core/sheet-anchor';
+import { cutSheetText, rangeBounds, SHEET_FORMULA_MAX } from '@plannotator/core/sheet-anchor';
 import { sniffSpreadsheet, type SpreadsheetRefusal } from '@plannotator/core/spreadsheet-file';
 import {
   borderSideCss,
@@ -35,6 +35,7 @@ import {
   defaultColumnPx,
   formatSectionColor,
   localeDateText,
+  plainDateText,
   parseThemeColors,
   pointsToPx,
   resolveSheetColor,
@@ -49,6 +50,8 @@ export interface SheetCell {
   readonly c: number;
   /** What Excel would print in the cell (its value through its number format). */
   readonly text: string;
+  /** `text` in no language, for a date shown in the reader's: what a comment stores and quotes. */
+  readonly plain?: string;
   /** The cell's formula, with its leading `=`, when it has one. */
   readonly formula?: string;
   /**
@@ -413,18 +416,23 @@ export async function parseSheetWorkbook(input: ArrayBuffer | Uint8Array, limits
         const noResult = formula !== undefined && text === '' && lacksResult(cell);
         const value = plainValue(cell.value);
         let color: string | undefined;
+        let plain: string | null = null;
         if (value !== null && text !== '') {
           const code = getCellNumberFormat(workbook, cell);
           color = formatSectionColor(code, value, indexedHex);
           // The built-in locale date formats follow the reader's locale, as Excel follows the system's.
-          if (typeof value === 'number' && isDateFormat(code)) text = localeDateText(value, builtinFormatId(code), date1904, locale) ?? text;
+          if (typeof value === 'number' && isDateFormat(code)) {
+            text = localeDateText(value, builtinFormatId(code), date1904, locale) ?? text;
+            plain = plainDateText(value, builtinFormatId(code), date1904);
+          }
         }
         const kind = text === '' ? undefined : valueKind(cell.value);
         cells.push({
           r: cell.row,
           c: cell.col,
           text,
-          ...(formula !== undefined ? { formula: `=${formula}`.slice(0, SHEET_FORMULA_MAX) } : {}),
+          ...(plain !== null ? { plain } : {}),
+          ...(formula !== undefined ? { formula: cutSheetText(`=${formula}`, SHEET_FORMULA_MAX) } : {}),
           ...(link !== undefined ? { link } : {}),
           ...(noResult ? { noResult: true as const } : {}),
           ...(s !== null ? { s } : {}),

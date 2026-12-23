@@ -30,15 +30,14 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import {
   cellName,
-  cutSheetText,
   formatRange,
   parseSheetAnchor,
   rangeBounds,
   sheetAnchorRestores,
   sheetFingerprint,
   sheetOriginalText,
+  sheetRangeLabels,
   SHEET_BLOCK_ID,
-  SHEET_HEADER_MAX,
   type SheetAnchor,
   type SheetAnchorTarget,
   type SheetRange,
@@ -70,7 +69,7 @@ export interface SheetViewerProps {
   mentionSource?: MentionSource;
   /** Pictures may be pasted or attached to a comment. */
   allowImages?: boolean;
-  /** What the comment box's unsent words are kept under, one per file: `sheet:<draftScope>:<sheet>!<range>`. */
+  /** What the comment box's unsent words are kept under, one per file: `sheet:<draftScope>:<anchor>`, so they are never another value's at the same address. */
   draftScope?: string;
   /** The workbook is drawn: a comment the host kept can open on it now (`SheetViewerHandle.reopenComment`). */
   onReady?: () => void;
@@ -167,18 +166,6 @@ function coverMerges(range: SheetRange, merges: readonly SheetMerge[]): SheetRan
   return r;
 }
 
-const NUMERIC = /^[\s\-+(]*[$€£¥]?[\d.,\s]+%?\)?$/u;
-
-/** The label of the row (its first word cell left of `col`) or the column (its first word cell above `row`). */
-function headerText(sheet: IndexedSheet, along: 'row' | 'col', row: number, col: number): string | undefined {
-  const end = along === 'row' ? col : row;
-  for (let i = 1; i < end && i <= 1_000; i += 1) {
-    const text = (along === 'row' ? sheet.target.text(row, i) : sheet.target.text(i, col)).trim();
-    if (text !== '' && !NUMERIC.test(text)) return cutSheetText(text, SHEET_HEADER_MAX);
-  }
-  return undefined;
-}
-
 /** The anchor and quote of a comment on `range`. */
 function anchorFor(sheet: IndexedSheet, range: SheetRange): { anchor: SheetAnchor; originalText: string } {
   const name = sheet.data.name;
@@ -195,20 +182,13 @@ function anchorFor(sheet: IndexedSheet, range: SheetRange): { anchor: SheetAncho
     }
   }
   const top = readCell(sheet.data.cells, range.top, range.left);
-  // A range over several rows or columns also names its last row's and last column's labels (a span).
-  const labels = {
-    row: headerText(sheet, 'row', range.top, range.left),
-    col: headerText(sheet, 'col', range.top, range.left),
-    lastRow: range.bottom > range.top ? headerText(sheet, 'row', range.bottom, range.left) : undefined,
-    lastCol: range.right > range.left ? headerText(sheet, 'col', range.top, range.right) : undefined,
-  };
-  const headers = Object.fromEntries(Object.entries(labels).filter(([, text]) => text !== undefined)) as SheetAnchor['headers'];
+  const headers = sheetRangeLabels(sheet.target, range);
   const anchor: SheetAnchor = {
     v: 1,
     sheet: name,
     range: ref,
-    fingerprint: sheetFingerprint(top?.text ?? ''),
-    ...(Object.keys(headers ?? {}).length > 0 ? { headers } : {}),
+    fingerprint: sheetFingerprint(sheet.target.text(range.top, range.left)),
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
     ...(top?.formula ? { formula: top.formula } : {}),
   };
   // Copied: a string cut from the sheet's text keeps the whole sheet in memory, and a comment outlives the viewer.
@@ -483,7 +463,10 @@ function columnHead(sheet: IndexedSheet, c: number): ReactNode {
 export interface SheetViewerHandle {
   /** The comment being written, as its submit would add it, with empty words; null when no comment box is open. */
   peekComment(): Annotation | null;
-  /** Open the comment box on a kept comment's cells, with its words; false (and `onMissing`) when its sheet is gone. */
+  /**
+   * Open the comment box on a kept comment's cells, with its words. False, with `onMissing`: its value is not there any
+   * more, or another comment is being written; false alone: the workbook is not drawn yet (`onReady`).
+   */
   reopenComment(annotation: Annotation, onMissing?: () => void): boolean;
 }
 
@@ -509,6 +492,9 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   onReady,
 }, ref) {
   const [result, setResult] = useState<SheetParseResult | null>(null);
+  const [active, setActive] = useState(0);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [writing, setComposing] = useState(false);
   /** The read is taking long enough to say so: most are done before words could be read. */
   const [slow, setSlow] = useState(false);
 
@@ -519,7 +505,11 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     setSlow(false);
     const slowly = setTimeout(() => setSlow(true), 300);
     const settle = (next: SheetParseResult) => {
-      if (live) setResult(next);
+      if (!live) return;
+      setResult(next);
+      setActive(next.ok ? next.model.active : 0);
+      setSelection(null);
+      setComposing(false);
     };
     if (!sheetsOn()) settle({ ok: false, reason: 'no-reader' });
     else {
@@ -535,10 +525,6 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   }, [data]);
 
   const sheets = useMemo(() => (result?.ok ? result.model.sheets.map(indexSheet) : []), [result]);
-  const [active, setActive] = useState(0);
-  useEffect(() => {
-    if (result?.ok) setActive(result.model.active);
-  }, [result]);
   const sheet = sheets[active] ?? sheets[0];
 
   // The sheet comments, numbered in the annotations' order.
@@ -618,8 +604,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     return () => observer.disconnect();
   }, [measure, sheet]);
 
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [composing, setComposing] = useState(false);
+  // The box belongs to the cells it was opened on: never drawn on, or read from, another sheet.
+  const composing = writing && selection?.sheet === active;
   /** The selection's mark: what the comment box is placed by. */
   const [selectionEl, setSelectionEl] = useState<HTMLDivElement | null>(null);
   const dragging = useRef(false);
@@ -670,8 +656,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
 
   const cancel = useCallback(() => setComposing(false), []);
 
-  /** Where the box's unsent words on `range` of the sheet named `name` are kept. */
-  const draftKeyOf = useCallback((name: string, on: SheetRange) => `sheet:${draftScope}:${name}!${formatRange(on)}`, [draftScope]);
+  /** Where the box's unsent words on what `anchor` names are kept. */
+  const draftKeyOf = useCallback((anchor: SheetAnchor) => `sheet:${draftScope}:${JSON.stringify(anchor)}`, [draftScope]);
 
   /** The comment on `range` of `on`, as the box adds it. */
   const commentOn = (on: IndexedSheet, at: SheetRange, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => {
@@ -691,29 +677,47 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     };
   };
 
-  const composingRef = useRef(false);
-  composingRef.current = composing;
   const submit = (text: string, images?: ImageAttachment[], mentions?: readonly string[]) => {
     if (sheet === undefined || range === null || onAddAnnotation === undefined) return;
     const words = text.trim();
     if (words === '' && (images?.length ?? 0) === 0) return;
-    const was = selection;
-    const key = draftKeyOf(sheet.data.name, range);
     setComposing(false);
-    const answer = onAddAnnotation(commentOn(sheet, range, words, images, mentions));
+    const comment = commentOn(sheet, range, words, images, mentions);
     // Not saved (the host said why): the words go back in the box, open again on the same cells unless another is.
-    void Promise.resolve(answer).then((saved) => {
-      if (saved !== false) return;
-      restoreCommentDraft(key, text, images ?? []);
-      if (composingRef.current || was === null) return;
-      setSelection(was);
-      setComposing(true);
+    void Promise.resolve(onAddAnnotation(comment)).then((saved) => {
+      if (saved === false && !reopen.current({ ...comment, text })) restoreCommentDraft(draftKeyOf(comment.sheetAnchor!), text, images ?? []);
     });
   };
 
   // What a host keeping a file's unsent comments asks: the comment being written, and to open a kept one again.
   const latest = useRef({ sheet, range, composing, sheets, active });
   latest.current = { sheet, range, composing, sheets, active };
+  const reopen = useRef<SheetViewerHandle['reopenComment']>(() => false);
+  reopen.current = (annotation, onMissing) => {
+    const now = latest.current;
+    if (now.sheets.length === 0) return false;
+    const anchor = parseSheetAnchor(annotation.sheetAnchor);
+    const index = anchor === null || !sheetAnchorRestores(anchor, now.sheets.map((s) => s.target)) ? -1 : now.sheets.findIndex((s) => s.data.name === anchor.sheet);
+    const at = now.sheets[index];
+    const cells = anchor === null || at === undefined ? null : coverMerges(rangeBounds(anchor.range)!, at.data.merges);
+    // Never under another value or on more cells than it was written on.
+    if (anchor === null || at === undefined || cells === null || formatRange(cells) !== anchor.range || now.composing || dragging.current) {
+      onMissing?.();
+      return false;
+    }
+    restoreCommentDraft(draftKeyOf(anchorFor(at, cells).anchor), annotation.text ?? '', annotation.images ?? []);
+    const to = { top: at.rowAxis.start(Math.max(1, cells.top - 3)), left: at.colAxis.start(Math.max(1, cells.left - 2)) };
+    if (index !== now.active) {
+      pendingScroll.current = to;
+      setActive(index);
+    } else if (scrollerRef.current !== null) {
+      scrollGridTo(scrollerRef.current, to);
+      measure();
+    }
+    setSelection({ sheet: index, a: { r: cells.top, c: cells.left }, b: { r: cells.bottom, c: cells.right } });
+    setComposing(true);
+    return true;
+  };
   useImperativeHandle(
     ref,
     () => ({
@@ -721,33 +725,9 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
         const now = latest.current;
         return now.composing && now.sheet !== undefined && now.range !== null ? commentOn(now.sheet, now.range, '') : null;
       },
-      reopenComment: (annotation, onMissing) => {
-        const now = latest.current;
-        const anchor = parseSheetAnchor(annotation.sheetAnchor);
-        const index = anchor === null ? -1 : now.sheets.findIndex((s) => s.data.name === anchor.sheet);
-        const bounds = anchor === null ? null : rangeBounds(anchor.range);
-        if (index === -1 || bounds === null) {
-          onMissing?.();
-          return false;
-        }
-        const at = now.sheets[index]!;
-        const cells = coverMerges(bounds, at.data.merges);
-        restoreCommentDraft(draftKeyOf(at.data.name, cells), annotation.text ?? '', annotation.images ?? []);
-        const to = { top: at.rowAxis.start(Math.max(1, cells.top - 3)), left: at.colAxis.start(Math.max(1, cells.left - 2)) };
-        if (index !== now.active) {
-          pendingScroll.current = to;
-          setActive(index);
-        } else if (scrollerRef.current !== null) {
-          scrollGridTo(scrollerRef.current, to);
-          measure();
-        }
-        setSelection({ sheet: index, a: { r: cells.top, c: cells.left }, b: { r: cells.bottom, c: cells.right } });
-        setComposing(true);
-        return true;
-      },
+      reopenComment: (annotation, onMissing) => reopen.current(annotation, onMissing),
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draftKeyOf, measure, scrollGridTo],
+    [],
   );
 
   // The workbook drawn: the host may open a kept comment on it.
@@ -758,26 +738,39 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     if (ready) onReadyRef.current?.();
   }, [ready, result]);
 
-  // A comment selected in the panel: its sheet comes up and its cells into view.
+  // A comment newly selected in the panel: its sheet comes up and its cells into view, once. One that lands only later
+  // (its record or the workbook was still on its way) never moves the view under a comment being written.
+  const toShow = useRef<string | null>(null);
+  const lastSelected = useRef<string | null>(null);
   useEffect(() => {
-    if (selectedAnnotationId === null) return;
+    const picked = selectedAnnotationId !== lastSelected.current;
+    lastSelected.current = selectedAnnotationId;
+    if (picked) toShow.current = selectedAnnotationId;
+    if (toShow.current === null) return;
+    if (!picked && (latest.current.composing || dragging.current)) {
+      toShow.current = null;
+      return;
+    }
     const hit = restored.find((c) => c.ann.id === selectedAnnotationId);
     if (hit === undefined || hit.anchor === null) return;
     const index = sheets.findIndex((s) => s.data.name === hit.anchor!.sheet);
     if (index === -1) return;
+    toShow.current = null;
     const bounds = rangeBounds(hit.anchor.range);
     const at = sheets[index]!;
     const to = bounds === null ? null : { top: at.rowAxis.start(Math.max(1, bounds.top - 3)), left: at.colAxis.start(Math.max(1, bounds.left - 2)) };
     const el = scrollerRef.current;
     if (index !== active) {
-      // The sheet changes first; its cells are scrolled to once it is drawn.
+      // The sheet changes first; its cells are scrolled to once it is drawn. A box closes with the sheet it is on, as
+      // for a tab: its words wait on their cells.
       pendingScroll.current = to;
       setActive(index);
+      setSelection(null);
+      setComposing(false);
     } else if (to !== null && el !== null) {
       scrollGridTo(el, to);
       measure();
     }
-    // Only a newly selected comment moves the view, not a tab the person picked after it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measure, restored, scrollGridTo, selectedAnnotationId, sheets]);
 
@@ -794,6 +787,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     );
   }
 
+  /** What the open box is on. */
+  const written = composing && range !== null ? anchorFor(sheet, range) : null;
   const { rowAxis, colAxis } = sheet;
   const { firstRow, lastRow, firstCol, lastCol, freezeRows, freezeCols, origin } = drawn;
   const book = result.model;
@@ -919,13 +914,13 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
         {/* A phone's comment box covers the foot of the sheet: room for its last rows to scroll clear of it. */}
         {composing && hasPrimaryCoarsePointer() && <div aria-hidden="true" style={{ height: '60vh' }} data-sheet-foot-room="" />}
       </div>
-      {composing && range !== null && selectionEl !== null && (
+      {written !== null && selectionEl !== null && (
         <CommentPopover
-          key={draftKeyOf(sheet.data.name, range)}
+          key={draftKeyOf(written.anchor)}
           anchorEl={selectionEl}
-          contextText={anchorFor(sheet, range).originalText}
+          contextText={written.originalText}
           isGlobal={false}
-          draftKey={draftKeyOf(sheet.data.name, range)}
+          draftKey={draftKeyOf(written.anchor)}
           onSubmit={submit}
           onClose={cancel}
           within={scrollerRef.current}

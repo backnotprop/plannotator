@@ -309,6 +309,13 @@ export function serialToUtcMs(serial: number, date1904: boolean): number | null 
   return Math.round((days - 25_569) * 86_400_000);
 }
 
+/** A built-in locale date format (14, 22) as every reader's computer writes it: `2025-12-09`, `2025-12-09 13:30`. */
+export function plainDateText(serial: number, numFmtId: number | undefined, date1904: boolean): string | null {
+  if (numFmtId === undefined || !LOCALE_DATE_FORMATS.has(numFmtId)) return null;
+  const ms = serialToUtcMs(serial, date1904);
+  return ms === null ? null : new Date(ms).toISOString().slice(0, numFmtId === 22 ? 16 : 10).replace('T', ' ');
+}
+
 /** A built-in locale date format (14, 22) in the reader's locale, as Excel follows the system; null for any other. */
 export function localeDateText(serial: number, numFmtId: number | undefined, date1904: boolean, locale: string | undefined): string | null {
   if (numFmtId === undefined || !LOCALE_DATE_FORMATS.has(numFmtId)) return null;

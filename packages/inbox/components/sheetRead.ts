@@ -3,7 +3,7 @@
  * is not shown (DownloadCard.tsx says it). The sheets themselves (SheetAttachment.tsx) load on first use
  * (lazyParts.tsx), so the window's entry carries only this.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { SheetFallbackReason } from '@plannotator/ui/components/sheet/sheetModel';
 import { sheetsOn } from '@plannotator/ui/utils/sheet';
@@ -35,13 +35,17 @@ export interface SheetAttachment {
 
 /**
  * Read a spreadsheet's bytes from `url` (null: not a spreadsheet), whatever its size; with no reader registered
- * nothing is fetched. A failed read is `onError`'s.
+ * nothing is fetched. A failed read is `onError`'s. `onReread`: the open file changed on disk, and its sheets are about
+ * to be drawn again.
  */
-export function useSheetAttachment(url: string | null, attachment: Pick<InboxAttachmentState, 'current'>, onError: (message: string) => void): SheetAttachment {
+export function useSheetAttachment(url: string | null, attachment: Pick<InboxAttachmentState, 'current'>, onError: (message: string) => void, onReread: () => void): SheetAttachment {
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [refusal, setRefusal] = useState<SheetFallbackReason | null>(null);
+  const drawnFrom = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
+    if (url !== null && drawnFrom.current === url) onReread();
+    drawnFrom.current = url;
     setBytes(null);
     setRefusal(null);
     if (url === null) return;
