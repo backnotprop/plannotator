@@ -310,7 +310,7 @@ import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, removeInboxLoginItem } from "./inbox-scheduled-login";
-import { setStartAtLogin, startsAtLogin } from "./inbox-start-at-login";
+import { refreshStartAtLogin, setStartAtLogin, startsAtLogin } from "./inbox-start-at-login";
 import { isManagedBinary, managedBinaryPath } from "./auto-update";
 import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
@@ -445,6 +445,7 @@ import { macMemoryOf, macSysctl, readComputerLoad } from "./inbox-computer-load"
 import { createUsageRefresh } from "./inbox-usage-refresh";
 import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-usage";
 import { launchDataDirArg, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
+import { desktopEnv } from "./desktop-env";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
 import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
@@ -4584,7 +4585,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!binaryPath || (platform !== "darwin" && platform !== "linux")) return null;
     if (platform === "linux" && !existsSync(join(env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`, "systemd"))) return null;
     const home = env.PLANNOTATOR_TEST_SANDBOX || env.NODE_ENV === "test" ? join(dataDir, "agents-home") : homedir();
-    return { platform, home, dataDir, program: isManagedBinary(binaryPath) ? managedBinaryPath() : binaryPath, path: env.PATH };
+    return { platform, home, dataDir, program: isManagedBinary(binaryPath) ? managedBinaryPath() : binaryPath, env };
   };
   const startAtLoginWire = () => {
     const options = startAtLoginOptions();
@@ -7410,7 +7411,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ? async () => ({ HOME: join(dataDir, "agents-home"), PATH: process.env.PLANNOTATOR_TEST_LAUNCH_PATH ?? "" })
     : createLoginEnv({
         run: (argv, o) => createAgentEnvironmentFor({ platform: process.platform, homeDir: homedir(), env: o.env }).run(argv, { timeoutMs: o.timeoutMs }),
-        env: () => process.env,
+        env: async () => ({ ...process.env, ...(await desktopEnv()) }),
         log: (line) => process.stderr.write(`${line}\n`),
       });
   // Rex (superlogical.com/rex): where agents live and what their panes say, starting agents in Rex, Show in Rex. Only an existing server is ever reached.
@@ -7669,6 +7670,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // The start-at-login item an older version added with Routines goes, quietly (inbox-scheduled-login.ts). An Inbox
   // under a test (the sandbox, or bun test's NODE_ENV) looks under its own home and runs nothing.
+  try {
+    const atLogin = startAtLoginOptions();
+    if (atLogin) refreshStartAtLogin(atLogin);
+  } catch (error) {
+    process.stderr.write(`Inbox: the start-at-login item was not updated (${(error as { code?: unknown })?.code ?? "error"}).\n`);
+  }
   void removeInboxLoginItem({
     platform: process.platform,
     home: underTest ? join(dataDir, "agents-home") : homedir(),

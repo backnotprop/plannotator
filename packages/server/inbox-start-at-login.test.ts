@@ -2,14 +2,15 @@
  * Settings → General → Start at login (inbox-start-at-login.ts), on a temp home with no process started. What regresses:
  * the item running anything but the installed binary's quiet start; the switch saying on for an item that would start
  * nothing or another data dir's Inbox; off or uninstall leaving a file behind; or the clean-up of the item older versions
- * added taking this one.
+ * added taking this one; a start at login forgetting an opt-out the person set in their shell; or a secret from that
+ * shell landing in a file other accounts can read.
  */
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { inboxLoginItemPath, removeInboxLoginItem } from "./inbox-scheduled-login";
-import { removeStartAtLogin, setStartAtLogin, startAtLoginFiles, startsAtLogin } from "./inbox-start-at-login";
+import { refreshStartAtLogin, removeStartAtLogin, setStartAtLogin, startAtLoginFiles, startsAtLogin } from "./inbox-start-at-login";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -27,7 +28,7 @@ function world(platform: "darwin" | "linux") {
   const dataDir = join(home, 'Data & "50%" <x>');
   for (const dir of [dirname(program), dataDir]) mkdirSync(dir, { recursive: true });
   writeFileSync(program, "");
-  return { platform, home, program, dataDir, path: "/opt/tools/bin:/usr/bin" };
+  return { platform, home, program, dataDir, env: { PATH: "/opt/tools/bin:/usr/bin" } as Record<string, string> };
 }
 
 for (const platform of ["darwin", "linux"] as const) {
@@ -65,6 +66,27 @@ for (const platform of ["darwin", "linux"] as const) {
     expect(startsAtLogin(o)).toBe(true);
     rmSync(startAtLoginFiles(platform, o.home).at(-1)!);
     expect(startsAtLogin(o)).toBe(false);
+  });
+
+  onUnix(`${platform}: it carries the shell's opt-outs, takes later ones, and never a secret`, () => {
+    const o = world(platform);
+    const text = () => readFileSync(startAtLoginFiles(platform, o.home)[0]!, "utf8");
+    const has = (name: string, value: string) => text().includes(platform === "darwin" ? `<key>${name}</key><string>${value}</string>` : `Environment="${name}=${value}"\n`);
+    refreshStartAtLogin({ ...o, env: { NO_ANON_PING: "1" } });
+    expect(startAtLoginFiles(platform, o.home).filter((file) => existsSync(file))).toEqual([]);
+
+    const secrets = { ANTHROPIC_API_KEY: "s3cret", HTTPS_PROXY: "http://u:s3cret@p", PLANNOTATOR_PASTE_URL: "https://u:s3cret@p", PLANNOTATOR_FORGEJO_TOKEN: "s3cret" };
+    setStartAtLogin({ ...o, env: { ...o.env, ...secrets, NO_ANON_PING: "1", CODEX_HOME: "/my/codex", PLANNOTATOR_JINA: "0\nExecStart=/bin/x" } }, true);
+    expect([has("NO_ANON_PING", "1"), has("CODEX_HOME", "/my/codex")]).toEqual([true, true]);
+    expect(text()).not.toMatch(/s3cret|JINA|\/bin\/x/);
+
+    const later = { ...secrets, PATH: "/an/agents/path", DO_NOT_TRACK: "1", CODEX_HOME: "/an/agents" };
+    refreshStartAtLogin({ ...o, dataDir: join(o.home, "Other"), env: later });
+    expect(has("DO_NOT_TRACK", "1")).toBe(false);
+    refreshStartAtLogin({ ...o, env: later });
+    expect([has("DO_NOT_TRACK", "1"), has("NO_ANON_PING", "1"), has("CODEX_HOME", "/my/codex"), has("PATH", "/opt/tools/bin:/usr/bin")]).toEqual([true, true, true, true]);
+    expect(text()).not.toContain("s3cret");
+    expect(startsAtLogin(o)).toBe(true);
   });
 
   onUnix(`${platform}: the clean-up of the item older versions added leaves this one, and uninstall removes it`, async () => {

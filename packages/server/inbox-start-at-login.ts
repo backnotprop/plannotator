@@ -24,9 +24,51 @@ export interface StartAtLoginOptions {
   /** The installed binary, at the path updates replace. */
   program: string;
   dataDir: string;
-  /** PATH for the Inbox it starts: launchd and systemd give almost none, and agents are looked up on it. */
-  path?: string;
+  /** The Inbox's own environment: launchd and systemd give almost none of it. Only PATH and the names below are kept. */
+  env: Readonly<Record<string, string | undefined>>;
 }
+
+/**
+ * What the item carries besides the data dir and PATH, when set. Other accounts can read the file, so only names whose
+ * value is never a secret: no token, key, proxy or URL (a URL can hold a password).
+ */
+const OPT_OUTS = [
+  "NO_ANON_PING",
+  "DO_NOT_TRACK",
+  "PLANNOTATOR_SHARE",
+  "PLANNOTATOR_JINA",
+  "PLANNOTATOR_UPDATE_CHECK",
+  "PLANNOTATOR_LAUNCH_URL",
+  "PLANNOTATOR_AI",
+  "PLANNOTATOR_INBOX_NOTES",
+  "PLANNOTATOR_INBOX_CONNECT",
+  "PLANNOTATOR_INBOX_CF_ACCESS",
+  "PLANNOTATOR_ANTIGRAVITY_LAUNCH",
+  "PLANNOTATOR_PACKAGE_LOOKUP",
+  "PLANNOTATOR_GIT_REMOTE_CHECK",
+  "PLANNOTATOR_ANNOTATE_HISTORY",
+  "PLANNOTATOR_FEEDBACK_HISTORY",
+  "PLANNOTATOR_GUIDE_HISTORY",
+] as const;
+const SETTINGS = [
+  "PLANNOTATOR_INBOX_PORT",
+  "PLANNOTATOR_ALLOWED_HOSTS",
+  "PLANNOTATOR_MACHINE_NAME",
+  "PLANNOTATOR_EXPERIMENTAL",
+  "PLANNOTATOR_AUTO_UPDATE",
+  "PLANNOTATOR_INBOX_PHONES",
+  "PLANNOTATOR_INBOX_TAILSCALE",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "QWEN_HOME",
+  "OPENCODE_CONFIG_DIR",
+  "T3CODE_HOME",
+  "VIBE_HOME",
+  "COPILOT_HOME",
+  "HERMES_HOME",
+  "FACTORY_CONFIG_DIR",
+  "PI_CODING_AGENT_DIR",
+] as const;
 
 /** The item's files, the one that holds it first; none where there is no item (Windows). */
 export function startAtLoginFiles(platform: NodeJS.Platform, home: string): string[] {
@@ -43,11 +85,13 @@ const quoted = (s: string) => `"${s.replace(/[\\"]/g, "\\$&").replace(/%/g, "%%"
 const unquoted = (s: string) => s.replace(/\\(.)/g, "$1").replace(/%%/g, "%");
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
-function itemText(o: StartAtLoginOptions): string {
-  if (CONTROL.test(o.program) || CONTROL.test(o.dataDir)) throw new Error("a folder's name holds a control character");
-  const env: [string, string][] = [["PLANNOTATOR_DATA_DIR", o.dataDir], ...(o.path && !CONTROL.test(o.path) ? [["PATH", o.path] as [string, string]] : [])];
-  const argv = [o.program, "inbox", "--background"];
-  if (o.platform === "darwin") {
+/** `names` as `env` sets them; a value with a control character is left out. */
+const carried = (env: StartAtLoginOptions["env"], names: readonly string[]): [string, string][] =>
+  names.flatMap((name) => (env[name] && !CONTROL.test(env[name]) ? [[name, env[name]] as [string, string]] : []));
+
+function itemText(platform: NodeJS.Platform, program: string, env: ReadonlyMap<string, string>): string {
+  const argv = [program, "inbox", "--background"];
+  if (platform === "darwin") {
     return [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -60,7 +104,7 @@ function itemText(o: StartAtLoginOptions): string {
       "  </array>",
       "  <key>EnvironmentVariables</key>",
       "  <dict>",
-      ...env.map(([key, value]) => `    <key>${key}</key><string>${xml(value)}</string>`),
+      ...[...env].map(([key, value]) => `    <key>${key}</key><string>${xml(value)}</string>`),
       "  </dict>",
       "  <key>RunAtLoad</key><true/>",
       // The Inbox outlives this job, and anything but Interactive has launchd slow what the job starts (#4257).
@@ -77,7 +121,7 @@ function itemText(o: StartAtLoginOptions): string {
     "",
     "[Service]",
     `ExecStart=${argv.map((arg) => quoted(arg).replace(/\$/g, "$$$$")).join(" ")}`,
-    ...env.map(([key, value]) => `Environment=${quoted(`${key}=${value}`)}`),
+    ...[...env].map(([key, value]) => `Environment=${quoted(`${key}=${value}`)}`),
     // The Inbox outlives this unit.
     "KillMode=process",
     "",
@@ -89,23 +133,29 @@ function itemText(o: StartAtLoginOptions): string {
 
 const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
-/** On: the item is there, starts this data dir's Inbox, and its program still exists. */
-export function startsAtLogin(o: Pick<StartAtLoginOptions, "platform" | "home" | "dataDir">): boolean {
+/** The item, when it is there, starts this data dir's Inbox, and its program still exists. */
+function ownItem(o: Pick<StartAtLoginOptions, "platform" | "home" | "dataDir">): { program: string; env: Map<string, string> } | null {
   const files = startAtLoginFiles(o.platform, o.home);
-  if (files.length === 0 || !files.every(present)) return false;
+  if (files.length === 0 || !files.every(present)) return null;
   let text: string;
   try {
     text = readFileSync(files[0]!, "utf8");
   } catch {
-    return false;
+    return null;
   }
   const mac = o.platform === "darwin";
-  const program = (mac ? /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)</ : /^ExecStart="((?:[^"\\]|\\.)*)"/m).exec(text)?.[1];
-  const dataDir = (mac ? /<key>PLANNOTATOR_DATA_DIR<\/key>\s*<string>([^<]*)</ : /^Environment="PLANNOTATOR_DATA_DIR=((?:[^"\\]|\\.)*)"$/m).exec(text)?.[1];
-  if (program === undefined || dataDir === undefined) return false;
   const read = mac ? unxml : unquoted;
-  return resolve(read(dataDir)) === resolve(o.dataDir) && existsSync(mac ? read(program) : read(program).replace(/\$\$/g, "$"));
+  const named = (mac ? /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)</ : /^ExecStart="((?:[^"\\]|\\.)*)"/m).exec(text)?.[1];
+  const set = mac ? (/<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(text)?.[1] ?? "") : text;
+  const pairs = set.matchAll(mac ? /<key>(\w+)<\/key>\s*<string>([^<]*)</g : /^Environment="(\w+)=((?:[^"\\]|\\.)*)"$/gm);
+  const env = new Map([...pairs].map(([, name, value]) => [name!, read(value!)]));
+  const dataDir = env.get("PLANNOTATOR_DATA_DIR");
+  if (named === undefined || dataDir === undefined || resolve(dataDir) !== resolve(o.dataDir)) return null;
+  const program = mac ? read(named) : read(named).replace(/\$\$/g, "$");
+  return existsSync(program) ? { program, env } : null;
 }
+
+export const startsAtLogin = (o: Pick<StartAtLoginOptions, "platform" | "home" | "dataDir">): boolean => ownItem(o) !== null;
 
 /** Remove the item, whichever data dir it names (`plannotator uninstall`): the files removed. */
 export function removeStartAtLogin(platform: NodeJS.Platform, home: string): string[] {
@@ -122,17 +172,32 @@ export function setStartAtLogin(o: StartAtLoginOptions, on: boolean): void {
   }
   const [file, link] = startAtLoginFiles(o.platform, o.home);
   if (!file) throw new Error("there is no start at login on this system");
-  const text = itemText(o);
+  if (CONTROL.test(o.program) || CONTROL.test(o.dataDir)) throw new Error("a folder's name holds a control character");
   mkdirSync(dirname(link ?? file), { recursive: true });
+  writeItem(file, itemText(o.platform, o.program, new Map([["PLANNOTATOR_DATA_DIR", o.dataDir], ...carried(o.env, ["PATH", ...OPT_OUTS, ...SETTINGS])])));
+  if (link) {
+    rmSync(link, { force: true });
+    symlinkSync(file, link);
+  }
+}
+
+/**
+ * Each start of the Inbox: an opt-out set since the switch was turned on goes into the item too. One this start's
+ * environment lacks stays: an agent or an update may have started it without the person's shell. Never makes an item.
+ */
+export function refreshStartAtLogin(o: Omit<StartAtLoginOptions, "program">): void {
+  const item = ownItem(o);
+  const changed = item ? carried(o.env, OPT_OUTS).filter(([name, value]) => item.env.get(name) !== value) : [];
+  if (!item || changed.length === 0) return;
+  writeItem(startAtLoginFiles(o.platform, o.home)[0]!, itemText(o.platform, item.program, new Map([...item.env, ...changed])));
+}
+
+function writeItem(file: string, text: string): void {
   const temp = `${file}.${process.pid}.tmp`;
   try {
     writeFileSync(temp, text, { mode: 0o644 });
     renameSync(temp, file);
   } finally {
     rmSync(temp, { force: true });
-  }
-  if (link) {
-    rmSync(link, { force: true });
-    symlinkSync(file, link);
   }
 }

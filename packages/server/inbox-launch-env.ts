@@ -209,14 +209,14 @@ export const LOGIN_ENV_FALLBACKS = new WeakSet<object>();
 
 export function createLoginEnv(options: {
   run: LoginEnvRunner;
-  env: () => Readonly<Record<string, string | undefined>>;
+  env: () => Readonly<Record<string, string | undefined>> | Promise<Readonly<Record<string, string | undefined>>>;
   /** The account's own login shell, for an Inbox started without SHELL in its env. */
   accountShell?: () => string | null;
   timeoutMs?: number;
   log?: (line: string) => void;
 }) {
   return async (): Promise<LaunchEnv> => {
-    const own = options.env();
+    const own = await options.env();
     const seed = loginSeedEnv(own);
     const shell = seed.SHELL || (options.accountShell ?? accountShell)() || "/bin/sh";
     let env: LaunchEnv | null = null;
