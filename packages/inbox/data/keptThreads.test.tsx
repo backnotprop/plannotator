@@ -54,7 +54,7 @@ test("a launched thread's copy is drawn only while the list's row says of its ag
   expect([drawn('rests', null), drawn('rests', 'working'), drawn('works', 'working'), drawn('works', null), drawn('failed', null)]).toEqual([true, false, true, false, false]);
 });
 
-test.skipIf(typeof document === 'undefined')("an old copy's Working line has no time until the open's read lands, also a read that changes nothing", () => {
+test.skipIf(typeof document === 'undefined')("an old copy's Working line has no time until the open's read lands, also a read that changes nothing", async () => {
   const client = createInboxQueryClient();
   const run = { state: 'working', since: '2026-12-23T09:00:00.000Z' };
   put(client, 'w', Date.now() - 3_600_000, 10, { run });
@@ -68,7 +68,10 @@ test.skipIf(typeof document === 'undefined')("an old copy's Working line has no 
   act(() => root.render(<QueryClientProvider client={client}><Pane /></QueryClientProvider>));
   expect(drawn.at(-1)).toBeNull();
   const before = heldThread(client, 'w');
-  act(() => void putThread(client, 'w', model('w', 10, { run })));
+  await act(async () => {
+    putThread(client, 'w', model('w', 10, { run }));
+    await new Promise((r) => setTimeout(r, 0));
+  });
   expect(heldThread(client, 'w')).toBe(before!);
   expect(drawn.at(-1)).toBe(run.since);
   act(() => root.unmount());
