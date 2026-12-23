@@ -24,7 +24,7 @@
  *   so the list keeps its place.
  * - What must reach a row draws up to it first, in the same steps: the open thread's row and `AROUND` past it (a link,
  *   a notification, the sidebar, J), and `revealListRows` (Show's rows, End). J, K, ↑ and ↓ step by the list's whole
- *   order (`listRowOrder`), as a Shift range picks by it: the row a key goes to is drawn first (`drawListRows`).
+ *   order (`listRowOrder`, listRows.ts), as a Shift range picks by it: the row a key goes to is drawn first (`drawListRows`).
  * - Rows drawn stay drawn while the list shows the same project: by id when rows arrive above them, every row when a
  *   list that drew every row (a wider window) becomes a phone's, and a run's count across Simple list and back. A run
  *   starts again at its first rows when its group is folded (by any path) or the list shows another project.
@@ -137,32 +137,6 @@ export function scrollListTo(body: HTMLElement, top: number): void {
 /** As `revealListRows`, every step now: for a key that goes to a row (J, K, ↑, ↓), which must be there to focus. */
 export function drawListRows(body: ParentNode | null | undefined, ids: Iterable<string>): void {
   driverOf(body)?.drawNow(ids);
-}
-
-/**
- * The ids of the list's rows in the order a computer draws them: the rows on screen, each run's rows not drawn yet
- * after its last drawn one. What steps or picks by the list's order (J, K, a Shift range) reads, never the rows drawn.
- */
-export function listRowOrder(body: ParentNode | null | undefined): string[] {
-  const tails = new Map<string, readonly string[]>();
-  for (const run of driverOf(body)?.runs.values() ?? []) if (run.n > 0 && run.n < run.ids.length) tails.set(run.ids[run.n - 1]!, run.ids.slice(run.n));
-  const ids: string[] = [];
-  for (const el of body?.querySelectorAll<HTMLElement>('[data-thread-id]') ?? []) {
-    const id = el.getAttribute('data-thread-id');
-    if (!id) continue;
-    ids.push(id);
-    const tail = el.matches('.ib-group > [data-thread-id]') || el.closest('.ib-group > [data-row]')?.getAttribute('data-row') === id ? tails.get(id) : undefined;
-    if (!tail) continue;
-    ids.push(...tail);
-    tails.delete(id);
-  }
-  return ids;
-}
-
-/** When `id` is the last drawn row of a run with rows not drawn yet: that run's last row (↑ and K from below it go there). */
-export function runEndPast(body: ParentNode | null | undefined, id: string): string | null {
-  for (const run of driverOf(body)?.runs.values() ?? []) if (run.n < run.ids.length && run.ids[run.n - 1] === id) return run.ids[run.ids.length - 1]!;
-  return null;
 }
 
 /**
