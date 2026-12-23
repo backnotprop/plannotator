@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxCardHistoryEntry, InboxCardPriority, InboxCardRef, InboxCardWire, InboxListRow, InboxProjectRepo, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { inboxCardAskBody, inboxAgentName } from '@plannotator/core/inbox-types';
-import { InboxApiError, InboxHeldError, heldWords, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
+import { InboxHeldError, heldWords, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
 import { findTarget } from '../compose/model';
 import { CardPanel } from './CardPanel';
 import { messageKey, type BoardMove } from './model';
@@ -10,7 +10,7 @@ import { cardApi } from './cardApi';
 import { cardHolder, stoppable } from './cardState';
 import { GiveList } from './GiveList';
 import type { CardStates } from './useCardStates';
-import type { useCardGive } from './useCardGive';
+import { keptWords, type Gave, type useCardGive } from './useCardGive';
 import { newUuid } from '../uuid';
 import { farMachine } from './farCards';
 
@@ -153,6 +153,12 @@ export function OpenedCard({
   }, [givable]);
   const words = (cause: unknown, otherwise: string) => (cause instanceof Error ? cause.message : otherwise);
   const [stopFailed, setStopFailed] = useState<string | null>(null);
+  const [told, setTold] = useState<{ words: string } | null>(null);
+  /** Said once: where its agent keeps the card, the line at the foot says why. */
+  const gave = (went: Gave) => {
+    setStopFailed(went.kept ? went.words : null);
+    setTold({ words: went.kept ? '' : went.words });
+  };
   /** Stop its agent where the Inbox can, then the move; a stop that fails moves nothing. */
   const stop = async () => {
     setStopFailed(null);
@@ -194,7 +200,7 @@ export function OpenedCard({
             onClose={() => setListOpen(false)}
             onGive={(to, trust) => {
               setListOpen(false);
-              void (stops ? stop() : Promise.resolve()).then(() => gives.give(card, to, trust), (cause) => gives.fail(card, to, words(cause, 'Its agent did not stop.')));
+              void (stops ? stop() : Promise.resolve()).then(() => gives.give(card, to, trust).then(gave), (cause) => gives.fail(card, to, words(cause, 'Its agent did not stop.')));
             }}
           />
         ),
@@ -208,7 +214,7 @@ export function OpenedCard({
                 return null;
               } catch (cause) {
                 onChanged();
-                return cause instanceof InboxApiError && cause.code === 'agent_has_it' ? 'Its agent has it already.' : words(cause, 'It was not taken back. Try again.');
+                return keptWords(cause, 'It was not taken back. Try again.');
               }
             }
           : null
@@ -226,7 +232,8 @@ export function OpenedCard({
             }
           : null
       }
-      onTryAgain={() => void gives.tryAgain(card).then((went) => went || setListOpen(true))}
+      told={told}
+      onTryAgain={() => void gives.tryAgain(card).then((went) => (went?.card || went?.kept ? gave(went) : (went && gave(went), setListOpen(true))))}
       onTitle={async (title) => {
         try {
           onChanged((await inboxApi.editCard(card.id, { op: 'edit', title })).card);

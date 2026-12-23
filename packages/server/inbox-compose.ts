@@ -335,6 +335,8 @@ export function createInboxCompose(options: {
           }
         });
       }
+      // Given to another while this start waited: nothing is written, and the new agent never starts.
+      if (give) store.checkCardGive(give);
       result = store.startPersonThread({
         project_id: project.id,
         body: body.body,

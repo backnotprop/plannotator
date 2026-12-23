@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import {
@@ -26,6 +26,7 @@ import { fullTime, whenTime } from '../format';
 import { Icon } from '../icons';
 import { CardHolderName, CardStatus, GiveButton } from './CardStatus';
 import { cardHolder, type CardState } from './cardState';
+import { useFocusBack } from './focusBack';
 import { Tip } from '../components/Tip';
 import { inboxUrl } from '../inboxUrl';
 import { useInboxTypeKey } from '../inboxFont';
@@ -60,6 +61,8 @@ export interface CardPanelProps {
   onTakeBack: (() => Promise<string | null>) | null;
   onAsk: (() => Promise<string | null>) | null;
   onTryAgain: () => void;
+  /** How the last give went, in words for a screen reader: a new one each time. */
+  told?: { words: string } | null;
   onTitle: (title: string) => Promise<boolean>;
   rowOf: (threadId: string) => InboxListRow | null;
   phone: boolean;
@@ -133,6 +136,11 @@ export function CardPanel(props: CardPanelProps) {
     setError(failed);
     setSaid(failed ? '' : done);
   };
+  const giveAt = useRef<HTMLElement>(null);
+  const focusBack = useFocusBack(giveAt, heading, props.give.open, props.told);
+  useEffect(() => {
+    if (props.told) setSaid(props.told.words);
+  }, [props.told]);
   const refs = inboxCardRefsOf(card);
   // A link removed: its row goes, and focus goes to the field that adds one (never lost with the row).
   const linkField = useRef<HTMLInputElement>(null);
@@ -156,7 +164,14 @@ export function CardPanel(props: CardPanelProps) {
       text={text}
       id={`${headingId}-you`}
       onAnswer={answerAt ? () => props.onOpenThread(answerAt) : null}
-      onTakeBack={props.onTakeBack && (async () => tell(await props.onTakeBack!(), `Took back “${card.title}”.`))}
+      onTakeBack={
+        props.onTakeBack &&
+        (async () => {
+          const failed = await props.onTakeBack!();
+          focusBack();
+          tell(failed, `Took back “${card.title}”.`);
+        })
+      }
       onAsk={props.onAsk && (async () => tell(await props.onAsk!(), `Asked for an update on “${card.title}”.`))}
       onTryAgain={props.onTryAgain}
     />
@@ -233,7 +248,7 @@ export function CardPanel(props: CardPanelProps) {
       <div className="ib-crdp-body" ref={body}>
         <CardTitle card={card} id={headingId} heading={heading} onSave={props.onTitle} />
         {offers && state?.kind !== 'none' && statusLine}
-        <div className="ib-give-at">
+        <div className="ib-give-at" ref={giveAt as RefObject<HTMLDivElement>}>
           {offers && <GiveButton words={state?.kind === 'ended' ? 'Give to another agent' : 'Give to an agent'} className="ib-pri" open={props.give.open} onToggle={props.give.onToggle} />}
           <div className="ib-crdp-who">
             {!offers && <CardHolderName card={card} name={props.holderName} gives={props.givable} open={props.give.open} onToggle={props.give.onToggle} />}

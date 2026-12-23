@@ -4,7 +4,7 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAgentsGroup, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
-import { cardAgents, cardState } from './cardState';
+import { cardAgents, cardHolder, cardState } from './cardState';
 
 const NOW = Date.parse('2026-12-20T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -47,4 +47,16 @@ test('no agent has it: said only in In progress, and a send that failed or was n
   expect(state(route(ago(2_000)), [])).toBe('giving');
   expect(state(route(ago(60_000)), [])).toBe('unsent');
   expect(state(mine, [], { why: 'The connection dropped.' })).toBe('unsent');
+});
+
+test('what the card’s own Inbox says of the pickup stands, over its thread’s row and in Todo as in In progress', () => {
+  const row = { delivery: { state: 'delivered' }, run: 'working' } as never;
+  expect(state(card({ picked_up: false }), [group([agent()])], { row })).toBe('waiting');
+  expect(state(card({ picked_up: true }), [group([agent()])])).toBe('working');
+  const todo = (over: Partial<InboxCardWire>) => card({ column: 'todo', moved_at: ago(1_000), ...over });
+  expect(state(todo({ picked_up: true }), [group([agent()])])).toBe('working');
+  expect(state(todo({ picked_up: false }), [group([agent()])])).toBe('waiting');
+  // It ended: nobody works on it, and Todo is where it stands.
+  expect(state(todo({ picked_up: true }), [group([])])).toBeUndefined();
+  expect(cardHolder(todo({}))?.session).toBe('ses_a');
 });

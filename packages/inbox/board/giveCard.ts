@@ -51,10 +51,10 @@ export async function giveCard(input: GiveInput): Promise<InboxCardWire> {
   } catch (cause) {
     // Given already: by this press before its answer was lost, or in another window. The card says to whom.
     if (code(cause) !== 'card_sent') throw cause;
-    const from = farMachine(input.card);
     const { card } = await inboxApi.card(input.card.id);
+    if (card.moved_to) return at((await inboxApi.card(card.moved_to.card)).card, card.moved_to.machine === input.self ? null : card.moved_to.machine);
     if (!card.sent && !card.route) throw cause;
-    return at(card, from);
+    return at(card, farMachine(input.card));
   }
 }
 
@@ -123,7 +123,11 @@ async function finishCarry(input: GiveInput, card: InboxCardWire): Promise<Inbox
   const home = from.machine === input.self ? null : from.machine;
   rememberMachine([from.card], home);
   const { card: was } = await inboxApi.card(from.card);
-  return was.moved_to || was.route?.card !== card.id ? card : carry(input, at(was, home), farMachine(card));
+  if (was.moved_to) return card;
+  if (was.route?.card === card.id) return carry(input, at(was, home), farMachine(card));
+  // Given to another agent there meanwhile, or taken back: that card is the one, and this copy goes.
+  await cardApi.retire(card.id, { machine: from.machine, machine_name: input.machineName(home), card: was.id, was: '' });
+  throw new InboxApiError(409, 'card_sent', 'This card was given already.');
 }
 
 /** The card made on `machine` and let go where it was, with what it holds at that moment. */

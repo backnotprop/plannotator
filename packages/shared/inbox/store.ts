@@ -11,6 +11,7 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { randomUUID } from "node:crypto";
 import { parseImageRegion } from "@plannotator/core/image-region";
 import type { InboxApprovalLinks } from "@plannotator/core/inbox-approvals";
@@ -126,6 +127,8 @@ import {
   isInboxNote,
   isInboxUndrawnNote,
   inboxSavedResume,
+  inboxLaunchInOrca,
+  inboxLaunchInT3,
   inboxPersonAnsweredSince,
   inboxPersonAnsweredAt,
   inboxDoneLogOf,
@@ -11651,6 +11654,8 @@ export class InboxStore {
     if (ghostOf && (!tagOf(message, session) || !this.isSwarmMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
     // A hand-off inside its Undo window goes to nobody yet; nor does a burst of page actions still going on.
     if (handoffHeld(message) || message.taken_back_at || message.passed_on || (message.page_actions && !message.page_actions.settled_at)) return false;
+    // A session removed before it took the message it was started with gets nothing while it is being ended.
+    if (message.launch?.deleted_at && inboxLaunchedSession(message) === session) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
     // the thread wait while it stays out: only the person writing to it brings it back (inbox-removed.ts).
     // Only a thread someone was removed from is read again (its root's `removed`); every other note skips it.
@@ -12767,6 +12772,7 @@ export class InboxStore {
       return asked?.author.kind === "agent" ? (asked.author.session ?? null) : null;
     };
     const from = owedTo(message);
+    const cards = [message.id];
     for (const earlier of this.threadMessages(message.thread_id)) {
       if (earlier.id === message.id) break;
       if (!isPersonAuthor(earlier.author) || earlier.delivery || isInboxNote(earlier) || earlier.tidy) continue;
@@ -12774,13 +12780,14 @@ export class InboxStore {
       if (this.settledFor(earlier, from) || this.mayHaveGone(earlier.id, from)) continue;
       const abandoned = options.claimAbandoned;
       if (abandoned && inboxClaimDirs(this.dir, earlier.id, from).some((dir) => existsSync(dir)) && !abandoned(from, earlier.id)) continue;
+      cards.push(earlier.id);
       this.appendMessage(moved(earlier), at);
     }
     const waiting = options.tookOver ? this.coordinatorSwitchWaiting(message.thread_id) : null;
     if (waiting && waiting.to?.session !== to.session) this.switchesOvertaken.add(waiting.id);
     const next = moved(message);
     this.appendMessage(next, at);
-    this.cardsFollow(message, to, options.sessionName ?? null);
+    for (const id of cards) this.cardsFollow(id, to, { moved: options.sessionName ?? null });
     return next;
   }
 
@@ -12904,13 +12911,13 @@ export class InboxStore {
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
-    if (placeholder?.startsWith("launch:") && placeholder !== to.session) this.cardsToStarted(placeholder, to, message.id);
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     if (next.handoff && !message.handoff) this.moveUnreadTo(next, next.handoff.from?.session ?? null);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
     // or to the chat's Orca id goes to that session too. Never what another connection holds now.
     const from = outcome.rebind === true ? new Set([placeholder, `launch:${message.launch!.id}`].filter((s): s is string => !!s && s !== outcome.to.session)) : placeholder?.startsWith("launch:") && placeholder !== outcome.to.session ? new Set([placeholder]) : null;
     if (from) {
+      this.cardsFollow(message.id, to, { was: from });
       for (const later of this.threadMessages(message.thread_id)) {
         if (later.id === message.id || !isPersonAuthor(later.author) || later.delivery || later.launch) continue;
         if (!later.to || !from.has(later.to.session)) continue;
@@ -14162,7 +14169,7 @@ export class InboxStore {
     const held = card.initiative === undefined ? this.cards.get(card.id)?.initiative : card.initiative;
     const initiative = held ? (this.initiativesById.get(held)?.deleted_at === null ? held : null) : null;
     const priority = card.priority === undefined ? this.cards.get(card.id)?.priority : card.priority;
-    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0 };
+    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0, ...(card.sent ? { picked_up: this.cardPickedUp(card) } : {}) };
   }
 
   // ─────────────────────────── initiatives ───────────────────────────
@@ -15217,18 +15224,17 @@ export class InboxStore {
    */
   sendCard(id: string, input: { thread_id: unknown; session_name?: unknown }): InboxCard {
     const card = this.cardToWrite(id);
-    const { thread, to } = this.cardSendTarget(null, input.thread_id, card.threads);
+    const { message, thread, to } = this.cardSendTarget(null, input.thread_id, card.threads);
     // A retry of the same send, after an answer that was lost, changes nothing.
-    if (isInboxCardSentWaiting(card) && card.sent!.thread_id === thread && card.sent!.to.kind === "agent" && to.kind === "agent" && card.sent!.to.session === to.session) {
-      return card;
-    }
+    if (isInboxCardSentWaiting(card) && this.cardMessage(card)?.id === message) return card;
     if (!isInboxCardGivable(card)) {
       throw new InboxError("validation_error", `Card ${id} is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`, { field: "op" });
     }
     const at = this.stamp();
     const moves = card.column !== "in_progress";
     // A failed start's thread goes from the card with the next give.
-    const linked = card.threads.filter((t) => t === thread || t !== card.unsent?.thread_id);
+    const failed = card.unsent?.message_id === card.unsent?.thread_id && card.unsent?.why ? card.unsent.thread_id : null;
+    const linked = card.threads.filter((t) => t === thread || t !== failed);
     const launch = card.route && "launch" in card.route.to ? card.route.to.launch : null;
     const next: InboxCard = {
       ...card,
@@ -15245,6 +15251,7 @@ export class InboxStore {
         at,
         to,
         thread_id: thread,
+        message_id: message,
         ...(input.session_name ? { session_name: this.cardText(input.session_name, "session_name", 200) } : {}),
         ...(card.route ? { key: card.route.key } : {}),
         ...(launch ? { launch } : {}),
@@ -15286,24 +15293,24 @@ export class InboxStore {
    * to one agent session. Checked before anything is written, so a refused
    * send leaves no card and no line.
    */
-  private cardSendTarget(projectId: string | null, threadId: unknown, linked: readonly string[] = []): { thread: string; to: InboxAuthor } {
+  private cardSendTarget(projectId: string | null, threadId: unknown, linked: readonly string[] = []): { message: string; thread: string; to: InboxAuthor } {
     const sentMessage = typeof threadId === "string" ? this.messages.get(threadId.trim()) : undefined;
     const [thread] = sentMessage && linked.includes(sentMessage.thread_id) ? [sentMessage.thread_id] : this.cardThreads([threadId], projectId ?? sentMessage?.project_id ?? "");
     if (!sentMessage || !isPersonAuthor(sentMessage.author) || !sentMessage.to || (sentMessage.id === sentMessage.thread_id && !sentMessage.started_by_person)) {
       throw new InboxError("validation_error", "thread_id: the person's message for this card (a thread they started, or a message in its thread), addressed to one agent session.", { field: "thread_id" });
     }
-    return { thread: thread!, to: { kind: "agent", host: sentMessage.to.host, session: sentMessage.to.session, name: INBOX_HOST_NAMES[sentMessage.to.host] ?? null } };
+    return { message: sentMessage.id, thread: thread!, to: { kind: "agent", host: sentMessage.to.host, session: sentMessage.to.session, name: INBOX_HOST_NAMES[sentMessage.to.host] ?? null } };
   }
 
   /**
    * Who the person is giving the card to, or null to clear it. The same agent again keeps the one held, with its key:
    * two windows that give one card to one agent send one message. Another agent is taken only from a window that saw the
    * one held (`instead`, its key), and a card sent already only from one that saw that send (`sent`) and after its
-   * message was taken back: what the first agent has never goes to a second.
+   * message was taken back: what the first agent has never goes to a second. `callOff`: as in `unsendCard`.
    */
-  setCardRoute(id: string, route: { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown; instead?: unknown } | null, by: InboxAuthor): InboxCard {
+  setCardRoute(id: string, route: { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown; instead?: unknown } | null, by: InboxAuthor, callOff?: (message: InboxMessage) => void): InboxCard {
     if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person gives a card to an agent.");
-    const card = this.cardToWrite(id);
+    let card = this.cardToWrite(id);
     if (route === null) {
       if (!card.route) return card;
       this.appendCard({ ...card, route: null }, this.stamp());
@@ -15311,12 +15318,9 @@ export class InboxStore {
     }
     if (!isInboxCardGivable(card)) throw new InboxError("card_not_givable", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`);
     if (card.sent && route.sent !== card.sent.at) throw new InboxError("card_sent", "This card was given already.");
-    const waiting = card.sent ? this.cardMessage(card) : null;
-    if (waiting && this.takeBackable(waiting.id)) {
-      if (isInboxCardSentWaiting(card)) throw new InboxError("card_sent", "This card was given already.");
-      // Moved by hand while its message still waited: that agent must not get it as well.
-      this.takeBack(waiting.id);
-    }
+    // An Inbox that stopped between the message and the card's own line: the card was given by it.
+    const written = card.route ? this.keyed(`card-start:${card.route.key}`).find((m) => !m.taken_back_at) : undefined;
+    if (written && this.cardGiven({ id, key: card.route!.key }, written)) throw new InboxError("card_sent", "This card was given already.");
     const to = readInboxCardRouteTo(route.to);
     if (!to) throw new InboxError("validation_error", "to: a running session (session, host, name) or a new one (launch).", { field: "to" });
     const far = route.machine !== undefined && route.machine !== null;
@@ -15330,6 +15334,14 @@ export class InboxStore {
     };
     if (card.route && sameInboxCardRoute(card.route, next)) return card;
     if (card.route && route.instead !== card.route.key) throw new InboxError("card_sent", "This card is being given in another window.");
+    if (card.sent && !this.cardPickedUp(card) && this.cardMessage(card)) {
+      if (isInboxCardSentWaiting(card)) throw new InboxError("card_sent", "This card was given already.");
+      // Moved by hand while its message still waited: that agent must not get it as well.
+      card = this.unsendCard(id, card.sent.at, by, callOff);
+    }
+    // The start that failed for this card can't start later beside the agent it goes to now.
+    const failed = card.unsent?.message_id ? this.messages.get(card.unsent.message_id) : undefined;
+    if (failed?.launch) callOff?.(failed);
     this.appendCard({ ...card, route: next }, at);
     return this.cards.get(id) ?? card;
   }
@@ -15425,50 +15437,83 @@ export class InboxStore {
   }
 
   /**
-   * Take back: the message that gave the card is taken back (`takeBack`, its one rule: refused once an agent has it or
-   * may have it), and the card stands as it did before. `sent`: the send the person saw. The thread it began goes from
-   * the card with it; one that holds more stays. A new session's start is called off first (`calledOff`, by the server).
+   * Take back: the message that gave the card is taken back, and the card stands as it did before; refused once its
+   * agent picked it up (`cardPickedUp`). `sent`: the send the person saw. The thread it began goes from the card with
+   * it; one that holds more stays. A new session started for it is called off in this same step (`callOff`, the
+   * server's: from then on it gets no message, and it is ended after).
    */
-  unsendCard(id: string, sent: unknown, by: InboxAuthor, calledOff = false): InboxCard {
+  unsendCard(id: string, sent: unknown, by: InboxAuthor, callOff?: (message: InboxMessage) => void): InboxCard {
     if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person takes a card back.");
     const card = this.cardToWrite(id);
-    if (!isInboxCardSentWaiting(card) || card.sent!.at !== sent) throw new InboxError("card_sent", "This card was given already.");
+    if (!card.sent || card.sent.at !== sent) throw new InboxError("card_sent", "This card was given already.");
     const message = this.cardMessage(card);
     if (!message) throw new InboxError("cannot_take_back", "The message that gave this card is not there any more.");
-    if (calledOff) this.cardBack(card);
-    else this.takeBack(message.id);
+    if (this.cardPickedUp(card)) throw new InboxError("agent_has_it", "The agent already has this message.");
+    if (message.launch && callOff) {
+      callOff(message);
+      this.cardBack(card);
+    } else this.takeBack(message.id);
     return this.cards.get(id)!;
+  }
+
+  /**
+   * Whether the agent a card was given to has it, or may: the one rule for Take back, for a second give and for what
+   * the Board says (`picked_up`). It has the message, a connection or a wake holds it for that agent, it runs in an app
+   * that was handed the message, or it wrote on the card.
+   */
+  cardPickedUp(card: InboxCard): boolean {
+    if (!card.sent) return false;
+    if (card.said || card.you || (card.heard_by?.kind === "agent" && card.heard_at > card.sent.at)) return true;
+    const message = this.cardMessage(card);
+    if (!message) return true;
+    if (this.heldBy(message) ?? this.handover.holder(message)) return true;
+    const { launch, to } = message;
+    if (launch?.session_ref && !launch.deleted_at && (inboxLaunchInT3(launch) || inboxLaunchInOrca(launch))) return true;
+    return !!to && this.goneOrClaimed(message.id, to.session);
+  }
+
+  /** The cards given to an agent that has not picked them up, for the server to tell the windows when one is. */
+  cardsWaiting(): string[] {
+    return [...this.cards.values()].flatMap((card) => (card.sent && !card.moved_to && isInboxCardGivable(card) && !this.cardPickedUp(card) ? [card.id] : []));
   }
 
   /** The message that gave this card to its agent, while it is there. */
   cardMessage(card: InboxCard): InboxMessage | null {
-    return this.threadMessages(card.sent?.thread_id ?? "").findLast((m) => this.sentCard(card, m)) ?? null;
+    const id = card.sent?.message_id;
+    if (!id) return this.threadMessages(card.sent?.thread_id ?? "").findLast((m) => this.sentCard(card, m)) ?? null;
+    const message = this.messages.get(id);
+    return message && !message.taken_back_at ? message : null;
   }
 
+  /** Whether `message` gave this card. A card an older Inbox gave names only the session it went to. */
   private sentCard(card: InboxCard, message: InboxMessage): boolean {
     const sent = card.sent;
+    if (sent?.message_id) return sent.message_id === message.id;
     return !!sent && sent.thread_id === message.thread_id && sent.to.kind === "agent" && isPersonAuthor(message.author) && !isInboxNote(message) && message.to?.session === sent.to.session && message.created_at <= sent.at;
   }
 
-  /** A card its agent does not have after all, as it stood before it was given. */
+  /** A card its agent does not have after all, as it stood before it was given; moved by hand since, in its column now. */
   private cardBack(card: InboxCard, unsent: InboxCardUnsent | null = null): void {
     const at = this.stamp();
     const thread = card.sent!.thread_id;
     // A failed start's thread stays: it says why, and can start it again. One whose first message was taken back is gone.
     const gone = !unsent?.why && this.threadMessages(thread).length === 0;
     const threads = gone ? card.threads.filter((t) => t !== thread) : card.threads;
-    this.appendCard({ ...card, ...card.sent!.before, sent: null, threads, heard_at: at, heard_by: { kind: "person" }, ...(unsent ? { unsent } : {}) }, at);
+    const { agent, said, you } = card.sent!.before ?? { agent: null, said: null, you: null };
+    const before = isInboxCardSentWaiting(card) ? (card.sent!.before ?? { agent }) : { agent, said, you: isInboxCardPersonColumn(card.column) ? you : null };
+    this.appendCard({ ...card, ...before, sent: null, threads, heard_at: at, heard_by: { kind: "person" }, ...(unsent ? { unsent } : {}) }, at);
   }
 
   /** A taken-back message gave no card. */
   private cardsUnsent(message: InboxMessage, unsent: InboxCardUnsent | null): void {
-    for (const card of [...this.cards.values()]) if (isInboxCardSentWaiting(card) && this.sentCard(card, message)) this.cardBack(card, unsent);
+    for (const card of [...this.cards.values()]) if (!card.moved_to && this.sentCard(card, message)) this.cardBack(card, unsent);
   }
 
   /**
    * Cards given to an agent that never got them go back to their columns, saying so: a new session that did not start
    * (`notStarted`: why, from its launch), or a running one that ended before it took the message, which is taken back
-   * so it can go to another. One that may have it all the same is left. Answers how many went back.
+   * so it can go to another. A message that can't be (its thread holds later ones), or one an older Inbox sent, stays
+   * in its thread. One that may have it all the same is left. Answers how many went back.
    */
   returnUnsentCards(notStarted: (root: InboxMessage) => string | null): number {
     let count = 0;
@@ -15483,7 +15528,7 @@ export class InboxStore {
         if (why === null) continue;
       } else if (message) {
         const delivery = this.listRow(message.thread_id)?.delivery;
-        if (delivery?.message_id !== message.id || delivery.reason !== "undelivered" || delivery.may_have_gone || !this.takeBackable(message.id)) continue;
+        if (delivery?.reason !== "undelivered" || this.messages.get(delivery.message_id)?.to?.session !== message.to?.session || this.cardPickedUp(card)) continue;
         // Its message is gone (its thread was deleted, or a stop came between a take-back's two lines).
       } else if (!sent.before) continue;
       const agent = sent.to as Extract<InboxAuthor, { kind: "agent" }>;
@@ -15493,37 +15538,40 @@ export class InboxStore {
         thread_id: sent.thread_id,
         why,
       };
-      if (message && !message.launch) this.takeBack(message.id, unsent);
+      const goes = message && !message.launch && sent.message_id && this.takeBackable(message.id);
+      if (message && !goes) unsent.message_id = message.id;
+      if (goes) this.takeBack(message.id, unsent);
       else this.cardBack(card, unsent);
       count += 1;
     }
     return count;
   }
 
-  /** "Send to another session" in the thread: the card its message gave goes with it. `before`: the message as it was. */
-  private cardsFollow(before: InboxMessage, to: InboxAddressee, sessionName: string | null): void {
-    for (const card of [...this.cards.values()]) {
-      if (!isInboxCardSentWaiting(card) || !this.sentCard(card, before)) continue;
-      const { session: _session, host: _host, name: _name, ...rest } = card.sent!.to as Extract<InboxAuthor, { kind: "agent" }>;
-      const agent = { ...rest, host: to.host, session: to.session, name: INBOX_HOST_NAMES[to.host] ?? null } as InboxAuthor;
-      const { session_name: _was, launch: _launch, ...sent } = card.sent!;
-      this.appendCard({ ...card, agent, sent: { ...sent, to: agent, ...(sessionName ? { session_name: sessionName } : {}) } }, this.stamp());
-    }
-  }
-
   /**
-   * A session started for a card is known by its launch until it runs: the cards sent to it follow it to its real
-   * session. One that went back because it did not start is its again when Try again in its thread starts it.
+   * The card a message gave goes where the message goes: "Send to another session" in its thread (`moved`), or the
+   * session that was started for it, known until then by its launch or its app's chat (`was`). One that went back
+   * because this message did not arrive is given again.
    */
-  private cardsToStarted(placeholder: string, to: InboxAddressee, root: string): void {
+  private cardsFollow(messageId: string, to: InboxAddressee, move: { moved: string | null } | { was: ReadonlySet<string> }): void {
+    const message = this.messages.get(messageId)!;
     for (const card of [...this.cards.values()]) {
-      if (card.unsent?.thread_id === root && !card.sent && !card.route && !card.moved_to && isInboxCardGivable(card)) {
-        this.sendCard(card.id, { thread_id: root });
+      if (card.moved_to) continue;
+      if (!card.sent && card.unsent?.message_id === messageId && !card.route && isInboxCardGivable(card)) {
+        this.sendCard(card.id, { thread_id: messageId });
         continue;
       }
-      if (card.agent?.kind !== "agent" || card.agent.session !== placeholder) continue;
-      const agent: InboxAuthor = { ...card.agent, host: to.host, session: to.session };
-      this.appendCard({ ...card, agent, ...(card.sent ? { sent: { ...card.sent, to: agent } } : {}) }, this.stamp());
+      const its = this.sentCard(card, message);
+      const agent = card.agent?.kind === "agent" ? card.agent : null;
+      const same = !!agent && "was" in move && move.was.has(agent.session ?? "");
+      if ((!its && !same) || agent?.session === to.session) continue;
+      if ("was" in move) {
+        const next: InboxAuthor = { ...(agent ?? { kind: "agent", name: INBOX_HOST_NAMES[to.host] ?? null }), host: to.host, session: to.session };
+        this.appendCard({ ...card, agent: next, ...(card.sent ? { sent: { ...card.sent, to: next } } : {}) }, this.stamp());
+        continue;
+      }
+      const next: InboxAuthor = { kind: "agent", host: to.host, session: to.session, name: INBOX_HOST_NAMES[to.host] ?? null };
+      const { session_name: _was, launch: _launch, ...sent } = card.sent!;
+      this.appendCard({ ...card, agent: next, sent: { ...sent, to: next, ...(move.moved ? { session_name: move.moved } : {}) } }, this.stamp());
     }
   }
 

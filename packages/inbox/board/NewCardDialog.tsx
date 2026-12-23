@@ -12,6 +12,7 @@ import { parseInboxCardRef } from '../../shared/inbox/card-refs';
 import { useBoardLayout } from './boardColumns';
 import type { BoardColumnsLayout } from './boardColumnsModel';
 import { GiveButton } from './CardStatus';
+import { useFocusBack } from './focusBack';
 import type { CardAgent } from './cardRoute';
 import type { GivePlaces, GiveTrust } from './giveCard';
 import { GiveList } from './GiveList';
@@ -97,6 +98,8 @@ export function NewCardDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const footRef = useRef<HTMLDivElement>(null);
+  useFocusBack(footRef, titleRef, picker);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   // `#` in the title or notes picks the card's initiative (approval "board-hashtags"): the token below says it, and
@@ -241,7 +244,7 @@ export function NewCardDialog({
             {error}
           </p>
         )}
-        <div className="ib-ncd-foot">
+        <div className="ib-ncd-foot" ref={footRef}>
           <ColumnPicker lane={column} onPick={setLane} />
           <span className="ib-bsp" />
           {!phone && (

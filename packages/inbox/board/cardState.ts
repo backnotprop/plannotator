@@ -64,17 +64,16 @@ export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: str
 
 /** Whose card it is while it is worked on: given to it, or an agent's own once that agent moved or spoke for it. */
 export function cardHolder(card: InboxCardWire): Extract<InboxAuthor, { kind: 'agent' }> | null {
-  if ((card.column !== 'in_progress' && card.column !== 'in_review' && card.column !== 'done') || card.agent?.kind !== 'agent') return null;
+  if ((!card.sent && card.column !== 'in_progress' && card.column !== 'in_review' && card.column !== 'done') || card.agent?.kind !== 'agent') return null;
   return card.sent || card.said || card.you || card.moved_by?.kind === 'agent' ? card.agent : null;
 }
 
-/** An agent said something, moved it or got its message since it was given. */
-function pickedUp(card: InboxCardWire, row: InboxListRow | null | undefined, agent: InboxAgent | 'ended' | null): boolean {
-  if (!isInboxCardSentWaiting(card)) return true;
-  // A session started for the card has it as its first message.
-  if (agent && agent !== 'ended' && agent.launch?.started && agent.launch.thread_id === card.sent!.thread_id) return true;
-  const spoke = !!card.said || !!card.you || (card.heard_by?.kind === 'agent' && card.heard_at > card.sent!.at);
-  return spoke || row?.delivery?.state === 'delivered' || !!row?.delivery?.may_have_gone || row?.run === 'working';
+/** Whether its agent has it: the card's own Inbox says (`picked_up`); an older one's does not, so its thread's row does. */
+function pickedUp(card: InboxCardWire, rowOf: RowOf): boolean {
+  if (!card.sent) return true;
+  if (card.picked_up !== undefined) return card.picked_up;
+  const row = rowOf(card.sent.thread_id);
+  return !isInboxCardSentWaiting(card) || !!card.said || !!card.you || row?.delivery?.state === 'delivered' || !!row?.delivery?.may_have_gone || row?.run === 'working';
 }
 
 export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: CardAgents; give: Give | undefined; now: number; asleep: boolean; resting: (session: string) => boolean }): CardState | null {
@@ -86,11 +85,11 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   if (isInboxCardPersonColumn(card.column)) return card.you ? { kind: 'needs', text: card.you, thread: null } : null;
   const asks = waitingThread(card, rowOf);
   if (asks) return { kind: 'needs', text: rowOf(asks)?.latest_preview || rowOf(asks)?.subject || 'a question', thread: asks };
-  if (card.column !== 'in_progress') return null;
+  if (card.column !== 'in_progress' && !card.sent) return null;
   if (!cardHolder(card)) return { kind: 'none' };
   const agent = facts.agents.of(card);
-  if (!pickedUp(card, card.sent ? rowOf(card.sent.thread_id) : null, agent)) return { kind: 'waiting' };
-  if (agent === 'ended' && !facts.asleep) return { kind: 'ended', at: facts.agents.endedAt(card) };
+  if (!pickedUp(card, rowOf)) return { kind: 'waiting' };
+  if (agent === 'ended' && !facts.asleep) return card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null;
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
   return { kind: 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
 }

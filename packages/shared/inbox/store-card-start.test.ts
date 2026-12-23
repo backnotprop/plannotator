@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inboxCardCarried, inboxCardOldIds, inboxId, type InboxAuthor, type InboxCard } from "@plannotator/core/inbox-types";
+import { inboxCardCarried, inboxCardOldIds, inboxCardsTwice, inboxId, type InboxAuthor, type InboxCard } from "@plannotator/core/inbox-types";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
@@ -141,6 +141,25 @@ describe("a card that goes to another computer", () => {
   });
 });
 
+describe("a Board that shows both computers", () => {
+  const board = (a: World, b: World) => {
+    const cards = [...a.store.listCards(), ...b.store.listCards()];
+    const twice = inboxCardsTwice(cards, (id) => a.store.card(id) ?? b.store.card(id));
+    return cards.filter((card) => !twice.has(card.id)).map((card) => card.id);
+  };
+
+  test("a copy left there never hides a card that got its own agent here", () => {
+    const [a, b] = [world(), world("/far/ledger")];
+    const card = made(a);
+    const { taken, routed } = take(a, b, card);
+    expect(board(a, b)).toEqual([taken.id]);
+    a.store.setCardRoute(card.id, { to: to("ses_b"), instead: routed.route!.key }, PERSON);
+    expect(board(a, b)).toEqual([card.id]);
+    send(a, card.id, "ses_b", "k1");
+    expect(board(a, b)).toEqual([card.id]);
+  });
+});
+
 describe("a card its agent has not picked up", () => {
   test("taken back, it stands as it did before and the agent gets nothing", () => {
     const w = world();
@@ -208,5 +227,70 @@ describe("a card its agent has not picked up", () => {
     const sent = send(w, card.id, "ses_a", "k1").sent!;
     w.store.readdressMessage(sent.thread_id, { host: "codex", session: "ses_c" }, { sessionName: "Statement totals" });
     expect(w.store.card(card.id)).toMatchObject({ agent: { host: "codex", session: "ses_c", name: "Codex" }, sent: { to: { session: "ses_c" }, session_name: "Statement totals" } });
+  });
+
+  test("goes with its message when a later one in the thread is sent to another session", () => {
+    const w = world();
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    const later = w.store.sendNewMessage(sent.thread_id, { body: "And the tests.", to: { host: "claude-code", session: "ses_a" }, idempotency_key: "k2" }).message;
+    w.store.readdressMessage(later.id, { host: "codex", session: "ses_c" });
+    expect(w.store.pendingReplies("ses_c")).toHaveLength(2);
+    expect(w.store.card(card.id)).toMatchObject({ agent: { session: "ses_c" }, sent: { to: { session: "ses_c" } } });
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: (session) => session === "ses_c" });
+    expect(w.store.returnUnsentCards(() => null)).toBe(0);
+  });
+
+  test("is picked up, for the Board and for Take back alike, once a connection holds its message", () => {
+    const w = world();
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    const picked = () => w.store.cardWire(w.store.card(card.id)!).picked_up;
+    expect([picked(), w.store.cardsWaiting()]).toEqual([false, [card.id]]);
+    w.store.handover.hand(w.store.message(sent.thread_id)!, "ses_a", "poll");
+    expect([picked(), w.store.cardsWaiting()]).toEqual([true, []]);
+    expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/already has/);
+    w.store.handover.giveBack(sent.thread_id, "ses_a");
+    expect(picked()).toBe(false);
+    w.store.updateCard(card.id, { by: AGENT, say: "Reading the queue" });
+    expect(picked()).toBe(true);
+    expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/already has/);
+  });
+
+  test("with a later message in its thread: Take back says what holds it, and it goes back with its thread when that agent ends", () => {
+    const w = world();
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    w.store.sendNewMessage(sent.thread_id, { body: "And the tests.", to: { host: "claude-code", session: "ses_a" }, idempotency_key: "k2" });
+    expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/Take back the later messages/);
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: () => false });
+    expect(w.store.returnUnsentCards(() => null)).toBe(1);
+    expect(w.store.card(card.id)).toMatchObject({ column: "todo", sent: null, threads: [sent.thread_id], unsent: { to: { session: "ses_a" } } });
+    w.store.readdressMessage(sent.thread_id, { host: "codex", session: "ses_c" });
+    expect(w.store.card(card.id)).toMatchObject({ column: "in_progress", unsent: null, sent: { to: { session: "ses_c" } } });
+  });
+
+  test("given by an older Inbox, its agent ended: the card goes back and keeps its thread", () => {
+    const w = world();
+    const card = made(w);
+    const sent = send(w, card.id, "ses_a", "k1").sent!;
+    const { message_id: _id, ...old } = sent;
+    (w.store as unknown as { appendCard(card: InboxCard, at: string): void }).appendCard({ ...w.store.card(card.id)!, sent: old }, sent.at);
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: () => false });
+    expect(w.store.returnUnsentCards(() => null)).toBe(1);
+    expect(w.store.card(card.id)).toMatchObject({ column: "todo", threads: [sent.thread_id], sent: null });
+    expect(w.store.message(sent.thread_id)!.taken_back_at).toBeUndefined();
+    send(w, card.id, "ses_b", "k2");
+    expect(w.store.card(card.id)!.threads).toContain(sent.thread_id);
+  });
+
+  test("an Inbox that stopped between the message and the card gives it to nobody else", () => {
+    const w = world();
+    const card = made(w);
+    const { key } = w.store.setCardRoute(card.id, { to: to("ses_a") }, PERSON).route!;
+    message(w, "ses_a", `card-start:${key}`);
+    const again = w.open();
+    expect(() => again.setCardRoute(card.id, { to: to("ses_b"), instead: key }, PERSON)).toThrow(/given already/);
+    expect(again.card(card.id)!.sent!.to).toMatchObject({ session: "ses_a" });
   });
 });

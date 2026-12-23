@@ -4136,7 +4136,6 @@ ${result.text}`);
       return message?.launch && !message.launch.deleted_at && hostOf(message.launch) ? runOfRoot(message) : null;
     },
 
-    /** Stop a scheduled run's session (or the previous run's, idle, when the next one starts): the run line's own Stop. */
     /** Why the session started for `root` never got its message (a start that failed or was removed), or null while it may. */
     notStarted(root: InboxMessage): string | null {
       const launch = root.launch;
@@ -4146,15 +4145,20 @@ ${result.text}`);
       return runOfRoot(root)?.state === "failed" ? "It did not start." : null;
     },
 
-    /** A session whose message is taken back, or goes to another: its start is called off, or it is stopped and removed. */
-    async callOff(messageId: string): Promise<void> {
+    /**
+     * A session whose message is taken back, or goes to another. In this step: refused when its agent may have it, and
+     * from then on it gets nothing (`deleted_at`). Answers what is left to do: its start called off, or it is stopped and removed.
+     */
+    callOff(messageId: string): () => Promise<void> {
       const root = store.message(messageId);
       const host = root?.launch && !root.launch.deleted_at ? hostOf(root.launch) : null;
-      if (!root || !host) return;
-      if (isAppOwned(root.launch!) || store.heldBy(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
-      await deleteLaunch(root, host);
+      if (!root || !host) return async () => {};
+      if (isAppOwned(root.launch!) || store.heldBy(root) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+      store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
+      return async () => void (await deleteLaunch(root, host));
     },
 
+    /** Stop a scheduled run's session (or the previous run's, idle, when the next one starts): the run line's own Stop. */
     async stopMessage(messageId: string): Promise<void> {
       const message = store.message(messageId);
       const host = message?.launch ? hostOf(message.launch) : null;

@@ -66,7 +66,7 @@ import {
   INBOX_CARD_AUTO_SHIP_COLUMNS,
   inboxCardAutoShip,
   inboxCardColumnOf,
-  inboxCardOldIds,
+  inboxCardsTwice,
   inboxCardRefsOf,
   inboxCardShipPrs,
   inboxCardMarkRef,
@@ -1785,7 +1785,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridSeenListeners = new Set<() => void>();
   /** The pinned artifacts changed (inbox-artifact-pins.ts): the windows' streams say `event: artifact-pins`. */
   const artifactPinListeners = new Set<() => void>();
-  /** The Board's columns or a card's column changed (inbox-board-columns.ts): the windows' streams say `event: cards`. */
+  /** The Board's columns or a card's column changed (inbox-board-columns.ts), or an agent picked a card up: the streams say `event: cards`. */
   const boardColumnListeners = new Set<() => void>();
   /** A thread's tags changed (inbox-thread-tags.ts): the windows' streams say `event: tags`. */
   const threadTagListeners = new Set<() => void>();
@@ -3473,8 +3473,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     let droppedUnseen = own.dropped_unseen;
     const initiatives = [...own.initiatives];
     const listed = new Set(cards.map((card) => card.id));
-    // A card on its way between two computers is on both until the first lets it go: only the later one shows.
-    const old = new Set([...own.cards, ...far.flatMap(({ cards: board }) => board.cards)].flatMap((card) => inboxCardOldIds(card)));
+    const all = [...own.cards, ...far.flatMap(({ cards: board }) => board.cards)];
+    const byId = new Map(all.map((card) => [card.id, card]));
+    const old = inboxCardsTwice(all, (id) => store.card(id) ?? byId.get(id));
     for (const { machine, cards: board } of far) {
       seen[machine] = { cursor: board.cursor, seen_seq: board.seen_seq };
       // Its live tags are the list's merged ones; a deleted one (or one no merged tag names) stays for its cards' history.
@@ -3501,6 +3502,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     cards.sort((a, b) => inboxCardColumnIndex(a.column) - inboxCardColumnIndex(b.column) || b.moved_at.localeCompare(a.moved_at) || a.id.localeCompare(b.id));
     return { ...own, cards, threads, initiatives, dropped_unseen: droppedUnseen, self, machines: seen };
+  };
+
+  /** The sessions a card's move calls off: refused or cut off in the store's own step, ended after it. */
+  const callOffs = () => {
+    const left: (() => Promise<void>)[] = [];
+    return {
+      add: (message: InboxMessage) => void left.push(launch.callOff(message.id)),
+      end: async () => {
+        for (const end of left) await end().catch((error) => process.stderr.write(`Inbox: a session called off was not ended: ${error instanceof Error ? error.message : String(error)}\n`));
+      },
+    };
   };
 
   /**
@@ -3539,21 +3551,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return store.sendCard(id, { thread_id: body.thread_id, session_name: body.session_name });
       case "unsend": {
         // Take back: its agent has not picked it up. A session started for the card alone goes with it.
-        const card = store.card(id);
-        const message = card?.sent && card.sent.at === body.sent ? store.cardMessage(card) : null;
-        if (!message?.launch) return store.unsendCard(id, body.sent, by);
-        await launch.callOff(message.id);
-        return store.unsendCard(id, body.sent, by, true);
+        const calledOff = callOffs();
+        store.unsendCard(id, body.sent, by, calledOff.add);
+        await calledOff.end();
+        return store.card(id)!;
       }
       case "route": {
         // Who the person is giving it to, before the message goes: `route` { to, machine?, machine_name?, sent?, instead? }, or null.
         const route = body.route as { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown } | null | undefined;
         if (route !== null && typeof route !== "object") throw new InboxError("validation_error", "route: who the card goes to, or null.", { field: "route" });
+        const calledOff = callOffs();
         // A linked machine's window names this computer by its id: its agents are the card's own computer's.
-        // The start that failed for this card can't start later beside the agent it goes to now.
-        const failed = route ? store.card(id)?.unsent : null;
-        if (failed) await launch.callOff(failed.thread_id);
-        return store.setCardRoute(id, route && route.machine === machines.selfId ? { ...route, machine: undefined } : route, by);
+        store.setCardRoute(id, route && route.machine === machines.selfId ? { ...route, machine: undefined } : route, by, calledOff.add);
+        await calledOff.end();
+        return store.card(id)!;
       }
       case "initiative":
         // The card's initiative (approval "board-initiatives"): an `ini_` id, or null for none. A linked machine's
@@ -5861,9 +5872,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Windows, and a linked machine that asks (`artifact-pins=1`, as `pins=1`: a pin writes no record).
         const onArtifactPins = () => send(`event: artifact-pins\ndata: {}\n\n`);
         if (windowId || url.searchParams.get("artifact-pins") === "1") artifactPinListeners.add(onArtifactPins);
-        // The Board's columns changed in any window: every window re-reads the Board. Windows only.
+        // The Board's columns changed in any window, or an agent picked a card up: every window re-reads the Board, and a linked machine that asks (`cards=1`).
         const onBoardColumns = () => send(`event: cards\ndata: {}\n\n`);
-        if (windowId) boardColumnListeners.add(onBoardColumns);
+        if (windowId || url.searchParams.get("cards") === "1") boardColumnListeners.add(onBoardColumns);
         // Show a thread (`plannotator inbox --open <thread>`): every tab hears it, only the window it names moves. This computer's windows only.
         const onShow = (threadId: string | null, target: string, page?: string) => send(`event: show\ndata: ${JSON.stringify(page ? { page, window: target } : { thread_id: threadId, window: target })}\n\n`);
         if (windowId && via === "local") showListeners.add(onShow);
@@ -7184,6 +7195,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waiting on the person moves it through a store line, which the windows read the list for anyway.
   const deliveryListeners = new Set<(labels: boolean, moved: boolean, sessions: boolean, agents: boolean) => void>();
   let lastDeliverySignature = "";
+  let lastCardsWaiting = "";
   let lastPresenceSignature = live.presenceSignature();
   let lastLabelVersion = live.labelVersion();
   /** A started Antigravity session's title changed (launch's `sessionTitle`, below): the Agents list names it. */
@@ -7203,6 +7215,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     syncSection("timer:delivery:cards", () => store.returnUnsentCards((root) => launch.notStarted(root)));
+    syncSection("timer:delivery:cards-waiting", () => {
+      const waiting = store.cardsWaiting().join();
+      if (waiting === lastCardsWaiting) return;
+      lastCardsWaiting = waiting;
+      for (const listener of boardColumnListeners) listener();
+    });
     if (deliveryListeners.size === 0) return;
     syncSection("timer:delivery:outside-steps", () => {
       wantAntigravitySteps();

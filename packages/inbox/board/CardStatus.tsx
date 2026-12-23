@@ -118,9 +118,10 @@ function LineAction({ words, mark, run }: { words: string; mark: string; run: ()
     <button
       type="button"
       className="ib-cst-do"
-      disabled={busy}
+      aria-disabled={busy}
       data-card-line={mark}
       onClick={async () => {
+        if (busy) return;
         setBusy(true);
         await run();
         setBusy(false);

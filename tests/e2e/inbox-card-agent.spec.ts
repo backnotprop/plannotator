@@ -331,3 +331,173 @@ test('New card: made in In progress and given at once, here and on another compu
     await expect.poll(() => holds(to, title, [agents[i]!])).toEqual([1]);
   }
 });
+
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const at = document.activeElement as HTMLElement | null;
+    return at?.matches('[data-card-give]') ? (at.closest('dialog') ? 'the dialog’s give button' : 'the give button') : (at?.tagName ?? 'nothing');
+  });
+/** Everything the page's live regions said, in order. */
+async function hearing(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const heard: string[] = ((window as unknown as { heard: string[] }).heard = []);
+    const last = new WeakMap<Element, string>();
+    new MutationObserver((changes) => {
+      for (const live of new Set(changes.map((c) => (c.target instanceof Element ? c.target : c.target.parentElement)?.closest('[aria-live], [role="status"], [role="alert"]')))) {
+        const words = live?.textContent?.trim() ?? '';
+        if (!live || !words || last.get(live) === words) continue;
+        last.set(live, words);
+        heard.push(words);
+      }
+    }).observe(document.body, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+}
+
+test('from the keyboard: focus is on the button that stands there after Escape, giving and Take back, and giving is said once', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const TITLE = 'Alpha export';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [TITLE]));
+  await ready(studio);
+  await live(studio, IMPORT);
+  const page = await wide(browser, studio);
+  await open(page, studio, TITLE);
+  const heard = await hearing(page);
+  await panel(page).locator('[data-card-give]').focus();
+  await page.keyboard.press('Enter');
+  await expect(row(page, IMPORT)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row(page, IMPORT)).toHaveCount(0);
+  expect(await focused(page)).toBe('the give button');
+  await page.keyboard.press('Enter');
+  await expect(row(page, IMPORT)).toBeVisible();
+  await page.keyboard.type('Import');
+  await page.keyboard.press('Enter');
+  await expect(state(page, 'waiting')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => focused(page)).toBe('the give button');
+  await expect(panel(page).locator('[data-card-holder]')).toBeFocused();
+  await expect.poll(async () => (await heard()).filter((words) => words.includes(TITLE))).toEqual([`Gave “${TITLE}” to Claude Code.`]);
+  await panel(page).locator('[data-card-line="take-back"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(panel(page).locator('[data-card-give]')).toContainText('Give to an agent');
+  await expect.poll(() => focused(page)).toBe('the give button');
+  expect((await heard()).filter((words) => words.includes(TITLE))).toEqual([`Gave “${TITLE}” to Claude Code.`, `Took back “${TITLE}”.`]);
+
+  await page.keyboard.press('Escape');
+  await page.locator('[data-board-new]').click();
+  const dialog = page.locator('dialog[data-dialog="new-card"]');
+  await dialog.locator('[data-new-card-title]').fill('Gamma rounding');
+  await dialog.locator('[data-card-give]').focus();
+  await page.keyboard.press('Enter');
+  await expect(row(page, IMPORT)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row(page, IMPORT)).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  expect(await focused(page)).toBe('the dialog’s give button');
+});
+
+test('on a phone focus is on the give button after giving', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const TITLE = 'Alpha export';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [TITLE]));
+  await ready(studio);
+  await live(studio, IMPORT);
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
+  windows.push(page);
+  await page.goto(studio.url);
+  await open(page, studio, TITLE);
+  await panel(page).locator('[data-card-give]').tap();
+  await row(page, IMPORT).tap();
+  await expect(state(page, 'waiting')).toBeVisible({ timeout: 30_000 });
+  await expect(panel(page).locator('[data-card-holder]')).toBeFocused();
+});
+
+test('back in Todo while its agent works, it still shows that agent; the count says who works only when someone does', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const [WORKED, WAITS] = ['Alpha export', 'Beta totals'];
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [WORKED, WAITS]));
+  await ready(studio);
+  const agent = await live(studio, IMPORT);
+  agent.now.busy = true;
+  const page = await wide(browser, studio);
+  const count = page.locator('[data-lane="in_progress"] .ib-lane-h');
+  await open(page, studio, WORKED);
+  await choosing(page, IMPORT);
+  await row(page, IMPORT).click();
+  await expect(state(page, 'waiting')).toBeVisible({ timeout: 30_000 });
+  await expect(count).toHaveText('In progress1');
+  expect(await agent.deliver((await only(studio, WORKED)).sent!.thread_id)).toBe(200);
+  await expect(count).toHaveText('In progress1· 1 working', { timeout: 30_000 });
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect(count.locator('.ib-lane-l')).toHaveJSProperty('scrollWidth', await count.locator('.ib-lane-l').evaluate((el) => el.clientWidth));
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await press(studio, `/api/inbox/cards/${(await only(studio, WORKED)).id}`, { op: 'move', column: 'todo' });
+  await expect(page.locator('[data-lane="todo"]').locator('.ib-bcard', { hasText: WORKED }).locator('.ib-bc-who')).toBeVisible();
+  await expect(panel(page).locator('[data-card-holder]')).toContainText('Claude Code');
+  await expect(panel(page).getByRole('button', { name: 'Give to an agent' })).toHaveCount(0);
+  expect(await panel(page).locator('button[data-card-holder]').count()).toBe(0);
+});
+
+test('a second message in the thread of a card that waits: every button says why the card stays', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const TITLE = 'Alpha export';
+  const WHY = 'Take back the later messages of this thread first.';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [TITLE]));
+  await ready(studio);
+  await live(studio, IMPORT);
+  await live(studio, TOTALS);
+  const page = await wide(browser, studio);
+  await open(page, studio, TITLE);
+  await choosing(page, IMPORT);
+  await row(page, IMPORT).click();
+  await expect(state(page, 'waiting')).toBeVisible({ timeout: 30_000 });
+  const { sent } = await only(studio, TITLE);
+  await press(studio, `/api/inbox/threads/${sent!.thread_id}/message`, { session: IMPORT.session, body: 'And the footer.', idempotency_key: 'later' });
+  const line = panel(page).locator('[data-card-error]');
+  await panel(page).locator('[data-card-line="take-back"]').click();
+  await expect(line).toHaveText(WHY);
+  await open(page, studio, TITLE);
+  await panel(page).locator('[data-card-ship]').click();
+  await expect(page.locator('[role="alert"]', { hasText: WHY })).toHaveText(`“${TITLE}” did not move. ${WHY}`);
+  await open(page, studio, TITLE);
+  await choosing(page, TOTALS);
+  await row(page, TOTALS).click();
+  await expect(line).toHaveText(WHY);
+  expect(await only(studio, TITLE)).toMatchObject({ column: 'in_progress', sent: { to: { session: IMPORT.session } } });
+});
+
+test('a copy left on a computer that went away never hides the card its own agent works on', async ({ browser }) => {
+  test.setTimeout(400_000);
+  const TITLE = 'Alpha export';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [TITLE]));
+  const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' });
+  await ready(studio, laptop);
+  await link(studio, laptop);
+  const here = await live(studio, IMPORT);
+  const there = await live(laptop, RETRY);
+  const { id } = await only(studio, TITLE);
+  const lost = await wide(browser, studio);
+  await lost.route(`**/api/inbox/cards/${id}/moved`, () => {});
+  await open(lost, studio, TITLE);
+  await choosing(lost, RETRY, laptop, studio);
+  await row(lost, RETRY).click();
+  await expect.poll(async () => (await read<{ cards: Card[] }>(laptop, '/api/inbox/cards')).cards.length, { timeout: 30_000 }).toBe(1);
+  await lost.context().close();
+  windows.length = 0;
+  cli(laptop, 'stop');
+  cli(studio, 'stop');
+  studio.url = cli(studio, '--background');
+  const page = await wide(browser, studio);
+  await open(page, studio, TITLE);
+  await choosing(page, IMPORT);
+  await row(page, IMPORT).click();
+  await expect(state(page, 'waiting')).toBeVisible({ timeout: 30_000 });
+  laptop.url = cli(laptop, '--background');
+  await expect.poll(async () => (await read<{ cards: Card[] }>(studio, `/api/inbox/m/${laptop.id}/cards`).catch(() => ({ cards: [] }))).cards.length, { timeout: 60_000 }).toBe(1);
+  await page.waitForTimeout(3_000);
+  for (const c of [studio, laptop]) {
+    const one = await only(c, TITLE);
+    expect([one.id, one.sent?.to.session]).toEqual([id, IMPORT.session]);
+  }
+  expect([await holds(studio, TITLE, [here]), await holds(laptop, TITLE, [there])]).toEqual([[1], [0]]);
+});

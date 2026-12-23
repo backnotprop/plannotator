@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { inboxClaimDirs, inboxWakeClaimed } from "./claims";
 import type { InboxHolder } from "./take-back";
 
@@ -57,7 +58,7 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
 
   const hand = (item: InboxMessage, session: string, way: string) => {
     const fresh = store.message(item.id);
-    if (!fresh || fresh.taken_back_at) return false;
+    if (!fresh || fresh.taken_back_at || (fresh.launch?.deleted_at && inboxLaunchedSession(fresh) === session)) return false;
     if (!hands.get(item.id)?.some((h) => h.session === session && h.until === null)) version++;
     record(item.id, { session, way, until: null, batch: null });
     return true;

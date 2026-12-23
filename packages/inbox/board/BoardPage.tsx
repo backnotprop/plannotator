@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBoardProjectNames } from './useBoardProjectNames';
 import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, inboxId, type InboxBoardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
-import { InboxApiError, InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
+import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
 import { formatCount } from '../format';
@@ -37,7 +37,8 @@ import { OpenedCard } from './OpenedCard';
 import type { MachineView } from '../api';
 import { cardById } from './boardChanged';
 import { cardApi } from './cardApi';
-import { useCardGive } from './useCardGive';
+import { cardsStayed } from './bulkMove';
+import { keptWords, useCardGive } from './useCardGive';
 import { nextLostGive } from './cardState';
 import { useCardStates } from './useCardStates';
 import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCards';
@@ -236,7 +237,7 @@ export function BoardPage(props: BoardPageProps) {
   const open = cardById(allCards, props.openCard);
   const machines = props.machines?.all ?? NO_VIEWS;
   const states = useCardStates({ rowOf: props.rowOf, now, machines, sessions });
-  const gives = useCardGive({ machines, initiatives, rowOf: props.rowOf, stateOf: states.of, onChanged: (card) => props.onChanged(card) });
+  const gives = useCardGive({ machines, initiatives, rowOf: props.rowOf, stateOf: states.of, onChanged: props.onChanged });
   /** Give to… on a small card, or a Try again with no agent to try: the card opens with its list open. */
   const [giveAsk, setGiveAsk] = useState<{ id: string; n: number } | null>(null);
   const openGive = (card: InboxCardWire) => {
@@ -300,22 +301,25 @@ export function BoardPage(props: BoardPageProps) {
     if (!moves) return setFailed(`“${card.title}” did not move. Try again.`);
     setFailed(`“${card.title}” moved to ${columns.layout.columns.find((c) => c.counts_as === lane.counts_as)?.name ?? lane.name}, not ${lane.name}. Try again.`);
   };
-  /** Its agent has not picked it up: it is taken back before it moves away, so nobody starts on it. False when it stays. */
-  const takeBackFirst = async (card: InboxCardWire): Promise<boolean> => {
-    if (!card.sent || states.of(card)?.kind !== 'waiting' || !gives.places.takes(farMachine(card))) return true;
+  /** Its agent has not picked it up: it is taken back before it moves away, so nobody starts on it. Why it stays with that agent, or null. */
+  const takeBackFirst = async (card: InboxCardWire): Promise<string | null> => {
+    if (!card.sent || states.of(card)?.kind !== 'waiting' || !gives.places.takes(farMachine(card))) return null;
     try {
       await cardApi.unsend(card.id, card.sent.at);
-      return true;
+      return null;
     } catch (cause) {
       props.onChanged();
-      setFailed(cause instanceof InboxApiError && cause.code === 'agent_has_it' ? `“${card.title}” did not move: its agent has it already.` : `“${card.title}” did not move. Try again.`);
-      return false;
+      return keptWords(cause, 'Try again.');
     }
   };
   const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false, name?: string, from?: string): Promise<InboxCardWire | null> => {
     setFailed(null);
     const leaves = change.op === 'drop' || (change.op === 'move' && change.column !== 'in_progress');
-    if (leaves && !(await takeBackFirst(card))) return null;
+    const why = leaves ? await takeBackFirst(card) : null;
+    if (why) {
+      setFailed(cardsStayed([{ card, why }]));
+      return null;
+    }
     const moved = await props.onMove(card, change);
     if (moved === 'held') return null;
     if (!moved) {
@@ -483,7 +487,7 @@ export function BoardPage(props: BoardPageProps) {
       setCreating(null);
       resetDialog();
       if (input.agent) {
-        void gives.give(card, input.agent, input.trust).then((given) => setSaid(given ? `Gave “${input.title}” to an agent.` : `“${input.title}” could not be sent.`));
+        void gives.give(card, input.agent, input.trust).then((went) => (went.kept ? setFailed : setSaid)(went.words));
         return null;
       }
       // Made in another project than the Board shows: the card is not on screen, so the words say where it went.
@@ -593,7 +597,11 @@ export function BoardPage(props: BoardPageProps) {
     onOpenThread: props.onOpenThread,
     stateOf: states.of,
     onGive: openGive,
-    onTryAgain: (card) => void gives.tryAgain(card).then((went) => went || openGive(card)),
+    onTryAgain: (card) =>
+      void gives.tryAgain(card).then((went) => {
+        if (went) (went.kept ? setFailed : setSaid)(went.words);
+        if (!went?.card && !went?.kept) openGive(card);
+      }),
   };
 
   // The one filter (approval "board-initiatives"): an icon at the header's right, its picks as tokens left

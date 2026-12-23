@@ -3,15 +3,17 @@ import { formatCount } from '../format';
 import type { CardState } from './cardState';
 import type { BoardLane } from './model';
 
-/** A column's count; In progress also says how many of its cards an agent works on now ("5 · 1 working"), once an agent was given one. */
+/** A column's count; In progress also says how many of its cards an agent works on now ("5 · 1 working"), where there is room for it. */
 export function LaneCount({ lane, stateOf }: { lane: Pick<BoardLane, 'column' | 'cards'>; stateOf: (card: InboxCardWire) => CardState | null }) {
-  const states = lane.column === 'in_progress' ? lane.cards.map(stateOf) : [];
-  const working = states.filter((state) => state?.kind === 'working' && !state.resting).length;
-  const given = states.some((state) => state && state.kind !== 'none');
+  const working = lane.column !== 'in_progress' ? 0 : lane.cards.map(stateOf).filter((state) => state?.kind === 'working' && !state.resting).length;
   return (
-    <span className="ib-lane-n" data-lane-working={given ? working : undefined}>
-      {formatCount(lane.cards.length)}
-      {given && ` · ${formatCount(working)} working`}
-    </span>
+    <>
+      <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
+      {working > 0 && (
+        <span className="ib-lane-n ib-lane-w" data-lane-working={working}>
+          <span>{`· ${formatCount(working)} working`}</span>
+        </span>
+      )}
+    </>
   );
 }

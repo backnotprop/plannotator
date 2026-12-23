@@ -430,6 +430,8 @@ export interface InboxCardUnsent {
   at: string;
   to: InboxCardRouteTo;
   thread_id: string;
+  /** The message that did not reach it, while it still stands in its thread. */
+  message_id?: string;
   why: string | null;
 }
 
@@ -531,6 +533,23 @@ export function sameInboxCardRoute(a: Pick<InboxCardRoute, "machine" | "to">, b:
 /** Every id a card had on another computer, so an old link or window finds it, and a Board never shows both. */
 export function inboxCardOldIds(card: Pick<InboxCard, "moved_from">): string[] {
   return card.moved_from ? [card.moved_from.card, ...card.moved_from.before] : [];
+}
+
+/**
+ * The cards a Board leaves out while one goes to another computer: it is on both until the first lets it go. The copy
+ * shows, unless the first is not on its way to it any more: then that one has its own agent, or can get one, and the
+ * copy goes. Never one an agent was given.
+ */
+export function inboxCardsTwice(cards: readonly InboxCard[], cardOf: (id: string) => InboxCard | null | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const copy of cards) {
+    const first = copy.moved_from ? cardOf(copy.moved_from.card) : null;
+    if (first && !first.moved_to && first.route?.card !== copy.id) {
+      if (!copy.sent) out.add(copy.id);
+      else if (!first.sent) out.add(first.id);
+    } else for (const id of inboxCardOldIds(copy)) out.add(id);
+  }
+  return out;
 }
 
 /** An automatic ship: when, and the URLs of the PRs that had all merged. */
@@ -727,6 +746,8 @@ export interface InboxCardSent {
   at: string;
   to: InboxAuthor;
   thread_id: string;
+  /** The message that gave it, whatever session that message goes to since (absent: an older Inbox wrote it). */
+  message_id?: string;
   /** The route it was sent by. */
   key?: string;
   /** The new session it started, for Try again when that did not start. */
@@ -860,7 +881,12 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
  * the Board tells news by seq, never by clock. `machine` (the merged Board
  * only): a linked machine's card, the `ibx_` id of that machine; absent on this Inbox's own.
  */
-export type InboxCardWire = InboxCard & { heard_seq?: number; machine?: string };
+export type InboxCardWire = InboxCard & {
+  heard_seq?: number;
+  machine?: string;
+  /** On a card given to an agent: whether that agent has it, or may (the store's `cardPickedUp`, Take back's rule too). Absent from an older Inbox. */
+  picked_up?: boolean;
+};
 
 /**
  * Whether `next` differs from `prev` only in what the person saw (a drop's
