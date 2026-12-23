@@ -780,7 +780,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-original button:first-child { min-width: 0; padding-left: 0; }
 .ib-co-original button:first-child::before { content: "↩\FE0E"; font: 17px/1 system-ui; color: var(--muted-foreground); }
 .ib-co-original button span { overflow: hidden; text-overflow: ellipsis; }
-.ib-co-original button + button { flex: none; font-weight: 600; }
+.ib-co-original > button:where(:not(:first-of-type)) { flex: none; font-weight: 600; }
 .ib-co-original button:is(:hover, :focus-visible) { color: var(--foreground); background: color-mix(in srgb, currentColor 6%, transparent); }
 .ib-co-original button:has(img) { padding-block: 0; }
 .ib-co-original img { width: 42px; height: 32px; border-radius: 8px; object-fit: cover; }
