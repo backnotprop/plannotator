@@ -381,6 +381,8 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
   const ownProject = join(studio.root, 'code', 'fern-api');
   const others: string[] = [];
   for (let i = 0; i < 5; i++) others.push(String((await own.send({ project_path: ownProject, subject: `Gateway check ${i}`, body: 'Nothing to do.' })).thread_id));
+  // New threads wait behind one line until the person asks for them.
+  await page.getByRole('button', { name: /new threads from Claude Code/ }).click();
   // As the browser freezes a hidden tab: the window lets go of all but its last few threads.
   const freeze = () => page.evaluate(() => void document.dispatchEvent(new Event('freeze')));
   for (const [thread, on, agent, project, news] of [[ownThread, studio, own, ownProject, 'The gateway limit is now 200.'], [far.harbor.thread, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
@@ -420,7 +422,7 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
       await expect(pane.getByText(news)).toBeVisible({ timeout: 3_000 });
       await expect(noon.locator('input')).toBeChecked();
       await openReply();
-    await expect(reply).toHaveValue(words);
+      await expect(reply).toHaveValue(words);
 
       for (const other of others) {
         await page.goto(`${studio.url}#thread=${other}`);
