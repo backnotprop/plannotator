@@ -10,6 +10,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { endsWithTest } from "./ends-with-test";
 
 export interface FakePiCmd {
   /** The folder to put first on PATH. */
@@ -27,6 +28,7 @@ export function writeFakeCmdShim(root: string, name: string): FakePiCmd {
   const pidFile = join(root, `${name}-stub.pid`);
   const stubScript = `${name}-stub.js`;
   writeFileSync(join(bin, stubScript), [
+    endsWithTest(),
     'const fs = require("node:fs");',
     'let stdin = "";',
     'process.stdin.setEncoding("utf8");',
