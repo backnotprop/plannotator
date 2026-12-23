@@ -76,7 +76,7 @@ import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResul
 // The result helpers live in inbox-mcp-result.ts (no import cycle for the tool modules); re-exported for older importers.
 export { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult };
 import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
-import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
+import { isInsideFolder, projectUnresolved, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
 import { registerInboxAddRuleTool, withRulesChanged, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
@@ -1028,6 +1028,9 @@ export async function sendAgentMessage(
   refuseBadSubject(input.subject);
   const look = readInboxLook(input.look, input.look_name);
   if (!look.ok) throw new InboxError("validation_error", `${look.field}: ${look.reason}`, { field: look.field });
+  // A reply names its thread, so nothing above asked where its sender's repository is: unanswered, its folder would be lost.
+  const from = input.project_path && isAbsolute(input.project_path) ? await context.projectRootOf?.(input.project_path).catch(() => null) : null;
+  if (from?.waits) throw projectUnresolved(from.folder);
   // Before anything is copied: a question that says it stands for another's must be able to. A replay was checked when it was sent.
   const replayed = !!input.idempotency_key && !!store.agentMessageByKey(project.id, input.idempotency_key);
   const into = input.reply_to ? (store.message(ownMessageId(store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? store.threadRoutedBy(project.id, input.thread) : null;

@@ -47,6 +47,7 @@ import {
   readInboxAttachmentText,
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
+import { askFolders, folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { inboxVideoStill } from "./inbox-video-still";
 import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
@@ -180,6 +181,8 @@ export async function readInboxLinkedPage(attachedPath: string, relativePath: st
   if (!extension.test(name)) throw wrongKind();
   const root = dirname(attachedPath);
   const target = resolvePath(root, clean);
+  const waits = await askFolders([target]);
+  if (waits) throw new InboxError("linked_page_missing", `${waits} isn't responding.`);
   if (!isWithinDirectory(target, root)) throw new InboxError("linked_page_outside", "Only pages in the attached page's own folder open here.");
   if (htmlAssetPathRefused(root, clean, inboxRefusesAssetPath)) {
     throw new InboxError("linked_page_refused", "Plannotator does not open hidden files or .env files.");
@@ -435,7 +438,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         throw new InboxError("attachment_not_html", `${attachment.name} is not an HTML page.`);
       }
       const version = versionOf(url);
-      if (version === "current") {
+      if (version === "current" && !folderHeld(attachment.path)) {
         const check = await checkCurrentAsync(attachment);
         if (!check.ok) throw new InboxError(check.unavailable.code, check.unavailable.message);
         // The file at its own folder's asset URL: relative assets, #anchors and frames
