@@ -13,7 +13,11 @@ type Event = { name: string; ph: string; ts: number; dur?: number; pid: number; 
 const ms = (us: number) => Math.round(us / 100) / 10;
 
 export function explain(events: Event[], windowMs = 4_000): string {
-  const press = events.find((e) => e.name === "EventDispatch" && /^(pointerdown|mousedown|touchstart|keydown|wheel)$/.test(e.args?.data?.type));
+  // Getting ready is in the trace too: the timed press is the last one, or the first turn of the wheel after it.
+  const inputs = events.filter((e) => e.name === "EventDispatch" && /^(pointerdown|touchstart|keydown|wheel)$/.test(e.args?.data?.type)).sort((a, b) => a.ts - b.ts);
+  const last = inputs.findLastIndex((e) => e.args.data.type !== "wheel");
+  const touched = inputs[last]?.args.data.type === "touchstart" && inputs[last - 1]?.args.data.type === "pointerdown" ? last - 1 : last;
+  const press = inputs[last + 1] ?? inputs[touched];
   if (!press) return "no input in this trace";
   const from = press.ts;
   const to = from + windowMs * 1_000;

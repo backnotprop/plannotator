@@ -23,7 +23,7 @@ export function report(text: string): string {
   const out: string[] = [];
   for (const place of [...new Set(lines.map(where))].sort()) {
     const here = lines.filter((l) => where(l) === place);
-    out.push(`\n## ${place}\n`, `Median / worst, ms from the input. ${builds.join(" → ")}.`, "", `| Action | Presses | First change | Content there | Still | Longest pause | Frames dropped | Requests | KB | Jumps after content |`, "|---|---|---|---|---|---|---|---|---|---|");
+    out.push(`\n## ${place}\n`, `Median / worst, ms from the input. ${builds.join(" → ")}.`, "", `| Action | Presses | First change | Content there | Still | Longest pause | Pause after still | Frames dropped | Requests | KB | Jumps after content |`, "|---|---|---|---|---|---|---|---|---|---|---|");
     const jumps: string[] = [];
     const asked: string[] = [];
     for (const action of ACTIONS) {
@@ -32,7 +32,7 @@ export function report(text: string): string {
       const good = runs.map((r) => r.filter((l) => l.seen));
       const cell = (pick: (l: Line) => number) => good.map((r) => (r.length ? ms(r.map(pick)) : "–")).join(" → ");
       const count = (l: Line) => (action.group === "scroll" ? 0 : l.seen!.jumps.filter((j) => jumped(j, l.seen!.contentMs)).length);
-      out.push(`| ${action.says}${action.motion ? ` (meant: ${action.motion})` : ""} | ${runs.map((r, i) => `${good[i]!.length}/${r.length}`).join(" → ")} | ${cell((l) => l.seen!.firstMs)} | ${cell((l) => l.seen!.contentMs)} | ${cell((l) => l.seen!.stillMs)} | ${cell((l) => l.seen!.longestGapMs)} | ${cell((l) => l.seen!.dropped)} | ${cell((l) => l.asked!.length)} | ${cell((l) => l.asked!.reduce((n, a) => n + a.kb, 0))} | ${cell(count)} |`);
+      out.push(`| ${action.says}${action.motion ? ` (meant: ${action.motion})` : ""} | ${runs.map((r, i) => `${good[i]!.length}/${r.length}`).join(" → ")} | ${cell((l) => l.seen!.firstMs)} | ${cell((l) => l.seen!.contentMs)} | ${cell((l) => l.seen!.stillMs)} | ${cell((l) => l.seen!.longestGapMs)} | ${cell((l) => l.seen!.laterGapMs ?? NaN)} | ${cell((l) => l.seen!.dropped)} | ${cell((l) => l.asked!.length)} | ${cell((l) => l.asked!.reduce((n, a) => n + a.kb, 0))} | ${cell(count)} |`);
       runs.forEach((r, i) => {
         const failed = r.filter((l) => l.error);
         if (failed.length) jumps.push(`- **${action.says}, ${builds[i]}: ${failed.length} of ${r.length} did not happen.** ${failed[0]!.error}`);

@@ -58,14 +58,14 @@ export class World {
       await sleep(40);
     }
   }
-  rest = (ms = 400, most = 6_000) => this.page.evaluate(`__look.rest(${ms}, ${most})`);
+  rest = (ms = 250, most = 6_000) => this.page.evaluate(`__look.rest(${ms}, ${most})`);
 
   async fresh() {
     if (!this.phone) await this.page.setViewportSize({ width: 1900, height: 1000 });
     await this.page.goto("about:blank");
     await this.page.goto(`${this.origin}/`);
     await this.wait(`__look.drawn(".ib-lbody [data-thread-id]")`, 60_000);
-    await this.rest(1_000);
+    await this.rest(800);
   }
 
   /** Loads the page again, as a person does; the recorder starts with the document. */
@@ -260,7 +260,7 @@ export async function measure(w: World, action: Action, arrange?: string): Promi
   if (action.from !== "fresh" && action.from !== "list") await w.openThread(action.from);
   await action.ready?.(w);
   await w.point(action);
-  await w.rest(300, 3_000);
+  await w.rest(200, 2_000);
   await w.page.evaluate("window.__wheeled = false");
   if (arrange) await w.page.evaluate(arrange);
   const done = typeof action.done === "string" ? action.done : action.done(w);

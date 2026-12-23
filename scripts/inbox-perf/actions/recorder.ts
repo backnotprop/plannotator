@@ -15,6 +15,8 @@ export interface Recorded {
   stillMs: number;
   stillWhat: string;
   longestGapMs: number;
+  /** The longest pause after everything looked still: a click then waits for it. */
+  laterGapMs: number;
   dropped: number;
   frames: number;
   jumps: Jump[];
@@ -34,6 +36,8 @@ export function recorder() {
   const REGIONS = { sidebar: ".ib-side", list: ".ib-listcol", thread: "section.ib-pane", view: "section.ib-view, dialog[open], [data-attachment-pane]" };
   const regionOf = (el: Element) => { for (const region in REGIONS) if (el.matches(REGIONS[region as keyof typeof REGIONS])) return region; return ""; };
   const waiting = (el: Element) => el.getAttribute("aria-busy") === "true" || el.hasAttribute("data-loading") || /skeleton|shimmer/.test(el.getAttribute("class") ?? "");
+  /** Living figures: they blink and look about by themselves. */
+  const FIGURES = "[class*='ib-tot'], [class*='ib-tater'], [data-agent-mark]";
   const LEAF = new Set(["P", "PRE", "CODE", "SVG", "svg", "H1", "H2", "H3", "H4", "IFRAME", "CANVAS", "VIDEO", "TABLE", "KBD"]);
   const name = (el: Element | null): string => {
     if (!(el instanceof Element)) return "the window";
@@ -53,7 +57,7 @@ export function recorder() {
     const seen = new Map<Element, Box>();
     const visit = (el: Element, parent: Element | null, scroller: Element | null, depth: number, inside: string) => {
       // What turns for ever (a mark, a spinner) is not looked into.
-      if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || endless.has(el) || seen.size > 2500) return;
+      if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || endless.has(el) || seen.size > 2500 || el.matches(FIGURES)) return;
       const r = el.getBoundingClientRect();
       const flat = r.width === 0 || r.height === 0;
       if (flat && !el.firstElementChild) return;
@@ -272,16 +276,16 @@ export function recorder() {
       const mean = r.cost.reduce((a, b) => a + b, 0) / r.cost.length;
       r.finish({
         input: r.input, on: r.on, firstMs: r.first, firstWhat: r.firstWhat, contentMs: r.content, stillMs: still, stillWhat: r.lastWhat,
-        longestGapMs: Math.max(0, ...gaps), dropped: gaps.reduce((n, gap) => n + Math.max(0, Math.round(gap / (1000 / 60)) - 1), 0), frames: stamps.length,
+        longestGapMs: Math.max(0, ...gaps), laterGapMs: Math.max(0, ...r.frames.slice(stamps.length).map((at, i) => at - (r.frames[stamps.length + i - 1] ?? at))), dropped: gaps.reduce((n, gap) => n + Math.max(0, Math.round(gap / (1000 / 60)) - 1), 0), frames: stamps.length,
         jumps: r.jumps, blanks, loading: [...r.loading].map(([key, [from, to]]) => ({ name: key, from, ms: to - from })),
-        shifts: shifts.filter((s) => inside(s.at)).map((s) => ({ ...s, at: s.at - r.start })), tasks: tasks.filter((s) => inside(s.at, s.ms)).map((s) => ({ ...s, at: s.at - r.start })),
+        shifts: shifts.filter((s) => inside(s.at)).map((s) => ({ ...s, at: s.at - r.start })), tasks: tasks.filter((s) => s.at + s.ms >= r.start).map((s) => ({ ...s, at: s.at - r.start })),
         lookMs: mean, epoch: r.epoch,
       });
       shifts.length = tasks.length = 0;
     }, 120);
   }
 
-  const blank = (options: { done: () => boolean; every?: number; quiet?: number }, finish: Run["finish"], fail: Run["fail"]): Run => ({ done: options.done, every: options.every ?? 1, quiet: options.quiet ?? 700, start: 0, input: "", on: "", epoch: 0, prev: new Map(), scrolls: new Map(), noise: new Set(), first: 0, firstWhat: "", content: 0, last: 0, lastWhat: "", frames: [], cost: [], jumps: [], texts: [], loading: new Map(), attr: "", finish, fail, n: 0 });
+  const blank = (options: { done: () => boolean; every?: number; quiet?: number }, finish: Run["finish"], fail: Run["fail"]): Run => ({ done: options.done, every: options.every ?? 1, quiet: options.quiet ?? 600, start: 0, input: "", on: "", epoch: 0, prev: new Map(), scrolls: new Map(), noise: new Set(), first: 0, firstWhat: "", content: 0, last: 0, lastWhat: "", frames: [], cost: [], jumps: [], texts: [], loading: new Map(), attr: "", finish, fail, n: 0 });
   const ready = () => {
     let finish!: Run["finish"];
     let fail!: Run["fail"];
@@ -311,7 +315,7 @@ export function recorder() {
       (window as any).__look.result = result;
     },
     /** Nothing on screen has changed for `ms`. */
-    async rest(ms = 400, most = 15_000) {
+    async rest(ms = 250, most = 6_000) {
       const start = performance.now();
       const calm = () => look(new Set(moving().filter((one) => one.endless).map((one) => one.target)));
       let held = calm();

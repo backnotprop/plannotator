@@ -10,14 +10,14 @@ const TIMES = job.engine === "webkit" ? 24 : 14;
 const quick = ACTIONS.find((a) => a.id === "filter-menu")!;
 const thread = ACTIONS.find((a) => a.id === "open-short-again")!;
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;
-const BUSY = `addEventListener("click", () => { const end = performance.now() + 50; while (performance.now() < end); }, { capture: true, once: true })`;
+const busy = (ms: number) => `addEventListener("click", () => { const end = performance.now() + ${ms}; while (performance.now() < end); }, { capture: true, once: true })`;
 const SHIFT = `addEventListener("pointerdown", () => { const look = () => { const body = document.querySelector("section.ib-pane .ib-body"); if (!body) return requestAnimationFrame(look); setTimeout(() => { const box = document.createElement("div"); box.className = "ib-put-in"; box.style.height = "10px"; body.before(box); }, 350); }; look(); }, { capture: true, once: true })`;
 const DEAD = `for (const type of ["pointerdown", "mousedown", "click"]) addEventListener(type, (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, once: true })`;
 
-const plain: number[] = [];
-const late: number[] = [];
-for (let i = 0; i < TIMES; i++) for (const slow of i % 2 ? [true, false] : [false, true]) (slow ? late : plain).push((await measure(w, quick, slow ? BUSY : undefined)).seen.contentMs);
-const delay = median(late) - median(plain);
+// The first 50 ms hide a wait for the next frame, up to 16.7 ms, that is there without them; the second 50 hide nothing.
+const seen: Record<number, number[]> = { 0: [], 50: [], 100: [] };
+for (let i = 0; i < TIMES; i++) for (const ms of i % 2 ? [0, 50, 100] : [100, 50, 0]) seen[ms]!.push((await measure(w, quick, ms ? busy(ms) : undefined)).seen.contentMs);
+const [none, fifty, hundred] = [0, 50, 100].map((ms) => median(seen[ms]!)) as [number, number, number];
 
 const with10 = async (arrange?: string) => {
   const { seen } = await measure(w, thread, arrange);
@@ -35,8 +35,7 @@ try {
 } catch (error) {
   refused = (error as Error).message.split("\n")[0]!;
 }
-// A frame is 16.7 ms: a delay is seen to the frame.
-const good = Math.abs(delay - 50) <= 17 && shifts === 5 && without === 0 && refused.includes("did not happen");
-console.log(JSON.stringify({ engine: job.engine, delayPutIn: 50, delaySeen: Math.round(delay * 10) / 10, plain: plain.map(Math.round), late: late.map(Math.round), shiftSeen: `${shifts} of 5`, shiftSeenWithout: `${without} of 5`, deadPress: refused, good }));
+const good = fifty - none > 25 && fifty - none < 67 && Math.abs(hundred - fifty - 50) <= 10 && shifts === 5 && without === 0 && refused.includes("did not happen");
+console.log(JSON.stringify({ engine: job.engine, put50: Math.round(fifty - none), put50more: Math.round(hundred - fifty), presses: Object.values(seen).map((xs) => xs.map(Math.round)), shiftSeen: `${shifts} of 5`, shiftSeenWithout: `${without} of 5`, deadPress: refused, good }));
 await w.browser.close();
 process.exit(good ? 0 : 1);
