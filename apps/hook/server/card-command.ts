@@ -31,7 +31,7 @@ import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/sh
 import { CARD_COMMAND_USAGE } from "./cli";
 import { runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
-import { inboxHostSessionFromEnv, inboxProjectFolderFor, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
+import { inboxShellSessionFromEnv, inboxProjectFolderFor, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
 
 export { CARD_COMMAND_USAGE };
 
@@ -136,7 +136,7 @@ export async function runCardCommand(argv: readonly string[], deps: CardCommandD
   }
   // Inside an agent host session the card is that session's, as its plannotator_inbox tool would make it, in that
   // session's project when --project names none (PLANNOTATOR_SESSION_PROJECT), wherever the shell stands.
-  const host = inboxHostSessionFromEnv(deps.env);
+  const host = inboxShellSessionFromEnv(deps.env);
   const project = parsed.project !== null ? resolve(deps.cwd, parsed.project) : inboxProjectFolderFor(inboxSessionProjectFromEnv(deps.env), host, deps.cwd);
   const args: Record<string, unknown> = { ...parsed.args, project_path: project };
   if (host) {

@@ -99,6 +99,7 @@ import {
   INBOX_GROK_NAME,
   INBOX_ACP_TABLE_AGENTS,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
+  antigravityCallNamesConversation,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
   INBOX_WAKING_HOSTS,
@@ -6549,6 +6550,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // A command its shell runs: live when the wake reaches its thread (its rollout says it keeps running), as a call.
           codexWake.noteToolCall(session, null);
           if (await codexWake.wakes(INBOX_CODEX_HOST, session, undefined)) await live.seenWakeOnly(session, INBOX_CODEX_HOST, args?.project_path);
+        } else if (session && args?.agent_host === INBOX_ANTIGRAVITY_HOST && isAntigravityConversationId(session) && !launchedAntigravity().has(session) && !antigravityCallNamesConversation(meta)) {
+          // A command its shell runs (ANTIGRAVITY_CONVERSATION_ID): live when a server holds it, as a call.
+          antigravityWake.noteToolCall(session, meta);
+          if (await antigravityWake.wakes(INBOX_ANTIGRAVITY_HOST, session, meta)) await live.seenWakeOnly(session, INBOX_ANTIGRAVITY_HOST, args?.project_path);
+          void antigravityNames.refresh(session);
         } else if (session && args?.agent_host === INBOX_QWEN_HOST && isQwenSessionId(session)) {
           // A Qwen Code session (inbox-qwen-wake.ts; the shim names it from Qwen's registry): it is there, and
           // what Qwen queued for it before now has reached it. While this Inbox can wake it, it is live for New

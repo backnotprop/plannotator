@@ -108,6 +108,11 @@ export function antigravityConversationOfCall(meta: unknown): { conversation: st
   return { conversation, product: antigravityProductOfPath(record[INBOX_ANTIGRAVITY_ARTIFACTS_META_KEY]) };
 }
 
+/** Whether a call's `_meta` names an Antigravity conversation at all, a subagent's too: a command in its shell names none. */
+export function antigravityCallNamesConversation(meta: unknown): boolean {
+  return !!meta && typeof meta === "object" && INBOX_ANTIGRAVITY_CONVERSATION_META_KEY in meta;
+}
+
 /**
  * A language server address as Antigravity gives it (`localhost:56548`), or
  * null. Only this computer's loopback: the token goes nowhere else.

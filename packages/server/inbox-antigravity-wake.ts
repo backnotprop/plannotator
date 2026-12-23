@@ -61,6 +61,7 @@ import {
   INBOX_ANTIGRAVITY_DATA_DIRS,
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_LINKS_FOLDER,
+  antigravityCallNamesConversation,
   antigravityConversationOfCall,
   antigravityLoopbackAddress,
   antigravityPrintRun,
@@ -446,7 +447,8 @@ export function createInboxAntigravityWake(options: {
     if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === INBOX_ANTIGRAVITY_HOST && tag.wakes) ?? false;
     if (item.to) return item.to.host === INBOX_ANTIGRAVITY_HOST;
     const asked = item.reply_to ? store.message(item.reply_to) : null;
-    return asked?.author.kind === "agent" && asked.author.host === INBOX_ANTIGRAVITY_HOST && isAntigravityConversationId(asked.author.session);
+    // Only conversations the Inbox knows as Antigravity's are swept, so a message that names one but no host is its too.
+    return asked?.author.kind === "agent" && (asked.author.host ?? INBOX_ANTIGRAVITY_HOST) === INBOX_ANTIGRAVITY_HOST && isAntigravityConversationId(asked.author.session);
   };
 
   // ── Claims: one folder per item and conversation, made before the call ──
@@ -751,7 +753,7 @@ export function createInboxAntigravityWake(options: {
     wakes: async (host, session, meta) => {
       if (host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(session) || options.startedHere?.(session)) return false;
       // A subagent's call, or a call that names another conversation, is not this conversation's own.
-      if (meta !== undefined && antigravityConversationOfCall(meta)?.conversation !== session) return false;
+      if (antigravityCallNamesConversation(meta) && antigravityConversationOfCall(meta)?.conversation !== session) return false;
       remember(session, meta);
       // Asked a moment ago (its calls come in runs), or not there and not to be asked yet: that answer.
       const last = recent.get(session);

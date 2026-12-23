@@ -19,6 +19,8 @@
  *    DeepSeek Harness's). A T3 thread beside Claude's own CLAUDECODE is that
  *    thread: T3 runs Claude through the Agent SDK, where the mod and its tag
  *    are off. Beside anything else it is ambiguous, as below.
+ *  - Else Antigravity's conversation, in a shell with no other agent's session
+ *    or marker (`inboxShellSessionFromEnv`).
  *  - Else none, as a raw MCP client: not a fresh id per process, which would
  *    make every call a stranger with no threads or cards of its own.
  * The JSON cannot name a session. A script must never write as another agent
@@ -48,7 +50,7 @@ import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { decodeInboxAgentPairing, INBOX_AGENT_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE, INBOX_AGENT_ROUTE, INBOX_AGENT_UPLOAD_FINISH, INBOX_AGENT_UPLOAD_PIECE, type InboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { callInboxThroughRelay, inboxAgentSignalUrl, type InboxAgentRelayOutcome } from "@plannotator/shared/inbox/agent-relay-client";
-import { INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, INBOX_VIBE_HOST, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, INBOX_VIBE_HOST, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
 import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inboxOffRefuses, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -62,7 +64,7 @@ import { fetchPairedFile, type PairedCall } from "./inbox-call-fetch";
 import { fetchFarFile } from "./inbox-call-far-fetch";
 import { pairedAttachments } from "./inbox-call-pieces";
 import { writeWholeToStdout } from "./write-whole-stdout";
-import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
+import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv, inboxShellSessionFromEnv } from "./inbox-mcp-shim";
 
 /** One request never waits longer: a wedged Inbox must not hang a script. */
 const REQUEST_TIMEOUT_MS = 90_000;
@@ -137,6 +139,13 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
     // The variable the session came from: the plugin's root when it named it, so the advice to unset it is right.
     variables.push(variable === "DSH_SESSION_ID" && found.session !== env.DSH_SESSION_ID ? INBOX_DSH_ROOT_SESSION_ENV : variable);
     if (!named.some((other) => other.host === found.host && other.session === found.session)) named.push(found);
+  }
+  if (named.length === 0) {
+    const shell = inboxShellSessionFromEnv(env);
+    if (shell?.host === INBOX_ANTIGRAVITY_HOST) {
+      named.push(shell);
+      variables.push("ANTIGRAVITY_CONVERSATION_ID");
+    }
   }
   const sessionless = SESSIONLESS_HOSTS.filter(({ variable, host }) => env[variable] && !named.some((other) => other.host === host)).filter(
     (entry, index, all) => all.findIndex((other) => (other.host ?? other.name) === (entry.host ?? entry.name)) === index,
