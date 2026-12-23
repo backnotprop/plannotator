@@ -2827,7 +2827,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   /** Which list rows each window already holds, so a list read sends only the changed ones (#2593). */
   const listVersions = createInboxListVersions();
-  const listFrames = createInboxListFrames(() => Object.values(liveState()).join("\n"));
+  const listFrames = createInboxListFrames(() => liveStateText(liveState()), () => store.cursor());
   const readWindowList = createInboxListBatch();
 
   /**
@@ -6081,12 +6081,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `list=<the query of the window's list read>`: the frame carries that list's change too, so the window reads nothing.
         const listQuery = windowId && !fromDeviceDoor.has(req) ? url.searchParams.get("list") : null;
         const listStream = listQuery && listQuery.length <= 300 ? joinListFrames(req, listQuery, via) : null;
-        const sendDeliveriesFrame = (data: object, given = false) => {
+        const sendDeliveriesFrame = (data: object, watched: string | null = null) => {
           const text = JSON.stringify(data);
-          send(`event: deliveries\ndata: ${listStream ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${listStream.frame(given)}}` : text}\n\n`);
+          send(`event: deliveries\ndata: ${listStream ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${listStream.frame(watched)}}` : text}\n\n`);
         };
-        const sendDeliveries = (labels: boolean, sessions: boolean, agents: boolean, carried: object, given: boolean) => {
-          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream ? carried : {}) }, given);
+        const sendDeliveries = (labels: boolean, sessions: boolean, agents: boolean, carried: object, watched: string | null) => {
+          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream ? carried : {}) }, watched);
         };
         if (windowId || url.searchParams.get("deliveries") === "1") deliveryListeners.add(sendDeliveries);
         // Linked machines (`machines=1`, the window only; the door refuses it to a machine): their records, states and
@@ -7301,19 +7301,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waiting on the person moves it through a store line, which the windows read the list for anyway.
   // `carried`: what a window that holds a list by frames applies in place (`list=`): each thread whose run line moved,
   // and the presence of the steps it reads.
-  const deliveryListeners = new Set<(labels: boolean, sessions: boolean, agents: boolean, carried: { runs: string[]; steps: Record<string, Record<string, InboxStepsPresence>> }, given: boolean) => void>();
+  const deliveryListeners = new Set<(labels: boolean, sessions: boolean, agents: boolean, carried: { runs: string[]; steps: Record<string, Record<string, InboxStepsPresence>> }, watched: string | null) => void>();
   let lastLaunchLines = new Set<string>();
-  let deliveriesOwed: { labels: boolean; sessions: boolean; agents: boolean; watched: boolean } | null = null;
+  let deliveriesOwed: { labels: boolean; sessions: boolean; agents: boolean; watched: string | null } | null = null;
   let deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
   let deliveriesSentAt = -Infinity;
   /**
    * One frame for what moved together: the first at once, the next `INBOX_DELIVERIES_GATHER_MS` after it. Never inside
-   * the caller, whose change may be half made: the frame builds the list. `watched`: only `liveState` moved, so a list
-   * already given out with it needs no other.
+   * the caller, whose change may be half made: the frame builds the list. `watched`: only `liveState` moved, to this,
+   * so a list already given out with it needs no other.
    */
-  const tellDeliveries = (labels: boolean, sessions: boolean, agents: boolean, watched = false) => {
+  const tellDeliveries = (labels: boolean, sessions: boolean, agents: boolean, watched: string | null = null) => {
     if (deliveryListeners.size === 0) return;
-    deliveriesOwed = { labels: labels || deliveriesOwed?.labels === true, sessions: sessions || deliveriesOwed?.sessions === true, agents: agents || deliveriesOwed?.agents === true, watched: watched && deliveriesOwed?.watched !== false };
+    deliveriesOwed = { labels: labels || deliveriesOwed?.labels === true, sessions: sessions || deliveriesOwed?.sessions === true, agents: agents || deliveriesOwed?.agents === true, watched: deliveriesOwed && deliveriesOwed.watched === null ? null : watched };
     deliveriesTimer ??= setTimeout(() => syncSection("timer:delivery:listeners", () => {
       const moved = deliveriesOwed!;
       deliveriesTimer = null;
@@ -7351,6 +7351,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
     return { signature, agents, presence: live.presenceSignature(), labels: live.labelVersion() };
   };
+  const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
@@ -7381,7 +7382,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     lastDeliverySignature = now.signature;
     lastPresenceSignature = now.presence;
     lastLabelVersion = now.labels;
-    tellDeliveries(labels, sessions, agents, true);
+    tellDeliveries(labels, sessions, agents, liveStateText(now));
   }), INBOX_DELIVERY_WATCH_MS);
   (deliveryWatch as { unref?: () => void }).unref?.();
 

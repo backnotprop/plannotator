@@ -17,6 +17,8 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY }
 import { listPath, listQuery } from "../inbox/earlyList";
 import { createListReader, type ListReadAnswer } from "../inbox/listRead";
 import { startInboxServer } from "./inbox";
+import { INBOX_LIST_FRAME_TOO_BIG } from "./inbox-list-frames";
+import { inboxTimerStats } from "./inbox-perf";
 
 type Model = { sections: { id: string; threads: InboxListRow[] }[]; list_version?: string; agents?: unknown; cursor: number } & Record<string, any>;
 interface Frame { list?: InboxListFrame; runs?: string[]; steps?: unknown }
@@ -91,15 +93,21 @@ async function world() {
     expect(model.pins).toEqual(whole.pins);
     expect(model.snoozed).toEqual(whole.snoozed);
   };
-  return { base, reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
+  const fill = (threads: number) => {
+    const at = server.store.ensureProject({ name: "archive", root: join(root, "archive") });
+    for (let i = 0; i < threads; i++) server.store.sendMessage({ project_id: at.id, author: { kind: "agent", host: "claude-code", session: `ses-${i % 9}-old`, name: null }, body: `Note ${i}.` });
+  };
+  const tooBig = () => inboxTimerStats().find((timer) => timer.name === INBOX_LIST_FRAME_TOO_BIG)?.runs ?? 0;
+  return { base, fill, tooBig, reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
 }
 
 const WINDOW = `window=win-0123456789abcdef&permission=granted&origin=http%3A%2F%2Flocalhost&machines=1`;
 const LIST = `&list=${encodeURIComponent(listQuery(false))}`;
 
 /** A thread whose reply waits on a busy session, a window that read the list, then its stream. */
-async function waiting() {
+async function waiting(threads = 0) {
   const w = await world();
+  w.fill(threads);
   const sent = await w.send("ses-a");
   await w.send("ses-b");
   await w.poll("ses-a", true);
@@ -163,6 +171,20 @@ test("a list read after a turn moved and before the windows are told is not buil
   await w.same(w.reader.take(next) as Model);
   expect(w.other.take(frame)).toBeNull();
 }, 30_000);
+
+test("with a list as long as a real one, a message between two turns costs no read but its own", async () => {
+  // The order of this many threads alone is past what a frame may carry.
+  const w = await waiting(1_100);
+  for (const busy of [false, true, false]) {
+    await w.send("ses-b");
+    await w.reader.read();
+    const frame = await w.next(() => w.turn("ses-a", busy));
+    expect(frame.delta).toBeDefined();
+    await w.same(w.reader.take(frame) as Model);
+  }
+  expect(w.reads()).toBe(w.before + 3);
+  expect(w.tooBig()).toBe(0);
+}, 60_000);
 
 test("a missed frame is noticed by the next one: one read, and the frames after it fit again", async () => {
   const w = await waiting();

@@ -47,7 +47,7 @@
   1. The window's stream names its list: `list=` is the query of its own list read (`listQuery` in `earlyList.ts`).
   2. The server builds that list once for each kind and sends the answer a list read would get, from the frame before to this one (`packages/server/inbox-list-frames.ts`). With no such window it builds nothing. A change builds the list once: when a read was already answered with the live state as it is now (`liveState` in `inbox.ts`, also what decides that an event is sent), the frame only names that answer.
   3. Moves close together share a frame: the first goes at once, the next 100 ms later (`tellDeliveries`). It is sent after the record of the write behind it.
-  4. At most 16 rows and 32 KB. Past that the frame has only the version.
+  4. At most 16 rows and 32 KB. Past that the frame has only the version, and the health answer's `timers` counts it (`list-frame:too-big`). A frame starts from the list its windows last had, a read of theirs included, so an order they have is not sent again: 1,000 threads' order alone is past the limit.
   5. The window has one writer of its list, `listRead.ts`: reads and frames both go through it, and of two lists of one kind the one the server made later wins. A read that lands late never undoes a frame. A record of this Inbox no newer than the list held (its `cursor`) reads no list; a linked machine's record is never compared, its count is its own.
   6. A frame fits the list held when that list is as new as the frame's start. If not (a missed frame, a restart, Grid's list, too big), the window reads once, as before (`listAfterEvents`).
   7. `runs` names the threads whose run line moved: only those are read again. A swarm's thread and an own start's still are at every frame.
