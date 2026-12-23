@@ -2284,22 +2284,32 @@ export class InboxLink {
   }
 
   /**
-   * A reply another process of this session took with no turn started (`no_turn` in its claim): this one says so from
-   * now on, and hands it over with a later reply of its thread. False: the claim says no such thing.
+   * Replies another process of this session took with no turn started (`no_turn` in their claims), all of `command`'s
+   * thread at once: this one says so from now on, or, with a new reply waiting behind them, sends them with it. False:
+   * `command`'s claim says no such thing.
    */
   private async adopt(command: InboxReplyCommand): Promise<boolean> {
-    const dir = this.claimDir(command.id)
-    if (!(await this.host.exists(`${dir}/no_turn`)) || (await this.host.exists(`${dir}/delivered`))) return false
-    await this.host.writeFile(`${dir}/by`, this.options.instanceId)
-    const since = Number(await this.host.readFile(`${dir}/no_turn`).catch(() => '')) || (await this.host.now())
-    const wake: TakenWake = { text: '', group: [command], since, seenAt: since, idleMs: 0, submitting: false, started: false, flagged: true, claimed: true, before: 0 }
-    this.pending.delete(command.id)
-    this.settled.add(command.id)
-    this.taken.push(wake)
-    if ([...this.pending.values()].some((one) => one.thread_id === command.thread_id)) {
-      await this.takeBackTaken(wake)
-      if (!this.settled.has(command.id)) this.pending = new Map([[command.id, command], ...this.pending])
+    const group: InboxReplyCommand[] = []
+    let next = false
+    for (const one of [...this.pending.values()].filter((other) => other.thread_id === command.thread_id)) {
+      const dir = this.claimDir(one.id)
+      if ((await this.host.exists(`${dir}/no_turn`)) && !(await this.host.exists(`${dir}/delivered`))) group.push(one)
+      else if (!(await this.host.exists(dir))) next = true
     }
+    if (!group.some((one) => one.id === command.id)) return false
+    const now = await this.host.now()
+    for (const one of group) {
+      await this.host.writeFile(`${this.claimDir(one.id)}/by`, this.options.instanceId)
+      this.pending.delete(one.id)
+      this.settled.add(one.id)
+    }
+    const since = Number(await this.host.readFile(`${this.claimDir(command.id)}/no_turn`).catch(() => '')) || now
+    const wake: TakenWake = { text: '', group, since, seenAt: now, idleMs: 0, submitting: false, started: false, flagged: true, claimed: true, before: 0 }
+    this.taken.push(wake)
+    if (!next) return true
+    await this.takeBackTaken(wake)
+    const back = group.filter((one) => !this.settled.has(one.id)).map((one) => [one.id, one] as const)
+    this.pending = new Map([...back, ...this.pending])
     return true
   }
 

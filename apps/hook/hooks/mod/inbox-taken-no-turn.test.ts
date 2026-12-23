@@ -265,6 +265,29 @@ describe('a wake is delivered when its turn starts', () => {
     next.link.dispose()
   })
 
+  test('two replies of one wake that never ran, then the next process: neither goes in by itself; a new reply takes both along, once', async () => {
+    const later = { ...REPLY, id: 'msg_later', body: 'And pin the image.' } as InboxReplyCommand
+    const first = world([REPLY, later])
+    first.link.start()
+    await ticks(first.host, 73)
+    first.link.dispose()
+    await ticks(first.host, 3)
+    const next = world([REPLY, later], first.host)
+    next.link.start()
+    await ticks(next.host, 90)
+    expect(next.host.submits).toEqual([])
+    expect([next.noTurn(REPLY.id), next.noTurn(later.id)]).toEqual([true, true])
+    const news = { ...REPLY, id: 'msg_news', body: 'Any news?' } as InboxReplyCommand
+    next.waiting.set(news.id, news)
+    await ticks(next.host, 6)
+    expect(next.host.submits).toHaveLength(1)
+    await (await next.start(framed(next.host.submits[0]!))).end()
+    await ticks(next.host, 70)
+    expect(next.host.submits).toHaveLength(1)
+    expect(next.delivered).toEqual([REPLY.id, later.id, news.id])
+    next.link.dispose()
+  })
+
   test('the session ends as its turn began unseen: the conversation holds it, delivered', async () => {
     const w = world()
     w.link.start()
