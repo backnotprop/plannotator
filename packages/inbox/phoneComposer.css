@@ -43,6 +43,11 @@
 .ib-apill-n { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .ib-apill-d { flex: none; color: var(--muted-foreground); font-weight: 450; }
 .ib-apill-c { flex: none; color: var(--muted-foreground); }
+/* Handing off: "Hand off to [mark] Pi". The words never cut; the name gives way with "…". */
+.ib-apill-l { flex: none; color: var(--muted-foreground); font-weight: 450; }
+.ib-apill[data-handing] { gap: 5px; }
+/* At 320 px the mark gives its room to the name, so a long one still shows its first letters. */
+@media (max-width: 340px) { .ib-apill[data-handing] .ib-apill-m { display: none; } }
 
 .ib-amark-m { display: inline-flex; }
 .ib-amark-m .ib-mk, .ib-amark-m .ib-mk > :is(svg, img) { width: var(--ib-mark-20, 20px); height: var(--ib-mark-20, 20px); }

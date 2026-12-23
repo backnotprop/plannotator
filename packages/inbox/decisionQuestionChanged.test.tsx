@@ -254,6 +254,41 @@ async function render(questions: InboxQuestion[]): Promise<void> {
   await until(() => prompt() === PLAIN && option('Yes, tonight') !== null, 'the first card');
 }
 
+test.skipIf(!hasDom)('Decide hides an old linked excerpt and sends only the permission the person presses', async () => {
+  const body = ['```', 'echo inside-the-script', 'git push origin main', '```', '', 'Purpose: Publish the build', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+  const author = { ...AUTHOR_B, host: 'codex', session: 'perm:ses_b' };
+  other = asked(body, M2);
+  rememberMachine([T, M, M2, 'prj_1'], LAPTOP);
+  const thread = model(truth);
+  Object.assign(thread.thread.messages[1]!, { author, body });
+  const permission = decisionsOf(other, M2, author, '2026-11-28T06:01:00.000Z')[0]!;
+  permission.machine = LAPTOP;
+  permission.message.excerpt = 'raw excerpt from a linked computer';
+  client = createInboxQueryClient();
+  putThread(client, T, thread);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<QueryClientProvider client={client!}><DecisionMode open globalQueue decisions={[permission, ...decisionsOf(truth, M, AUTHOR, '2026-11-28T06:00:00.000Z')]} rows={new Map()} phone={false} refresh={refresh} subscribeQuestions={subscribe} onTuck={() => {}} onClose={() => {}} /></QueryClientProvider>);
+  });
+  await until(() => !!card()?.querySelector('[data-perm-armed]'), 'the permission prompt');
+  expect(card()!.textContent).toContain('Publish the build');
+  expect(card()!.textContent).toMatch(/push/i);
+  expect(card()!.textContent).not.toContain('git push origin main');
+  expect(card()!.textContent).not.toContain('raw excerpt from a linked computer');
+  expect(card()!.textContent).toContain('inside-the-script');
+  act(() => card()!.querySelector<HTMLButtonElement>('[data-perm-command]')!.click());
+  expect(card()!.textContent).toContain('git push origin main');
+  expect(send()).toBeNull();
+  expect(picks).toBe(0);
+  act(() => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
+  await until(() => replies.length === 1 && prompt() === PLAIN, 'the next question');
+  expect(other[0]!.answer?.selected).toEqual(['Allow once']);
+  expect(replies[0]).toMatchObject({ message: M2, questions: [{ key: permission.question.key, revision: 2 }] });
+  expect(picks).toBe(1);
+});
+
 /** A click on a choice, as a pointer makes it (the queue moves on to the next card). */
 function pick(label: string): void {
   const radio = option(label)!;

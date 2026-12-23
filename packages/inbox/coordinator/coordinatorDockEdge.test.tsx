@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { CoordinatorLines } from './useCoordinatorLines';
+import type { ChatFileTabs } from './CoordinatorScreen';
 
 const hasDom = typeof document !== 'undefined';
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
@@ -51,6 +52,8 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  client?.clear();
+  client = undefined;
   resetStorageBackend();
   delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   if (clientWidthOf) Object.defineProperty(Element.prototype, 'clientWidth', clientWidthOf);
@@ -61,20 +64,27 @@ const coordinator: InboxCoordinator = { id: 'coo_01KBZ0000000000000000000AB', th
 const chat = { thread_id: 'msg_chat', messages: [] } as unknown as InboxThread;
 const lines: CoordinatorLines = { lines: [], byId: new Map(), groups: [] };
 
-async function render(over: { compact?: boolean; wide?: boolean } = {}) {
+let client: import('@tanstack/react-query').QueryClient | undefined;
+type Over = { compact?: boolean; wide?: boolean; file?: boolean; worker?: string };
+async function render(over: Over = {}) {
   const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  client ??= new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const calls: string[] = [];
-  host = document.createElement('div');
-  host.className = 'pn-inbox';
-  document.body.append(host);
-  root = createRoot(host);
+  if (!root) {
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.append(host);
+    root = createRoot(host);
+  }
+  const chatFile = over.file ? { tab: { name: 'notes.md' }, open: true, show: () => {}, remove: () => {} } as unknown as ChatFileTabs : undefined;
   await act(async () =>
     root!.render(
-      <main className="ib-main">
+      <QueryClientProvider client={client!}><main className="ib-main">
         <CoordinatorTabs coordinator={coordinator} thread={chat} lines={lines} phone={false} compact={over.compact ?? false} wide={over.wide ?? false} visible
-          target={null} show={() => calls.push('show')} onBack={() => calls.push('back')} onWide={() => calls.push('wide')} onCompact={() => {}}
-          onWorkerFocus={() => {}} workerFocus={false} openOutside={() => calls.push('outside')} />
-      </main>,
+          target={over.worker ? { id: over.worker } : null} show={() => calls.push('show')} onBack={() => calls.push('back')} onWide={() => calls.push('wide')} onCompact={() => {}}
+          onWorkerFocus={() => {}} workerFocus={false} openOutside={() => calls.push('outside')} chatFile={chatFile} />
+      </main></QueryClientProvider>,
     ),
   );
   return calls;
@@ -132,6 +142,7 @@ test.skipIf(!hasDom)('a drag resizes the panel and is remembered; a click, Enter
   // The next time the panel opens it has that width.
   act(() => root!.unmount());
   host!.remove();
+  root = null;
   await render();
   expect(edge()!.getAttribute('aria-valuenow')).toBe(String(COORDINATOR_DOCK_DEFAULT + 100));
   expect(drawn()).toBe(`${COORDINATOR_DOCK_DEFAULT + 100}px`);
@@ -143,6 +154,7 @@ test.skipIf(!hasDom)('no edge where the panel is full width: a narrow window or 
   expect(drawn()).toBe('');
   act(() => root!.unmount());
   host!.remove();
+  root = null;
   await render({ wide: true });
   expect(edge()).toBeNull();
   expect(drawn()).toBe('');
@@ -193,4 +205,54 @@ test.skipIf(!hasDom)('trying to widen at the limit preserves the saved width whe
   expect(stored.get(COORDINATOR_DOCK_WIDTH_KEY)).toBe('1100');
   expect(edge()!.getAttribute('aria-valuenow')).toBe('1100');
   expect(drawn()).toBe('1100px');
+});
+
+// The person, 2026-12-16: "I love the smaller width when I'm looking at the threads, but when I open a document or video I
+// need to make the panel wider. Then I close it and the remaining tab is Threads ... I don't want the width to change every
+// time I change a thread."
+test.skipIf(!hasDom)('Threads keeps its own width: widening for an open file does not stay once only Threads is left', async () => {
+  stored.set(COORDINATOR_DOCK_WIDTH_KEY, '400');
+  await render();
+  expect(drawn()).toBe('400px');
+  // A file opens: it starts from Threads' width (no jump), and the person widens it for the file.
+  await render({ file: true });
+  expect(drawn()).toBe('400px');
+  await key('End');
+  expect(drawn()).toBe(`${ROOM - COORDINATOR_CHAT_MIN}px`);
+  // The file closes: back to Threads' own width, which the widening never touched.
+  await render();
+  expect(drawn()).toBe('400px');
+  expect(stored.get(COORDINATOR_DOCK_WIDTH_KEY)).toBe('400');
+  // A thread opened from the list keeps Threads' width.
+  await render({ worker: 'msg_worker' });
+  expect(drawn()).toBe('400px');
+  // The next file opens at the file width the person chose, and a reload keeps both.
+  await render({ file: true });
+  expect(drawn()).toBe(`${ROOM - COORDINATOR_CHAT_MIN}px`);
+  act(() => root!.unmount());
+  host!.remove();
+  root = null;
+  await render();
+  expect(drawn()).toBe('400px');
+  // Dragging while Threads shows sets Threads' width only.
+  await key('ArrowRight');
+  expect(drawn()).toBe('390px');
+  await render({ file: true });
+  expect(drawn()).toBe(`${ROOM - COORDINATOR_CHAT_MIN}px`);
+});
+
+test.skipIf(!hasDom)('switching between Threads and a file never drops the width for a moment (the panel would flash to the default)', async () => {
+  stored.set(COORDINATOR_DOCK_WIDTH_KEY, '360');
+  await render();
+  const seen: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const r of records) seen.push(/--co-dock-user-w/.test(r.oldValue ?? '') ? 'set' : 'missing');
+  });
+  observer.observe(dock(), { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
+  await render({ file: true });
+  await render();
+  await act(async () => new Promise<void>((r) => queueMicrotask(r)));
+  observer.disconnect();
+  expect(seen).not.toContain('missing');
+  expect(drawn()).toBe('360px');
 });

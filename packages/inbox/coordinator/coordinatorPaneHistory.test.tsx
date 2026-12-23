@@ -79,6 +79,19 @@ test.skipIf(!hasDom)('the full screen exit still restores the pane, without cons
   expect((await traverse('back')).page).toBe('grid');
 });
 
+test.skipIf(!hasDom)('a picture opened full screen from the chat is its own entry: Back and its close both return to the chat', async () => {
+  open({ ...file, view: 'full' });
+  await traverse('back');
+  expect(window.location.hash).toBe(address);
+  await traverse('forward');
+  expect(readRoute().file?.view).toBe('full');
+  const landed = new Promise<void>((done) => window.addEventListener('popstate', () => done(), { once: true }));
+  open(null, { closes: true });
+  await landed;
+  expect(window.location.hash).toBe(address);
+  expect((await traverse('back')).page).toBe('grid');
+});
+
 test.skipIf(!hasDom)('leaving for another page and visiting the same chat again cannot uncover an old image', async () => {
   open(file);
   writeRoute(routeOf('#drafts'));

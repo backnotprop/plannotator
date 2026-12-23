@@ -14,6 +14,7 @@ import type { InboxPromptHost, InboxPromptsChange } from "@plannotator/core/inbo
 import { loadConfig, type PlannotatorConfig } from "@plannotator/shared/config";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_ADD_RULE_ALREADY, INBOX_ADD_RULE_NO_SESSION, INBOX_ADD_RULE_NO_SUCH_RULE, INBOX_ADD_RULE_REFUSED } from "@plannotator/shared/inbox/dont-ask";
+import { inboxRuleLongNote } from "@plannotator/shared/inbox/dont-ask";
 import { createInboxDontAsk } from "./inbox-dont-ask";
 import { saveInboxPromptsChange } from "./inbox-prompts";
 
@@ -109,6 +110,43 @@ describe("the tick", () => {
 });
 
 describe("add_rule", () => {
+  const words = ["harbor", "ledger", "copper", "violet", "orange", "marble", "tunnel", "garden", "silver", "pepper", "rocket", "meadow", "canyon", "falcon", "pillar", "lantern", "bucket", "saddle", "walnut", "cobalt", "hammer", "ribbon", "quartz", "beacon"];
+  test("a long rule is saved with a nudge to shorten it, once a session; nothing is dropped", async () => {
+    const long = "When you start agents for drawing or research, always put them on boat by default, because this computer is busy and boat has room.";
+    const w = world({ rules: { shared: "Be brief.\nMerge when green." } });
+    expect((await w.dontAsk.addByAgent({ rule: long, agent_session: "ses-charlie" })).note).toBe(inboxRuleLongNote(long));
+    expect((await w.dontAsk.addByAgent({ rule: "Ship on Fridays.", agent_session: "ses-charlie" })).note ?? null).toBeNull();
+    // Once a session: another long one from it is saved quietly; another session hears it.
+    const other = `${long} Also on weekends.`;
+    expect((await w.dontAsk.addByAgent({ rule: other, agent_session: "ses-charlie" })).note ?? null).toBeNull();
+    expect((await w.dontAsk.addByAgent({ rule: `${other} Twice.`, agent_session: "ses-bob" })).note).toBe(inboxRuleLongNote(`${other} Twice.`));
+    expect(w.sharedRules()!.split("\n")).toEqual(["Be brief.", "Merge when green.", long, "Ship on Fridays.", other, `${other} Twice.`]);
+  });
+
+  test("a long list: the agent is told to tell the person, never to change their rules itself; two are named only when truly alike and its own kind", async () => {
+    const many = words.map((word) => `Keep ${word} tidy.`);
+    // 26 rules, one only for coordinators that a plain session was never given.
+    const coord = "Only for coordinators: Put drawing agents on boat by default.";
+    const full = world({ rules: { shared: [...many.slice(0, 22), "Keep tests offline.", "Keep the harbor README short.", coord].join("\n") } });
+    const first = (await full.dontAsk.addByAgent({ rule: "Put research agents on boat by default.", agent_session: "ses-plain" })).note!;
+    expect(first).toStartWith("Saved. Their rules are getting long");
+    expect(first).toContain("tell the person");
+    expect(first).toContain("Never change their other rules yourself.");
+    // Not the coordinators' rule, though it is the most alike; not two that only share "Keep".
+    expect(first).not.toContain("drawing");
+    expect(first).not.toContain("offline");
+    // Once a session.
+    expect((await full.dontAsk.addByAgent({ rule: "Ship on Fridays.", agent_session: "ses-plain" })).note ?? null).toBeNull();
+    // Two that truly say much the same are named.
+    const alike = world({ rules: { shared: [...many, "Put drawing agents on boat by default."].join("\n") } });
+    expect((await alike.dontAsk.addByAgent({ rule: "Put research agents on boat by default.", agent_session: "ses-plain" })).note).toContain('"Put drawing agents on boat by default." and "Put research agents on boat by default." look alike: tell the person, and merge them only if they ask.');
+    // Past 2,000 characters with few rules: the same.
+    const chars = world({ rules: { shared: words.slice(0, 20).map((word) => `${"x".repeat(100)} ${word}.`).join("\n") } });
+    expect((await chars.dontAsk.addByAgent({ rule: "Ship on Fridays.", agent_session: "ses-plain" })).note).toStartWith("Saved. Their rules are getting long");
+    // Nothing of theirs changed.
+    expect(full.memory.config.prompts.inbox.rules).toBe([...many.slice(0, 22), "Keep tests offline.", "Keep the harbor README short.", coord, "Put research agents on boat by default.", "Ship on Fridays."].join("\n"));
+  });
+
   async function asked() {
     const w = world();
     w.pick();

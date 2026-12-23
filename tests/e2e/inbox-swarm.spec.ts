@@ -4,8 +4,8 @@
  * two live agent sessions in one project (the bridge's long-poll, as the mod, Pi and OpenCode run it): Claude Code
  * working, Codex idle.
  *
- *  0. Swarm is off: the route refuses. Settings → Capabilities → Experimental: the Swarm row's switch turns it on,
- *     saved in config.json as `experimental.swarm`.
+ *  0. Swarm is off: the route refuses. Settings → Capabilities' main list: the Swarm row's switch turns it on and
+ *     off, saved in config.json as `experimental.swarm`, and a reload keeps each.
  *  1. New message: Claude Code in To, Add an agent and Codex beside it, the Swarm badge pressed (`/swarm` in the
  *     words). Send: one thread, its root to Claude Code and tagging Codex, and a swarm.
  *  2. The agents join, say what they are doing and talk in the ghost thread through `POST /api/inbox/swarm` (what
@@ -222,13 +222,16 @@ const savedExperimental = () => {
   }
 };
 
-test('off by default; Settings → Capabilities → Experimental has the Swarm row, and its switch turns Swarm on', async ({ page }) => {
-  // Off: the route an agent's `plannotator inbox swarm` asks refuses.
+test("off by default; Settings → Capabilities' main list has the Swarm row, its switch turns Swarm on and off, and a reload keeps it", async ({ page }) => {
+  // Off: the route an agent's `plannotator inbox swarm` asks refuses, saying how to turn it on.
   const off = await fetch(new URL('/api/inbox/swarm', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'status', by: CLAUDE }) });
-  expect([off.status, ((await off.json()) as { code?: string }).code]).toEqual([409, 'swarm_off']);
+  const refused = (await off.json()) as { code?: string; error?: string };
+  expect([off.status, refused.code]).toEqual([409, 'swarm_off']);
+  expect(refused.error).toContain('plannotator inbox capability swarm on');
 
   await openWindow(page, 1440, 900, '#settings/capabilities');
-  const row = page.locator('[data-settings-experimental] [data-settings-swarm]');
+  const row = page.locator('[data-settings-capabilities] [data-settings-swarm]');
+  await expect(page.locator('[data-settings-experimental] [data-settings-swarm]')).toHaveCount(0);
   await expect(row).toBeVisible({ timeout: 20_000 });
   await expect(row.locator('.ib-l')).toHaveText('Swarm');
   await expect(row.locator('.ib-desc')).toHaveText('Several agents work one thread as a team, and talk to each other in its ghost thread.');
@@ -239,6 +242,16 @@ test('off by default; Settings → Capabilities → Experimental has the Swarm r
   await expect.poll(savedExperimental).toEqual({ swarm: true });
   // On at once, for agents too.
   await expect.poll(async () => (await read<{ experimental?: { swarm?: { on: boolean } } }>('/api/inbox/settings')).experimental?.swarm?.on).toBe(true);
+  // A reload keeps it on; off, and a reload keeps it off; then on again for the tests after this one.
+  for (const on of [false, true]) {
+    await page.reload();
+    await expect(sw).toHaveAttribute('aria-checked', String(!on), { timeout: 20_000 });
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', String(on));
+    await expect.poll(savedExperimental).toEqual({ swarm: on });
+  }
+  await page.reload();
+  await expect(sw).toHaveAttribute('aria-checked', 'true', { timeout: 20_000 });
   await row.scrollIntoViewIfNeeded();
   await shot(page, '11-settings-swarm-on');
 });
@@ -266,7 +279,6 @@ test('the agents join, say what they do and talk; the thread shows the summary r
   await expect(summary).toBeVisible({ timeout: 20_000 });
   await expect(summary.locator('.ib-swarm-sum')).toHaveText('2 agents · 1 working');
   const ghost = page.locator('[data-ghost-button]');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('2');
   await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 2 new');
   // First in the bar: no other button sits between the title and it.
   const first = await page.evaluate(() => {
@@ -309,7 +321,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   const pane = page.locator('[data-ghost-pane]');
   await expect(pane).toBeVisible();
   await expect(ghost).toHaveAttribute('aria-pressed', 'true');
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   // Beside the thread, not over it.
   await expect(pane).not.toHaveClass(/ib-full/);
   const beside = await page.evaluate(() => {
@@ -344,7 +356,7 @@ test('the ghost pane opens beside the thread with the agents\' words; the person
   await pane.locator('[data-ghost-close]').click();
   await expect(pane).toHaveCount(0);
   await swarmAsk(CODEX, { action: 'say', thread: threadId, text: 'All 14 are listed in refunds-short.csv.', to: 'Claude Code' });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveText('1', { timeout: 20_000 });
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread · 1 new', { timeout: 20_000 });
 });
 
 test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) => {
@@ -353,7 +365,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   await page.goto(`${world.url}#thread=${quietId}`);
   const ghost = page.locator('[data-ghost-button]');
   await expect(ghost).toBeVisible({ timeout: 20_000 });
-  await expect(ghost.locator('[data-ghost-unread]')).toHaveCount(0);
+  await expect(ghost).toHaveAttribute('aria-label', 'Ghost thread');
   await ghost.click();
   const empty = page.locator('[data-ghost-pane] [data-ghost-empty]');
   await expect(empty).toBeVisible();

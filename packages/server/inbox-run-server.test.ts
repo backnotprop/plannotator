@@ -143,8 +143,13 @@ test("an Inbox that quits while a command runs stops it and tells the agent; the
   servers.push(again);
   const after = (await (await fetch(`http://127.0.0.1:${again.port}/api/inbox/messages/${sent.message_id}/run`)).json()) as Json;
   expect(after.runs[key]).toMatchObject({ state: "stopped", interrupted: "closed", lines: ["started"] });
-  const notes = JSON.stringify(await (await fetch(`http://127.0.0.1:${again.port}/api/inbox/threads/${sent.thread_id}`)).json());
-  expect(notes).toContain("The Inbox closed while it ran");
+  // The agent reads it in the thread; the person's window does not list it (the card says it).
+  const reader = new Client({ name: "inbox-run-test", version: "1.0.0" });
+  await reader.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${again.port}/mcp`)));
+  clients.push(reader);
+  expect(JSON.stringify(await reader.callTool({ name: "read_thread", arguments: { thread_id: sent.thread_id } }))).toContain("The Inbox closed while it ran");
+  const shown = JSON.stringify(await (await fetch(`http://127.0.0.1:${again.port}/api/inbox/threads/${sent.thread_id}`)).json());
+  expect(shown).not.toContain("The Inbox closed while it ran");
 });
 
 test("a phone saves a secret and runs a block: its value is in no file but the vault (device-commands.jsonl, the outbox, every other)", async () => {

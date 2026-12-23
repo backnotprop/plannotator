@@ -9,6 +9,7 @@ import type { ListModel } from '../api';
 import { pageInFront } from '../sound';
 import { snoozeBackAfter, type SnoozeBack } from '../snoozeBack';
 import type { Route } from './route';
+import { because } from '../readCauses';
 
 export function useSnoozeBack({
   thread,
@@ -54,7 +55,7 @@ export function useSnoozeBack({
       trackLook(
         backUnderOpen,
         seen(backUnderOpen, through)
-          .then(() => refreshList(false))
+          .then(() => (because('look'), refreshList(false)))
           .catch(() => {
             taken = false;
           }),

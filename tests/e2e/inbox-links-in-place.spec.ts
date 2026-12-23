@@ -427,10 +427,7 @@ for (const view of ['desktop', 'phone'] as const) {
         await openFirstThread(page);
         await press(inMessage('project alpha')(page));
         await expect(page).toHaveURL(`${world.origin}/#project=${world.project}`, { timeout: 5_000 });
-        // Quiet starts folded (a read thread with nothing waiting sits there): open it, then every row is drawn.
         await expect(page.locator('.ib-lbody [data-thread-id]:visible').first()).toBeVisible();
-        const quiet = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band[aria-expanded="false"]');
-        if (await quiet.count()) await press(quiet.first());
         // The rows drawn, so a failure says what the list shows.
         const rows = () =>
           page.evaluate(() => [...new Set([...document.querySelectorAll('.ib-lbody [data-thread-id]')].filter((el) => el.getClientRects().length > 0).map((el) => el.getAttribute('data-thread-id')))].sort());
@@ -621,18 +618,19 @@ test.describe('still a new tab', () => {
     }
   }
 
-  const OUTSIDE_LINKS: { name: string; link: string; to: () => string }[] = [
-    { name: 'another port, a linked machine', link: 'other port', to: () => world.machine.replace(world.T2, NO_SUCH_THREAD) },
-    { name: 'another host', link: 'tailnet name', to: () => `${TAILNET_NAME}#thread=${NO_SUCH_THREAD}` },
-    { name: 'the web', link: 'the web', to: () => OUTSIDE },
-    { name: 'the Inbox\'s root, which names no route', link: 'inbox root', to: () => `${world.origin}/` },
+  // The web link is alone on its line, so it is drawn as a link card (its name is the page's title and domain).
+  const OUTSIDE_LINKS: { name: string; link: (page: Page) => Locator; to: () => string }[] = [
+    { name: 'another port, a linked machine', link: inMessage('other port'), to: () => world.machine.replace(world.T2, NO_SUCH_THREAD) },
+    { name: 'another host', link: inMessage('tailnet name'), to: () => `${TAILNET_NAME}#thread=${NO_SUCH_THREAD}` },
+    { name: 'the web, as a link card', link: (page) => linksMessage(page).locator(`.ib-lcard a[href="${OUTSIDE}"]`), to: () => OUTSIDE },
+    { name: 'the Inbox\'s root, which names no route', link: inMessage('inbox root'), to: () => `${world.origin}/` },
   ];
   for (const view of ['desktop', 'phone'] as const) {
     for (const { name, link, to } of OUTSIDE_LINKS) {
       test(`${view}: ${name}`, async ({ browser }) => {
         await scene(browser, view, async ({ page, context, press }) => {
           await openFirstThread(page);
-          const [tab] = await Promise.all([context.waitForEvent('page', { timeout: 5_000 }), press(inMessage(link)(page))]);
+          const [tab] = await Promise.all([context.waitForEvent('page', { timeout: 5_000 }), press(link(page))]);
           await expect(tab).toHaveURL(to());
           await expect(page).toHaveURL(threadUrl(world.T1));
           await expect(subject(page)).toHaveAccessibleName(/First thread/);

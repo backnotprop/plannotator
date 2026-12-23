@@ -15,6 +15,8 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxT3Wake, type InboxT3Wake } from "./inbox-t3-wake";
 import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT, INBOX_REPLY_T3_WHILE_RUNNING_TEXT, replyNextStepText, t3WokenOnlyWhileRunning } from "./inbox-mcp";
 import { type FakeT3, startFakeT3, type T3Access, type T3RuntimeMode, t3ScopeOf } from "../../tests/helpers/fake-t3";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
 const ELSEWHERE = "00000000-0000-4000-8000-000000000009";
@@ -198,7 +200,7 @@ describe("the send's result line for a T3 thread", () => {
     const line = async (wakes: boolean, host: string | undefined, session = "ses_1", context: Parameters<typeof t3WokenOnlyWhileRunning>[0] = noSignIn) =>
       replyNextStepText(wakes, host, await t3WokenOnlyWhileRunning(context, wakes, { agent_host: host, agent_session: session }));
     // An interactive Claude Code session (the mod wakes it), Pi, OpenCode 2 and the other plugin hosts.
-    for (const host of ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes"]) expect([host, await line(true, host)]).toEqual([host, ARRIVES]);
+    for (const host of ["claude-code", "pi", "opencode", "dsh", "cline", "openclaw", "hermes", "amp"]) expect([host, await line(true, host)]).toEqual([host, ARRIVES]);
     // `claude -p` and other SDK sessions not under T3: the mod sends without the wake.
     expect(await line(false, "claude-code")).toBe(LATER);
     // Codex and Qwen Code, woken by the Inbox; and not woken (codex exec, no queue).

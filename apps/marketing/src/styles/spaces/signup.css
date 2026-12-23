@@ -1,11 +1,4 @@
-button.act{border:0;border-radius:0;margin:0;cursor:pointer;-webkit-appearance:none;appearance:none}
-.act:focus-visible,.sg :focus-visible{outline:2px solid var(--iris);outline-offset:2px}
-html.sg-open{overflow:hidden}
-dialog.sg{--sgt:max(16px,min(120px,13.4vh));width:560px;max-width:calc(100vw - 32px);margin-top:var(--sgt);margin-bottom:auto;margin-left:auto;margin-right:auto;max-height:calc(100dvh - var(--sgt) - 24px);padding:0;border:0;overflow:auto;overscroll-behavior:contain;background:var(--paper);color:var(--ink);box-shadow:var(--shadow);font-family:var(--sans)}
-dialog.sg::backdrop{background:rgba(20,22,43,.44)}
-html:not(.light) dialog.sg::backdrop{background:rgba(3,5,22,.7)}
-.sg-x{position:sticky;top:0;float:right;z-index:2;width:50px;height:50px;display:flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:0;background:var(--q2);color:var(--ink);cursor:pointer}
-.sg-x:hover{background:var(--tv)}
+.sg :focus-visible{outline:2px solid var(--iris);outline-offset:2px}
 .sg .ws-form-card{display:block;margin:0;padding:40px 40px 40px}
 .sg .ws-form-title{margin:0;font-weight:500;font-size:32px;line-height:1.1;letter-spacing:-.035em}
 .sg .ws-form-body{margin-top:28px;display:flex;flex-direction:column;gap:22px}
@@ -56,7 +49,6 @@ html:not(.light) .sg .ws-pill.on{background:var(--sv)}
 .sg .ws-form-card:has(#contributor-toggle.on) #ok-contrib-note{display:block}
 .sg .ws-accent{color:var(--ink);font-weight:500}
 @media (max-width:640px){
-  dialog.sg{width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;box-shadow:none}
   .sg .ws-form-card{padding:28px 16px 32px}
   .sg .ws-row-2{grid-template-columns:1fr}
   .sg .ws-form-title,.sg .ws-success-title{font-size:28px}

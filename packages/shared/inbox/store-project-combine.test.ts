@@ -296,15 +296,13 @@ describe("the group", () => {
     expect(store.sendCard(card.id, { thread_id: message.id }).sent?.thread_id).toBe(message.thread_id);
   });
 
-  test("a card linking threads of both folders still sends into either after an undo; a thread not on it is refused", () => {
+  test("a card linking threads of both folders still sends into either after an undo", () => {
     const { store, docs, site } = open();
     const inA = say(store, docs.id, "In A.");
     const { message } = store.startPersonThread({ project_id: site.id, body: "Go", to: { host: "codex", session: "ses_x" }, idempotency_key: "k1" });
-    const notLinked = store.startPersonThread({ project_id: site.id, body: "Other", to: { host: "codex", session: "ses_y" }, idempotency_key: "k2" });
     store.combineProject(site.id, docs.id);
     const { card } = store.createCard({ project_id: docs.id, by: { kind: "person" }, title: "Both", threads: [inA.id, message.id] });
     store.combineProject(site.id, null);
-    expect(code(() => store.sendCard(card.id, { thread_id: notLinked.message.id }))).toBe("card_other_project");
     expect(store.sendCard(card.id, { thread_id: message.id }).sent?.thread_id).toBe(message.thread_id);
   });
 

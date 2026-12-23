@@ -55,6 +55,47 @@ function refusal(run: () => unknown): { code: string; message: string } {
 }
 
 describe("thread steps", () => {
+  test("a restart keeps corrections, and a delivery cannot acknowledge a later correction or another session's", () => {
+    const { store, open, thread } = world();
+    const step = "Upload";
+    const write = (s: InboxStore, agent: InboxAuthor, status: string, why?: string) =>
+      s.setThreadSteps({ agent, thread_id: thread, steps: [{ step, status }], ...(why ? { correction: { by: "Release", why } } : {}) });
+    write(store, AGENT, "waiting");
+    write(store, OTHER, "waiting");
+    write(store, AGENT, "done", "Uploaded.");
+    write(store, OTHER, "todo", "Wait for Monday.");
+    const next = open();
+    expect(write(next, AGENT, "waiting").record?.kept?.[0]?.why).toContain("Uploaded.");
+    const reply = (key: string) => next.sendReply(thread, { idempotency_key: key, words: "Check." }).reply;
+    const first = reply("r1");
+    expect(next.stepNotice(next.stepsOf(thread, "ses_a")!, first.id)).toContain("Uploaded.");
+    write(next, AGENT, "todo", "Wrong file.");
+    next.recordDelivery(first.id, { host: "claude-code", session: "ses_a" });
+    expect(write(next, AGENT, "waiting").record?.kept?.[0]?.why).toContain("Wrong file.");
+    const second = reply("r2");
+    const notice = next.stepNotice(next.stepsOf(thread, "ses_a")!, second.id);
+    expect(notice).toContain("Wrong file.");
+    expect(notice).not.toContain("Uploaded.");
+    next.recordDelivery(second.id, { host: "claude-code", session: "ses_a" });
+    const after = open();
+    expect(write(after, AGENT, "waiting").changed).toBe(true);
+    expect(write(after, OTHER, "waiting").record?.kept?.[0]?.why).toContain("Wait for Monday.");
+  });
+
+  test("a tool answer releases only the explained step, even across a restart", () => {
+    const { store, thread, open } = world();
+    const steps = (upload: string, publish: string) => [{ step: "Upload", status: upload }, { step: "Publish", status: publish }];
+    const list = { agent: AGENT, thread_id: thread };
+    store.setThreadSteps({ ...list, steps: steps("waiting", "waiting") });
+    store.setThreadSteps({ ...list, steps: steps("done", "done"), correction: { by: "Release", why: "Shipped." } });
+    const receipt = store.setThreadSteps({ ...list, steps: steps("waiting", "done") }).record!;
+    expect(receipt.kept?.map((c) => c.step)).toEqual(["Upload"]);
+    store.acknowledgeStepCorrections(receipt.id, receipt.kept!);
+    const next = open().setThreadSteps({ ...list, steps: steps("waiting", "waiting") }).record!;
+    expect(next.steps.map((s) => s.status)).toEqual(["waiting", "done"]);
+    expect(next.kept?.map((c) => c.step)).toEqual(["Publish"]);
+  });
+
   test("a list writes one steps line and moves nothing the person sees: sections, rows, unread, pending replies", () => {
     const { store, thread } = world();
     const person = store.sendMessage({ project_id: store.message(thread)!.project_id, author: { kind: "person" }, body: "Go ahead.", reply_to: thread }).message.id;

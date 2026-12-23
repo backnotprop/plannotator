@@ -105,6 +105,8 @@ let notLive = new Set<string>();
 let askerGone = new Set<string>();
 /** A reply `to` one of these is refused for now (429), nothing written: Send may be pressed again. */
 let brokenTo = new Set<string>();
+/** Live sessions the project's live list does not carry (another folder's, a linked computer's): the `@` model has them. */
+let offList = new Set<string>();
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -114,6 +116,7 @@ beforeEach(() => {
   notLive = new Set();
   askerGone = new Set();
   brokenTo = new Set();
+  offList = new Set();
   taggable = [tagged('ses_claude', 'claude-code'), tagged('ses_pi', 'pi'), tagged('ses_far', 'claude-code', FAR)];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -136,7 +139,7 @@ beforeEach(() => {
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     if (path.includes('/sessions')) {
       const asked = new URL(path, 'http://inbox.test').searchParams.get('asker');
-      const sessions = taggable.map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: true }));
+      const sessions = taggable.filter((t) => !offList.has(t.session)).map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: true }));
       return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions, ...(asked ? { asker: { session: asked, live: !askerGone.has(asked) } } : {}) });
     }
     return Response.json({});
@@ -726,6 +729,25 @@ test.skipIf(!hasDom)('aimed at a tagged live agent while answering the questions
   await send(el);
   expect(replies()).toHaveLength(1);
   expect(replies()[0]!.path).toBe(`/api/inbox/messages/${M1}/reply`);
+  expect(replies()[0]!.body).toMatchObject({ words: 'Pi, take the totals from here.', to: { host: 'pi', session: 'ses_pi' } });
+  expect((replies()[0]!.body.questions as unknown[]).length).toBe(1);
+});
+
+test.skipIf(!hasDom)('aimed at a live agent the project\'s live list does not carry, while answering an asker that ended: the answers follow the picked agent too', async () => {
+  taggable = taggable.filter((t) => t.session !== 'ses_claude');
+  askerGone = new Set(['ses_claude']);
+  notLive = new Set(['ses_claude']);
+  offList = new Set(['ses_pi']);
+  const asked = agentMessage(M1, CLAUDE, 41, { body: QUESTION_BODY, questions: pickedQuestion(M1) });
+  const piTagged: InboxMessageWire = { ...TAGGED_GONE(), tags: [{ host: 'pi', session: 'ses_pi', wakes: true }] };
+  const el = await render(threadOf(asked, piTagged));
+  act(() => button(el.querySelector('.ib-pfoot') as HTMLElement, 'Edit draft').click());
+  await settle();
+  await write(el, 'Pi, take the totals from here.');
+  await openList(el);
+  await only(el, 'ses_pi');
+  await send(el);
+  expect(replies()).toHaveLength(1);
   expect(replies()[0]!.body).toMatchObject({ words: 'Pi, take the totals from here.', to: { host: 'pi', session: 'ses_pi' } });
   expect((replies()[0]!.body.questions as unknown[]).length).toBe(1);
 });

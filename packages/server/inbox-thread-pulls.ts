@@ -69,6 +69,7 @@ import {
   parseInboxThreadPullRef,
   parseInboxThreadPullRefs,
   type InboxThreadPull,
+  type InboxThreadPullActor,
   type InboxThreadPullChecks,
   type InboxThreadPullRef,
   type InboxThreadPullReview,
@@ -76,6 +77,7 @@ import {
   type InboxThreadPullState,
 } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { commandByOf, commandSenderOf } from "./inbox-command-by";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { CARD_MARK_FAILURE_MS, CARD_MARK_FRESH_MS, CARD_MARK_REFRESH_MS, CARD_MARKS_MAX_CONCURRENT } from "./inbox-card-marks";
 import { sessionLastSawThread } from "./inbox-session-reads";
@@ -278,7 +280,7 @@ export function createThreadPullStates(options: {
 
   const tellWindows = (key: string) => {
     if (!options.onLiveChange) return;
-    const threads = [...new Set(store.allThreadPulls().filter((pull) => pull.pull === key).map((pull) => pull.thread_id))];
+    const threads = [...new Set(store.threadPullsOfKey(key).map((pull) => pull.thread_id))];
     if (threads.length > 0) options.onLiveChange(threads);
   };
 
@@ -317,8 +319,7 @@ export function createThreadPullStates(options: {
       return;
     }
     if ((before?.checks ?? null) !== read.checks || (before?.review ?? null) !== read.review || problemBefore !== null) tellWindows(key);
-    for (const pull of store.allThreadPulls()) {
-      if (pull.pull !== key) continue;
+    for (const pull of store.threadPullsOfKey(key)) {
       try {
         store.setThreadPullState(pull.thread_id, key, read);
       } catch {
@@ -486,14 +487,21 @@ export function createThreadPullStates(options: {
   };
 }
 
+/** `knownElsewhere` by the store's list, which is another array once any PR's record changes. */
+const knownByList = new WeakMap<readonly InboxThreadPull[], ReadonlyMap<string, InboxThreadPull>>();
+
 /** Each PR's best stored state over every thread that holds it: merged first, else the latest read. */
-function knownElsewhere(store: InboxStore): Map<string, InboxThreadPull> {
+function knownElsewhere(store: InboxStore): ReadonlyMap<string, InboxThreadPull> {
+  const pulls = store.allThreadPulls();
+  const read = knownByList.get(pulls);
+  if (read) return read;
   const best = new Map<string, InboxThreadPull>();
-  for (const pull of store.allThreadPulls()) {
+  for (const pull of pulls) {
     if (pull.state === "unknown") continue;
     const had = best.get(pull.pull);
     if (!had || (had.state !== "merged" && (pull.state === "merged" || (pull.read_at ?? "") > (had.read_at ?? "")))) best.set(pull.pull, pull);
   }
+  knownByList.set(pulls, best);
   return best;
 }
 
@@ -639,6 +647,8 @@ export function createThreadPullsRoute(options: {
   sessionMismatch: (body: Record<string, unknown>) => Response | null;
   /** For a short `group/project!45` (`parseProjectPullRefs`). Absent: gitlab.com. */
   projectHost?: ProjectHostOf;
+  /** Whether a write is a window's press (this one, a linked computer's, the phone's); absent, every write is. */
+  fromWindow?: (req: Request, body: Record<string, unknown>) => boolean;
   now?: () => number;
 }) {
   const { store, states, json } = options;
@@ -660,7 +670,12 @@ export function createThreadPullsRoute(options: {
         const all = Array.isArray(body.remove) && body.remove.length === 1 && body.remove[0] === "all";
         const remove = all || body.remove === undefined ? { refs: [] } : await parseProjectPullRefs(body.remove, "remove", message.project_id, options.projectHost, (key) => store.threadPulls(threadId).some((pull) => pull.pull === key));
         if ("error" in remove) throw new InboxError("validation_error", remove.error, { field: remove.field });
-        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by: { kind: "person" } });
+        // A command's change (`plannotator inbox pulls add|remove`, its `by`) is that agent's, never the person's; so is
+        // one that names no one and is not a window's press.
+        const command = commandByOf(body) ?? (options.fromWindow && !options.fromWindow(req, body) ? {} : null);
+        const sender = command ? commandSenderOf(command) : null;
+        const by: InboxThreadPullActor = sender ? { kind: "agent", session: sender.session ?? "command", host: sender.host, name: sender.name } : { kind: "person" };
+        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by });
         // A PR just added is read at once, so the popover shows its state; a forge slower than
         // THREAD_PULLS_ADD_WAIT_MS answers later, over the stream (a `thread_pull` record, `event: thread-pulls`).
         if (change.added.length > 0) await settledWithin(states.refresh(change.added), THREAD_PULLS_ADD_WAIT_MS);

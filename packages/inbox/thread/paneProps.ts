@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { InboxDraft, InboxListGroupId, InboxListRow, InboxQuestion, InboxReaction, InboxRun, InboxSentRecipient, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView, ThreadModel } from '../api';
 import type { CanvasReplyPart } from '../canvas/replyPart';
@@ -26,6 +26,8 @@ export interface ThreadPaneProps {
   fullSidebar?: boolean;
   onFull?: (on: boolean) => void;
   notice?: ReactNode;
+  /** A coordinator's first message: drawn after message `after`; `hides`: the start with no goal, which is no message of the person's. */
+  firstCard?: { after: string | undefined; hides: string | null; card: ReactNode };
   /** Under the bar, above the scrolling body. */
   headLine?: ReactNode;
   /** At the top of the pane's foot, above the reply box: "Reconnecting…" and its Reload when no list is beside it. */
@@ -70,11 +72,11 @@ export interface ThreadPaneProps {
   onMarkRead?: (read: boolean) => void;
   onMarkUnread?: () => void;
   onAck?: (messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => void;
-  onAction?: (messageId: string, key: string, mark: ActionMark | null) => Promise<InboxQuestion[] | null>;
+  onAction?: (messageId: string, key: string, mark: ActionMark | null, threadId: string) => Promise<InboxQuestion[] | null>;
   onArchive?: (archived: boolean) => void;
   pinned?: boolean;
   onPin?: (pinned: boolean) => void | Promise<unknown>;
-  priority?: { on: boolean; onToggle: () => void };
+  priority?: { on: boolean; label: string; onToggle: () => void };
   onSnooze?: (until: string) => void;
   snoozeBlocked?: { name: string; onPress: () => void };
   onUnsnooze?: () => void;
@@ -96,8 +98,14 @@ export interface ThreadPaneProps {
   showSubagents?: () => void;
   /** A coordinator chat renders its file inside the active tab. null while the dock loads. */
   fileHost?: HTMLElement | null;
+  /** Give a visible coordinator strip the first paint before changing the file route. */
+  filePress?: (name: string, open: () => void) => void;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
   questionsExtra?: QuestionsExtra | null;
+  /** A coordinator's chat: its Artifacts button and view hold every artifact of the chat and its threads. `count` null: not read yet (no button until it is). */
+  coordinatorArtifacts?: { count: number | null; view: (heading: Ref<HTMLHeadingElement>) => ReactNode } | null;
+  /** Deleted elsewhere while on screen: nothing can be sent or taken back; typed words stay to read. */
+  gone?: boolean;
   coordinatorWorker?: boolean;
   onPaneFocus?: () => void;
   /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */
@@ -112,13 +120,14 @@ export interface ThreadPaneProps {
   tagSeam?: ((options: TagOption[]) => TagOption[]) | null;
   /**
    * New message… on a message's author name (parts/AuthorNameMenu.tsx): New message with that agent in To, as the
-   * sidebar agent row's menu opens it. `linked`: To lists linked machines' agents. Null: not offered.
+   * sidebar agent row's menu opens it. Null: not offered.
    */
-  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void; linked: boolean } | null;
+  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void } | null;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;
-  threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: { title: string; onOpen: () => void } | null } | null;
+  /** `boardCard`: the card of the session that keeps a checklist (steps/model.ts `threadBoardCard`), or null. */
+  threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null } | null;
   codeReview?: boolean;
   pullReview?: ThreadPullReview;
   phone?: boolean;
@@ -142,6 +151,7 @@ export interface ThreadPaneProps {
   decide?: OpenQuestionsDecide | null;
   run?: InboxRun | null;
   attachCommand?: string | null;
+  loadHistory?: () => Promise<unknown>;
   onRunChanged?: () => void;
   openedWith?: ReadonlySet<string> | null;
 }

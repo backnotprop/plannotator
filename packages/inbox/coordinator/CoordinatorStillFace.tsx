@@ -9,9 +9,9 @@ import { FaceOfMark } from '../icons';
 import { useShownAgentFace } from '../agents/projectFace';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { inboxMarkHost } from '@plannotator/core/agents';
-import { useAgentFace } from '../agents/agentFaces';
+import { agentFaceChains, useAgentFace } from '../agents/agentFaces';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
+import { AGENT_FACE_PICK, automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
 import { CoordinatorBoundary, TotMarkPart } from './coordinatorLazy';
 import { useCoordinators } from './coordinatorStore';
 
@@ -31,31 +31,48 @@ export function useChatAgent(chat: string): InboxAgent | null {
   }, [groups, chat, owner, launched]);
 }
 
+/** Whose icon the coordinator draws and its face picker sets (agentFaces.ts, kept on `machine`). */
+export type ChatFace = Pick<InboxAgent, 'id' | 'session' | 'host'> & Partial<Pick<InboxAgent, 'continues' | 'runtime'>> & { machine?: string };
+
+/**
+ * Its agent as listed, else the session its record names (`chat_agent`): an agent the list does not carry, a linked
+ * computer's not running included, keeps the same icon, kept by the id its faces already use, on the coordinator's computer.
+ */
+export function chatFaceOf(agent: InboxAgent | null, coordinator: InboxCoordinator | null | undefined): ChatFace | null {
+  const named = coordinator?.chat_agent;
+  if (agent || !named) return agent;
+  const kept = agentFaceChains().get(named.session);
+  return { id: kept?.id ?? named.session, session: named.session, host: named.host, ...(coordinator.machine ? { machine: coordinator.machine } : {}) };
+}
+
 /** The chat's agent's host until the agents are read: its owner's (`chat_agent`), else the launch's. */
 export function chatAgentHost(coordinator: { chat_agent?: { host: string | null } }, root: { launch?: { agent?: string } | null } | undefined): string | null {
   return coordinator.chat_agent?.host ?? root?.launch?.agent ?? null;
 }
 
-/** A picked Tot wins even over a face the person gave the agent. That face takes precedence over automatic art. */
-export function useCoordinatorTot(chat: string, coordinator: InboxCoordinator | null | undefined, agent: InboxAgent | null, host: string | null) {
+/** A picked Tot wins even over a face the person gave the agent. That face, or its agent's icon picked, takes precedence over automatic art. */
+export function useCoordinatorTot(chat: string, coordinator: InboxCoordinator | null | undefined, agent: ChatFace | null, host: string | null) {
   const face = useAgentFace(agent?.id);
   const own = pickedTot(coordinator);
-  if (own || face !== 'agent') return own;
+  if (own || face !== 'agent' || coordinator?.tot === AGENT_FACE_PICK) return own;
   return automaticTot(chat, inboxMarkHost(agent?.host ?? coordinator?.chat_agent?.host ?? host, agent?.runtime));
 }
 
 /** `host`: the chat's agent's host until the agents are read. `big`: a message head's size. */
-export function StillFace({ agent, host, big, place }: { place?: AgentPlace | null; agent: InboxAgent | null; host: string | null; big?: boolean }) {
+export function StillFace({ agent, host, big, place }: { place?: AgentPlace | null; agent: ChatFace | null; host: string | null; big?: boolean }) {
   const face = useShownAgentFace(agent?.id ?? null);
   return <FaceOfMark host={agent?.host ?? host} big={big} face={face} agent={agent?.id ?? null}><AgentPlaceBadge place={place} /></FaceOfMark>;
 }
 
 /** Without a record (the switch off or the coordinator ended), keep the note's stored agent mark. */
 export function CoordinatorNoteMark({ note }: { note: NonNullable<InboxMessage['coordinator_note']> }) {
-  const coordinator = useCoordinators().byId.get(note.coordinator);
+  // Another agent's note by command names its own session, never a coordinator's: it never takes one's face.
+  const coordinators = useCoordinators();
+  const coordinator = note.agent ? undefined : coordinators.byId.get(note.coordinator);
   const chat = coordinator?.thread_id ?? '';
-  const agent = useChatAgent(chat);
-  const place = agentPlaceOf(agent);
+  const listed = useChatAgent(chat);
+  const place = agentPlaceOf(listed);
+  const agent = chatFaceOf(listed, coordinator);
   const face = <StillFace agent={agent} host={note.host} big place={place} />;
   const tot = useCoordinatorTot(chat, coordinator, agent, note.host);
   if (!coordinator || !tot) return face;

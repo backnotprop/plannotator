@@ -17,9 +17,10 @@ import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-dif
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_QUESTIONS_HELP } from "../../apps/hook/server/inbox-help-questions";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
-import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
+import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -220,8 +221,47 @@ describe("startup, registry and health", () => {
       expect(second.portChanged).toBe(true);
       const list = await (await fetch(`http://127.0.0.1:${second.port}/api/inbox/threads`)).json();
       expect(typeof list.notice).toBe("string");
+      second.stop();
+      servers.splice(servers.indexOf(second), 1);
     } finally {
       squatter.stop(true);
+    }
+    // One busy start never makes the stand-in port the lasting one: the next start goes back.
+    const third = await start(dataDir);
+    expect(third.port).toBe(port);
+  });
+
+  test("PLANNOTATOR_INBOX_PORT sets the port; busy at a start, the Inbox runs elsewhere once and comes back", async () => {
+    const dataDir = join(tempRoot(), "data");
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+    const fixed = probe.port as number;
+    probe.stop(true);
+    const saved = process.env.PLANNOTATOR_INBOX_PORT;
+    process.env.PLANNOTATOR_INBOX_PORT = String(fixed);
+    try {
+      const first = await start(dataDir);
+      expect(first.port).toBe(fixed);
+      first.stop();
+      servers.splice(servers.indexOf(first), 1);
+      const squatter = Bun.serve({ hostname: "127.0.0.1", port: fixed, fetch: () => new Response("not the inbox") });
+      try {
+        const second = await start(dataDir);
+        expect(second.port).not.toBe(fixed);
+        expect(readInboxRegistry(dataDir)!.home_port).toBe(fixed);
+        second.stop();
+        servers.splice(servers.indexOf(second), 1);
+        // Still busy at the next start: the same stand-in, so a bookmark made meanwhile keeps working.
+        const third = await start(dataDir);
+        expect(third.port).toBe(second.port);
+        third.stop();
+        servers.splice(servers.indexOf(third), 1);
+      } finally {
+        squatter.stop(true);
+      }
+      expect((await start(dataDir)).port).toBe(fixed);
+    } finally {
+      if (saved === undefined) delete process.env.PLANNOTATOR_INBOX_PORT;
+      else process.env.PLANNOTATOR_INBOX_PORT = saved;
     }
   });
 
@@ -440,7 +480,7 @@ describe("security refusals, by real requests", () => {
 
 describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", () => {
   test("its example reads as a stopped question that holds up two pieces of work", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain(INBOX_STOP_EXAMPLE);
+    expect(INBOX_QUESTIONS_HELP).toContain(INBOX_STOP_EXAMPLE);
     const [question, ...rest] = parseInboxQuestionBlocks(INBOX_STOP_EXAMPLE);
     expect(rest).toEqual([]);
     expect(question!.prompt).toBe("Which database password should I use for staging?");
@@ -450,9 +490,10 @@ describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", 
   });
 
   test("it states the bare-negative rule the parser applies", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain("never write `Stopped: no`");
+    expect(SEND_BODY_DESCRIPTION).toContain("never `Stopped: no`");
+    expect(INBOX_QUESTIONS_HELP).toContain("never write `Stopped: no`");
     for (const value of ["no", "none", "n/a", "-"]) {
-      expect(SEND_BODY_DESCRIPTION).toContain(`\`${value}\``);
+      expect(INBOX_QUESTIONS_HELP).toContain(`\`${value}\``);
       const [question] = parseInboxQuestionBlocks(`:::question\nWhich one?\n\nStopped: ${value}\nHolds up: ${value}\n\n- [ ] A\n- [ ] B\n:::`);
       expect(question!.stopped).toBeNull();
       expect(question!.holds_up).toEqual([]);
@@ -464,9 +505,19 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
   test("send_message with question blocks, pick, Send, read_thread returns the answer", async () => {
     const root = tempRoot();
     const project = gitProject(root);
-    // The default tool list: the switches decided here, never by a config.json an earlier file in this process left on.
-    const server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
-    const client = await mcpClient(server);
+    // The default tool list and words: no switch and none of the person's rules from a config.json an earlier file in
+    // this process left on (the server reads the rules through the env as a client connects).
+    const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = join(root, "settings");
+    let server: InboxServer;
+    let client: Awaited<ReturnType<typeof mcpClient>>;
+    try {
+      server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
+      client = await mcpClient(server);
+    } finally {
+      if (savedDataDir === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+    }
 
     expect(client.getInstructions()).toBe(INBOX_MCP_INSTRUCTIONS);
     expect(INBOX_MCP_INSTRUCTIONS.length).toBeLessThan(2048);
@@ -503,10 +554,10 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
-    for (const part of [":::question-multi", ":::question-text", "never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work>`", "Recommended:"]) expect(agentBody).toContain(part);
+    for (const part of [":::question-multi", ":::question-text", "Never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work that waits while you go on>`", "Recommended:"]) expect(agentBody).toContain(part);
     const [example] = parseInboxQuestionBlocks(agentBody);
-    expect(example).toMatchObject({ stopped: null, holds_up: ["sync release"] });
-    expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true, false]);
+    expect(example).toMatchObject({ stopped: null, holds_up: [] });
+    expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true]);
     expect(agentTool.description).toContain("plannotator inbox --help");
     expect(agentTool.description.length).toBeLessThan(2048);
     // Where a ref links (a bare #104 meant for another repo once linked into the thread's project):
@@ -750,7 +801,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(settings.mcp_url).toBe(`http://127.0.0.1:${server.port}/mcp`);
       expect(settings.port).toBe(server.port);
       // Nothing set: the defaults, on for the Claude Code mod, off on Pi, OpenCode and DeepSeek Harness.
-      expect(settings.inbox_tool).toEqual({ hosts: { "claude-code": true, pi: false, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false }, env: null });
+      expect(settings.inbox_tool).toEqual({ hosts: { "claude-code": true, pi: false, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false, amp: false }, env: null });
 
       const storage = await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings/storage`);
       expect(storage.status).toBe(200);
@@ -817,7 +868,7 @@ describe("the window's routes: settings, restart, favicon", () => {
 
       const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, inbox_tool: { pi: true } });
       expect(saved.status).toBe(200);
-      expect((await saved.json()).inbox_tool.hosts).toEqual({ "claude-code": true, pi: true, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false });
+      expect((await saved.json()).inbox_tool.hosts).toEqual({ "claude-code": true, pi: true, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false, amp: false });
       await post(server, "/api/inbox/settings", { serverSession: server.serverSession, inbox_tool: { "claude-code": false } });
       // Each host keeps its own choice; an unset host keeps its default.
       expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxTool).toEqual({ pi: true, "claude-code": false });
@@ -999,58 +1050,32 @@ describe("the window's routes: settings, restart, favicon", () => {
     }
   });
 
-  test("the favicon saves into config.json `favicon`, glass unless chosen, and /favicon.png answers with it", async () => {
+  test("one favicon for everybody: an older window's favicon pick is taken and ignored, and an old saved pick changes nothing", async () => {
     const root = tempRoot();
     const dataDir = join(root, "data");
     const previous = process.env.PLANNOTATOR_DATA_DIR;
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     try {
       mkdirSync(dataDir, { recursive: true });
+      // A pick an older release saved.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ favicon: "totman" }));
       const server = await start(dataDir);
       const base = `http://127.0.0.1:${server.port}`;
-      const read = async () => (await (await fetch(`${base}/api/inbox/settings`)).json()).favicon;
-      const onDisk = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { favicon?: unknown; theme?: unknown };
-      const icon = async () => new Uint8Array(await (await fetch(`${base}/favicon.png`)).arrayBuffer());
-      expect(await read()).toBe("glass");
-      expect(await icon()).toEqual(FAVICON_PNG_BYTES);
-      // "classic" was the P icon until it was removed after 0.28.57: no longer a choice.
-      for (const bad of ["face", "Glass", "classic", "", null, 1, { style: "glass" }]) {
-        const refused = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, favicon: bad });
-        expect(refused.status).toBe(422);
-        expect((await refused.json()).code).toBe("validation_error");
-      }
-      // A refused part saves nothing, the valid parts beside it included.
-      const mixed = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, theme: { mode: "light" }, favicon: "navy" });
-      expect(mixed.status).toBe(422);
-      expect(existsSync(join(dataDir, "config.json")) ? onDisk().theme : undefined).toBeUndefined();
-
-      for (const [style, bytes] of [
-        ["totman", FACE_FAVICON_PNG_BYTES],
-        ["yellow", YELLOW_FAVICON_PNG_BYTES],
-        ["glass", FAVICON_PNG_BYTES],
-      ] as const) {
-        const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, favicon: style });
+      const onDisk = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { favicon?: unknown };
+      expect(new Uint8Array(await (await fetch(`${base}/favicon.png`)).arrayBuffer())).toEqual(FAVICON_PNG_BYTES);
+      expect(new Uint8Array(await (await fetch(`${base}/favicon.ico`)).arrayBuffer())).toEqual(FAVICON_ICO_BYTES);
+      expect("favicon" in (await (await fetch(`${base}/api/inbox/settings`)).json())).toBe(false);
+      // A window still open from an older release saves its Favicon row: not an error, and nothing is written.
+      for (const old of ["yellow", "classic"]) {
+        const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, favicon: old });
         expect(saved.status).toBe(200);
-        expect((await saved.json()).favicon).toBe(style);
-        expect(onDisk().favicon).toBe(style);
-        expect(await read()).toBe(style);
-        expect(await icon()).toEqual(bytes);
+        expect("favicon" in (await saved.json())).toBe(false);
       }
-      // A choice made in plan review (config.json written by POST /api/config) is what the Inbox reads.
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...onDisk(), favicon: "totman" }));
-      expect(await read()).toBe("totman");
-      // The installed app's manifest and touch icon follow the same choice (inbox-app-icons.ts).
-      const manifest = await fetch(`${base}/manifest.webmanifest`);
-      expect(manifest.headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
-      const [face] = (await manifest.json()).icons as { src: string }[];
-      expect(face.src).toBe("/app-icon/face-256.png");
-      const touch = new Uint8Array(await (await fetch(`${base}/apple-touch-icon.png`)).arrayBuffer());
-      expect(touch).toEqual(new Uint8Array(await (await fetch(`${base}${face.src}`)).arrayBuffer()));
-      // A config.json that still says "classic" (0.28.57's P): read as unset, Glass, and the file is left as it is.
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...onDisk(), favicon: "classic" }));
-      expect(await read()).toBe("glass");
-      expect(await icon()).toEqual(FAVICON_PNG_BYTES);
-      expect(onDisk().favicon).toBe("classic");
+      expect(onDisk().favicon).toBe("totman");
+      expect(new Uint8Array(await (await fetch(`${base}/favicon.png`)).arrayBuffer())).toEqual(FAVICON_PNG_BYTES);
+      // The installed app keeps the Glass icons, whatever was picked before.
+      const [first] = (await (await fetch(`${base}/manifest.webmanifest`)).json()).icons as { src: string }[];
+      expect(first.src).toBe("/app-icon/glass-192.png");
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -1547,14 +1572,14 @@ describe("the window's routes: settings, restart, favicon", () => {
   test("the favicon is served for the window's link", async () => {
     const dataDir = join(tempRoot(), "data");
     const previous = process.env.PLANNOTATOR_DATA_DIR;
-    // The favicon style is read from config.json: the temp one, never the real one.
+    // A temp data dir, never the real one.
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     try {
       const server = await start(dataDir);
       const icon = await fetch(`http://127.0.0.1:${server.port}/favicon.png`);
       expect(icon.status).toBe(200);
       expect(icon.headers.get("content-type")).toMatch(/^image\//);
-      // The window links /favicon.ico: Glass's .ico, so the tab shows the hand-pixelled 16 or 32.
+      // The window links /favicon.ico: the multi-size .ico, so the tab takes its 16 or 32 frame.
       const ico = await fetch(`http://127.0.0.1:${server.port}/favicon.ico`);
       expect(ico.status).toBe(200);
       expect(ico.headers.get("content-type")).toBe("image/x-icon");

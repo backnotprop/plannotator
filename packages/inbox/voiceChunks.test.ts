@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { voiceChunks, type VoicePart } from './voiceChunks';
 import { INBOX_VOICE_MAX_CLIP_BYTES } from '@plannotator/core/inbox-types';
 
+// The hour takes about half a second alone and about six beside some lanes' other files (bun test shares one process), so it gets its own limit.
 test('an hour of uninterrupted speech retains every sample in order across three-second overlaps', async () => {
   const second = 24_000;
   const parts: VoicePart[] = [];
@@ -28,7 +29,7 @@ test('an hour of uninterrupted speech retains every sample in order across three
   take.finish(true);
   await check();
   expect(heard).toBe(3600);
-});
+}, 30_000);
 
 test('44.1 kHz worklet packets split inside a pause, skip silence and keep the final fraction', async () => {
   const parts: VoicePart[] = [];

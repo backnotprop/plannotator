@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { INBOX_RUN_STEPS_KEPT, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
+import { INBOX_RUN_DIFF_MAX, INBOX_RUN_OUTPUT_MAX, INBOX_RUN_STEPS_KEPT, INBOX_RUN_TURN_DETAIL_MAX, readInboxRunSteps, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { createRunSteps, wordsDetail } from "./inbox-run-steps";
 
 function clock() {
@@ -197,6 +197,43 @@ describe("a launch's steps", () => {
   });
 });
 
+describe("what the agent did with its own hands", () => {
+  const MIN = 60_000;
+  test("a command it sat in for minutes and a file it changed are kept over its turns, and neither path nor wait is in a frame", () => {
+    const c = clock();
+    const steps = createRunSteps({ now: c.now, frameMs: 0 });
+    const frames: string[] = [];
+    steps.subscribe((frame) => frames.push(JSON.stringify(frame)));
+    steps.turnStart("L");
+    steps.begin("L", { key: "t", label: "Ran bun test" });
+    c.tick(9 * MIN);
+    steps.finish("L", "t");
+    steps.begin("L", { key: "e", label: "Edited total.ts", file: "/work/shop/src/total.ts" });
+    steps.turnEnd("L");
+    steps.turnStart("L");
+    expect(steps.work("L")).toEqual([{ at: c.now(), waited: 9 * MIN }, { at: c.now(), file: "/work/shop/src/total.ts" }]);
+    expect(frames.join()).not.toContain("/work/shop");
+    steps.forget("L");
+    expect(steps.work("L")).toEqual([]);
+  });
+
+  test("a command left running while it went on, a short one, and minutes of thinking are no wait", () => {
+    const c = clock();
+    const steps = createRunSteps({ now: c.now, frameMs: 0 });
+    steps.turnStart("L");
+    steps.words("L", "Thinking", "Hm");
+    c.tick(5 * MIN);
+    steps.begin("L", { key: "bg", label: "Ran ./checks.sh" });
+    for (let i = 0; i < 6; i++) {
+      c.tick(MIN);
+      steps.begin("L", { key: `r${i}`, label: "Read a.ts" });
+      steps.finish("L", `r${i}`);
+    }
+    steps.finish("L", "bg");
+    expect(steps.work("L")).toEqual([]);
+  });
+});
+
 test("the words' detail: the last whole sentence, else their start", () => {
   expect(wordsDetail("Check the lock. Then the ")).toBe("Check the lock.");
   expect(wordsDetail("no stop yet")).toBe("no stop yet");
@@ -212,27 +249,48 @@ test("a live line keeps the last complete sentence through punctuation runs, pat
 });
 
 test("eight streaming writers without sentence breaks stay within the server CPU budget", () => {
-  // Eight writers at 20 deltas/s have 312 µs each at 3 CPU seconds/minute, before other work.
-  // Sample one second in process CPU time so a busy host waiting for a turn doesn't cost the test.
-  const steps = createRunSteps();
+  // A delta must cost a few linear passes over the kept words, never a rescan of the unfinished sentence (hundreds of
+  // passes). Timed on this thread against such a pass, so other threads and a busy machine move both sides alike; the
+  // fastest of three runs each, as anything else on the machine only adds time.
+  const cpu = (run: () => void) => {
+    const start = process.threadCpuUsage();
+    run();
+    const { user, system } = process.threadCpuUsage(start);
+    return user + system;
+  };
   const launches = Array.from({ length: 8 }, (_, i) => String(i));
-  for (const id of launches) {
-    steps.turnStart(id);
-    steps.words(id, "Writing", "word ".repeat(800));
-  }
-  const start = process.cpuUsage();
-  for (let i = 0; i < 20; i++) {
+  const opening = "word ".repeat(800);
+  const stream = () => {
+    const steps = createRunSteps();
     for (const id of launches) {
-      steps.words(id, "Writing", "more ");
-      steps.read(id); // exercise the formatter even if every delta is read immediately
+      steps.turnStart(id);
+      steps.words(id, "Writing", opening);
     }
+    const used = cpu(() => {
+      for (let i = 0; i < 20; i++) {
+        for (const id of launches) {
+          steps.words(id, "Writing", "more ");
+          steps.read(id); // exercise the formatter even if every delta is read immediately
+        }
+      }
+    });
+    for (const id of launches) {
+      expect(steps.read(id)?.steps[0]?.detail).toStartWith("word ");
+      steps.forget(id);
+    }
+    return used;
+  };
+  const onePass = () =>
+    cpu(() => {
+      for (let i = 0; i < 20; i++) for (const id of launches) (opening + "more ".repeat(i + 1) + id).replace(/\s+/g, " ");
+    });
+  const streamed: number[] = [];
+  const passes: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    passes.push(onePass());
+    streamed.push(stream());
   }
-  const { user, system } = process.cpuUsage(start);
-  for (const id of launches) {
-    expect(steps.read(id)?.steps[0]?.detail).toStartWith("word ");
-    steps.forget(id);
-  }
-  expect(user + system).toBeLessThan(50_000);
+  expect(Math.min(...streamed)).toBeLessThan(30 * Math.min(...passes));
 });
 
 test("an unseen update stays readable before the next frame, across a blank update and after the turn ends", () => {
@@ -269,4 +327,36 @@ test("a linked watch can move between launches without losing the unwatched word
   expect(heard).toEqual(["A here.", "B again."]);
   expect(steps.read("A")!.steps[0]!.detail).toBe("A again.");
   expect(steps.read("B")!.steps[0]!.detail).toBe("Last.");
+});
+
+test("a step's detail is bounded: output keeps its end, a patch its start, a turn's whole detail drops its oldest steps' first", () => {
+  const steps = createRunSteps({ frameMs: 0 });
+  steps.turnStart("lch_b");
+  steps.begin("lch_b", { key: "a", label: "Ran a" });
+  steps.finish("lch_b", "a", { output: "x".repeat(INBOX_RUN_OUTPUT_MAX) + "END", diff: "START" + "y".repeat(INBOX_RUN_DIFF_MAX) });
+  const first = steps.read("lch_b", true)!.steps[0]!;
+  expect(first.output!.length).toBe(INBOX_RUN_OUTPUT_MAX);
+  expect(first.output!.endsWith("END")).toBe(true);
+  expect(first.diff!.length).toBe(INBOX_RUN_DIFF_MAX);
+  expect(first.diff!.startsWith("START")).toBe(true);
+  for (let i = 0; i < 12; i++) {
+    steps.begin("lch_b", { key: `k${i}`, label: `Ran ${i}` });
+    steps.finish("lch_b", `k${i}`, { output: "z".repeat(INBOX_RUN_OUTPUT_MAX), diff: "w".repeat(INBOX_RUN_DIFF_MAX) });
+  }
+  const all = steps.read("lch_b", true)!.steps;
+  const total = all.reduce((sum, step) => sum + (step.output?.length ?? 0) + (step.diff?.length ?? 0), 0);
+  expect(total).toBeLessThanOrEqual(INBOX_RUN_TURN_DETAIL_MAX);
+  expect(all[0]!.output).toBeUndefined();
+  expect(all.at(-1)!.output!.length).toBe(INBOX_RUN_OUTPUT_MAX);
+  // The plan is cut too.
+  steps.plan("lch_b", Array.from({ length: 80 }, (_, i) => ({ content: `${i} ${"p".repeat(400)}`, status: "pending" })));
+  const plan = steps.read("lch_b")!.plan!;
+  expect(plan.length).toBe(50);
+  expect(plan[0]!.content.length).toBeLessThanOrEqual(300);
+});
+
+test("a window reads the checklist off a frame, malformed entries dropped; a frame without one has none", () => {
+  const frame = { launch_id: "lch_x", turn_at: 1, count: 1, heard_at: 2, plan: [{ content: "Cap it", status: "in_progress" }, { content: 4 }, { content: "Gone", status: "cancelled" }], steps: [{ n: 1, label: "Thinking", at: 1, title: "Capping" }] };
+  expect(readInboxRunSteps(frame)!.plan).toEqual([{ content: "Cap it", status: "in_progress" }]);
+  expect(readInboxRunSteps({ ...frame, plan: undefined })).not.toHaveProperty("plan");
 });

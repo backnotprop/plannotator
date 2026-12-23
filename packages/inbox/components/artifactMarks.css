@@ -1,0 +1,64 @@
+/* Key, Archived and Trash on the Artifacts page (WallMarks.tsx) and a thread's files (ArtifactsView, AttachmentTiles). */
+
+/* A tile's actions are one group at the end of its words: the pin, then Move to trash; the words make room. */
+.ib-wall-acts { position: absolute; right: 0; bottom: 4px; z-index: 2; display: flex; gap: 4px; }
+.ib-wall-cell:has(.ib-wall-acts):is(:hover, :focus-within) .ib-wall-cap, .ib-wall-cell:has(.ib-apin-on) .ib-wall-cap { padding-right: 64px; }
+.ib-wall-cap-row { display: flex; align-items: center; min-width: 0; }
+.pn-inbox .ib-wall-acts .ib-apin-wall { position: static; }
+.ib-wall-cell:is(:hover, :focus-within) .ib-wall-trashb { opacity: 1; }
+
+/* Sections: space and a plain label, never a line. */
+.ib-wall-sec-h { margin: 0 0 12px; font-size: var(--ib-fs-14, 14px); font-weight: 600; color: var(--foreground); }
+.ib-wall-key { margin-bottom: 30px; }
+.ib-wall-all-h { margin-top: 0; }
+.ib-wall-key .ib-wall-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); }
+
+/* A thread's closed Archived group: its arrow at the right end. */
+.pn-inbox .ib-wall-line { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 36px; padding: 0 10px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); text-align: left; }
+.pn-inbox .ib-wall-line > svg { color: var(--muted-foreground); }
+.pn-inbox .ib-wall-line:hover { background: var(--muted); }
+.pn-inbox .ib-wall-line:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* A touch screen's ⋯ on each tile (Pin, Move to trash): 28 px to see, 44 px to press. */
+.pn-inbox .ib-wall-tmore { display: none; position: relative; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--muted-foreground); background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
+.pn-inbox .ib-wall-tmore::after { content: ''; position: absolute; inset: -8px; }
+
+/* The Trash page. Restore opens on the name line, in its height, only while shown: the name makes room, size and days never. */
+/* A linked computer's name: its own line under size and days, wrapped, never cut. */
+.ib-wall-cap-sub.ib-wall-cap-machine { white-space: normal; overflow-wrap: anywhere; }
+.pn-inbox .ib-wall-back { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted-foreground); }
+.pn-inbox .ib-wall-back:hover { color: var(--foreground); background: var(--muted); }
+.ib-wall-trashbar { display: flex; align-items: center; gap: 14px; margin: 0 0 18px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.pn-inbox .ib-wall-empty { height: 30px; padding: 0 12px; border-radius: 7px; font-weight: 550; color: var(--destructive); background: var(--muted); }
+.pn-inbox .ib-wall-empty:hover { background: color-mix(in oklch, var(--destructive) 14%, var(--muted)); }
+.pn-inbox .ib-wall-empty:disabled { opacity: 0.6; }
+.pn-inbox .ib-wall-restore { position: relative; flex: none; max-width: 0; padding: 0; overflow: hidden; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; opacity: 0; background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
+.ib-wall-cell:is(:hover, :focus-within) .ib-wall-restore { opacity: 1; max-width: none; margin-left: 6px; padding: 0 8px; overflow: visible; }
+.pn-inbox .ib-wall-restore:hover { background: var(--card); }
+
+/* A file's state in its message: "In trash · Restore", "Removed Dec 18", "Version 1 · newer below". */
+.ib-att-mark { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.pn-inbox .ib-att-mark button { color: var(--foreground); font-weight: 550; }
+.pn-inbox .ib-att-mark button:hover { text-decoration: underline; }
+.ib-att-gone > .ib-fi, .ib-att-gone .ib-nm { opacity: 0.55; }
+.pn-inbox .ib-gal-gone, .pn-inbox .ib-gal-item.ib-att-gone:hover .ib-gal-frame { display: grid; place-items: center; color: var(--muted-foreground); border-color: transparent; box-shadow: none; }
+.ib-gal-gone > svg { opacity: 0.55; }
+
+/* The viewer of a file in the trash or removed: an empty stage, its icon and its line, nothing else. */
+.ib-away-stage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; color: var(--muted-foreground); }
+.ib-away-stage > svg { opacity: 0.55; }
+.ib-away-stage .ib-att-mark { font-size: var(--ib-fs-13, 13px); }
+
+@media (hover: none) {
+  .pn-inbox .ib-wall-restore { opacity: 1; max-width: none; margin-left: 6px; padding: 0 8px; overflow: visible; }
+  .pn-inbox .ib-wall-line, .pn-inbox .ib-wall-empty { min-height: 44px; }
+  .ib-wall-trashb { display: none; }
+  .pn-inbox .ib-wall-tmore { display: grid; }
+  .ib-wall-cell:has(.ib-wall-tmore) .ib-wall-cap { padding-right: 36px; }
+  .pn-inbox .ib-wall-restore::after { content: ''; position: absolute; inset: -12px -6px; }
+  [data-wall-tile-menu] [role="menuitem"] { min-height: 44px; font-size: var(--ib-fs-14, 14px); }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-wall-trashbar, .ib-wall-all-h { padding: 0 12px; }
+  .ib-wall-trashbar { flex-wrap: wrap; gap: 8px 14px; }
+}

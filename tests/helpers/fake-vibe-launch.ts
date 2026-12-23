@@ -9,10 +9,11 @@
  * `OPENCALL` opens a tool call that never ends; `SPEAKLATER` speaks once `speak` is set. Every
  * start, call, answer and stop goes to `calls.jsonl`. The real Vibe is never run, and nothing reads `~/.vibe`.
  *
- * Runs under Bun and node. POSIX only.
+ * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFakeProgram } from "./fake-program";
 
 export interface FakeVibeLaunchState {
   /** `vibe-acp --version`'s line. */
@@ -41,6 +42,12 @@ export interface FakeVibeLaunchState {
   inboxToolName?: string;
   /** A running `SPEAKLATER` turn says "Still here." once this is set. */
   speak?: boolean;
+  /** Once stdin closes: the running turn (only one whose words hold this text, when it is one) is answered `end_turn` (a turn that ended as the Inbox closed). */
+  answerOnClose?: boolean | string;
+  /** Once stdin closes, it exits only this long after (ms): an agent slow to end. SIGTERM still ends it. */
+  lingerMs?: number;
+  /** `session/load` answers only this long after (ms). */
+  loadMs?: number;
 }
 
 export type FakeVibeLaunchCall =
@@ -78,7 +85,12 @@ const logStart = () => { if (!started) { started = true; log({ event: "start", c
 let stopped = false;
 const stop = (why) => { if (stopped) return; stopped = true; if (started) log({ event: "stop", why }); process.exit(0); };
 process.on("SIGTERM", () => stop("SIGTERM"));
-process.stdin.on("end", () => stop("stdin"));
+process.stdin.on("end", () => {
+  const now = state();
+  if (now.answerOnClose && active && (now.answerOnClose === true || active.text.includes(now.answerOnClose))) finish(active, { stopReason: "end_turn" });
+  if (now.lingerMs) setTimeout(() => stop("stdin"), now.lingerMs);
+  else stop("stdin");
+});
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 let session = null;
@@ -182,6 +194,7 @@ function handle(msg) {
       // Vibe replays the history before it answers.
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "(history)" } });
       if (now.history) update({ sessionUpdate: "tool_call", toolCallId: now.history.toolCallId, title: "bash: " + now.history.command, kind: "execute", status: "completed", rawInput: { command: now.history.command }, _meta: { tool_name: "bash", effect_kind: "shell" } });
+      if (now.loadMs) return void setTimeout(() => reply({ configOptions: configOptions() }), now.loadMs);
       return reply({ configOptions: configOptions() });
     case "session/prompt": {
       if (active) return fail("a prompt is already running");
@@ -203,8 +216,7 @@ export function installFakeVibeLaunch(root: string, state: FakeVibeLaunchState =
   const set = (next: FakeVibeLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
   writeFileSync(file("fake-vibe-launch.cjs"), SCRIPT);
-  writeFileSync(file("vibe-acp"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-vibe-launch.cjs")}" "$@"\n`);
-  chmodSync(file("vibe-acp"), 0o755);
+  writeFakeProgram(bin, "vibe-acp", "fake-vibe-launch.cjs");
   const calls = (): FakeVibeLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")

@@ -33,17 +33,23 @@
  *    T3 Code server" (decided before any request) gives the claim up at once.
  *    Any other failure, a call that ran out of time, or an Inbox stopped mid-
  *    call keeps it, and the thread is read back (`read`): the reply's id on
- *    its words' first line means T3 took it; its absence, that it may go
- *    again.
+ *    its words' first line means T3 took it. Only T3's state says it is not
+ *    there and may go again (`t3StateHolds`): `t3 thread show` lists the
+ *    latest messages only, with no times, and leaves out one T3 has queued
+ *    behind a running turn.
  *
- * Not on Windows: there `t3.cmd` goes through cmd.exe, which this build does
- * not trust with the text; a reply waits for a grant or the agent's read.
+ * On Windows the program `t3.cmd` starts runs directly, never through cmd.exe, which would read the text again
+ * (inbox-windows-app-cli.ts); a `t3.cmd` of another shape is not used.
  */
 
-import { createHash } from "node:crypto";
+import type { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { inboxT3ClaimName } from "@plannotator/shared/inbox/claims";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
+import { appCliOf, type AppCli } from "./inbox-windows-app-cli";
+import { envPathOf } from "./env-path";
+import { syncSection } from "./inbox-perf";
 
 /** One `t3 thread` call may take this long. */
 export const INBOX_T3_SEND_TIMEOUT_MS = 30_000;
@@ -69,6 +75,7 @@ const T3_THREAD_GONE = /^Thread .+ (was not found|is no longer available)\.$/;
 
 /** The variables the `t3` command gets from this process: nothing that names an agent, a session or a token. */
 const T3_ENV_KEYS = ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES"];
+const T3_WINDOWS_ENV_KEYS = ["USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT"];
 
 export type T3LocalSend =
   /** T3 took it: a new turn now, or queued behind the running one. */
@@ -89,18 +96,19 @@ export type T3LocalSend =
  */
 export interface T3Route {
   route: "mod" | "t3_send" | "grant" | "waiting";
-  agent: "claude" | "codex";
+  /** `claude`: the Claude Code mod took it; `t3`: the T3 wake (a thread filed as its T3 thread, whichever agent T3 runs there); `codex`: the Codex wake (a Codex thread T3 runs). */
+  agent: "claude" | "t3" | "codex";
   /** The Inbox's thread and the reply's id. */
   thread: string;
   reply: string;
   reason?: string;
 }
 
-/** What the thread's latest messages say of a reply: `present` (T3 took it), `absent`, `gone` (no such thread), or `unknown`. */
+/** What the thread says of a reply: `present` (T3 took it), `absent`, `gone` (no such thread), or `unknown`. */
 export type T3ReadBack = "present" | "absent" | "gone" | "unknown";
 
 export interface T3Local {
-  /** Whether T3's `t3` command is on this machine and can be used (never on Windows; a test run's only in a scratch home). */
+  /** Whether T3's `t3` command is on this machine and can be used (a test run's only in a scratch home). */
   installed(): boolean;
   /** Whether a T3 server runs for this home now. */
   running(): boolean;
@@ -113,7 +121,7 @@ export interface T3Local {
   /** Whether T3 here has the thread (`t3 thread show`); false when it cannot say. */
   has(t3Thread: string): Promise<boolean>;
   send(t3Thread: string, text: string, signal?: AbortSignal): Promise<T3LocalSend>;
-  /** Reads the thread's latest messages for a user message whose first line ends with `(<marker>)`. */
+  /** Reads the thread for a user message whose first line ends with `(<marker>)`. */
   read(t3Thread: string, marker: string): Promise<T3ReadBack>;
   /** The T3 thread that runs this Codex thread; null when T3's state names none or cannot be read. */
   threadOfCodexThread(codexThread: string): Promise<string | null>;
@@ -142,12 +150,22 @@ export function t3CommandOf(environment: AgentEnvironment): string | null {
   return environment.which("t3");
 }
 
+export function t3CallOf(environment: AgentEnvironment, command: string): AppCli {
+  const cli = appCliOf(command, environment.platform, environment.which) ?? { argv: [command], env: {} };
+  return { argv: cli.argv, env: { ...t3ChildEnv(environment), ...cli.env } };
+}
+
 /** The env a `t3` call gets: only T3_ENV_KEYS from `environment`, and T3's home. Never an agent's, a session's or a token's name. */
 export function t3ChildEnv(environment: AgentEnvironment): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of T3_ENV_KEYS) {
     const value = environment.env[key];
     if (value !== undefined) env[key] = value;
+  }
+  if (environment.platform === "win32") {
+    for (const [key, value] of Object.entries(environment.env)) if (value !== undefined && T3_WINDOWS_ENV_KEYS.includes(key.toUpperCase())) env[key] = value;
+    const path = envPathOf(environment.env, environment.platform);
+    if (path !== undefined) env.PATH = path;
   }
   env.T3CODE_HOME = t3HomeOf(environment);
   return env;
@@ -185,16 +203,8 @@ export function t3ServerRunning(t3Home: string): boolean {
   return t3ServerOf(t3Home) !== null;
 }
 
-/** The columns the lookup reads: T3's state of another shape is not read. */
-const PROVIDER_THREAD_COLUMNS = ["thread_id", "payload_json"];
-
-/**
- * The T3 thread whose Codex provider thread has this native id, from T3's
- * projection (`orchestration_v2_projection_provider_threads`, its row's
- * `thread_id` and `payload_json.nativeThreadRef`). Opened read only; any
- * failure (no file, another schema, a lock) is null.
- */
-export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string): Promise<string | null> {
+/** Reads T3's state database, opened read only; null on any failure (no file, another schema, a lock). */
+async function withT3State<T>(t3Home: string, read: (db: Database) => T | null): Promise<T | null> {
   const path = join(t3Home, "userdata", "statev2.sqlite");
   if (!existsSync(path)) return null;
   try {
@@ -203,19 +213,7 @@ export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string)
     try {
       // T3 writes while it runs: a moment's lock is waited out.
       db.run("PRAGMA busy_timeout = 2000");
-      const columns = new Set((db.query("PRAGMA table_info(orchestration_v2_projection_provider_threads)").all() as { name: unknown }[]).map((column) => column.name));
-      if (!PROVIDER_THREAD_COLUMNS.every((name) => columns.has(name))) return null;
-      const rows = db
-        .query(
-          `SELECT DISTINCT thread_id FROM orchestration_v2_projection_provider_threads
-           WHERE thread_id IS NOT NULL
-             AND json_extract(payload_json, '$.driver') = 'codex'
-             AND lower(json_extract(payload_json, '$.nativeThreadRef.nativeId')) = lower(?)
-           LIMIT 2`,
-        )
-        .all(codexThread) as { thread_id: unknown }[];
-      // Two T3 threads on one Codex thread: not knowing which, none is picked.
-      return rows.length === 1 && typeof rows[0]!.thread_id === "string" ? rows[0]!.thread_id : null;
+      return read(db);
     } finally {
       db.close();
     }
@@ -224,8 +222,59 @@ export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string)
   }
 }
 
-/** Whether T3's answer to `thread show --json` holds a user message whose first line names this reply. */
-export function t3ReadBackOf(json: string, marker: string): "present" | "absent" | "unknown" {
+/** T3's state of another shape is not read. */
+function hasColumns(db: Database, table: string, names: readonly string[]): boolean {
+  const columns = new Set((db.query(`PRAGMA table_info(${table})`).all() as { name: unknown }[]).map((column) => column.name));
+  return names.every((name) => columns.has(name));
+}
+
+/**
+ * The T3 thread whose Codex provider thread has this native id, from T3's
+ * projection (`orchestration_v2_projection_provider_threads`, its row's
+ * `thread_id` and `payload_json.nativeThreadRef`); null when it names none.
+ */
+export async function t3ThreadOfCodexThread(t3Home: string, codexThread: string): Promise<string | null> {
+  return withT3State(t3Home, (db) => {
+    if (!hasColumns(db, "orchestration_v2_projection_provider_threads", ["thread_id", "payload_json"])) return null;
+    const rows = db
+      .query(
+        `SELECT DISTINCT thread_id FROM orchestration_v2_projection_provider_threads
+         WHERE thread_id IS NOT NULL
+           AND json_extract(payload_json, '$.driver') = 'codex'
+           AND lower(json_extract(payload_json, '$.nativeThreadRef.nativeId')) = lower(?)
+         LIMIT 2`,
+      )
+      .all(codexThread) as { thread_id: unknown }[];
+    // Two T3 threads on one Codex thread: not knowing which, none is picked.
+    return rows.length === 1 && typeof rows[0]!.thread_id === "string" ? rows[0]!.thread_id : null;
+  });
+}
+
+/**
+ * Whether T3's state holds this reply in the thread: as a user message, sent or still queued, or as the answer to a
+ * question the thread waited on (what `t3 thread send` makes of it then). "unknown" when the state cannot be read or
+ * knows no message of the thread.
+ */
+export async function t3StateHolds(t3Home: string, t3Thread: string, marker: string): Promise<"present" | "absent" | "unknown"> {
+  const said = await withT3State(t3Home, (db) => {
+    if (!hasColumns(db, "orchestration_v2_projection_messages", ["thread_id", "role", "payload_json"])) return null;
+    if (!hasColumns(db, "orchestration_v2_projection_runtime_requests", ["thread_id", "payload_json"])) return null;
+    if (!db.query("SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ? LIMIT 1").get(t3Thread)) return null;
+    const named = `(${marker})`;
+    const messages = db
+      .query("SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_messages WHERE thread_id = ? AND role = 'user' AND instr(payload_json, ?) > 0")
+      .all(t3Thread, named) as { text: unknown }[];
+    if (messages.some(({ text }) => namesReply(text, marker))) return "present" as const;
+    const answered = db.query("SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ? AND instr(payload_json, ?) > 0 LIMIT 1").get(t3Thread, named);
+    return answered ? ("present" as const) : ("absent" as const);
+  });
+  return said ?? "unknown";
+}
+
+const namesReply = (text: unknown, marker: string) => typeof text === "string" && text.split("\n", 1)[0]!.trimEnd().endsWith(`(${marker})`);
+
+/** Whether T3's answer to `thread show --json` lists a user message whose first line names this reply; never that it is not there. */
+export function t3ReadBackOf(json: string, marker: string): "present" | "unknown" {
   let messages: unknown;
   try {
     messages = (JSON.parse(json) as { messages?: unknown }).messages;
@@ -233,13 +282,29 @@ export function t3ReadBackOf(json: string, marker: string): "present" | "absent"
     return "unknown";
   }
   if (!Array.isArray(messages)) return "unknown";
-  const named = `(${marker})`;
-  for (const message of messages as { role?: unknown; text?: unknown }[]) {
-    if (message?.role !== "user" || typeof message.text !== "string") continue;
-    if (message.text.split("\n", 1)[0]!.trimEnd().endsWith(named)) return "present";
-  }
-  // A full page may have scrolled past it: not known to be absent.
-  return messages.length >= READ_BACK_MESSAGES ? "unknown" : "absent";
+  return (messages as { role?: unknown; text?: unknown }[]).some((message) => message?.role === "user" && namesReply(message.text, marker)) ? "present" : "unknown";
+}
+
+/**
+ * What T3's command says of a call: its last line, since T3 may log first (a fresh home's migrations). When that line
+ * only closes what an error printed over several lines, the whole of it.
+ */
+export function t3SaidOf(output: string): string {
+  const lines = output.split("\n").filter((line) => line.trim());
+  let from = lines.length - 1;
+  if (/^[\s\]})]+[,;]?$/.test(lines[from] ?? "")) while (from > 0 && /^[\s\]})]/.test(lines[from]!)) from--;
+  return lines.slice(Math.max(from, 0)).map((line) => line.trim()).join(" ").slice(0, 300);
+}
+
+/**
+ * The `t3` command the Inbox may run for this environment, or null (`T3Local.installed`). A test run reads agent
+ * files only in a scratch home (never the person's real ~/.t3), and takes only a `t3` in a temp folder too (never one
+ * a real T3CODE_HOME or PATH names), as the T3 launch host's. Files and PATH only: nothing is run.
+ */
+export function t3UsableCommandOf(environment: AgentEnvironment): string | null {
+  if (!agentHomeAllowed(environment)) return null;
+  const command = t3CommandOf(environment);
+  return command && appCliOf(command, environment.platform, environment.which) && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
 }
 
 export function createT3Local(options: {
@@ -254,19 +319,14 @@ export function createT3Local(options: {
   const home = () => t3HomeOf(environment);
   // A test run reads agent files only in a scratch home (never the person's real ~/.t3).
   const allowed = () => agentHomeAllowed(environment);
-  // In a test run, only a `t3` in a temp folder too (never one a real T3CODE_HOME or PATH names), as the T3 launch host's.
-  const launcher = (): string | null => {
-    const command = t3CommandOf(environment);
-    return command && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
-  };
-  const installed = () => environment.platform !== "win32" && allowed() && launcher() !== null;
+  const launcher = (): string | null => t3UsableCommandOf(environment);
+  const installed = () => launcher() !== null;
   const server = () => (installed() ? t3ServerOf(home()) : null);
   const running = () => server() !== null;
   const settled = () => {
     const up = server();
     return up !== null && Date.now() - up.startedAt >= (options.settleMs ?? INBOX_T3_SETTLE_MS);
   };
-  const childEnv = (): Record<string, string> => t3ChildEnv(environment);
 
   /** What waits for T3 to run, and for it to stop: one probe looks for both. */
   const waiting = new Set<() => void>();
@@ -284,21 +344,19 @@ export function createT3Local(options: {
   };
   const probeSoon = () => {
     if (probe) return;
-    probe = setInterval(look, options.probeMs ?? INBOX_T3_PROBE_MS);
+    probe = setInterval(() => syncSection("timer:t3-probe", look), options.probeMs ?? INBOX_T3_PROBE_MS);
     (probe as { unref?: () => void }).unref?.();
   };
 
   const run = async (args: string[], extra: { signal?: AbortSignal; stdin?: string; outputCap?: number } = {}) => {
-    const result = await environment.run([launcher() ?? t3LauncherOf(environment), "thread", ...args], {
+    const call = t3CallOf(environment, launcher() ?? t3LauncherOf(environment));
+    const result = await environment.run([...call.argv, "thread", ...args], {
       timeoutMs: options.sendTimeoutMs ?? INBOX_T3_SEND_TIMEOUT_MS,
-      env: childEnv(),
+      env: call.env,
       cleanEnv: true,
       ...extra,
     });
-    // T3 may log first (a fresh home's migrations): what it says of the call is its last line.
-    const said = `${result.stderr}\n${result.stdout}`;
-    const last = said.split("\n").map((line) => line.trim()).filter(Boolean).pop()?.slice(0, 300) ?? "";
-    return { result, last };
+    return { result, last: t3SaidOf(`${result.stderr}\n${result.stdout}`) };
   };
 
   const found = new Map<string, string>();
@@ -345,7 +403,7 @@ export function createT3Local(options: {
         shown.delete(t3Thread);
         return "gone";
       }
-      return t3ReadBackOf(result.stdout, marker);
+      return t3ReadBackOf(result.stdout, marker) === "present" ? "present" : t3StateHolds(home(), t3Thread, marker);
     },
     threadOfCodexThread: async (codexThread) => {
       const known = found.get(codexThread);
@@ -384,7 +442,7 @@ export interface T3Claims {
 
 export function createT3Claims(root: string, now: () => number = Date.now): T3Claims {
   // A session id is opaque and may be long: two T3 threads must never share a folder.
-  const dirOf = (itemId: string, session: string) => join(root, `${itemId}.${createHash("sha256").update(session).digest("hex").slice(0, 32)}`);
+  const dirOf = (itemId: string, session: string) => join(root, inboxT3ClaimName(itemId, session));
   return {
     has: (itemId, session) => existsSync(dirOf(itemId, session)),
     madeAt: (itemId, session) => {

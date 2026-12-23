@@ -67,6 +67,12 @@ export interface ReplyComposerWiringView<Slots = ReplyComposerSlotsOf<ReplyDraft
   change: (text: string) => void;
   /** ⌘/Ctrl+Enter in the field: true when the host took it (the chord goes elsewhere); false sends. */
   chord: () => boolean;
+  /**
+   * A plain Enter sends, as the chord does (a coordinator's chat on a computer; Shift+Enter adds a line, and so does
+   * Enter in an open code block). Answers whether Send can be pressed now: if not, the key does nothing. Absent: Enter
+   * adds a line, as ever.
+   */
+  enterSends?: () => boolean;
   /** Escape in the field (an input method's own Escape never reaches it). */
   escape: () => void;
   /** The box's ×. */

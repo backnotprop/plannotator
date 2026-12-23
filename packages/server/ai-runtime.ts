@@ -1,4 +1,5 @@
 import { childPath } from "@plannotator/shared/child-env";
+import { findCodexCli } from "@plannotator/shared/codex-cli";
 import {
   createAIEndpoints,
   createPullSessionBridge,
@@ -186,7 +187,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
 
     try {
       await import("@plannotator/ai/providers/codex-app-server");
-      const codexPath = Bun.which("codex", { PATH: childPath() });
+      // On PATH, else the ChatGPT or Codex app's own CLI (its `app-server` is what those apps run).
+      const codexPath = findCodexCli(Bun.which("codex", { PATH: childPath() }));
       if (codexPath) {
         const provider = await createProvider({
           type: "codex-sdk",

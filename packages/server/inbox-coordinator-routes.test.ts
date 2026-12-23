@@ -657,6 +657,12 @@ describe("welcome answers share the coordinator's setup", () => {
     expect((await call(`/api/inbox/coordinators/${c.id}/settings`, { body: { settings: {}, welcome: "done" } }))?.status).toBe(200);
     expect(coordinators.get(c.id)?.welcome).toBe("done");
     expect(setups).toHaveLength(0);
+    // Answered in the chat: the person's message follows the Save, and its wake carries the setup.
+    const save = (extra: Record<string, unknown>) => call(`/api/inbox/coordinators/${c.id}/settings`, { body: { settings: {}, welcome: "done", ...extra } });
+    await save({ instructions: "Check first.", with_message: true });
+    expect(setups).toHaveLength(0);
+    await save({ instructions: "Check twice." });
+    expect(setups).toHaveLength(1);
     expect(tells).toHaveLength(1);
   });
 

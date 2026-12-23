@@ -49,17 +49,19 @@ import {
 	InboxAgentConnection,
 	InboxDeliverLater,
 	inboxRegistryFileOf,
+	inboxStepInput,
 	InboxWake,
 } from "./generated/inbox/agent-link.ts";
 import { runPiInboxAsk } from "./inbox-ask.ts";
-import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
+import { getAssistantMessageText } from "./assistant-message.ts";
+import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, INBOX_WAKE_CLOSING_LINE, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
 import { isInboxSessionOff, setInboxSessionOff } from "./generated/inbox/session-off.ts";
 import { inboxStartedOff, onInboxStartOffChange, readInboxStartOff } from "./generated/inbox/session-start-off.ts";
 import { isInboxTurnedOn } from "./generated/inbox/turned-on.ts";
 import { releasePiSessionClaim, writePiSessionClaim } from "./generated/inbox/pi-session-claim.ts";
 import { isCtxAlive, resolveIdleDeliveryOptions } from "./current-pi-session.ts";
 import { loadedPackageVersion, packageUpdatedMessage, readPackageVersion } from "./package-version.ts";
-import { detectPiHost, type PiAgentToolHost } from "./pi-host.ts";
+import { detectPiHost, inboxHelpForHost, type PiAgentToolHost } from "./pi-host.ts";
 
 /** How long a read of package.json on disk is reused: every poll asks. */
 const ON_DISK_FRESH_MS = 2_000;
@@ -227,7 +229,7 @@ export function piInboxReminder(
 	const { host = "pi", env = process.env, place, toolOn = resolvePiInboxTool(config, env, host) } = options;
 	if (!resolveInboxReminder(config, env, "pi", toolOn)) return null;
 	// No note for Oh My Pi: the person's rules (shared, or Pi's own) go in the reminder.
-	if (host === "oh-my-pi") return resolveInboxReminderText(config, "pi");
+	if (host === "oh-my-pi") return inboxHelpForHost(resolveInboxReminderText(config, "pi"), host);
 	return resolveInboxReminderText(config, "pi", { rules: inboxReminderRulesFor(config, "pi", place) });
 }
 
@@ -515,6 +517,8 @@ export function registerPiInbox(
 	connection: InboxAgentConnection,
 	options: PiInboxOptions & { reminder: string | null; reminderNow?: () => string | null; words?: InboxAgentWords },
 ): void {
+	/** When this session's context last started fresh: this process's start, then each compaction (INBOX_CONTEXT_SINCE_POLL_FIELD). */
+	let contextSince = new Date().toISOString();
 	const spec = inboxAgentTool(connection.tools, { words: options.words ?? inboxAgentWords(null) });
 	const ohMyPi = detectPiHost(pi) === "oh-my-pi";
 	if (!spec) return;
@@ -604,8 +608,12 @@ export function registerPiInbox(
 	};
 
 	/** Put the wake text into the session and wait until Pi starts it as a user message. */
-	const send = (text: string, command: InboxReplyCommand, deliverAs: "followUp" | "steer") =>
+	/** The wake's closing line names this host's help; the words above it are the person's, left as written. */
+	const wakeForHost = (text: string) =>
+		text.endsWith(INBOX_WAKE_CLOSING_LINE) ? text.slice(0, -INBOX_WAKE_CLOSING_LINE.length) + inboxHelpForHost(INBOX_WAKE_CLOSING_LINE, ohMyPi ? "oh-my-pi" : "pi") : text;
+	const send = (wakeText: string, command: InboxReplyCommand, deliverAs: "followUp" | "steer") =>
 		new Promise<void>((resolve, reject) => {
+			const text = wakeForHost(wakeText);
 			const current = ctx;
 			const watchdog = () => {
 				if (waiting?.id !== command.id) return;
@@ -655,6 +663,7 @@ export function registerPiInbox(
 			return settleEvents && runOpen;
 		},
 		deliver: (text: string, command: InboxReplyCommand) => send(text, command, "followUp"),
+		contextSince: () => contextSince,
 		// Send now while a run is going: a steer, which Pi puts into the run after its current tool calls.
 		steer: (text: string, command: InboxReplyCommand) => send(text, command, "steer"),
 		// The Inbox's side questions (inbox-ask.ts): this session's "Ask this session" bridge, which holds a
@@ -843,6 +852,7 @@ export function registerPiInbox(
 	};
 	pi.on("session_compact", () => {
 		toldOff = false;
+		contextSince = new Date().toISOString();
 	});
 	const reminderOf = piReminderFollower(pi, ohMyPi ? "oh-my-pi" : "pi", options.reminder, options.reminderNow);
 	if (!(options.reminder || ohMyPi)) pi.on("before_agent_start", async (_event, agentCtx: ExtensionContext) => offMessage(agentCtx));
@@ -891,11 +901,39 @@ export function registerPiInbox(
 	});
 	pi.on("agent_start", () => {
 		runOpen = true;
+		wake?.step({ type: "agent_start" });
+	});
+	pi.on("agent_end", (event) => {
+		const messages: unknown[] = Array.isArray(event?.messages) ? event.messages : [];
+		const last = [...messages].reverse().find((message) => (message as { role?: unknown } | null)?.role === "assistant") as { stopReason?: unknown } | undefined;
+		if (!last || last.stopReason === "aborted" || last.stopReason === "error") return;
+		const text = getAssistantMessageText(last);
+		if (text) wake?.turnWords(text);
 	});
 	pi.on("agent_settled", () => {
 		settleEvents = true;
 		runOpen = false;
 		prompts.clear();
+		wake?.step({ type: "agent_settled" });
+	});
+	// Its steps while a window shows its thread, as Pi says them: the Inbox reads them as it reads a launched Pi's.
+	// A run can retry after `agent_end`; where Pi says `agent_settled`, that is its end.
+	pi.on("agent_end", () => {
+		if (!settleEvents) wake?.step({ type: "agent_end" });
+	});
+	pi.on("tool_execution_start", (event) => {
+		if (wake?.wantsSteps) wake.step({ type: "tool_execution_start", toolCallId: event?.toolCallId, toolName: event?.toolName, args: inboxStepInput(event?.args) });
+	});
+	pi.on("tool_execution_end", (event) => {
+		const diff = event?.result?.details?.diff;
+		if (wake?.wantsSteps) wake.step({ type: "tool_execution_end", toolCallId: event?.toolCallId, isError: event?.isError === true, ...(typeof diff === "string" ? { result: { details: { diff } } } : {}) });
+	});
+	pi.on("message_update", (event) => {
+		const part = event?.assistantMessageEvent as { type?: unknown; delta?: unknown } | undefined;
+		if ((part?.type === "thinking_delta" || part?.type === "text_delta") && typeof part.delta === "string") {
+			const type = part.type;
+			wake?.words(type, part.delta, (delta) => ({ type: "message_update", assistantMessageEvent: { type, delta } }));
+		}
 	});
 	// A blocking prompt in the terminal (an extension's confirm, select, input or editor): only its being up is told.
 	pi.on("ui_prompt_start", () => prompts.up());

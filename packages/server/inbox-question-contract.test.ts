@@ -122,9 +122,12 @@ test("no nudge with a Stakes: line, or on a question that is neither Stopped nor
 });
 
 test("the body description teaches the lines with one example and the restraint rule; the example parses", () => {
-  expect(SEND_BODY_DESCRIPTION).toContain("Most questions need none of these");
-  expect(SEND_BODY_DESCRIPTION).toContain(INBOX_CONTRACT_EXAMPLE);
-  expect(SEND_BODY_DESCRIPTION.split(":::question\n").length - 1).toBe(2);
+  // The body holds one worked example (2026-12-17); the lines' own example is in `--help questions`.
+  expect(SEND_BODY_DESCRIPTION.split(":::question\n").length - 1).toBe(1);
+  expect(SEND_BODY_DESCRIPTION).toContain("`plannotator inbox --help questions`");
+  const [worked] = parseInboxQuestionBlocks(SEND_BODY_DESCRIPTION);
+  expect(worked!.parsed.stakes).toBeString();
+  expect(worked!.parsed.why).toBeString();
   const [q] = parseInboxQuestionBlocks(INBOX_CONTRACT_EXAMPLE);
   expect(q!.parsed.stakes).toBeString();
   expect(q!.parsed.why).toBeString();

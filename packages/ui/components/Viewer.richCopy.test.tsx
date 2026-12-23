@@ -5,8 +5,7 @@
  * Failures to catch: the toolbar button stops writing text/html beside
  * text/plain, the copied HTML carries annotation marks, review attributes or
  * theme styles, or the button's arrival changes ordinary copy: Ctrl+C / Cmd+C
- * must still write only the captured plain text through the native copy event
- * and never touch navigator.clipboard (exactly as before the button existed).
+ * write through the native copy event and never touch navigator.clipboard.
  */
 import { afterEach, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
@@ -16,6 +15,7 @@ const hasDom = typeof document !== 'undefined';
 const viewerModule = hasDom ? await import('./Viewer') : null;
 const parserModule = hasDom ? await import('../utils/parser') : null;
 const policy = hasDom ? await import('../utils/richCopyPolicy') : null;
+if (hasDom) await (await import('../utils/selectionMarkdown')).loadSelectionMarkdown();
 
 const MARKDOWN = 'The backoff is **two, four and eight** seconds.\n';
 
@@ -131,10 +131,10 @@ test.skipIf(!hasDom)('the toolbar button copies the selection as text/html plus 
   const html = await item['text/html'].text();
   expect(html).toContain('<strong>four and eight</strong>');
   expect(html).not.toMatch(/<mark|data-|class=|style=/);
-  expect(await item['text/plain'].text()).toBe('four and eight');
+  expect(await item['text/plain'].text()).toBe('**four and eight**');
 });
 
-test.skipIf(!hasDom)('Ctrl+C / Cmd+C are unchanged: plain text through the copy event only, no clipboard API call', async () => {
+test.skipIf(!hasDom)('Ctrl+C / Cmd+C write Markdown and rich text through the copy event only, no clipboard API call', async () => {
   policy!.setRichCopyEnabled(true);
   await mountAndSelect('four and eight');
   const clipboard = fakeClipboard();
@@ -152,7 +152,8 @@ test.skipIf(!hasDom)('Ctrl+C / Cmd+C are unchanged: plain text through the copy 
     });
     await act(async () => { document.body.dispatchEvent(copy); });
     expect(copy.defaultPrevented).toBe(true);
-    expect([...data]).toEqual([['text/plain', 'four and eight']]);
+    expect(data.get('text/plain')).toBe('**four and eight**');
+    expect(data.get('text/html')).toContain('<strong>four and eight</strong>');
   }
   await settle();
   expect(clipboard.write).not.toHaveBeenCalled();

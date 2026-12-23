@@ -38,10 +38,11 @@ export function decideThreadLabel(count: number, listed: number): string {
  * plus the safe area (the CSS default). Read while the pill shows, since the
  * thread behind it loads after the tuck and its foot grows as the person writes.
  */
-function usePillBottom(): number | null {
+function usePillBottom(phone: boolean): number | null {
   const [bottom, setBottom] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (typeof window === 'undefined') return;
+    // On phones Resume has its own space below the whole screen.
+    if (phone || typeof window === 'undefined') return;
     const read = () => {
       const foot = document.querySelector<HTMLElement>('section.ib-pane .ib-pfoot');
       const box = foot?.getBoundingClientRect();
@@ -57,8 +58,8 @@ function usePillBottom(): number | null {
       stop();
       window.removeEventListener('resize', read);
     };
-  }, []);
-  return bottom;
+  }, [phone]);
+  return phone ? null : bottom;
 }
 
 /**
@@ -68,10 +69,12 @@ function usePillBottom(): number | null {
  */
 export function DecisionPill({
   left,
+  phone = false,
   thread = null,
   onResume,
 }: {
   left: number;
+  phone?: boolean;
   /**
    * The sitting's thread, by its subject, while the screen shows another thread
    * or the list (a sitting is one thread's): "Decisions · <subject> · 3 left".
@@ -80,7 +83,7 @@ export function DecisionPill({
   thread?: string | null;
   onResume: () => void;
 }) {
-  const bottom = usePillBottom();
+  const bottom = usePillBottom(phone);
   return (
     <div
       ref={markDecisionPill}

@@ -18,6 +18,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -75,7 +76,6 @@ describe("install.sh", () => {
 
   test("warns about duplicate hooks", () => {
     expect(script).toContain("DUPLICATE HOOK DETECTED");
-    expect(script).toContain('"command".*plannotator');
   });
 
   test("installs core skills via git sparse-checkout to claude + agents", () => {
@@ -636,8 +636,10 @@ describe("install.ps1", () => {
   });
 
   test("installs OpenCode and Gemini commands from the checkout", () => {
-    expect(script).toContain('Copy-Item -Force "apps\\opencode-plugin\\commands\\*.md" $opencodeCommandsDir');
-    expect(script).toContain('Copy-Item -Force "apps\\gemini\\commands\\*.toml" $geminiCommandsDir');
+    expect(script).toContain('$opencodeCmds = Get-ChildItem "apps\\opencode-plugin\\commands\\*.md"');
+    expect(script).toContain("foreach ($cmd in $opencodeCmds) { Copy-FileIfChanged $cmd.FullName (Join-Path $opencodeCommandsDir $cmd.Name) }");
+    expect(script).toContain('$geminiCmds = Get-ChildItem "apps\\gemini\\commands\\*.toml"');
+    expect(script).toContain("foreach ($cmd in $geminiCmds) { Copy-FileIfChanged $cmd.FullName (Join-Path $geminiCommandsDir $cmd.Name) }");
     // No Gemini command heredocs remain.
     expect(script).not.toContain("GEMINI_CMD_EOF");
   });
@@ -936,14 +938,14 @@ describe("install.cmd", () => {
     expect(script).toContain("%USERPROFILE%\\.agents\\skills");
     // Claude Code reads injection-form skills (apps\skills\claude); the shared
     // agent (Codex) scope reads the prose skills (apps\skills\core).
-    expect(script).toContain('xcopy /s /i /y /q "apps\\skills\\claude\\%%S" "!CLAUDE_SKILLS_DIR!\\%%S\\"');
-    expect(script).toContain('xcopy /s /i /y /q "apps\\skills\\core\\%%S" "!AGENTS_SKILLS_DIR!\\%%S\\"');
+    expect(script).toContain('call :CopySkillIfChanged "apps\\skills\\claude\\%%S" "!CLAUDE_SKILLS_DIR!\\%%S"');
+    expect(script).toContain('call :CopySkillIfChanged "apps\\skills\\core\\%%S" "!AGENTS_SKILLS_DIR!\\%%S"');
     expect(script).toContain("for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox) do");
     // Knowledge skill: single-sourced from core into both scopes.
     expect(script).toContain("for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox plannotator) do");
-    expect(script).toContain('xcopy /s /i /y /q "apps\\skills\\core\\plannotator" "!CLAUDE_SKILLS_DIR!\\plannotator\\"');
+    expect(script).toContain('call :CopySkillIfChanged "apps\\skills\\core\\plannotator" "!CLAUDE_SKILLS_DIR!\\plannotator"');
     // No Codex skills install — only the cleanup loop references CODEX skills.
-    expect(script).not.toContain('xcopy /s /i /y /q "apps\\skills\\core\\%%S" "!CODEX_SKILLS_DIR!\\%%S\\"');
+    expect(script).not.toContain('call :CopySkillIfChanged "apps\\skills\\core\\%%S" "!CODEX_SKILLS_DIR!\\%%S"');
     // Missing git is a hard failure with an actionable message (parity with sh/ps1).
     expect(script).toContain("Error: git is required to install Plannotator's skills and slash commands.");
     expect(script).toContain("Install git, then run this installer again.");
@@ -951,8 +953,8 @@ describe("install.cmd", () => {
   });
 
   test("installs OpenCode and Gemini commands from the checkout", () => {
-    expect(script).toContain('xcopy /y /q "apps\\opencode-plugin\\commands\\*.md" "!OPENCODE_COMMANDS_DIR!\\"');
-    expect(script).toContain('xcopy /y /q "apps\\gemini\\commands\\*.toml" "!GEMINI_COMMANDS_DIR!\\"');
+    expect(script).toContain('for %%F in ("apps\\opencode-plugin\\commands\\*.md") do call :CopyFileIfChanged "%%~fF" "!OPENCODE_COMMANDS_DIR!\\%%~nxF"');
+    expect(script).toContain('for %%F in ("apps\\gemini\\commands\\*.toml") do call :CopyFileIfChanged "%%~fF" "!GEMINI_COMMANDS_DIR!\\%%~nxF"');
   });
 
   test("aggressively cleans up deprecated commands and stale skills on upgrade", () => {
@@ -1358,7 +1360,7 @@ describe("install shared behavior", () => {
     const kiroKnowledgeSkillCopy: ReadonlyArray<readonly [string, string]> = [
       ["install.sh", 'copy_skill_if_present apps/skills/core/plannotator "$KIRO_SKILLS_DIR"'],
       ["install.ps1", 'Copy-SkillIfPresent "apps\\skills\\core\\plannotator" $kiroSkillsDir'],
-      ["install.cmd", 'xcopy /s /i /y /q "apps\\skills\\core\\plannotator" "!KIRO_SKILLS_DIR!\\plannotator\\"'],
+      ["install.cmd", 'call :CopySkillIfChanged "apps\\skills\\core\\plannotator" "!KIRO_SKILLS_DIR!\\plannotator"'],
     ];
     for (const [name, expected] of kiroKnowledgeSkillCopy) {
       expect(readScript(name), name).toContain(expected);
@@ -2974,8 +2976,72 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       expect(repeated.out).toContain("DUPLICATE HOOK DETECTED");
       expect(readFileSync(plugin)).toEqual(readFileSync(join(scriptsDir, "..", "apps", "hook", "hooks", "hooks.json")));
     });
+
+    test("a hook that only names plannotator in a path, or settings that cannot be read, never warn", () => {
+      const sandbox = fixture();
+      const plugin = join(sandbox.home, ".claude", "plugins", "marketplaces", "plannotator", "apps", "hook", "hooks", "hooks.json");
+      mkdirSync(join(plugin, ".."), { recursive: true });
+      writeFileSync(plugin, readFileSync(join(scriptsDir, "..", "apps", "hook", "hooks", "hooks.json")));
+      const file = settingsFile(sandbox.home);
+      const stop = { hooks: [{ type: "command", command: `bash ${join(sandbox.home, ".claude", "skills", "plannotator-notes", "stop.sh")}` }] };
+      const other = { matcher: "ExitPlanMode", hooks: [{ type: "command", command: "node /opt/plannotator/check.js" }] };
+      for (const settings of [JSON.stringify({ hooks: { Stop: [stop], PermissionRequest: [other] } }), '{"hooks":{"PermissionRequest":[{"matcher":"ExitPlanMode","hooks":[{"command":"plannotator"']) {
+        writeFileSync(file, settings);
+        const result = runInstallSh(sandbox, args);
+        expect(result.code).toBe(0);
+        expect(result.out).not.toContain("DUPLICATE HOOK DETECTED");
+        expect(readFileSync(file, "utf8")).toBe(settings);
+      }
+    });
   },
 );
+
+// The duplicate plan-review hook warning: a settings.json hook counts only when
+// it would run Plannotator's own plan review, never because "plannotator" is in
+// some other hook's path. One table for the three installers' copies of the rule.
+const planHook = (command: string, matcher?: string, event = "PermissionRequest") =>
+  JSON.stringify({ hooks: { [event]: [{ ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: "command", command }] }] } });
+const MANUAL_PLAN_HOOK_CASES: Array<[string, string | null, boolean]> = [
+  ["a Stop hook whose script lives in a folder named plannotator", planHook("bash ~/.claude/skills/plannotator-notes/stop.sh", undefined, "Stop"), false],
+  ["a Stop hook that runs plannotator", planHook("plannotator", undefined, "Stop"), false],
+  ["an ExitPlanMode hook running another program from a plannotator folder", planHook("/home/me/plannotator/check.sh", "ExitPlanMode"), false],
+  ["an ExitPlanMode hook running another program with a plannotator argument", planHook("node /opt/plannotator/hook.js plannotator", "ExitPlanMode"), false],
+  ["a program whose name only starts with plannotator", planHook("plannotator-helper", "ExitPlanMode"), false],
+  ["plannotator on another tool's permission request", planHook("plannotator", "Bash"), false],
+  ["plannotator on PreToolUse ExitPlanMode", planHook("plannotator", "ExitPlanMode", "PreToolUse"), false],
+  ["plannotator on ExitPlanMode", planHook("plannotator", "ExitPlanMode"), true],
+  ["plannotator by full path with arguments, pretty-printed", JSON.stringify(JSON.parse(planHook("/Users/me/.local/bin/plannotator --flag", "ExitPlanMode")), null, 2), true],
+  ["a quoted Windows path to plannotator.exe", planHook('"C:\\Program Files\\Plannotator\\plannotator.exe"', "ExitPlanMode"), true],
+  ["plannotator after an environment assignment", planHook("PLANNOTATOR_PORT=1234 plannotator", "ExitPlanMode"), true],
+  ["plannotator under a matcher list", planHook("plannotator", "Bash|ExitPlanMode"), true],
+  ["plannotator under a regex matcher", planHook("plannotator", "Exit.*"), true],
+  ["plannotator under a match-all matcher", planHook("plannotator", "*"), true],
+  ["plannotator with no matcher", planHook("plannotator"), true],
+  ["malformed settings", '{"hooks":{"PermissionRequest":[{"matcher":"ExitPlanMode","hooks":[{"type":"command","command":"plannotator"}', false],
+  ["settings that are not an object", '["plannotator"]', false],
+  ["an invalid regex matcher", planHook("plannotator", "Exit(["), false],
+  ["no settings file", null, false],
+];
+
+function writeSettingsCase(settings: string | null): string {
+  const file = join(mkdtempSync(join(tmpdir(), "plannotator-plan-hook-test-")), "settings.json");
+  if (settings !== null) writeFileSync(file, settings);
+  return file;
+}
+
+describe.skipIf(process.platform === "win32")("install.sh manual_plan_hook_present", () => {
+  const script = readScript("install.sh");
+  const start = script.indexOf("manual_plan_hook_present() {");
+  const fn = script.slice(start, script.indexOf("\n}\n", start) + 2);
+
+  test.each(MANUAL_PLAN_HOOK_CASES)("%s", (_name, settings, expected) => {
+    expect(start).toBeGreaterThan(-1);
+    const r = Bun.spawnSync(["bash", "-c", `${fn}\nmanual_plan_hook_present "$1"`, "bash", writeSettingsCase(settings)], { stdout: "pipe", stderr: "pipe" });
+    expect(r.stderr.toString()).toBe("");
+    expect(r.exitCode === 0).toBe(expected);
+  });
+});
+
 
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh functional (stubbed PATH, sandbox HOME)",
@@ -3557,8 +3623,9 @@ describe("install.cmd encoded fetcher blob", () => {
 test("PowerShell scanner coverage must not silently vanish on CI", () => {
   // The M7 scanner tests skip when no PowerShell is on the host, which is
   // fine for contributor laptops - but a CI image change dropping pwsh
-  // must fail loudly instead of quietly shrinking coverage.
-  if (process.env.CI) {
+  // must fail loudly instead of quietly shrinking coverage. GitHub's runners
+  // only: a lane run elsewhere with CI=true (an offload machine) has no pwsh.
+  if (process.env.GITHUB_ACTIONS === "true") {
     expect(
       pwshBin,
       "CI has no pwsh/powershell on PATH; the attestation scanner tests would silently skip. Restore PowerShell in the CI image.",
@@ -3717,7 +3784,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
 function extractPs1ClosingSummaryRegion(): string {
   const ps = readScript("install.ps1");
   const start = ps.indexOf("if ($opencodeAvailable -or $installOpencodeCommands -or $skipOpencodeResolved) {");
-  const end = ps.indexOf("# Warn if plannotator is configured in both settings.json hooks");
+  const end = ps.indexOf("function Test-ManualPlanHook {");
   if (start < 0 || end < 0 || end <= start) {
     throw new Error("could not locate the closing summary region in install.ps1");
   }
@@ -7226,6 +7293,55 @@ function extractRegion(text: string, start: string, end: string, what: string): 
 
 const ps1Text = () => readScript("install.ps1").replace(/\r\n/g, "\n");
 const cmdText = () => readScript("install.cmd").replace(/\r\n/g, "\n");
+const ps1CopyFunctions = () =>
+  extractRegion(ps1Text(), "# An update leaves files that did not change", "\n# --- Qwen Code commands", "install.ps1's skill copy functions");
+
+// An update rewrites an installed skill or file only when its bytes changed:
+// agent apps reload every running session on each rewrite. A file left alone
+// keeps the old time set here; a copy gets the source's.
+function checkCopyIfChanged(
+  s: { root: string },
+  runCopy: (p: { source: string; skills: string; fileSource: string; fileDest: string }) => { code: number | null; out: string },
+) {
+  const checkout = join(s.root, "check out");
+  const source = join(checkout, "plannotator-review");
+  mkdirSync(join(source, "agents"), { recursive: true });
+  writeFileSync(join(source, "SKILL.md"), "v1\n");
+  writeFileSync(join(source, "agents", "openai.yaml"), "a: 1\n");
+  writeFileSync(join(source, ".plannotator-installed"), "");
+  const fileSource = join(checkout, "plannotator.toml");
+  writeFileSync(fileSource, "rule = 1\n");
+  const skills = join(s.root, "skill dir");
+  const destDir = join(s.root, "policy dir");
+  mkdirSync(skills);
+  mkdirSync(destDir);
+  const fileDest = join(destDir, "plannotator.toml");
+  const installed = join(skills, "plannotator-review");
+  const run = () => {
+    const r = runCopy({ source, skills, fileSource, fileDest });
+    expect(r.code, r.out).toBe(0);
+  };
+  const written = [join(installed, "SKILL.md"), join(installed, "agents", "openai.yaml"), join(installed, ".plannotator-installed"), fileDest];
+  const old = 946684800;
+
+  run();
+  expect(readFileSync(join(installed, "SKILL.md"), "utf8")).toBe("v1\n");
+  expect(readFileSync(fileDest, "utf8")).toBe("rule = 1\n");
+  for (const file of written) utimesSync(file, old, old);
+  run();
+  expect(written.filter((file) => Math.round(statSync(file).mtimeMs / 1000) !== old)).toEqual([]);
+
+  writeFileSync(join(source, "SKILL.md"), "v2\n");
+  writeFileSync(fileSource, "rule = 2\n");
+  run();
+  expect(readFileSync(join(installed, "SKILL.md"), "utf8")).toBe("v2\n");
+  expect(readFileSync(fileDest, "utf8")).toBe("rule = 2\n");
+
+  writeFileSync(join(installed, "stray.md"), "left over\n");
+  run();
+  expect(existsSync(join(installed, "stray.md"))).toBe(false);
+  expect(readFileSync(join(installed, ".plannotator-installed"), "utf8")).toBe("");
+}
 
 function extractPs1QwenRegions(): string {
   const ps = ps1Text();
@@ -7581,12 +7697,52 @@ describe.skipIf(QWEN_PS_RUNNERS.length === 0)("Windows installers' Qwen Code ste
       mkdirSync(skills, { recursive: true });
       symlinkSync(shared, join(skills, "plannotator-review"), process.platform === "win32" ? "junction" : "dir");
       const source = join(scriptsDir, "..", "apps", "qwen-code", "skills", "plannotator-review");
-      const fn = extractRegion(ps1Text(), "function Copy-SkillIfPresent {", "\n# Captured tail of git's stderr", "Copy-SkillIfPresent");
-      const body = `$ErrorActionPreference = "Stop"\n${fn.slice(0, fn.indexOf("\n}\n") + 3)}\nCopy-SkillIfPresent ${psQuote(source)} ${psQuote(skills)}\nexit 0\n`;
+      const body = `$ErrorActionPreference = "Stop"\n${ps1CopyFunctions()}\nCopy-SkillIfPresent ${psQuote(source)} ${psQuote(skills)}\nexit 0\n`;
       const r = spawnPs(shell, s, body, {});
       expect(r.code).toBe(0);
       expect(readFileSync(join(shared, "SKILL.md"), "utf8")).toBe("shared copy\n");
       expect(readFileSync(join(skills, "plannotator-review", "SKILL.md"), "utf8")).toContain("is_background: true");
+    }, QWEN_PS_TIMEOUT_MS);
+
+    test(`install.ps1 (${shell.split(/[\\/]/).pop()}): an update leaves an unchanged skill or file alone`, () => {
+      const s = setupQwenPs(roots);
+      checkCopyIfChanged(s, (p) =>
+        spawnPs(
+          shell,
+          s,
+          `$ErrorActionPreference = "Stop"\n${ps1CopyFunctions()}\nCopy-SkillIfPresent ${psQuote(p.source)} ${psQuote(p.skills)}\nCopy-FileIfChanged ${psQuote(p.fileSource)} ${psQuote(p.fileDest)}\nexit 0\n`,
+          {},
+        ),
+      );
+    }, QWEN_PS_TIMEOUT_MS);
+  }
+
+  if (process.platform === "win32") {
+    test("install.cmd (cmd.exe): an update leaves an unchanged skill or file alone", () => {
+      const s = setupQwenPs(roots);
+      checkCopyIfChanged(s, (p) => {
+        const driver = join(s.root, `driver-${Math.random().toString(36).slice(2)}.cmd`);
+        const lines = [
+          "@echo off",
+          "setlocal EnableDelayedExpansion",
+          'if exist "check out" (',
+          "    for %%S in (plannotator-review) do (",
+          '        call :CopySkillIfChanged "check out\\%%S" "!DRV_SKILLS!\\%%S"',
+          "    )",
+          '    for %%F in ("check out\\*.toml") do call :CopyFileIfChanged "%%~fF" "!DRV_DEST_DIR!\\%%~nxF" >nul 2>&1',
+          ")",
+          "exit /b 0",
+          extractRegion(cmdText(), "REM An update leaves files that did not change", "\n:WriteInstallFlags", "install.cmd's copy-if-changed subroutines"),
+        ];
+        writeFileSync(driver, lines.join("\r\n") + "\r\n");
+        const r = Bun.spawnSync([process.env.ComSpec ?? "cmd.exe", "/d", "/c", driver], {
+          env: qwenPsEnv(s, { DRV_SKILLS: p.skills, DRV_DEST_DIR: join(p.fileDest, "..") }),
+          cwd: s.root,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+      });
     }, QWEN_PS_TIMEOUT_MS);
   }
 });
@@ -7856,4 +8012,35 @@ describe("ZCode integration in the installers", () => {
     expect(ps1).toContain('"skip-zcode"');
     expect(cmd).toContain("AddInstallFlag skip-zcode");
   });
+});
+
+describe.skipIf(!pwshBin || process.platform === "win32")("install.ps1 and install.cmd manual plan-hook rule under PowerShell", () => {
+  const cmdLine = readScript("install.cmd").split("\n").find((line) => line.includes("$env:PLN_DUP_SETTINGS"));
+  const cmdBody = cmdLine?.match(/-Command "(.*)" >nul 2>&1 && set "DUPLICATE_PLAN_HOOK=1"$/)?.[1];
+
+  function run(driverBody: string, file: string): number | null {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-plan-hook-ps-"));
+    const driverPath = join(dir, "driver.ps1");
+    writeFileSync(driverPath, driverBody);
+    return Bun.spawnSync([pwshBin!, "-NoProfile", "-File", driverPath], {
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, PLN_DUP_SETTINGS: file },
+      stdout: "pipe",
+      stderr: "pipe",
+    }).exitCode;
+  }
+
+  test("install.ps1 Test-ManualPlanHook", () => {
+    const fn = extractPs1Function("Test-ManualPlanHook");
+    for (const [name, settings, expected] of MANUAL_PLAN_HOOK_CASES) {
+      const code = run(`${fn}\nif (Test-ManualPlanHook $env:PLN_DUP_SETTINGS) { exit 0 } else { exit 1 }\n`, writeSettingsCase(settings));
+      expect([name, code]).toEqual([name, expected ? 0 : 1]);
+    }
+  }, PWSH_SCANNER_TIMEOUT_MS * 2);
+
+  test("install.cmd one-liner", () => {
+    expect(cmdBody).toBeDefined();
+    for (const [name, settings, expected] of MANUAL_PLAN_HOOK_CASES) {
+      expect([name, run(`${cmdBody}\n`, writeSettingsCase(settings))]).toEqual([name, expected ? 0 : 1]);
+    }
+  }, PWSH_SCANNER_TIMEOUT_MS * 2);
 });

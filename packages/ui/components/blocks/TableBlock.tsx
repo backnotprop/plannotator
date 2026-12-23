@@ -115,7 +115,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
       <div ref={scrollerRef} {...look.scroller} onScroll={view === 'scroll' || (view === 'grid' && wide) ? edges.read : undefined}>
       <table ref={tableRef} {...look.table}>
         <thead {...look.thead}>
-          <tr {...look.headRow}>
+          <tr {...look.headRow} data-table-line-offset={block.tableRowLineOffsets?.[0]}>
             {headers.map((header, i) => (
               // Each cell reads in its own direction (Hebrew or Arabic from the right); the columns keep their order.
               <th key={i} dir="auto" {...look.th(i)}>
@@ -135,7 +135,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
         </thead>
         <tbody {...look.tbody}>
           {rows.map((row, rowIdx) => (
-            <tr key={rowIdx} {...look.row}>
+            <tr key={rowIdx} {...look.row} data-table-line-offset={block.tableRowLineOffsets?.[rowIdx + 1]}>
               {row.map((cell, cellIdx) => (
                 <td key={cellIdx} dir="auto" {...look.td(cellIdx, cell)}>
                   <InlineMarkdown

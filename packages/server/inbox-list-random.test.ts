@@ -1,6 +1,6 @@
 /**
- * The list keeps its rows between changes (store.ts `rowsMemo`: a checklist leaves them, a new agent message works out
- * only its own thread again) and the coordinators' owners (`coordinatorOwners`). What a kept answer forgets, the person
+ * The list keeps its rows between changes (store.ts `rowsMemo`: a line, a look, a draft and a session's answer
+ * each work out only the rows they reach) and the coordinators' owners (`coordinatorOwners`). What a kept answer forgets, the person
  * sees as a wrong list and cannot tell. So: long random runs of the changes people and agents make, and after every
  * one the kept answer must be, byte for byte, the one worked out from nothing.
  *
@@ -12,7 +12,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxAgent, InboxListRow } from "@plannotator/core/inbox-types";
+import { INBOX_SENDING_FOR_MS, type InboxAgent, type InboxListRow } from "@plannotator/core/inbox-types";
 import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
 import { InboxStore, type InboxDeliveryPresence } from "@plannotator/shared/inbox/store";
 import { changeRunner, HOSTS, random, SESSIONS, storeChanges, type Changes } from "../../tests/helpers/inbox-random-changes";
@@ -119,8 +119,7 @@ function world(seed: number) {
     }],
     "the clock is set back": [10, () => {
       // Where it can show: past the end of a sending minute, read, then before that end again.
-      store.listRows();
-      const ends = memo()?.until ?? Infinity;
+      const ends = Math.min(...store.listRows().flatMap((row) => (row.delivery?.state === "sending" && row.delivery.sending_since ? [Date.parse(row.delivery.sending_since) + INBOX_SENDING_FOR_MS] : [])));
       if (!Number.isFinite(ends)) return (clock.now -= pick([5_000, 30_000, 90_000]));
       clock.now = ends + 1_000;
       store.listRows();
@@ -160,7 +159,6 @@ function world(seed: number) {
     }],
   };
 
-  const memo = () => (store as unknown as { rowsMemo: { until: number } | null }).rowsMemo;
   const run = changeRunner(changes, next, taken);
   let n = 0;
   const step = async (): Promise<string> => {

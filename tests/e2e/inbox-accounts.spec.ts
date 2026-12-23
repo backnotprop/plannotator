@@ -131,8 +131,6 @@ test.beforeAll(async () => {
     // Each state is read by Refresh, seconds apart: the 30 s between two runs would stand in the way.
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_TEST_CLAUDE_DIR: bin,
-    // Claude's usage is read only with the switch on (off: inbox-accounts-off.spec.ts).
-    PLANNOTATOR_EXPERIMENTAL: 'accounts',
     PLANNOTATOR_TEST_ACCOUNTS_CACHE_MS: '0',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',

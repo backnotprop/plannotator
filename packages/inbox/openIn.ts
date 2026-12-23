@@ -16,6 +16,7 @@ import { INBOX_OPEN_IN_DEFAULT_APP, inboxOpenInPolicy, readInboxAttachmentKind, 
 import type { OpenInPlatform } from '@plannotator/core/open-in-apps';
 import type { DetectedOpenInApp } from '@plannotator/ui/hooks/useOpenInApps';
 import { attachmentImageUrl, attachmentPageUrl } from './attachments';
+import { outsideImageUrl } from './images';
 import { machineOf, selfMachineId } from './inboxUrl';
 
 export type OpenInItem =
@@ -118,6 +119,6 @@ export function remembersOpenInItem(item: OpenInItem): boolean {
 export function newTabUrl(attachment: InboxAttachmentState, version: 'current' | 'sent'): string | null {
   const kind = readInboxAttachmentKind(attachment.kind);
   if (kind === 'html') return attachmentPageUrl(attachment, version);
-  if (kind === 'image') return attachmentImageUrl(attachment, version);
+  if (kind === 'image') return outsideImageUrl(attachmentImageUrl(attachment, version));
   return null;
 }

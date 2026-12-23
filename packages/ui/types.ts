@@ -72,7 +72,7 @@ export type ArtifactAnnotationAnchor =
       endMeta?: AnnotationTextMeta;
     }
   | { kind: 'image'; x: number; y: number }
-  | { kind: 'video'; timestamp: number }
+  | { kind: 'video'; timestamp: number; /** Where the stretch commented on ends; absent: a moment. */ end?: number }
   | { kind: 'page' };
 
 /** Context shared by description and comment annotations created on a PR artifact. */
@@ -101,6 +101,7 @@ export interface Annotation {
   isQuickLabel?: boolean; // true if created via quick label chip
   quickLabelTip?: string; // optional instruction tip from the label definition
   diffContext?: 'added' | 'removed' | 'modified'; // set when annotation created in plan diff view
+  tableRowLineRange?: { first: number; last: number }; // Source line offsets from the Markdown table's start
   artifact?: ArtifactAnnotationMeta; // code-review artifact viewer anchor + source context
   mathTargets?: Array<{
     blockId: string;

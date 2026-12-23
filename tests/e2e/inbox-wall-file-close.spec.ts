@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { replaceOnPurpose } from './inbox-replace-on-purpose';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -305,7 +306,8 @@ test('from a file opened on the Wall, going into the thread stays in the thread 
   await expect(page.locator('.ib-rbox textarea')).toHaveValue('CSV for now, Charlie Dunn signs off on it.');
 
   const again = await openFromWall();
-  const reasked = await world.agent.send({ project_path: world.ledger, body: REASKED, reply_to: message_id, supersedes: [`${message_id}/${questions[0]!.key}`] });
+  const supersedes = await replaceOnPurpose(world.url, thread_id, message_id, [questions[0]!.key]);
+  const reasked = await world.agent.send({ project_path: world.ledger, body: REASKED, reply_to: message_id, supersedes });
   await expect(page.locator(`[data-message-id="${reasked.message_id}"]`)).toHaveCount(1, { timeout: 20_000 });
   await again.locator('[data-fcomp-send]').click();
   await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);

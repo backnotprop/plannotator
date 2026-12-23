@@ -2,16 +2,16 @@
  * The daily ping's Worker (src/handler.ts) against a fake D1 that records
  * every statement and runs the three upserts on in-memory tables. Guards: only
  * an exact `{version, age_week, tool, first}` body, with or without
- * `favicon`, counts; one ping is one `n = n + 1` on its tool's row, and a
- * `first: 1` ping one more on the day's user total and, when it names a
- * favicon, on the day's favicon row, which holds nothing but the day; nothing
+ * `favicon` (older releases; never recorded), counts; one ping is one
+ * `n = n + 1` on its tool's row, and a `first: 1` ping one more on the day's
+ * user total; nothing
  * from the request but those fields (no IP, no header, no request.cf) reaches
  * the database; no table has a column that could hold one.
  */
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FAVICON_UPSERT_SQL, handleRequest, MAX_BODY_BYTES, type PingDb, TOOL_UPSERT_SQL, TOTAL_UPSERT_SQL } from "../src/handler";
+import { handleRequest, MAX_BODY_BYTES, type PingDb, TOOL_UPSERT_SQL, TOTAL_UPSERT_SQL } from "../src/handler";
 
 const NOW = Date.parse("2026-11-03T12:34:56Z");
 
@@ -19,7 +19,6 @@ function fakeDb() {
   const calls: { sql: string; values: unknown[] }[] = [];
   const daily = new Map<string, { day: string; version: string; age_week: number; tool: string; n: number }>();
   const total = new Map<string, { day: string; version: string; age_week: number; n: number }>();
-  const favicon = new Map<string, { day: string; favicon: string; n: number }>();
   const db: PingDb = {
     prepare(sql: string) {
       return {
@@ -39,12 +38,6 @@ function fakeDb() {
                 const row = total.get(key);
                 if (row) row.n += 1;
                 else total.set(key, { day, version, age_week, n: 1 });
-              } else if (sql === FAVICON_UPSERT_SQL) {
-                const [day, value] = values as [string, string];
-                const key = `${day}|${value}`;
-                const row = favicon.get(key);
-                if (row) row.n += 1;
-                else favicon.set(key, { day, favicon: value, n: 1 });
               } else throw new Error(`unexpected write: ${sql}`);
               return {};
             },
@@ -53,7 +46,7 @@ function fakeDb() {
       };
     },
   };
-  return { db, calls, daily, total, favicon };
+  return { db, calls, daily, total };
 }
 
 const IP = "203.0.113.77";
@@ -92,8 +85,8 @@ describe("POST /ping", () => {
     ]);
   });
 
-  test("the five-key body counts like the four-key one, and its favicon once a computer a day: only on first: 1, in its own table", async () => {
-    const { db, calls, daily, total, favicon } = fakeDb();
+  test("the five-key body older releases send counts like the four-key one; its favicon is never written", async () => {
+    const { db, calls, daily, total } = fakeDb();
     for (const b of [
       withFavicon("0.28.57", 2, "plan", 1, "glass"),
       withFavicon("0.28.57", 2, "review", 0, "glass"),
@@ -106,28 +99,14 @@ describe("POST /ping", () => {
       withFavicon("0.28.57", 3, "inbox", 1, "glass"),
       // Key order does not matter.
       '{"favicon":"face","first":1,"tool":"review","age_week":2,"version":"0.28.57"}',
-      // An older release: no favicon, counted as before, no favicon row.
+      // The four-key body this release sends.
       body("0.28.46", 2, "plan", 1),
     ])
       expect({ b, status: (await handleRequest(ping(b), { DB: db }, NOW)).status }).toEqual({ b, status: 204 });
-    expect([...favicon.values()]).toEqual([
-      { day: "2026-11-03", favicon: "glass", n: 2 },
-      { day: "2026-11-03", favicon: "face", n: 3 },
-      { day: "2026-11-03", favicon: "none", n: 1 },
-      { day: "2026-11-03", favicon: "yellow", n: 1 },
-    ]);
     expect([...total.values()].reduce((n, r) => n + r.n, 0)).toBe(8);
     expect([...daily.values()].reduce((n, r) => n + r.n, 0)).toBe(11);
-    // The favicon row is written with the day alone: never the version, age bucket or tool.
-    expect(calls.filter((c) => c.sql === FAVICON_UPSERT_SQL).map((c) => c.values)).toEqual([
-      ["2026-11-03", "glass"],
-      ["2026-11-03", "face"],
-      ["2026-11-03", "face"],
-      ["2026-11-03", "none"],
-      ["2026-11-03", "yellow"],
-      ["2026-11-03", "glass"],
-      ["2026-11-03", "face"],
-    ]);
+    // Only the two tables a ping counts in: nothing writes daily_favicon any more.
+    expect(new Set(calls.map((c) => c.sql))).toEqual(new Set([TOOL_UPSERT_SQL, TOTAL_UPSERT_SQL]));
   });
 
   test("the longest five-key body a release can send fits under the byte cap", () => {

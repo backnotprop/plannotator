@@ -10,11 +10,12 @@ import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
 export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe"] as const satisfies readonly InboxLaunchAgent[];
 /**
  * Launch kinds a coordinator starts only while New message offers them (their host's `offered()`: Antigravity, on
- * unless its off switch PLANNOTATOR_ANTIGRAVITY_LAUNCH=0 is set; Muse Code has none, so always), never a routine
- * (inbox-scheduled.ts). Muse Code is not verified on a real install yet. Conductor is offered while a Conductor
+ * unless its off switch PLANNOTATOR_ANTIGRAVITY_LAUNCH=0 is set; Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and
+ * Droid have none, so always). A routine takes Antigravity, never the others here (inbox-scheduled.ts). Muse Code, Grok
+ * Build, Kiro, Copilot CLI, Devin CLI and Droid are not verified on a real install yet. Conductor is offered while a Conductor
  * account is linked on that computer (inbox-launch-conductor.ts).
  */
-export const COORDINATOR_WHEN_OFFERED = ["antigravity", "muse", "conductor"] as const satisfies readonly InboxLaunchAgent[];
+export const COORDINATOR_WHEN_OFFERED = ["antigravity", "muse", "grok", "kiro", "copilot", "devin", "droid", "conductor"] as const satisfies readonly InboxLaunchAgent[];
 /**
  * The kinds `coordinator --help` names for `start --agent`: Antigravity too, on unless its off switch is set. The help
  * is printed without asking the Inbox, so it says that a refusal names the ones that can be started.

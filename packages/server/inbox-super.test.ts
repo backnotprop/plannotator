@@ -23,6 +23,8 @@ import {
 import { createDayFileSuperLedger } from "./inbox-super-ledger";
 import { createSuperPacer, type PacedSuperEmission } from "./inbox-super-pacer";
 import { createInboxSuperThreads } from "./inbox-super";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -487,13 +489,11 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     setEnv("PLANNOTATOR_INBOX_TAILSCALE", undefined);
     setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
     const fake = fakeLaunchHost();
-    const login = { add: async () => "added" as const, remove: async () => {} };
     const server = await startInboxServer({
       dataDir,
       binaryPath: null,
       phones: false,
       launchHosts: () => [fake.host],
-      scheduledLogin: login,
       superGithubToken: opts.githubToken ?? (async () => ({ token: "gho_fake_test_token", via: "gh" })),
       superGithubFetch: githubFetch,
       superPaceMs: 0,

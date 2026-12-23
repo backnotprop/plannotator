@@ -12,6 +12,8 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { antigravityUsageOf, createInboxAntigravityUsage, parsePeerAntigravityUsage } from "./inbox-antigravity-usage";
 import { createAntigravityLaunchHost } from "./inbox-launch-antigravity";
 import type { LaunchHostContext } from "./inbox-launch-host";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const RESET = "2099-12-16T00:00:00.000Z";
 const GROUPS = [

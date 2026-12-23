@@ -7,7 +7,7 @@
  * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. Last, "On this computer": a watch with no app, straight
- * to its schedule; then, where Routines are offered (not on Windows, unless a linked computer has them on), "Prompt on a
+ * to its schedule; then, "Prompt on a
  * schedule" (the routine editor's new one; with Routines off everywhere its press turns them on here first, as Settings'
  * switch does). With no Composio
  * key (or one not working), "More apps" takes one (ComposioKeyRow.tsx) and the apps appear; "Any app" ends with Remove
@@ -95,7 +95,7 @@ export function NewSuperThread() {
   const [anyApp, setAnyApp] = useState(false);
   const composio = apps.length > 0;
   // A routine, offered where Routines are (here, or on a linked computer): the routine editor's new one. Off everywhere,
-  // the press turns them on here (the one switch: Settings' own save, its login item with it), then opens the editor.
+  // the press turns them on here (the one switch: Settings' own save), then opens the editor.
   const scheduled = useScheduled();
   const routinesOn = scheduled.on === true || farRoutinesOn(scheduled);
   const newRoutine = async () => {

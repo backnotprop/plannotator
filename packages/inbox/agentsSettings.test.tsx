@@ -192,8 +192,8 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   // Its own group, first, above the agents.
   expect(el.querySelector('.ib-agents')!.firstElementChild!.hasAttribute('data-launch-enabled-group')).toBe(true);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
-  // Every agent New message can start, Oh My Pi (#3443), Antigravity and Muse Code among them.
-  expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity and Muse Code');
+  // Every agent New message can start, Oh My Pi (#3443), Antigravity, Muse Code, Grok Build and the ACP table's among them.
+  expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid');
   expect(launchRows()).toEqual([true, true]);
   const press = async () => {
     await act(async () => (enabledRow()!.querySelector('[role="switch"]') as HTMLButtonElement).click());
@@ -420,18 +420,29 @@ test.skipIf(!hasDom)('"Start new agents in" goes by its own read: the window\'s 
   expect(el.querySelector('[data-launch-start-in-row]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('Windows (launch unsupported there): no switch, and no launch rows while off', () => {
+test.skipIf(!hasDom)('an older Windows Inbox did not offer launch: no switch or launch rows while off', () => {
   const el = mount(model(), { enabled: false, full_permissions: false, unsupported: true });
   expect(el.querySelector('[data-launch-enabled-row]')).toBeNull();
   expect(el.querySelector('[data-launch-full-row]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('Windows with launch turned on in config.json: still no "Start agents" switch, and the full permissions switch is there', () => {
+test.skipIf(!hasDom)('an older Windows Inbox with the experimental config opt-in still has its full permissions switch', () => {
   const el = mount(model(), { enabled: true, full_permissions: false, unsupported: true });
   expect(el.querySelector('[data-launch-enabled-row]')).toBeNull();
   const full = el.querySelector('[data-launch-full-row]');
   expect(full).not.toBeNull();
   expect(full!.querySelector('[role="switch"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('Windows offers the existing switch, naming only the agents this Inbox can start', () => {
+  const el = mount(model(), { enabled: true, full_permissions: false, own_mode: true, supported_agents: ['claude-code', 'pi', 'codex'], scratch_dir_shown: '~/scratch' });
+  const toggle = el.querySelector('[data-launch-enabled-row]');
+  expect(toggle?.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+  expect(toggle?.textContent).toContain('Pi');
+  expect(toggle?.textContent).toContain('Codex');
+  expect(toggle?.textContent).toContain('Claude Code');
+  expect(toggle?.textContent).not.toContain('OpenCode');
+  expect(el.querySelector('[data-launch-claude-mode="own"]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('the full permissions value says what starts without asking: every agent, none, or only Claude Code while it follows its own bypass setup', () => {
@@ -698,7 +709,7 @@ test.skipIf(!hasDom)('the Inbox tool off says what it means; beside a connected 
 /** The window's last usage read heard these answers (usageReads.ts); later asks are recorded in `asked`. */
 async function heard(answers: { account?: unknown; usage?: unknown }, asked: string[]) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const body = String(input).endsWith('/opencode/usage') ? { usage: answers.usage ?? { state: 'missing' } } : { account: answers.account ?? { state: 'missing' } };
+    const body = String(input).endsWith('/opencode/usage') ? { usage: answers.usage ?? { state: 'missing' } } : { state: 'accounts', accounts: [{ number: 1, name: 'Main', account: answers.account ?? { state: 'missing' } }] };
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   await readUsage();
@@ -725,7 +736,7 @@ test.skipIf(!hasDom)("Codex's group shows the window's last read, never one of i
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'Not signed in', sw: null, sub: 'Run codex login in Terminal to sign in.' });
   expect(group(el, 'codex').querySelector('[data-codex-account] code')?.textContent).toBe('codex login');
-  expect(asked.filter((url) => url.includes('/codex/account') || url.includes('/opencode/usage'))).toEqual([]);
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)("OpenCode's group shows the window's last read, never one of its own: OpenCode Go's windows used; no row without a Console login", async () => {
@@ -739,7 +750,7 @@ test.skipIf(!hasDom)("OpenCode's group shows the window's last read, never one o
   expect(el.querySelectorAll('[data-opencode-usage]')).toHaveLength(1);
   await act(async () => heard({ usage: { state: 'signed_out' } }, asked));
   expect(el.querySelector('[data-opencode-usage]')).toBeNull();
-  expect(asked.filter((url) => url.includes('/codex/account') || url.includes('/opencode/usage'))).toEqual([]);
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)('Pi and Oh My Pi share one switch: both rows say so when both are shown, neither when Pi is alone; a pinned OMP says why it is off', () => {

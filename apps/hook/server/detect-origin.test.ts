@@ -126,6 +126,31 @@ describe("detectOrigin", () => {
   test("the Claude aliases alone are claude-code", () => {
     expect(detectOrigin({ CLAUDE_PROJECT_DIR: "/work/app", CLAUDE_SESSION_ID: "z1" })).toBe("claude-code");
   });
+
+  // A command agy runs carries ANTIGRAVITY_CONVERSATION_ID beside its agent
+  // API's address and token; it read as claude-code (#4965).
+  const agyCommand = {
+    ANTIGRAVITY_CONVERSATION_ID: "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b",
+    ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:50211",
+    ANTIGRAVITY_CSRF_TOKEN: "token",
+  };
+  test("a command Antigravity runs is antigravity", () => {
+    expect(detectOrigin(agyCommand)).toBe("antigravity");
+  });
+
+  // A Claude Code started from an Antigravity shell keeps its own marker; a
+  // plain Claude Code has no ANTIGRAVITY_* at all.
+  test.each([
+    ["Claude Code", { CLAUDECODE: "1" }],
+    ["a Claude Code hook", { CLAUDE_CODE_ENTRYPOINT: "cli" }],
+    ["the Claude Code mod's session", { PLANNOTATOR_SESSION_TAG: "claude-code:7c1e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f01" }],
+  ] as const)("%s started from an Antigravity shell stays claude-code", (_name, marker) => {
+    expect(detectOrigin({ ...agyCommand, ...marker })).toBe("claude-code");
+  });
+
+  test("an Antigravity variable without a conversation id is not antigravity", () => {
+    expect(detectOrigin({ ANTIGRAVITY_APP_DATA_DIR: "/home/a/.gemini/antigravity", ANTIGRAVITY_CONVERSATION_ID: "" })).toBe("claude-code");
+  });
 });
 
 describe("takeOriginFlag", () => {

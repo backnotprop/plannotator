@@ -2,23 +2,22 @@
  * Settings → Appearance (`#settings/appearance`), its own page since 2026-12-04, when General had grown too long: how
  * the Inbox looks. Light, dark or match this computer (Plannotator's one theme preference, so plan review, code
  * review and annotate follow it too), the text size, the font, the sidebar's layout, threads side by side, the agent
- * status marks, the annotation minimap, the palette for each half, and the favicon. The rows are the ones General
+ * status marks, the annotation minimap, the copy shimmer and the palette for each half. The rows are the ones General
  * held, in the same order and the same row look; only their page changed. How the Inbox behaves (notifications,
  * keyboard, this browser's address) stays in General.
  */
 import { INBOX_TEXT_SIZES } from '@plannotator/core/inbox-types';
-import { FAVICON_STYLE_CHOICES, faviconDataUrl } from '@plannotator/core/favicon';
 import type { SettingsModel } from '../api';
 import { Icon } from '../icons';
 import { Switch } from './SoundRow';
 import { AgentStatusRow } from '../agents/AgentStatusSwitch';
 import { ContentsDotsRow } from '../parts/ContentsDotsRow';
+import { CopyShimmerRow } from '../parts/CopyShimmerRow';
 import { useInboxTheme } from '../theme';
 import { openSidebarCustomizer } from '../sidebarLayout';
 import { PaletteRow } from './Palettes';
 import { chooseTextSize, useInboxTextSize } from '../textSize';
 import { FontSetting } from './FontSetting';
-import { chooseFavicon, useInboxFavicon } from '../faviconChoice';
 import { useSplitViewSwitch } from '../data/actions/settings';
 import { splitViewSetting } from '../panes/beside';
 import { usePhone } from '../phone';
@@ -58,8 +57,6 @@ function SplitViewRow({ saved }: { saved: boolean }) {
 export function AppearanceSection({ settings }: { settings: SettingsModel }) {
   const { mode, choose } = useInboxTheme();
   const textSize = useInboxTextSize();
-  // Null from an Inbox that predates the setting: no row.
-  const favicon = useInboxFavicon();
   // Null from a settings model without it: no row. Never on a phone, which always shows one thread.
   const splitView = splitViewSetting(settings);
   const phone = usePhone();
@@ -130,28 +127,8 @@ export function AppearanceSection({ settings }: { settings: SettingsModel }) {
         <AgentStatusRow />
         {/* Annotation minimap (data/contentsDots.ts, owner 2026-11-21): the contents rail's comments as dots; the rail itself stays. A phone has no rail. */}
         {!phone && <ContentsDotsRow />}
+        <CopyShimmerRow />
         <PaletteRow />
-        {favicon && (
-          <div className="ib-prow" data-settings-favicon={favicon}>
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-favicon-label">
-                Favicon
-              </span>
-              <span className="ib-desc">The icon on this tab and on the installed app. Also plan review, code review and annotate.</span>
-            </span>
-            <span className="ib-ctl">
-              <span className="ib-seg" role="radiogroup" aria-labelledby="ib-favicon-label">
-                {FAVICON_STYLE_CHOICES.map((choice) => (
-                  <label key={choice.id} className="ib-seg-o" data-on={favicon === choice.id ? '' : undefined}>
-                    <input type="radio" name="ib-favicon" value={choice.id} checked={favicon === choice.id} onChange={() => void chooseFavicon(choice.id)} />
-                    <img src={faviconDataUrl(choice.id)} alt="" width={16} height={16} className="ib-favicon-o" />
-                    {choice.label}
-                  </label>
-                ))}
-              </span>
-            </span>
-          </div>
-        )}
       </div>
     </section>
   );

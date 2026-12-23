@@ -71,6 +71,29 @@ test("content negotiation: uses markdown when server supports it", async () => {
   expect(fetchCalls[0].headers.Accept).toContain("text/markdown");
 });
 
+test("content negotiation: accepts a mixed-case Markdown media type", async () => {
+  globalThis.fetch = mock(async () =>
+    new Response("# Notes", { headers: { "content-type": "Text/Markdown; charset=UTF-8" } }),
+  ) as typeof fetch;
+
+  const result = await urlToMarkdown("https://example.com/page", { useJina: false });
+  expect(result).toEqual({ source: "content-negotiation", markdown: "# Notes" });
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["https://example.com/README.md", "Text/HTML; charset=UTF-8"],
+  ["https://example.com/page", 'text/html; profile="text/markdown"'],
+  ["http://localhost:3000/docs", "Application/XHTML+XML"],
+])("converts HTML from %s with Content-Type %s", async (url, contentType) => {
+  globalThis.fetch = mock(async () =>
+    new Response("<h1>Notes</h1>", { headers: { "content-type": contentType } }),
+  ) as typeof fetch;
+
+  const result = await urlToMarkdown(url, { useJina: false });
+  expect(result).toEqual({ source: "fetch+turndown", markdown: "# Notes" });
+});
+
 test("content negotiation: falls through to Jina when server returns HTML", async () => {
   // First call (content negotiation) returns HTML, second (Jina) returns markdown
   let callCount = 0;

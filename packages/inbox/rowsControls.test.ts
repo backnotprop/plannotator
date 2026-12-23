@@ -11,28 +11,30 @@ import { INBOX_ROWS_DEFAULT, INBOX_ROWS_OPTIONS, inboxRowsList, inboxRowsRead } 
 import { LIST_LOOK_OFF, lookFromRows, rowsFromLook, type ListLook } from './listLook';
 import { ROWS_CONTROLS, ROWS_MAIN_CONTROLS, ROWS_MORE_CONTROLS, ROWS_PRESETS, lookFromControlValues, lookWithChoice, rowsChangeWords, rowsControlValues, rowsPreset } from './rowsControls';
 
-/** Every distinct stored look: each subset of the option names, settled by core's own rules. */
-function everyStoredLook(): string[][] {
-  const seen = new Map<string, string[]>();
-  const n = INBOX_ROWS_OPTIONS.length;
-  for (let mask = 0; mask < 1 << n; mask++) {
-    const names: string[] = [];
-    for (let bit = 0; bit < n; bit++) if (mask & (1 << bit)) names.push(INBOX_ROWS_OPTIONS[bit]!);
-    const kept = inboxRowsRead(names)!;
-    const key = kept.join(',');
-    if (!seen.has(key)) seen.set(key, kept);
+/**
+ * Every distinct stored look, once each: the option names added one at a time, and a set core's own rules change is
+ * left there with everything built on it (the count below proves none is missed). Trying all 2^24 subsets instead
+ * finds the same looks and took two minutes of the lane.
+ */
+function* everyStoredLook(from = 0, names: string[] = []): Generator<string[]> {
+  if (from === INBOX_ROWS_OPTIONS.length) {
+    yield names;
+    return;
   }
-  return [...seen.values()];
+  yield* everyStoredLook(from + 1, names);
+  const added = [...names, INBOX_ROWS_OPTIONS[from]!];
+  const kept = inboxRowsRead(added)!;
+  if (kept.length === added.length && kept.every((name, i) => name === added[i])) yield* everyStoredLook(from + 1, added);
 }
 
 describe('Settings → Rows control model', () => {
   test('every stored look reads into the controls and writes back the identical list', () => {
-    const looks = everyStoredLook();
     // 24 options; the rival rules leave 2,322,432 distinct looks (Agent icons is three ways: 774,144 × 1.5, and
     // Computer names on projects, with no rival, doubles that). A new option or rule changes this on purpose.
-    expect(looks.length).toBe(2_322_432);
+    let looks = 0;
     let bad: { stored: string[]; back: string[] } | null = null;
-    for (const stored of looks) {
+    for (const stored of everyStoredLook()) {
+      looks++;
       const back = rowsFromLook(lookFromControlValues(rowsControlValues(lookFromRows(stored))));
       if (back.length !== stored.length || back.some((name, i) => name !== stored[i])) {
         bad = { stored, back };
@@ -40,6 +42,7 @@ describe('Settings → Rows control model', () => {
       }
     }
     expect(bad).toBeNull();
+    expect(looks).toBe(2_322_432);
   }, 300_000);
 
   test('every option can be turned on and turned off by one choice, and every choice of every control can be picked', () => {

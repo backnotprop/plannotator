@@ -52,6 +52,32 @@ describe("vendored review-args parity", () => {
       expect(() => target("./backnd")).toThrow("Did you mean ./backend? Run: plannotator review ./backend");
       expect(() => target("backnd")).toThrow(`No folder "backnd" in ${root}; nothing was opened.`);
       expect(() => target("./notes.txt")).toThrow("is a file, not a folder");
+
+      // #5438: vendored resolver strips @ references, falls back to literal @ paths,
+      // and prefixes literal @ recovery commands with ./ so re-running them keeps the literal target.
+      mkdirSync(join(root, "@scope", "pkg"), { recursive: true });
+      mkdirSync(join(root, "@backend"));
+      writeFileSync(join(root, "@notes.txt"), "x");
+      const captureError = (run: () => unknown) => {
+        try {
+          run();
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+        throw new Error("Expected call to throw");
+      };
+      expect(target("@backend").directory).toBe(join(root, "backend"));
+      const strippedFileErr = captureError(() => target("@notes.txt"));
+      expect(strippedFileErr).toContain(join(root, "notes.txt"));
+      expect(strippedFileErr).toContain("plannotator annotate notes.txt");
+      expect(target("@scope/pkg").directory).toBe(join(root, "@scope", "pkg"));
+      const literalFileErr = captureError(() => target("@@notes.txt"));
+      expect(literalFileErr).toContain(join(root, "@notes.txt"));
+      expect(literalFileErr).toContain("plannotator annotate ./@notes.txt");
+      const literalDirErr = captureError(() => target("@@backnd"));
+      expect(literalDirErr).toContain("./@backend");
+      expect(literalDirErr).toContain("plannotator review ./@backend");
+      expect(target("./@backend").directory).toBe(join(root, "@backend"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

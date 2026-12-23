@@ -424,6 +424,30 @@ describe('buildDecisionSpec plan arm (#1057)', () => {
     expect(itemIds(pi)).toEqual(['note-with-approval', 'request-changes']);
   });
 
+  // "Decide in Claude Code instead": not an approval, so a plain last row
+  // (no green; the hand-over arrow, not a check); with comments it raises the close warning.
+  it('a host dialog: a plain last row that never approves, with the close warning when there is feedback', () => {
+    const empty = buildDecisionSpec({
+      app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan({ hostDialogApproval: true }),
+    });
+    expect(itemIds(empty)).toEqual(['note-with-approval', 'request-changes', 'decide-in-host']);
+    const row = empty.items[2];
+    expect(row).toMatchObject({ label: 'Decide in Claude Code instead', tone: 'primary', dividerBefore: true });
+    expect(row.icon).toBe('handover');
+    expect(row.confirm).toBeUndefined();
+    expect(empty.primary).toMatchObject({ label: 'Approve', tone: 'success' });
+
+    const feedback = buildDecisionSpec({
+      app: 'plan', gate: true, count: 2, hasFeedback: true, approvalNotesSupported: false, plan: plan({ hostDialogApproval: true }),
+    });
+    const last = feedback.items[feedback.items.length - 1];
+    expect(last.id).toBe('decide-in-host');
+    expect(last.confirm?.confirmText).toBe('Close Anyway');
+    expect(last.confirm?.message).toContain('2 annotations');
+
+    expect(itemIds(buildDecisionSpec({ app: 'plan', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: true, plan: plan() }))).not.toContain('decide-in-host');
+  });
+
   // OpenCode: the primary names the agent approval hands off to; a long name
   // is cut so the header never grows past it.
   it('names the hand-off agent on Approve and Approve with notes', () => {

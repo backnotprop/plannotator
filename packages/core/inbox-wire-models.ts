@@ -13,8 +13,10 @@ import type {
   InboxListSection,
   InboxProject,
   InboxQuestion,
+  InboxRankedThread,
   InboxRestartAgents,
   InboxRun,
+  InboxShipIt,
   InboxTagColours,
   InboxTagLook,
   InboxThread,
@@ -199,6 +201,8 @@ export interface ListModel extends ListTagsFields {
    * offers no pin.
    */
   pins?: InboxListRow[];
+  /** The Priority ranking, in order (docs/agent-guides/inbox-messages.md). Absent from an older Inbox. */
+  ranking?: InboxRankedThread[];
   /** The version of this list, named by the next read so only what changed comes back (listRead.ts). Absent from an older Inbox. */
   list_version?: string;
   /**
@@ -254,4 +258,6 @@ export interface ReplyResult {
   thread_read?: ThreadModel;
   /** To another machine: held in this Inbox's outbox until that machine's Inbox answers (the thread shows it waiting). */
   held?: OutboxView;
+  /** Sent with `ship_it` (`/ship`): the thread's Ship it record now. Absent from an Inbox from before `/ship` rode the reply. */
+  ship_it?: InboxShipIt | null;
 }

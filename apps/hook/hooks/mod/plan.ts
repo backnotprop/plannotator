@@ -32,6 +32,12 @@ export interface PendingApproval {
   plan: string
   permissionMode?: string
   version: number
+  /**
+   * Not an approval: "Decide in Claude Code instead". The next call for this
+   * plan is passed on with no allow from the mod (the classic hook stays
+   * silent), so Claude Code shows its own plan dialog for it.
+   */
+  hostDialog?: true
 }
 
 /** The open review of this session, if any. */
@@ -73,22 +79,31 @@ export function planCallAction(
  */
 export const PLAN_APPROVALS_DIR = 'plan-approvals'
 export const PLAN_APPROVAL_RECORD_VERSION = 1
+/**
+ * "Decide in Claude Code instead": a version an older command hook does not
+ * know, so it skips the record (and opens its own review) instead of reading
+ * it as an approval and allowing the call.
+ */
+export const PLAN_HANDOVER_RECORD_VERSION = 2
 
 export interface PlanApprovalRecord {
-  v: typeof PLAN_APPROVAL_RECORD_VERSION
+  v: typeof PLAN_APPROVAL_RECORD_VERSION | typeof PLAN_HANDOVER_RECORD_VERSION
   hash: string
   plan: string
   permissionMode?: string
   at: number
+  /** "Decide in Claude Code instead": the command hook gives no decision, Claude Code's own plan dialog asks. */
+  hostDialog?: true
 }
 
 export function planApprovalRecord(approval: PendingApproval, at: number): PlanApprovalRecord {
   return {
-    v: PLAN_APPROVAL_RECORD_VERSION,
+    v: approval.hostDialog ? PLAN_HANDOVER_RECORD_VERSION : PLAN_APPROVAL_RECORD_VERSION,
     hash: approval.hash,
     plan: approval.plan,
     ...(approval.permissionMode ? { permissionMode: approval.permissionMode } : {}),
     at,
+    ...(approval.hostDialog ? { hostDialog: true as const } : {}),
   }
 }
 

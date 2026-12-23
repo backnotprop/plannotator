@@ -8,6 +8,8 @@ import { onInboxReconnected } from '../../sessionAdopt';
 import { noteDeletedHere } from '../deletedHere';
 import { setCodeReviewSwitch } from '../../sidebarShow';
 import type { ExperimentalSwitch } from '../../capabilities';
+import { setStraightInAdopter } from './straightIn';
+import { because } from '../../readCauses';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -48,6 +50,7 @@ export function useSettingsSaves(
   // (`event: capabilities`), and no frame replays it, so the settings are read again.
   useEffect(() => onInboxReconnected(() => void refreshSettings()), [refreshSettings]);
   adoptSplitView = (on) => setSettings((s) => (s ? ({ ...s, split_view: { on } } as SettingsModel) : s));
+  setStraightInAdopter((on) => setSettings((s) => (s ? ({ ...s, straight_in: { on } } as SettingsModel) : s)));
   oldArchivedHost = { adoptStore, readStore, refreshList, setError: setSettingsError };
   const toggleTool = (host: AgentToolHost, next: boolean) =>
     saveSetting(
@@ -141,7 +144,7 @@ export function useSettingsSaves(
       setSettingsError(cause instanceof Error ? cause.message : 'The thread was not deleted.');
       readStore();
     }
-    await refreshList(true);
+    because('own-act'); await refreshList(true);
   };
   const deleteProject = async (projectId: string) => {
     setSettingsError(null);
@@ -152,7 +155,7 @@ export function useSettingsSaves(
       setSettingsError(cause instanceof Error ? cause.message : 'The project was not deleted.');
       readStore();
     }
-    await refreshList(true);
+    because('own-act'); await refreshList(true);
   };
   return { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
 }
@@ -186,7 +189,7 @@ export async function deleteOldArchived(days: number, threadIds: readonly string
     host?.setError(cause instanceof Error ? cause.message : String(cause));
     host?.readStore();
   }
-  await host?.refreshList(true);
+  because('own-act'); await host?.refreshList(true);
 }
 
 /**

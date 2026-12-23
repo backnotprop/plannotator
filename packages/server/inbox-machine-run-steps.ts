@@ -15,7 +15,8 @@
 
 /** The most launches one linked machine (or one window) watches at once: a window shows one or two threads. */
 export const STEP_WATCH_MAX = 32;
-const LAUNCH_ID = /^lch_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** A launch, or the thread of an agent the Inbox did not start (inbox-outside-steps.ts); an older machine skips the latter. */
+const LAUNCH_ID = /^(?:lch|msg)_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** The launch ids in a list (a query's comma list or a body's array): valid ones only, each once, at most the cap. */
 export function stepWatchLaunches(value: unknown): string[] {
@@ -59,6 +60,10 @@ export function createStepWatches() {
     forget(deviceId: string): void {
       byDevice.delete(deviceId);
     },
+    /** Every id a linked machine with its stream open here shows. */
+    all(): string[] {
+      return [...streams.keys()].flatMap((deviceId) => [...(byDevice.get(deviceId)?.launches ?? [])]);
+    },
     wants(deviceId: string, launchId: string): boolean {
       return byDevice.get(deviceId)?.launches.has(launchId) === true;
     },
@@ -71,6 +76,10 @@ export interface MachineRunStepsContext {
   ready(machine: string): boolean;
   /** Tell it the whole set (its door's `launch/steps-watch`), said `at`: it keeps the newest. Resolves true once it took it. */
   tell(machine: string, launches: readonly string[], at: number): Promise<boolean>;
+  /** This Inbox's own id: what a window shows of its own threads is told to no machine (`own`). */
+  self?: string;
+  /** What the windows show of this Inbox's own threads may have changed. */
+  ownChanged?(): void;
   /** Whether that window is open (inbox-windows.ts): only then does what it shows count. */
   open(windowId: string): boolean;
   now?: () => number;
@@ -95,7 +104,8 @@ export function createMachineRunSteps(context: MachineRunStepsContext) {
   const shown = () => [...byWindow].flatMap(([id, { watch }]) => (context.open(id) ? watch : []));
 
   const sync = (): void => {
-    const watch = shown();
+    context.ownChanged?.();
+    const watch = shown().filter((w) => w.machine !== context.self);
     for (const machine of new Set([...told.keys(), ...watch.map((w) => w.machine)])) {
       if (!context.ready(machine)) continue;
       const launches = [...new Set(watch.filter((w) => w.machine === machine).map((w) => w.launch_id))].sort().slice(0, STEP_WATCH_MAX);
@@ -122,6 +132,10 @@ export function createMachineRunSteps(context: MachineRunStepsContext) {
     windowsChanged(): void {
       for (const [id, { heard }] of byWindow) if (!context.open(id) && now() - heard > CLOSED_KEPT_MS) byWindow.delete(id);
       sync();
+    },
+    /** The threads of this Inbox's own that the open windows show (agents it did not start, inbox-outside-steps.ts). */
+    own(): string[] {
+      return shown().flatMap((w) => (w.machine === context.self ? [w.launch_id] : []));
     },
     /** The line to it came up with the mark: told its whole set again (none included: it may hold an earlier run's). */
     online(machine: string): void {

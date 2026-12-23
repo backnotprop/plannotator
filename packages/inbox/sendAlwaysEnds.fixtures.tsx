@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxReplyDraft, InboxThread } from '@plannotator/core/inbox-types';
 import { setWriteIdleForTests } from './apiWrite';
+import { resetLoneInboxQueryClientForTests } from './data/client';
 import { sendErrors, unconfirmed } from './data/actions/sendLanded';
 
 export const hasDom = typeof document !== 'undefined';
@@ -112,6 +113,8 @@ export let inbox: {
   /** Answers for the next POSTs, before replyMode takes over. */
   replyModes: ReplyMode[];
   twoSessions: boolean;
+  /** The live sessions read answers without its list (an Inbox that answers it in another shape). */
+  sessionsBroken: boolean;
   /** Hold a read with the thread as it was when asked, as on a slow link. */
   threadGate: Promise<void> | null;
   threadFails: boolean;
@@ -157,7 +160,7 @@ export function startInbox() {
   if (!hasDom) return;
   setWriteIdleForTests(LIMIT);
   inbox = {
-    root: null, host: null, replyMode: 'ok', replyModes: [], twoSessions: false,
+    root: null, host: null, replyMode: 'ok', replyModes: [], twoSessions: false, sessionsBroken: false,
     threadGate: null, threadFails: false, draftSaveHangs: false, messageHangs: false,
     hungBody: null, draftNow: WORDS,
   };
@@ -186,6 +189,7 @@ export function startInbox() {
     }
     if (path.includes('/draft')) return Response.json({ serverSession: 's', draft: draft(inbox.draftNow) });
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
+    if (path.includes('/sessions') && inbox.sessionsBroken) return Response.json({ serverSession: 's' });
     if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] });
     if (path.endsWith(`/threads/${THREAD}/message`) && post) {
       const body = JSON.parse(String(init!.body)) as { idempotency_key: string; body: string };
@@ -240,6 +244,8 @@ export async function stopInbox() {
   // A Send given up outlives its pane (it may still land): each case starts with none.
   unconfirmed.clear();
   sendErrors.clear();
+  // Each case reuses the thread id. A sent preview survives unmount until a read confirms it.
+  resetLoneInboxQueryClientForTests();
 }
 
 export async function settle(turns = 4, ms = 20) {

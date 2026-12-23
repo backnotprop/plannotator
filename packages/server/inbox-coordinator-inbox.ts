@@ -91,8 +91,10 @@ export const waitsOf = (c: InboxCoordinator, item: CoordinatorItem, now: number)
 };
 
 export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
-  return (ask: CoordinatorInboxAsk, c: InboxCoordinator): { text: string; json: Record<string, unknown> } => {
+  /** `peek`: for someone else, so what it shows stays new to the coordinator, and the commands it names are the reader's. */
+  return (ask: CoordinatorInboxAsk, c: InboxCoordinator, peek = false): { text: string; json: Record<string, unknown> } => {
     const { items } = deps;
+    const command = peek ? `plannotator inbox coordinator --of ${c.id} inbox` : COMMAND;
     const at = deps.now();
     if (ask.state !== undefined && !(STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${STATES.join(", ")}.`);
     if (ask.kind !== undefined && !isItemKind(ask.kind)) throw bad("kind", `one of ${COORDINATOR_ITEM_KINDS.join(", ")}.`);
@@ -134,12 +136,12 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
     const asideNow = filtered ? [] : ASIDE.flatMap((name) => (put[name].size ? [`${n(put[name].size)} ${name} (--state ${name})`] : []));
     const putAside = asideNow.length ? `Not in this list: ${asideNow.join(", ")}.\n` : "";
     const out = (head: string, lines: readonly string[], more: number, last: CoordinatorItem | undefined, shown: readonly CoordinatorItem[], json: Record<string, unknown>) => {
-      const next = more > 0 && last ? `${COMMAND}${aside ? ` --state ${aside}` : ""}${itemFilterFlags(filter)}${ask.long ? " --long" : ""} --after ${itemName(last.n)}${end ? ` --until ${itemName(end.n)}` : ""}` : null;
-      items.mark(c.id, shown.map((i) => i.n), "seen", at);
+      const next = more > 0 && last ? `${command}${aside ? ` --state ${aside}` : ""}${itemFilterFlags(filter)}${ask.long ? " --long" : ""} --after ${itemName(last.n)}${end ? ` --until ${itemName(end.n)}` : ""}` : null;
+      if (!peek) items.mark(c.id, shown.map((i) => i.n), "seen", at);
       // Only a look at the whole inbox says what there is; one thread's or one kind's says nothing of the rest.
-      if (!filter.kind && !filter.project && !filter.thread && !filter.text && !aside) items.read(c.id);
+      if (!peek && !filter.kind && !filter.project && !filter.thread && !filter.text && !aside) items.read(c.id);
       // What is shown stops being new, so this one misses nothing that comes in between.
-      return { text: [head, ...lines, next ? `${n(more)} more: ${next}` : `${putAside}What comes in from here on: ${COMMAND} --state new`].join("\n"), json: { ...json, more, next } };
+      return { text: [head, ...lines, next ? `${n(more)} more: ${next}` : `${putAside}${peek ? "That is all of it." : `What comes in from here on: ${COMMAND} --state new`}`].join("\n"), json: { ...json, more, next } };
     };
     // One thread, opened: its events, oldest first.
     if (filter.thread) {
@@ -151,6 +153,16 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
         matched: events.length,
         events: page.map((item) => eventJson(c, item, at)),
       });
+    }
+    // What the person decided is a record, not a to-do: every answer in its threads, newest first, handled or not, and
+    // one under a later finish too (a thread's row shows only its lead).
+    if (filter.kind === "answered" && !aside) {
+      const answers = items.find(c.id, filter).reverse();
+      const rest = cursor ? answers.filter((i) => i.n < cursor.n) : answers;
+      const page = rest.slice(0, COORDINATOR_ITEM_PAGE);
+      const own = answers.filter((i) => i.by === "you").length;
+      const head = answers.length ? `${n(answers.length)} ${answers.length === 1 ? "answer" : "answers"} in your threads, newest first: ${n(answers.length - own)} by the person, ${n(own)} by you.` : "Nothing in your inbox matches.";
+      return out(head, page.map((item) => itemLine(item, at, { place: place(item.thread) })), rest.length - page.length, page.at(-1), page, { matched: answers.length, events: page.map((item) => eventJson(c, item, at)) });
     }
     const rows = rowsNow(filter);
     const byLead = new Map(rows.map((row) => [row.lead.n, row]));

@@ -7,6 +7,9 @@ export function listPath(since: string, grid: boolean): string {
   return `/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1${grid ? '&grid=1' : ''}&same=1&apart=1&since=${encodeURIComponent(since)}`;
 }
 
+/** The window's settings read (api.ts `inboxApi.settings`), started with the page (build/inbox-first-list.ts). */
+export const SETTINGS_PATH = '/api/inbox/settings?store=0';
+
 export const EVENTS_CHANNEL = 'plannotator-inbox-events';
 export const EARLY_FRAMES_MAX = 5000;
 
@@ -24,8 +27,8 @@ interface EarlyList {
   events?: { channel: ChannelLike; frames: unknown[] };
 }
 
-const page = globalThis as typeof globalThis & { __inboxFirstList?: EarlyList };
-export const earlyLoad = page.__inboxFirstList?.load;
+const page = globalThis as typeof globalThis & { __inboxFirstList?: EarlyList; __inboxFirstSettings?: EarlyList };
+export const earlyLoad = page.__inboxFirstList?.load ?? page.__inboxFirstSettings?.load;
 
 /** The tab starts listening before the snapshot. Keep the same channel through subscription. */
 export function takeEarlyEvents() {
@@ -37,6 +40,14 @@ export function takeEarlyEvents() {
 
 /** Only the first list read may use the response. Leave decoding, progress, retries and cursor handling to get(). */
 export function readResponse(path: string, load: string, signal?: AbortSignal): Promise<Response> {
+  const settings = page.__inboxFirstSettings;
+  if (settings && path === settings.path) {
+    delete page.__inboxFirstSettings;
+    if (!signal?.aborted && !settings.controller.signal.aborted) {
+      signal?.addEventListener('abort', () => settings.controller.abort(), { once: true });
+      return settings.response;
+    }
+  }
   const first = page.__inboxFirstList;
   if (first && path.startsWith('/api/inbox/threads?')) {
     delete page.__inboxFirstList;

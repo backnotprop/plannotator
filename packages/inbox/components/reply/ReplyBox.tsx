@@ -6,6 +6,7 @@
  */
 import type { ClipboardEvent, ComponentProps, ReactNode, RefObject } from 'react';
 import { ReplyBox as SharedReplyBox } from '@plannotator/ui/components/inbox-thread/reply/ReplyBox';
+import { LaterBox } from '../../compose/SendLater';
 import type { ComposeFile, useFileDrop } from '../../compose/ComposeFiles';
 import type { ReplyTextField } from '../../parts/ReplyTextField';
 import type { TakeBackNote } from '../../parts/TakeBackLines';
@@ -73,6 +74,8 @@ export interface ReplyBoxProps {
   tags: FieldProps['tags'];
   onChange: (text: string) => void;
   onFieldKeyDown: NonNullable<FieldProps['onKeyDown']>;
+  /** A plain Enter sends here (a coordinator's chat): a list open on a name being typed has a row active for it. */
+  enterPicks?: boolean;
   // Files.
   files: readonly ComposeFile[];
   onRemoveFile: (key: string) => void;
@@ -118,5 +121,9 @@ export interface ReplyBoxProps {
 
 export function ReplyBox({ sendWord, ...props }: ReplyBoxProps) {
   const textSize = useInboxTypeKey();
-  return <SharedReplyBox<ThreadMentions> {...props} parts={INBOX_REPLY_BOX_PARTS} textSize={textSize} words={sendWord ? { send: sendWord } : undefined} />;
+  return (
+    <LaterBox.Provider value={props.threadId}>
+      <SharedReplyBox<ThreadMentions> {...props} parts={INBOX_REPLY_BOX_PARTS} textSize={textSize} words={sendWord ? { send: sendWord } : undefined} />
+    </LaterBox.Provider>
+  );
 }

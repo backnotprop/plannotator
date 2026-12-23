@@ -17,15 +17,14 @@ export const AGENT_NEW_MESSAGE_LABEL = 'New message…';
  *   poll ages out;
  * - a session heard only over MCP (no poll, nothing that wakes it) is not live: the server lists it only while a
  *   thread of its waits on the person (`live: false`), and To leaves it out;
- * - on a linked machine, only while To lists that machine's sessions: launch is on here (`linked`; ComposeDialog reads
- *   other machines only then), and the machine is online with an Inbox that says whether launch is on there
- *   (useMachineLaunches `readable`).
+ * - on a linked machine, only while To lists that machine's sessions: it is online with an Inbox that says whether
+ *   launch is on there (useMachineLaunches `readable`), on or off, and whatever the switch here says.
  *
  * `machine`: the agent's machine, null when nothing is linked.
  */
-export function agentTakesNewMessage(agent: InboxAgent, machine: Pick<MachineView, 'self' | 'state' | 'launch'> | null, linked: boolean): boolean {
+export function agentTakesNewMessage(agent: InboxAgent, machine: Pick<MachineView, 'self' | 'state' | 'launch'> | null): boolean {
   if (!agent.live || agent.session.startsWith('launch:') || agent.project === null) return false;
   if (agent.launch?.run === 'stopped') return false;
   if (!machine || machine.self) return true;
-  return linked && machine.state === 'online' && (machine.launch === true || machine.launch === false);
+  return machine.state === 'online' && (machine.launch === true || machine.launch === false);
 }

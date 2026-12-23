@@ -9,7 +9,8 @@
  *    Mark read put it there, and its counts never showed (review of #2872).
  *  - Nothing otherwise: New (news, nothing asked) and Sent (the agent's turn, a Re-ask note waiting on it included).
  *
- * A done row's mark stands alone on screen (the owner, q-8e0e9490), but its name keeps why it is Quiet: "Done, read".
+ * A done row's mark stands alone on screen (the owner, q-8e0e9490), and its name is "Done": a read row simply looks
+ * read (the owner, 2026-12-16).
  *
  * Off (the default), the row draws its counts as before.
  */
@@ -27,18 +28,9 @@ export function rowStatus(row: Pick<InboxListRow, 'questions' | 'section' | 'res
   return row.questions.open > 0 ? 'waiting' : null;
 }
 
-/** Why a done row is Quiet, in the words its row would show without the mark: "archived", "read", "👍 Looks good". */
-function quietReason(row: InboxListRow): string | null {
-  if (inboxRowArchived(row)) return 'archived';
-  if (row.section !== 'quiet' || (row.read_at ?? null) === null) return null;
-  return row.ack ? `👍 ${row.ack.label}` : 'read';
-}
-
-/** The mark's name for a screen reader: its words, and on a done row why it is Quiet ("Done, read"). */
+/** The mark's name for a screen reader: its words. An archived row's "Archived" is in its words' cell (rowParts.tsx). */
 export function rowStatusName(row: InboxListRow): string | null {
-  const words = rowStatusWords(row);
-  const reason = rowStatus(row) === 'done' ? quietReason(row) : null;
-  return words && reason ? `${words}, ${reason}` : words;
+  return rowStatusWords(row);
 }
 
 /** The mark's name and tooltip: "Waiting on you: 1 question", "Waiting on you: 2 questions, 1 action item", "Done". */

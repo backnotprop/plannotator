@@ -8,7 +8,7 @@
  * (a write to its input, its end, calling it off, clearing the machine) are done in memory too, with what they promise:
  * a write's name is taken once. A turn runs until `codex.finish()`, or `turnMs` when given.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,9 @@ export interface FakeMachine {
   ttlSeconds: number | null;
   labels: Record<string, string>;
   procs: Map<number, Proc>;
+  /** Its home is filled (boat's `hydrated`), and when it last was. */
+  hydrated: boolean;
+  hydratedAt: string;
   /** The in-memory Codex's processes by their folder's name, and the write names taken (`codex`). */
   named?: Map<string, number>;
   taken?: Set<string>;
@@ -49,7 +52,13 @@ export interface FakeCodexTurn {
   steered: boolean;
 }
 
-export async function fakeBoat(options: { answer?: (command: string) => string; codex?: { turnMs?: number }; /** How long boat takes to answer each call (ms). */ delay?: (method: string, path: string) => number; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number } = {}) {
+/** The input file of what runs in a machine's home is gone, as boat has lost files. */
+export function loseInput(home: string): void {
+  const proc = join(home, ".plannotator/proc");
+  for (const name of readdirSync(proc)) rmSync(join(proc, name, "in"), { force: true });
+}
+
+export async function fakeBoat(options: { answer?: (command: string) => string; codex?: { turnMs?: number }; /** How long boat takes to answer each call (ms). */ delay?: (method: string, path: string) => number; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number; /** After a wake, how long until boat has filled its home again (`hydrated`). */ hydrateMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "fake-boat-"));
   const machines = new Map<string, FakeMachine>();
   const calls: { method: string; path: string; body: any }[] = [];
@@ -103,7 +112,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     const words = shellWords(command);
     if (words[0] !== "bash" || words[1] !== "-c") return null;
     // Clearing the machine (`endBoatProcesses`): everything of the Inbox's there ends.
-    if (words[2]?.includes('rm -rf "$HOME/.plannotator/proc"')) {
+    if (words[2]?.includes('for d in */; do')) {
       for (const p of m.procs.values()) if (!p.exit) p.kill();
       m.named?.clear();
       return { exitCode: 0, stdout: "" };
@@ -120,11 +129,12 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       if (!taken.has(write!)) (taken.add(write!), p.input(stdin));
       return { exitCode: 0, stdout: "" };
     }
-    if (script.includes('mkdir "$1" 2>/dev/null && exit 0')) return procOf(args[0])?.kill(), { exitCode: 0, stdout: "" };
+    if (script.includes('mkdir "$1" 2>/dev/null && {')) return procOf(args[0])?.kill(), { exitCode: 0, stdout: "" };
     if (script.includes('/reader")"')) return procOf(args[0])?.close?.(), { exitCode: 0, stdout: "" };
     return null;
   };
-  const env = (m: FakeMachine, extra: Record<string, string> = {}) => ({ PATH: options.path ?? process.env.PATH!, HOME: m.home, ...extra });
+  // Without this computer's own git settings: on a Mac they name the Keychain, which git on a machine would then read and write.
+  const env = (m: FakeMachine, extra: Record<string, string> = {}) => ({ PATH: options.path ?? process.env.PATH!, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1", ...extra });
 
   const spawn = (m: FakeMachine, command: string, extra?: Record<string, string>): number => {
     const id = ++proc;
@@ -186,7 +196,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       const id = `bx_${String(++made).padStart(8, "a")}`;
       const home = join(root, id);
       mkdirSync(home);
-      const m: FakeMachine = { home, state: "", ttlSeconds: body.ttlSeconds ?? 3600, labels: body.labels ?? {}, procs: new Map() };
+      const m: FakeMachine = { home, state: "", ttlSeconds: body.ttlSeconds ?? 3600, labels: body.labels ?? {}, procs: new Map(), hydrated: true, hydratedAt: new Date(clock()).toISOString() };
       machines.set(id, m);
       if (key) once.set(key, id);
       coming(m);
@@ -195,14 +205,14 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     if (path.startsWith("/sandboxes?")) {
       const query = new URLSearchParams(path.split("?")[1]);
       const [label, value] = (query.get("label") ?? "").split("=") as [string, string | undefined];
-      const all = [...machines].flatMap(([id, m]) => (!label || m.labels[label] === value ? [{ id, state: m.state }] : []));
+      const all = [...machines].flatMap(([id, m]) => (!label || m.labels[label] === value ? [{ id, state: m.state, ...(query.get("include")?.split(",").includes("cost") ? { cost: { since: "2026-12-01T00:00:00.000Z", seconds: 42_000, dollars: 0.42 } } : {}) }] : []));
       const at = Number(query.get("cursor") ?? 0);
       return Response.json({ sandboxes: all.slice(at, at + 200), pageInfo: { hasMore: at + 200 < all.length, nextCursor: String(at + 200) } });
     }
     const [, id, rest = ""] = /^\/sandboxes\/(\w+)(\/.*)?$/.exec(path) ?? [];
     const m = id ? machines.get(id) : undefined;
     if (!m) return refuse(404, "not_found");
-    if (!rest && method === "GET") return Response.json({ sandbox: { id, state: m.state } });
+    if (!rest && method === "GET") return Response.json({ sandbox: { id, state: m.state, hydrated: m.hydrated, hydratedAt: m.hydrated ? m.hydratedAt : null } });
     if (!rest && method === "PATCH") return (m.ttlSeconds = body.ttlSeconds), Response.json({ ok: true });
     if (!rest && method === "DELETE") {
       if (headers["X-Ascii-Confirm-Delete"] !== id) return refuse(409, "confirm");
@@ -216,9 +226,18 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       if (full) return full;
       signal(m, "SIGCONT");
       coming(m);
+      // Its home is filled again after it takes commands (`hydrateMs`).
+      if (options.hydrateMs) {
+        m.hydrated = false;
+        setTimeout(() => ((m.hydrated = true), (m.hydratedAt = new Date(clock()).toISOString())), options.hydrateMs);
+      } else m.hydratedAt = new Date(clock()).toISOString();
       return Response.json({ ok: true }, { status: 202 });
     }
     if (m.state !== "ready") return refuse(409, "not_running");
+    if (rest.startsWith("/metrics")) {
+      const current = { ts: Date.now(), cpuPct: 12.5, memPct: 31.2, diskPct: 18.4, ioPct: 0, memUsedMB: 2496, memTotalMB: 7940, diskUsedGB: 9.2, diskTotalGB: 50 };
+      return Response.json({ ok: true, type: "sandbox.metrics", range: "1h", series: [current], current, processes: [{ pid: 4121, name: "python3", cpuPercent: 48.1, memoryMB: 1930 }], deletedAt: null });
+    }
     if (rest === "/files/upload-url" || rest === "/files/download-url") return Response.json({ url: `${FILE_URL}${body.path}` });
     if (rest === "/commands" && body.detached) return Response.json({ success: true, processId: spawn(m, body.command, body.env) });
     if (rest === "/commands" && options.codex) {

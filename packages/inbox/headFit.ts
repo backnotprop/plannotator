@@ -4,12 +4,12 @@
  * sliver of the scrolled-away subject), with room for the subject (approval
  * "inbox-thread-header", 2026-11-02: the bar is ‹ Inbox, the subject,
  * Artifacts, Expand, ⋯; the read button and Snooze moved into ⋯, and their
- * room is the subject's).
+ * room is the subject's). A counted icon grows for its number; the fit measures the bar's real layout, so a wider
+ * icon is weighed as it is drawn.
  *
  * The header's icons keep their 44 px. When the row is short it gives way in
  * this order, trying each way in turn and keeping the first that fits:
  *   tight  the way back's end padding gets smaller
- *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too
  *   pane   the thread pane's header button leaves the bar for the ⋯ sheet (threadPane/PaneMenuItem.tsx): the bar is
  *          then the one it was before that button came, so every rule above holds as it did
  *   questions  the questions view's switch leaves the bar for the ⋯ sheet the same way (thread/QuestionsOnlyMenuItem.tsx),
@@ -34,19 +34,18 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** One way the header gives way. */
-export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'back';
+export type PhoneHeadStep = 'tight' | 'pane' | 'questions' | 'back';
 
 /**
- * The ways to try, best first, as the header's `data-fit` tokens: the count
- * goes, then the thread pane's button, then the questions switch, before the way back's label, which goes last.
+ * The ways to try, best first, as the header's `data-fit` tokens: the thread pane's button goes, then the questions
+ * switch, before the way back's label, which goes last.
  */
 export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
   [],
   ['tight'],
-  ['tight', 'count'],
-  ['tight', 'count', 'pane'],
-  ['tight', 'count', 'pane', 'questions'],
-  ['tight', 'count', 'pane', 'questions', 'back'],
+  ['tight', 'pane'],
+  ['tight', 'pane', 'questions'],
+  ['tight', 'pane', 'questions', 'back'],
 ];
 
 /**

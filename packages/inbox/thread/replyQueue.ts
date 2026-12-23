@@ -14,7 +14,15 @@ export function queueReply(thread: string, post: () => Promise<void>) {
   return tail;
 }
 
+/** What else goes with each Send that leaves a thread's own box (the coordinator's chat: its cards' picks, CoordinatorScreen.tsx). */
+const alsoSends = new Map<string, () => void>();
+export function sendAlongWith(thread: string, run: () => void): () => void {
+  alsoSends.set(thread, run);
+  return () => { if (alsoSends.get(thread) === run) alsoSends.delete(thread); };
+}
+
 export function beginReply(thread: string, finish: () => void) {
+  alsoSends.get(thread)?.();
   let release!: () => void;
   const first = new Promise<void>(resolve => { release = resolve; });
   void queueReply(thread, () => first);

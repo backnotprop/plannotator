@@ -1,11 +1,12 @@
 /**
  * Ship it on a thread: the person approves and the agent gets it shipped (usually merged), whatever the thread is
- * about. One press in the thread's foot (or New message's Ship it) sends the agent `SHIP_IT_INSTRUCTION` as the
+ * about. `/ship` in the reply box (or at the start of New message's words) sends the agent `SHIP_IT_INSTRUCTION` as the
  * person's reply and sets `ship_it` on the root; the Inbox then reminds that session every `SHIP_IT_REMIND_MS` until it
  * says, with `thread_pulls` `ship`, that it shipped (`merged`: the thread is archived) or that it is stuck (the thread
  * waits on the person). Server: packages/server/inbox-ship-it.ts. Every word an agent reads: inbox-ship-words.ts.
  * Pure, for the server, the window and the tests.
  */
+import { isPersonAuthor } from "./inbox-author";
 import { inboxSectionWaitsOnPerson, inboxRowArchived, isInboxNote, type InboxListRow, type InboxMessage, type InboxSectionId, type InboxShipIt } from "./inbox-types";
 
 /**
@@ -24,17 +25,6 @@ export const shipItNoteOf = (threadId: string): string => `ship-it:${threadId}`;
 /** A Ship it note (a reminder, or the line saying it is off), not a pull request ship's. */
 export const isShipItNote = (message: { ship_note?: { ship: string } | null }): boolean => !!message.ship_note?.ship.startsWith("ship-it:");
 
-/**
- * A saved reaction that means Ship it: one the person named "Ship it", or 🚢 with no name. Saved reactions are the
- * person's own (only 👍 is built in), so the name is its identity. Reacting with it ships the thread as the button does
- * (server inbox.ts, the ack route), and its own words are never sent (store `settleAcks`, `not_sent: "shipping"`).
- */
-export function isShipItReaction(reaction: { emoji: string; label?: string; skill?: string } | null | undefined): boolean {
-  if (!reaction || reaction.skill) return false;
-  const label = reaction.label?.trim().replace(/[.!]+$/, "").replace(/\s+/g, " ").toLowerCase();
-  return label ? label === "ship it" : reaction.emoji.replace(/️/g, "") === "🚢";
-}
-
 /** Ship it is on: pressed, not turned off, not shipped yet. */
 export function shipItOn(shipIt: InboxShipIt | null | undefined): shipIt is InboxShipIt {
   return !!shipIt && !shipIt.shipped;
@@ -46,7 +36,7 @@ type Said = Pick<InboxMessage, "author" | "created_at"> & Parameters<typeof isIn
 export function shipItWaiting(shipIt: InboxShipIt | null | undefined, messages: readonly Said[]): boolean {
   const stuck = shipItOn(shipIt) ? shipIt.stuck : null;
   if (!stuck) return false;
-  return !messages.some((m) => m.author.kind === "person" && !isInboxNote(m) && m.created_at > stuck.at);
+  return !messages.some((m) => isPersonAuthor(m.author) && !isInboxNote(m) && m.created_at > stuck.at);
 }
 
 /**

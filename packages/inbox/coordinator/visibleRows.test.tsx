@@ -176,12 +176,11 @@ function line(i: number): CoordinatorLine {
   };
 }
 
-test.if(hasDom)('the coordinator points at a thread far down: its row is drawn and scrolled to; an ask on a thread out of view steps the others back', async () => {
+test.if(hasDom)('the coordinator points at a thread far down: its row is drawn and scrolled to', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const lines = Array.from({ length: 400 }, (_, i) => line(i));
   const coordinator: InboxCoordinator = {
     id: 'coo_1', thread_id: 'msg_chat', name: 'Desk', created_at: at, managed: lines.map((l) => l.entry), activity: [],
-    asks: [{ key: 'far', message_id: 'msg_1', name: 'Far one', state: 'open', threads: ['msg_200'] }] as unknown as InboxCoordinator['asks'],
   };
   const all = { lines, groups: [{ group: 'working' as const, lines }], byId: new Map(lines.map((l) => [l.id, l])) };
   const went: (string | null)[] = [];
@@ -190,14 +189,6 @@ test.if(hasDom)('the coordinator points at a thread far down: its row is drawn a
   await draw(panel());
   const worker = (i: number) => host!.querySelector(`[data-co-row="msg_${i}"]`);
   expect(worker(300)).toBeNull();
-
-  const ask = host!.querySelector<HTMLElement>('[data-co-ask="far"]')!;
-  const side = host!.querySelector('[data-coordinator-list]')!;
-  await act(async () => void ask.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(worker(200)).toBeNull();
-  expect(side.hasAttribute('data-co-ask-links')).toBe(true);
-  await scrollTo(200 * ROW);
-  expect(worker(200)!.hasAttribute('data-co-linked')).toBe(true);
 
   await draw(panel({ thread_id: 'msg_300', at: new Date().toISOString() } as InboxCoordinator['pointed']));
   await act(async () => void (await new Promise((done) => requestAnimationFrame(done))));
@@ -242,4 +233,19 @@ test.if(hasDom)("a worker's new step count shows at once in view, and on a row o
   await settle();
   expect([count(300), count(301)]).toEqual(['1/2', '0/2']);
   expect(reads.slice(1)).toEqual(['/api/inbox/threads/msg_300/steps']);
+});
+
+test.if(hasDom)('Review draws a slice of 1,000 results and opens work without asking for approval', async () => {
+  const { ReviewWall } = await import('./ReviewWall');
+  const tile = (id: string) => ({ id, title: id, views: [] });
+  let opened = '';
+  await draw(<ReviewWall waiting={[tile('waiting')]} other={[tile('not-picked')]} seen={[]}
+    fresh={[tile('not-merged'), ...ids(999).map(tile)]} open={id => { opened = id; }} />);
+  const buttons = () => host!.querySelectorAll<HTMLButtonElement>('[data-review-tile]');
+  expect(buttons().length).toBeLessThan(150);
+  await scrollTo(250 * ROW);
+  const middle = host!.querySelector<HTMLButtonElement>('[data-review-tile=r500]')!;
+  act(() => middle.click());
+  expect(opened).toBe('r500');
+  expect(host!.querySelector('.ib-review-all')).toBeNull();
 });

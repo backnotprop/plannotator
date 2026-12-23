@@ -806,6 +806,11 @@ export function AgentsSettings({
                 {notOrcaNames.length > 0 ? `; ${listWords(notOrcaNames)} always ${notOrcaNames.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
               </span>
             )}
+            {offersBoat && !inRex && !inT3 && !inOrca && (
+              <span className="block" data-launch-start-in-boat="">
+                On boat, each new agent runs on a machine of its own on your boat account. {listWords((launchState.boat_agents ?? []).map(hostLabel))} can start there; the others start in the background.
+              </span>
+            )}
           </>
         }
         // Orca's states to act on: each its own warning line (closed, not on this computer, too old).
@@ -829,8 +834,8 @@ export function AgentsSettings({
       setLaunchBusy(false);
     }
   };
-  // One switch for every agent New message starts (Claude Code's own mode and bypass notes, each marked as its own).
-  // Never set and on only because Claude Code follows the person's own bypass setup (`follows`): the others ask first.
+  const launchNames = launchState?.supported_agents ? listWords(launchState.supported_agents.map(hostLabel))
+    : 'Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI and Droid';
   const fullRow = launchState?.enabled ? (
     <Row
       k="Start new sessions with full permissions"
@@ -869,14 +874,12 @@ export function AgentsSettings({
       r={<Switch on={launchState.full_permissions} label="Start new sessions with full permissions" busy={launchBusy} onClick={() => void toggleFull()} />}
     />
   ) : null;
-  // Windows (`unsupported`): no switch; launch there is config.json only. Turned on there, it keeps its full
-  // permissions switch all the same.
   const enabledRow = launchState && !launchState.unsupported ? (
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
         k="Start agents from New message"
-        v="Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity and Muse Code"
-        sub="New message can start Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity or Muse Code in a folder you pick. Turn off to only message sessions that are already running."
+        v={launchNames}
+        sub={`New message can start ${launchState.supported_agents ? launchNames : 'Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity, Muse Code, Grok Build, Kiro, Copilot CLI, Devin CLI or Droid'} in a folder you pick. Turn off to only message sessions that are already running.`}
         data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
         r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
       />

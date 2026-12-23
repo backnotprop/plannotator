@@ -18,6 +18,7 @@ import type { ZoomClear } from './imageZoom';
 const hasDom = typeof document !== 'undefined';
 const { ImageZoomStage } = (hasDom ? await import('./ImageZoomStage') : {}) as typeof import('./ImageZoomStage');
 type ZoomMode = import('./ImageZoomStage').ZoomMode;
+type ZoomDraw = import('./ImageZoomStage').ZoomDraw;
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -35,7 +36,7 @@ afterEach(async () => {
 const CLEAR: ZoomClear = { top: 100, bottom: 200 };
 const CLEAR_BOTTOM = 600 - 200;
 
-function Stage({ start, clear, onMode, fitAxis }: { start: ZoomMode; clear?: ZoomClear; onMode?: (mode: ZoomMode) => void; fitAxis?: 'width' }) {
+function Stage({ start, clear, onMode, fitAxis, onDraw }: { start: ZoomMode; clear?: ZoomClear; onMode?: (mode: ZoomMode) => void; fitAxis?: 'width'; onDraw?: (draw: ZoomDraw) => void }) {
   const [mode, setMode] = React.useState<ZoomMode>(start);
   return (
     <ImageZoomStage
@@ -50,16 +51,18 @@ function Stage({ start, clear, onMode, fitAxis }: { start: ZoomMode; clear?: Zoo
       padding={0}
       clear={clear}
       fitAxis={fitAxis}
+      drawing={!!onDraw}
+      onDraw={onDraw}
     />
   );
 }
 
-async function mount(start: ZoomMode, clear: ZoomClear | undefined, width = 2000, height = 1000, fitAxis?: 'width') {
+async function mount(start: ZoomMode, clear: ZoomClear | undefined, width = 2000, height = 1000, fitAxis?: 'width', onDraw?: (draw: ZoomDraw) => void) {
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
-    root.render(<Stage start={start} clear={clear} fitAxis={fitAxis} />);
+    root.render(<Stage start={start} clear={clear} fitAxis={fitAxis} onDraw={onDraw} />);
   });
   const img = host.querySelector<HTMLImageElement>('[data-lightbox-image]')!;
   const stage = img.parentElement as HTMLElement;
@@ -213,4 +216,38 @@ describe.if(hasDom)('the stage keeps clear of the rows a host floats things over
     await panBy(stage, 0, 5000);
     expect(view(img).y).toBe(0);
   });
+});
+
+describe.if(hasDom)('Box: a box starts on the picture and stays inside it, under the rows too', () => {
+  async function drag(stage: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }, pointerType: string) {
+    await pointer(stage, 'pointerdown', 1, from.x, from.y, pointerType);
+    for (let i = 1; i <= 4; i++) await pointer(stage, 'pointermove', 1, from.x + ((to.x - from.x) * i) / 4, from.y + ((to.y - from.y) * i) / 4, pointerType);
+    await pointer(stage, 'pointerup', 1, to.x, to.y, pointerType);
+  }
+  const inside = (box: { x: number; y: number; w: number; h: number }, width: number, height: number) => box.x >= 0 && box.y >= 0 && box.x + box.w <= width && box.y + box.h <= height;
+
+  for (const pointerType of ['touch', 'mouse'])
+    test(`${pointerType}: at its own size and zoomed in, a press beside the picture draws nothing and a drag off it ends at its edges`, async () => {
+      const draws: ZoomDraw[] = [];
+      // A 400 × 200 picture at its own size, centred in the 1000 × 300 between the rows: empty stage all round it.
+      const { stage, img } = await mount('actual', CLEAR, 400, 200, undefined, (draw) => draws.push(draw));
+      const at = view(img);
+      expect(at).toEqual({ x: 300, y: CLEAR.top + 50, scale: 1 });
+      await drag(stage, { x: 100, y: at.y - 20 }, { x: 500, y: at.y + 100 }, pointerType);
+      expect(draws.filter((d) => d.box)).toEqual([]);
+      await drag(stage, { x: at.x + 100, y: at.y + 50 }, { x: at.x + 900, y: at.y + 500 }, pointerType);
+      expect(draws.at(-1)).toEqual({ box: { x: 100, y: 50, w: 300, h: 150 }, phase: 'end' });
+
+      for (let i = 0; i < 3; i++) await ctrlWheel(stage, -120, 500, 250);
+      const zoomed = view(img);
+      expect(zoomed.scale).toBeGreaterThan(1);
+      const start = { x: (500 - zoomed.x) / zoomed.scale, y: (250 - zoomed.y) / zoomed.scale };
+      await drag(stage, { x: 500, y: 250 }, { x: -400, y: -400 }, pointerType);
+      const end = draws.at(-1)!;
+      expect(end.phase).toBe('end');
+      expect(end.box).toEqual({ x: 0, y: 0, w: Math.ceil(start.x), h: Math.ceil(start.y) });
+      expect(inside(end.box!, 400, 200)).toBe(true);
+      await drag(stage, { x: 500, y: 250 }, { x: 2000, y: 2000 }, pointerType);
+      expect(draws.at(-1)!.box).toEqual({ x: Math.floor(start.x), y: Math.floor(start.y), w: 400 - Math.floor(start.x), h: 200 - Math.floor(start.y) });
+    });
 });

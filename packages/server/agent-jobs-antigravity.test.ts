@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
-import { ACP_REVIEW_CANCEL_GRACE_MS, ACP_REVIEW_SIGNED_OUT, acpCommandOf, acpReviewPermission, startAcpReview } from "./acp-review";
+import { ACP_REVIEW_CANCEL_GRACE_MS, ACP_REVIEW_SIGNED_OUT, acpCommandOf, acpReviewPermission, startAcpReview, withMacosSandboxGitPath } from "./acp-review";
 import { createAgentJobHandler, type AgentJobInfo } from "./agent-jobs";
 import {
   buildMarkerCommand,
@@ -22,6 +22,8 @@ import {
   reduceMarkerStream,
   type MarkerReviewOutput,
 } from "./marker-review";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const posix = process.platform !== "win32";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-agy-review-")));
@@ -288,6 +290,22 @@ describe.if(posix)("Antigravity review agent", () => {
     expect(done.status).toBe("done");
     const answers = fake.answers().filter((a) => a.method === "session/request_permission").map((a) => (a.result as { outcome: { optionId?: string } }).outcome.optionId);
     expect(answers).toEqual(["deny", "deny", "deny", "allow", "deny", "allow"]);
+  });
+
+  test("a refusal that ends agy's turn does not end the review: it goes on without that call and its findings arrive", async () => {
+    const nonce = makeMarkerNonce();
+    useFake({
+      reply: replyFor(nonce),
+      stopsAtRefusal: true,
+      askTools: [{ kind: "execute", title: "ls -la", rawInput: { CommandLine: "ls -la", WaitMsBeforeAsync: 5000, toolSummary: "List files" } }],
+    });
+    const results = new Map<string, MarkerReviewOutput | null>();
+    const h = handler(nonce, results);
+    const job = await launch(h);
+    expect((await terminal(h, job.id)).status).toBe("done");
+    expect(results.get(job.id)?.findings.length).toBe(2);
+    expect(fake.promptTexts().length).toBe(2);
+    expect(fake.promptTexts()[1]).toContain("ls -la");
   });
 
   const RAN_UNASKED = "[session] Antigravity ran a command without asking; its own settings allowed it.";
@@ -576,8 +594,10 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     expect(lines.join("\n")).not.toContain("VALUE-CANARY");
     // Fields that cannot change what runs are passed over.
     lines = [];
-    expect(await ask("execute", { CommandLine: "git status", Cwd: dir, SafeToAutoRun: true, WaitMsBeforeAsync: 500, Blocking: true, description: "Check status", timeout: 30 })).toBe(true);
+    expect(await ask("execute", { CommandLine: "git status", Cwd: dir, SafeToAutoRun: true, WaitMsBeforeAsync: 500, NotificationTimeoutSeconds: 60, IsDaemon: false, toolSummary: "Check git status", Blocking: true, description: "Check status", timeout: 30 })).toBe(true);
     expect(lines).toEqual([]);
+    // Daemon processes are never allowed in a review.
+    expect(await ask("execute", { CommandLine: "git status", IsDaemon: true, toolSummary: "Daemon" })).toBe(false);
   });
 
   test("wc counts only files inside the folder, symlinks resolved", async () => {
@@ -591,6 +611,7 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     expect(await ask("read", { path: join(dir, "src", "ledger.ts") })).toBe(true);
     expect(await ask("read", { file_path: "src/ledger.ts" })).toBe(true);
     expect(await ask("read", { AbsolutePath: join(dir, "src", "ledger.ts"), StartLine: 1, EndLine: 20 })).toBe(true);
+    expect(await ask("read", { Path: join(dir, "src", "ledger.ts"), StartLine: 1, EndLine: 20 })).toBe(true);
     expect(await ask("read", { uri: `file://${join(dir, "src", "ledger.ts")}` })).toBe(true);
     expect(await ask("search", { SearchPath: dir, Query: "total", Includes: ["*.ts"] })).toBe(true);
     expect(await ask("search", { DirectoryPath: join(dir, "src") })).toBe(true);
@@ -601,6 +622,7 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     const declined: unknown[] = [
       { path: `${dir}/src/../../outside-gate.txt` },
       { path: join(root, "outside-gate.txt") },
+      { Path: join(root, "outside-gate.txt") },
       { TargetFile: "/etc/hosts" },
       { path: join(dir, "src", "file-link") },
       { SearchDirectory: join(dir, "src", "out-link") },
@@ -614,7 +636,7 @@ describe.if(posix)("acp-review: the whole request is judged, inside the reviewed
     for (const rawInput of declined) expect([rawInput, await ask("read", rawInput)]).toEqual([rawInput, false]);
     expect(await ask("search")).toBe(false);
     expect(lines.length).toBe(declined.length + 1);
-    expect(lines[6]).toContain("Query");
+    expect(lines[7]).toContain("Query");
     expect(lines.join("\n")).not.toContain("outside-gate");
     expect(lines.join("\n")).not.toContain("example.test");
   });
@@ -695,5 +717,39 @@ describe.if(posix)("acp-review: the review job's environment", () => {
     const text = JSON.stringify(agy);
     for (const secret of ["bridge-canary-token", "pn-canary"]) expect(text).not.toContain(secret);
     expect(Object.keys(agy).filter((k) => /^PLANNOTATOR_(SESSION_BRIDGE|HOST_REVIEW|HOST_RESULT|HOST_MESSAGES)/.test(k))).toEqual([]);
+  });
+
+  // Plannotator run from a command inside an Antigravity session: the review's agy
+  // must not reach the parent's language server with its address and token.
+  test("agy gets none of an enclosing Antigravity session's variables; the person's own ANTIGRAVITY_* stay", async () => {
+    set("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:43210");
+    set("ANTIGRAVITY_CSRF_TOKEN", "parent-secret");
+    set("ANTIGRAVITY_CONVERSATION_ID", "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b");
+    set("ANTIGRAVITY_USER_CUSTOM", "keep-me");
+    const nonce = makeMarkerNonce();
+    useFake({ configOptions: [MODELS], reply: replyFor(nonce), recordEnv: true });
+    const h = handler(nonce, new Map());
+    expect((await choices(h)).status).toBe(200);
+    expect((await terminal(h, (await launch(h)).id)).status).toBe("done");
+    const starts = fake.starts();
+    expect(starts.length).toBe(2);
+    for (const { env } of starts) {
+      expect([env.ANTIGRAVITY_LS_ADDRESS, env.ANTIGRAVITY_CSRF_TOKEN, env.ANTIGRAVITY_CONVERSATION_ID]).toEqual([undefined, undefined, undefined]);
+      expect(env.ANTIGRAVITY_USER_CUSTOM).toBe("keep-me");
+    }
+  });
+
+  test("withMacosSandboxGitPath inserts CommandLineTools before /usr/bin only when no earlier git exists on darwin", () => {
+    const clt = "/Library/Developer/CommandLineTools/usr/bin";
+    const cltOnly = (p: string) => p === `${clt}/git`;
+    expect(withMacosSandboxGitPath({ PATH: "/opt/homebrew/bin:/usr/bin:/bin" }, { platform: "darwin", exists: cltOnly }).PATH)
+      .toBe(`/opt/homebrew/bin:${clt}:/usr/bin:/bin`);
+    // Earlier Homebrew git wins untouched.
+    const brewGit = (p: string) => p === "/opt/homebrew/bin/git" || p === `${clt}/git`;
+    expect(withMacosSandboxGitPath({ PATH: "/opt/homebrew/bin:/usr/bin:/bin" }, { platform: "darwin", exists: brewGit }).PATH)
+      .toBe("/opt/homebrew/bin:/usr/bin:/bin");
+    // Non-darwin platforms stay untouched.
+    expect(withMacosSandboxGitPath({ PATH: "/usr/bin:/bin" }, { platform: "linux", exists: cltOnly }).PATH)
+      .toBe("/usr/bin:/bin");
   });
 });

@@ -27,10 +27,11 @@
  */
 
 import type { InboxAttachment, InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { isInboxAnnotatableKind } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, isInboxAnnotatableKind, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxArtifactEditions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
 import { agentName, whenTime } from './format';
+import { artifactEnds } from './data/artifactMarks';
 
 /** Who sent the message an artifact came in, and when, in the window's words. */
 interface ArtifactOrigin {
@@ -111,10 +112,10 @@ export function originOf(message: Pick<InboxMessageWire, 'id' | 'author' | 'crea
 const origins = new WeakMap<object, { day: string; origin: ArtifactOrigin }>();
 
 function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at'>): ArtifactOrigin {
-  const fromPerson = message.author.kind === 'person';
+  const fromPerson = isPersonAuthor(message.author);
   return {
     messageId: message.id,
-    sender: fromPerson ? 'You' : agentName(message.author),
+    sender: fromPerson ? 'You' : message.author.kind === 'agent' ? agentName(message.author) : inboxAuthorShownName(message.author),
     sentAt: whenTime(message.created_at),
     at: message.created_at,
     fromPerson,
@@ -145,25 +146,32 @@ export function threadArtifacts(
 ): Artifact[] {
   const out: Artifact[] = [];
   const placed = new Set<string>();
+  // Index once in tile order. A long thread can have hundreds of files across thousands of messages.
+  const imagesByMessage = filesByMessage(inlineImages);
+  const attachmentsByMessage = filesByMessage(attachments);
   for (const message of messages) {
+    const images = imagesByMessage.get(message.id);
+    const attached = attachmentsByMessage.get(message.id);
+    const blocks = inboxHtmlBlocksOf(message);
+    if (!images && !attached && !message.guide && !blocks.length) continue;
     const named = nameOf(message);
     const origin = () => (named === null ? originOf(message) : { ...originOf(message), sender: named });
     const files: FileArtifact[] = [];
-    for (const image of inlineImages) {
-      if (image.message_id !== message.id || placed.has(image.id)) continue;
+    for (const image of images ?? []) {
+      if (placed.has(image.id)) continue;
       placed.add(image.id);
       files.push({ type: 'file', ...origin(), attachment: image, inline: true, alsoIds: [] });
     }
     // The live html blocks of an agent's text, after its pictures (the store's order: core inboxThreadArtifactRefs).
     const pages: HtmlArtifact[] = [];
-    for (const block of inboxHtmlBlocksOf(message)) {
+    for (const block of blocks) {
       const key = inboxHtmlArtifactKey(message.id, block.hash);
       if (placed.has(key)) continue;
       placed.add(key);
       pages.push({ type: 'html', ...origin(), key, title: block.title, size: block.size, source: block.content });
     }
-    for (const attachment of attachments) {
-      if (attachment.message_id !== message.id || placed.has(attachment.id)) continue;
+    for (const attachment of attached ?? []) {
+      if (placed.has(attachment.id)) continue;
       placed.add(attachment.id);
       // Shown in the text AND attached: the same file on disk, in the same message.
       const twin = files.find((f) => f.inline && f.attachment.path === attachment.path);
@@ -189,13 +197,23 @@ export function threadArtifacts(
   const authors = new Map(messages.map((message) => [message.id, message.author]));
   // A diagram's revisions and a file attached again are one artifact, the newest send (core inboxArtifactEditions).
   const revisions = inboxArtifactEditions(out.flatMap((item) => item.type === 'file'
-    ? [{ attachment: item.attachment, author: authors.get(item.messageId), inline: item.inline }] : []));
+    ? [{ attachment: item.attachment, author: authors.get(item.messageId), inline: item.inline }] : []), artifactEnds(messages[0]?.thread_id));
   return out.flatMap((item): Artifact[] => {
     if (item.type !== 'file') return [item];
     const family = revisions.get(item.attachment.id);
     if (!family) return [item];
     return item.attachment.id === family.at(-1) ? [{ ...item, previousEditions: family.slice(0, -1) }] : [];
   });
+}
+
+function filesByMessage(files: readonly InboxAttachmentState[]) {
+  const byMessage = new Map<string, InboxAttachmentState[]>();
+  for (const file of files) {
+    const row = byMessage.get(file.message_id);
+    if (row) row.push(file);
+    else byMessage.set(file.message_id, [file]);
+  }
+  return byMessage;
 }
 
 const linkAttachments = new WeakMap<readonly InboxMessageWire[], readonly InboxAttachment[]>();

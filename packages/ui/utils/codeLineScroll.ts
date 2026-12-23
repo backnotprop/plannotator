@@ -106,6 +106,34 @@ function parentAcross(node: Element): HTMLElement | null {
   return typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null;
 }
 
+/** The nearest ancestor of `row` (across Pierre's shadow root) that scrolls vertically, if any. */
+function verticalScroller(row: HTMLElement): HTMLElement | null {
+  for (let node = parentAcross(row); node; node = parentAcross(node)) {
+    if (node.scrollHeight > node.clientHeight && /(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return null;
+}
+
+/**
+ * Call `onReady` for code line `row` now, and once more if its file only becomes a box that scrolls later, on the
+ * layout that makes it one (WebKit sometimes lays a freshly drawn file out unstyled for a frame, its host as tall as
+ * the file: a line placed then is lost when the file's own scroller appears at its top). A file that never scrolls
+ * itself is placed by the first call. Returns a function that stops waiting.
+ */
+export function whenCodeLineScrolls(row: HTMLElement, onReady: (row: HTMLElement) => void): () => void {
+  onReady(row);
+  const root = row.getRootNode();
+  const host = typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot ? root.host : null;
+  if (verticalScroller(row) || !host || typeof ResizeObserver === 'undefined') return () => {};
+  const observer = new ResizeObserver(() => {
+    if (!row.isConnected || !verticalScroller(row)) return;
+    observer.disconnect();
+    onReady(row);
+  });
+  observer.observe(host);
+  return () => observer.disconnect();
+}
+
 /**
  * Bring a code line to the middle of the view, vertically only. `scrollIntoView` alone also slides a line wider than
  * the view sideways (by the gutter's width), even in a short file with nothing to scroll down. The nearest ancestor

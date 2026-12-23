@@ -109,6 +109,8 @@ test.skipIf(!hasDom)('local and linked step events update only the named worker,
   const reads: string[] = [];
   let next = 'Check pagination';
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    // The panel's artifacts strip reads on its own (ArtifactStrip.tsx); these tests count the steps reads.
+    if (String(input).includes('/artifacts?')) return Response.json({ artifacts: [] });
     reads.push(String(input));
     if (!String(input).endsWith('/steps')) return Response.json({ cursor: 1, thread: { thread_id: PAGE.id, messages: [] } });
     return Response.json({ on: true, steps: [{ ...STEPS[0], steps: [
@@ -189,7 +191,7 @@ test.skipIf(!hasDom)('a hidden panel catches up once and a late reply cannot res
     host={host} phone compact visible={visible} lines={linesOf(LINES)} target={null} show={() => {}}
     onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />;
   const replies: ((answer: Response) => void)[] = [];
-  globalThis.fetch = Object.assign(() => new Promise<Response>((resolve) => replies.push(resolve)), { preconnect: realFetch.preconnect });
+  globalThis.fetch = Object.assign((input: RequestInfo | URL) => (String(input).includes('/artifacts?') ? Promise.resolve(Response.json({ artifacts: [] })) : new Promise<Response>((resolve) => replies.push(resolve))), { preconnect: realFetch.preconnect });
   await render(dock(false));
   await act(async () => {
     stepsBus.emit('*');
@@ -359,6 +361,15 @@ test.skipIf(!hasDom)('a worker without steps or questions still opens in place a
   expect(opened).toEqual([QUIET.id]);
 });
 
+test.skipIf(!hasDom)('the row\'s arrow opens the thread without opening the row\'s details', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const opened: string[] = [];
+  await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([QUIET])} onOpen={(t) => opened.push(t)} />);
+  await act(async () => li(QUIET.id).querySelector<HTMLButtonElement>('button[title="Open thread"]')!.click());
+  expect(opened).toEqual([QUIET.id]);
+  expect(peek(QUIET.id)).toBeNull();
+});
+
 test.skipIf(!hasDom)('finishing the last step keeps focus on the same row and leaves its actions available', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
@@ -383,6 +394,7 @@ test.skipIf(!hasDom)('a row\'s drop-down shows only its open question, never ans
   const reads: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
+    if (path.includes('/artifacts?')) return Response.json({ artifacts: [] });
     reads.push(path);
     if (path.includes('/steps')) return Response.json({ on: true, steps: [] });
     const questions = [
@@ -422,10 +434,10 @@ test.skipIf(!hasDom)('a row\'s drop-down shows only its open question, never ans
   await act(async () => list.click());
   expect(rowButton(done.id)?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => openThread(done.id).click());
-  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(1);
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"]):not([data-key="context"])')).toHaveLength(1);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Completed worker"]')!.click());
   expect(list.getAttribute('aria-selected')).toBe('true');
-  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(0);
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"]):not([data-key="context"])')).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering a tab does not read new arrivals', async () => {
@@ -500,6 +512,45 @@ test.skipIf(!hasDom)('each queued question opens its own card and the worker kee
   expectFocusOn(thread, 'open thread when Decision mode becomes unavailable');
   expect(document.querySelector('[data-co-decide]')).toBeNull();
   expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
+});
+
+test.skipIf(!hasDom)("a waiting action item's words in the opened row open Decide on it; a question's own words do too, and neither does without Decision mode", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const { WorkerHistory } = await import('./CoordinatorWorker');
+  const worker = line('msg_act', 'Second account', { open: 2, actions: 1, prompt: 'Sign in with the spare account', section: 'waiting' });
+  const records = [
+    { message_id: 'msg_ask', key: 'a-1', prompt: 'Sign in with the spare account', kind: 'action', state: 'open' },
+    { message_id: 'msg_ask', key: 'q-1', prompt: 'Which account?', kind: 'single', state: 'open' },
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/steps')
+    ? Response.json({ on: true, steps: [] })
+    : Response.json({ cursor: 1, thread: { thread_id: worker.id, messages: [{ id: 'msg_ask', author: { kind: 'agent' }, questions: records }] } })) as typeof fetch;
+  const decided: [string, string | undefined, boolean][] = [];
+  const opened: unknown[] = [];
+  const decide = {
+    watch: () => () => {},
+    available: () => true,
+    open: (thread: string, id?: string, opener?: HTMLElement) => { decided.push([thread, id, opener?.isConnected === true]); },
+  };
+  const draw = (on: boolean) => <CoordinatorList coordinator={coordinator()} onOpen={() => {}}
+    lines={{ ...linesOf([worker]), groups: [{ group: 'needs_you', lines: [worker] }] }}
+    history={(l) => <WorkerHistory line={l} visible open={(t) => opened.push(t)} decide={on ? decide : undefined} />} />;
+  await render(draw(true));
+  await act(async () => rowButton(worker.id)!.click());
+  await settle();
+  const words = peek(worker.id)!.querySelector<HTMLButtonElement>('button.ib-co-reason')!;
+  expect(words.textContent).toBe('Sign in with the spare account');
+  await act(async () => words.click());
+  await act(async () => peek(worker.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!.click());
+  expect(decided).toEqual([[worker.id, 'msg_ask/a-1', true], [worker.id, 'msg_ask/q-1', true]]);
+  expect(opened).toEqual([]);
+  // The row itself only opens and closes.
+  expect(rowButton(worker.id)!.getAttribute('aria-expanded')).toBe('true');
+  await rerender(draw(false));
+  expect(peek(worker.id)!.querySelector('button.ib-co-reason')).toBeNull();
+  expect(peek(worker.id)!.querySelector('div.ib-co-reason')!.textContent).toBe('Sign in with the spare account');
+  await act(async () => peek(worker.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!.click());
+  expect(opened).toEqual([{ id: worker.id, messageId: 'msg_ask', questionKey: 'q-1' }]);
 });
 
 test.skipIf(!hasDom)('Done reads as Working and In review: no chevron before it, folded at first, a press on the heading opens and closes it', async () => {
@@ -591,6 +642,35 @@ test.skipIf(!hasDom)('a launched worker on a linked computer keeps the same name
   expect(boat!.textContent).toBe(plain!.textContent);
   expect(boat!.title).toBe(plain!.title);
   expect(boat!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('a long dock reserves its place on the first frame and keeps steps received before the rows mount', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { createStepsBus } = await import('../steps/useThreadSteps');
+  const stepsBus = createStepsBus();
+  const lines = linesOf([LEDGER, ...Array.from({ length: 1000 }, (_, i) => line('msg_' + i, 'Worker ' + i, {}))]);
+  const c = { ...coordinator(), managed: lines.lines.map(l => l.entry) };
+  const reads = watch();
+  const frames: FrameRequestCallback[] = [];
+  const request = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  const paint = () => act(async () => { for (const callback of frames.splice(0)) callback(performance.now()); });
+  try {
+    await render(<CoordinatorTabs coordinator={c} thread={{ thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread}
+      host={{ stepsBus } as import('../thread/slotHost').ThreadSlotHost} phone={false} compact={false} visible lines={lines} target={null} show={() => {}}
+      onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />);
+    const dock = document.querySelector('.ib-co-dock');
+    expect(dock).not.toBeNull();
+    expect(rowButton(LEDGER.id)).toBeNull();
+    await act(async () => stepsBus.emit(LEDGER.id));
+    await paint();
+    await settle();
+    expect(document.querySelector('.ib-co-dock')).toBe(dock);
+    expect(rowButton(LEDGER.id)?.textContent).toContain('2/4');
+    expect(reads.steps()).toEqual(['/api/inbox/threads/msg_ledger/steps']);
+  } finally {
+    globalThis.requestAnimationFrame = request;
+  }
 });
 
 test.skipIf(!hasDom)('only the open worker spells out its run location, with cloud taking precedence over the original computer', async () => {

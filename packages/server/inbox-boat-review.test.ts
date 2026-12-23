@@ -6,6 +6,8 @@ import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
 import { startBoatProcess } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const ends: (() => void)[] = [];
 afterEach(() => {

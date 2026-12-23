@@ -17,6 +17,8 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_PLACE_POLL_FIELD
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 const tailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
@@ -165,6 +167,26 @@ describe("a coordinator and an agent on the other linked computer", () => {
       expect((await command(here, { verb: "close", thread: asks })).json.code).toBe("agent_waits_on_person");
       expect([here.ended, there.ended]).toEqual([[], []]);
       for (const [m, id] of [[here, asks], [there, own]] as const) m.server.store.resolveThread?.(id, true);
+    }
+  }, 60_000);
+
+  test("a thread whose agent only waits on the person's answer is closed by its computer only when their reply starts the agent again; a done thread's `stop` points to close", async () => {
+    for (const [here, there] of [machines, [machines[1], machines[0]]] as const) {
+      const { store } = here.server;
+      const project = store.ensureProject({ name: "ledger", root: here.folder });
+      const name = (((await (await fetch(`${at(here)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((x) => x.id === there.id)!.name as string;
+      const author = { kind: "agent" as const, host: "claude-code", session: there.worker, name: "Claude Code", machine: there.id, machine_name: there.name };
+      const asks = store.sendMessage({ project_id: project.id, author, body: "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n:::", wakes: true }).message.id;
+      await command(here, { verb: "adopt", thread: asks });
+      // Not done, only waiting: past `not_finished`, and the other computer's own check says its terminal would not start it again.
+      const refused = await command(here, { verb: "close", thread: asks });
+      expect([refused.status, refused.json.code]).toEqual([409, "agent_waits_on_person"]);
+      expect(refused.json.error).toBe(`On ${name}: Its agent waits on the person's answer, and their reply would not start it again. Nothing was closed.`);
+      expect([here.ended, there.ended]).toEqual([[], []]);
+      await command(here, { verb: "done", thread: asks });
+      const stop = await command(here, { verb: "stop", thread: asks });
+      expect([stop.json.code, stop.json.error]).toEqual(["thread_not_managed", `${asks} is done, so it is off your open list. To end its agent: plannotator inbox coordinator close ${asks}.`]);
+      store.resolveThread(asks, true);
     }
   }, 60_000);
 

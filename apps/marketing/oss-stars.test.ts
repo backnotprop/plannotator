@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatStars, ossMenu, readOssStars, snapshotRefusal } from './src/lib/oss-stars';
+import { formatStars, ossLink, readOssStars, snapshotRefusal } from './src/lib/oss-stars';
 
 const here = import.meta.dir;
 
-describe('the star counts in the Spaces header', () => {
+describe('the star count in the Spaces header', () => {
   test('short form: one decimal with k or M, rounded, rolling over to M', () => {
     expect(formatStars(0)).toBe('0');
     expect(formatStars(999)).toBe('999');
@@ -19,22 +19,9 @@ describe('the star counts in the Spaces header', () => {
     expect(formatStars(1234567)).toBe('1.2M');
   });
 
-  test('the trigger and every row say the exact number and the snapshot day', () => {
-    const menu = ossMenu({
-      total: 20436,
-      repoCount: 27,
-      fetchedAt: '2026-11-02',
-      repos: { 'backnotprop/plannotator': 14366, 'plannotator/talkto': 65 },
-    });
-    expect(menu.count).toBe('20.4k');
-    expect(menu.label).toBe('Open source, 20,436 stars across 27 repositories');
-    expect(menu.summary).toBe('20,436 stars across 27 repositories, as of 2 Nov 2026');
-    expect(menu.all).toBe('All 27 repositories on GitHub');
-    expect(menu.lead).toMatchObject({ name: 'plannotator', count: '14,366', said: '14,366 GitHub stars as of 2 Nov 2026' });
-    const talkto = menu.rows.find((row) => row.name === 'talkto');
-    expect(talkto).toMatchObject({ href: 'https://github.com/plannotator/talkto', count: '65' });
-    // A repository the snapshot does not list keeps its row, without a count.
-    expect(menu.rows.find((row) => row.name === 'effective-html')).toMatchObject({ count: null, said: null });
+  test('the link shows the short count and says the exact number', () => {
+    const link = ossLink({ total: 20436, repoCount: 27, fetchedAt: '2026-11-02', repos: {} });
+    expect(link).toEqual({ count: '20.4k', label: 'Open source, 20,436 stars across 27 repositories' });
   });
 
   test('a missing, garbled or incomplete snapshot gives the words without counts', () => {
@@ -54,12 +41,7 @@ describe('the star counts in the Spaces header', () => {
     ];
     for (const raw of bad) {
       expect(readOssStars(raw)).toBeNull();
-      const menu = ossMenu(readOssStars(raw));
-      expect(menu.count).toBeNull();
-      expect(menu.summary).toBeNull();
-      expect(menu.label).toBe('Open source');
-      for (const repo of [menu.lead, ...menu.rows]) expect(repo.count).toBeNull();
-      expect(menu.all).not.toMatch(/\d/);
+      expect(ossLink(readOssStars(raw))).toEqual({ count: null, label: 'Open source' });
     }
   });
 
@@ -81,47 +63,30 @@ describe('the star counts in the Spaces header', () => {
     expect(snapshotRefusal({ total: 14366, orgRepos: { plannotator: 0 } }, null, true)).not.toBeNull();
   });
 
-  test('the committed snapshot is one the page can read, with a count for every repository the header shows', () => {
+  test('the committed snapshot is one the page can read', () => {
     const raw = readFileSync(join(here, 'src/data/oss-stars.json'), 'utf8');
     const stars = readOssStars(raw);
     expect(stars).not.toBeNull();
-    const menu = ossMenu(stars);
-    for (const repo of [menu.lead, ...menu.rows]) expect(repo.count, repo.name).not.toBeNull();
+    expect(ossLink(stars).count).not.toBeNull();
     // One source: the total is the sum of the counts it lists.
     expect(Object.values(stars!.repos).reduce((sum, n) => sum + n, 0)).toBe(stars!.total);
     expect(Object.keys(stars!.repos)).toHaveLength(stars!.repoCount);
   });
 
-  test('the front page markup holds the count placeholders, never a typed count', () => {
-    const markup = readFileSync(join(here, 'src/components/spaces/r8/front.html'), 'utf8');
-    for (const placeholder of ['<!--spaces-oss-label-->', '<!--spaces-oss-count-->', '<!--spaces-oss-rows-->']) {
-      expect(markup.split(placeholder), placeholder).toHaveLength(2);
-    }
-    expect(markup).not.toMatch(/\d[\d,.]*\s*stars?\b/i);
-    expect(markup).not.toMatch(/\d+\s+repositories/i);
-    expect(markup).not.toMatch(/<b>\s*[\d.,]+\s*[kM]?\s*<\/b>/);
-  });
-
-  test("the page never asks GitHub from the visitor's browser", () => {
-    const files = [
+  test("the page never types a count and never asks GitHub from the visitor's browser", () => {
+    const page = readFileSync(join(here, 'src/pages/workspaces/index.astro'), 'utf8');
+    expect(page).toContain('ossLink(readOssStars(');
+    expect(page).not.toMatch(/\d[\d,.]*\s*[kM]?\s*stars?\b/i);
+    expect(page).not.toMatch(/>\s*[\d.,]+\s*[kM]\s*</);
+    for (const file of [
       'src/pages/workspaces/index.astro',
-      'src/components/spaces/r8/front.html',
-      'public/assets/spaces/r8/front.js',
-      'public/assets/spaces/r8/front-r10.js',
-      'public/assets/spaces/r8/front-r10-1.js',
-      'public/assets/spaces/r8/front-r10-2.js',
-      'public/assets/spaces/r8/front-r11.js',
-      'public/assets/spaces/r8/front-art.js',
-      'src/components/spaces/SpacesTopStrip.astro',
-      'src/components/spaces/SpacesOssList.astro',
-      'src/scripts/spaces/header.js',
-      'src/scripts/spaces/theme-switch.js',
+      'src/components/spaces/SignupDialog.astro',
       'src/scripts/spaces/signup-dialog.js',
-    ];
-    for (const file of files) {
+      'src/styles/spaces/teaser.css',
+    ]) {
       const text = readFileSync(join(here, file), 'utf8');
-      expect(text).not.toContain('api.github.com');
-      expect(text).not.toContain('GitHubStars');
+      expect(text, file).not.toContain('api.github.com');
+      expect(text, file).not.toContain('GitHubStars');
     }
   });
 });

@@ -1,9 +1,11 @@
 /** Settings → Agents: starting agents from New message (config.json `inboxLaunch`). Off, only `enabled` and a false `full_permissions`. */
 export interface InboxLaunchSettings {
-  /** "Start agents from New message": on unless config.json `inboxLaunch.enabled` is false (off by default on Windows). */
+  /** "Start agents from New message": on unless config.json `inboxLaunch.enabled` is false. */
   enabled: boolean;
-  /** Windows: launch has no support there, so Settings → Agents shows no switch (config.json only). */
+  /** Older Windows servers hid the switch; keep reading their answer. */
   unsupported?: boolean;
+  /** From a 0.29.52 Windows server only: the agents it could start. */
+  supported_agents?: string[];
   /**
    * "Start new sessions with full permissions", one switch for every agent New message starts that can run without
    * asking: Claude Code in bypass mode (otherwise its own default mode or auto mode), Codex with approvals never and no

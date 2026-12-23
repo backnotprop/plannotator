@@ -1,7 +1,7 @@
 /**
  * The coordinator list's groups (coordinator-groups.ts), on Grid's own reading of a thread. What regresses if one
- * fails: a thread waiting on the person not listed as needing them, a PR waiting on reviewers shown as stuck, failing
- * tests or a gone agent hidden as working, a merged thread called shipped with no release fact, or an old merged
+ * fails: a thread waiting on the person not listed as needing them, a PR waiting on reviewers shown as stuck, quiet or
+ * ended work that only waits counted as stuck (what is stuck: coordinator-stuck.test.ts), a merged thread called shipped with no release fact, or an old merged
  * thread dropped from the list because Grid would no longer draw it.
  */
 import { describe, expect, test } from "bun:test";
@@ -48,7 +48,9 @@ const quietFor = (ms: number): Partial<GridThreadIn> => ({ agentState: "idle", l
 describe("one group per thread", () => {
   test("needs you: an open question, an action item, a held stop, or the agent asking in its terminal; it wins over everything", () => {
     expect(place({ open: 1, prompt: "Retry on 429?", waiting_since: iso(2 * GRID_HOUR) })).toMatchObject({ group: "needs_you", mark: "question", why: "Retry on 429?" });
-    expect(place({ open: 2, actions: 2 }).why).toBe("2 action items");
+    expect(place({ open: 2, actions: 2 })).toMatchObject({ mark: "action", why: "2 action items" });
+    expect(place({ open: 2, actions: 1, prompt: "Retry on 429?" }).mark).toBe("question");
+    expect(place({ terminal: "question" }).mark).toBe("question");
     expect(place({ section: "holding" }).group).toBe("needs_you");
     expect(place({ terminal: "permission" })).toMatchObject({ group: "needs_you", why: "Asks for permission in its terminal" });
     // Its terminal asks only while it is this thread's agent now.
@@ -77,26 +79,25 @@ describe("one group per thread", () => {
     expect(place({ pulls: [pull({ state: "draft" })] }).group).toBe("working");
   });
 
-  test("stuck: failing tests, a closed PR, an ended agent with no PR open, or three quiet hours (Grid's Stale)", () => {
-    expect(place({ pulls: [pull({ checks: "failing" })] })).toMatchObject({ group: "stuck", mark: "stuck", why: "tests failing" });
-    expect(place({ pulls: [pull({ state: "draft", checks: "failing" })] }).group).toBe("stuck");
-    expect(place({ pulls: [pull({ state: "closed", read_at: iso(GRID_MIN) })] })).toMatchObject({ group: "stuck", why: "PR closed" });
-    expect(place({ agentState: "ended", session_ended: true })).toMatchObject({ group: "stuck", why: "agent ended" });
-    expect(place(quietFor(GRID_STALE_MS))).toMatchObject({ group: "stuck", why: null });
-    expect(place(quietFor(3 * GRID_DAY + GRID_HOUR))).toMatchObject({ group: "stuck", why: "quiet 3 days" });
+  test("work that only waits is never stuck by itself: failing tests, a closed PR, an ended agent, hours or days of quiet", () => {
+    expect(place({ pulls: [pull({ checks: "failing" })] })).toMatchObject({ group: "in_review", mark: "review" });
+    expect(place({ ...quietFor(GRID_MIN), pulls: [pull({ state: "draft", checks: "failing" })] })).toMatchObject({ group: "working", mark: "idle" });
+    expect(place({ ...quietFor(GRID_MIN), pulls: [pull({ state: "closed", read_at: iso(GRID_MIN) })] })).toMatchObject({ group: "working", mark: "idle" });
+    expect(place({ agentState: "ended", session_ended: true })).toMatchObject({ group: "working", mark: "idle" });
+    for (const quiet of [GRID_STALE_MS, 3 * GRID_DAY + GRID_HOUR]) expect(place(quietFor(quiet))).toMatchObject({ group: "working", mark: "idle", why: null });
   });
 
-  test("a stopped agent is stuck, never working; a question for the person and an open PR still come first", () => {
-    expect(place(quietFor(GRID_MIN), { stopped: true })).toMatchObject({ group: "stuck", mark: "stuck", why: "Stopped" });
-    expect(place(quietFor(GRID_MIN))).toMatchObject({ group: "working" });
-    expect(place({ open: 1, prompt: "Half up or half even?", waiting_since: iso(GRID_MIN) }, { stopped: true }).group).toBe("needs_you");
-    expect(place({ pulls: [pull({ checks: "passing" })] }, { stopped: true }).group).toBe("in_review");
+  test("a stuck agent is in Stuck with its reason, an open PR or not; a question for the person, a merge and a done thread come first", () => {
+    const stuck = { stuck: { why: "Failed" } };
+    expect(place(quietFor(GRID_MIN), stuck)).toMatchObject({ group: "stuck", mark: "stuck", why: "Failed" });
+    expect(place({ pulls: [pull({ checks: "passing" })] }, stuck).group).toBe("stuck");
+    expect(place({ open: 1, prompt: "Half up or half even?", waiting_since: iso(GRID_MIN) }, stuck).group).toBe("needs_you");
+    expect(place({ pulls: [pull({ state: "merged", read_at: iso(GRID_MIN) })] }, stuck).group).toBe("merged");
+    expect(place(quietFor(GRID_MIN), { ...stuck, done: true }).group).toBe("done");
   });
 
-  test("a failed agent is stuck, never working, however recently it moved", () => {
-    expect(place(quietFor(GRID_MIN), { failed: true })).toMatchObject({ group: "stuck", mark: "stuck", why: "Failed" });
-    expect(place({ open: 1, prompt: "Half up or half even?", waiting_since: iso(GRID_MIN) }, { failed: true }).group).toBe("needs_you");
-    expect(place(quietFor(GRID_MIN), { failed: true, done: true }).group).toBe("done");
+  test("a stopped agent never reads as working now", () => {
+    expect(place({ running: true }, { stopped: true })).toMatchObject({ group: "working", mark: "idle" });
   });
 
   test("working: working now draws the live ring; open and quiet under three hours draws idle", () => {

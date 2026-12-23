@@ -31,6 +31,8 @@ import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { doorRouteNames } from "./inbox-devices";
 import { DOOR_WRITES, doorWriteKind } from "./inbox-outbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -419,6 +421,24 @@ describe("stopping, deleting and waking a launched agent from the owner's phone"
       expect([caller, (await call(w, caller, { path: `/api/inbox/launch/${b.id}/delete`, body: {} })).status]).toEqual([caller, 200]);
       expect(w.inbox.store.message(b.messageId)!.launch!.deleted_at).toBeString();
     }
+  });
+
+  test("Open in Terminal over the tailnet is the owner's press in a window: another account, another site and a bare call are refused", async () => {
+    const w = await launchedWorld();
+    const a = w.launched("o");
+    const open = { path: `/api/inbox/launch/${a.id}/open`, body: {} };
+    expect(await answerOf(await call(w, "other", open))).toEqual(NOT_OWNER);
+    expect(await answerOf(await call(w, "owner", open, { Origin: "https://elsewhere.example", "Sec-Fetch-Site": "cross-site" }))).toEqual([403, "cross_site"]);
+    // What a program on another of the owner's computers sends: their account, and no page.
+    const listener = w.inbox.tailscale.listenerPort();
+    const bare = await fetch(`http://127.0.0.1:${listener}${open.path}`, {
+      method: "POST",
+      headers: { Host: `${MAGIC}:${w.inbox.port}`, "X-Forwarded-Proto": "https", "Tailscale-User-Login": OWNER, "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: w.inbox.serverSession }),
+    });
+    expect(await answerOf(bare)).toEqual([403, "window_only"]);
+    // The owner's press is past all of that: only the session, which no Claude Code runs in this test, is missing.
+    expect(await answerOf(await call(w, "owner", open))).toEqual([409, "open_unavailable"]);
   });
 
   type Launched = { id: string; messageId: string; stopLog: string };

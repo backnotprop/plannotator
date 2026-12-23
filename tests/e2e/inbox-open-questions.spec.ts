@@ -469,7 +469,8 @@ test('Skip from the list: "Skip…", tick two, "Skip 2" saves draft skips; Escap
   await skipMode.focus();
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
-  await expect(pane.locator('.ib-pfoot [data-foot-status] [data-draft-foot]')).toContainText('3 picks');
+  // A draft skip counts as skipped, not as a pick (#5680).
+  await expect(pane.locator('.ib-pfoot [data-foot-status] [data-draft-foot]')).toContainText('1 pick, 2 skipped');
   expect(world.errors).toEqual([]);
 
   // The phone sheet: 44 px targets; tick the queue question and Unskip it.

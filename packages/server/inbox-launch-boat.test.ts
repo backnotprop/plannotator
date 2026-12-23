@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
-import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { fakeBoat, FAKE_BOAT_KEY, loseInput } from "../../tests/helpers/fake-boat";
 import { claudeConversation, claudeConversationsCompared, claudeWorld } from "../../tests/helpers/fake-claude-stream";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { boatFleet } from "./inbox-boat-fleet";
@@ -17,6 +17,7 @@ import { boatStreams } from "./inbox-boat-streams";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import { windowPress } from "../../tests/helpers/window-press";
 
 // Real git and real processes, many of them, on a busy runner.
 setDefaultTimeout(30_000);
@@ -77,7 +78,7 @@ async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: La
   const wake = createInboxCodexWake({
     store,
     environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
-    commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: "" }),
+    commandOf: (item, session) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: store.withStepNotice(item, session, item.body), url: "" }),
     deliver: (session, text, item) => launch.deliver("codex", session, text, item),
     launched: (session) => launch.launched("codex", session),
     extraClis: [],
@@ -155,6 +156,23 @@ async function conversation(t: Awaited<ReturnType<typeof setup>>) {
   return { seen, thread: t.thread() };
 }
 
+test("a correction reaches Codex on boat with the next reply, once", async () => {
+  const t = await setup(true, {}, "Read the notes.");
+  await t.said("Read the notes.");
+  await t.idle();
+  const session = t.store.message(t.first.id)!.to!.session;
+  const agent = { kind: "agent" as const, host: "codex", session, name: "Codex" };
+  const input = { thread_id: t.first.id, agent };
+  t.store.setThreadSteps({ ...input, steps: [{ step: "Release", status: "waiting" }] });
+  t.store.setThreadSteps({ ...input, steps: [{ step: "Release", status: "done" }], correction: { by: "Desk", why: "Published today." } });
+  expect(t.fake.turnTexts()).toHaveLength(1);
+  await t.reply("Check.");
+  expect(t.fake.turnTexts().at(-1)).toContain("Published today.");
+  await t.idle();
+  await t.reply("Check again.");
+  expect(t.fake.turnTexts().at(-1)).not.toContain("Published today.");
+}, 20_000);
+
 test("a whole conversation reads the same on boat as here", async () => {
   const here = await setup(false);
   const there = await setup(true);
@@ -219,6 +237,32 @@ const idleCodex = async () => {
 };
 const deliveryOf = (t: Awaited<ReturnType<typeof setup>>, words: string) => t.store.threadMessageIds(t.first.id).map((id) => t.store.message(id)!).find((m) => m.body === words)!.delivery ?? null;
 
+test("Codex's input file gone from the machine: the next reply goes on in the same conversation, once", async () => {
+  const { t, machine } = await idleCodex();
+  const before = t.thread();
+  loseInput(t.boat.machines.get(machine)!.home);
+  await t.reply("Are you there?");
+  await t.idle();
+  expect(deliveryOf(t, "Are you there?")).not.toBeNull();
+  // On Linux the same process still hears it.
+  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual(process.platform === "linux" ? [] : [t.store.message(t.first.id)!.launch!.session_ref]);
+  expect(t.fake.turnTexts().filter((text) => text.includes("Are you there?"))).toHaveLength(1);
+  expect(t.thread()).toHaveLength(before.length + 1);
+}, 20_000);
+
+test.skipIf(process.platform !== "linux")("Codex's input file gone while an approval is asked: the answer arrives and the turn goes on", async () => {
+  const t = await setup(true);
+  const card = await until("the card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
+  loseInput([...t.boat.machines.values()][0]!.home);
+  const q = t.store.questionsOf(card)[0]!;
+  const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
+  t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+  await t.idle();
+  expect(t.fake.calls().flatMap((call) => (call.event === "answer" ? [call.result] : []))).toEqual([{ decision: "accept" }]);
+  expect(t.fake.starts()).toHaveLength(1);
+  expect(t.fake.turnTexts()).toHaveLength(1);
+}, 20_000);
+
 test("a reply to Codex as its machine falls asleep is delivered only once Codex has it, and once", async () => {
   const { t, machine } = await idleCodex();
   t.boat.sleep(machine, 600);
@@ -270,7 +314,7 @@ test("deleting the agent deletes its machine", async () => {
   const t = await setup(true);
   await t.said("Please APPROVE this.");
   const id = t.first.launch!.id;
-  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${id}/delete`, "local");
+  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, windowPress("http://127.0.0.1", "srv")), `/api/inbox/launch/${id}/delete`, "local");
   expect(res!.status).toBe(200);
   await until("the machine is gone", () => t.boat.machines.size === 0);
   expect(existsSync(join(t.dataDir, "inbox", "launch", id))).toBe(false);
@@ -318,6 +362,25 @@ test("a whole Claude Code conversation reads the same on boat as here", async ()
   expect(there.boat.machines.size).toBe(1);
   expect(here.boat.machines.size).toBe(0);
 }, 90_000);
+
+for (const onBoat of [false, true]) {
+  test(`what the person and a coordinator write while Claude Code starts reaches it, once each (${onBoat ? "on boat" : "here"})`, async () => {
+    const w = await claudeWorld({ onBoat, cleanup: (undo) => void cleanup.push(undo) });
+    const first = w.begin("Read the notes.");
+    const reply = w.store.sendReply(first.id, { idempotency_key: "early", words: "Skip the appendix." }).reply;
+    const told = w.store.tellAsCoordinator(first.id, { body: "Start with chapter two.", to: w.store.message(first.id)!.to!, coordinator_note: { coordinator: "coo_1", name: "Desk", host: "claude-code", kind: "tell" } })!;
+    expect([reply, told].map((m) => m.to!.session)).toEqual(Array(2).fill(`launch:${first.launch!.id}`));
+    const ids = [first.id, reply.id, told.id];
+    await until("all three delivered", () => (w.look(), ids.every((id) => w.store.message(id)!.delivery)));
+    await until("idle", async () => (w.look(), (await w.launch.runOf(first.id)) === null));
+    const session = w.store.message(first.id)!.to!.session;
+    expect(ids.map((id) => w.store.message(id)!.delivery!.session)).toEqual(Array(3).fill(session));
+    if (onBoat) {
+      const turns = w.stream.turns().map((t) => t.text).join("\n");
+      for (const words of ["Read the notes.", "Skip the appendix.", "Start with chapter two."]) expect(turns.split(words)).toHaveLength(2);
+    }
+  });
+}
 
 test("an Inbox that stops in the middle of a turn: the turn goes on, and the next Inbox has all of it, once", async () => {
   const t = await setup(true);

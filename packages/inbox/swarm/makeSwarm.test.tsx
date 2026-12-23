@@ -50,6 +50,8 @@ beforeEach(() => {
   adoptSwarmOn(false);
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    // Which thread the window shows, for its work line.
+    if (path.endsWith('/machines/steps-watch')) return Response.json({});
     if (init?.method === 'POST') {
       posts.push(path);
       if (path.includes('/swarm/start')) return Response.json({ swarm: null, ghost: [] });

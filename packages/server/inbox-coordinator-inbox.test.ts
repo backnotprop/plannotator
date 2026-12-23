@@ -28,11 +28,11 @@ function setup() {
   const items = createCoordinatorItems(root);
   const inbox = createCoordinatorInbox({ items, computerOf: (id) => (id === "msg_2" ? "Mac mini" : null), session: () => "claude-code:ses_coord", now: () => NOW });
   /** Runs a command as the coordinator types it. */
-  const run = (command: string) => {
+  const run = (command: string, peek = false) => {
     const argv = [...command.replace(/^plannotator inbox coordinator /, "").matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!);
     const parsed = parseCoordinatorCommand(argv);
     if (!parsed.ok) throw new Error(parsed.error);
-    return inbox(parsed.call as CoordinatorInboxAsk, c);
+    return inbox(parsed.call as CoordinatorInboxAsk, c, peek);
   };
   return { items, run };
 }
@@ -53,6 +53,17 @@ describe("reading", () => {
     expect(seen).toHaveLength(45);
     expect(new Set(seen).size).toBe(45);
     expect(items.find(c.id, { state: "new" }).map((i) => i.kind)).toEqual(["failed"]);
+  });
+
+  test("read by someone else, every item stays new, and its next page is a command that reader can run", () => {
+    const { items, run } = setup();
+    items.add(c.id, Array.from({ length: 45 }, (_, i) => item(i + 1)));
+    const first = run("inbox", true);
+    expect(first.json.next).toStartWith(`plannotator inbox coordinator --of ${c.id} inbox`);
+    run(first.json.next as string, true);
+    expect(items.find(c.id, { state: "new" })).toHaveLength(45);
+    run("inbox");
+    expect(items.find(c.id, { state: "new" }).length).toBeLessThan(45);
   });
 
   test("a brief over many threads is split: each subagent's line gives it a part of its own, and together they read every thread once", () => {
@@ -118,6 +129,27 @@ describe("reading", () => {
     // Its question answered: the row reads what the thread came to since.
     items.mark(c.id, [4], "handled");
     expect((run("inbox --kind merged").json.threads as { thread: string }[]).map((t) => t.thread)).toEqual(["msg_2"]);
+  });
+});
+
+describe("what the person decided", () => {
+  test("--kind answered is every answer in its threads, newest first, handled ones and ones under a later finish too, with what was picked", () => {
+    const { items, run } = setup();
+    const answered = (i: number, thread: number, more: Partial<CoordinatorItemInput> = {}) => item(thread, { kind: "answered", key: `msg_q${i}/q1`, at: NOW - 60_000 * (60 - i), detail: `Question ${i}?`, answer: `"Pick ${i}"`, ...more });
+    items.add(c.id, Array.from({ length: 24 }, (_, i) => answered(i + 1, (i % 3) + 1)));
+    // Its own answer, kept handled; and a finish later in a thread, which leads that thread's row.
+    items.add(c.id, [answered(25, 1, { by: "you", answer: '"Pick 25" because "The spec says so."' }), item(1, { key: "done", at: NOW - 60_000 })]);
+    items.mark(c.id, items.find(c.id, { kind: "answered" }).slice(0, 5).map((i) => i.n), "handled");
+    const first = run("inbox --kind answered");
+    const lines = first.text.split("\n");
+    expect(lines[0]).toBe("25 answers in your threads, newest first: 24 by the person, 1 by you.");
+    expect(lines[1]).toEndWith('you answered for the person "Question 25?": "Pick 25" because "The spec says so."');
+    expect(lines[2]).toEndWith('the person answered "Question 24?": "Pick 24".');
+    expect(first.json.next).toBe("plannotator inbox coordinator inbox --kind answered --after i6");
+    const second = run(first.json.next as string);
+    const keys = [...first.json.events, ...second.json.events].map((e: { key: string }) => e.key);
+    expect(keys).toEqual(Array.from({ length: 25 }, (_, i) => `msg_q${25 - i}/q1`));
+    expect(second.json.next).toBeNull();
   });
 });
 

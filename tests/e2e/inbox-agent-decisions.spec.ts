@@ -173,7 +173,9 @@ test('lookup and ordinary replies in each direction, including a shared rule', a
       await expect(page.locator('[data-rules-section]')).toBeVisible();
       await shot('entry');
       expect(reads).toBe(0);
-      await page.getByRole('link', { name: 'Agent decisions' }).click();
+      // No link leads here for now (the owner, 2026-12-15: confusing beside the rules). The address still works.
+      await expect(page.getByRole('link', { name: 'Agent decisions' })).toHaveCount(0);
+      await page.goto(here.url + '#settings/prompts/agent-decisions');
       await expect(page.locator('.ib-ad-row')).toHaveCount(3);
       await shot('history');
       await page.emulateMedia({ colorScheme: 'dark' });

@@ -15,6 +15,7 @@
  * A question's own `Prototype:` line is one page every option shows.
  */
 import type { InboxAttachment, InboxLiveSiteRef } from '@plannotator/core/inbox-types';
+import { debugNote } from './debugLog';
 import { queryAndHash } from './htmlLinks';
 import { attachmentForLink } from './links';
 
@@ -36,6 +37,28 @@ export interface PrototypeQuestion {
   prompt: string;
   prototype?: { target: string; label?: string };
   choices: readonly { label: string; prototype?: { target: string; label?: string } }[];
+}
+
+/** A press on a question's "Try prototype": the window draws the question the tab drew, so a press never ends in nothing. */
+export interface PrototypePress {
+  messageId: string;
+  key: string;
+  question?: PrototypeQuestion;
+}
+
+const unmatched = new WeakSet<PrototypePress>();
+/**
+ * The stored question a press's window picks with; the window draws it while there is one (it follows the agent's
+ * edits), else the question the tab drew, read-only. A press with no stored match is a key mismatch elsewhere:
+ * noted once per press, keys only.
+ */
+export function pressedQuestion<Q extends { key: string }>(stored: readonly Q[] | undefined, press: PrototypePress): Q | undefined {
+  const q = stored?.find((x) => x.key === press.key);
+  if (!q && !unmatched.has(press)) {
+    unmatched.add(press);
+    debugNote('prototype_unmatched', { key: press.key, stored: (stored ?? []).map((x) => x.key) });
+  }
+  return q;
 }
 
 /** What they need from the message that asked it. */
@@ -95,6 +118,19 @@ export function questionPrototypePages(question: PrototypeQuestion, message: Pro
   const own = question.choices.map((choice) => prototypePageOf(choice.prototype?.target, message, root));
   if (own.some(Boolean)) return { pages: own.map((page) => page ?? shared), shared: false };
   return { pages: question.choices.map(() => shared), shared: shared !== null };
+}
+
+/**
+ * What a pressed tab's window draws: the stored question with its pages while it has any (it follows the agent's
+ * edits), else the question the tab drew. Null only when neither has a page.
+ */
+export function pressedPages<Q extends PrototypeQuestion>(stored: Q | undefined, press: PrototypePress, message: PrototypeMessage, root: string) {
+  for (const shown of [stored, press.question]) {
+    if (!shown) continue;
+    const { pages, shared } = questionPrototypePages(shown, message, root);
+    if (pages.some(Boolean)) return { shown, pages, shared };
+  }
+  return null;
 }
 
 /** Whether a question has a page to try (its "Try prototype" tab is drawn). */

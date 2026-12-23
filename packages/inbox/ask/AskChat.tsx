@@ -4,7 +4,7 @@ import { SessionAskActions, type SessionAskAction } from '@plannotator/ui/compon
 import { HostMark } from '../icons';
 import { useAIChat } from '@plannotator/ui/hooks/useAIChat';
 import { SESSION_ASK_ERROR_CODES } from '@plannotator/ui/utils/aiProvider';
-import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { isImeCompositionKey, isSendEnter } from '@plannotator/ui/utils/commentSubmitKey';
 import { generateId } from '@plannotator/ui/utils/generateId';
 import { ReplyRow } from '../components/ReplyRow';
 import { Tip } from '../components/Tip';
@@ -435,7 +435,7 @@ export function AskBox({
               if (enter) event.stopPropagation();
               if (isImeCompositionKey(event) || !enter) return;
               const mod = event.metaKey || event.ctrlKey;
-              if (!mod && (event.shiftKey || !sendOnEnter)) return;
+              if (!mod && !(sendOnEnter && isSendEnter(event))) return;
               event.preventDefault();
               if (!event.shiftKey && !busy) onSend();
             }}

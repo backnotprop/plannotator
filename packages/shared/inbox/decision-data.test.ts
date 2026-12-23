@@ -65,7 +65,9 @@ describe("what counts as what", () => {
     w.store.sendReply(plain.id, { words: "Go with the simpler one.", idempotency_key: w.key() });
     const replaced = w.ask();
     w.pick(replaced.id, "A");
-    w.store.sendMessage({ project_id: w.project.id, author: w.claude, body: "Changed my mind.", reply_to: replaced.id, supersedes: [replaced.id], idempotency_key: w.key() });
+    // Replaced on purpose, at the revision its pick is at (a plain ref to a picked question is refused).
+    const was = w.store.questionsOf(replaced.id)[0]!;
+    w.store.sendMessage({ project_id: w.project.id, author: w.claude, body: "Changed my mind.", reply_to: replaced.id, supersedes: [`${replaced.id}/${was.key}@${was.revision}`], idempotency_key: w.key() });
     const closed = w.ask();
     w.store.markRead(closed.thread_id, true);
     const unsent = w.ask();
@@ -729,7 +731,7 @@ describe("numbers kept when a thread is deleted", () => {
       const w = world();
       const asked = w.ask();
       w.store.sendReply(asked.id, { words: "My own words.", idempotency_key: w.key() });
-      const reply = w.store.decisionDataInput().messages.find((message) => message.author.kind === "person")!;
+      const reply = [...w.store.decisionDataInput().messages].find((message) => message.author.kind === "person")!;
       const folder = readdirSync(join(w.store.dir, "projects")).map((name) => join(w.store.dir, "projects", name))[0]!;
       const file = join(folder, "messages.jsonl");
       const lines = readFileSync(file, "utf8").split("\n").map((raw) => {

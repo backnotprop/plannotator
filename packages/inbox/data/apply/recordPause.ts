@@ -7,7 +7,15 @@ export interface RecordPause<T> {
   stop(): void;
 }
 
-export function createRecordPause<T>(read: () => Promise<T>, delayMs: number): RecordPause<T> {
+/** A record that comes alone, after `quietMs` with none, waits `gatherMs` instead of the pause. Never while `held()`. */
+export interface LoneRecord {
+  quietMs: number;
+  gatherMs: number;
+  held?: () => boolean;
+}
+
+export function createRecordPause<T>(read: () => Promise<T>, delayMs: number, lone?: LoneRecord): RecordPause<T> {
+  let lastRecord = -Infinity;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let active: Promise<T> | null = null;
   let due = false;
@@ -31,16 +39,19 @@ export function createRecordPause<T>(read: () => Promise<T>, delayMs: number): R
   };
   return {
     ask(now) {
+      const quiet = Date.now() - lastRecord;
+      lastRecord = Date.now();
       if (!now && !looks.length) {
         // The first record fixes the batch deadline. If a read is still out then,
         // run the batch when it settles or when its head start expires, whichever is first.
         if (timer !== null) return;
+        const alone = lone !== undefined && quiet >= lone.quietMs && !active && !lone.held?.();
         timer = setTimeout(() => {
           const remaining = deadline - Date.now();
           if (!active || remaining <= 0) return void start();
           due = true;
           timer = setTimeout(start, remaining);
-        }, delayMs);
+        }, alone ? lone.gatherMs : delayMs);
         return;
       }
       const waiting = looks.splice(0);

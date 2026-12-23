@@ -41,6 +41,7 @@
  * the toolbar on a phone, the chip and the notes sit above it. A phone's pill
  * shares the toolbar's row instead (left of it), so it is no foot.
  */
+import { inOpenCodeFence, isSendEnter } from '@plannotator/ui/utils/commentSubmitKey';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AnnotationsList, type AnnotationsListProps, type CommentsListAt } from './AnnotationsChip';
@@ -84,6 +85,8 @@ export interface FullScreenReply {
   sending: boolean;
   /** Something would go with a Send (words, picks, comments, files, action items): Send is not dimmed. */
   canSend: boolean;
+  /** A plain Enter sends, as in the reply box of the same chat (a coordinator's, on a computer). Absent: it adds a line. */
+  enterSends?: boolean;
   /** What rides the Send besides the words. */
   picks: number;
   annotations: number;
@@ -705,6 +708,7 @@ export function FullScreenComposer({
               tags={reply.tags}
               skillFilter={reply.skillFilter}
               mentionThread={threadId}
+              enterPicks={reply.enterSends}
               value={replyWords}
               wordsAway={reply.sending}
               onChange={(text) => {
@@ -714,9 +718,11 @@ export function FullScreenComposer({
               }}
               onKeyDown={(event) => {
                 // The reply box's own Send key. Escape is left to full screen's ladder: focus leaves the field, the words stay.
-                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                const enter = reply.enterSends && isSendEnter(event) && !inOpenCodeFence(event.currentTarget.value, event.currentTarget.selectionStart);
+                if (enter || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
                   event.preventDefault();
                   event.stopPropagation();
+                  if (enter && (event.repeat || !reply.canSend || reply.sending)) return;
                   if (!voice.busy) sendReply();
                 }
               }}

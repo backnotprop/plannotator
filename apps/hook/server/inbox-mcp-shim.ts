@@ -31,8 +31,9 @@
  * the shim as its MCP server is read the same way, from the claim the Pi
  * extension writes for its process (`inboxPiParentSession`), so a send over
  * MCP is that session's and its reply wakes it through the extension. A T3 Code thread is its thread id
- * (`T3CODE_THREAD_ID`, which T3 sets for the Claude it runs through the Agent
- * SDK), sent as `agent_host: "t3"`, so the Inbox can put the person's reply
+ * (`T3CODE_THREAD_ID`, which T3 sets for every agent it runs: Claude through
+ * the Agent SDK, Codex's MCP servers, Pi and ACP agents; a Codex call stays its
+ * Codex thread's while `t3Here`), sent as `agent_host: "t3"`, so the Inbox can put the person's reply
  * into that thread (packages/server/inbox-t3-wake.ts). An Antigravity
  * conversation names itself on every tool call
  * (`_meta["antigravity.google/conversation_id"]`), sent as
@@ -65,6 +66,10 @@ import {
   INBOX_MUSE_NAME,
   INBOX_MUSE_SESSION_ENV,
   INBOX_MUSE_LAUNCH_SESSION_ENV,
+  INBOX_GROK_HOST,
+  INBOX_GROK_NAME,
+  INBOX_GROK_LAUNCH_SESSION_ENV,
+  INBOX_ACP_TABLE_AGENTS,
   INBOX_QWEN_HOST,
   INBOX_QWEN_NAME,
   INBOX_QWEN_SESSION_ENV,
@@ -91,6 +96,7 @@ import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-s
 import { piSessionClaimFileOfPid, piSessionClaimOfPid } from "@plannotator/shared/inbox/pi-session-claim";
 import { INBOX_MAX_REQUEST_BYTES, INBOX_MCP_CLIENT_HEADER, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxMcpClientHeaderValue, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
+import { AUTHOR_TOOLS } from "@plannotator/shared/inbox/author-tools";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
@@ -107,8 +113,7 @@ const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "ca
 const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 /** The tools that take the project but no session: search (its schema is strict, so no `agent_session`). */
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
-/** The tools that record an author, and so take `agent_host` / `agent_name` (their schemas are strict). A card records who made and moved it; a thread's PRs, who added each. */
-export const AUTHOR_TOOLS = new Set(["send_message", "submit_guide", "card", "steps", "thread_pulls", "routine", ...INBOX_SPACE_TOOLS]);
+export { AUTHOR_TOOLS };
 
 /**
  * The hosts whose sessions a reply wakes, with the name each one's
@@ -137,7 +142,8 @@ export interface InboxHostSession {
  * `CODEX_THREAD_ID`, which Codex sets in the commands its shell runs; Qwen's;
  * `PLANNOTATOR_MUSE_SESSION`, which the Inbox puts in the env of a Muse Code
  * session it launched (inbox-launch-muse.ts), before Muse's own
- * `MUSE_SESSION_ID`; `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
+ * `MUSE_SESSION_ID`; `PLANNOTATOR_GROK_SESSION`, the same for a Grok Build session it launched
+ * (inbox-launch-grok.ts), and each `sessionEnv` of INBOX_ACP_TABLE_AGENTS for Kiro, Copilot CLI, Devin CLI and Droid; `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
  * server of a Mistral Vibe session it launched (inbox-launch-vibe.ts);
  * last `DSH_SESSION_ID`, DeepSeek Harness's, only beside `DSH_SHELL=1` (its
  * MCP client strips every `DSH_*` variable, so this is a DSH model shell's
@@ -181,6 +187,11 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   if (isInboxSessionId(museStarted)) return { host: INBOX_MUSE_HOST, session: museStarted, name: INBOX_MUSE_NAME };
   const muse = env[INBOX_MUSE_SESSION_ENV];
   if (isInboxSessionId(muse)) return { host: INBOX_MUSE_HOST, session: muse, name: INBOX_MUSE_NAME };
+  // A Grok Build session the Inbox started (inbox-launch-grok.ts). One the person started sets nothing read here.
+  const grok = env[INBOX_GROK_LAUNCH_SESSION_ENV];
+  if (isInboxSessionId(grok)) return { host: INBOX_GROK_HOST, session: grok, name: INBOX_GROK_NAME };
+  // Kiro, Copilot CLI, Devin CLI or Droid sessions the Inbox started (inbox-launch-acp-agents.ts), the same way.
+  for (const agent of INBOX_ACP_TABLE_AGENTS) if (isInboxSessionId(env[agent.sessionEnv])) return { host: agent.host, session: env[agent.sessionEnv]!, name: agent.name };
   const vibe = env[INBOX_VIBE_SESSION_ENV];
   if (isInboxSessionId(vibe)) return { host: INBOX_VIBE_HOST, session: vibe, name: INBOX_VIBE_NAME };
   const agy = env[INBOX_ANTIGRAVITY_SESSION_ENV];
@@ -198,6 +209,20 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
     if (isInboxSessionId(dsh)) return { host: INBOX_DSH_HOST, session: dsh, name: INBOX_SESSION_HOST_NAMES[INBOX_DSH_HOST]! };
   }
   return null;
+}
+
+/**
+ * The session a command run in an agent's shell belongs to: `inboxHostSessionFromEnv`, else the Antigravity
+ * conversation agy names in every command its agent runs (`ANTIGRAVITY_CONVERSATION_ID`), unless another agent's
+ * marker is there: one started from that shell inherits the id. Only for commands, never for the MCP shim: agy gives
+ * its MCP servers no such variable, so one there was inherited by another agent.
+ */
+export function inboxShellSessionFromEnv(env: Record<string, string | undefined>): InboxHostSession | null {
+  const named = inboxHostSessionFromEnv(env);
+  if (named) return named;
+  const conversation = env.ANTIGRAVITY_CONVERSATION_ID;
+  if (!isAntigravityConversationId(conversation) || [...INBOX_NON_DSH_MARKERS, "DSH_SHELL", "VIBE_SESSION", "VIBE_CLI"].some((key) => !!env[key])) return null;
+  return { host: INBOX_ANTIGRAVITY_HOST, session: conversation, name: INBOX_ANTIGRAVITY_NAME };
 }
 
 export const INBOX_DSH_HOST = "dsh";
@@ -306,6 +331,12 @@ export function inboxCallHostSession(
   meta: unknown,
   clientName: string | null,
 ): InboxHostSession | null {
+  // In a T3 Code thread (T3 sets T3CODE_THREAD_ID for every agent it runs, ACP ones included, and in every shell of
+  // its terminal), a Qwen session T3 runs over ACP is the thread: its parent hosts several sessions (a shared record)
+  // and takes no Qwen messages. A daemon (`qwen serve`: its calls name their session, its records say `serve`) or a
+  // Qwen Code terminal session (a `<pid>.json` record) started in T3's terminal or by an agent's shell only inherited
+  // the id: T3 did not start it, so it stays its own session and a reply never goes into the thread.
+  const inT3 = hostSession?.host === INBOX_T3_HOST;
   const named = qwenSessionOfCall(meta);
   if (named) return qwenHostSession(named);
   const fromEnv = qwen?.envSession ?? null;
@@ -313,6 +344,7 @@ export function inboxCallHostSession(
   const other = hostSession && hostSession.host !== INBOX_QWEN_HOST ? hostSession : null;
   if (!qwen || (!qwenClient && fromEnv === null)) return hostSession;
   const record = qwenSessionOfProcess(qwen.home, qwen.parentPid);
+  if (inT3 && record?.shared && record.kind !== "serve") return hostSession;
   if (qwenClient || record) {
     const session = record?.sessionId ?? fromEnv;
     return session ? qwenHostSession(session) : other;
@@ -486,6 +518,11 @@ export interface InboxMcpShimOptions {
   t3EntryIdle?: boolean;
   startOff?: boolean;
   /**
+   * Whether the Inbox can run T3 Code's own `t3` command on this machine (`t3UsableCommandOf`): a Codex call in a T3
+   * thread stays the Codex thread's then, and is the T3 thread's when not (`fillInboxToolArguments`). Absent: true.
+   */
+  t3Here?: boolean;
+  /**
    * Whether an agy print run (`agy -p`) is above this process (`agyPrintRunAbove`), asked once, at the first call
    * from an Antigravity CLI conversation (`markAgyPrintRun`). Absent: never.
    */
@@ -516,6 +553,11 @@ function rpcError(id: string | number | null | undefined, message: string, code 
  * A call from Codex (`clientName` is `codex-mcp-client`, or the call carries
  * Codex's turn metadata) that names its thread (`params._meta.threadId`) is
  * that thread's: the host session is the thread, whatever the environment says.
+ * In a T3 Code thread (T3 gives Codex's MCP servers T3CODE_THREAD_ID) that
+ * holds while `t3Here`: the Codex wake puts the reply into the T3 thread with
+ * T3's own command. Where the Inbox cannot run that command (`t3Here` false:
+ * Windows, or no `t3` on this machine) the call is the T3 thread's instead, so
+ * the T3 wake puts the reply in through a saved T3 sign-in.
  * A call whose `_meta` names an Antigravity conversation is that conversation's
  * (a subagent's call, whose conversation is not its root, is not).
  *
@@ -531,11 +573,13 @@ export function fillInboxToolArguments(
   hostSession?: (Pick<InboxHostSession, "session"> & Partial<InboxHostSession>) | null,
   clientName?: string | null,
   sessionProject?: InboxSessionProject | null,
+  t3Here = true,
 ): JsonRpc {
   if (message.method !== "tools/call" || !message.params) return message;
-  const codexThread = codexThreadOfCall(message.params._meta, clientName);
+  const codexCall = codexThreadOfCall(message.params._meta, clientName);
+  const codexThread = codexCall && (t3Here || hostSession?.host !== INBOX_T3_HOST) ? codexCall : null;
   if (codexThread) hostSession = { host: INBOX_CODEX_HOST, session: codexThread, name: INBOX_CODEX_NAME };
-  const antigravity = codexThread ? null : antigravityConversationOfCall(message.params._meta);
+  const antigravity = codexCall ? null : antigravityConversationOfCall(message.params._meta);
   if (antigravity) hostSession = { host: INBOX_ANTIGRAVITY_HOST, session: antigravity.conversation, name: INBOX_ANTIGRAVITY_NAME };
   const name = message.params.name;
   if (typeof name !== "string") return message;
@@ -550,12 +594,12 @@ export function fillInboxToolArguments(
   const args = { ...((message.params.arguments as Record<string, unknown> | undefined) ?? {}) };
   if (!NO_PROJECT_TOOLS.has(name) && args.project_path === undefined && args.reply_to === undefined) {
     // The session the call is filed as: the agent's own, else the host session it adopts below.
-    const adopts = hostSession && args.agent_session === undefined && adoptsHostSession(hostSession, args.agent_host);
+    const adopts = hostSession && args.agent_session === undefined && adoptsHostSession(hostSession, args.agent_host, codexCall !== null);
     const caller = adopts ? hostSession : typeof args.agent_session === "string" ? { host: typeof args.agent_host === "string" ? args.agent_host : null, session: args.agent_session } : null;
     args.project_path = inboxProjectFolderFor(sessionProject ?? null, caller, cwd);
   }
   if (args.agent_session === undefined) {
-    if (hostSession && adoptsHostSession(hostSession, args.agent_host)) {
+    if (hostSession && adoptsHostSession(hostSession, args.agent_host, codexCall !== null)) {
       args.agent_session = hostSession.session;
       if (AUTHOR_TOOLS.has(name)) {
         if (hostSession.host) args.agent_host = hostSession.host;
@@ -568,16 +612,21 @@ export function fillInboxToolArguments(
   return { ...message, params: { ...message.params, arguments: args } };
 }
 
+/** The hosts an agent T3 Code runs with `T3CODE_THREAD_ID` may name itself as, and still be that T3 thread. */
+const T3_AGENT_HOSTS = new Set(["claude-code", "pi"]);
+
 /**
  * Whether a call that names `agentHost` (or none) is filed as the host
  * session: when it names no host or that same host. In a T3 Code thread the
- * agent is Claude, which may name itself `claude-code`: that is still the
- * thread (T3 sets T3CODE_THREAD_ID only for Claude). Any other host it names
- * is not this session, and a reply to it must not wake the thread.
+ * agent may be Claude or Pi naming itself so (T3 sets T3CODE_THREAD_ID for
+ * every agent it runs), or Codex on a call Codex's own metadata marks as its
+ * (`codexCall`): that is still the thread. Any other host it names is not
+ * this session, and a reply to it must not wake the thread.
  */
-function adoptsHostSession(hostSession: Partial<InboxHostSession>, agentHost: unknown): boolean {
+function adoptsHostSession(hostSession: Partial<InboxHostSession>, agentHost: unknown, codexCall = false): boolean {
   if (agentHost === undefined || agentHost === hostSession.host) return true;
-  return hostSession.host === INBOX_T3_HOST && agentHost === "claude-code";
+  if (hostSession.host !== INBOX_T3_HOST || typeof agentHost !== "string") return false;
+  return T3_AGENT_HOSTS.has(agentHost) || (codexCall && agentHost === INBOX_CODEX_HOST);
 }
 
 /**
@@ -732,7 +781,11 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       if (isRequest) write(JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, result: { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true } }));
       return;
     }
-    const outgoing = markAgyPrintRun(fillInboxToolArguments(dropStartedAntigravityMeta(message, options.antigravityStarted === true), options.cwd, own, callHost, clientName, options.sessionProject), agyPrint);
+    const incoming = dropStartedAntigravityMeta(message, options.antigravityStarted === true);
+    const outgoing = markAgyPrintRun(
+      fillInboxToolArguments(incoming, options.cwd, own, callHost, clientName, options.sessionProject, options.t3Here ?? true),
+      agyPrint,
+    );
     let target: InboxRegistryEntry;
     try {
       target = await entry();

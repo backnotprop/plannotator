@@ -29,6 +29,14 @@
  *               is never public.
  *   WINDOWS     install.ps1's replace (move aside, then move in) and the
  *               Windows lock (no holder line, the hour's rule only).
+ *               Background staging (update-stage.ts) runs only when it is
+ *               false: Windows downloads in its own wrapper, as before.
+ *
+ * Background staging (owner's pick: download in the background, restart
+ * when you press): the Inbox's tick starts one stager for the newest release;
+ * a stage is complete and checked or absent; any install of that version
+ * takes it (no download, offline too); a start installs a stage nobody
+ * pressed for and restarts onto it.
  */
 module updateLifecycle {
   const NOTES_FIX: bool
@@ -103,6 +111,12 @@ module updateLifecycle {
     ibInflight: int -> bool,                // notesInFlight
     // --- installers ---
     inst: int -> Installer,
+    // --- background staging: update-staged/ (update-stage.ts) ---
+    staged: int,                            // update-staged/<v>, complete and checked (0: none)
+    stagerV: int,                           // the stager running, by version (0: none)
+    stageFailV: int, stageFailAt: int, stageAttempts: int,  // failed.json
+    applying: bool,                         // this start installs the stage (applyStagedOnStart)
+    restartWanted: bool,                    // and asked to restart onto it (onRestartWanted)
     // --- ghost (observations for the properties; no code reads them) ---
     netStableSince: int,                    // the network came back up
     netEverDown: bool,
@@ -163,8 +177,9 @@ module updateLifecycle {
 
   pure def uiState(st: Sys): str =
     if (not(st.ibAlive)) "none"
-    else if (st.ibOnDisk != st.ibRuns) "ready"
+    // The binary is swapped before the script's later steps: ready waits for the lock.
     else if (lockHeldView(st)) "updating"
+    else if (st.ibOnDisk != st.ibRuns) "ready"
     else if (st.pendingPerson and st.pendingV > st.ibRuns and st.resultV == st.pendingV and st.resultCode != 0) "failed"
     // Not gated on checksOn: off stops the automatic checks only, never the
     // way to a release this machine knows of (Check now, or an earlier check).
@@ -283,6 +298,32 @@ module updateLifecycle {
         .with("wnPending", if (st.wnPending == st.ibUpdated) 0 else st.wnPending)
     else st
 
+  // ---------------------------------------------------------------------------
+  // Background staging: inbox-updates.ts maintainStage, applyStagedOnStart,
+  // settleMachineUpdate; update-stage.ts stageDue, sweepStaged, stageRetryMs
+  // ---------------------------------------------------------------------------
+
+  pure def stageRetry(attempts: int): int = imin(10 * 2^(imax(0, attempts - 1)), 360)
+
+  // Drop a stage nothing can use (older than the newest release, or installed);
+  // start one stager for the newest release when none is staged or running and
+  // the back-off after a failure has passed. Never while checks are off or an
+  // install runs.
+  pure def maintainStage(st: Sys): Sys =
+    if (WINDOWS) st
+    else
+      val target = if (st.latest > st.ibRuns and st.latest > st.ibOnDisk) st.latest else 0
+      val swept = if (st.staged != 0 and st.staged != target) st.with("staged", 0) else st
+      if (target == 0 or not(swept.checksOn) or lockHeldView(swept) or swept.staged == target or swept.stagerV != 0
+          or (swept.stageFailV == target and swept.now - swept.stageFailAt < stageRetry(swept.stageAttempts))) swept
+      else swept.with("stagerV", target)
+
+  // The start that installs the stage restarts onto it once the install is
+  // done and the binary on disk is new; otherwise it says nothing.
+  pure def settleApply(st: Sys): Sys =
+    if (not(st.applying) or lockHeldView(st)) st
+    else st.with("applying", false).with("restartWanted", st.ibOnDisk != st.ibRuns)
+
   pure def tick(st: Sys, fresh: int): Sys =
     val probed = st.with("ibOnDisk", if (st.binOk) st.binV else st.ibOnDisk)  // :464 probeBinary
     val checked = releaseCheck(probed, fresh, probed.checksOn, false)        // :497
@@ -294,23 +335,28 @@ module updateLifecycle {
       if (forLatest.ibUpdated > 0 and forLatest.notes.get(forLatest.ibUpdated) != "content")
         notesClaim(forLatest, forLatest.ibUpdated, false)
       else forLatest
-    markSeen(reap(forUpdated)                                                 // :519 refresh -> compute -> reap
+    settleApply(markSeen(reap(maintainStage(forUpdated))                     // :519 refresh -> compute -> reap
       .with("ibLastTick", forUpdated.now)
-      .with("tickAfterPersonEnd", true))
+      .with("tickAfterPersonEnd", true)))
 
   pure def startInbox(st: Sys): Sys =
     val runs = st.binV
     val newer = st.inboxVer > 0 and runs > st.inboxVer                         // :300
     // WHATS_NEW_FIX: a start on the version still owed its link (whatsNewPending).
     val owed = newer or (WHATS_NEW_FIX and st.inboxVer == runs and st.wnPending == runs)
-    tick(st.with("ibAlive", true).with("ibRuns", runs)
+    val started = st.with("ibAlive", true).with("ibRuns", runs)
       .with("ibUpdated", if (owed) runs else 0)
       .with("wnPending", if (WHATS_NEW_FIX and newer) runs else st.wnPending)
       .with("ibOnDisk", runs).with("ibStartedAt", st.now)
       .with("ibInflight", VERSIONS.mapBy(v => false))
       .with("inboxVer", runs)                                                 // :303
-      .with("updatedTo", if (newer) st.updatedTo.set(runs, true) else st.updatedTo),
-      START_FRESH)                                                            // :591
+      .with("updatedTo", if (newer) st.updatedTo.set(runs, true) else st.updatedTo)
+      .with("applying", false).with("restartWanted", false)
+    // applyStagedOnStart, before the first tick: the stage of the newest
+    // release nobody pressed for, installed as Update now would (not the person's).
+    val applies = not(WINDOWS) and started.staged > runs and started.staged == started.latest
+      and canAcquire(started) and freeSlot(started) != 0
+    tick(if (applies) launch(started, started.staged, false).with("applying", true) else started, START_FRESH)
 
   pure def stopInbox(st: Sys): Sys =
     st.with("ibAlive", false).with("ibInflight", VERSIONS.mapBy(v => false))
@@ -385,9 +431,12 @@ module updateLifecycle {
     if (WINDOWS) s1
     else s1.with("lockHeld", true).with("lockKind", "wrapper").with("lockAt", st.now).with("lockOwner", i)
 
+  // update-prepare takes the stage of this version (renamed to .taken-*, used
+  // once), and install.sh checks it against the pin: no download, offline too.
   pure def download(st: Sys, i: int): Sys =
     val ins = st.inst.get(i)
-    if (st.netUp) st.with("inst", st.inst.set(i, ins.with("phase", "downloaded")))
+    if (st.staged == ins.v) st.with("staged", 0).with("inst", st.inst.set(i, ins.with("phase", "downloaded")))
+    else if (st.netUp) st.with("inst", st.inst.set(i, ins.with("phase", "downloaded")))
     else finish(st, i, 75)                                                     // UPDATE_PREPARE_FAILED
 
   // install.sh:1088-1099: staged beside the target, one rename(2).
@@ -436,9 +485,10 @@ module updateLifecycle {
   // Update now in the sidebar (inbox-updates.ts:608): pressable when available or failed.
   // With checks off the click asks GitHub once first (inbox-updates.ts updateNow)
   // and installs the newest answer; a failed check keeps the release known.
+  // launch(): with nothing staged for it, the background download stops (stopStaging).
   pure def updateNowChecked(st: Sys): Sys =
     val checked = if (st.checksOn) st else releaseCheck(st, CHECK_INTERVAL, true, true)
-    launch(checked, checked.latest, true)
+    launch(checked.with("stagerV", if (checked.staged != checked.latest) 0 else checked.stagerV), checked.latest, true)
   action doUpdateNow: bool = all {
     s.ibAlive,
     Set("available", "failed").contains(uiState(s)),
@@ -521,6 +571,28 @@ module updateLifecycle {
     }
   }
 
+  // The stager ends: `ok` stages (renamed into place only once checked and
+  // started with --version); `fails` (a mismatch, a stall, offline) records
+  // failed.json for the back-off; `killed` (SIGKILL) leaves only its lock,
+  // which no live process holds, and a partial folder the sweep removes.
+  action doStagerEnd(outcome: str): bool = all {
+    s.stagerV != 0,
+    val v = s.stagerV
+    val ended = s.with("stagerV", 0)
+    s' = (if (outcome == "ok" and s.netUp) ended.with("staged", v)
+          else if (outcome == "killed") ended
+          else ended.with("stageAttempts", if (s.stageFailV == v) s.stageAttempts + 1 else 1)
+                    .with("stageFailV", v).with("stageFailAt", s.now)).with("act", if (outcome == "ok") "StagerEnd: ok" else if (outcome == "killed") "StagerEnd: killed" else "StagerEnd: fails"),
+  }
+
+  // The Inbox restarts itself onto the stage it installed as it started.
+  action doAutoRestart: bool = all {
+    s.ibAlive,
+    s.restartWanted,
+    val stopped = stopInbox(s)
+    s' = (if (stopped.binOk) startInbox(stopped) else stopped.with("startFailed", true)).with("act", "AutoRestart"),
+  }
+
   // SIGKILL of the whole group (OOM, logout, a reboot), at any step.
   action doKill(i: int): bool = all { running(s.inst.get(i)), s' = (kill(s, i)).with("act", "Kill") }
 
@@ -549,6 +621,8 @@ module updateLifecycle {
       ibAlive: false, ibRuns: 0, ibUpdated: 0, ibOnDisk: 0, ibStartedAt: 0, ibLastTick: -1,
       ibInflight: VERSIONS.mapBy(v => false),
       inst: IDS.mapBy(i => { phase: "unused", v: 0, person: false, startedAt: -1 }),
+      staged: 0, stagerV: 0, stageFailV: 0, stageFailAt: -1000, stageAttempts: 0,
+      applying: false, restartWanted: false,
       netStableSince: 0, netEverDown: false, abandonedCheckAt: -1000, checksOnSince: 0,
       lastAutoCheck: -1, minCheckGap: 1000000,
       lastNotesReq: VERSIONS.mapBy(v => -1), minNotesGap: 1000000,
@@ -572,7 +646,10 @@ module updateLifecycle {
     nondet live = (if (anyRunning(s)) IDS.filter(j => running(s.inst.get(j))) else IDS).oneOf()
     nondet flag = Set(true, false).oneOf()
     nondet coin = 1.to(CHAOS).oneOf()
+    nondet outcome = Set("ok", "ok2", "fails", "killed").oneOf()
     any {
+      doStagerEnd(if (outcome == "ok2") "ok" else outcome),
+      doAutoRestart,
       doAdvance(d),
       doInboxStart,
       doPageLoad,
@@ -695,8 +772,17 @@ module updateLifecycle {
       and s.binOk and s.binV == s.ibRuns and not(anyRunning(s)))
     implies uiState(s) == "failed"
 
+  /// Update now never goes missing: while a newer release is known and no
+  /// install runs, the button offers something (Update, Ready or Failed).
+  val UpdateAlwaysOffered =
+    (s.ibAlive and s.latest > s.ibRuns and not(lockHeldView(s))) implies uiState(s) != "none"
+
+  /// A stage is only ever of a release this machine knows.
+  val StageIsKnownRelease = s.staged == 0 or s.staged <= s.latest
+
   val Safety = NoTwoInstallers and BinaryAlwaysThere and InboxCanStart
     and NothingFetchedWhileChecksOff and RequestRateBounded and StaleLockRecovered
+    and UpdateAlwaysOffered and StageIsKnownRelease
 }
 
 // -----------------------------------------------------------------------------
@@ -737,6 +823,7 @@ module onMain {
       .then(doInstallerStep(1, true))
       .then(doInstallerStep(1, true))
       .then(doInstallerStep(1, true))
+      .then(doInstallerStep(1, true))             // install.sh's later steps (Ready waits for the lock)
       .then(doAdvance(1))                         // the probe sees 2 on disk: Ready
       .then(doRestart)
       .then(doAdvance(60))
@@ -962,3 +1049,99 @@ module onLocks {
       .expect(uiState(s) == "failed" and PersonCanUpdate and FailedUpdateShown)
 }
 
+
+module onStaging {
+  import updateLifecycle(NOTES_FIX = true, DRAFT_FLOW = false, WINDOWS = false, WHATS_NEW_FIX = true).*
+
+  // Detected, staged unseen, pressed while offline: installed from the stage, Ready.
+  run stagedPressOfflineTest =
+    init
+      .then(doInboxStart)
+      .then(doPublish)
+      .then(doAdvance(10))                        // the tick learns of 2 and starts one stager
+      .then(doNotesAnswer(2))
+      .expect(s.stagerV == 2 and uiState(s) == "available")
+      .then(doStagerEnd("ok"))
+      .expect(s.staged == 2)
+      .then(doNetToggle)                          // offline
+      .then(doUpdateNow)
+      .then(doInstallerStep(1, true))             // the wrapper's lock line
+      .then(doInstallerStep(1, true))             // update-prepare takes the stage: no download
+      .then(doInstallerStep(1, true))             // renamed into place
+      .then(doInstallerStep(1, true))             // install.sh done
+      .then(doAdvance(1))
+      .expect(uiState(s) == "ready" and s.staged == 0 and BinaryAlwaysThere and UpdateAlwaysOffered)
+
+  // Never pressed: the next start installs the stage and restarts onto it.
+  run neverPressedAppliedOnStartTest =
+    init
+      .then(doInboxStart)
+      .then(doPublish)
+      .then(doAdvance(10))
+      .then(doStagerEnd("ok"))
+      .then(doInboxCrash)
+      .then(doInboxStart)
+      .expect(s.applying and anyRunning(s) and not(s.pendingPerson) and uiState(s) == "updating")
+      .then(doInstallerStep(1, true))
+      .then(doInstallerStep(1, true))
+      .then(doInstallerStep(1, true))
+      .expect(not(s.restartWanted))               // swapped, install.sh still running: no restart yet
+      .then(doInstallerStep(1, true))
+      .then(doAdvance(1))
+      .expect(s.restartWanted)
+      .then(doAutoRestart)
+      .expect(s.ibRuns == 2 and uiState(s) == "none" and s.staged == 0)
+
+  // The stage applied on start fails: this binary stays, the release is offered, no restart.
+  run appliedOnStartFailsTest =
+    init
+      .then(doInboxStart)
+      .then(doPublish)
+      .then(doAdvance(10))
+      .then(doStagerEnd("ok"))
+      .then(doInboxCrash)
+      .then(doInboxStart)
+      .then(doKill(1))
+      .then(doAdvance(1))
+      .expect(not(s.restartWanted) and not(s.applying) and s.binV == 1 and uiState(s) == "available" and BinaryAlwaysThere)
+
+  // A corrupt or stalled download stages nothing and is retried after the back-off.
+  run failedStageRetriedTest =
+    init
+      .then(doInboxStart)
+      .then(doPublish)
+      .then(doAdvance(10))
+      .then(doNotesAnswer(2))
+      .then(doStagerEnd("fails"))
+      .then(doAdvance(1))
+      .expect(s.staged == 0 and s.stagerV == 0 and uiState(s) == "available")
+      .then(doAdvance(10))
+      .expect(s.stagerV == 2)
+
+  // A stager killed outright is replaced on the next tick; a newer release replaces the stage.
+  run killedStagerAndNewerReleaseTest =
+    init
+      .then(doInboxStart)
+      .then(doPublish)
+      .then(doAdvance(10))
+      .then(doNotesAnswer(2))
+      .then(doStagerEnd("killed"))
+      .then(doAdvance(1))
+      .expect(s.stagerV == 2)
+      .then(doStagerEnd("ok"))
+      .then(doPublish)
+      .then(doAdvance(10))
+      .expect(s.staged == 0 and s.stagerV == 3)
+
+  // Checks off: nothing is staged on its own.
+  run noStagingWithChecksOffTest =
+    init
+      .then(doInboxStart)
+      .then(doPublish)
+      .then(doAdvance(10))
+      .then(doNotesAnswer(2))
+      .then(doStagerEnd("killed"))
+      .then(doToggleChecks)
+      .then(doAdvance(60))
+      .expect(s.stagerV == 0 and NothingFetchedWhileChecksOff)
+}

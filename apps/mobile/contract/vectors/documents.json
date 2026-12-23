@@ -411,9 +411,9 @@
         },
         {
           "id": "block-1",
-          "type": "paragraph",
+          "type": "heading",
           "content": "title: not front matter here",
-          "level": 0,
+          "level": 2,
           "language": null,
           "checked": null,
           "ordered": false,
@@ -425,20 +425,6 @@
         },
         {
           "id": "block-2",
-          "type": "hr",
-          "content": "",
-          "level": null,
-          "language": null,
-          "checked": null,
-          "ordered": false,
-          "ordered_start": null,
-          "alert_kind": null,
-          "directive_kind": null,
-          "start_line": 3,
-          "number": null
-        },
-        {
-          "id": "block-3",
           "type": "paragraph",
           "content": "Body.",
           "level": 0,

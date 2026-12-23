@@ -3,9 +3,10 @@
  *
  * What this catches: a pointer only passing over a mark opening the picker (or a rest on it not opening it); a click or
  * a tap not opening it, changing the face, or a second click not closing it; a choice not kept for its agent or not
- * shown on the mark; the picker staying open after Escape or after the pointer has left the mark and the fan; the keys
- * not opening it or not moving along its arcs; a long press on a touch screen not opening it; reduced motion still
- * moving the choices; a choice placed off the window or two choices closer than a target and its gap.
+ * shown on the mark; the logo of an agent with no rig (T3 Code) not counting as its mark; the picker staying open
+ * after Escape or after the pointer has left the mark and the fan; the keys not opening it or not moving along its
+ * arcs; a long press on a touch screen not opening it; reduced motion still moving the choices; a choice placed off the
+ * window or two choices closer than a target and its gap.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server, no fetch.
  */
@@ -115,6 +116,27 @@ test.skipIf(!hasDom)('a rest of the pointer on the mark opens the picker; a poin
   expect(choice('agent')!.getAttribute('aria-label')).toBe('Claude Code');
   expect(choice('glass-blue')!.getAttribute('aria-label')).toBe('Blue glass');
   expect(group()!.contains(document.activeElement)).toBe(false);
+});
+
+test.skipIf(!hasDom)('the logo of an agent with no rig (T3 Code) is its mark: the pointer going onto it still rests, and a press on it is a press on the mark', async () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root!.render(<div className="ib-sbagent"><AgentMark id="ses_t3" host="t3" name="Invoice retries" /></div>));
+  const icon = document.querySelector<HTMLElement>('[data-agent-icon="ses_t3"]')!;
+  const logo = icon.querySelector('[data-agent-mark="ses_t3"] svg')!;
+  enter(icon);
+  // From the mark's edge onto the logo, as a browser says it: out of one, into the other.
+  const out = new Event('pointerout', { bubbles: true });
+  Object.assign(out, { pointerType: 'mouse', relatedTarget: logo });
+  act(() => void icon.dispatchEvent(out));
+  await until(() => group() !== null, 'the picker');
+  // The rest opened it: the first press on the logo keeps it, the second closes it.
+  press(logo);
+  expect(icon.getAttribute('aria-expanded')).toBe('true');
+  press(logo);
+  expect(icon.getAttribute('aria-expanded')).toBe('false');
 });
 
 test.skipIf(!hasDom)('a choice is kept for its agent and shown on its mark, and the picker closes', async () => {

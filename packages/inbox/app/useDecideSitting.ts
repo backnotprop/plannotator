@@ -10,6 +10,8 @@ import type { Route } from './route';
 import { decideEntryShown } from '../decisions/entry';
 import { batchTouches, threadDecisions, type DecisionWatch } from '../decisions/model';
 import { readWithRetries } from '../decisions/readRetry';
+import { viewerGone } from './decideViewer';
+import { because } from '../readCauses';
 
 /** A sitting waiting on its thread's decisions: tries, and the wait before the next (longer each time), as the sitting's thread read. */
 export const SITTING_DECISIONS_TRIES = 3;
@@ -23,6 +25,8 @@ export interface DecideSitting {
   tucked: boolean;
   /** Tucked to show a file beside the thread (a card's attached file, or a file its message names): back once it closes. */
   file?: boolean;
+  /** Tucked under a picture's full screen viewer (decideViewer.ts): back once it closes, wherever that leaves. */
+  viewer?: boolean;
   /** A coordinator disclosure requests just this worker question, even if more arrive while it is open. */
   question?: string;
   start: string | null;
@@ -76,9 +80,10 @@ export function useDecideSitting({
     if (fileOpen) fileSeen.current = true;
     else if (fileSeen.current) {
       fileSeen.current = false;
-      if (route.page === 'inbox' && route.thread === decide.thread) setDecide((current) => (current ? { ...current, tucked: false, file: false } : current));
+      if (decide.viewer) viewerGone();
+      if (decide.viewer || (route.page === 'inbox' && route.thread === decide.thread)) setDecide((current) => (current ? { ...current, tucked: false, file: false, viewer: false } : current));
     }
-  }, [decide?.tucked, decide?.file, decide?.thread, fileOpen, route.page, route.thread]);
+  }, [decide?.tucked, decide?.file, decide?.viewer, decide?.thread, fileOpen, route.page, route.thread]);
   /**
    * The threads whose decisions this window draws (a pane asked for its "Decide these N", or the sitting's). A batch of
    * records reads the decisions (a scan of every open one) only when it touched one of them (`decisionsTouched`); a
@@ -158,7 +163,7 @@ export function useDecideSitting({
   /** The sitting ended: focus back on what opened it, else on the thread's open-questions button. */
   const closeDecide = () => {
     setDecide(null);
-    void refreshList(true);
+    because('own-act'); void refreshList(true);
     const opener = decideOpener.current;
     // Sending can move the worker into a closed group and unmount its button.
     const dock = workerDock.current;

@@ -79,12 +79,12 @@ test.skipIf(!hasDom)('an image shows inline in the message and as a tile with it
   expect(inline).not.toBeNull();
   // (happy-dom fails every image load, so the frame's src is read off the frame.)
   // A frame is a few hundred pixels wide: the 1280-wide picture loads as a copy 800 wide.
-  expect(inline.querySelector('.ib-gal-frame')!.getAttribute('data-src')).toBe(`${route}?w=800`);
+  expect(inline.querySelector('.ib-gal-frame')!.getAttribute('data-src')).toBe(`${route}?h=${'a'.repeat(64)}&w=800`);
   expect(inline.getAttribute('aria-label')).toBe('View checkout.png, PNG image, 2 comments');
   expect(inline.textContent).toContain('1280 × 800');
   const tile = host!.querySelector<HTMLButtonElement>(`button[data-attachment-id="${shot.id}"]`)!;
   // The 30-pixel icon loads a copy 128 wide, not the 1280-wide picture (images.ts `drawnImageUrl`).
-  expect(tile.querySelector('.ib-thumb img')!.getAttribute('src')).toBe(`${route}?w=128`);
+  expect(tile.querySelector('.ib-thumb img')!.getAttribute('src')).toBe(`${route}?h=${'a'.repeat(64)}&w=128`);
   await act(async () => inline.click());
   await act(async () => tile.click());
   expect(opened).toEqual([shot.id, shot.id]);
@@ -100,11 +100,11 @@ test.skipIf(!hasDom)('the gallery and the tile icons load a big picture as a sma
   // (happy-dom fails every image load, so the gallery's src is read off its frame.)
   const gallery = (a: InboxAttachmentState) => host!.querySelector(`[data-gallery-image="${a.id}"] .ib-gal-frame`)!.getAttribute('data-src');
   const icon = (a: InboxAttachmentState) => host!.querySelector(`button[data-attachment-id="${a.id}"] .ib-thumb img`)!;
-  const route = (a: InboxAttachmentState) => `/api/inbox/attachments/${a.id}/image`;
-  expect(gallery(big)).toBe(`${route(big)}?w=800`);
-  expect(icon(big).getAttribute('src')).toBe(`${route(big)}?w=128`);
+  const route = (a: InboxAttachmentState) => `/api/inbox/attachments/${a.id}/image?h=${'a'.repeat(64)}`;
+  expect(gallery(big)).toBe(`${route(big)}&w=800`);
+  expect(icon(big).getAttribute('src')).toBe(`${route(big)}&w=128`);
   expect(gallery(small)).toBe(route(small));
-  expect(icon(small).getAttribute('src')).toBe(`${route(small)}?w=128`);
+  expect(icon(small).getAttribute('src')).toBe(`${route(small)}&w=128`);
   expect(gallery(unknown)).toBe(route(unknown));
   expect(icon(unknown).getAttribute('src')).toBe(route(unknown));
   for (const img of host!.querySelectorAll('.ib-thumb img')) {
@@ -158,13 +158,98 @@ test.skipIf(!hasDom)('the image pane draws the image from its route and offers a
       strip={{ picks: 0, annotations: 0, onWriteReply: noop }}
     />,
   );
-  expect(host!.querySelector('.ib-imgstage')!.getAttribute('data-src')).toBe(`/api/inbox/attachments/${shot.id}/image`);
+  expect(host!.querySelector('.ib-imgstage')!.getAttribute('data-src')).toBe(`/api/inbox/attachments/${shot.id}/image?h=${'a'.repeat(64)}`);
   expect(host!.querySelector('[data-image-composer] textarea')).not.toBeNull();
-  expect(host!.querySelector('[data-markup-open]')).not.toBeNull();
+  // Mark up is its pencil alone (the person, 2026-12-16): named for screen readers, no words drawn beside it.
+  const markupButton = host!.querySelector('[data-markup-open]')!;
+  expect([markupButton.getAttribute('aria-label'), markupButton.textContent, markupButton.querySelectorAll('svg').length]).toEqual(['Mark up', '', 1]);
   await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
   expect(document.querySelector('[data-attachment-download]')!.getAttribute('href')).toBe(`/api/inbox/attachments/${shot.id}/download`);
   // An image is never read as text.
   expect(fetched.filter((url) => url.includes('/view'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)('an open picture or film its mark trashes, then removes, is drawn no more and takes no comment; Restore draws it again in place', async () => {
+  const { noteThreadMarks } = await import('./data/artifactMarks');
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+  const noop = () => {};
+  const cases = [
+    { thread: 'thr_01K7TTTTTTTTTTTTTTTTTTTTTA', file: file('att_01K7TTTTTTTTTTTTTTTTTTTTTA', 'board.png', 'image', { media_type: 'image/png', width: 1280, height: 800 }), drawn: '.ib-imgstage' },
+    { thread: 'thr_01K7TTTTTTTTTTTTTTTTTTTTTB', file: file('att_01K7TTTTTTTTTTTTTTTTTTTTTB', 'walkthrough.mp4', 'video', { media_type: 'video/mp4' }), drawn: 'video' },
+  ];
+  for (const { thread, file: shown, drawn } of cases) {
+    await render(
+      <AttachmentPane attachment={shown} attachments={[shown]} records={[]} agent="Claude Code" projectName="api" projectRoot="/work/api"
+        version="current" onVersion={noop} full={false} onToggleFull={noop} focusId={null} readOnly={false} onSaved={noop}
+        onRemoved={noop} onOpenAt={noop} onClose={noop} strip={{ picks: 0, annotations: 0, onWriteReply: noop }} />,
+    );
+    const mark = { key: shown.name, ids: [shown.id], also: [] };
+    const away = () => host!.querySelector('[data-file-away]')?.getAttribute('data-file-away') ?? null;
+    expect(host!.querySelector(drawn)).not.toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z' }] }));
+    expect(host!.querySelector(drawn)).toBeNull();
+    expect(away()).toBe('trashed');
+    expect(host!.querySelector('[data-artifact-restore-line]')?.textContent).toBe('Restore');
+    expect(host!.querySelector('[data-image-composer], [data-fcomp-field], textarea')).toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z', removed_at: '2026-12-18T11:00:00.000Z' }] }));
+    expect(away()).toBe('removed');
+    expect(host!.querySelector('[data-file-away] [data-file-mark]')?.textContent).toBe('Removed Dec 18');
+    expect(host!.querySelector('[data-file-away] .ib-removed .ib-nm')?.textContent).toBe(shown.name);
+    expect(host!.querySelector('[data-file-away] svg')).toBeNull();
+    await act(async () => noteThreadMarks(thread, { artifact_marks: [mark] }));
+    expect(away()).toBeNull();
+    expect(host!.querySelector(drawn)).not.toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+  }
+});
+
+test.skipIf(!hasDom)('a removed file is one struck line, with no frame, Open or menu; a file in the trash keeps its box and Restore', async () => {
+  const { noteThreadMarks } = await import('./data/artifactMarks');
+  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+  const thread = 'thr_01K7RRRRRRRRRRRRRRRRRRRRRR';
+  const live = file('att_01K7RRRRRRRRRRRRRRRRRRRRRA', 'board.png', 'image', { media_type: 'image/png', width: 960, height: 600 });
+  const trashed = file('att_01K7RRRRRRRRRRRRRRRRRRRRRB', 'board-old.png', 'image', { media_type: 'image/png', width: 960, height: 600 });
+  const picture = file('att_01K7RRRRRRRRRRRRRRRRRRRRRC', 'night-shift.png', 'image', { media_type: 'image/png', width: 960, height: 600 });
+  const log = file('att_01K7RRRRRRRRRRRRRRRRRRRRRD', 'replay.log', 'file');
+  const film = file('att_01K7RRRRRRRRRRRRRRRRRRRRRE', 'walkthrough.mp4', 'video', { media_type: 'video/mp4' });
+  const at = '2026-12-18T10:00:00.000Z', gone = '2026-12-18T11:00:00.000Z';
+  noteThreadMarks(thread, { artifact_marks: [
+    { key: trashed.name, ids: [trashed.id], also: [], trashed_at: at },
+    ...[picture, log, film].map((f) => ({ key: f.name, ids: [f.id], also: [], trashed_at: at, removed_at: gone })),
+  ] });
+  const files = [live, trashed, picture, log, film];
+  const pinOf = (a: InboxAttachmentState) => ({ threadId: thread, key: a.name });
+  for (const placement of ['foot', 'header', 'coordinator'] as const) {
+    await render(<AttachmentTiles attachments={files} annotationCounts={new Map()} onOpen={() => {}} pinOf={pinOf} placement={placement} />);
+    for (const f of [picture, log, film]) {
+      const lines = host!.querySelectorAll(`[data-removed-line][data-attachment-id="${f.id}"]`);
+      expect(lines.length).toBe(1);
+      const line = lines[0]!;
+      expect(line.querySelector('.ib-nm')?.textContent).toBe(f.name);
+      expect(line.querySelector('[data-file-mark]')?.textContent).toBe('Removed Dec 18');
+      expect(line.querySelector('button, a, svg, img, .ib-open, .ib-gal-frame')).toBeNull();
+      expect(line.parentElement!.querySelector(`[aria-label="More: ${f.name}"]`)).toBeNull();
+      expect(host!.querySelector(`button[data-attachment-id="${f.id}"], a[data-attachment-id="${f.id}"], [data-open-in-tile="${f.id}"]`)).toBeNull();
+    }
+    const inGallery = host!.querySelector(`[data-gallery-image="${picture.id}"]`);
+    if (placement === 'coordinator') expect(inGallery?.hasAttribute('data-removed-line')).toBe(true);
+    else expect(inGallery).toBeNull();
+    if (placement !== 'header') {
+      const box = host!.querySelector(`[data-gallery-image="${trashed.id}"]`)!;
+      expect(box.hasAttribute('data-gallery-gone')).toBe(true);
+      expect(box.querySelector('.ib-gal-frame.ib-gal-gone')).not.toBeNull();
+      expect(box.querySelector('[data-artifact-restore-line]')?.textContent).toBe('Restore');
+    }
+    if (placement !== 'coordinator') {
+      expect(host!.querySelector(`.ib-att-gone[data-attachment-id="${trashed.id}"] [data-artifact-restore-line]`)?.textContent).toBe('Restore');
+      expect(host!.querySelector(`[data-open-in-tile="${trashed.id}"] [aria-label="More: ${trashed.name}"]`)).not.toBeNull();
+    }
+    expect(host!.querySelectorAll('[data-removed-line]').length).toBe(3);
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+  }
 });
 
 test.skipIf(!hasDom)('a text file too large to show (413 attachment_too_large) opens as the Download card', async () => {

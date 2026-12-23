@@ -11,6 +11,8 @@ import { fakeConductor, FAKE_CONDUCTOR_KEY } from "../../tests/helpers/fake-cond
 import { createConductorApi } from "./inbox-conductor-api";
 import { createConductorLaunchHost } from "./inbox-launch-conductor";
 import type { LaunchHostContext, LaunchPermissionContext } from "./inbox-launch-host";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {

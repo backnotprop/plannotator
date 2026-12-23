@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import * as nodeOs from "node:os";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   resolveAIEnabled,
   resolveClaudeSandbox,
@@ -68,9 +68,9 @@ import type { PlannotatorConfig } from "./config";
 describe("resolveInboxLaunch", () => {
   test("on unless enabled is false; the model only when it is a plain model name, never settings of another shape", () => {
     // fullPermissions null: never set (a launch follows the login shell); a value once set, either way.
-    expect(resolveInboxLaunch({}, "darwin")).toEqual({ enabled: true, fullPermissions: null, model: null, settingsFile: null, scratchDir: null, startIn: "inbox" });
-    // Absent is on (0.29's default) on macOS and Linux; an explicit false, as Settings → Agents' switch writes it, is off.
-    const on = (config: unknown, platform: NodeJS.Platform = "linux") => resolveInboxLaunch(config as PlannotatorConfig, platform).enabled;
+    expect(resolveInboxLaunch({})).toEqual({ enabled: true, fullPermissions: null, model: null, settingsFile: null, scratchDir: null, startIn: "inbox" });
+    // Absent is on; an explicit false, as Settings → Agents' switch writes it, is off.
+    const on = (config: unknown) => resolveInboxLaunch(config as PlannotatorConfig).enabled;
     expect(on({ inboxLaunch: {} })).toBe(true);
     expect(on({ inboxLaunch: { fullPermissions: true } })).toBe(true);
     expect(on({ inboxLaunch: { enabled: "nonsense" } })).toBe(true);
@@ -80,10 +80,6 @@ describe("resolveInboxLaunch", () => {
       expect(on({ inboxLaunch: off })).toBe(false);
     }
     expect(on({ inboxLaunch: { enabled: "on" } })).toBe(true);
-    // Windows has no launch support: off unless explicitly on.
-    expect(on({}, "win32")).toBe(false);
-    expect(on({ inboxLaunch: { fullPermissions: true } }, "win32")).toBe(false);
-    expect(on({ inboxLaunch: { enabled: true } }, "win32")).toBe(true);
     expect(resolveInboxLaunch({ inboxLaunch: { enabled: true, model: "haiku" } })).toEqual({ enabled: true, fullPermissions: null, model: "haiku", settingsFile: null, scratchDir: null, startIn: "inbox" });
     // Rex only when it says exactly that: anything else starts in the background.
     expect(resolveInboxLaunch({ inboxLaunch: { startIn: "rex" } }).startIn).toBe("rex");
@@ -97,7 +93,7 @@ describe("resolveInboxLaunch", () => {
   });
 
   test("the scratch root only as an absolute path other than /; a relative path or / is the default", () => {
-    expect(resolveInboxLaunch({ inboxLaunch: { scratchDir: "/tmp/scratch/../work" } }).scratchDir).toBe("/tmp/work");
+    expect(resolveInboxLaunch({ inboxLaunch: { scratchDir: "/tmp/scratch/../work" } }).scratchDir).toBe(resolve("/tmp/work"));
     for (const scratchDir of ["scratch", "~/scratch", "", "/", "//", 42]) {
       expect(resolveInboxLaunch({ inboxLaunch: { scratchDir } } as unknown as PlannotatorConfig).scratchDir).toBeNull();
     }
@@ -881,27 +877,12 @@ describe("favicon config persistence", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("persists and reads valid favicon styles via saveConfig and getServerConfig", () => {
-    saveConfig({ favicon: "yellow" });
-    expect(loadConfig().favicon).toBe("yellow");
-    expect(getServerConfig(null).favicon).toBe("yellow");
-
-    saveConfig({ favicon: "totman" });
-    expect(loadConfig().favicon).toBe("totman");
-    expect(getServerConfig(null).favicon).toBe("totman");
-  });
-
-  test("omits unknown favicon styles from getServerConfig", () => {
-    const unknownFavicon = "unknown" as unknown as PlannotatorConfig["favicon"];
-    saveConfig({ favicon: unknownFavicon });
-    expect(loadConfig().favicon).toBe(unknownFavicon);
-    expect(getServerConfig(null).favicon).toBeUndefined();
-  });
-
-  test("a 'classic' left by 0.28.57 (the removed P icon) reads as unset and stays in the file", () => {
-    saveConfig({ favicon: "classic" as unknown as PlannotatorConfig["favicon"] });
-    expect(getServerConfig(null).favicon).toBeUndefined();
-    expect(loadConfig().favicon as string).toBe("classic");
+  test("a favicon an older release saved stays in the file and is no longer sent to the apps", () => {
+    for (const old of ["yellow", "totman", "classic"]) {
+      saveConfig({ favicon: old });
+      expect(loadConfig().favicon).toBe(old);
+      expect("favicon" in getServerConfig(null)).toBe(false);
+    }
   });
 });
 
@@ -1430,6 +1411,10 @@ describe("experimental features", () => {
 
   test("the Inbox assistant is off by default; its Settings switch saves experimental.assistant, and PLANNOTATOR_EXPERIMENTAL still overrides it both ways", () => {
     expect(resolveExperimental({}, "assistant", {})).toBe(false);
+    // On for everyone: only the person's own no turns it off.
+    expect(resolveExperimental({}, "cloud-agents", {})).toBe(true);
+    expect(resolveExperimental({ experimental: { cloudAgents: false } }, "cloud-agents", {})).toBe(false);
+    expect(resolveExperimental({}, "cloud-agents", { PLANNOTATOR_EXPERIMENTAL: "-cloud-agents" })).toBe(false);
     expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", {})).toBe(true);
     expect(resolveExperimental({ experimental: { assistant: false } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "assistant" })).toBe(true);
     expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "-assistant" })).toBe(false);

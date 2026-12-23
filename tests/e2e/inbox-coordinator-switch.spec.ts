@@ -291,8 +291,7 @@ test('the coordinator can quiet a worker after a switch and the question it brou
   };
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url);
-  // In the list the coordinator's chat is a thread like any other, under Quiet once read; the worker it holds is not there.
-  await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
+  // In the list the coordinator's chat is a thread like any other; the worker it holds is not there.
   await expect(page.locator(`.ib-lbody [data-thread-id="${worker}"]`)).toHaveCount(0);
   await page.locator(`.ib-lbody [data-thread-id="${chat}"]`).click();
   await page.locator('[data-co-phone-toggle]').click();
@@ -305,6 +304,8 @@ test('the coordinator can quiet a worker after a switch and the question it brou
   await row.click();
   await panel.locator('[data-co-decide]').click();
   const mode = page.locator('[data-decision-mode]');
+  // A sitting's only decision sends its pick by itself, except with its note open: the row shows the draft meanwhile.
+  await mode.getByRole('button', { name: 'Add note' }).click();
   await mode.locator('[data-question-option]').filter({ hasText: 'Build 42' }).click();
   await expect.poll(async () => (await question())?.state).toBe('picked');
   await expect(panel.locator('.ib-co-question [data-pending]')).toContainText('Build 42');

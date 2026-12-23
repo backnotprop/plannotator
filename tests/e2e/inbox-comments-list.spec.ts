@@ -26,6 +26,7 @@
 
 import { expect, test, type Browser, type Locator, type Page } from './inbox-test';
 import { cardChip, countLink, fileHighlight, fileUrl, highlight, layout, onScreen, openThread, pane, pointerOffTheEdge, quietThread, rowOf, rowShown, seededThread, startWorld, stopWorld, theList, threadUrl, type ListThread, type ListWorld } from './inbox-comments-list-world';
+import { replaceOnPurpose } from './inbox-replace-on-purpose';
 
 let world: ListWorld;
 
@@ -36,8 +37,6 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await stopWorld(world);
 });
-
-type Asked = { messages: { questions?: { key: string }[] }[] };
 
 const closeButton = (list: Locator) => list.getByRole('button', { name: 'Close the list' });
 const editBox = (page: Page) => page.getByRole('textbox', { name: 'Edit the comment' });
@@ -366,9 +365,9 @@ test('the stale guard takes the foot: the list goes with it, a highlight opens n
   await openThread(page, world, t);
   await pane(page).getByRole('radio', { name: /^Yes/ }).first().click({ force: true });
   await expect(pane(page).locator('[data-foot-status]')).toContainText('1 pick');
-  const model = (await (await fetch(new URL(`/api/inbox/threads/${t.thread}`, world.url))).json()) as { thread?: Asked; messages?: Asked['messages'] };
-  const key = (model.thread?.messages ?? model.messages)![0]!.questions![0]!.key;
-  await world.agent.send({ project_path: world.project, reply_to: t.message, body: 'A new question.\n\n:::question\nShip it on Monday?\n\n- [ ] Yes\n- [ ] No\n:::', supersedes: [`${t.message}/${key}`] });
+  // Replaced on purpose: the question carries the pick, so the agent names the revision the pick is at.
+  const supersedes = await replaceOnPurpose(world.url, t.thread, t.message);
+  await world.agent.send({ project_path: world.project, reply_to: t.message, body: 'A new question.\n\n:::question\nShip it on Monday?\n\n- [ ] Yes\n- [ ] No\n:::', supersedes });
   await expect(pane(page).locator('[data-question-part="prompt"]', { hasText: 'Ship it on Monday?' })).toBeVisible();
 
   // The list is open when the guard rises (Send by keyboard, so no press outside closes it first).

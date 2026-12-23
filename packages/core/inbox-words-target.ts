@@ -13,6 +13,7 @@
  * An agent the person removed from the thread is never the answer (core inbox-removed.ts). `messages`: the thread's
  * messages in thread order, its root first, none taken back. Pure.
  */
+import { isPersonAuthor } from "./inbox-author";
 import { isInboxPermissionSession } from "./inbox-permission";
 import { inboxRemovedFrom, inboxRemovedNow, type RemovalMessage } from "./inbox-removed";
 import { inboxWordsDefault } from "./inbox-delivery";
@@ -38,7 +39,7 @@ export function inboxActiveHandoff<M extends WordsTargetMessage>(messages: reado
   const removed = inboxRemovedNow(messages);
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
-    if (message.author.kind === "person" && message.handoff && !message.handoff.undone_at && message.to) return removed.has(inboxHandoffOwner(message)!.session) ? null : message;
+    if (isPersonAuthor(message.author) && message.handoff && !message.handoff.undone_at && message.to) return removed.has(inboxHandoffOwner(message)!.session) ? null : message;
     // A later reply took over from the session that ended: the thread is no longer that hand-off's.
     if (message.took_over) return null;
   }

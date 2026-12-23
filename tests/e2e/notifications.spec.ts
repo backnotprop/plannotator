@@ -380,10 +380,12 @@ test('Settings shows the status, a test and the reach; after a port change "move
   // On by default, and allowed by the browser: the one notifications switch reads on.
   await expect(main).toHaveAttribute('aria-checked', 'true');
   await expect(block.getByRole('switch', { name: 'Desktop notifications' })).toHaveCount(1);
-  // The card's other switches are named: the sound's and the Mark read warning's; no second notifications switch.
+  // The card's other switches are named: the sound's, the Mark read warning's and straight-in's (off by default);
+  // no second notifications switch.
   await expect(block.getByRole('switch', { name: 'Play a sound' })).toHaveCount(1);
   await expect(block.getByRole('switch', { name: 'Warn before Mark read sets questions aside' })).toHaveCount(1);
-  await expect(block.getByRole('switch')).toHaveCount(3);
+  await expect(block.locator('[data-settings-straight-in="off"]').getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+  await expect(block.getByRole('switch')).toHaveCount(4);
   await main.click();
   await expect(main).toHaveAttribute('aria-checked', 'false');
   await expect.poll(() => config().inboxNotifications?.enabled).toBe(false);
@@ -782,28 +784,32 @@ test('a fresh load of an address that kept its click= opens that screen and drop
   await fresh.close();
 });
 
-test('Decision mode on: one banner follows the queue across projects and opens the global sitting', async () => {
+test('Decision mode on: one banner counts questions across projects and opens the thread that raised it', async () => {
   const { page } = world;
   expect((await page.request.post(`${world.url}api/inbox/settings`, { data: { decision_mode: { on: true } } })).ok()).toBe(true);
+  const summary = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/inbox/decisions' && url.searchParams.has('summary');
+  });
   await page.goto(world.url);
-  const count = page.locator('[data-decide-nav]');
-  await expect(count).toBeVisible();
-  const before = Number((await count.innerText()).trim());
+  const before = (await (await summary).json()).decisions.length;
   expect(before).toBeGreaterThan(0);
   await setFront(false, false);
   const baseline = (await calls()).length;
   const codex = await agent('Codex', 'codex');
+  let latest = '';
   for (const [i, project] of [world.docs, world.billing].entries()) {
-    await codex.send({ project_path: project, body: question('Publish the migration guide for ' + i + '?') });
+    const sent = await codex.send({ project_path: project, body: question('Publish the migration guide for ' + i + '?') });
     await expect.poll(async () => (await calls()).length).toBe(baseline + i + 1);
-    await expect(count).toContainText(String(before + i + 1));
+    latest = sent.thread_id;
     const current = (await calls()).at(-1)!;
     expect(current.title.startsWith(`${before + i + 1} `)).toBe(true);
     expect(current.tag).toBe('plannotator-inbox-decisions');
   }
   const addresses = await addressesDuring(async () => void (await clickLast()));
   expect(addresses.some(hash => hash.includes('click='))).toBe(true);
-  await expect(page.locator('[data-decision-queue]')).toBeVisible();
+  await expect(page.locator(`section.ib-pane[data-thread-id="${latest}"]`)).toBeVisible();
+  await expect(page.locator('[data-decision-mode], [data-decision-pill]')).toHaveCount(0);
 });
 
 test('no page errors along the way', () => {

@@ -10,3 +10,14 @@ export function ThreadGone() {
     </div>
   );
 }
+
+/** What was typed in its reply box: it can no longer be sent, and stays to read and copy where the box was. */
+export function GoneWords({ words }: { words: string }) {
+  if (!words) return null;
+  return (
+    <div className="ib-pfoot px-6 pb-4" data-gone-words="">
+      <div className="mb-1 text-[13px] text-muted-foreground">Your reply, not sent</div>
+      <div className="max-h-[min(240px,30vh)] overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere select-text">{words}</div>
+    </div>
+  );
+}

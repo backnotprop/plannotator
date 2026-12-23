@@ -6,7 +6,7 @@ import { rowAgentName, rowWho } from '../scriptAuthor';
 import { AuthorMark, HostMark, Icon } from '../icons';
 import { DraftLabel, rowUnsent, unsentWords } from '../components/DraftLabel';
 import { Tip } from '../components/Tip';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
 import { countUsage } from '../usageApi';
 
@@ -60,7 +60,7 @@ export function DraftsPage({
   return (
     <section className="ib-dpage ib-drafts" aria-label="Drafts" data-drafts-page="">
       <div className="ib-dh">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1 tabIndex={-1}>Drafts</h1>
         {phone && (
           <button type="button" className="ib-lhead-compose" aria-label="New message" aria-haspopup="dialog" onClick={(event) => onCompose(event.currentTarget)}>

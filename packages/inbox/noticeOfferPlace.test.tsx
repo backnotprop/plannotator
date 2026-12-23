@@ -141,12 +141,13 @@ async function load(ms: number) {
   host = document.createElement('div');
   document.body.appendChild(host);
   readSettingsAtLoad();
-  const seen = { rows: false, rowsWithoutOffer: false, offer: false };
+  const seen = { rows: false, rowsWithoutOffer: false, rowsWithHeldSidebar: false, offer: false };
   const look = () => {
     if (offer()) seen.offer = true;
     if (!rows()) return;
     seen.rows = true;
     if (!offer()) seen.rowsWithoutOffer = true;
+    if (host!.querySelector('.ib-side [data-sidebar-item][data-held]')) seen.rowsWithHeldSidebar = true;
   };
   const watcher = new MutationObserver(look);
   watcher.observe(host, { childList: true, subtree: true, attributes: true });
@@ -167,10 +168,20 @@ test.skipIf(!hasDom)('the offer is drawn with the first rows, not seconds later 
   expect(offer()!.getAttribute('data-notification-ask')).toBe('ask');
 }, 30_000);
 
+// What regresses: the list read starts in the page's head and its answer came first, so on every load the rows were
+// drawn alone and the line, the sidebar and the header's words came 50 ms to 1 s later, moving the rows down.
+test.skipIf(!hasDom)('settings a little behind the list: the first rows already have the offer and the sidebar', async () => {
+  settingsTake = 150;
+  const seen = await load(1500);
+  expect(seen.rows).toBe(true);
+  expect(seen.rowsWithoutOffer).toBe(false);
+  expect(seen.rowsWithHeldSidebar).toBe(false);
+}, 30_000);
+
 // What regresses: the line was decided before the settings had come, so it stayed away for the whole load, and a person
 // whose Inbox moved to another address got no notifications and no word of it.
 test.skipIf(!hasDom)('settings that come after the rows: the offer still comes, on that load', async () => {
-  settingsTake = 400;
+  settingsTake = 1000;
   const seen = await load(3500);
   expect(seen.rows).toBe(true);
   expect(seen.rowsWithoutOffer).toBe(true);
