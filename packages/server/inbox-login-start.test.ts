@@ -17,7 +17,7 @@ const mark = (env: Record<string, string | undefined>) => loginStartOf(env[LOGIN
 test("the shell's values are in force, and a line taken out of the profile is gone after a Restart", async () => {
   const profile = { PATH: "/opt/bin:/usr/bin", NO_ANON_PING: "1", CODEX_HOME: "/c", PLANNOTATOR_SHARE_URL: "https://share.example.com", PLANNOTATOR_DATA_DIR: "/other", PWD: "/h" };
   const first = await loginStartEnv(ITEM, mark(ITEM), async (base) => ({ ...base, ...profile }));
-  expect(first).toMatchObject({ ...profile, PLANNOTATOR_DATA_DIR: "/data", PWD: undefined });
+  expect({ ...first, [LOGIN_START_ENV]: undefined }).toEqual({ ...profile, HOME: "/h", PLANNOTATOR_DATA_DIR: "/data", PWD: undefined });
   expect(mark(first).read).toBe(true);
 
   const again = await loginStartEnv(first, mark(first), async (base) => ({ ...base, NO_ANON_PING: "1" }));
