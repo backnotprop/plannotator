@@ -302,10 +302,6 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/add$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/add` },
   // Swarm's Make this a swarm: the thread under way becomes a swarm, on the thread's own computer.
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/start$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/start` },
-  // The ghost pane of a thread with two or more agents that is no swarm (inbox-ghost-route.ts): the phone's, and a
-  // linked computer's window, read it and write the person's words to the agents on the thread's own computer.
-  { method: "GET", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
-  { method: "POST", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
   { method: "POST", route: /^pins$/, window: () => "/api/inbox/pins" },
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
@@ -331,10 +327,14 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // The Board's cards (mark `cards`): a linked machine's window lists this Inbox's cards, opens one, and moves,
   // edits, links and tags it here; the look and "Got it" are this store's too. Phones have no Board.
   { method: "GET", route: /^cards$/, window: () => "/api/inbox/cards", machineOnly: true },
+  // New card sent to one of this Inbox's agents (mark `card-create`): the card is made here, beside the agent's thread.
+  { method: "POST", route: /^cards$/, window: () => "/api/inbox/cards", machineOnly: true },
   { method: "GET", route: /^cards\/(crd_[^/]+)$/, window: (m) => `/api/inbox/cards/${m[1]}`, machineOnly: true },
   { method: "GET", route: /^cards\/(crd_[^/]+)\/refs$/, window: (m) => `/api/inbox/cards/${m[1]}/refs`, machineOnly: true },
   { method: "POST", route: /^cards\/(crd_[^/]+)$/, window: (m) => `/api/inbox/cards/${m[1]}`, machineOnly: true },
   // The Board's select mode: a linked machine's window moves several of this Inbox's cards together, every one or none.
+  // A card sent to an agent on another machine leaves this one (mark `card-take`).
+  { method: "POST", route: /^cards\/(crd_[^/]+)\/moved$/, window: (m) => `/api/inbox/cards/${m[1]}/moved`, machineOnly: true },
   { method: "POST", route: /^cards\/move$/, window: () => "/api/inbox/cards/move", machineOnly: true },
   { method: "POST", route: /^cards\/seen$/, window: () => "/api/inbox/cards/seen", machineOnly: true },
   { method: "POST", route: /^cards\/dropped\/seen$/, window: () => "/api/inbox/cards/dropped/seen", machineOnly: true },
@@ -446,7 +446,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Its paired phones (names, kinds, when seen; never a token), for `plannotator inbox phones list` on a linked computer:
   // only what that list shows (phones still paired), never the other computers' tokens or a removed phone.
   { method: "GET", route: /^devices$/, window: () => "/api/inbox/devices/phones", machineOnly: true },
-  { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|hide|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
+  { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|files|tot|clear|hide|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
+  // A Context file's bytes, for that window's Context tab.
+  { method: "GET", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/files\/([^/]+)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/files/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^attachments\/([^/]+)\/view$/, window: (m) => `/api/inbox/attachments/${m[1]}/view` },
   // An image's bytes, a video's or a recording's (by Range) and any kind's download (by Range
   // too): the window's own routes, so the phone gets the same dotenv refusal,
@@ -520,7 +522,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // (approval "inbox-combine-across-computers"; inbox-combine-across.ts). A machine's token only: the route knows which.
   { method: "POST", route: /^combine\/hold$/, window: () => "/api/inbox/combine/hold", machineOnly: true },
   // A launched agent's Stop, Try again, Trust folder, Delete and Open in Terminal (on this computer, where it runs)
-  // from a linked machine's window (remote launch). The launch settings never cross: they are this computer's.
+  // from a linked machine's window (remote launch). Of the launch settings only full permissions crosses, for a coordinator
+  // card there whose agents start here.
+  { method: "POST", route: /^launch\/settings$/, window: () => "/api/inbox/launch/settings", machineOnly: true, takes: ["full_permissions"] },
   { method: "POST", route: /^launch\/([^/]+)\/(stop|retry|trust|delete|open)$/, window: (m) => `/api/inbox/launch/${m[1]}/${m[2]}`, machineOnly: true },
   // A launched agent's steps in its turn (mark `run-steps`; inbox-machine-run-steps.ts): a linked machine's window
   // reads them for that machine's open thread, and that machine names which launches its windows show, so this

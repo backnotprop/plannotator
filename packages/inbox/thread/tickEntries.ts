@@ -12,7 +12,7 @@ import { carriesSendSections, firstWords, replyWords, skillReactionText } from '
 import { inboxPlanDidWords } from '@plannotator/core/inbox-actions';
 import { INBOX_PERMISSION_TERMINAL, inboxPermissionHandoffWords, inboxPermissionSession, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
-import { inboxLaunchInRex, isInboxNote, type InboxMessageWire, type InboxQuestion } from '@plannotator/core/inbox-types';
+import { inboxLaunchInRex, isInboxNote, type InboxMessageWire, type InboxQuestion, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { actionCardState } from '../actions';
 import { pickWords } from '../components/ReplacedQuestion';
 import { TICK_REST } from './tickBand';
@@ -203,7 +203,7 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
   const entries: TickEntry[] = [];
   messages.forEach((message, index) => {
     if (isInboxNote(message) || !drawn(message)) return;
-    if (message.author.kind === 'person') {
+    if (isPersonAuthor(message.author)) {
       // A plan card's Start or Send back: what the person did, never the lead line the agent reads.
       const typed = skillReactionText(message) ?? inboxPlanDidWords(message) ?? firstLine(message.body);
       // A reply that sent picks: what the person typed first, else the pick; which question on the muted line, and the

@@ -1,8 +1,7 @@
 /**
- * The Done pile on the window's own InboxList, fed as App feeds it (held.ts `listGroups`): in Smart groups a folded
- * "Done" band under the Snoozed band, its count today and this week, opening on its rows, the latest to end first,
- * each saying how it ended where its PR mark sits; in Simple list the done rows leave the run for one folded "Done"
- * line under Snoozed, counted for this week.
+ * The Done pile on the window's own InboxList, fed as App feeds it (held.ts `listGroups`): the done rows leave
+ * Simple list's run for one folded "Done" line under Snoozed, counted for this week, opening on its rows, the latest to
+ * end first, each saying how it ended where its PR mark sits.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -112,33 +111,18 @@ const bands = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody .ib-band')
 const band = (el: HTMLElement, id: string) => el.querySelector<HTMLButtonElement>(`[data-section-id="${id}"] > .ib-band`)!;
 const rowsIn = (el: HTMLElement, id: string) => [...el.querySelectorAll(`[data-section-id="${id}"] [data-thread-id]`)].map((node) => node.getAttribute('data-thread-id'));
 
-describe.skipIf(!hasDom)('Smart groups', () => {
-  test('a folded Done band under Snoozed, counted today and this week', () => {
-    const el = render();
-    expect(bands(el).slice(-2)).toEqual(['snoozed', 'done']);
-    expect(band(el, 'done').getAttribute('aria-expanded')).toBe('false');
-    expect(band(el, 'done').textContent).toContain('Done 2 today · 3 this week');
-    expect(rowsIn(el, 'done')).toEqual([]);
-    expect(rowsIn(el, 'quiet')).not.toContain('d-214');
-  });
-
+describe.skipIf(!hasDom)('Simple list', () => {
   test('opened, its rows the latest to end first, the older ones below, pull requests as the icon alone', () => {
     const el = render();
     act(() => band(el, 'done').click());
     expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-steps', 'd-88', 'd-old']);
-    const end = (id: string) => el.querySelector(`[data-thread-id="${id}"] [data-done-end] .ib-done-w`)?.textContent;
-    expect(end('d-steps')).toBe('3 of 3 steps');
-    // What ended through its PR shows the mark and nothing else: no number, no "Merged" (the owner, 2026-12-16).
+    // No "3 of 3 steps" (the owner, 2026-12-23), no PR number, no "Merged" (2026-12-16).
     expect(el.querySelector('[data-thread-id="d-214"] [data-pr-mark]')).not.toBeNull();
     const seen = el.querySelector('[data-section-id="done"]')!.cloneNode(true) as HTMLElement;
     for (const hidden of seen.querySelectorAll('.ib-sr')) hidden.remove();
-    expect(seen.textContent).not.toMatch(/Merged|Closed|#\d/);
-    // A row that is not done keeps its place and its plain mark.
-    expect(rowsIn(el, 'new')).toEqual(['news']);
+    expect(seen.textContent).not.toMatch(/Merged|Closed|#\d|steps/);
   });
-});
 
-describe.skipIf(!hasDom)('Simple list', () => {
   test('done rows leave the run for one folded Done line under Snoozed, counted for this week', () => {
     stored.set(LIST_VIEW_COOKIE, 'list');
     const el = render();
@@ -185,7 +169,6 @@ describe.skipIf(!hasDom)('the return mark', () => {
         ],
       }),
     );
-    act(() => band(el, 'quiet').click());
     expect(mark(el, 'fresh')).not.toBeNull();
     expect(mark(el, 'weeks')).toBeNull();
     expect(el.querySelector('[data-thread-id="read"]')).not.toBeNull();

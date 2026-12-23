@@ -4,7 +4,7 @@
  * rows until its last drawn row is several screens past the view's foot, and no more; scrolling on draws on, to the
  * last row. Nothing but rows is ever in the group (no placeholder). A step renders only its new rows: not the list,
  * not a row already drawn. No row drawn is taken away (not by rows arriving above, a window crossing the phone width,
- * Simple list and back). What must reach a row draws up to it first: the open thread's (a link), Show's, ↓ past the
+ * another width and back). What must reach a row draws up to it first: the open thread's (a link), Show's, ↓ past the
  * last drawn row, End. The indicator dragged to the bottom reaches the last row in one drag, also when the list gets
  * shorter under it or the view moves up with no input of the person's (rows taking their real height), and the person's
  * scroll up (the finger still on the indicator moving, a mouse held on it, a key, a touch, a wheel) stops that at once. ↑, J and K step, and a Shift range picks, by the list's whole order, the rows not drawn
@@ -32,7 +32,8 @@ const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as 
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { useShowLight } = (hasDom ? await import('./showLight') : {}) as typeof import('./showLight');
 const { FIRST_ROWS, AROUND } = (hasDom ? await import('./components/phoneRowMount') : {}) as typeof import('./components/phoneRowMount');
-const { listOrder, listStep } = (hasDom ? await import('./threadStep') : {}) as typeof import('./threadStep');
+const { listStep } = (hasDom ? await import('./threadStep') : {}) as typeof import('./threadStep');
+const { listRowOrder: listOrder } = (hasDom ? await import('./listRows') : {}) as typeof import('./listRows');
 const { LIST_GROUPS_COOKIE, resetListGroupsForTests } = (hasDom ? await import('./listGroups') : {}) as typeof import('./listGroups');
 const { setStorageBackend, resetStorageBackend } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
 const { openTitleFilter, resetTitleFilterForTests } = (hasDom ? await import('./listTitleFilterStore') : {}) as typeof import('./listTitleFilterStore');
@@ -59,7 +60,8 @@ function row(n: number | string, section = 'new'): InboxListRow {
     subject: `Thread ${n}`,
     author: { kind: 'agent', host: 'claude-code', session: `ses_${n}`, name: null },
     created_at: '2026-10-10T10:00:00.000Z',
-    last_at: typeof n === 'number' ? `2026-10-10T10:${String(59 - (Math.floor(n / 60) % 60)).padStart(2, '0')}:${String(59 - (n % 60)).padStart(2, '0')}.000Z` : '2026-10-10T11:00:00.000Z',
+    // Newest first by number; a named row before them all, an `old_` one after.
+    last_at: new Date(Date.UTC(2026, 9, 10, 10) - (typeof n === 'number' ? n : n.startsWith('old_') ? 100_000 : -3600) * 1000).toISOString(),
     last_author: 'agent',
     message_count: 1,
     resolved_at: null,
@@ -78,10 +80,10 @@ function row(n: number | string, section = 'new'): InboxListRow {
 }
 
 const ROWS = Array.from({ length: N }, (_, i) => row(i));
-// New, then Quiet (folded: its band is the next stop after New's last row).
+// The list, then Done (folded: its band is the next stop after the list's last row).
 const SECTIONS: InboxListSection[] = [
   { id: 'new', label: 'New', threads: ROWS },
-  { id: 'quiet', label: 'Quiet', threads: [row('q1', 'quiet'), row('q2', 'quiet')] },
+  { id: 'done', label: 'Done', threads: [row('q1', 'quiet'), row('q2', 'quiet')] },
 ];
 
 /** How far the list is scrolled; null: nothing laid out (every box empty). */
@@ -147,6 +149,7 @@ afterEach(async () => {
   Element.prototype.getBoundingClientRect = realRect!;
   document.elementFromPoint = realFromPoint!;
   resetListGroupsForTests();
+  resetStorageBackend();
   resetTitleFilterForTests();
 });
 
@@ -198,7 +201,7 @@ function draw(props: Props): void {
   act(() => root!.render(<List ref={(r) => void (lights = r)} {...props} />));
 }
 
-const drawnIds = () => [...host!.querySelectorAll('.ib-lbody [data-section-id="new"] [data-thread-id], .ib-lbody [data-flat-list] [data-thread-id]')].map((el) => el.getAttribute('data-thread-id'));
+const drawnIds = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((el) => el.getAttribute('data-thread-id'));
 const rowEl = (id: string) => host!.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`);
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
 /** An async act, as the frame waited on (React's act gives a thenable whose every `then` closes its scope again: one). */
@@ -249,8 +252,8 @@ function watchSteps(): { steps: number[]; stop: () => void } {
   return { steps, stop: () => watch.disconnect() };
 }
 
-/** The group holds its band and rows only: nothing that stands in for rows not drawn. */
-const onlyRows = () => [...host!.querySelector('.ib-lbody [data-section-id="new"]')!.children].every((el) => el.hasAttribute('data-thread-id') || el.classList.contains('ib-band') || el.querySelector('button.ib-band'));
+/** The list holds rows only: nothing that stands in for rows not drawn. */
+const onlyRows = () => [...host!.querySelector('.ib-lbody [data-flat-list]')!.children].every((el) => el.hasAttribute('data-thread-id'));
 
 test.skipIf(!hasDom)('a phone draws its first rows, then rows until the drawn end is 8 screens past the view, and no more; scrolling on draws to the last row; none is ever taken away', async () => {
   // A list just longer than the drawn end can be (8 screens and a step: about 200 rows), so scrolling it through is
@@ -377,12 +380,21 @@ test.skipIf(!hasDom)('rows arriving at the top keep the last drawn row drawn, th
   expect(drawnIds().length).toBe(drawn.length + arrived.length);
 });
 
-test.skipIf(!hasDom)('a folded group opens again at its first rows, and grows', async () => {
-  draw({ phone: true });
+/** The bands kept open in this browser. */
+const keepOpen = (...ids: string[]) => {
+  const stored = new Map([[LIST_GROUPS_COOKIE, ids.map((id) => `${id}:open`).join(',')]]);
+  setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
+  return stored;
+};
+const DONE: InboxListSection[] = [{ id: 'done', label: 'Done', threads: ROWS }];
+
+test.skipIf(!hasDom)('a folded band opens again at its first rows, and grows', async () => {
+  keepOpen('done');
+  draw({ phone: true, sections: DONE });
   scrollTo(0);
   await settle();
   expect(drawnIds().length).toBeGreaterThan(FIRST_ROWS);
-  const band = () => host!.querySelector<HTMLButtonElement>('.ib-lbody [data-section-id="new"] [aria-expanded]')!;
+  const band = () => host!.querySelector<HTMLButtonElement>('.ib-lbody [data-section-id="done"] [aria-expanded]')!;
   act(() => band().click());
   expect(drawnIds().length).toBe(0);
   scrolledTo = null;
@@ -392,26 +404,6 @@ test.skipIf(!hasDom)('a folded group opens again at its first rows, and grows', 
   await settle();
   expect(drawnIds().length * ROW).toBeGreaterThanOrEqual(VIEW + AHEAD_PX);
 });
-
-test.skipIf(!hasDom)('groups → Simple list → groups keeps the list’s place: each view draws at once the rows the other drew', async () => {
-  draw({ phone: true });
-  scrollTo(400 * ROW);
-  await settle();
-  const grouped = drawnIds().length;
-  expect(grouped * ROW).toBeGreaterThan(400 * ROW + VIEW);
-  const sort: ListSort = { epoch: 1, keep: null, by: (r) => r.last_at };
-  draw({ phone: true, sort });
-  expect(host!.querySelector('[data-flat-list]')).not.toBeNull();
-  // In the same render: the list is as tall as before, so its scroll is not cut short.
-  expect(drawnIds().length).toBeGreaterThanOrEqual(grouped);
-  scrollTo(700 * ROW);
-  await settle();
-  const simple = drawnIds().length;
-  expect(simple * ROW).toBeGreaterThan(700 * ROW + VIEW);
-  draw({ phone: true });
-  expect(host!.querySelector('[data-flat-list]')).toBeNull();
-  expect(drawnIds().length).toBeGreaterThanOrEqual(simple);
-}, LONG);
 
 test.skipIf(!hasDom)('a project switch from deep in the list is no jump of the person’s: the new list draws its usual rows, not a jump’s worth', async () => {
   draw({ phone: true, scope: 'prj_a' });
@@ -429,21 +421,22 @@ test.skipIf(!hasDom)('a project switch from deep in the list is no jump of the p
   expect(drawnIds().length).toBeLessThanOrEqual(Math.ceil((VIEW + AHEAD_PX) / ROW) + MAX_STEP);
 }, LONG);
 
-test.skipIf(!hasDom)('rows drawn into a group above the view do not move the rows in view', async () => {
+test.skipIf(!hasDom)('rows drawn into a band above the view do not move the rows in view', async () => {
   const two: InboxListSection[] = [
-    { id: 'waiting', label: 'Waiting on you', threads: ROWS.slice(0, 500).map((r) => ({ ...r, section: 'waiting' })) },
-    { id: 'new', label: 'New', threads: ROWS.slice(500) },
+    { id: 'snoozed', label: 'Snoozed', threads: ROWS.slice(0, 500) },
+    { id: 'done', label: 'Done', threads: ROWS.slice(500) },
   ];
+  keepOpen('snoozed', 'done');
   draw({ phone: true, sections: two });
   scrollTo(0);
   await settle();
   const all = () => [...host!.querySelectorAll('.ib-group > [data-thread-id]')];
-  const waitingDrawn = host!.querySelectorAll('[data-section-id="waiting"] > [data-thread-id]').length;
-  expect(waitingDrawn).toBeLessThan(500);
-  // A fling past Waiting's drawn end, into New's rows; Waiting then grows above the view.
-  const held = all()[waitingDrawn + 14]!.getAttribute('data-thread-id')!;
+  const firstDrawn = host!.querySelectorAll('[data-section-id="snoozed"] > [data-thread-id]').length;
+  expect(firstDrawn).toBeLessThan(500);
+  // A fling past Snoozed's drawn end, into Done's rows; Snoozed then grows above the view.
+  const held = all()[firstDrawn + 14]!.getAttribute('data-thread-id')!;
   expect(held).toBe('msg_514');
-  scrollTo((waitingDrawn + 10) * ROW);
+  scrollTo((firstDrawn + 10) * ROW);
   const top = () => rowEl(held)!.getBoundingClientRect().top;
   const was = 4 * ROW;
   expect(top()).toBe(was);
@@ -451,7 +444,7 @@ test.skipIf(!hasDom)('rows drawn into a group above the view do not move the row
     await frame();
     expect(top()).toBe(was);
   }
-  expect(host!.querySelectorAll('[data-section-id="waiting"] > [data-thread-id]').length).toBeGreaterThan(waitingDrawn);
+  expect(host!.querySelectorAll('[data-section-id="snoozed"] > [data-thread-id]').length).toBeGreaterThan(firstDrawn);
 }, LONG);
 
 test.skipIf(!hasDom)('a thread opened far down by its link opens first; its row and the rows past it are drawn after, a bounded step a frame; Back keeps it', async () => {
@@ -532,7 +525,7 @@ test.skipIf(!hasDom)("a computer's list draws its first rows, then every row in 
   draw({ phone: false });
   // The first commit: the first rows, and one block for the rest (no row, no thread id), so the indicator is as long.
   expect(drawnIds().length).toBe(FIRST_ROWS);
-  expect(host!.querySelectorAll('[data-section-id="new"] [data-rows-rest]').length).toBe(1);
+  expect(host!.querySelectorAll('[data-flat-list] [data-rows-rest]').length).toBe(1);
   // Nothing scrolled, nothing pressed: every row, and the block gone.
   await settle();
   expect(drawnIds()).toEqual(ROWS.map((r) => r.thread_id));
@@ -962,23 +955,25 @@ test.skipIf(!hasDom)('a phone’s list that stops growing during such a drag (a 
   expect(scrolledTo).toBe(left);
 }, LONG);
 
-/** Two open groups: Waiting's 300 rows (a phone draws its first ones), then New's 10. */
+/** The list's 300 rows (a phone draws its first ones), then an open Done's 10. */
 const TWO: InboxListSection[] = [
-  { id: 'waiting', label: 'Waiting on you', threads: ROWS.slice(0, 300).map((r) => ({ ...r, section: 'waiting' })) },
-  { id: 'new', label: 'New', threads: ROWS.slice(300, 310) },
+  { id: 'new', label: 'New', threads: ROWS.slice(0, 300) },
+  { id: 'done', label: 'Done', threads: ROWS.slice(300, 310) },
 ];
 const press = (el: Element, k: string) => act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })));
 
-test.skipIf(!hasDom)('↑ from the group below goes to the last row of a group drawn only in part, drawn first, as on a computer', () => {
+test.skipIf(!hasDom)('↑ from the band below goes to the last row of a list drawn only in part, drawn first, as on a computer', () => {
+  keepOpen('done');
   draw({ phone: true, sections: TWO });
   expect(rowEl('msg_299')).toBeNull();
-  const band = host!.querySelector<HTMLElement>('.ib-lbody [data-section-id="new"] button.ib-band')!;
+  const band = host!.querySelector<HTMLElement>('.ib-lbody [data-section-id="done"] button.ib-band')!;
   act(() => band.focus());
   press(band, 'ArrowUp');
-  expectFocusOn(rowEl('msg_299'), 'the last row of Waiting on you');
+  expectFocusOn(rowEl('msg_299'), 'the last row of the list');
 });
 
-test.skipIf(!hasDom)('J and K with a thread open step by the list’s whole order: K from the group below opens the last row of a group drawn only in part, drawn first', () => {
+test.skipIf(!hasDom)('J and K with a thread open step by the list’s whole order: K from the band below opens the last row of a list drawn only in part, drawn first', () => {
+  keepOpen('done');
   draw({ phone: true, sections: TWO, selected: 'msg_300' });
   const body = list();
   expect(rowEl('msg_299')).toBeNull();
@@ -988,7 +983,8 @@ test.skipIf(!hasDom)('J and K with a thread open step by the list’s whole orde
   expect(listStep(body, 'msg_299', 1)).toEqual({ to: 'msg_300' });
 });
 
-test.skipIf(!hasDom)('a Shift range across groups picks every row between its ends, the rows not drawn yet too, and an action takes them all', () => {
+test.skipIf(!hasDom)('a Shift range across the list and a band picks every row between its ends, the rows not drawn yet too, and an action takes them all', () => {
+  keepOpen('done');
   const archived: string[][] = [];
   const spy = { ...bulk, archive: async (rows: readonly InboxListRow[]) => void archived.push(rows.map((r) => r.thread_id)) } as unknown as BulkWrites;
   if (!host) {
@@ -1005,33 +1001,28 @@ test.skipIf(!hasDom)('a Shift range across groups picks every row between its en
   expect(archived).toEqual([ROWS.slice(0, 306).map((r) => r.thread_id)]);
 });
 
-test.skipIf(!hasDom)('a group folded by another path than its band (another window of the list) opens again at its first rows', async () => {
-  const stored = new Map<string, string>();
-  setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
-  try {
-    draw({ phone: true });
-    scrollTo(0);
-    await settle();
-    expect(drawnIds().length).toBeGreaterThan(FIRST_ROWS);
-    // Another list in this browser folds New: the groups' cookie changes, this list draws again.
-    stored.set(LIST_GROUPS_COOKIE, `new:${Date.now()}`);
-    draw({ phone: true });
-    expect(drawnIds().length).toBe(0);
-    scrolledTo = null;
-    stored.delete(LIST_GROUPS_COOKIE);
-    draw({ phone: true });
-    expect(drawnIds().length).toBe(FIRST_ROWS);
-  } finally {
-    resetStorageBackend();
-  }
+test.skipIf(!hasDom)('a band folded by another path than its header (another window of the list) opens again at its first rows', async () => {
+  const stored = keepOpen('done');
+  draw({ phone: true, sections: DONE });
+  scrollTo(0);
+  await settle();
+  expect(drawnIds().length).toBeGreaterThan(FIRST_ROWS);
+  // Another list in this browser folds Done: the bands' cookie changes, this list draws again.
+  stored.delete(LIST_GROUPS_COOKIE);
+  draw({ phone: true, sections: DONE });
+  expect(drawnIds().length).toBe(0);
+  scrolledTo = null;
+  stored.set(LIST_GROUPS_COOKIE, 'done:open');
+  draw({ phone: true, sections: DONE });
+  expect(drawnIds().length).toBe(FIRST_ROWS);
 });
 
-/** Waiting's 30 rows (the first titled Lighthouse), then New's 1,000. */
+/** 30 waiting rows (the first titled Lighthouse), then 1,000 more. */
 const DEEP: InboxListSection[] = [
   { id: 'waiting', label: 'Waiting on you', threads: Array.from({ length: 30 }, (_, i) => ({ ...row(`w${i}`, 'waiting'), subject: i === 0 ? 'Lighthouse' : `Waiting ${i}` })) },
   { id: 'new', label: 'New', threads: ROWS },
 ];
-/** Scrolled a screen a frame down to New's row 300 at the view's top. */
+/** Scrolled a screen a frame down to row 300 at the view's top. */
 async function deepInNew() {
   draw({ phone: true, sections: DEEP, search: true });
   for (let top = 0; top <= 330 * ROW; top += VIEW) {
@@ -1059,13 +1050,13 @@ async function closeWords() {
   await settle();
 }
 
-for (const [words, how] of [['zzz', 'nothing'], ['lighthouse', 'only a row in another group']] as const) {
+for (const [words, how, ids] of [['zzz', 'nothing', []], ['lighthouse', 'only a row far above', ['msg_w0']]] as const) {
   test.skipIf(!hasDom)(`Filter by typing closed after words matching ${how} puts the list back where it was, the same row in view, nothing drawn to the end`, async () => {
     await deepInNew();
     expect(atTop()).toBe('msg_300');
     act(() => openTitleFilter(list().scrollTop, 'inbox'));
     await typeWords(words);
-    expect(drawnIds()).toEqual([]);
+    expect(drawnIds()).toEqual([...ids]);
     await closeWords();
     expect(scrolledTo).toBe(330 * ROW);
     expect(atTop()).toBe('msg_300');

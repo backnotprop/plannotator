@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { QuestionStatusIcon } from '@plannotator/ui/components/blocks/QuestionBlock';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAuthor, InboxQuestion } from '@plannotator/core/inbox-types';
 import { agentName, whenTime } from '../format';
@@ -50,11 +51,8 @@ export function AnsweredInReplyCard({
         <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
           Question {number} of {total}
         </span>
-        <span className="ml-auto inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded border border-transparent bg-success/15 px-1.5 text-[10.5px] font-semibold leading-4 tracking-[0.03em] text-success" data-question-tag="ok">
-          <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-            <path d="m3.5 8.5 3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          Answered
+        <span className="ml-auto inline-flex">
+          <QuestionStatusIcon mark="answered" label="Answered" />
         </span>
       </div>
       <p id={`${id}-p`} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground">

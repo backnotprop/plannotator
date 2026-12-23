@@ -10,7 +10,7 @@
  */
 import { statusLineOf } from "./coordinator";
 import type { InboxAgent, InboxCloudFacts, InboxRun, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
-import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
@@ -197,7 +197,7 @@ function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "pers
   const last = [...(t.thread?.messages ?? [])].reverse().find(words);
   if (!last) return null;
   // The coordinator's answer or plan reply is stored as the person's, but they did not write it.
-  const by = isInboxCoordinatorReply(last) ? "coordinator" : last.author.kind === "person" ? "person" : "agent";
+  const by = isInboxCoordinatorReply(last) ? "coordinator" : isPersonAuthor(last.author) ? "person" : "agent";
   // A message that opens with a question card: the question, not the card's fence.
   const line = firstLine(last.body ?? "");
   return { at: last.created_at, by, words: line.startsWith(":::") && last.questions?.[0] ? firstLine(last.questions[0].prompt) : line };
@@ -312,7 +312,7 @@ export interface CoordinatorChatIn {
 /** The person in the chat: the newest chat message they had seen, and their own last message there. */
 export function chatPersonOf(chat: CoordinatorChatIn) {
   const seen = seenUpTo(chat.thread);
-  const wrote = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && words(m))?.created_at ?? null;
+  const wrote = [...(chat.thread?.messages ?? [])].reverse().find((m) => isPersonAuthor(m.author) && words(m))?.created_at ?? null;
   const times = [seen.at, wrote].filter((x): x is string => !!x).sort();
   return { last_here: times.at(-1) ?? null, last_wrote: wrote };
 }

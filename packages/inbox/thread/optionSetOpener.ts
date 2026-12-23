@@ -5,9 +5,9 @@ import { optionOf, optionSetAddress, optionSetId, optionSetOf, type OptionSet } 
 import type { AttachmentStep } from '../stepping';
 
 /**
- * A picture choice's zoom, in every thread and in a coordinator's chat and its agents' tabs: the full screen viewer
- * over its question's choices, on the choice zoomed, with its comments and pen (one picture alone is no set: the
- * thread's files).
+ * A picture choice's Open in viewer (a phone: its zoom), in every thread, a coordinator's chat and its agents' tabs: the
+ * full screen viewer over its question's choices, on that choice, with its comments and pen (one picture alone is no
+ * set: the thread's files).
  */
 export function optionSetOpener(messages: readonly InboxMessageWire[], steps: readonly AttachmentStep[], open: (image: InboxInlineImage, set: string | null) => void) {
   return (messageId: string, key: string, image: InboxInlineImage, choice: number) => {

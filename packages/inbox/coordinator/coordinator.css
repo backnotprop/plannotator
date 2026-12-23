@@ -1,3 +1,4 @@
+@import "../decisions/whereMenu.css";
 @import "./reviewItem.css";
 @import "./goalPage.css";
 @import "./chatBox.css";
@@ -234,6 +235,8 @@
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   .ib-co-head { align-items: baseline; }
   .ib-co-head > .ib-co-face { align-self: center; }
+  /* A chat's head leads with the face on the headers' shared edge (windowStrip.css). */
+  .ib-phead > .ib-co-head { padding-left: calc(12px - min(8px, var(--ib-controls-left, 0px))); }
   .ib-co-head-name { font-size: var(--ib-fs-20, 20px); line-height: 26px; font-weight: 650; letter-spacing: -0.01em; }
 }
 /* The title stays in the page, hidden to the eye only (the .ib-sr technique): it is the pane's h2 and the focus target
@@ -361,10 +364,11 @@
 /* A narrow dock replaces only its own chat. Keep the chat mounted with its draft and reading position. */
 .ib-co-dock {
   flex: none; display: flex; flex-direction: column; position: relative; width: min(var(--co-dock-user-w, 480px), calc(100% - 480px));
-  min-width: 0; min-height: 0; overflow: hidden; background: var(--card);
-  border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
+  min-width: 0; min-height: 0; overflow: hidden; font-size: var(--ib-fs-13, 13px);
 }
-.ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
+.ib-co-dockin { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); border-inline-start: 1px solid var(--ib-hair); }
+.ib-co-dock[data-compact] { flex: 1; width: auto; }
+.ib-co-dock[data-compact] > .ib-co-dockin { border: 0; }
 /* Threads and an open file each keep their own width (CoordinatorDockEdge.tsx): the panel eases between them. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-dock[data-co-ease] { transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -385,28 +389,29 @@
 [data-co-chat] .ib-phead > [data-phone-back] { width: 44px; padding: 0; justify-content: center; }
 [data-co-chat] [data-phone-back] .ib-pback-l, .ib-co-worker [data-phone-back] { display: none; }
 .pn-inbox .ib-phead .ib-co-show > .ib-artbtn-n.ib-co-needed { color: var(--ib-st-amber, var(--warning)); font-weight: 700; }
-/* A phone's bar is one row of 44 px icon buttons (the person, 2026-12-14): each count rides its icon's corner, inside the
-   button, as off a phone (inbox.css "Number on the corner"), so every button is as wide as the next, and hiding a count
-   (headFit.ts `count`) would free no room: it stays. */
+/* A phone's bar is one row of 44 px icon buttons (the person, 2026-12-14): the chat's own counts (Review, Threads) ride
+   their icon's corner, inside the button, as off a phone (inbox.css "Number on the corner"), so every button is as wide
+   as the next. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   [data-co-chat] .ib-phead { --ib-cnt-ground: var(--card); }
   .pn-inbox [data-co-chat] .ib-phead > .ib-iconbtn { margin-left: 0; }
-  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 44px; padding: 0 3px 0 13.5px; gap: 0; justify-content: flex-start; }
+  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn:has(> .ib-artbtn-n) { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 44px; padding: 0 3px 0 13.5px; gap: 0; justify-content: flex-start; }
   .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn[aria-pressed="true"] { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
   .pn-inbox [data-co-chat] .ib-phead .ib-artbtn > .ib-artbtn-n { display: block; flex: none; align-self: flex-start; margin: 9px 0 0 -3.5px; font-size: var(--ib-fs-11, 11px); line-height: 12px; font-weight: 700; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
 }
 .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: 52px; border-bottom: 1px solid var(--ib-hair); }
+.ib-co-paneltoggle { height: 52px; }
 @container style(--pn-window-controls-height) {
-  .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: var(--ib-host-head-h, 46px); }
+  .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs, .ib-co-paneltoggle { height: var(--ib-host-head-h, 46px); }
 }
 .ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px; }
 .ib-co-tabs > .ib-co-btn { flex: none; }
 .ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.pn-inbox .ib-co-tabs .ib-co-wide {
+.pn-inbox :is(.ib-co-tabs, .ib-co-paneltoggle) .ib-co-wide {
   flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
   border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer;
 }
-.pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
+.pn-inbox :is(.ib-co-tabs, .ib-co-paneltoggle) .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
 
 .ib-co-tools-slot:empty { display: none; }
 .ib-co-tools-slot { flex: none; }
@@ -423,6 +428,8 @@
 /* Share spare width evenly. A long neighbour must never push another name
    or its close target past the edge of the strip. */
 .ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+/* The fixed tabs (Threads, Context) keep their names whole; only opened tabs shrink. */
+.ib-co-tabs[data-co-fixed="2"] .pn-space-tabs .pn-space-tab:nth-child(2) { flex-shrink: 0; }
 .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
 .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
@@ -438,7 +445,19 @@
   .ib-co-tabs .pn-space-tab .ib-co-n { display: none; }
 }
 
-.ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
+.ib-co-dock[data-co-wide] { flex: 1; width: auto; }
+.ib-co-dock[data-co-wide] > .ib-co-dockin { border-inline-start: 0; }
+/* Opening or closing beside the chat (dockMotion.ts): the dock clips, its content stays at the resting width on the right. */
+.ib-co-dock[data-co-moving] { flex: none; transition: none; }
+.ib-co-dock[data-co-moving] > .ib-co-dockin { position: absolute; top: 0; right: 0; bottom: 0; }
+.ib-co-dock[data-co-moving] > .ib-co-dockedge { visibility: hidden; }
+/* The panel's toggle stays at the window's right edge, over the end of the panel's tabs or of the chat's header (both
+   keep its room), and is never clipped by the closing panel. */
+.ib-co-dock:has(> .ib-co-paneltoggle) { overflow: visible; }
+.ib-co-dock:has(> .ib-co-paneltoggle) > .ib-co-dockin { overflow: hidden; }
+.ib-co-paneltoggle { position: absolute; top: 0; right: 8px; z-index: 13; display: flex; align-items: center; }
+.ib-co-toggleroom, .ib-co-panelroom { flex: none; width: 30px; height: 30px; }
+.pn-inbox [data-co-chat] .ib-phead .ib-co-panelroom { order: 99; }
 
 /* Both owners render the viewer in a tab panel. Only an explicit desktop full screen leaves it. */
 .ib-co-worker[data-co-file] { position: relative; }
@@ -623,6 +642,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-set ~ .ib-co-switching { margin: 0 0 12px; }
 .ib-co-switching > .ib-run { margin-top: 0; }
 .ib-co-switching > .ib-co-hint { margin-top: 4px; padding-left: 21px; }
+.ib-co-full-note { margin: -4px 0 10px; padding-left: 21px; }
 .ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
 .ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
 
@@ -872,7 +892,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
    reading order, with just the card's own border and no second inset. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(> .ib-msg :is([data-question-key], .ib-pc-slot, [data-action-group])) {
   grid-template-columns: minmax(0, 1fr);
-  & > .ib-msg, & > .ib-msg > .ib-body { width: 100%; max-width: 100%; }
+  & > .ib-msg, & > .ib-msg > :is(.ib-body, .ib-pc-slot) { width: 100%; max-width: 100%; }
   & > .ib-msg > .ib-body { padding: 0; background: var(--co-ask-fill, transparent); }
   /* Touch already puts the controls below. Keep them clear of the choices
      and any linked threads on desktop too, even in a narrow split view. */
@@ -921,6 +941,13 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
 .pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
+/* The agents' icons (FaceFan.tsx `FanFace`), a little smaller than the Tots, whose drawings carry their own margin. */
+.pn-inbox .ib-totpick-one > .am-fan-f, .pn-inbox .ib-totpick-one > .am-fan-f > :is(img, .am-sets-art), .pn-inbox .ib-totpick-one > .am-fan-f > .ib-mk, .pn-inbox .ib-totpick-one > .am-fan-f > .ib-mk > :is(svg, img) { width: 26px; height: 26px; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f, .pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f > :is(img, .am-sets-art), .pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f > .ib-mk, .pn-inbox .ib-totpick[data-touch] .ib-totpick-one > .am-fan-f > .ib-mk > :is(svg, img) { width: 30px; height: 30px; }
+.pn-inbox .ib-totpick-one .am-own-add { width: 22px; height: 22px; border-radius: 7px; }
+.pn-inbox .ib-totpick-one .am-sets-add { grid-template-columns: 9px 9px; }
+.pn-inbox .ib-totpick-one .am-sets-add > i { width: 9px; height: 9px; }
+.ib-totpick-grid + .ib-totpick-grid { margin-top: 4px; }
 /* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
 .pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 
@@ -1017,21 +1044,22 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 
 /* The bar's right end (the person, 2026-12-18): Full screen, which reads "Show chat" while the panel fills the window,
-   then Hide panel. The chat's header has Show panel at its end while the panel is hidden. */
+   then the panel's toggle. */
 .pn-inbox .ib-co-tabs .ib-co-wide:has(.ib-co-wide-l) { width: auto; gap: 6px; padding: 0 10px; }
 .ib-co-wide-l { font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
-.pn-inbox [data-co-chat] .ib-phead .ib-co-panelbtn { order: 99; color: var(--muted-foreground); }
-.pn-inbox [data-co-chat] .ib-phead .ib-co-panelbtn:hover { color: var(--foreground); }
 
 /* Full screen is the Inbox's own look: the list beside the open thread. */
-.ib-co-dock[data-co-beside] { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-.ib-co-dock[data-co-beside] > .ib-co-tabs { grid-column: 1 / -1; }
-.ib-co-dock[data-co-beside] > .ib-co-panel[data-co-list] { grid-column: 1; grid-row: 2; border-inline-end: 1px solid var(--ib-hair); }
-.ib-co-dock[data-co-beside] > .ib-co-panel:not([data-co-list]) { grid-column: 2; grid-row: 2; }
+.ib-co-dock[data-co-beside] > .ib-co-dockin { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.ib-co-dock[data-co-beside] > .ib-co-dockin > .ib-co-tabs { grid-column: 1 / -1; }
+.ib-co-dock[data-co-beside] > .ib-co-dockin > .ib-co-panel[data-co-list] { grid-column: 1; grid-row: 2; border-inline-end: 1px solid var(--ib-hair); }
+.ib-co-dock[data-co-beside] > .ib-co-dockin > .ib-co-panel:not([data-co-list]) { grid-column: 2; grid-row: 2; }
 .ib-co-dock[data-co-beside] .ib-co-row[data-selected] { background: var(--co-step); }
 
-/* Key artifacts at the top of Threads (ArtifactStrip.tsx): one row of small pictures, the name under each. */
-.ib-co-strip ul { list-style: none; display: flex; gap: 10px; margin: 0; padding: 6px 8px 10px; scroll-padding-inline: 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
+/* Key artifacts at the top of Threads (ArtifactStrip.tsx): a heading that folds them, as Done's, then one row of small pictures, the
+   name under each. It moves sideways only (the person, 2026-12-20): overflow-x alone makes overflow-y auto, and an up-or-down swipe
+   goes on to the list (`sidewaysOnly`). */
+.ib-co-strip > .ib-co-gh:has(.ib-co-fold) { padding: 0; }
+.ib-co-strip ul { list-style: none; display: flex; gap: 10px; margin: 0; padding: 6px 8px 10px; scroll-padding-inline: 8px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; }
 .ib-co-strip ul::-webkit-scrollbar { display: none; }
 .ib-co-strip li { flex: none; scroll-snap-align: start; }
 .pn-inbox .ib-co-strip-tile { display: flex; flex-direction: column; gap: 6px; width: 124px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }

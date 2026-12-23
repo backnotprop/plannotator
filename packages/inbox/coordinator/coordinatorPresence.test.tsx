@@ -235,7 +235,7 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
     const noop = () => {};
     const host = await render(
       <SidebarProvider>
-        <Sidebar rememberSections={false} page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
+        <Sidebar rememberSections={false} page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[{ id: 'prj_harbor', name: 'harbor', root: '/x/harbor' }] as never} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
       </SidebarProvider>,
     );
     await until(host, '[data-coordinator-nav]');
@@ -499,4 +499,33 @@ test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and suc
   });
   update({ rex_mark: { state: 'done' }, last_seen_at: iso(0) });
   expectBoth('idle');
+});
+
+test.skipIf(!hasDom)('an open card in the chat, and the agent\'s mark for it, leave the face at rest while its agent works; it asks once it stops, and a live prompt still asks', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { useState } = await import('react');
+  const chat = 'msg_cards';
+  const agent = chatAgent(chat, 'cards');
+  const update = (over: Partial<InboxAgent>) => act(() => {
+    setInboxAgents([{ machine: 'studio', agents: [{ ...agent, ...over }] }]);
+  });
+  let set: (next: { turn?: 'working'; prompt: boolean }) => void = () => {};
+  function Faces() {
+    const [now, setNow] = useState<{ turn?: 'working'; prompt: boolean }>({ turn: 'working', prompt: false });
+    set = setNow;
+    return <>
+      <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} turn={now.turn} asking prompt={now.prompt} status />
+      <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} place="nav" turn={now.turn} asking />
+    </>;
+  }
+  update({ state: 'working', status_mark: { state: 'blocked', where: 'inbox' } });
+  const host = await render(<Faces />);
+  const moods = () => [...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'));
+  expect(host.querySelector('[data-co-working]')).not.toBeNull();
+  expect(moods()).toEqual(['idle', 'idle']);
+  act(() => set({ turn: 'working', prompt: true }));
+  expect(moods()).toEqual(['ask', 'idle']);
+  act(() => set({ prompt: false }));
+  update({ state: 'idle', status_mark: { state: 'blocked', where: 'inbox' } });
+  expect(moods()).toEqual(['ask', 'ask']);
 });

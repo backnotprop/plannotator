@@ -24,6 +24,8 @@ export interface FakeCodexLaunchState {
   version?: string;
   /** `codex login status` and `account/read`: signed in with ChatGPT (the default), an API key, or not at all. */
   login?: "chatgpt" | "apikey" | "none";
+  /** How long `codex login status` takes (ms). */
+  loginMs?: number;
   /** Whether the selected provider requires an OpenAI account. */
   requiresOpenaiAuth?: boolean;
   /** Reject the account read while leaving the CLI status available. */
@@ -72,6 +74,8 @@ export interface FakeCodexLaunchState {
   speak?: boolean;
   /** A `BACKGROUND` turn's command (left running past its turn) exits once this is set. */
   backgroundDone?: boolean;
+  /** Answer an Inbox turn through its real MCP endpoint, using the launched thread's identity. */
+  answerTurns?: boolean;
   /** A turn that waited behind another is in the thread's history as it starts, and says `turn/started` this long after. */
   startedNoticeMs?: number;
   /**
@@ -129,11 +133,14 @@ if (args[0] === "--version" && s.versionMs) { log({ event: "cli", argv: args });
 if (args[0] === "--version") { process.stdout.write((s.version || "codex-cli 0.165.0") + "\n"); process.exit(0); }
 if (args[0] === "login" && args[1] === "status") {
   log({ event: "cli", argv: args });
+  if (s.loginMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.loginMs);
   const login = s.login || "chatgpt";
   if (login === "none") { process.stderr.write("Not logged in\n"); process.exit(1); }
   process.stderr.write(login === "apikey" ? "API key configured - sk-***abcd\n" : "Logged in using ChatGPT\n");
   process.exit(0);
 }
+// Nobody is left to end it: the test process that installed it, or its folder, is gone.
+setInterval(() => { try { process.kill(OWNER, 0); fs.accessSync(__filename); } catch { process.exit(0); } }, 1000).unref();
 if (args[0] !== "app-server") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const env = {};
@@ -242,6 +249,18 @@ function runTurn(turn) {
     // A word of its own: a random message id can hold these letters.
     if (/\\bASK\\b/.test(turn.text)) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
+      if (active !== turn) return;
+    }
+    if (state().answerTurns) {
+      const item = /\((msg_[A-Z0-9]+)\)/.exec(turn.text.split("\n")[0]);
+      if (!item) throw new Error("Expected an Inbox item in the fake Codex turn");
+      const data = config["mcp_servers.plannotator-inbox.env.PLANNOTATOR_DATA_DIR"];
+      const inbox = JSON.parse(fs.readFileSync(path.join(data, "inbox", "inbox.json"), "utf8"));
+      await fetch("http://127.0.0.1:" + inbox.port + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + inbox.token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "Done: " + turn.text, reply_to: item[1], agent_session: thread, agent_host: "codex", agent_name: "Codex" } } }),
+      });
       if (active !== turn) return;
     }
     const ms = turn.text.includes("SLOW") ? 600000 : (state().turnMs ?? 200);
@@ -364,7 +383,7 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
   const file = (name: string) => join(bin, name);
   const set = (next: FakeCodexLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
-  writeFileSync(file("fake-codex-launch.cjs"), SCRIPT);
+  writeFileSync(file("fake-codex-launch.cjs"), `const OWNER = ${process.pid};\n${SCRIPT}`);
   writeFileSync(file("codex"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-codex-launch.cjs")}" "$@"\n`);
   chmodSync(file("codex"), 0o755);
   const calls = (): FakeCodexLaunchCall[] =>

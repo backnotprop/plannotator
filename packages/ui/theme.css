@@ -2113,6 +2113,39 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
 [data-doc-text-size] [data-doc-text-root] [data-question-control]:not(input) {
   font-size: calc(11px * var(--doc-text-scale, 1));
 }
+/* A card that takes no answer draws no control: the picked choice keeps a tick in the control's place, the others
+   an empty one, so nothing moves when a card locks. Over any host's own drawn control (the Inbox's on a touch
+   screen), hence !important. Two stay as they were: a locked card still tagged open, and forced colours (the
+   system's control). */
+@media not (forced-colors: active) {
+  .question-block:not([data-question-status="open"]:not([data-question-ended])) [data-question-control]:is(input):disabled {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    opacity: 1 !important;
+  }
+  .question-block:not([data-question-status="open"]:not([data-question-ended])) [data-question-control]:is(input):disabled::before {
+    content: none !important;
+  }
+  .question-block:not([data-question-status="open"]:not([data-question-ended])) [data-question-control]:is(input):disabled:checked {
+    background: var(--primary) !important;
+    clip-path: polygon(12% 52%, 24% 40%, 41% 57%, 76% 20%, 88% 32%, 41% 81%);
+  }
+}
+/* Ended without an answer (QuestionStatusLabel.ended): all but the reason draws quiet. The foot keeps its strength:
+   what a host puts there on an ended card still takes a press. */
+.question-block[data-question-ended] > :not([data-question-ended-reason], [data-question-foot], :has([data-question-tiles])),
+.question-block[data-question-ended] :is([data-question-tile-picture], [data-question-tile-caption]) {
+  opacity: 0.6;
+}
+.question-block[data-question-ended] > [data-question-ended-reason] {
+  overflow-wrap: anywhere;
+}
+/* Nothing is recommended on a card that takes no answer; a tile keeps the tag's space, so the tiles keep their height. */
+.question-block[data-question-ended] [data-question-recommendation] { display: none; }
+.question-block[data-question-ended] [data-question-tile] [data-question-tag="rec"] { visibility: hidden; }
 
 /* Document font (Settings → Display → Document font, #1657; see
    utils/documentFont). The app sets data-doc-font and --doc-font-family on the

@@ -7,8 +7,7 @@
  * review, SQL, Mermaid and a ZIP; the person pastes a sketch into their reply.
  *
  * - The header's right side is icons only with component tooltips:
- *   Artifacts with its count (11), Expand all, Archive, then the close; Mark
- *   read keeps its label and its E.
+ *   Artifacts with its count (11) on its icon, ⋯, then the close.
  * - Artifacts swaps the messages for one grid, newest message first, each tile
  *   with its preview, name, kind and size, sender and time, "in text", the
  *   changed chip and the comment count; the address carries `&artifacts`.
@@ -244,12 +243,10 @@ test('the header: icons on the right with component tooltips, Artifacts with its
   await expect(button).not.toHaveAttribute('title');
   // No read button in the bar (it leads the ⋯ menu, the owner 2026-11-11).
   await expect(header().locator('.ib-readbtn')).toHaveCount(0);
-  // Expand all is an icon now, named by its label.
-  const expand = header().locator('[data-expand-all]');
-  await expect(expand).toHaveAttribute('aria-label', /Expand all messages|Fold the earlier messages/);
-  await expect(expand).toHaveText('');
+  // Its number on the icon (the owner, PR #6032).
+  await expect(button.locator('.ib-artbtn-n')).toHaveText('11');
   // The order: the thread's full screen and its hairline lead (approval "inbox-files-tabs", amendment 2026-10-30, B);
-  // at the right Artifacts, Expand, Archive, a hairline, the close.
+  // at the right Artifacts, Expand all, ⋯, a hairline, the close.
   const order = await header().evaluate((head) =>
     [...head.querySelectorAll('[data-artifacts-button], [data-expand-all], [data-thread-more], .ib-vsep, [aria-label="Close the thread"]')].map(
       (el) => el.getAttribute('data-artifacts-button') !== null ? 'artifacts' : el.hasAttribute('data-expand-all') ? 'expand' : el.hasAttribute('data-thread-more') ? 'more' : el.classList.contains('ib-vsep') ? '|' : 'close',
@@ -257,7 +254,7 @@ test('the header: icons on the right with component tooltips, Artifacts with its
   );
   expect(order).toEqual(['artifacts', 'expand', 'more', '|', 'close']);
   await button.hover();
-  await expect(page.locator('[data-pn-tooltip]')).toContainText('Artifacts: every file, image and guided review in this thread');
+  await expect(page.locator('[data-pn-tooltip]')).toContainText('11 artifacts');
   await shot(page, '01-thread-header-desktop');
   await page.mouse.move(10, 600);
 });

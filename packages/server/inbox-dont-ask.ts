@@ -313,7 +313,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     return { text, question: null, ...(note ? { note } : {}) };
   }
 
-  return { route, press, addByAgent };
+  return { route, press, addByAgent, addRule: (text: string) => addRule(text, null) };
 }
 
 export type InboxDontAskSetup = ReturnType<typeof createInboxDontAsk>;

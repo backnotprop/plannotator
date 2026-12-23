@@ -233,7 +233,7 @@ export type CloudMoves = ReturnType<typeof createCloudMoves>;
 class Cancelled extends Error {}
 
 /** The folder a session file says it ran in: its first line that names one. */
-function firstCwd(text: string): string | null {
+export function firstCwd(text: string): string | null {
   for (const line of text.split("\n", 200)) {
     const cwd = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(line)?.[1];
     if (cwd) return JSON.parse(`"${cwd}"`);

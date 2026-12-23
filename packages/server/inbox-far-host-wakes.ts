@@ -90,6 +90,8 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       if (FAR_WOKEN_HOSTS.has(host)) for (const wake of farWakes.waiting()) if (wake.host === host) out.add(wake.session);
       return out;
     },
+    // It wrote, or was woken, in a linked computer's thread only: known here as one that wrote in a thread here is.
+    agentSessionsOfHost: (host: string) => new Set([...store.agentSessionsOfHost(host), ...farWakes.sessionsOf(host)]),
     isOwner: (message: InboxMessage, session: string) => (farOf(message.id, session) ? false : store.isOwner(message, session)),
     deliveryIdOf: (message: InboxMessage, session: string) => farOf(message.id, session)?.command.id ?? store.deliveryIdOf(message, session),
     recordDelivery: (id: string, by: { host: string; session: string }) => {

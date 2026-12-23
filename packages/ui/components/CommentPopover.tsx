@@ -8,7 +8,7 @@ import { CommentCardToolsContext } from './CommentCardTools';
 import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
 import { useDraggable } from '../hooks/useDraggable';
 import { SparklesIcon } from './SparklesIcon';
-import { Icon } from './inbox-thread/icons';
+import { PlanIcon } from './inbox-thread/planIcons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
 import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteCommentDraftSent, onCommentDraftsReset } from '../utils/commentDraftStore';
@@ -1093,7 +1093,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             onClick={scrollToPopover}
             title="Scroll back to your open comment"
           >
-            <Icon name={offscreen === 'above' ? 'chevU' : 'chevD'} size={14} />
+            <PlanIcon name={offscreen === 'above' ? 'chevU' : 'chevD'} size={14} />
             <span>Open comment</span>
           </button>
         )}
@@ -1130,7 +1130,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             title="Close (your words are kept)"
             data-comment-card-close=""
           >
-            <Icon name="chevD" size={16} />
+            <PlanIcon name="chevD" size={16} />
           </button>
           {/* The skill list hangs off the card itself, never off the field: the field scrolls, and would clip it. */}
           {skillAc.menu && (
@@ -1180,10 +1180,10 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             <ul className="pn-cbox-files" aria-label="Attached files">
               {images.filter((image) => image.kind === 'file').map((file) => (
                 <li key={file.path} className="pn-cbox-file" title={file.name}>
-                  <Icon name="doc" size={13} />
+                  <PlanIcon name="doc" size={13} />
                   <span className="pn-cbox-file-name">{file.name}</span>
                   <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setImages((prev) => prev.filter((i) => i.path !== file.path))}>
-                    <Icon name="x" size={12} />
+                    <PlanIcon name="x" size={12} />
                   </button>
                 </li>
               ))}
@@ -1226,13 +1226,13 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
                 title={cardExpanded ? 'Make it small again' : 'Open it to full'}
                 aria-pressed={cardExpanded}
               >
-                <Icon name={cardExpanded ? 'collapse' : 'expand'} size={15} />
+                <PlanIcon name={cardExpanded ? 'collapse' : 'expand'} size={15} />
               </button>
             )}
             <span className="pn-cbox-mid" />
             {hasUnsavedContent && (
               <button type="button" className="pn-cbox-tool pn-cbox-bin" onClick={discard} aria-label="Discard this comment" title="Discard this comment" data-comment-card-discard="">
-                <Icon name="trash" size={15} />
+                <PlanIcon name="trash" size={15} />
               </button>
             )}
             <button type="button" className="pn-cbox-save" onClick={handleSubmit} disabled={!canSubmit} data-comment-card-submit="">

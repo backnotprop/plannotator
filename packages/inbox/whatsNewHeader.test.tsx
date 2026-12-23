@@ -189,8 +189,8 @@ test.skipIf(!hasDom)('the bar: the way back on the left, the release on GitHub i
   expect(github.href).toBe(model().release_url);
   expect(github.target).toBe('_blank');
   expect(github.rel).toContain('noopener');
-  // The sidebar toggle stays on the page.
-  expect(bar.querySelector('[data-sidebar="trigger"]')).not.toBeNull();
+  // On a computer the sidebar toggle is the window strip's, not the bar's.
+  expect(bar.querySelector('[data-sidebar="trigger"]')).toBeNull();
   // One way back only: the old right-side "← Inbox" and the old meta line are gone.
   expect(el.querySelectorAll('[data-whats-new-back]')).toHaveLength(1);
   expect(el.querySelector('.ib-wn-head')).toBeNull();

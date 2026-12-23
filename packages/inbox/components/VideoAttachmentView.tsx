@@ -1,30 +1,31 @@
-import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from 'react';
-import { formatInboxVideoTime, inboxAttachmentKindLabel, inboxVideoMarkOf, inboxVideoMeta, readInboxAttachmentKind, readInboxVideoTime, type InboxAttachmentState, type InboxVideoMark } from '@plannotator/core/inbox-types';
+import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
+import { formatInboxVideoStretch, formatInboxVideoTime, inboxVideoMarkOf, inboxVideoMeta, inboxVideoWhen, readInboxAttachmentKind, readInboxVideoEnd, readInboxVideoTime, type InboxAttachmentState, type InboxVideoMark } from '@plannotator/core/inbox-types';
 import { paintVideoMark, VideoMarkLayer, type MarkedMoment } from '@plannotator/ui/components/video-marks';
+import { filmTime, playStretch, seekFilm, VideoPlayer, type FilmComment } from '@plannotator/ui/components/video-timeline';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { getIdentity } from '@plannotator/ui/utils/identity';
-import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import { InboxApiError } from '../api';
 import { useInboxFileSource, type FileSuggestion } from '../fileSource';
 import { compareVideoTimes, videoCommentAnnotation, videoFrameName, videoTimeOf } from '../attachments';
-import { formatBytes, plural } from '../format';
+import { formatBytes } from '../format';
 import { Icon } from '../icons';
 import { FileName } from './FileName';
 import { Tip } from './Tip';
 import { FullScreenCommentBin, FullScreenComposer, FullScreenComposerContext } from './FullScreenComposer';
 import { useConfigValue } from '@plannotator/ui/config';
 import { isCommentSubmitKey } from '@plannotator/ui/utils/commentSubmitKey';
-import { markupOf } from '../markup';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { bareKeyAllowed } from '../shortcuts/guards';
 import { useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { useCommentFiles } from '../commentFiles';
-import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
+import { fileDraftKey, keepRowWords, readRowWords, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
 import { markImageComposer } from '../pageMarks';
-import { AudioScrub, useAudioPeaks } from './AudioPlayer';
+import { FilmCards } from './FilmCards';
+import { captureVideoFrame, frameAt, frameOf, type Frame, useStuckFilm } from './filmFrame';
+import { RecordingStage } from './RecordingStage';
 import { PlaybackSpeed, readPlaybackRate, writePlaybackRate } from './PlaybackSpeed';
 import { InboxComposerField } from './ComposerField';
 import { listenVideoStart } from './videoStart';
@@ -35,60 +36,59 @@ function newId(): string {
 }
 
 /**
- * The frame a `<video>` shows now, as a JPEG at its own size, or null (no
- * frame decoded yet, no canvas, or a frame the browser will not hand over).
- * The film comes from the Inbox's own origin, so the canvas is never tainted.
+ * The moment the row names, from the film's events: a film says it at most eight times a second (its timeline moves by
+ * itself), so a scrub never waits for this view to render. The last one always lands.
  */
-export function captureVideoFrame(video: HTMLVideoElement | null, quality = 0.85): Promise<Blob | null> {
-  if (!video || !video.videoWidth || !video.videoHeight) return Promise.resolve(null);
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const context = canvas.getContext('2d');
-    if (!context) return Promise.resolve(null);
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    return new Promise((resolve) => {
-      try {
-        canvas.toBlob((blob) => resolve(blob), 'image/jpeg', quality);
-      } catch {
-        resolve(null);
-      }
-    });
-  } catch {
-    return Promise.resolve(null);
-  }
+function useFollow(set: (time: number) => void, everyTime: boolean) {
+  const wait = useRef<{ timer?: ReturnType<typeof setTimeout>; next: number | null }>({ next: null });
+  useEffect(() => () => clearTimeout(wait.current.timer), []);
+  return (time: number) => {
+    const now = wait.current;
+    if (everyTime || now.timer === undefined) {
+      set(time);
+      if (everyTime) return;
+      const again = () => {
+        now.timer = now.next === null ? undefined : setTimeout(again, 120);
+        if (now.next !== null) set(now.next);
+        now.next = null;
+      };
+      now.timer = setTimeout(again, 120);
+    } else now.next = time;
+  };
 }
 
 export interface VideoAttachmentViewHandle {
-  /** Seek to a comment's moment and pause there (a card or a time chip in the panel). */
+  /** Go to a comment's moment, or play its stretch (a card or a time chip in the panel). */
   seekTo: (annotationId: string) => void;
   /** Whether an Escape from `target` leaves comment mode now (a comment field holding words keeps the key). */
   leavesComment: (target: Element | null) => boolean;
   leaveComment: () => void;
 }
 
-/** The height of the browser's own controls at the foot of a film: left to them in comment mode. */
-const CONTROLS_HEIGHT = 72;
+/** The comment row is not part of the film's full screen. */
+const leaveFullScreen = () => {
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+};
+
+/** A comment being sent waits this long for each frame of it. */
+const SENDING_FRAME_MS = 15_000;
 
 const initialOf = (name: string) => (name.trim().at(0) ?? '?').toLocaleUpperCase();
 
-/** A frame grabbed for the comment being written: the JPEG and a local URL to show it. */
-interface Frame {
-  blob: Blob;
-  url: string;
-}
-
 /**
  * A video attachment in the pane (design record "inbox-video", approved
- * 2026-10-15): the native `<video controls>` fit to the stage, a rail under
- * it with one dot per comment (a click seeks there), and a comment row with
- * the moment, the paused frame and Comment. Typing pauses the film and pins the
- * moment; a click on the moment seeks back to it. On Comment the frame is kept
- * through the markups route and rides the comment, so the agent can Read the
- * moment it cannot watch. A film the browser cannot play shows the Download
- * card. The film streams by HTTP Range from the attachment's `video` route;
- * nothing is read whole.
+ * 2026-10-15): the film fit to the stage over its timeline (ui's `VideoPlayer`:
+ * the controls, a ruler and a strip of its frames with each comment at its
+ * moment), and a comment row with the moment, the paused frame and Comment.
+ * Typing pauses the film and pins the moment; a click on the moment seeks back
+ * to it. On Comment the frame is kept through the markups route and rides the
+ * comment, so the agent can Read the moment it cannot watch. A film the browser
+ * cannot play shows the Download card. The film streams by HTTP Range from the
+ * attachment's `video` route; nothing is read whole.
+ *
+ * A comment on a stretch: Shift and a drag on the strip, or the handles beside
+ * the pinned moment, give it an end (`inboxVideo.end`) and its last frame as
+ * well. Opening one plays just that stretch.
  *
  * Comment mode (handbook decision 0046, Spaces' behaviour): the row's comment
  * button or C turns it on, as typing a comment does. The film pauses, the
@@ -100,12 +100,12 @@ interface Frame {
  * opens the comment. Escape with an empty box, Cancel or the button turns it
  * off; so does sending.
  *
- * On a phone the comments list under the rail, and the row opens from
+ * On a phone the comments list under the timeline, and the row opens from
  * "Comment at 1:42" at the foot (the keyboard waits until the box is tapped).
  *
  * A recording (`audio`; the owner's ask, 2026-11-09) is the same view with a
  * player card in place of the film: play / pause, the waveform to scrub
- * (AudioPlayer.tsx), the time, and the same rail, comment row, panel and
+ * (RecordingStage.tsx), the time, a rail, and the same comment row, panel and
  * contract. It has no frame, so no comment mode; its comments carry only the
  * moment.
  */
@@ -141,9 +141,11 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const enterSavesComment = useConfigValue('enterSavesComment');
   const [current, setCurrent] = useState(0);
   const [ratio, setRatio] = useState(attachment.width && attachment.height ? attachment.width / attachment.height : 16 / 9);
-  const [failed, setFailed] = useState(false);
+  /** It can't play here. `row`: words were waiting in its comment row, which stays under the card. */
+  const [failed, setFailed] = useState<'plain' | 'row' | null>(null);
   const [focused, setFocused] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const follow = useFollow(setCurrent, audio);
   /** The speed it plays at: the one picked earlier in this tab, else 1x. */
   const [rate, setRate] = useState(readPlaybackRate);
   // Words, the pinned moment, its frame and its mark the row held when this file last closed: back in it, and
@@ -151,15 +153,17 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const waiting = useRowDraft(() => {
     const kept = files.kept();
     const late = files.flying();
-    return readOnly || (sentWords.current === text && kept.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup: null, time: pinned, mark, frame: frameRef.current?.blob ?? null, files: kept, late };
+    return readOnly || (sentWords.current === text && kept.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup: null, time: pinned, end, mark, frame: frameRef.current?.blob ?? null, files: kept, late };
   });
   // A comment of this row on its way to another computer is back in it after a reload too (its frame rides the
   // comment as sent, and a press of exactly it sends that comment again).
   const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
-  const [start] = useState(() => heldRowStart(file, waiting, annotations));
+  const [start] = useState(() => heldRowStart(file, waiting, annotations) ?? (readOnly ? null : heldRowStart(file, readRowWords(file), annotations)));
   const [text, setText] = useState(start?.text ?? '');
   const [pinned, setPinned] = useState<number | null>(start?.time ?? null);
-  const [frame, setFrame] = useState<Frame | null>(() => (start === waiting && waiting?.frame ? { blob: waiting.frame, url: URL.createObjectURL(waiting.frame) } : null));
+  /** Where the stretch being commented on ends; null: a moment. */
+  const [end, setEnd] = useState<number | null>(start?.end ?? null);
+  const [frame, setFrame] = useState<Frame | null>(() => (start === waiting ? frameOf(waiting?.frame ?? null) : null));
   const [mark, setMark] = useState<InboxVideoMark | null>(start?.mark ?? null);
   /** Comment mode: asked for (the button, C) or come with the words being typed; off otherwise. */
   const [commenting, setCommenting] = useState<'asked' | 'typed' | null>(null);
@@ -178,8 +182,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const sentWords = useRef<string | null>(null);
   /** The id the last press sent (a press again of a held comment is that comment). */
   const sentId = useRef('');
-  /** `held`: the moment and mark the row holds as it is pressed. */
-  const sendRow = async (made: Annotation, held: { time: number; mark: InboxVideoMark | null }) => {
+  /** `held`: the moment (or stretch) and mark the row holds as it is pressed. */
+  const sendRow = async (made: Annotation, held: { time: number; end: number | null; mark: InboxVideoMark | null }) => {
     sentWords.current = text;
     const { annotation, save } = heldRow.write(made, { text, markup: null, ...held, files: filesSent(files.kept(), made) });
     sentId.current = annotation.id;
@@ -188,17 +192,35 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     if (!ok) {
       sentWords.current = null;
       back();
-    }
+    } else if (textNow.current === text) keepRowWords(file, null);
     return ok;
   };
   const [saving, setSaving] = useState(false);
   /** A phone opens the row from "Comment at 1:42" (open already when it holds kept words). */
   const [composing, setComposing] = useState(start !== null);
-  // The `#t` fragment asks for the first frame, a free poster (a recording has none).
-  const mediaUrl = source.videoUrl(attachment, version);
-  const src = audio ? mediaUrl : `${mediaUrl}#t=0.001`;
-  // A recording's waveform: its peaks once decoded (a small file), else the plain bar.
-  const peaks = useAudioPeaks(audio ? mediaUrl : '', audio ? (attachment.current?.size ?? attachment.size) : Number.POSITIVE_INFINITY);
+  /** A film that failed after it had played (its file replaced or gone) is asked for afresh, back at its moment, once. */
+  const [again, setAgain] = useState(0);
+  const played = useRef(false);
+  const backTo = useRef<number | null>(null);
+  const address = source.videoUrl(attachment, version);
+  const mediaUrl = again === 0 ? address : `${address}${address.includes('?') ? '&' : '?'}again=${again}`;
+  const loadAgain = () => {
+    backTo.current ??= videoRef.current ? filmTime(videoRef.current) : current;
+    played.current = false;
+    setAgain((count) => count + 1);
+  };
+  useStuckFilm(videoRef, address, version === 'current' ? (attachment.current?.size ?? attachment.size) : attachment.size, loadAgain, failed);
+  const sha = version === 'current' ? attachment.current?.sha256 : undefined;
+  const shownSha = useRef(sha);
+  useEffect(() => {
+    const was = shownSha.current;
+    shownSha.current = sha;
+    if (!was || !sha || was === sha) return;
+    setFailed(null);
+    loadAgain();
+    // Only as the file itself changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sha]);
 
   // A frame's local URL is let go once it is replaced or the view goes.
   const frameRef = useRef<Frame | null>(null);
@@ -233,28 +255,35 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     const name = annotation.author ?? getIdentity();
     return placedMark ? [{ id: annotation.id, time, mark: placedMark, initial: initialOf(name), label: `Your comment at ${formatInboxVideoTime(time)}`, active: annotation.id === selectedId }] : [];
   });
-  const at = (time: number) => `${Math.min(100, Math.max(0, (time / span!) * 100))}%`;
-
   const seek = useCallback((time: number) => {
     const video = videoRef.current;
     if (!video) return;
     video.pause();
-    try {
-      video.currentTime = time;
-    } catch {
-      // Not seekable yet: the metadata is still loading.
-    }
+    seekFilm(video, time);
     setCurrent(time);
   }, []);
+  const lastSelected = useRef<string | null>(null);
+  /** A comment opened: its moment, or its stretch played once. */
+  const open = useCallback((annotation: Annotation | undefined) => {
+    const time = readInboxVideoTime(annotation);
+    const until = readInboxVideoEnd(annotation);
+    if (time === null) return;
+    if (until === null || !videoRef.current) seek(time);
+    else playStretch(videoRef.current, time, until);
+  }, [seek]);
+  const pick = (annotation: Annotation | undefined) => {
+    if (!annotation) return;
+    lastSelected.current = annotation.id;
+    open(annotation);
+    onMark(annotation.id);
+  };
 
   // A comment selected elsewhere (the panel, the chip's list) brings the film to its moment.
-  const lastSelected = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedId || selectedId === lastSelected.current) return;
     lastSelected.current = selectedId;
-    const time = readInboxVideoTime(annotations.find((a) => a.id === selectedId));
-    if (time !== null) seek(time);
-  }, [selectedId, annotations, seek]);
+    open(annotations.find((a) => a.id === selectedId));
+  }, [selectedId, annotations, open]);
 
   // Kept words come back at their moment.
   useEffect(() => {
@@ -266,34 +295,28 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   // A moment what opened it names (a thing to look at "at 0:42": videoStart.ts).
   useEffect(() => listenVideoStart(attachment.id, seek), [attachment.id, seek]);
 
+  /** How often the moment moved (a mark placed, a stretch chosen): a frame still being grabbed for an earlier one is dropped. */
+  const placed = useRef(0);
+  /** The mark and the moment it was made on: a stretch that starts elsewhere takes it off, one back there brings it back. */
+  const marked = useRef<{ mark: InboxVideoMark; time: number } | null>(null);
+
   /**
    * Pause and pin the moment the comment is about, and grab its frame. A moment pinned with no frame (brought back by
    * a reload) has its frame grabbed there now, the film brought back to it first.
    */
-  const pin = useCallback(async (): Promise<Frame | null> => {
+  const pin = useCallback(async (wait?: number): Promise<Frame | null> => {
     const video = videoRef.current;
     if (pinned !== null && (frameRef.current || audio)) return frameRef.current;
     video?.pause();
     const time = pinned ?? videoTimeOf(video?.currentTime ?? current);
-    if (video && videoTimeOf(video.currentTime) !== time) {
-      await new Promise<void>((done) => {
-        video.addEventListener('seeked', () => done(), { once: true });
-        setTimeout(done, 1000);
-        seek(time);
-      });
-    }
     setPinned(time);
-    // A recording has no frame: its comment carries the moment only. Nor has a film the seek has not brought back to
-    // the moment yet (served from another computer, it can take longer): another moment's frame never goes as this one's.
-    const there = video !== null && !video.seeking && videoTimeOf(video.currentTime) === time;
-    const blob = audio || !there ? null : await captureVideoFrame(video as HTMLVideoElement);
-    const next = blob ? { blob, url: URL.createObjectURL(blob) } : null;
-    replaceFrame(next);
+    setCurrent(time);
+    // A recording has no frame: its comment carries the moment only.
+    const turn = placed.current;
+    const next = frameOf(await frameAt(video, time, wait));
+    if (turn === placed.current) replaceFrame(next);
     return next;
-  }, [pinned, current, replaceFrame, audio, seek]);
-
-  /** How many marks were placed: a frame still being grabbed for an earlier one is dropped. */
-  const placed = useRef(0);
+  }, [pinned, current, replaceFrame, audio]);
 
   /** A click or a drag on the frame: the mark, at the moment the film shows now. One a comment. */
   const place = async (next: InboxVideoMark) => {
@@ -303,10 +326,36 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     const time = videoTimeOf(video.currentTime);
     const turn = ++placed.current;
     setPinned(time);
+    if (end !== null && end <= time) setEnd(null);
     setMark(next);
+    marked.current = null;
     replaceFrame(null);
     const blob = video.seeking ? null : await captureVideoFrame(video);
-    if (blob && turn === placed.current) replaceFrame({ blob, url: URL.createObjectURL(blob) });
+    if (blob && turn === placed.current) replaceFrame(frameOf(blob));
+  };
+
+  /** The stretch drawn on the strip, or its handles moved (`until` null: back to a moment). The film goes to its start, whose frame rides the comment. */
+  const choose = async (from: number, until: number | null, by: 'strip' | 'handle') => {
+    const time = videoTimeOf(from);
+    const turn = ++placed.current;
+    if (mark && pinned !== null) marked.current = { mark, time: pinned };
+    setMark(marked.current?.time === time ? marked.current.mark : null);
+    setPinned(time);
+    setEnd(until === null ? null : videoTimeOf(until));
+    setCurrent(time);
+    leaveFullScreen();
+    if (!commenting) setCommenting('asked');
+    if (phone && !fullComposer) setComposing(true);
+    else if (by === 'strip') textRef.current?.focus({ preventScroll: true });
+    if (time === pinned && frameRef.current) {
+      seek(time);
+      return;
+    }
+    // The frame before is another moment's: a Comment pressed now grabs this one's itself.
+    replaceFrame(null);
+    const next = frameOf(await frameAt(videoRef.current, time));
+    if (turn === placed.current) replaceFrame(next);
+    else if (next) URL.revokeObjectURL(next.url);
   };
 
   /**
@@ -315,8 +364,10 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
    */
   const reset = (keepFiles = false) => {
     placed.current += 1;
+    marked.current = null;
     setText('');
     setPinned(null);
+    setEnd(null);
     setMark(null);
     setCommenting(null);
     replaceFrame(null);
@@ -326,6 +377,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   };
 
   const enterComment = () => {
+    leaveFullScreen();
     videoRef.current?.pause();
     if (pinned === null) void pin();
     else seek(pinned);
@@ -350,8 +402,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
 
   useImperativeHandle(ref, () => ({
     seekTo: (id) => {
-      const time = readInboxVideoTime(annotations.find((a) => a.id === id));
-      if (time !== null) seek(time);
+      lastSelected.current = id;
+      open(annotations.find((a) => a.id === id));
     },
     leavesComment,
     leaveComment,
@@ -376,15 +428,23 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   markNow.current = mark;
   const pinnedNow = useRef(pinned);
   pinnedNow.current = pinned;
+  const endNow = useRef(end);
+  endNow.current = end;
   // Landed while the row held it: files that did not go with it (ready or still uploading) stay for the next comment.
-  const heldRow = useHeldRow(file, annotations, () => ({ text: textNow.current, markup: null, time: pinnedNow.current, mark: markNow.current, files: files.kept() }), (sent) => {
+  const heldRow = useHeldRow(file, annotations, () => ({ text: textNow.current, markup: null, time: pinnedNow.current, end: endNow.current, mark: markNow.current, files: files.kept() }), (sent) => {
     const keep = files.uploading || files.ready > sent.files.length;
     reset(keep);
     if (keep) files.forget(sent.files);
   });
-  useEffect(() => heldRow.typed({ text, markup: null, time: pinned, mark, files: files.kept() }));
+  useEffect(() => {
+    if (!readOnly && sentWords.current !== text) keepRowWords(file, { kind: 'row', text, markup: null, time: pinned, end, mark, files: files.kept() });
+    // `files.kept` reads what `files.ready` counts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, readOnly, text, pinned, end, mark, files.ready]);
+  useEffect(() => heldRow.typed({ text, markup: null, time: pinned, end, mark, files: files.kept() }));
 
   const shownTime = pinned ?? current;
+  const when = formatInboxVideoStretch(shownTime, pinned === null ? null : end);
   const canSave = !saving && !files.uploading && (text.trim() !== '' || files.ready > 0);
 
   const submit = async () => {
@@ -392,29 +452,52 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     setSaving(true);
     const time = pinned ?? videoTimeOf(videoRef.current?.currentTime ?? current);
     let image: ImageAttachment | null = null;
+    let endImage: ImageAttachment | null = null;
     // A moment brought back by a reload has no frame yet: grabbed there now, as a comment at that moment carries one.
-    // A press again of a held comment sends it as it was, its frame too: none is grabbed or kept for it.
-    const replay = heldRow.replays({ text, markup: null, time, mark, files: files.kept() });
-    const still = replay ? null : (frame ?? (pinned !== null ? await pin() : null));
-    if (still) {
-      try {
+    // A press again of a held comment sends it as it was, its frames too: none is grabbed or kept for it.
+    const replay = heldRow.replays({ text, markup: null, time, end, mark, files: files.kept() });
+    const video = videoRef.current;
+    // Reading a stretch's ends moves the film: it goes back to where the person had it.
+    const from = replay || audio || end === null || !video ? null : { time: filmTime(video), playing: !video.paused };
+    if (from) video?.pause();
+    const still = replay ? null : (frame ?? (pinned !== null ? await pin(SENDING_FRAME_MS) : null));
+    // A start that did not come in time says the end will not either.
+    const last = from && still ? await frameAt(video, end!, SENDING_FRAME_MS) : null;
+    if (from && video) {
+      seekFilm(video, from.time);
+      if (from.playing) void video.play().catch(() => {});
+    }
+    try {
+      if (still) {
         const blob = mark ? await paintVideoMark(still.blob, mark, getComputedStyle(document.documentElement).getPropertyValue('--primary').trim()) : still.blob;
         const kept = await source.keepMarkup(blob, attachment);
         image = { path: kept.path, name: `${videoFrameName(attachment.name, time)}${mark ? ', marked up' : ''}` };
-      } catch (cause) {
-        // The comment still goes; only the frame is missing.
-        onError(cause instanceof InboxApiError ? `The frame was not kept: ${cause.message}` : 'The frame was not kept; the comment was saved without it.');
       }
+      if (last) endImage = { path: (await source.keepMarkup(last, attachment)).path, name: videoFrameName(attachment.name, end!) };
+    } catch (cause) {
+      // The comment still goes; only the frame is missing.
+      onError(cause instanceof InboxApiError ? `The frame was not kept: ${cause.message}` : 'The frame was not kept; the comment was saved without it.');
     }
-    const made = videoCommentAnnotation({ id: newId(), name: attachment.name, time, text: text.trim(), frame: image, mark });
+    const made = videoCommentAnnotation({ id: newId(), name: attachment.name, time, end, text: text.trim(), frame: image, endFrame: endImage, mark });
     const added = files.images();
-    const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made, { time, mark });
+    const sentFiles = files.kept();
+    const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made, { time, end, mark });
     setSaving(false);
-    if (ok) reset();
+    if (!ok) return;
+    if (textNow.current === text && pinnedNow.current === pinned) return reset();
+    // The next comment was begun while this one was kept: its words and moment stay.
+    files.forget(sentFiles);
+    if (textNow.current === text) setText('');
+    if (pinnedNow.current !== pinned) return;
+    setEnd(null);
+    setMark(null);
+    marked.current = null;
+    placed.current += 1;
+    replaceFrame(null);
+    setPinned(videoTimeOf(videoRef.current ? filmTime(videoRef.current) : current));
   };
 
-  if (failed) {
-    return (
+  const unplayable = failed && (
       <div className="ib-docscroll" data-download-card="" data-video-unplayable="">
         <div className="ib-att-t ib-dlcard">
           <span className="ib-fi">
@@ -434,27 +517,27 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
           )}
         </div>
       </div>
-    );
-  }
+  );
+  if (failed === 'plain') return unplayable;
 
-  // The moment: following the film, or pinned while a comment is written (then a click goes back to it).
+  // The moment: following the film, or pinned while a comment is written (then a click goes back to it, or plays its stretch).
   const chip =
     pinned !== null ? (
-      <Tip content={`The comment is pinned at ${formatInboxVideoTime(pinned)}; go back to it`}>
+      <Tip content={end === null ? `The comment is pinned at ${when}; go back to it` : `The comment is on ${when}; play it`}>
         <button
           type="button"
           className="ib-vtime"
-          onClick={() => seek(pinned)}
-          aria-label={`Pinned at ${formatInboxVideoTime(pinned)}, go back to it`}
+          onClick={() => (end !== null && videoRef.current ? playStretch(videoRef.current, pinned, end) : seek(pinned))}
+          aria-label={end === null ? `Pinned at ${when}, go back to it` : `On ${when}, play it`}
           data-video-time=""
           data-pinned=""
         >
-          {formatInboxVideoTime(pinned)}
+          {when}
         </button>
       </Tip>
     ) : (
       <span className="ib-vtime" data-video-time="">
-        {formatInboxVideoTime(current)}
+        {when}
       </span>
     );
 
@@ -484,8 +567,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
           textareaRef={textRef}
           rows={1}
           value={text}
-          placeholder={`Comment at ${formatInboxVideoTime(shownTime)}…`}
-          ariaLabel={`Comment on ${attachment.name} at ${formatInboxVideoTime(shownTime)}`}
+          placeholder={`Comment at ${when}…`}
+          ariaLabel={`Comment on ${attachment.name} at ${when}`}
           destination="your comment"
           // An open skill list takes Escape first, even before a query is typed; the pane's Escape comes next.
           escapeClosesMenu
@@ -499,6 +582,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
               if (markable && !commenting) setCommenting('typed');
             } else if (commenting !== 'asked' && !mark && (!phone || fullComposer)) {
               setPinned(null);
+              setEnd(null);
               setCommenting(null);
               replaceFrame(null);
             }
@@ -568,20 +652,21 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   // The film's and the recording's events alike: the length, the moment, the suggestion on the first pause, a format
   // that can't play.
   const mediaProps = {
-    src,
-    preload: 'metadata',
+    preload: 'metadata' as const,
     'aria-label': attachment.name,
     'data-video-player': '',
     onLoadedMetadata: (event: SyntheticEvent<HTMLMediaElement>) => {
       const media = event.currentTarget;
       if (Number.isFinite(media.duration) && media.duration > 0) setDuration(media.duration);
+      if (backTo.current === null) played.current = true;
+      else seekFilm(media, Math.min(backTo.current, media.duration || 0));
       if (media instanceof HTMLVideoElement && media.videoWidth && media.videoHeight) setRatio(media.videoWidth / media.videoHeight);
     },
     onDurationChange: (event: SyntheticEvent<HTMLMediaElement>) => {
       const d = event.currentTarget.duration;
       if (Number.isFinite(d) && d > 0) setDuration(d);
     },
-    onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => setCurrent(event.currentTarget.currentTime),
+    onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => follow(event.currentTarget.currentTime),
     onPlay: () => setPlaying(true),
     onPause: () => {
       setPlaying(false);
@@ -598,117 +683,69 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       const next = event.currentTarget.playbackRate;
       if (next !== rate && Number.isFinite(next) && next > 0) pickRate(next);
     },
-    onSeeked: (event: SyntheticEvent<HTMLMediaElement>) => setCurrent(event.currentTarget.currentTime),
+    onSeeked: (event: SyntheticEvent<HTMLMediaElement>) => {
+      const media = event.currentTarget;
+      follow(media.currentTime);
+      if (backTo.current === null || Math.abs(media.currentTime - Math.min(backTo.current, media.duration)) > 0.5) return;
+      backTo.current = null;
+      played.current = true;
+    },
     onError: (event: SyntheticEvent<HTMLMediaElement>) => {
       const code = event.currentTarget.error?.code;
       // Aborted by the person (code 1) is not a format problem.
-      if (code !== 1) setFailed(true);
+      if (code === 1) return;
+      if (played.current) loadAgain();
+      else setFailed(textNow.current.trim() !== '' || files.ready > 0 || files.uploading || mark ? 'row' : 'plain');
     },
   };
 
-  // The film's speed: in a line the Inbox draws, never over the browser's own controls (each browser lays those out its
-  // own way, and moves and hides them). The recording's sits in its own player row below.
-  const filmSpeed = !audio && <PlaybackSpeed rate={rate} onRate={pickRate} side="top" className="ib-speed-vid" phone={phone} />;
-  const phoneMeta = phone && (
-    <div className="ib-vmeta" data-video-meta="">
-      <span>{meta}</span>
-      <span className="ib-sp" />
-      <span>{plural(sorted.length, 'comment')}</span>
-      {filmSpeed}
-    </div>
-  );
-
-  // One dot per comment at its moment (a click seeks there and selects it), the comment being written, the playhead.
-  const rail = (
-    <div className="ib-vrail" role="group" aria-label="Comments on the timeline" data-video-rail="">
-      {span !== null &&
-        sorted.map((annotation) => {
-          const time = readInboxVideoTime(annotation)!;
-          return (
-            <Tip key={annotation.id} content={`${formatInboxVideoTime(time)}: ${annotation.text ?? ''}`}>
-              <button
-                type="button"
-                className={`ib-vdot${annotation.id === selectedId ? ' ib-on' : ''}`}
-                style={{ left: at(time) }}
-                onClick={() => {
-                  seek(time);
-                  onMark(annotation.id);
-                }}
-                aria-label={`Go to the comment at ${formatInboxVideoTime(time)}`}
-                data-video-dot={annotation.id}
-              />
-            </Tip>
-          );
-        })}
-      {span !== null && pinned !== null && <span className="ib-vdot ib-draft" style={{ left: at(pinned) }} aria-hidden="true" data-video-draft-dot="" />}
-      {span !== null && !audio && <span className="ib-vplay" style={{ left: at(current) }} aria-hidden="true" />}
-    </div>
-  );
-
-  /** Play or pause the recording (its own button: the `<audio>` has no controls of its own). */
-  const togglePlay = () => {
-    const media = videoRef.current;
-    if (!media) return;
-    if (media.paused) void media.play().catch(() => {});
-    else media.pause();
-  };
-
+  const speed = <PlaybackSpeed rate={rate} onRate={pickRate} side={audio ? 'bottom' : 'top'} className={audio ? 'ib-speed-aud' : 'ib-speed-vid'} phone={phone} />;
   /** A press or a drag on the recording's bar: the moment moves there, and it plays on if it was playing. */
   const scrubTo = (time: number) => {
-    const media = videoRef.current;
-    if (!media) return;
-    try {
-      media.currentTime = time;
-    } catch {
-      // Not seekable yet: the metadata is still loading.
-    }
+    if (videoRef.current) seekFilm(videoRef.current, time);
     setCurrent(time);
   };
+  const film: FilmComment[] = sorted.map((annotation) => ({
+    id: annotation.id,
+    time: readInboxVideoTime(annotation)!,
+    end: readInboxVideoEnd(annotation),
+    initial: initialOf(annotation.author ?? getIdentity()),
+    label: `Go to the comment at ${inboxVideoWhen(annotation)}`,
+    text: annotation.text,
+    active: annotation.id === selectedId,
+  }));
 
   const stageBody = audio ? (
-    <div className="ib-audbox" data-audio-player="">
-      <audio ref={videoRef as RefObject<HTMLAudioElement>} {...mediaProps} />
-      {/* Its name (a phone in full screen shows no header), and its type and length (a phone's length is in the line under the bar). */}
-      <div className="ib-audtop">
-        <span className="ib-audic" aria-hidden="true">
-          <Icon name="music" size={16} />
-        </span>
-        <span className="ib-audnm">
-          <FileName name={attachment.name} />
-        </span>
-        <span className="ib-audmeta">{[inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), phone ? '' : meta].filter(Boolean).join(' · ')}</span>
-      </div>
-      <div className="ib-audrow">
-        <button type="button" className="ib-audplay" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} data-audio-play={playing ? 'playing' : 'paused'}>
-          <Icon name={playing ? 'pause' : 'play'} size={18} />
-        </button>
-        <div className="ib-audtrack">
-          <AudioScrub name={attachment.name} peaks={peaks} current={current} span={span} onSeek={scrubTo} onFocusChange={setFocused}>
-            {span !== null && <span className="ib-vplay" style={{ left: at(current) }} aria-hidden="true" />}
-          </AudioScrub>
-          {rail}
-        </div>
-        <span className="ib-audtime" data-video-time-now="">
-          {formatInboxVideoTime(current)}
-          {span !== null && <span className="ib-mut"> / {formatInboxVideoTime(span)}</span>}
-        </span>
-        <PlaybackSpeed rate={rate} onRate={pickRate} side="bottom" className="ib-speed-aud" phone={phone} />
-      </div>
-      {phoneMeta}
-    </div>
+    <RecordingStage
+      attachment={attachment}
+      mediaRef={videoRef as RefObject<HTMLAudioElement | null>}
+      media={{ ...mediaProps, src: mediaUrl }}
+      meta={meta}
+      current={current}
+      span={span}
+      playing={playing}
+      pinned={pinned}
+      comments={sorted}
+      selectedId={selectedId}
+      phone={phone}
+      speed={speed}
+      onScrub={scrubTo}
+      onFocusChange={setFocused}
+      onOpen={pick}
+    />
   ) : (
-    <div className="ib-vidbox" style={{ '--ib-ar': String(ratio) } as CSSProperties}>
-      <div className="relative">
-        <video
-          ref={videoRef as RefObject<HTMLVideoElement>}
-          className="ib-video"
-          {...mediaProps}
-          controls
-          poster={poster}
-          playsInline
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-        />
+    <VideoPlayer
+      videoRef={videoRef as RefObject<HTMLVideoElement | null>}
+      src={mediaUrl}
+      frameKey={`${attachment.id}:${version === 'sent' ? attachment.sent_sha256 : (attachment.current?.sha256 ?? 'current')}`}
+      name={attachment.name}
+      span={span}
+      ratio={ratio}
+      fit={phone ? 'flow' : 'fill'}
+      tallest="56vh"
+      touch={phone}
+      film={{ ...mediaProps, className: 'ib-video', poster }}
+      overlay={
         <VideoMarkLayer
           videoRef={videoRef}
           ratio={ratio}
@@ -716,70 +753,28 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
           draft={mark}
           initial={initialOf(getIdentity())}
           commenting={commenting !== null}
-          controlsHeight={CONTROLS_HEIGHT}
           onMark={(next) => void place(next)}
-          onSelect={(id) => {
-            seek(readInboxVideoTime(annotations.find((a) => a.id === id)) ?? current);
-            onMark(id);
-          }}
+          onSelect={(id) => pick(annotations.find((a) => a.id === id))}
         />
-      </div>
-      {phoneMeta}
-      {phone ? (
-        rail
-      ) : (
-        // The line under the film: its comments' rail, and the speed at its right end.
-        <div className="ib-vidunder" data-video-foot="">
-          {rail}
-          {filmSpeed}
-        </div>
-      )}
-    </div>
+      }
+      comments={film}
+      onComment={(id) => pick(annotations.find((a) => a.id === id))}
+      draft={pinned === null || readOnly ? null : { start: pinned, end }}
+      onStretch={readOnly ? undefined : (from, until, by) => void choose(from, until, by)}
+      speed={speed}
+    />
   );
 
   return (
     <div className={`ib-vidview${phone ? ' ib-vidphone' : ''}${audio ? ' ib-audview' : ''}`} data-video-view={attachment.id} data-audio-view={audio ? attachment.id : undefined}>
       <div className={`ib-vidstage${audio ? ' ib-audstage' : ''}`} data-claims-arrows={focused ? 'true' : undefined}>
-        {stageBody}
+        {unplayable || stageBody}
         {phone && sorted.length > 0 && (
-          <div className="ib-vlist" data-video-list="">
-            <div className="ib-vlbl">Comments</div>
-            {sorted.map((annotation) => {
-              const time = readInboxVideoTime(annotation)!;
-              const image = markupOf(annotation);
-              return (
-                <button
-                  key={annotation.id}
-                  type="button"
-                  className={`ib-vcard${annotation.id === selectedId ? ' ib-on' : ''}`}
-                  onClick={() => {
-                    seek(time);
-                    onMark(annotation.id);
-                  }}
-                  data-video-card={annotation.id}
-                >
-                  <span className="ib-vtop">
-                    <span className="ib-vtime">{formatInboxVideoTime(time)}</span>
-                    {image && (
-                      <span className="ib-vframe">
-                        <img src={getImageSrc(image.path)} alt="" />
-                        {/marked up$/.test(image.name) && (
-                          <span className="ib-vpen" aria-hidden="true">
-                            <Icon name="pen" size={9} />
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                  <span className="ib-vtext">{annotation.text}</span>
-                </button>
-              );
-            })}
-          </div>
+          <FilmCards comments={sorted} selectedId={selectedId} onOpen={pick} />
         )}
       </div>
       {composer}
-      {phone && !readOnly && !composing && !fullComposer && (
+      {phone && !readOnly && !composing && !fullComposer && !failed && (
         <div className="ib-vbar" data-file-foot="">
           <button
             type="button"

@@ -9,20 +9,19 @@
  * look; picking another changes it. Done saves the look; Keep as it
  * is and Escape change nothing; "Customize rows" opens Settings → Rows. App retires it either way (the Inbox's claim).
  *
- * The dialog follows the person's mode, the picture too (the owner, q-fd707b9e). `PreviewList` (Simple list's dialog,
- * SimpleIntro.tsx) and `lightScope` (VoiceIntro's light picture) stay here for the other dialogs.
+ * The dialog follows the person's mode, the picture too (the owner, q-fd707b9e). `lightScope`
+ * (VoiceIntro's light picture) stays here for the other dialog.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { listLookClasses, type ListLook } from '../listLook';
-import { LIST_INTRO_SWAP_MS, ROWS_INTRO_END_MS, ROWS_INTRO_STEPS_MS, rowsIntroScene } from '../listIntro';
+import { ROWS_INTRO_END_MS, ROWS_INTRO_STEPS_MS, rowsIntroScene } from '../listIntro';
 import { RowMarksScope } from '../letterMarks';
 import { ListRow } from './InboxList';
 import { Modal } from './Updates';
 import { ROWS_INTRO_PRESETS, ROWS_PRESETS, rowsPreset, type RowsPreset } from './RowsSettings';
 import { RowsIntroNotes, RowsIntroWindow } from './RowsIntroPicture';
-import { Icon } from '../icons';
 import { themeSupportsHalf } from '@plannotator/ui/utils/themeRegistry';
 
 /**
@@ -35,85 +34,8 @@ export function lightScope(lightTheme: string): string {
   return `ib-lightscope theme-${themeSupportsHalf(lightTheme, 'light') ? lightTheme : 'plannotator'} light`;
 }
 
-/** The list's groups as drawn (Quiet folded: its band only). `count`: the group's threads (`rows` may be fewer). */
-export interface ListIntroGroup {
-  /** A group of the person's list as drawn (the Snoozed and Done bands are never shown here). */
-  id: Exclude<InboxListGroupId, 'snoozed' | 'done'>;
-  label: string;
-  count: number;
-  rows: readonly InboxListRow[];
-}
-
 const noop = () => {};
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-
-/**
- * The picture: the list column as it stands beside a thread (or a phone's list), with `look`. Not interactive. With
- * `flat`, Simple list's one run of rows instead of the groups (Simple list's dialog, SimpleIntro.tsx); `head: false`
- * leaves out the list header.
- */
-export function PreviewList({ groups, flat, projectNames, awayMachines, look, phone, head = true }: { groups: readonly ListIntroGroup[]; flat?: readonly { row: InboxListRow; drawn: InboxListGroupId }[]; projectNames?: ReadonlyMap<string, string>; awayMachines?: ReadonlySet<string>; look: ListLook; phone: boolean; head?: boolean }) {
-  const section = useRef<HTMLElement>(null);
-  const classes = listLookClasses(look);
-  const shownLook = useRef(classes);
-  // Each change of look: the rows swap with a short opacity crossfade, never a morph (none under reduced motion).
-  useLayoutEffect(() => {
-    if (shownLook.current === classes) return;
-    shownLook.current = classes;
-    if (reducedMotion()) return;
-    section.current?.animate?.([{ opacity: 0.35 }, { opacity: 1 }], { duration: LIST_INTRO_SWAP_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
-  }, [classes]);
-  const previewRow = (row: InboxListRow, drawn: InboxListGroupId) => (
-    <ListRow
-      key={row.thread_id}
-      row={row}
-      project={projectNames?.get(row.project.id) ?? row.project.name}
-      away={!!row.machine && (awayMachines?.has(row.machine) ?? false)}
-      drawn={drawn}
-      shape={phone ? 'phone' : 'narrow'}
-      full={false}
-      filtered={false}
-      selected={false}
-      lit={false}
-      onOpen={noop}
-      day=""
-      menu={false}
-      pinned={false}
-      pinColumn={false}
-      pill={look.highlight}
-      compact={look.compact}
-    />
-  );
-  return (
-    <section ref={section} className={`ib-listcol${phone ? '' : ' ib-narrow'} ib-lo-list${classes}`} aria-hidden="true" data-list-intro-preview="">
-      {!phone && head && (
-        <div className="ib-lhead">
-          <h1 dir="auto">Inbox</h1>
-          <span className="ib-tidytrig ib-lhead-more">
-            <Icon name="dots" size={18} />
-          </span>
-        </div>
-      )}
-      <div className="ib-lbody">
-        {flat ? (
-          <div className="ib-group" data-section-id="list" data-flat-list="">
-            {flat.map(({ row, drawn }) => previewRow(row, drawn))}
-          </div>
-        ) : (
-          groups.map((group) => (
-            <div className="ib-group" data-section-id={group.id} key={group.id}>
-              <div className="ib-band">
-                {group.label} <span className="ib-n">{group.count}</span>
-                {group.id === 'quiet' && <Icon name="chevR" size={14} />}
-              </div>
-              {group.id !== 'quiet' && group.rows.map((row) => previewRow(row, group.id))}
-            </div>
-          ))
-        )}
-      </div>
-    </section>
-  );
-}
 
 /**
  * The demo as the dialog opens: the time it has reached (ms), and whether it still moves. Any key, click or touch
@@ -189,7 +111,7 @@ function LookRows({ rows, look, phone, projectNames, awayMachines }: { rows: rea
 
 export interface ListLookIntroProps {
   /** The person's list (Quiet folded): its rows are drawn in each look on the card. */
-  groups: readonly ListIntroGroup[];
+  rows: readonly { row: InboxListRow; drawn: InboxListGroupId }[];
   /** The list's look as it stands: the look it matches is marked "Current". */
   initial: ListLook;
   projectNames?: ReadonlyMap<string, string>;
@@ -204,14 +126,14 @@ export interface ListLookIntroProps {
   onCustomize: () => void;
 }
 
-export function ListLookIntro({ groups, initial, projectNames, awayMachines, phone, onDone, onKeep, onCustomize }: ListLookIntroProps) {
+export function ListLookIntro({ rows: all, initial, projectNames, awayMachines, phone, onDone, onKeep, onCustomize }: ListLookIntroProps) {
   // Only the dialog's own three: a look that is another of Settings → Rows' presets (Dense) is custom here.
   const [current] = useState(() => ROWS_INTRO_PRESETS.find((preset) => preset.id === rowsPreset(initial))?.id ?? null);
   // The person's look starts picked (null for a custom look): Done without a change saves the same look.
   const [pick, setPick] = useState<RowsPreset | null>(current);
   const { t, moving } = useDemo();
   const scene = rowsIntroScene(t);
-  const rows = groups.filter((group) => group.id !== 'quiet').flatMap((group) => group.rows.map((row) => ({ row, drawn: group.id as InboxListGroupId }))).slice(0, CARD_ROWS);
+  const rows = all.slice(0, CARD_ROWS);
 
   // The picture is drawn at a fixed size and scaled to the frame; the card sits in the frame's middle.
   const frame = useRef<HTMLDivElement>(null);

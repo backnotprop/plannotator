@@ -33,11 +33,13 @@
 
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_MESSAGE_COMMENT_QUOTE_MAX, isInboxId, isInboxRecipientSessionId, type InboxDraftFile, type InboxReplyDraft, type InboxReplyMention, type InboxReplyQuote } from "@plannotator/core/inbox-types";
+import { INBOX_MESSAGE_COMMENT_QUOTE_MAX, isInboxId, isInboxRecipientSessionId, type InboxDraftFile, type InboxReplyDraft, type InboxReplyDraftTag, type InboxReplyMention, type InboxReplyQuote } from "@plannotator/core/inbox-types";
 import { checkInboxDraftFiles, checkInboxDraftIds, checkInboxDraftPlaces, INBOX_DRAFT_BODY_MAX, type InboxUploadLookup } from "./drafts";
-import type { ReplyDraftFileOps } from "@plannotator/core/inbox-reply-draft";
+import { standingReplyDraftTags, type ReplyDraftFileOps } from "@plannotator/core/inbox-reply-draft";
 import { standingReplyMentions } from "@plannotator/core/inbox-thread-mention";
+import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
+import { inboxUploadIdsIn } from "./uploads";
 
 export const INBOX_REPLY_DRAFTS_DIR = "reply-drafts";
 
@@ -80,6 +82,7 @@ function parse(text: string): InboxReplyDraftFile | null {
     const quote = replyQuote(value.quote);
     // The threads mentioned in the words (approval "inbox-drag-threads"): only those that still stand where they say.
     const mentions = standingReplyMentions(value.body, value.mentions);
+    const tags = standingReplyDraftTags(value.body, value.tags);
     const draft: InboxReplyDraft = {
       v: 1,
       thread_id: value.thread_id,
@@ -90,6 +93,7 @@ function parse(text: string): InboxReplyDraftFile | null {
       ...(recipients && recipients.length > 0 ? { recipients } : {}),
       ...(quote ? { quote } : {}),
       ...(mentions.length > 0 ? { mentions } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
     };
     return { draft, lastKey: inboxReplyDraftKey({ idempotency_key: value.last_key }) };
   } catch {
@@ -135,6 +139,11 @@ export function readInboxReplyDrafts(inboxDirPath: string): Map<string, InboxRep
   return out;
 }
 
+/** The upload ids each reply draft's file names, one the store could not read at its start too: the upload sweep keeps them. */
+export function inboxReplyDraftUploadFiles(inboxDirPath: string): FolderFiles<string[]> {
+  return new FolderFiles(dirOf(inboxDirPath), (name) => name.endsWith(".json"), inboxUploadIdsIn);
+}
+
 /** The upload ids a reply draft names, in order (its long pastes). */
 export function inboxReplyDraftFileIds(draft: Pick<InboxReplyDraft, "files"> | null | undefined): string[] {
   return (draft?.files ?? []).map((file) => file.upload_id);
@@ -172,6 +181,8 @@ export function checkInboxReplyDraftInput(
   quote: InboxReplyQuote | null | undefined;
   /** The threads mentioned in the words, each standing where it says (others dropped); undefined: not sent. */
   mentions: InboxReplyMention[] | undefined;
+  /** The agents tagged in the words, each standing in them (others dropped); undefined: not sent. */
+  tags: InboxReplyDraftTag[] | undefined;
 } {
   const body = input.body === undefined ? "" : input.body;
   if (typeof body !== "string" || body.length > INBOX_DRAFT_BODY_MAX) {
@@ -211,7 +222,9 @@ export function checkInboxReplyDraftInput(
   }
   // A mention that does not stand in the words is dropped, never refused: the words always save.
   const mentions = input.mentions === undefined ? undefined : standingReplyMentions(body, input.mentions);
-  return { body, base, baseBody, files, baseFiles: listedBase as string[] | null, allFiles: input.all_files === true, ops, recipients, quote, mentions };
+  if (input.tags !== undefined && !Array.isArray(input.tags)) throw new InboxError("validation_error", "tags: a list of { session, label }.", { field: "tags" });
+  const tags = input.tags === undefined ? undefined : standingReplyDraftTags(body, input.tags);
+  return { body, base, baseBody, files, baseFiles: listedBase as string[] | null, allFiles: input.all_files === true, ops, recipients, quote, mentions, tags };
 }
 
 /** What a reply draft save may carry (`POST /api/inbox/threads/:id/draft`). */
@@ -232,6 +245,8 @@ export interface InboxReplyDraftInput {
   quote?: unknown;
   /** The threads mentioned in the words, `{ thread_id, title, label, at, … }` each; absent, the draft keeps those of its own still standing. */
   mentions?: unknown;
+  /** The agents tagged in the words, `{ session, label }` each; absent, the draft keeps those of its own still standing. */
+  tags?: unknown;
   /** The version a Send of these same words, its answer not read, carries (`clear_draft`): this save only adds to it (store.ts `replyDraftSentAs`). */
   sent_as?: unknown;
   /** The save's key (a linked machine's, through the door): kept on the draft it makes, so a replay of it writes nothing. */

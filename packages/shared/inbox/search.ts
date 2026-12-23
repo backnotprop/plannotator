@@ -32,6 +32,7 @@
  * from (ties only, never a filter), then the newest.
  */
 
+import { inboxAuthorShownName, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   inboxSearchMarksFound,
   inboxSearchPhraseOf,
@@ -69,6 +70,7 @@ import {
   type InboxMessage,
   type InboxProject,
   type InboxQuestion,
+  type InboxQuestionRecord,
   type InboxSectionId,
 } from "@plannotator/core/inbox-types";
 import { inboxRowArchived } from "./list";
@@ -106,16 +108,114 @@ const ANSWERS_HEADING_LINE = new RegExp(`^#{1,6}\\s+${QUESTION_ANSWERS_HEADING}\
 /** A line with something `plainInline` rewrites. */
 const INLINE_MARKUP = /[[<*_~`|]/;
 
+/*
+ * Each pass below goes over the text once. A pattern that looks for its end again from every opening mark takes
+ * seconds on a long run of them (a log's "[[[[…").
+ */
+
+/** `open`…`](target)` replaced by nothing, or by its label. */
+function withoutTargets(text: string, open: "![" | "[", keepLabel: boolean): string {
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(open); at >= 0; ) {
+    const label = text.indexOf("]", at + open.length);
+    if (label < 0) break;
+    if (text[label + 1] !== "(") {
+      at = text.indexOf(open, label + 1);
+      continue;
+    }
+    const target = text.indexOf(")", label + 2);
+    if (target < 0) break;
+    out += text.slice(from, at) + (keepLabel ? text.slice(at + open.length, label) : "");
+    from = target + 1;
+    at = text.indexOf(open, from);
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
+/** `[[target]]` and `[[target|label]]` as their label, else their target. */
+function wikiLinksAsText(text: string): string {
+  const stop = /[\]|]/g;
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf("[["); at >= 0; ) {
+    stop.lastIndex = at + 2;
+    const mid = stop.exec(text)?.index ?? -1;
+    if (mid < 0) break;
+    const end = text[mid] === "]" ? mid : text.indexOf("]", mid + 1);
+    if (end < 0) break;
+    if (text[end + 1] !== "]") {
+      at = text.indexOf("[[", end + 1);
+      continue;
+    }
+    out += text.slice(from, at) + text.slice(end === mid ? at + 2 : mid + 1, end);
+    from = end + 2;
+    at = text.indexOf("[[", from);
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
+/** `<https://…>` and `<mailto:…>` out. */
+function withoutAutolinks(text: string): string {
+  const open = /<(?:https?|mailto):/g;
+  const stop = /[>\s]/g;
+  let out = "";
+  let from = 0;
+  for (let found = open.exec(text); found; found = open.exec(text)) {
+    stop.lastIndex = open.lastIndex;
+    const end = stop.exec(text)?.index ?? -1;
+    if (end < 0) break;
+    open.lastIndex = end + 1;
+    if (text[end] !== ">") continue;
+    out += text.slice(from, found.index);
+    from = end + 1;
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
+function withoutTags(text: string): string {
+  const last = text.lastIndexOf(">") + 1;
+  return last === 0 ? text : text.slice(0, last).replace(/<\/?[A-Za-z][^>]*>/g, "") + text.slice(last);
+}
+
+const EMPHASIS_MARKS = ["**", "__", "~~", "*"] as const;
+
+/** Emphasis marks out, their words kept. A mark opens after no word character, `*` or `~`, and closes before a space, punctuation or the end. */
+function withoutEmphasis(text: string): string {
+  const open = /(?:^|[^\w*~])(?=[*_~])/g;
+  // Each mark's next place that can close it: the same for every opening before it.
+  const closes = EMPHASIS_MARKS.map(() => -1);
+  const closeOf = (mark: number, min: number): number => {
+    if (closes[mark]! >= min) return closes[mark]!;
+    const word = EMPHASIS_MARKS[mark]!;
+    let at = text.indexOf(word, min);
+    while (at >= 0 && !(/\S/.test(text[at - 1]!) && /^$|[\s,;:!?)\]"'.]/.test(text.charAt(at + word.length)))) at = text.indexOf(word, at + 1);
+    return (closes[mark] = at < 0 ? Infinity : at);
+  };
+  let out = "";
+  let from = 0;
+  for (let found = open.exec(text); found; found = open.exec(text)) {
+    const at = found.index + found[0].length;
+    // An empty match (the start of the text) does not move the search on by itself.
+    open.lastIndex = Math.max(at, found.index + 1);
+    for (let mark = 0; mark < EMPHASIS_MARKS.length; mark += 1) {
+      const word = EMPHASIS_MARKS[mark]!;
+      const start = at + word.length;
+      if (!text.startsWith(word, at) || !/\S/.test(text.charAt(start))) continue;
+      const close = closeOf(mark, start + 1);
+      if (close === Infinity) continue;
+      out += text.slice(from, at) + text.slice(start, close);
+      from = open.lastIndex = close + word.length;
+      break;
+    }
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
 /** Inline markdown as plain text: images out, link labels kept (targets dropped), tags and emphasis marks out, code kept. */
 function plainInline(text: string): string {
-  return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, target: string, label?: string) => label ?? target)
-    .replace(/<(?:https?|mailto):[^>\s]*>/g, "")
-    .replace(/<\/?[A-Za-z][^>]*>/g, "")
-    .replace(/(^|[^\w*~])(\*\*|__|~~|\*)(?=\S)([^\n]*?\S)\2(?=$|[\s,;:!?)\]"'.])/g, "$1$3")
-    .replace(/`+/g, "");
+  const linked = wikiLinksAsText(withoutTargets(withoutTargets(text, "![", false), "[", true));
+  return withoutEmphasis(withoutTags(withoutAutolinks(linked))).replace(/`+/g, "");
 }
 
 /**
@@ -155,6 +255,8 @@ export function inboxSearchBlockText(markdown: string): string {
  */
 export function forEachInboxSearchBodyLine(markdown: string, visit: (line: string, starts: boolean) => void): void {
   const skips = markdown.includes(":::question") ? findQuestionBlocks(markdown, { frontmatter: false }).map((b) => [b.startLine, b.endLine] as const) : [];
+  // The blocks come in order, as the lines do: the first one that has not ended.
+  let skip = 0;
   let fence: string | null = null;
   let lineNo = 0;
   // The next line visited begins a block; the last one visited was in a block quote.
@@ -167,7 +269,8 @@ export function forEachInboxSearchBodyLine(markdown: string, visit: (line: strin
     at = next + 1;
     lineNo += 1;
     if (raw.endsWith("\r")) raw = raw.slice(0, -1);
-    if (skips.length > 0 && skips.some(([from, to]) => lineNo >= from && lineNo <= to)) {
+    while (skip < skips.length && skips[skip]![1] < lineNo) skip += 1;
+    if (skip < skips.length && lineNo >= skips[skip]![0]) {
       pending = true;
       continue;
     }
@@ -391,6 +494,8 @@ export class InboxSearchIndex {
   private projectNames = new Map<string, string>();
 
   private built = false;
+  /** When a search last asked for the index (`dropIfIdle`). */
+  private usedAt = 0;
   private building: Promise<void> | null = null;
   private generation = 0;
   private reloadsSeen = -1;
@@ -431,6 +536,24 @@ export class InboxSearchIndex {
     this.flushTimer = null;
   }
 
+  /**
+   * Let a built index go when no search asked for it for `idleMs` (the server: only when memory is short): its memory
+   * is given back and it stops following the store; the next search builds it again from the store. True when it went.
+   */
+  dropIfIdle(idleMs: number): boolean {
+    if (!this.built || this.building || this.now() - this.usedAt < idleMs) return false;
+    this.dispose();
+    this.built = false;
+    this.generation += 1;
+    this.resetIndex();
+    this.dirtyThreads.clear();
+    this.dirtyMessages.clear();
+    this.dirtyProjects.clear();
+    this.mark = new Int32Array(0);
+    this.seq = new Bytes(4096);
+    return true;
+  }
+
   /** The index is built and current with the store's last re-read. */
   ready(): boolean {
     return this.built && this.reloadsSeen === this.store.reloadCount() && !this.tooManyDead();
@@ -447,6 +570,7 @@ export class InboxSearchIndex {
 
   /** Build (or rebuild after a re-read) unless current; one build at a time, every caller awaits it. */
   ensureBuilt(): Promise<void> {
+    this.usedAt = this.now();
     if (this.ready()) return Promise.resolve();
     if (this.building) return this.building;
     const generation = ++this.generation;
@@ -547,13 +671,16 @@ export class InboxSearchIndex {
     };
     for (const project of this.store.allProjects()) this.indexProject(project);
     for (const threadId of threadIds) {
+      // Read without keeping the thread in memory (`peekThread`), so the build never empties the thread cache.
+      const questions = new Map<string, InboxQuestionRecord>();
+      const messages = this.store.peekThread(threadId, questions);
       // A slice ends between messages, so one thread of long messages never holds the server.
-      for (const id of this.store.threadMessageIds(threadId)) {
-        const message = this.store.message(id);
-        if (message) this.indexMessage(message);
+      const root = messages.find((message) => message.id === threadId);
+      for (const message of messages) {
+        this.indexMessage(message, root, questions);
         if (!(await maybeYield())) return;
       }
-      this.indexThread(threadId, false);
+      this.indexThread(threadId, false, messages);
       if (!(await maybeYield())) return;
     }
     // Finish a growth of the word table still under way, then give back the arrays' growth slack, each step in a slice of its own.
@@ -600,7 +727,10 @@ export class InboxSearchIndex {
       if (project) {
         const renamed = this.projectNames.has(id) && this.projectNames.get(id) !== project.name;
         this.indexProject(project);
-        if (renamed) for (const threadId of this.store.threadIds()) if (this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
+        if (renamed) {
+          const roots = this.store.projectRootIds(id);
+          for (const threadId of this.store.threadIds()) if (roots.has(threadId) && this.store.message(threadId)?.project_id === id) this.dirtyThreads.add(threadId);
+        }
       }
     }
     this.dirtyProjects.clear();
@@ -709,9 +839,9 @@ export class InboxSearchIndex {
     this.put(`p:${project.id}`, "project", { ref: project.id, threadId: null, projectId: project.id, at: project.created_at, from: null }, projectFields(project), `${project.name}\u0001${project.root}`);
   }
 
-  /** A thread's own document; with `withMessages`, its messages' too (the build). */
-  private indexThread(threadId: string, withMessages: boolean): void {
-    const root = this.store.message(threadId);
+  /** A thread's own document; with `withMessages`, its messages' too. `messages`: the thread's, already read (the build). */
+  private indexThread(threadId: string, withMessages: boolean, messages?: readonly InboxMessage[]): void {
+    const root = messages?.find((message) => message.id === threadId) ?? this.store.message(threadId);
     // A ghost thread (Swarm, `ghost_of`) is reached only through its parent: never found by search.
     if (!root || root.thread_id !== threadId || root.taken_back_at || root.ghost_of) {
       this.remove(`t:${threadId}`);
@@ -722,7 +852,7 @@ export class InboxSearchIndex {
       const message = this.store.message(id);
       if (message) this.indexMessage(message);
     }
-    const facts = this.factsOf(threadId);
+    const facts = this.factsOf(threadId, messages);
     const fields = this.threadFields(root);
     this.put(
       `t:${threadId}`,
@@ -743,9 +873,11 @@ export class InboxSearchIndex {
   }
 
   /** A message: the person's own reply words; or an agent's body, each question's texts, then the agent's name. */
-  private messageFields(message: InboxMessage): FieldSet {
-    if (message.author.kind === "person") return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
-    return { title: [], other: [{ body: message.body }, ...this.store.questionsOf(message.id).flatMap(questionTexts), inboxAgentName(message.author)] };
+  /** `root`: the thread's root, already read with the message (the build). */
+  private messageFields(message: InboxMessage, root?: InboxMessage, peeked?: ReadonlyMap<string, InboxQuestionRecord>): FieldSet {
+    if (isPersonAuthor(message.author)) return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
+    const questions = root ? this.store.questionsOfRead(message, root, peeked) : this.store.questionsOf(message.id);
+    return { title: [], other: [{ body: message.body }, ...questions.flatMap(questionTexts), inboxAgentName(message.author)] };
   }
 
   /** The fields a document was indexed from, read again from the store (null: the record is gone). */
@@ -774,17 +906,17 @@ export class InboxSearchIndex {
     }
   }
 
-  private indexMessage(message: InboxMessage): void {
+  private indexMessage(message: InboxMessage, root?: InboxMessage, peeked?: ReadonlyMap<string, InboxQuestionRecord>): void {
     const meta = { ref: message.id, threadId: message.thread_id, projectId: message.project_id, at: message.created_at };
     if (this.store.ghostParentOf(message.thread_id)) return this.remove(`m:${message.id}`);
-    if (message.author.kind === "person") {
+    if (isPersonAuthor(message.author)) {
       if (isInboxNote(message) || isInboxRunNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
       // A message's body never changes once stored: its length stands for it.
-      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message), `${message.body.length}`);
+      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message, root, peeked), `${message.body.length}`);
       return;
     }
-    const fields = this.messageFields(message);
+    const fields = this.messageFields(message, root, peeked);
     // After the body: each question's texts, then the agent's name.
     const questions = fields.other.slice(1, -1) as string[];
     const name = fields.other[fields.other.length - 1] as string;
@@ -804,15 +936,14 @@ export class InboxSearchIndex {
 
   // ── facts ──
 
-  private factsOf(threadId: string): ThreadFacts | null {
+  private factsOf(threadId: string, messages?: readonly InboxMessage[]): ThreadFacts | null {
     const cached = this.facts.get(threadId);
     if (cached) return cached;
     const row: InboxListRow | null = this.store.listRow(threadId);
     if (!row) return null;
     let agent = false;
     let me = false;
-    for (const id of this.store.threadMessageIds(threadId)) {
-      const message = this.store.message(id);
+    for (const message of messages ?? this.store.threadMessageIds(threadId).map((id) => this.store.message(id))) {
       if (!message) continue;
       if (message.author.kind === "agent") agent = true;
       else if (!isInboxNote(message) && !isInboxRunNote(message)) me = true;
@@ -1078,6 +1209,7 @@ export class InboxSearchIndex {
    */
   search(query: InboxSearchQuery, reader: "person" | "agent" = "person"): InboxSearchAnswer {
     const started = this.now();
+    this.usedAt = started;
     this.flush();
     const q = query.q.trim();
     // Without a quote mark: the terms as always, the last a prefix, and `marks` the same array.
@@ -1217,8 +1349,8 @@ export class InboxSearchIndex {
   private recentThreads(labels: Map<string, InboxSearchProjectRef>): InboxSearchThreadRow[] {
     const looked: { id: string; seq: number }[] = [];
     for (const id of this.store.threadIds()) {
-      const seq = this.store.message(id)?.person_seen_seq;
-      if (typeof seq === "number") looked.push({ id, seq });
+      const seq = this.store.rootSeenSeq(id);
+      if (seq !== null) looked.push({ id, seq });
     }
     looked.sort((a, b) => b.seq - a.seq);
     const out: InboxSearchThreadRow[] = [];
@@ -1263,7 +1395,7 @@ export class InboxSearchIndex {
           id: message.id,
           thread_id: message.thread_id,
           ...where,
-          author: message.author.kind === "agent" ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : { kind: "me", name: "You", host: null },
+          author: isAgentAuthor(message.author) ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : isPersonAuthor(message.author) ? { kind: "me", name: "You", host: null } : { kind: "agent", name: inboxAuthorShownName(message.author), host: null, unknown: true },
           title: facts.subject || "(no subject)",
           thread_name: facts.threadName,
           snippet: inboxSearchSnippet(best.text, inboxSearchRanges(best.text, terms)),
@@ -1332,7 +1464,7 @@ export class InboxSearchIndex {
    */
   private heldBody(id: string): string | null {
     const message = this.store.message(id);
-    if (!message || message.author.kind !== "person" || withoutInboxActionsSection(message.body) === message.body.trim()) return null;
+    if (!message || !isPersonAuthor(message.author) || withoutInboxActionsSection(message.body) === message.body.trim()) return null;
     return this.store.heldReplyBody(id);
   }
 
@@ -1341,7 +1473,7 @@ export class InboxSearchIndex {
     const near = (body: string) => (quotedTerms ? nearFirstHit(body, quotedTerms, firstPhraseOf(terms)) : nearFirstHit(body, terms));
     // A quoted query reads a body by its blocks, so its marks never join two (a snippet folds the blank lines to a space).
     const bodyText = quotedTerms ? inboxSearchBlockText : inboxSearchBodyText;
-    if (message.author.kind === "person") {
+    if (isPersonAuthor(message.author)) {
       // A Re-ask note's body is the Inbox's words, not the person's: nothing to draw a row from.
       if ((message.reask?.length ?? 0) === 0) candidates.push({ text: bodyText(replyWordsOf(near(withoutInboxSkillsBlock(message.body)))), question: null });
     } else {

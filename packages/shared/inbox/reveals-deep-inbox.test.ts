@@ -3,7 +3,7 @@
  * ones included) gating it, so someone with few open threads gets it or someone with many never does; retiring 14
  * days after it was first armed, so someone who passes 100 open threads later never sees it; coming back once shown;
  * standing ahead for good and keeping the grill-me tip away. Who it is for (more than 100 open threads as the list
- * shows them) is the page's: packages/inbox/simpleIntro.test.ts.
+ * shows them) was the page's, retired on 2026-12-21.
  */
 import { describe, expect, test } from "bun:test";
 import { revealAhead, revealMayClaim, revealWaitStarts, type RevealState } from "./reveals";

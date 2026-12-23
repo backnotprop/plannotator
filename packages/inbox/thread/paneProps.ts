@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { InboxDraft, InboxListGroupId, InboxListRow, InboxQuestion, InboxReaction, InboxRun, InboxSentRecipient, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView, ThreadModel } from '../api';
 import type { CanvasReplyPart } from '../canvas/replyPart';
@@ -76,7 +76,7 @@ export interface ThreadPaneProps {
   onArchive?: (archived: boolean) => void;
   pinned?: boolean;
   onPin?: (pinned: boolean) => void | Promise<unknown>;
-  priority?: { on: boolean; onToggle: () => void };
+  priority?: { on: boolean; label: string; onToggle: () => void };
   onSnooze?: (until: string) => void;
   snoozeBlocked?: { name: string; onPress: () => void };
   onUnsnooze?: () => void;
@@ -102,6 +102,10 @@ export interface ThreadPaneProps {
   filePress?: (name: string, open: () => void) => void;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
   questionsExtra?: QuestionsExtra | null;
+  /** A coordinator's chat: its Artifacts button and view hold every artifact of the chat and its threads. `count` null: not read yet (no button until it is). */
+  coordinatorArtifacts?: { count: number | null; view: (heading: Ref<HTMLHeadingElement>) => ReactNode } | null;
+  /** Deleted elsewhere while on screen: nothing can be sent or taken back; typed words stay to read. */
+  gone?: boolean;
   coordinatorWorker?: boolean;
   onPaneFocus?: () => void;
   /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */
@@ -116,9 +120,9 @@ export interface ThreadPaneProps {
   tagSeam?: ((options: TagOption[]) => TagOption[]) | null;
   /**
    * New message… on a message's author name (parts/AuthorNameMenu.tsx): New message with that agent in To, as the
-   * sidebar agent row's menu opens it. `linked`: To lists linked machines' agents. Null: not offered.
+   * sidebar agent row's menu opens it. Null: not offered.
    */
-  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void; linked: boolean } | null;
+  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void } | null;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;

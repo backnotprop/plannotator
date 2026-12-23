@@ -1569,6 +1569,8 @@ that sends `classic.*` past the mod (`cc-plugin-sec-default`) the hook never
 runs and the prompt stays. Tests: `skip-rm-prompts.test.ts` (through the real
 hooks, with plugin registries and hooks files in temp folders).
 
+
+**Always allow, in every session (`remembered-permission.ts`).** A Bash prompt in any Claude Code session the mod runs in, a Terminal one included, for a command the person chose "Always allow" for in that repo on an Inbox card (`inbox-launch.md`, "Always allow, in this repo"): the mod answers it with allow when the Inbox says so (`POST /api/inbox/control/permission-covered` with the call's folder and command; the Inbox resolves the folder to a project it already knows and checks its rule lines with `permissionCovered`). Only after the removal answer above passed; never when the Inbox is not running, the person's settings hold an ask rule for Bash or a PermissionRequest hook that could run for Bash, or an enabled plugin holds one (in the Inbox's own launch its card hook is one, so the card hook answers there). A new user meets it only after picking Always allow on a card: with no such line nothing changes.
 **The same switch in an agent the Inbox launched.** The variable never arrives
 there: Claude Code ignores it in a settings file's `env` and starts background
 sessions without it, a Rex tab's shell may not read the person's rc file, and
@@ -1580,11 +1582,16 @@ every restart, before the session runs. Never in the settings file or the
 session's env: the agent runs as the person and can write its own settings
 file, and a repo's settings or an .envrc can set env. The mod reads the file Claude Code loaded from
 `--settings` (`$.settings.read({ source: 'flag' })`, which no repo file or env
-can write), takes the launch's id, key and data dir from it
+can write), takes the launch's id, key and data dir
+(`PLANNOTATOR_LAUNCH_DATA_DIR`, there in every launch) from it
 (`launchOfFlagSettings`), and asks the Inbox in that data dir
 (`POST /api/inbox/launch/:id/skip-rm-prompts` with the key,
 `askInboxForLaunch`), which checks the key against that file and answers
-from the launch's record alone. No such
+from the launch's record alone: on only for an agent started with full
+permissions (`full_permissions`), asked by the very session the Inbox started
+(the call carries the session's id, so a copied file turns nothing on). Accepted, not defended: a
+process running as the person can point its own launch file at a server it runs,
+as it can edit the Inbox's registry or this mod; a restart writes the file again. No such
 file, no running Inbox, a key it refuses or any other answer: the switch is
 off and the card comes. The Inbox is asked only when the variable is off, or
 when a PermissionRequest hook would keep the prompt. Every condition above
@@ -1593,8 +1600,9 @@ Inbox's own card hook (`*`, `<plannotator> inbox permission-hook`) as the
 launch's `--settings` file holds it is not counted. The mod's allow is
 returned without the hooks beneath, so that card hook never runs and no card
 is made. Any other PermissionRequest hook keeps the prompt, silent or not
-(Orca's, a notifier). The same exemption applies when the variable itself is
-in a launched session's env (a Terminal launch whose shell exported it).
+(Orca's, a notifier). The card hook is set aside only when the record says
+yes: the variable in a launched session's own env (a Terminal launch whose
+shell exported it) turns nothing on by itself.
 The switch is read when the prompt comes, from the record as the launch's
 start or last restart left it: turning the export off in the shell takes effect
 at the agent's next restart; nothing the session writes changes it. Checked

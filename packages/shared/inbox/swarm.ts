@@ -6,7 +6,7 @@
  * Every word an agent reads from the command is in SWARM_WORDS (DRAFT: the owner approves them before merge).
  */
 
-import { inboxAgentName, type InboxMessage, type InboxTag } from "@plannotator/core/inbox-types";
+import { inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type InboxSwarmMemberWire, type InboxSwarmPlan, type InboxSwarmPlanPart, type InboxSwarmRecord, type InboxThreadSwarm } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
@@ -66,7 +66,7 @@ export const SWARM_WORDS = {
   emptyPlan: 'Write the plan: one line per agent, "- <name>: <what it will do>", an indented line for a sub-agent.',
   planLine: (n: number) => `Line ${n}: write "- <name>: <what it will do>".`,
   planFull: (max: number) => `A plan holds at most ${max} lines.`,
-  wake: (from: string, to: string = from) => `${from} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>" --to ${to}. Never reply only to acknowledge.`,
+  wake: (from: string, to: string | null = from) => `${from} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>"${to === null ? "" : ` --to ${to}`}. Never reply only to acknowledge.`,
   wakePerson: "The person wrote to the swarm in the ghost thread. Answer with plannotator inbox swarm say; ask the person in the thread itself.",
 };
 
@@ -168,15 +168,16 @@ export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCall
   if (shared && store.swarmRemoved(threadId).has(session)) throw refuse("removed_from_swarm", SWARM_WORDS.removed);
   const others = swarm.members.filter((m) => m.session !== session);
   const existing = swarm.members.find((m) => m.session === session) ?? null;
+  const host = caller.host ?? existing?.host ?? store.hostOfSession(session);
   // The host's own name (a session's title can run long): one clean line of at most SWARM_NAME_MAX, its number too.
-  const given = memberName(inboxAgentName({ kind: "agent", host: caller.host, name: caller.name })) || inboxAgentName({ kind: "agent", host: caller.host, name: null });
+  const given = memberName(inboxAgentName({ kind: "agent", host, name: caller.name })) || inboxAgentName({ kind: "agent", host, name: null });
   let name = asked || existing?.name || given;
   if (asked && others.some((m) => sameName(m.name, asked))) throw refuse("name_taken", SWARM_WORDS.nameTaken(asked));
   if (!asked && !existing) for (let n = 2; others.some((m) => sameName(m.name, name)); n++) name = `${memberName(given, SWARM_NAME_MAX - String(n).length - 1)} ${n}`;
   const parent: string | null = of?.name ?? existing?.for ?? null;
   const member: InboxSwarmMember = {
     session,
-    host: caller.host,
+    host,
     name,
     ...(caller.machine ? { machine: caller.machine, machine_name: caller.machine_name ?? null } : {}),
     ...(parent ? { for: parent } : {}),
@@ -288,7 +289,7 @@ export function proposeSwarm(store: InboxStore, threadId: string, caller: SwarmC
     const ids = store.threadMessageIds(threadId);
     // The reply to the person's latest words: the message the agents were handed.
     const answers = [...ids].reverse().find((id) => store.message(id)?.author.kind === "person") ?? threadId;
-    const author: Extract<InboxMessage["author"], { kind: "agent" }> = { kind: "agent", host: caller.host, session: caller.session, name: me.name, ...(caller.machine ? { machine: caller.machine, ...(caller.machine_name ? { machine_name: caller.machine_name } : {}) } : {}) };
+    const author: Extract<InboxMessage["author"], { kind: "agent" }> = { kind: "agent", host: caller.host ?? me.host, session: caller.session, name: me.name, ...(caller.machine ? { machine: caller.machine, ...(caller.machine_name ? { machine_name: caller.machine_name } : {}) } : {}) };
     messageId = store.sendMessage({ author, body: swarmPlanText({ summary, parts }), swarm_plan: true, project_id: root.project_id, reply_to: answers, ...(wakes ? { wakes: true } : {}) }).message.id;
   }
   const plan: InboxSwarmPlan = { ...(summary ? { summary } : {}), parts, message_id: messageId, at: was?.at ?? at };
@@ -319,7 +320,7 @@ export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller 
   }
   const ghost = swarm.ghost_id && store.message(swarm.ghost_id) ? swarm.ghost_id : startSwarm(store, threadId).ghost_id!;
   const author: InboxMessage["author"] = from
-    ? { kind: "agent", host: from.host, session: from.session, name: me!.name, ...(from.machine ? { machine: from.machine, ...(from.machine_name ? { machine_name: from.machine_name } : {}) } : {}) }
+    ? { kind: "agent", host: from.host ?? me!.host, session: from.session, name: me!.name, ...(from.machine ? { machine: from.machine, ...(from.machine_name ? { machine_name: from.machine_name } : {}) } : {}) }
     : { kind: "person" };
   // `key`: a held say from a linked computer (inbox-swarm-far.ts), written once however often it is sent.
   const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), from ? key : null);
@@ -337,9 +338,10 @@ function addressed(store: InboxStore, threadId: string): { session: string; host
   const out = new Map<string, { session: string; host: string | null; name: string; machine: string | null }>();
   for (const id of store.threadMessageIds(threadId)) {
     const message = store.message(id);
-    if (!message || message.author.kind !== "person") continue;
+    if (!message || !isPersonAuthor(message.author)) continue;
     // `machine`: an agent on a linked computer (its tag, or a hand-off's `to`); absent for this computer's.
-    const add = (session: string, host: string | null, name: string | null | undefined, machine: string | undefined) => {
+    const add = (session: string, named: string | null, name: string | null | undefined, machine: string | undefined) => {
+      const host = named ?? store.hostOfSession(session);
       if (!out.has(session)) out.set(session, { session, host, name: name || inboxAgentName({ kind: "agent", host, name: null }), machine: machine ?? null });
     };
     if (message.to) add(message.to.session, message.to.host, null, message.to.machine);

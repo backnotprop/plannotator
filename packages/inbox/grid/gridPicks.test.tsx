@@ -17,7 +17,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgentsGroup, InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { GridRoute } = (hasDom ? await import('./GridPage') : {}) as typeof import('./GridPage');
+const { GridRoute } = (hasDom ? await import('../app/hiddenPages') : {}) as typeof import('../app/hiddenPages');
+if (hasDom) await (await import('./gridPart')).GridPart.preload();
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { forgetGridSeen } = (hasDom ? await import('./gridSeen') : {}) as typeof import('./gridSeen');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');

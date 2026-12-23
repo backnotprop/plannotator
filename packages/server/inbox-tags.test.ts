@@ -29,7 +29,6 @@ import {
   parseInboxBridgeCommands,
 } from "@plannotator/shared/inbox/connection";
 import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent-link";
-import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -167,6 +166,47 @@ describe("tags in a reply", () => {
     // A session the reply neither owns nor tags may not acknowledge it.
     const wrong = await bridge(server, INBOX_BRIDGE_EVENT_PATH, { session: "ses-bystander", host: "pi", type: "delivered", id: sent.id });
     expect(wrong.status).toBe(422);
+  });
+
+  test("the thread's own agent picked with @ too: the reply keeps whom the label names, and it is still one delivery, worded as without the pick", async () => {
+    const { server, client, project, infra } = await setup();
+    const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);
+    await poll(server, "ses-pi", "pi", infra);
+    const words = "@Fix login ship it.";
+    const picked = { host: "claude-code", session: "ses-owner", label: "Fix login" };
+    const send = async (body: Record<string, unknown>) => {
+      const answer = await reply(server, asked.message_id, { words, ...body });
+      expect(answer.status).toBe(200);
+      return ((await answer.json()) as { reply: InboxThread["messages"][number] }).reply;
+    };
+    const plain = await send({ idempotency_key: "k1" });
+    const [plainWake] = await poll(server, "ses-owner", "claude-code", project);
+    await delivered(server, "ses-owner", "claude-code", plain.id);
+    const sent = await send({ idempotency_key: "k2", recipient_tag: picked });
+    expect(plain).not.toHaveProperty("recipient_tag");
+    expect(sent.recipient_tag).toEqual(picked);
+    expect(sent.tags).toBeUndefined();
+
+    const wakes = await poll(server, "ses-owner", "claude-code", project);
+    expect(wakes).toHaveLength(1);
+    expect(inboxWakeText(wakes[0]!).replaceAll(sent.id, plain.id).replace(": 3 messages", ": 2 messages")).toBe(inboxWakeText(plainWake!));
+    await delivered(server, "ses-owner", "claude-code", sent.id);
+    expect(await poll(server, "ses-owner", "claude-code", project)).toEqual([]);
+    expect((await thread(server, asked.thread_id)).messages.at(-1)!.recipient_tag).toEqual(picked);
+    const read = await client.callTool({ name: "read_thread", arguments: { thread_id: asked.thread_id, agent_session: "ses-owner", format: "full" } });
+    expect(JSON.stringify(read)).not.toContain("recipient_tag");
+
+    // Named among `tags` by another client; and beside an agent that is tagged.
+    const both = await send({ idempotency_key: "k3", tags: [picked, { host: "pi", session: "ses-pi", label: "Pi" }] });
+    expect(both.recipient_tag).toEqual(picked);
+    expect(both.tags).toEqual([{ host: "pi", session: "ses-pi", label: "Pi", wakes: true }]);
+    // Another session's, or a label no message can keep: the reply goes without it.
+    expect(await send({ idempotency_key: "k4", recipient_tag: { ...picked, session: "ses-pi" } })).not.toHaveProperty("recipient_tag");
+    expect(await send({ idempotency_key: "k5", recipient_tag: { ...picked, label: "a\nb" } })).not.toHaveProperty("recipient_tag");
+    // Handed off: the words still name the agent it was taken from.
+    const handed = await send({ idempotency_key: "k6", recipient_tag: picked, tags: [{ host: "pi", session: "ses-pi", label: "Pi", mode: "handoff" }] });
+    expect(handed.to?.session).toBe("ses-pi");
+    expect(handed.recipient_tag).toEqual(picked);
   });
 
   test("without tags, only the owner's read settles a plain reply (handoff \"multi-agent-thread-model\", failure 1)", async () => {
@@ -537,16 +577,14 @@ describe("the Pi and OpenCode wake (agent-link) for a reply that tags", () => {
       for (let i = 0; i < 200 && toOc.length === 0; i++) await Bun.sleep(50);
       expect(toOc).toHaveLength(1);
       const withoutDetails = (text: string) => text.replace(/^\[Thread (msg_[0-9A-Za-z]+):.*\]$/m, "[Thread $1]");
-      // Pi asked and OpenCode is tagged, both live: the person's first message to each names their ghost thread, once.
-      const hint = GHOST_WORDS.hint(asked.thread_id);
-      expect(withoutDetails(toOc[0]!.text)).toBe(inboxWakeText({ id: sent.id, thread_id: asked.thread_id, subject: "Should the queue own retries?", body: `${sent.body}\n\n${hint}`, tagged: { owner: "Pi" } }));
+      expect(withoutDetails(toOc[0]!.text)).toBe(inboxWakeText({ id: sent.id, thread_id: asked.thread_id, subject: "Should the queue own retries?", body: sent.body, tagged: { owner: "Pi" } }));
       // OpenCode reads the thread before Pi's turn ends: Pi is still woken.
       await client.callTool({ name: "read_thread", arguments: { thread_id: asked.thread_id, agent_session: "ses-oc" } });
       expect(toPi).toHaveLength(0);
       piBusy = false;
       for (let i = 0; i < 200 && toPi.length === 0; i++) await Bun.sleep(50);
       expect(toPi).toHaveLength(1);
-      expect(withoutDetails(toPi[0]!.text)).toBe(inboxWakeText({ id: sent.id, thread_id: asked.thread_id, subject: null, body: `${sent.body}\n\n${hint}`, also_tagged: ["OpenCode"] }));
+      expect(withoutDetails(toPi[0]!.text)).toBe(inboxWakeText({ id: sent.id, thread_id: asked.thread_id, subject: null, body: sent.body, also_tagged: ["OpenCode"] }));
       let message: InboxThread["messages"][number] | undefined;
       for (let i = 0; i < 100; i++) {
         message = (await thread(server, asked.thread_id)).messages.find((m) => m.id === sent.id);

@@ -137,7 +137,7 @@ export function PhoneReplyRecipient({
       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
           {many?.head?.(true)}
-          {fold.rows.map((row, at) => [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
+          {fold.rows.flatMap((row, at) => [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
           {fold.count > 0 && fold.at >= fold.rows.length && foldLine}
           {onTagAnother && (
             <>

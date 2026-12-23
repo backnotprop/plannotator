@@ -487,8 +487,7 @@ describe.if(hasDom)('the ⋮ menu', () => {
     expect(items.map((i) => [i.getAttribute('role'), i.textContent, i.getAttribute('aria-checked')])).toEqual([
       ['menuitem', 'Tidy', null],
       ['menuitem', 'Refresh', null],
-      ['menuitemradio', 'Smart groupsExperimental', 'true'],
-      ['menuitemradio', 'Simple list', 'false'],
+      ['menuitemradio', 'Simple list', 'true'],
       ['menuitemradio', 'Agents', 'false'],
       // The agent status switch (owner, 2026-11-18): its own item after the View group, off by default, the same as Settings' row.
       ['menuitemcheckbox', 'Show agent status', 'false'],
@@ -619,7 +618,6 @@ describe.if(hasDom)('the rows in each mode', () => {
     const el = render('narrow');
     expect(narrowLines(el, 'msg_unread')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_unread)']);
     expect(narrowLines(el, 'msg_unnamed')['ib-l2 ib-l2-end']).toEqual(['pill(ib-keyt ib-title:Subject msg_unnamed)', 'ib-lend']);
-    act(() => el.querySelector<HTMLButtonElement>('[data-section-id="quiet"] button.ib-band')!.click());
     expect(narrowLines(el, 'msg_read')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_read)']);
 
     const phone = remount('phone');

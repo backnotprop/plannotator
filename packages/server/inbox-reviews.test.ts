@@ -38,6 +38,7 @@ import { startInboxServer, type InboxServer } from "./inbox";
 import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
 import { createInboxPullLinks, INBOX_PULL_LINKS_FILE } from "./inbox-pull-links";
 import { createInboxPullStates, createInboxReviewIndex, type InboxReviewIndexStore } from "./inbox-reviews";
+import { everyThreadWorld, unindexed, withReads } from "../../tests/helpers/every-thread-world";
 import type { RefRunner } from "./ref-cards";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -818,6 +819,7 @@ describe("the index", () => {
       cursor: () => 1,
       reloadCount: () => 0,
       threadIds: () => ["msg_root"],
+      threadMayHoldReview: () => true,
       threadMessageIds: () => ["msg_root", "msg_review"],
       message: (id) => messages.get(id) ?? null,
       threadSubject: () => "Retry worker cleanup",
@@ -924,6 +926,17 @@ describe("a walkthrough", () => {
     expect(sent.thread_id).toBe(thread_id);
     expect(guideOf(w, sent.message_id).walkthrough).toBe(true);
     expect(createInboxPullLinks(w.dataDir).started().get(thread_id)?.kind).toBe("walkthrough");
+  });
+
+  test("a thread read while Code review is off still says a review started it: turning it on re-reads no thread", async () => {
+    const w = await world();
+    await w.setCodeReview(true);
+    await w.poll("ses-live");
+    const started = await w.post("/api/inbox/messages", { to: { host: "claude-code", session: "ses-live" }, body: "Please walk me through this.", idempotency_key: "00000000-0000-4000-8000-000000000013", review: { kind: "walkthrough" } });
+    const { thread_id } = (await started.json()) as { thread_id: string };
+    await w.setCodeReview(false);
+    const read = (await (await fetch(`${w.base}/api/inbox/threads/${thread_id}`)).json()) as { thread: { review_started?: true } };
+    expect(read.thread.review_started).toBe(true);
   });
 
   test("a refusal names the file and nothing lands", async () => {
@@ -1082,4 +1095,17 @@ describe("On this computer's routes (inbox-local-work.ts)", () => {
     const kept = (await (await fetch(`${w.base}/api/inbox/reviews/local?keep=${encodeURIComponent(`${id}:no/such-branch`)}`, { headers: sameOrigin })).json()) as { kept: unknown[] };
     expect(kept.kept).toEqual([]);
   });
+});
+
+test("the review index reads only the threads with a review card, and lists what reading every thread listed", () => {
+  const w = everyThreadWorld();
+  try {
+    const before = createInboxReviewIndex(unindexed(w.store)).threads();
+    expect(before.map((thread) => thread.round)).toEqual([2, 2, 2]);
+    expect(createInboxReviewIndex(w.store).threads()).toEqual(before);
+    const evicted = w.evicted();
+    expect(withReads(evicted, () => createInboxReviewIndex(evicted).threads())).toEqual({ value: before, reads: 3 });
+  } finally {
+    w.remove();
+  }
 });

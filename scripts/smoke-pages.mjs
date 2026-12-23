@@ -14,7 +14,7 @@
  *    session); in remote mode a gzip answer decompresses to the same bytes.
  *    The chunks and stylesheet the page loads up front (packed behind it,
  *    build/pack-app.ts) are served as built, `nosniff`. Review's diagram
- *    engine files are served as built.
+ *    engine and sem-diff wasm files (stored compressed) are served as built.
  * 2. annotate runs from a copy of the binary in an install dir; that copy is
  *    then replaced the way the installer does it on this OS (POSIX: stage
  *    next to it, rename over it; Windows: move the running exe aside to
@@ -219,6 +219,15 @@ async function servedPages(repo) {
           else ok(`review ${path}: the built ${name}`);
         }
       } else fail("review /api/diff advertises no diagram engine");
+      const semDiff = JSON.parse(diff.body.toString("utf8")).semDiff;
+      if (semDiff && typeof semDiff === "object") {
+        for (const [name, path] of [["web-tree-sitter.wasm", semDiff.runtime], ...Object.entries(semDiff.grammars ?? {})]) {
+          const res = await get(p, path);
+          if (!digests.has(name)) fail(`no digest for sem-diff ${name}`);
+          else if (res.status !== 200 || sha256(res.body) !== digests.get(name)) fail(`review ${path}: not the built ${name} (status ${res.status})`);
+          else ok(`review ${path}: the built ${name}`);
+        }
+      } else fail("review /api/diff advertises no semantic diff");
     } catch (e) {
       fail(`review: ${e.message}\n${child.log()}`);
     } finally {

@@ -51,6 +51,31 @@ export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number
   );
 }
 
+/**
+ * Inside an open chat panel: the panel grows up from its line, so a shrink would move every row above. While steps
+ * stream in it keeps its tallest height; a press inside lets it fit again (the person folded something).
+ */
+export function KeepHeight() {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current?.parentElement;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const hold = () => { el.style.minHeight = `min(${el.offsetHeight}px, var(--available-height, 80vh))`; };
+    const fit = () => { el.style.minHeight = ''; };
+    const observer = new ResizeObserver(hold);
+    observer.observe(el);
+    el.addEventListener('pointerdown', fit);
+    el.addEventListener('keydown', fit);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener('pointerdown', fit);
+      el.removeEventListener('keydown', fit);
+      fit();
+    };
+  }, []);
+  return <span ref={ref} hidden />;
+}
+
 function StepsPopup({ anchorHidden, setOpen, chat, children }: { chat?: boolean; anchorHidden: boolean; setOpen: (open: boolean) => void; children: ReactNode }) {
   // A chat's panel takes the focus itself, so no step in it looks chosen.
   const popup = useRef<HTMLDivElement>(null);
@@ -61,6 +86,7 @@ function StepsPopup({ anchorHidden, setOpen, chat, children }: { chat?: boolean;
   }, [anchorHidden, setOpen]);
   return (
     <Popover.Popup className={chat ? 'ib-cwpop' : 'ib-rsl-pop'} aria-label="Steps" data-run-steps-pop="" ref={popup} initialFocus={chat ? popup : undefined} finalFocus={!anchorHidden}>
+      {chat && <KeepHeight />}
       {children}
     </Popover.Popup>
   );
@@ -72,13 +98,18 @@ function StepsPopup({ anchorHidden, setOpen, chat, children }: { chat?: boolean;
  * below the messages and nothing needs scrolling to reach. The same line closes it, as do Escape and a click
  * outside (Base UI's Popover; focus goes back to the line). No keyboard shortcut.
  */
-export function StepsPopover({ trigger, list, chat = false }: {
+export function StepsPopover({ trigger, list, chat = false, open: held, onOpenChange }: {
   /** A coordinator's chat: the plain-words panel (ChatWork.tsx). */
   chat?: boolean;
   trigger: (ref: React.RefObject<HTMLButtonElement | null>, open: boolean) => ReactNode;
   list: (id: string) => ReactNode;
+  /** Held by the caller, which keeps it open past the turn's end. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
+  const open = held ?? own;
+  const setOpen = onOpenChange ?? setOwn;
   const listId = useId();
   const ref = useRef<HTMLButtonElement>(null);
   // Drawn inside the window's root, so its styles and theme reach it.

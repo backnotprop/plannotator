@@ -4,26 +4,25 @@
  * the compiled binary, with agents writing through `plannotator inbox mcp`
  * (scripts/inbox-sim.ts):
  *
- * - Desktop (Chromium, 1440 by 900): opening a "New since you looked" row
+ * - Desktop (Chromium, 1440 by 900): opening a new row
  *   unbolds it in place, with keyboard focus kept on it, and no frame moves
  *   it; opening the next row moves nothing; an agent's message that arrives
  *   meanwhile waits behind "1 new". Closing the thread widens the list, then,
- *   after the beat, the rows slide (sampled every frame: nothing moves in the
- *   beat, a row passes through positions between where it was and where it
- *   lands, every settle animation and fading copy is gone by the end), focus
- *   lands on the row now in the read row's slot, and the agent's message
- *   still waits for Show.
+ *   after the beat, the rows slide: the thread the person answered goes to the
+ *   top (sampled every frame: nothing moves in the beat, a row passes through
+ *   positions between where it was and where it lands, every settle animation
+ *   is gone by the end), focus goes with it, and the agent's message still
+ *   waits for Show.
  * - Reduced motion: the close settles in one frame with no animation.
  * - Closed before its look has landed (the look's answer held back): the row,
- *   settled in New from the read before the look, goes to Quiet once it lands.
+ *   settled as new from the read before the look, reads as quiet once it lands.
  * - A phone (WebKit, iPhone 15) and a stacked window (Chromium, 900 px):
- *   Back shows the list exactly as it was left, with focus on the row read;
- *   it settles while the next thread covers it.
+ *   Back shows the list exactly as it was left, with focus on the row read.
  * - A phone and a stacked window: questions an agent asked while the list was
- *   held, read and left with Back, land in Holding up work, never in Quiet.
+ *   held, read and left with Back, show on the row as holding up work.
  * - A stacked window: questions that arrive while the thread is open, seen on
- *   sight, and a thread opened wide whose window narrows to stacked: Back puts
- *   the row in Holding up work, never in Quiet (after Escape, focus on the row).
+ *   sight, and a thread opened wide whose window narrows to stacked: Back marks
+ *   the row as holding up work (after Escape, focus on the row).
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * Proof (frames of the settle slowed tenfold, a video of it at full speed,
@@ -90,10 +89,11 @@ test.beforeAll(async () => {
     const path = scratchProject(join(root, 'src'), key === 'desk' ? 'docs-site' : `docs-${key}`);
     const threads = await seed(agent, path, key);
     if (key === 'held') {
-      // Newest, so first in New: a thread with a file, for the sidebar #1871 holds closed beside it.
+      // Not the newest, so an answer in it moves it: a thread with a file, for the sidebar #1871 holds closed beside it.
       writeFileSync(join(path, 'notes.md'), '# Notes\n\nThe plan, in short.\n');
       const filed = await agent.send({ project_path: path, subject: 'Notes attached', body: 'The notes are attached.', attachments: ['notes.md'], agent_session: 'ses_held_file' } as Parameters<SimAgent['send']>[0]);
       threads.unshift(String(filed.thread_id));
+      await agent.send({ project_path: path, subject: 'Search page live', body: 'The search page is live.', agent_session: 'ses_held_after' } as Parameters<SimAgent['send']>[0]);
     }
     projects[key] = { path, id: '', threads };
   }
@@ -112,8 +112,14 @@ test.afterAll(async () => {
 });
 
 const rowsOf = (page: Page) => page.locator('.ib-listcol .ib-lbody [data-thread-id]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-thread-id')!));
+/** The section the thread's row carries, or the folded band it is drawn in; null when it is not drawn. */
 const sectionOf = (page: Page, id: string) =>
-  page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`).evaluateAll((rows) => rows[0]?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null);
+  page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`).evaluateAll((rows) => {
+    const group = rows[0]?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null;
+    return group === 'list' ? rows[0]!.getAttribute('data-section') : group;
+  });
+/** The row's mark for questions that hold up work. */
+const waitMark = (page: Page, id: string) => page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"] [data-wait-step="hold"]`);
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.closest('[data-thread-id]')?.getAttribute('data-thread-id') ?? document.activeElement?.tagName ?? null);
 const isBold = (page: Page, id: string) => page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`).evaluate((r) => r.classList.contains('ib-u'));
 
@@ -171,6 +177,16 @@ async function sampleFrames(page: Page, ms: number): Promise<void> {
 
 const framesOf = (page: Page) => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames);
 
+/** The person answers in the open thread, which puts its row first the next time the list settles. */
+async function answer(page: Page, words: string): Promise<void> {
+  await page.locator('section.ib-pane').getByRole('button', { name: 'Reply', exact: true }).first().click();
+  await page.locator('section.ib-pane textarea[aria-label^="Reply to"]').fill(words);
+  await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('section.ib-pane [data-delivery]').first()).toBeVisible();
+  // The list has read it: the row says so where it is.
+  await expect(page.locator('.ib-listcol .ib-lbody [data-thread-id][aria-current="true"]')).toContainText(words);
+}
+
 test('desktop: opening rows moves nothing; closing settles with a slide; agent news waits for Show', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', recordVideo: { dir: proofDir, size: { width: 1440, height: 900 } } });
   const page = await context.newPage();
@@ -178,26 +194,26 @@ test('desktop: opening rows moves nothing; closing settles with a slide; agent n
   page.on('pageerror', (error) => errors.push(error.message));
   const { id, threads, path } = world.projects.desk;
   await page.goto(`${world.url}/#project=${id}`);
-  await expect(page.locator('[data-section-id="new"] [data-thread-id]')).toHaveCount(4);
+  await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(4);
   const before = await rowsOf(page);
   await shot(page, '01-before-open');
 
-  // Open the top row: sample every frame for 600 ms; it never leaves New, the order never changes.
+  // Open the top row: sample every frame for 600 ms; the order never changes.
   const first = before[0]!;
   await sampleFrames(page, 600);
   await openWithKeyboard(page, first);
   await page.waitForTimeout(650);
   for (const frame of await framesOf(page)) expect(frame.order.length === 0 || JSON.stringify(frame.order) === JSON.stringify(before)).toBe(true);
-  expect(await sectionOf(page, first)).toBe('new');
   expect(await focused(page)).toBe(first);
   await expect(page.locator(`.ib-lbody [data-thread-id="${first}"]`)).toHaveAttribute('aria-current', 'true');
   await shot(page, '02-opened-stays-unbold');
 
-  // The next row: nothing moves.
-  const second = before[1]!;
+  // The last row: nothing moves, and nothing does when the person answers there.
+  const second = before.at(-1)!;
   await openWithKeyboard(page, second);
   expect(await rowsOf(page)).toEqual(before);
-  expect(await sectionOf(page, first)).toBe('new');
+  await answer(page, 'Thanks, that is all.');
+  expect(await rowsOf(page)).toEqual(before);
 
   // An agent writes while the person reads: it waits behind "1 new".
   const late = await world.agent.send({ project_path: path, subject: 'Payout export', body: 'The payout export is ready to review.', agent_session: 'ses_desk_late' } as Parameters<SimAgent['send']>[0]);
@@ -230,14 +246,11 @@ test('desktop: opening rows moves nothing; closing settles with a slide; agent n
   const to = last.tops[moved]!;
   const between = frames.filter((f) => f.tops[moved] !== undefined && Math.min(from, to) + 2 < f.tops[moved]! && f.tops[moved]! < Math.max(from, to) - 2);
   expect(between.length, 'frames between the old place and the new one').toBeGreaterThan(2);
-  expect(frames.some((f) => f.ghosts > 0), 'the read rows fade where they were').toBe(true);
   expect(last.anims).toBe(0);
   expect(last.ghosts).toBe(0);
-  // Settled: the two read rows are in folded Quiet, focus is on the row now in the slot, the agent's message still waits.
-  expect(await sectionOf(page, first)).toBeNull();
-  expect(await sectionOf(page, second)).toBeNull();
-  const slot = before.slice(before.indexOf(second) + 1).find((rowId) => last.order.includes(rowId))!;
-  expect(await focused(page)).toBe(slot);
+  // Settled: the thread answered is first, focus went with it, the agent's message still waits.
+  expect(await rowsOf(page)).toEqual([second, ...before.slice(0, -1)]);
+  expect(await focused(page)).toBe(second);
   await expect(page.locator('[data-inbox-notice]')).toContainText('New from Claude Code: “Payout export”');
   expect(await sectionOf(page, String(late.thread_id))).toBeNull();
   await shot(page, '04-after-close');
@@ -261,10 +274,11 @@ test('desktop: the settle frame by frame, slowed tenfold', async ({ browser }: {
     const page = await context.newPage();
     const { id } = world.projects[scheme === 'dark' ? 'framesDark' : 'framesLight'];
     await page.goto(`${world.url}/#project=${id}`);
-    await expect(page.locator('[data-section-id="new"] [data-thread-id]')).toHaveCount(4);
+    await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(4);
     const news = await rowsOf(page);
     await openWithKeyboard(page, news[0]!);
-    await openWithKeyboard(page, news[1]!);
+    await openWithKeyboard(page, news.at(-1)!);
+    await answer(page, 'Thanks.');
     const cdp = await context.newCDPSession(page);
     await cdp.send('Animation.enable');
     await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
@@ -284,9 +298,10 @@ test('reduced motion: the close settles in one frame, with nothing animated', as
   const page = await context.newPage();
   const { id } = world.projects.reduce;
   await page.goto(`${world.url}/#project=${id}`);
-  await expect(page.locator('[data-section-id="new"] [data-thread-id]')).toHaveCount(4);
-  const first = (await rowsOf(page))[0]!;
+  await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(4);
+  const first = (await rowsOf(page)).at(-1)!;
   await openWithKeyboard(page, first);
+  await answer(page, 'Thanks.');
   await sampleFrames(page, 500);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(600);
@@ -294,7 +309,7 @@ test('reduced motion: the close settles in one frame, with nothing animated', as
   expect(frames.length).toBeGreaterThan(5);
   expect(frames.every((f) => f.anims === 0 && f.ghosts === 0)).toBe(true);
   // Settled from the first frame after the close.
-  expect(frames.every((f) => f.order.length > 0 && !f.order.includes(first))).toBe(true);
+  expect(frames.every((f) => f.order[0] === first)).toBe(true);
   expect(await focused(page)).not.toBe('BODY');
   await context.close();
 });
@@ -303,7 +318,7 @@ for (const layout of [
   { name: 'phone (WebKit, iPhone 15)', key: 'phone' as const, back: '[data-phone-back]' },
   { name: 'stacked window (Chromium, 900 px)', key: 'stacked' as const, back: '[data-stack-back]' },
 ]) {
-  test(`${layout.name}: Back shows the list as left; it settles while the next thread covers it`, async ({ browser }: { browser: Browser }) => {
+  test(`${layout.name}: Back shows the list as left; so does Back from the next thread`, async ({ browser }: { browser: Browser }) => {
     let own: Browser | null = null;
     let context: BrowserContext;
     if (layout.key === 'phone') {
@@ -316,9 +331,9 @@ for (const layout of [
       const page = await context.newPage();
       const { id } = world.projects[layout.key];
       await page.goto(`${world.url}/#project=${id}`);
-      await expect(page.locator('[data-section-id="new"] [data-thread-id]').first()).toBeVisible();
+      await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
       const before = await rowsOf(page);
-      const news = await page.locator('[data-section-id="new"] [data-thread-id]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-thread-id')!));
+      const news = await page.locator('.ib-lbody [data-thread-id]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-thread-id')!));
       expect(news.length).toBeGreaterThanOrEqual(2);
       const [first, second] = news;
       // A tap on a phone, the mouse on the stacked window (a keyboard path is the desktop test's).
@@ -330,9 +345,8 @@ for (const layout of [
       await page.locator(`section.ib-pane ${layout.back}`).click();
       await expect(page.locator('section.ib-pane')).toHaveCount(0);
       await page.waitForTimeout(BEAT_MS + 300);
-      // As left: same order, the read row in New, no longer bold.
+      // As left: same order, the read row no longer bold.
       expect(await rowsOf(page)).toEqual(before);
-      expect(await sectionOf(page, first!)).toBe('new');
       expect(await isBold(page, first!)).toBe(false);
       // A tap hands no row focus. The stacked window returns focus to the row (as it did before), but a
       // mouse Back is no keyboard focus: the row's Mark read action stays hidden.
@@ -343,15 +357,14 @@ for (const layout of [
         await expect(page.locator('.ib-lbody [data-row-mark-read]:visible')).toHaveCount(0);
       }
       await shot(page, `06-${layout.key}-after-back`);
-      // The next thread covers the list, and the first read row settles behind it.
       if (layout.key === 'phone') await page.locator(`.ib-lbody [data-thread-id="${second}"]`).tap();
       else await page.locator(`.ib-lbody [data-thread-id="${second}"]`).click();
       await expect(page.locator('section.ib-pane')).toBeVisible();
       await expect.poll(() => isBold(page, second!)).toBe(false);
       await page.locator(`section.ib-pane ${layout.back}`).click();
       await expect(page.locator('section.ib-pane')).toHaveCount(0);
-      expect(await sectionOf(page, first!)).toBeNull();
-      expect(await sectionOf(page, second!)).toBe('new');
+      expect(await rowsOf(page)).toEqual(before);
+      for (const read of [first!, second!]) expect(await isBold(page, read)).toBe(false);
       await shot(page, `07-${layout.key}-after-second-back`);
     } finally {
       await context.close();
@@ -381,7 +394,7 @@ for (const layout of [
   { name: 'phone (WebKit, iPhone 15)', key: 'phoneAsks' as const, back: '[data-phone-back]' },
   { name: 'stacked window (Chromium, 900 px)', key: 'stackedAsks' as const, back: '[data-stack-back]' },
 ]) {
-  test(`${layout.name}: questions an agent asked while the list was held, read and left with Back, put the row in Holding up work, never in Quiet`, async ({ browser }: { browser: Browser }) => {
+  test(`${layout.name}: questions an agent asked while the list was held, read and left with Back, keep the row marked as holding up work`, async ({ browser }: { browser: Browser }) => {
     let own: Browser | null = null;
     let context: BrowserContext;
     if (layout.key === 'phoneAsks') {
@@ -406,23 +419,23 @@ for (const layout of [
       // The newest thread (the seed's last), top of New, and the session that wrote it.
       const first = threads[threads.length - 1]!;
       await page.goto(`${world.url}/#project=${id}`);
-      await expect(page.locator(`[data-section-id="new"] [data-thread-id="${first}"]`)).toBeVisible();
-      // Read, then Back: the list as left, the row in New, no longer bold.
+      await expect(page.locator(`.ib-lbody [data-thread-id="${first}"][data-section="new"]`)).toBeVisible();
+      // Read, then Back: the list as left, the row no longer bold.
       await open(page, first);
       await expect.poll(() => isBold(page, first)).toBe(false);
       await back(page);
-      expect(await sectionOf(page, first)).toBe('new');
       // The agent asks four questions there that hold up work: the list holds still, the news waits behind "… asked in “…”".
       await world.agent.send({ project_path: path, reply_to: first, body: HOLDING_QUESTIONS, agent_session: `ses_${layout.key}_${NEWS.length - 1}` } as Parameters<SimAgent['send']>[0]);
       await expect(page.locator('[data-inbox-notice]')).toContainText(/^.+ asked in “/);
-      expect(await sectionOf(page, first)).toBe('new');
+      await expect(waitMark(page, first)).toHaveCount(0);
       // The person opens it and reads the questions (the look is recorded), then goes Back.
       await open(page, first);
       await expect(page.locator('section.ib-pane fieldset[data-question-key]')).toHaveCount(4);
       await expect.poll(() => serverRow(first)).toEqual({ section: 'holding', unseen: 0 });
       await back(page);
-      // Where its open questions put it: Holding up work, as the server says; not folded away in Quiet.
+      // Its open questions show on the row: holding up work, as the server says.
       expect(await sectionOf(page, first)).toBe('holding');
+      await expect(waitMark(page, first)).toBeVisible();
       // The stacked window's mouse Back hands focus to the row (#1866), which keeps it as the row moves; a phone's tap hands none.
       if (layout.key === 'stackedAsks') expect(await focused(page)).toBe(first);
       else expect(await focused(page)).not.toBe(first);
@@ -441,17 +454,8 @@ async function serverRow(id: string): Promise<{ section: string; unseen: number 
   return null;
 }
 
-/** The group a row is drawn in, unfolding Quiet first when the row is not drawn (folded Quiet draws no rows). */
-async function drawnIn(page: Page, id: string): Promise<string | null> {
-  const section = await sectionOf(page, id);
-  if (section) return section;
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  if ((await band.count()) === 1 && (await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  return sectionOf(page, id);
-}
-
 // Chromium only: seen on sight needs the page focused and visible, which headless WebKit does not report.
-test('stacked window (Chromium, 900 px): questions that arrive while the thread is open, seen on sight, put the row in Holding up work on a keyboard Back, focus with it, never in Quiet', async ({ browser }: { browser: Browser }) => {
+test('stacked window (Chromium, 900 px): questions that arrive while the thread is open, seen on sight, mark the row as holding up work on a keyboard Back, focus on it', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 900, height: 900 }, colorScheme: 'dark' });
   try {
     const page = await context.newPage();
@@ -468,16 +472,16 @@ test('stacked window (Chromium, 900 px): questions that arrive while the thread 
       await page.waitForTimeout(BEAT_MS + 300);
     };
     await page.goto(`${world.url}/#project=${id}`);
-    await expect(page.locator(`[data-section-id="new"] [data-thread-id="${first}"]`)).toBeVisible();
-    // Read the first, Back; read the second (the first settles behind it, to Quiet), Back.
+    await expect(page.locator(`.ib-lbody [data-thread-id="${first}"][data-section="new"]`)).toBeVisible();
+    // Read the first, Back; read the second, Back.
     await open(first);
     await expect.poll(() => serverRow(first)).toEqual({ section: 'quiet', unseen: 0 });
     await back();
     await open(second);
     await expect.poll(() => serverRow(second)).toEqual({ section: 'quiet', unseen: 0 });
     await back();
-    expect(await drawnIn(page, first)).toBe('quiet');
-    // Open the first from Quiet; the agent asks there while it is open; the questions are seen on sight.
+    expect(await sectionOf(page, first)).toBe('quiet');
+    // Open the first again; the agent asks there while it is open; the questions are seen on sight.
     await open(first);
     await world.agent.send({ project_path: path, reply_to: first, body: HOLDING_QUESTIONS, agent_session: `ses_stackedSeen_${NEWS.length - 1}` } as Parameters<SimAgent['send']>[0]);
     await expect(page.locator('section.ib-pane fieldset[data-question-key]')).toHaveCount(4);
@@ -487,8 +491,7 @@ test('stacked window (Chromium, 900 px): questions that arrive while the thread 
     await page.keyboard.press('Escape');
     await expect(page.locator('section.ib-pane')).toHaveCount(0);
     await page.waitForTimeout(BEAT_MS + 300);
-    // Where its open questions put it, as the server says; not left drawn in Quiet. Focus moved with the row
-    // (redrawn in Holding up work), never dropped to the page.
+    // Its open questions show on the row, as the server says. Focus is on it, never dropped to the page.
     expect(await sectionOf(page, first)).toBe('holding');
     expect(await focused(page)).toBe(first);
     await shot(page, '09-stackedSeen-arrival-while-open-after-back');
@@ -497,15 +500,15 @@ test('stacked window (Chromium, 900 px): questions that arrive while the thread 
   }
 });
 
-test('a thread opened wide, its window narrowed to stacked while it is open: Back puts a row with questions in Holding up work, never in Quiet', async ({ browser }: { browser: Browser }) => {
+test('a thread opened wide, its window narrowed to stacked while it is open: Back marks a row with questions as holding up work', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
     const { id, path, threads } = world.projects.resized;
     const first = threads[threads.length - 1]!;
     await page.goto(`${world.url}/#project=${id}`);
-    await expect(page.locator(`[data-section-id="new"] [data-thread-id="${first}"]`)).toBeVisible();
-    // Read it wide and close it: it settles to Quiet.
+    await expect(page.locator(`.ib-lbody [data-thread-id="${first}"][data-section="new"]`)).toBeVisible();
+    // Read it wide and close it.
     await page.locator(`.ib-lbody [data-thread-id="${first}"]`).click();
     await expect(page.locator('section.ib-pane')).toBeVisible();
     await expect.poll(() => serverRow(first)).toEqual({ section: 'quiet', unseen: 0 });
@@ -513,8 +516,8 @@ test('a thread opened wide, its window narrowed to stacked while it is open: Bac
     await page.keyboard.press('Escape');
     await expect(page.locator('section.ib-pane')).toHaveCount(0);
     await page.waitForTimeout(BEAT_MS + 300);
-    expect(await drawnIn(page, first)).toBe('quiet');
-    // The agent asks there: held behind "… asked in “…”". The person opens it from Quiet, wide, and reads it.
+    expect(await sectionOf(page, first)).toBe('quiet');
+    // The agent asks there: held behind "… asked in “…”". The person opens it, wide, and reads it.
     await world.agent.send({ project_path: path, reply_to: first, body: HOLDING_QUESTIONS, agent_session: `ses_resized_${NEWS.length - 1}` } as Parameters<SimAgent['send']>[0]);
     await expect(page.locator('[data-inbox-notice]')).toContainText(/^.+ asked in “/);
     await page.locator(`.ib-lbody [data-thread-id="${first}"]`).click();
@@ -526,7 +529,7 @@ test('a thread opened wide, its window narrowed to stacked while it is open: Bac
     await expect(page.locator('section.ib-pane')).toHaveCount(0);
     await page.waitForTimeout(BEAT_MS + 300);
     expect(await sectionOf(page, first)).toBe('holding');
-    // A mouse Back in a stacked window hands focus to the row (#1866); redrawn in Holding up work, it keeps it.
+    // A mouse Back in a stacked window hands focus to the row (#1866).
     expect(await focused(page)).toBe(first);
     await shot(page, '10-resized-after-back');
   } finally {
@@ -534,7 +537,7 @@ test('a thread opened wide, its window narrowed to stacked while it is open: Bac
   }
 });
 
-test('desktop: a thread closed before its look lands leaves New once it lands, as the close would have moved it', async ({ browser }: { browser: Browser }) => {
+test('desktop: a thread closed before its look lands reads as quiet once it lands', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   const page = await context.newPage();
   const { id, threads } = world.projects.late;
@@ -549,7 +552,7 @@ test('desktop: a thread closed before its look lands leaves New once it lands, a
     await route.continue();
   });
   await page.goto(`${world.url}/#project=${id}`);
-  await expect(page.locator('[data-section-id="new"] [data-thread-id]')).toHaveCount(4);
+  await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(4);
   await page.locator(`.ib-lbody [data-thread-id="${opened}"]`).click();
   await expect.poll(() => held).toBe(true);
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
@@ -557,7 +560,7 @@ test('desktop: a thread closed before its look lands leaves New once it lands, a
   await page.waitForTimeout(BEAT_MS + 600);
   expect(await sectionOf(page, opened)).toBe('new');
   release();
-  await expect.poll(() => sectionOf(page, opened)).toBeNull();
+  await expect.poll(() => sectionOf(page, opened)).toBe('quiet');
   await context.close();
 });
 
@@ -570,13 +573,13 @@ test('desktop, the mouse: a close hands no row focus, no Mark read action shows,
   });
   const { id, threads } = world.projects.mouse;
   await page.goto(`${world.url}/#project=${id}`);
-  await expect(page.locator('[data-section-id="new"] [data-thread-id]')).toHaveCount(4);
+  await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(4);
   // Clicked, never by position: the row opened is named.
   await page.locator(`.ib-lbody [data-thread-id="${threads[0]}"]`).click();
   await expect.poll(() => isBold(page, threads[0]!)).toBe(false);
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   await expect(page.locator('section.ib-pane')).toHaveCount(0);
-  await expect.poll(() => sectionOf(page, threads[0]!)).toBeNull();
+  await expect.poll(() => sectionOf(page, threads[0]!)).toBe('quiet');
   await page.mouse.move(2, 450);
   await expect(page.locator('.ib-lbody [data-row-mark-read]:visible')).toHaveCount(0);
   expect(threads).not.toContain(await focused(page));
@@ -587,9 +590,9 @@ test('desktop, the mouse: a close hands no row focus, no Mark read action shows,
 });
 
 // A plain update the person opened: Quiet on the server (the look), still drawn in New while the thread is
-// open. Mark read stays on it (the row menu, E) and moves the row to Quiet now; the row's hover action and the
+// open. Mark read stays on it (the row menu, E) and says so, with nothing to write; the row's hover action and the
 // header's button are Mark unread (the owner, 2026-11-02: the person read it).
-test('desktop: a seen update held in New keeps Mark read; it moves the row to Quiet now, and Undo puts it back', async ({ browser }: { browser: Browser }) => {
+test('desktop: a seen update held in New keeps Mark read; it says so, writes nothing and moves nothing', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -604,14 +607,12 @@ test('desktop: a seen update held in New keeps Mark read; it moves the row to Qu
   });
   const { id } = world.projects.seen;
   await page.goto(`${world.url}/#project=${id}`);
-  await expect(page.locator('[data-section-id="new"] [data-thread-id]')).toHaveCount(4);
+  await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(4);
   const before = await rowsOf(page);
   const first = before[0]!;
   const row = page.locator(`.ib-lbody [data-thread-id="${first}"]`);
   const more = page.locator('section.ib-pane [data-thread-more]');
-  const quietCount = page.locator('[data-section-id="quiet"] .ib-n');
   await openWithKeyboard(page, first);
-  expect(await sectionOf(page, first)).toBe('new');
   await page.locator(`.ib-lbody [data-row="${first}"]`).hover();
   await shot(page, 'seen-held-01-opened');
   await expect(page.locator(`.ib-lbody [data-row="${first}"] [data-row-mark-unread]`)).toBeVisible();
@@ -623,49 +624,34 @@ test('desktop: a seen update held in New keeps Mark read; it moves the row to Qu
   await expect(page.locator('[data-thread-menu]')).toHaveCount(0);
   const moreBox = (await more.boundingBox())!;
 
-  // E: the row moves to Quiet now, the toast says so with Undo; nothing in the header moves.
+  // E: the toast says so, with nothing to undo; no row and nothing in the header moves.
   await page.locator('section.ib-pane h2.ib-subject').click();
   await page.keyboard.press('e');
-  await expect(row).toHaveCount(0);
-  await expect(quietCount).toHaveText('1');
-  await expect(page.locator('[data-inbox-toast]')).toContainText('Moved to Quiet');
-  await expect(page.locator('[data-toast-undo]')).toBeVisible();
-  expect(await more.boundingBox()).toEqual(moreBox);
-  await shot(page, 'seen-held-02-moved');
-  // Undo: back between the same neighbours.
-  await page.locator('[data-toast-undo]').click();
-  await expect.poll(() => sectionOf(page, first)).toBe('new');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Marked read');
+  await expect(page.locator('[data-toast-undo]')).toHaveCount(0);
   expect(await rowsOf(page)).toEqual(before);
   expect(await more.boundingBox()).toEqual(moreBox);
-  await shot(page, 'seen-held-03-undone');
-
-  // E, then Z.
-  await page.locator('section.ib-pane h2.ib-subject').click();
-  await page.keyboard.press('e');
-  await expect(row).toHaveCount(0);
-  await page.keyboard.press('z');
-  await expect.poll(() => sectionOf(page, first)).toBe('new');
-  expect(await rowsOf(page)).toEqual(before);
+  await shot(page, 'seen-held-02-marked');
   expect(markedUnread).toEqual([]);
 
-  // The row menu's Mark read (the hover action is Mark unread here). Bounded tries: on CI the row once
-  // was still settling back from the Undo as the pointer arrived, and an action waits with no time limit.
+  // The row menu's Mark read (the hover action is Mark unread here). Bounded tries: an action waits with
+  // no time limit.
   const rowMarkRead = page.locator(`[data-row-menu="${first}"] [data-row-action="read"]`);
   await expect(async () => {
     await row.click({ button: 'right', timeout: 2_000 });
     await expect(rowMarkRead).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
   await rowMarkRead.click({ timeout: 5_000 });
-  await expect(row).toHaveCount(0);
-  await expect(quietCount).toHaveText('1');
+  await expect(rowMarkRead).toHaveCount(0);
+  expect(await rowsOf(page)).toEqual(before);
 
-  // Nothing was written (the thread was already Quiet), and the close settles it where it is.
+  // Nothing was written (the thread was already Quiet), and the close leaves it where it is.
   expect(written).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(page.locator('section.ib-pane')).toHaveCount(0);
   await page.waitForTimeout(BEAT_MS + 400);
-  await expect(row).toHaveCount(0);
-  await expect(quietCount).toHaveText('1');
+  expect(await rowsOf(page)).toEqual(before);
+  expect(await sectionOf(page, first)).toBe('quiet');
   expect(errors).toEqual([]);
   await context.close();
 });
@@ -683,6 +669,7 @@ test('a window of about 1000 px with the sidebar held closed beside a file: the 
   // The file closed; the list is beside the thread, the sidebar held closed.
   await expect(page.locator('.ib-listcol')).toBeVisible();
   await expect(page.locator('section.ib-pane')).toBeVisible();
+  await answer(page, 'Thanks.');
   await page.waitForTimeout(700);
   await sampleFrames(page, 1600);
   await page.keyboard.press('Escape');
@@ -693,6 +680,6 @@ test('a window of about 1000 px with the sidebar held closed beside a file: the 
   expect(firstSlide, 'the rows slid').toBeTruthy();
   // The slide starts from the column's final width: the sidebar's spring is over.
   expect(Math.abs(firstSlide!.listWidth - last.listWidth)).toBeLessThan(1.5);
-  expect(await sectionOf(page, filed)).toBeNull();
+  expect((await rowsOf(page))[0]).toBe(filed);
   await context.close();
 });

@@ -1,3 +1,4 @@
+import { isPersonAuthor } from "@plannotator/core/inbox-types";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -104,6 +105,7 @@ export function createInboxLiveReview(options: {
           project_id: project.id,
           body: single ? single.words : words || reviewLeadWords(comments.length),
           to: { host: target.host, session: target.session },
+          recipient_tag: tags?.find((tag) => tag.session === target.session),
           idempotency_key: `${key}:root`,
           ...named,
           review_live: review,
@@ -201,7 +203,7 @@ export function createInboxLiveReview(options: {
 
   const takeBackComment = (messageId: string): string[] => {
     const message = store.message(messageId);
-    if (!message || message.author.kind !== "person") throw new InboxError("message_not_found", `No message ${messageId}.`);
+    if (!message || !isPersonAuthor(message.author)) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const batch = message.review_batch;
     if (!batch) {
       store.takeBack(messageId);

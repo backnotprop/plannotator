@@ -8,7 +8,7 @@
  *     the Snoozed band, the snooze is on MacBook's disk and not on Studio's, and
  *     MacBook's own list says it is snoozed.
  *  2. Unsnooze from the band: back in its section, gone from MacBook's disk.
- *  3. The return at its time, with no reload.
+ *  3. The return at its time, with no reload; read, it keeps its place by when it came back.
  *  4. MacBook goes away during a snooze: the band keeps the row, a return comes
  *     by the window's own clock, and it stays returned when MacBook is back.
  *  5. MacBook away: a Snooze and an Unsnooze wait, say so, and apply when it is back.
@@ -236,7 +236,8 @@ test('2. Unsnooze from the band: back in its section, gone from the home machine
   expect(snoozesOn(macbook)).toEqual([]);
 });
 
-test('3. The return at its time, with no reload', async () => {
+test('3. The return at its time, with no reload; read, it stays above a thread written after it', async () => {
+  const newer = await askedOnScreen(macbook, 'Written while the refund thread was away');
   expect(await snoozeThrough(macbook, thread, new Date(Date.now() + 8_000).toISOString())).toBe(200);
   await expect(bandButton()).toContainText('Snoozed 1');
   // No reload: the home machine's stream says so.
@@ -245,6 +246,11 @@ test('3. The return at its time, with no reload', async () => {
   // A look ends the return's mark; the next test starts clean.
   await page.locator(`[data-thread-id="${thread}"]`).first().click();
   await page.locator('section.ib-pane').getByRole('button', { name: 'Close the thread' }).click();
+  await page.reload();
+  await expect(row(thread)).toBeVisible();
+  await expect(row(thread).locator('[data-snooze-back-mark]')).toHaveCount(0);
+  const drawn = await page.locator('.ib-lbody [data-thread-id]').evaluateAll((els) => els.map((el) => el.getAttribute('data-thread-id')));
+  expect(drawn.indexOf(thread)).toBeLessThan(drawn.indexOf(newer));
 });
 
 test('4. The home machine goes away during a snooze: the band keeps the row, and it still comes back on time', async () => {

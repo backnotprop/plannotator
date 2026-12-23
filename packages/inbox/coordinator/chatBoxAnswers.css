@@ -14,7 +14,7 @@
 @media (min-width: 768px) {
   .pn-inbox [data-co-chat] .ib-chat-context:has(.ib-ranswers, .ib-fsum) {
     .ib-ranswer { min-height: 22px; padding-block: 1px; }
-    .ib-ranswers-l { max-height: 242px; }
+    .ib-ranswers-l { max-height: 143px; }
     .ib-fsum { min-height: 22px; }
     .ib-ranswers-line { min-height: 22px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
   }

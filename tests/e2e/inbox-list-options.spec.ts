@@ -114,12 +114,6 @@ test.afterAll(async () => {
 
 const desktop = (browser: Browser, width = 1440): Promise<BrowserContext> => browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
 
-async function openQuiet(page: Page) {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
-
 async function lookClasses(page: Page): Promise<string[]> {
   return page.locator('.ib-listcol').evaluate((el) => [...el.classList].filter((c) => c.startsWith('ib-lk-')));
 }
@@ -196,7 +190,6 @@ test('beside a thread, by mouse: each option changes the rows at once, keeps the
     const page = await context.newPage();
     await page.goto(`${url}#thread=${threads.opened}`);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-    await openQuiet(page);
     await page.evaluate(() => document.fonts.ready);
 
     // Today's list: no option on, three lines, the title plain on its own line.
@@ -245,7 +238,7 @@ test('beside a thread, by mouse: each option changes the rows at once, keeps the
     // A short project and a short name: nothing is cut.
     for (const name of ['token', 'refund', 'release']) expect([compact[name]!.project!.cut, compact[name]!.title.cut], name).toEqual([false, false]);
     // A Sent row keeps its words on line 2; a pinned row its pin.
-    await expect(page.locator(`.ib-lbody [data-section-id="sent"] .ib-nrow[data-thread-id="${threads.refund}"] .ib-l1 .ib-title`)).toBeVisible();
+    await expect(page.locator(`.ib-lbody [data-section="sent"].ib-nrow[data-thread-id="${threads.refund}"] .ib-l1 .ib-title`)).toBeVisible();
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.token}"] [data-pin-mark]`)).toBeVisible();
 
     // Hide agent icons: no tiles, the project starts the row, the height is kept; a screen reader still hears who.
@@ -275,7 +268,6 @@ test('beside a thread, by mouse: each option changes the rows at once, keeps the
     // A wider column (still under the wide rows' 900 px): nothing is cut on the short rows, the time still whole.
     await context.addCookies([{ name: 'plannotator-inbox-list-width', value: '760', url }]);
     await page.reload();
-    await openQuiet(page);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
     const wider = await all(page, 'ib-nrow');
     for (const [name, g] of Object.entries(wider)) timeWhole(g, name);
@@ -365,7 +357,6 @@ test('smaller thread names: unread names at the read size, still bold; read, Sen
       const page = await context.newPage();
       await page.goto(`${url}${shape.go}`);
       await expect(page.locator(`.ib-lbody .${shape.rowClass}[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-      await openQuiet(page);
       // Off (a fresh browser): today's bigger unread name; a read row (CSV export) and a Sent row (Refund events) at the read size.
       const unread = await nameFont(page, shape.rowClass, threads.ledger);
       const read = await nameFont(page, shape.rowClass, threads.csv);
@@ -465,7 +456,6 @@ test('a 390 px phone, from the ⋮ sheet: compact rows on two lines, the time ne
     const page = await context.newPage();
     await page.goto(url);
     await expect(page.locator(`.ib-mrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-    await openQuiet(page);
     const today = await all(page, 'ib-mrow');
     await page.locator('[data-tidy-menu]').click();
     for (const key of ['highlight', 'compact', 'hideAgents']) {
@@ -530,7 +520,7 @@ test('a 320 px phone with the worst rows: compact keeps about ten characters of 
       await page.goto(url);
       await expect(page.locator(`.ib-mrow[data-thread-id="${vendor}"]`)).toBeVisible();
       await expect(page.locator(`.ib-lbody .ib-mrow[data-thread-id="${vendor}"] [data-pin-mark]`)).toBeVisible();
-      await expect(page.locator(`.ib-lbody [data-section-id="sent"] .ib-mrow[data-thread-id="${audit}"]`)).toBeVisible();
+      await expect(page.locator(`.ib-lbody [data-section="sent"].ib-mrow[data-thread-id="${audit}"]`)).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       for (const [name, id] of Object.entries(hard)) {
         const g = await geometry(page, 'ib-mrow', id);
@@ -689,8 +679,6 @@ test('Unread "Dot": its own mark; an unread row keeps its focus ring, hover pill
     // Selected and unread (the open thread marked unread): the selection pill and the dot.
     await post(`/api/inbox/threads/${threads.opened}/mark-unread`, {});
     const selected = `.ib-lbody .ib-nrow.ib-sel.ib-u[data-thread-id="${threads.opened}"]`;
-    // A read thread waits on no one: its row is in Quiet, folded by default.
-    await openQuiet(page);
     await expect(page.locator(selected)).toBeVisible();
     const marks = await rowMarks(page, selected);
     expect(marks.pill.bg, 'the selection pill').not.toBe('rgba(0, 0, 0, 0)');
@@ -743,7 +731,6 @@ test('Rows options on 390 and 320 px phones: every row inside the screen, the ti
         await post('/api/inbox/settings', { rows });
         await page.goto(url);
         await expect(page.locator(`.ib-mrow[data-thread-id="${threads.ledger}"]`)).toBeVisible();
-        await openQuiet(page);
         await page.evaluate(() => document.fonts.ready);
         await phoneRowsWhole(page, `${width} ${shot}`);
         // Name first: the name leads line 1, the time ends it.

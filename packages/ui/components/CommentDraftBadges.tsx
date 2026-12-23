@@ -10,7 +10,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type Highlighter from '@plannotator/web-highlighter';
 import type { CommentPopoverState } from '../hooks/useAnnotationHighlighter';
-import { Icon } from './inbox-thread/icons';
+import { PlanIcon } from './inbox-thread/planIcons';
 
 /** How far the badge's start sits back from the words' end, and how far it rises into the line gap. */
 const BACK = 10;
@@ -123,7 +123,7 @@ export function CommentDraftBadges({
             onOpen(p.id);
           }}
         >
-          <Icon name="compose" size={10} />
+          <PlanIcon name="compose" size={10} />
         </button>
       ))}
     </span>

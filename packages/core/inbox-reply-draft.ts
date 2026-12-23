@@ -19,7 +19,7 @@
  * held for this person's draft only. Nobody else sees them (no agent, phone
  * event, search or teammate) until a Send turns them into an attachment.
  */
-import type { InboxDraftFile, InboxDraftPasted, InboxReplyDraft, InboxReplyMention, InboxReplyQuote, InboxUpload } from './inbox-types';
+import type { InboxDraftFile, InboxDraftPasted, InboxReplyDraft, InboxReplyDraftTag, InboxReplyMention, InboxReplyQuote, InboxUpload } from './inbox-types';
 import { inboxReplyMentionTitles, remapReplyMentions, withoutInboxThreadMentions } from './inbox-thread-mention';
 
 /** A file as a draft save names it: the ref of bytes not sent yet, and for a long paste where it goes back in the words. */
@@ -273,7 +273,7 @@ export function replyDraftFilesAfter<F extends ReplyDraftFileRef>(existing: Inbo
 export function projectReplyDraft(
   threadId: string,
   existing: InboxReplyDraft | null,
-  next: { body: string; files: readonly InboxDraftFile[]; recipients?: readonly string[] | null; quote?: InboxReplyQuote | null; mentions?: readonly InboxReplyMention[] },
+  next: { body: string; files: readonly InboxDraftFile[]; recipients?: readonly string[] | null; quote?: InboxReplyQuote | null; mentions?: readonly InboxReplyMention[]; tags?: readonly InboxReplyDraftTag[] },
   at: string,
 ): InboxReplyDraft {
   const updatedAt = existing && at <= existing.updated_at ? new Date(Date.parse(existing.updated_at) + 1).toISOString() : at;
@@ -284,7 +284,31 @@ export function projectReplyDraft(
   if (quoted) draft.quote = { ...quoted };
   const mentioned = next.mentions ?? remapReplyMentions(existing?.mentions ?? [], existing?.body ?? '', next.body);
   if (mentioned.length > 0) draft.mentions = mentioned.map((m) => ({ ...m }));
+  const tagged = standingReplyDraftTags(next.body, next.tags ?? existing?.tags ?? []);
+  if (tagged.length > 0) draft.tags = tagged;
   return draft;
+}
+
+/** The most agents one reply tags (the reply route's own limit). */
+export const REPLY_DRAFT_TAGS_MAX = 20;
+const TAG_SESSION = /^[A-Za-z0-9_:.-]{1,200}$/;
+
+/**
+ * A draft's agent tags that still stand: each a session id and a one-line label whose `@label` is in the words, once
+ * per session, at most REPLY_DRAFT_TAGS_MAX. Anything else is dropped, never refused: the words always save.
+ */
+export function standingReplyDraftTags(body: string, list: unknown): InboxReplyDraftTag[] {
+  if (!Array.isArray(list)) return [];
+  const out: InboxReplyDraftTag[] = [];
+  for (const item of list as { session?: unknown; label?: unknown }[]) {
+    const session = item?.session;
+    const label = item?.label;
+    if (typeof session !== 'string' || !TAG_SESSION.test(session) || typeof label !== 'string' || !label.trim() || label.length > 120 || /[\r\n]/.test(label)) continue;
+    if (!body.includes(`@${label}`) || out.some((tag) => tag.session === session)) continue;
+    out.push({ session, label });
+    if (out.length === REPLY_DRAFT_TAGS_MAX) break;
+  }
+  return out;
 }
 
 /** How many characters of a reply draft the Drafts page shows. */
@@ -325,6 +349,8 @@ export interface ReplyDraftSaveInput {
    * (inbox-thread-mention.ts). Absent: the draft keeps those of its own that still stand in the new words.
    */
   mentions?: readonly InboxReplyMention[];
+  /** The agents tagged in the words (`standingReplyDraftTags`). Absent: the draft keeps those of its own still standing. */
+  tags?: readonly InboxReplyDraftTag[];
 }
 
 /**

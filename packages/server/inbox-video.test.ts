@@ -348,6 +348,9 @@ test("comments on a video are kept at a moment; a malformed one is refused, and 
   expect(((await marked.json()) as Json).annotation.annotation.inboxVideo).toEqual({ time: 102.4, mark });
   const offFrame = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-7", inboxVideo: { time: 102.4, mark: { shape: "pin", x: 1.2, y: 0 } } } });
   expect(offFrame.status).toBe(422);
+  const stretch = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-8", inboxVideo: { time: 102.4, end: 110 } } });
+  expect(((await stretch.json()) as Json).annotation.annotation.inboxVideo).toEqual({ time: 102.4, end: 110 });
+  expect((await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-9", inboxVideo: { time: 102.4, end: 90 } } })).status).toBe(422);
   const noTime = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-2", inboxVideo: { time: -1 } } });
   expect(noTime.status).toBe(422);
   const wrongBlock = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-3", blockId: "image" } });

@@ -2,7 +2,7 @@
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import type { InboxMessageWire, InboxQuestion, InboxThread, InboxUpload } from '@plannotator/core/inbox-types';
 import { capQuestionPrompt, emptyQuestionAnswer, indexQuestionBlocks, type QuestionAnswer } from '@plannotator/core/question-block';
-import { inboxAskingMessage, type InboxAnnotationRecord, type InboxQuestionState } from '@plannotator/core/inbox-types';
+import { inboxAskingMessage, type InboxAnnotationRecord, type InboxQuestionState, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { InboxApiError, type OutboxView } from '../api';
 import { annotationOf } from '../attachments';
 import { shownFeed } from '../coordinator/floatingFoot';
@@ -43,6 +43,13 @@ export interface FoldState {
 export const FOLD_STEP = 20;
 /** The part of a run still behind its fold: its oldest messages, all but the `shown` newest. */
 export const stillHidden = (ids: readonly string[], shown = 0): readonly string[] => (shown >= ids.length ? [] : ids.slice(0, ids.length - shown));
+
+export function inView(body: HTMLElement | null, article: HTMLElement | null): boolean {
+  if (!body || !article) return false;
+  const view = body.getBoundingClientRect();
+  const at = article.getBoundingClientRect();
+  return at.bottom > view.top && at.top < view.bottom;
+}
 
 /** The first message whose top is in the thread's view (`body`): what is above it may grow, it stays put. */
 export function topVisibleMessage(body: HTMLElement | null): string | null {
@@ -195,7 +202,7 @@ export function askingSessionOf(thread: InboxThread, options: { skip: ReadonlySe
     ? sendTargetsOf(thread, options.skip).at(-1)!.message
     : (lastSkipOrPick(thread, options.skip) ?? inboxAskingMessage(thread.messages, questionStatesOf, false, answersItself));
   if (!message) return null;
-  if (message.author.kind !== 'agent' || !message.author.session) return null;
+  if (!isAgentAuthor(message.author) || !message.author.session) return null;
   return { message, session: message.author.session, host: message.author.host ?? '', name: agentName(message.author) };
 }
 
@@ -204,7 +211,7 @@ export function lastSkipOrPick(thread: InboxThread, skip: ReadonlySet<string>): 
   if (skip.size === 0) return null;
   let found: InboxMessageWire | null = null;
   for (const m of thread.messages) {
-    if (m.author.kind !== 'agent') continue;
+    if (!isAgentAuthor(m.author)) continue;
     if ((m.questions ?? []).some((q) => q.state === 'picked' || (q.state === 'open' && skip.has(`${m.id}/${q.key}`)))) found = m;
   }
   return found;
@@ -225,7 +232,7 @@ export function otherSendSessions(
   );
   const out: AskingSession[] = [];
   for (const { message } of routeSendAnnotations(thread, plain, options.records).targets) {
-    if (message.author.kind !== 'agent' || !message.author.session || message.wakes !== true) continue;
+    if (!isAgentAuthor(message.author) || !message.author.session || message.wakes !== true) continue;
     const session = message.author.session;
     if (session === words?.session || out.some((s) => s.session === session)) continue;
     out.push({ message, session, host: message.author.host ?? '', name: agentName(message.author) });
@@ -261,6 +268,6 @@ export const isSuperseded = (cause: unknown): boolean => cause instanceof InboxA
 /** Each review's outcome: the person's latest verdict reply on it. */
 export function reviewOutcomesOf(messages: readonly InboxMessageWire[]): Map<string, ReviewOutcome> {
   const out = new Map<string, ReviewOutcome>();
-  for (const m of messages) if (m.author.kind === 'person' && m.review_verdict) out.set(m.review_verdict.of, { verdict: m.review_verdict, at: m.created_at });
+  for (const m of messages) if (isPersonAuthor(m.author) && m.review_verdict) out.set(m.review_verdict.of, { verdict: m.review_verdict, at: m.created_at });
   return out;
 }

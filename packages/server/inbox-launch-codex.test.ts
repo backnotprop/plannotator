@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import type { InboxListRow } from "@plannotator/core/inbox-types";
+import { inboxCardStartBody, type InboxListRow } from "@plannotator/core/inbox-types";
 import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
@@ -104,6 +104,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
     deliver: (session, text, item, how) => launch.deliver("codex", session, text, item, how),
     launched: (session) => launch.launched("codex", session),
+    waits: (item, session) => launch.cardWaitsForTurn("codex", item, session),
     extraClis: [],
     log: () => {},
     now: () => Date.now() + clock.ahead,
@@ -198,6 +199,13 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect((await notConnected.launch.composeBlock())!.not_ready).toContainEqual({ agent: "codex", name: "Codex", code: "tool_off" });
   });
 
+  test("many Sends at once ask Codex for its login once", async () => {
+    const t = setup({ state: { loginMs: 700 } });
+    const target = t.launch.target({ launch: { agent: "codex", project_id: t.project.id } })!;
+    await Promise.all(Array.from({ length: 8 }, (_, n) => t.launch.prepare(target, { name: `Job ${n}`, body: "Job.", resolveProject: async () => t.project })));
+    expect(t.fake.calls().filter((call) => call.event === "cli" && call.argv.join(" ") === "login status")).toHaveLength(1);
+  }, 20_000);
+
   test("Send starts codex app-server in the folder with the person's env, starts a thread there and the root is its first turn", async () => {
     const t = setup();
     const before = readFileSync(join(t.codexHome, "config.toml"), "utf8");
@@ -267,6 +275,46 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("the held reply went in on it", () => t.fake.rpc("turn/start").some((call) => call.pid === again.pid && JSON.stringify(call.params.input).includes("Also check the tests.")));
     await until("the held reply delivered", () => t.store.message(one.id)!.delivery);
     expect(t.fake.began().filter((turn) => turn.text.includes("Also check the tests."))).toHaveLength(1);
+  }, 30_000);
+
+  test("a Board card given while a turn runs waits for a turn of its own: a reply goes in before it, two cards go one after the other", async () => {
+    const t = setup({ state: { turnMs: 1500 } });
+    const root = await t.send("First job.");
+    const session = await until("the session", () => t.store.message(root.id)!.to!.session.startsWith("launch:") ? null : t.store.message(root.id)!.to!.session);
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    const give = (title: string) => {
+      const { id } = t.store.createCard({ project_id: t.project.id, by: { kind: "person" }, title, column: "todo" }).card;
+      const message = t.store.startPersonThread({ project_id: t.project.id, body: inboxCardStartBody({ id, title, notes: "Three at most." }), to: { host: "codex", session }, idempotency_key: title }).message;
+      t.store.sendCard(id, { thread_id: message.id });
+      return { message, card: () => t.store.card(id)! };
+    };
+    const [one, two] = [give("Cap the retries"), give("Name the endpoint")];
+    t.store.sendReply(root.id, { words: "Also check the tests.", idempotency_key: "reply-1" });
+    await until("the reply went in", () => t.fake.turnTexts().some((text) => text.includes("Also check the tests.")));
+    expect(t.fake.turnTexts().filter((text) => text.includes("Please start on"))).toEqual([]);
+    expect([one, two].map((given) => t.store.cardPickedUp(given.card()))).toEqual([false, false]);
+    await until("both picked up", () => [one, two].every((given) => t.store.cardPickedUp(given.card())), 20_000);
+    expect(t.fake.began().flatMap((turn) => /Please start on “([^”]*)/.exec(turn.text)?.[1] ?? [])).toEqual(["Cap the retries", "Name the endpoint"]);
+  }, 40_000);
+
+  test("Stop while a card waits for the turn: the card is back at once saying so, and nothing of it reaches Codex when a reply starts it again", async () => {
+    const t = setup();
+    const root = await t.send("First SLOW job.");
+    const session = await until("the session", () => t.store.message(root.id)!.to!.session.startsWith("launch:") ? null : t.store.message(root.id)!.to!.session);
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    const { id } = t.store.createCard({ project_id: t.project.id, by: { kind: "person" }, title: "Cap the retries", column: "todo" }).card;
+    const message = t.store.startPersonThread({ project_id: t.project.id, body: inboxCardStartBody({ id, title: "Cap the retries", notes: "" }), to: { host: "codex", session }, idempotency_key: "give" }).message;
+    t.store.sendCard(id, { thread_id: message.id });
+    const back = () => t.store.returnUnsentCards((m) => t.launch.notStarted(m), (s) => t.launch.stoppedAt(s));
+    await Bun.sleep(300);
+    expect(back()).toBe(0);
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    expect(back()).toBe(1);
+    expect(t.store.card(id)).toMatchObject({ column: "todo", sent: null, unsent: { to: { session } } });
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-2" });
+    await until("the reply went in", () => t.fake.turnTexts().some((text) => text.includes("Please go on.")));
+    await Bun.sleep(500);
+    expect(t.fake.turnTexts().filter((text) => text.includes("Please start on"))).toEqual([]);
   }, 30_000);
 
   test("liveness: its own items move last_output_at, the person's echoed words do not; a turn that says nothing keeps it old while its start moves", async () => {
@@ -887,6 +935,8 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
     const [started] = t.fake.rpc("thread/start");
     expect(started!.params.config["mcp_servers.plannotator-inbox.default_tools_approval_mode"]).toBe("approve");
+    // Codex runs a turn without the tools of a server that is slow to connect, unless it is required.
+    expect(started!.params.config["mcp_servers.plannotator-inbox.required"]).toBe(true);
     await until("the Inbox tool's ask accepted", () => elicitAnswers(t).length === 1);
     expect(elicitAnswers(t)).toEqual([{ action: "accept", content: {} }]);
     // Accepted without a note or a card in the thread.

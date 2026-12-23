@@ -574,6 +574,8 @@ describe("Start in Rex", () => {
     await Bun.sleep(30);
     expect(resumes()).toBe(0);
     expect(await launch.runOf(root.thread_id)).toMatchObject({ state: "stopped", held: "may_run" });
+    // Its cards never say it stopped.
+    expect(launch.agents().find((agent) => agent.thread_id === root.thread_id)!.stopped).toBeNull();
     clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS;
     launch.sweep(false);
     await until(() => resumes() > 0);

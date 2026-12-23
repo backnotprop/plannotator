@@ -150,3 +150,14 @@ test.skipIf(!hasDom)('pictures: a finished goal opens on how it is now, and one 
   expect(names()).toEqual(['Before', 'Now*']);
   window.removeEventListener('error', unread, true);
 });
+
+test.skipIf(!hasDom)('a picture drawn by its kept bytes opens in a new tab by the file’s address, never the hash kept for good', async () => {
+  const { GoalPicture } = await import('./GoalResult');
+  const drawn = `/api/inbox/attachments/att_c/image?version=sent&h=${'a'.repeat(64)}`;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<GoalPicture src={drawn} alt="Now" />));
+  expect(host.querySelector('img')!.getAttribute('src')).toBe(drawn);
+  expect(host.querySelector('a')!.getAttribute('href')).toBe('/api/inbox/attachments/att_c/image?version=sent');
+});

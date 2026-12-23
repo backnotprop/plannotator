@@ -6,7 +6,7 @@
  * 2026-11-23: what is open stays open), any 404 but the Inbox's own `thread_not_found` taken as "deleted", or a thread
  * the person deleted in this window kept.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
 import { setCoordinatorsForTest, resetCoordinatorsForTest } from '../coordinator/coordinatorStore';
 import type { Route } from '../app/route';
 import { QueryClient } from '@tanstack/react-query';
@@ -19,6 +19,10 @@ import { heldThread } from '../data/queries/thread';
 import { noteDeletedHere } from '../data/deletedHere';
 import { setPageLinkRetry } from '../linkRetry';
 import { INBOX_UNREACHABLE } from '../toastError';
+import { InboxReadTimeout, type MachineView } from '../api';
+import { hearMachines, resetMachineStates } from '../data/machineStates';
+import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
+import { THREAD_READ_QUIET_MS, THREAD_READ_RETRY_MS } from '../app/constants';
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'billing-abcdef', name: 'billing', root: '/work/billing', created_at: '2026-10-12T09:00:00.000Z' };
 
@@ -44,12 +48,13 @@ interface Pending {
   newest?: number;
   gap?: string;
   threadId: string;
+  ms: number;
   signal: AbortSignal | undefined;
   answer: (thread: InboxThread) => void;
   fail: (cause: unknown) => void;
 }
 
-function harness(start: PaneSet, route?: Route) {
+function harness(start: PaneSet, route?: Route, answers: () => Promise<boolean> = async () => false) {
   let panes = start;
   const pending: Pending[] = [];
   const drawn: ReadonlyMap<string, PaneOpenView>[] = [];
@@ -59,10 +64,10 @@ function harness(start: PaneSet, route?: Route) {
     client,
     panes: () => panes,
     route: route && { current: route },
-    read: (threadId, _ms, signal, options) =>
+    read: (threadId, ms, signal, options) =>
       new Promise<ThreadModel>((resolve, reject) => {
         pending.push({
-          threadId, signal,
+          threadId, ms, signal,
           newest: options && 'newest' in options ? options.newest : undefined,
           gap: options && 'refresh' in options ? options.refresh.gap : undefined,
           answer: thread => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject,
@@ -73,6 +78,7 @@ function harness(start: PaneSet, route?: Route) {
     firstList: () => ({ done: true, promise: Promise.resolve() }),
     filesSignals: createKeyedSignal(),
     drawn: (views) => void drawn.push(views),
+    answers,
   });
   const stops = new Map<string, { thread: string | null; stop: () => void }>();
   /** A pane whose thread changed opens it, or closes (the window's own: usePaneOpens.test.tsx). */
@@ -91,6 +97,11 @@ function harness(start: PaneSet, route?: Route) {
     return pending.splice(at, 1)[0]!;
   };
   return { reads, client, show, take, pending, drawn, opened, setPanes: (next: PaneSet) => (panes = next), stopAll: () => stops.forEach(({ stop }) => stop()) };
+}
+
+async function next(h: { pending: Pending[]; take: (id: string) => Pending }, threadId: string): Promise<Pending> {
+  for (let i = 0; i < 400 && !h.pending.some((p) => p.threadId === threadId); i++) await new Promise((done) => setTimeout(done, 25));
+  return h.take(threadId);
 }
 
 const settle = async () => {
@@ -354,4 +365,218 @@ describe('first coordinator read', () => {
     const h = start({ ...route, msg: full.messages[5]!.id });
     expect(h.take(id).newest).toBeUndefined();
   });
+});
+
+describe('a busy Inbox: no answer in time while its health answers', () => {
+  test('an opening thread stays "opening" (no failure, no Try again), is read again, and lands', async () => {
+    let healthy = true;
+    const h = harness(singlePane('thr_a'), undefined, async () => healthy);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    h.take('thr_a').fail(new InboxReadTimeout(8000));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    await new Promise((done) => setTimeout(done, 300));
+    h.take('thr_a').fail(new InboxReadTimeout(16000));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    // The Inbox stops answering its health too: the failure is said, in today's words.
+    healthy = false;
+    await new Promise((done) => setTimeout(done, 1100));
+    h.take('thr_a').fail(new InboxReadTimeout(32000));
+    await settle();
+    expect(h.reads.view('main').load).toMatchObject({ threadId: 'thr_a', state: 'failed', error: INBOX_UNREACHABLE });
+    healthy = true;
+    await new Promise((done) => setTimeout(done, 2100));
+    h.take('thr_a').answer(threadOf('thr_a', [2]));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(h.opened).toEqual(['main:thr_a']);
+  });
+
+  test('a thread on screen keeps its last read and no failure while its re-read times out, and takes the next read', async () => {
+    const h = harness(singlePane('thr_a'), undefined, async () => true);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    h.take('thr_a').answer(threadOf('thr_a', [2, 4]));
+    await settle();
+    void h.reads.refreshThread('thr_a');
+    h.take('thr_a').fail(new InboxReadTimeout(8000));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(heldThread(h.client, 'thr_a')?.thread.messages).toHaveLength(2);
+    await new Promise((done) => setTimeout(done, 300));
+    h.take('thr_a').answer(threadOf('thr_a', [2, 4, 6]));
+    await settle();
+    expect(heldThread(h.client, 'thr_a')?.thread.messages).toHaveLength(3);
+  });
+
+  test("an answer of the Inbox's own (a 503) is said as before, health or not", async () => {
+    const h = harness(singlePane('thr_a'), undefined, async () => true);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    h.take('thr_a').fail(new InboxApiError(503, 'machine_offline', 'MacBook cannot be reached now.'));
+    await settle();
+    expect(h.reads.view('main').load).toMatchObject({ state: 'failed', error: 'MacBook cannot be reached now.' });
+  });
+
+  test('one health read at a time for the window, however many reads fail together; none for a pane that closed', async () => {
+    let asked = 0;
+    let answer!: (ok: boolean) => void;
+    const h = harness(twoPanes('thr_a', 'thr_b'), undefined, () => {
+      asked += 1;
+      return new Promise<boolean>((done) => (answer = done));
+    });
+    stop = h.stopAll;
+    h.show(twoPanes('thr_a', 'thr_b'));
+    h.take('thr_a').fail(new InboxReadTimeout(8000));
+    h.take('thr_b').fail(new TypeError('Load failed'));
+    await settle();
+    expect(asked).toBe(1);
+    answer(true);
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(h.reads.view('p2').load).toBeNull();
+    // Both panes close: their reads are given up, and a read failing after that asks nothing and is not read again.
+    for (let i = 0; i < 200 && h.pending.length < 2; i++) await new Promise((done) => setTimeout(done, 25));
+    expect(h.pending).toHaveLength(2);
+    h.show(openIn(openIn(twoPanes('thr_a', 'thr_b'), null, 'main'), null, 'p2'));
+    for (const p of h.pending.splice(0)) p.fail(new TypeError('Load failed'));
+    await new Promise((done) => setTimeout(done, THREAD_READ_RETRY_MS[1] + THREAD_READ_RETRY_MS[2] + 200));
+    expect(asked).toBe(1);
+    expect(h.pending).toHaveLength(0);
+  });
+
+  test("a busy Inbox that never recovers: the opening line holds until the retries reach THREAD_READ_RETRY_MS's last wait, then the failure and Try again", async () => {
+    let asked = 0;
+    const h = harness(singlePane('thr_a'), undefined, async () => (asked += 1) > 0);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    for (let n = 1; n < THREAD_READ_RETRY_MS.length; n++) {
+      (await next(h, 'thr_a')).fail(new InboxReadTimeout(8000));
+      await settle();
+      expect(h.reads.view('main').load).toBeNull();
+    }
+    (await next(h, 'thr_a')).fail(new InboxReadTimeout(8000));
+    await settle();
+    expect(h.reads.view('main').load).toMatchObject({ threadId: 'thr_a', state: 'failed', error: INBOX_UNREACHABLE });
+    expect(asked).toBe(THREAD_READ_RETRY_MS.length - 1);
+    // Still read again on the same schedule, and it opens once an answer comes.
+    (await next(h, 'thr_a')).answer(threadOf('thr_a', [2]));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(h.opened).toEqual(['main:thr_a']);
+  }, 15_000);
+
+  for (const [here, there] of [['Studio', 'Laptop'], ['Laptop', 'Studio']] as const) {
+    test(`${here}'s window, a thread on ${there}: a quiet wait while ${there} counts as online and ${here}'s Inbox answers; ${there} away, the failure (its away line) as before`, async () => {
+      const owner = there === 'Laptop' ? 'ibx_01HZZZZZZZZZZZZZZZZZZZZZZY' : 'ibx_01HZZZZZZZZZZZZZZZZZZZZZZX';
+      const machines = (state: MachineView['state']) => [{ id: owner, self: false, state, name: there } as MachineView];
+      try {
+        const h = harness(singlePane('thr_far'), undefined, async () => true);
+        stop = h.stopAll;
+        rememberMachine(['thr_far'], owner);
+        hearMachines(h.client, machines('online'));
+        h.show(singlePane('thr_far'));
+        h.take('thr_far').fail(new InboxReadTimeout(8000));
+        await settle();
+        expect(h.reads.view('main').load).toBeNull();
+        hearMachines(h.client, machines('offline'));
+        (await next(h, 'thr_far')).fail(new InboxReadTimeout(16000));
+        await settle();
+        expect(h.reads.view('main').load).toMatchObject({ threadId: 'thr_far', state: 'failed', error: INBOX_UNREACHABLE });
+        // Its Inbox's own answer through the forward is said as it is.
+        (await next(h, 'thr_far')).fail(new InboxApiError(503, 'machine_offline', `${there} cannot be reached now.`));
+        await settle();
+        expect(h.reads.view('main').load).toMatchObject({ state: 'failed', error: `${there} cannot be reached now.` });
+      } finally {
+        resetMachineRoutes();
+        resetMachineStates();
+      }
+    });
+  }
+});
+
+describe('the quiet wait is capped by time: THREAD_READ_QUIET_MS from the first failed read', () => {
+  /** Fake time in 50 ms steps; each read hangs until its own timeout (`hang`) or fails at once. Returns when the line showed. */
+  async function drive(h: ReturnType<typeof harness>, until: number, hang: boolean): Promise<number | null> {
+    const started = new Map<Pending, number>();
+    let elapsed = 0;
+    let shown: number | null = null;
+    for (; elapsed <= until; elapsed += 50) {
+      for (const p of h.pending.filter((p) => p.threadId === 'thr_a')) {
+        if (!started.has(p)) started.set(p, elapsed);
+        if (!hang || elapsed - started.get(p)! >= p.ms) {
+          h.pending.splice(h.pending.indexOf(p), 1);
+          p.fail(hang ? new InboxReadTimeout(p.ms) : new TypeError('Load failed'));
+        }
+      }
+      await settle();
+      if (shown === null && h.reads.view('main').load) shown = elapsed;
+      const before = Date.now();
+      jest.advanceTimersByTime(50);
+      if (Date.now() - before < 50) setSystemTime(new Date(before + 50));
+      await settle();
+    }
+    return shown;
+  }
+  const fake = <T>(body: () => Promise<T>) => async () => {
+    jest.useFakeTimers();
+    setSystemTime(new Date('2026-12-19T10:00:00Z'));
+    try {
+      await body();
+    } finally {
+      stop?.();
+      stop = null;
+      jest.useRealTimers();
+      setSystemTime();
+    }
+  };
+
+  test('reads that hang (8, 16, 32 s each): the failure and Try again show at 30 s, not minutes; the reads go on, and an answer draws the thread', fake(async () => {
+    const h = harness(singlePane('thr_a'), undefined, async () => true);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    const shown = await drive(h, THREAD_READ_QUIET_MS + 200, true);
+    expect(shown).toBeGreaterThanOrEqual(THREAD_READ_QUIET_MS);
+    expect(shown).toBeLessThanOrEqual(THREAD_READ_QUIET_MS + 100);
+    expect(h.reads.view('main').load).toMatchObject({ threadId: 'thr_a', state: 'failed', error: INBOX_UNREACHABLE });
+    // The third read is still out (32 s): it answers, and the thread opens.
+    h.take('thr_a').answer(threadOf('thr_a', [2]));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(h.opened).toEqual(['main:thr_a']);
+  }));
+
+  test('reads that drop at once: the failure shows at the fifth, after the retry waits (about 7 s), as before', fake(async () => {
+    let asked = 0;
+    const h = harness(singlePane('thr_a'), undefined, async () => (asked += 1) > 0);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    const shown = await drive(h, 9_000, false);
+    const waits = THREAD_READ_RETRY_MS.slice(0, -1).reduce((a, b) => a + b, 0);
+    expect(shown).toBeGreaterThanOrEqual(waits);
+    expect(shown).toBeLessThanOrEqual(waits + 250);
+    expect(asked).toBe(THREAD_READ_RETRY_MS.length - 1);
+    await drive(h, 5_000, true);
+    h.take('thr_a').answer(threadOf('thr_a', [2]));
+    await settle();
+    expect(h.reads.view('main').load).toBeNull();
+    expect(h.opened).toEqual(['main:thr_a']);
+  }));
+
+  test('the pane closes during the wait: no timer is left, and nothing is read or said later', fake(async () => {
+    const h = harness(singlePane('thr_a'), undefined, async () => true);
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    await drive(h, 8_100, true);
+    expect(h.reads.view('main').load).toBeNull();
+    h.show(openIn(singlePane('thr_a'), null, 'main'));
+    await settle();
+    expect(jest.getTimerCount()).toBe(0);
+    const drawn = h.drawn.length;
+    await drive(h, THREAD_READ_QUIET_MS, true);
+    expect(h.pending).toHaveLength(0);
+    expect(h.drawn.length).toBe(drawn);
+  }));
 });
