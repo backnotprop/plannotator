@@ -618,6 +618,7 @@ test.skipIf(!hasDom)('Discard after a close that left an upload running: the fil
   attach(el, [image('slow.png', 7)]);
   act(() => (el.querySelector('[data-reply-close]') as HTMLButtonElement).click());
   await until(() => replyBox(el) === null, 'the box closed');
+  await until(() => [...el.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Edit draft'), 'Edit draft');
   act(() => button(el, 'Edit draft').click());
   await until(() => el.querySelector('[data-reply-discard]') !== null, 'the bin');
   act(() => (el.querySelector('[data-reply-discard]') as HTMLButtonElement).click());

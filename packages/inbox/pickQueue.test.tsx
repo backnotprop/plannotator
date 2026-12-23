@@ -520,6 +520,18 @@ test.skipIf(!hasDom)('a change after the press, both saves refused: the error sh
   expect(otherField(el).value).toBe('pin it');
 });
 
+test.skipIf(!hasDom)('a pick on a key the Inbox does not know never holds the Send: the toast says so and the reply goes', async () => {
+  const el = await render();
+  refusals = [{ status: 404, code: 'question_not_found', error: `No question ${FIRST} on message m.` }];
+  type(el, 'pi');
+  await until(() => toasts.length === 1, 'the notice');
+  expect(toasts[0]!.lead).toContain('Pick not saved: No question');
+  type(el, 'pin it');
+  await press(el);
+  await until(() => replies.length === 1, 'the reply');
+  expect(el.textContent).not.toContain('Answer it with Reply instead.');
+});
+
 test.skipIf(!hasDom)('the error cleared while a refused save is read back: the stopped Send still says why', async () => {
   const el = await render();
   await answered(el);

@@ -116,6 +116,40 @@ describe('InlineMarkdown angle autolinks', () => {
   });
 });
 
+describe('InlineMarkdown link and image titles', () => {
+  test('a link title is not part of the href', () => {
+    const html = renderInline('See [the docs](https://a.com/docs "Read the docs") and [b](https://b.com \'B\').');
+
+    expect(html).toContain('href="https://a.com/docs"');
+    expect(html).toContain('title="Read the docs"');
+    expect(html).toContain('href="https://b.com"');
+    expect(html).not.toContain('&quot;');
+  });
+
+  test('a titled link to a local doc still opens in the viewer', () => {
+    const html = renderToStaticMarkup(createElement(InlineMarkdown, {
+      text: 'Read [the plan](./plan.md "Plan").',
+      onOpenLinkedDoc: () => {},
+    }));
+
+    expect(html).toContain('href="./plan.md"');
+    expect(html).toContain('title="Open: ./plan.md"');
+  });
+
+  test('an angle-bracket destination drops its brackets', () => {
+    const html = renderInline('[notes](<https://a.com/my notes>)');
+
+    expect(html).toContain('href="https://a.com/my notes"');
+  });
+
+  test('an image title is not part of the src', () => {
+    const html = renderInline('![chart](https://a.com/chart.png "Weekly chart")');
+
+    expect(html).toContain('src="https://a.com/chart.png"');
+    expect(html).toContain('title="Weekly chart"');
+  });
+});
+
 // The hrefs of every <a> in the rendered HTML, in order.
 function linkHrefs(html: string): string[] {
   return [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
@@ -197,6 +231,43 @@ describe('bare URL autolinks keep underscores (Workspaces ids: ws_, doc_, prj_)'
 
   test('a scheme glued to a word is not linked', () => {
     expect(linkHrefs(renderInline('foohttps://a.com/x_y'))).toEqual([]);
+  });
+});
+
+describe('a single asterisk next to a space is not italic', () => {
+  // As on GitHub: `*` opens only before a non-space and closes only after one,
+  // and a `*` inside a code span never closes it.
+  test('globs and products stay literal', () => {
+    expect(renderInline('files like *.log and *.tmp')).toBe('files like *.log and *.tmp');
+    expect(renderInline('rm -rf build/* dist/*')).toBe('rm -rf build/* dist/*');
+    expect(renderInline('run a * b then c * d')).toBe('run a * b then c * d');
+  });
+
+  test('a code span keeps its asterisks', () => {
+    const bare = (html: string) => html.replace(/<code[^>]*>/g, '<code>');
+    expect(bare(renderInline('Clean *.log and *.tmp, not `*.tar.gz`'))).toBe(
+      'Clean *.log and *.tmp, not <code>*.tar.gz</code>',
+    );
+    expect(bare(renderInline('*see `a*b` here*'))).toBe('<em>see <code>a*b</code> here</em>');
+  });
+
+  test('a space-led closer is skipped for a later one', () => {
+    expect(renderInline('*a * b*')).toBe('<em>a * b</em>');
+  });
+
+  test('a bold inside an italic stays bold', () => {
+    expect(renderInline('*a **b** c*')).toBe('<em>a <strong class="font-semibold">b</strong> c</em>');
+    expect(renderInline('*italic***bold**')).toBe('<em>italic</em><strong class="font-semibold">bold</strong>');
+  });
+
+  test('bold keeps its looser pairing, so a stray space stays bold', () => {
+    expect(renderInline('** Note:** read this')).toBe('<strong class="font-semibold"> Note:</strong> read this');
+    expect(renderInline('**Note:** text')).toBe('<strong class="font-semibold">Note:</strong> text');
+  });
+
+  test('ordinary italics are unchanged', () => {
+    expect(renderInline('*a* and **b**')).toBe('<em>a</em> and <strong class="font-semibold">b</strong>');
+    expect(renderInline('foo*bar*baz')).toBe('foo<em>bar</em>baz');
   });
 });
 

@@ -961,16 +961,21 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // A question that proposes a change (change lines): its Where, its places, and the pictures they open.
   const change = question.change;
   const changes = !!change || question.choices.some((c) => c.before || c.after || c.places);
-  // With a before and after in two pictures, every picture of the card opens in one set, in the card's order.
-  const pictureSteps = onZoomChoice && changes ? questionPictureSteps(question, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }) : [];
+  // With a before and after in two pictures, or from a `Shows:` picture, every picture of the card opens in one set, in the card's order.
+  const pictureSteps = onZoomChoice ? questionPictureSteps(question, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }) : [];
   const paired = pictureSteps.some((s) => s.before);
   const openStep = (choice: number, place: number) => {
     const index = pictureSteps.findIndex((s) => s.choice === choice && s.place === place);
     const step = pictureSteps[index];
     if (step) onZoomChoice!(question.key, choice, step.url, step.alt, { steps: pictureSteps, index, labels: question.choices.map((c) => c.label) });
   };
+  const openShown = onImageClick && ((url: string, alt: string) => {
+    const index = pictureSteps.findIndex((s) => s.choice === -1 && s.url === url);
+    if (index >= 0 && pictureSteps.length > 1) onZoomChoice!(question.key, -1, url, alt, { steps: pictureSteps.map((s, i) => (i === index ? { ...s, alt } : s)), index, labels: question.choices.map((c) => c.label) });
+    else onImageClick(url, alt);
+  });
   const changeHost: QuestionChangeHost | null = changes
-    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick, ...(paired ? { onOpenPair: openStep } : {}) }
+    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: openShown, ...(paired ? { onOpenPair: openStep } : {}) }
     : null;
   // The `Shows:` picture is the place: with a Where it opens from "See it" there (with its `Source:`), not from the chip.
   const firstWhere = change ? change.where ?? change.groups.find((g) => g.where !== undefined)?.where : undefined;
@@ -1043,7 +1048,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       onOpenCodeFile={onOpenCodeFile} onNavigateAnchor={onNavigateAnchor} githubRepo={githubRepo} repoHost={repoHost} />
   ) : null;
   const contextNode = seen.length
-    ? <>{contextOf(contextFirst, contextId)}<QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={onImageClick} onFailed={markPictureFailed} />{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
+    ? <>{contextOf(contextFirst, contextId)}<QuestionSeen items={seen} looks={basedOnLooks!} labelledBy={promptId} onImageClick={openShown} onFailed={markPictureFailed} />{contextOf(contextRest, contextFirst ? `${contextId}-rest` : contextId)}</>
     : contextOf(context, contextId);
   const assumptions = question.assumes && question.assumes.length > 0 && (
     <QuestionAssumptions
@@ -1070,7 +1075,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     ? !question.why && <span className="mt-0.5 block">{ledgerRecommendation}</span>
     : <> <Tag tone="rec">Recommended</Tag></>;
   const reasoning = reasoningUnder !== null && (question.why || assumptions) && (
-    <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px]" data-question-reasoning="">
+    <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px] [overflow-wrap:anywhere]" data-question-reasoning="">
       {question.why && (ledgerRecommendation ? (
         <p id={whyId} className="m-0 text-[13px] leading-[19px] text-foreground/90" data-question-part="why" dir="auto">
           <span className="annotation-exclude select-none" data-pinpoint-ignore="" dir="auto">
@@ -1612,7 +1617,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {grouped && (belowLooks?.length || heldChip || heldWhyOnly || question.details) && (
         <QuestionBasedOn caption={!ledger || !!belowLooks?.length || !!heldChip || !!heldWhyOnly}>
           {!!belowLooks?.length && (
-            <QuestionLooks looks={basedOnLooks!} skip={skip} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
+            <QuestionLooks looks={basedOnLooks!} skip={skip} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={openShown} renderLink={inline} />
           )}
           {heldChip && (
             // One held picture: the host's placeholder, as the Shows chip has always drawn it.

@@ -7,7 +7,7 @@
 import { expect, test } from "bun:test";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { inboxCallerOf, inboxShellAgentOf, runInboxCallCommand } from "./inbox-call-command";
-import { fillInboxToolArguments } from "./inbox-mcp-shim";
+import { fillInboxToolArguments, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 
 const caller = (flag: string | null, env: Record<string, string>) => {
   const answer = inboxCallerOf(flag, env);
@@ -27,6 +27,19 @@ test("anything else is as before: another id is refused, a shell that names no s
   expect(caller("ses-ops", { CLAUDECODE: "1" })).toEqual({ session: "ses-ops" });
   expect(caller(null, { PLANNOTATOR_SESSION_TAG: "claude-code:ses-ops" })).toEqual({ host: "claude-code", session: "ses-ops", name: "Claude Code" });
   expect(caller(null, {})).toBeNull();
+});
+
+test("a shell Antigravity's agent runs is its conversation; another agent started from it is not", () => {
+  const conversation = "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b";
+  const agy = { ANTIGRAVITY_CONVERSATION_ID: conversation };
+  const antigravity = { host: "antigravity", session: conversation, name: "Antigravity" };
+  expect(caller(null, agy)).toEqual(antigravity);
+  expect(caller(conversation, agy)).toEqual(antigravity);
+  expect(caller(null, { ...agy, PLANNOTATOR_ANTIGRAVITY_SESSION: "ses-started" })).toMatchObject({ session: "ses-started" });
+  expect(caller(null, { ...agy, PLANNOTATOR_SESSION_TAG: "claude-code:ses-ops" })).toMatchObject({ host: "claude-code", session: "ses-ops" });
+  for (const marker of ["CLAUDECODE", "GEMINI_CLI", "VIBE_SESSION"]) expect(caller(null, { ...agy, [marker]: "1" })).toBeNull();
+  // The MCP server of an agent started there inherits the id too, with no marker beside it.
+  expect(inboxHostSessionFromEnv(agy)).toBeNull();
 });
 
 /**
