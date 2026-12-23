@@ -294,7 +294,6 @@ import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPa
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
 import { askArrivalFocus, listStep, threadStep } from './threadStep';
-import { watchListMinute } from './listMinute';
 import { focusRow, inList, listGroupName, listRowOrder } from './listRows';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
@@ -1018,7 +1017,6 @@ function Inbox() {
     [refreshList, trackLook, paneReads],
   );
   useEffect(() => () => lookPoster.stop(), [lookPoster]);
-  useEffect(watchListMinute, []);
   const seenOnSight = useCallback(
     (threadId: string, through: number) => {
       const current = paneReads.lookOf(threadId);

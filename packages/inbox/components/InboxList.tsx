@@ -71,6 +71,7 @@ import { ListContext } from '../parts/ListContext';
 import { useShowArchived } from '../showArchived';
 import { nextCause, peekCause } from '../listWindow/cause';
 import { ListWindowContext, useListWindow } from '../listWindow/listWindow';
+import { watchListMinute } from '../listMinute';
 import { holdListRows, ListRowsStoreContext, makeListRows, SayListRows, type ListRowsGroup } from '../listRows';
 import { useCoveredMarks } from '../agents/motion';
 export { rowAgent, titleOf } from './rowParts';
@@ -667,6 +668,7 @@ export function InboxList(props: InboxListProps) {
   const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList && !props.sort?.priority), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ tag: !!props.titleNote, sections, isOpen: (id) => (asList && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
   // The rows on screen and a little past them; it holds the reader's row through every change.
+  useEffect(watchListMinute, []);
   const mount = useListWindow(bodyRef, { open: props.selectedThreadId, beside: props.narrow === true, scope: `${props.scope ?? ''}|${props.sort?.priority ? 'priority' : asList ? 'list' : 'agents'}|${titleQuery}`, epoch: `${props.narrow}|${props.phone}|${listLookClasses(look)}` });
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
