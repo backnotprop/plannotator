@@ -1,9 +1,10 @@
-import { memo } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
-import { contextLevel, threadContext } from '../agents/model';
+import { awaitsThreadContext, contextLevel, threadContext } from '../agents/model';
 import { useInboxAgents } from '../agentsList';
 import type { MachinesModel } from '../machines';
 import { Tip } from '../components/Tip';
+import { fitPhoneHead } from '../headFit';
 
 const NO_MACHINES: MachinesModel = { self: null, all: [], linked: [], names: new Map(), away: new Set() };
 const NO_ROWS: readonly InboxListRow[] = [];
@@ -21,20 +22,33 @@ const CIRCLE = 2 * Math.PI * R;
  *
  * A leaf: it reads the list's agents itself, so a poll draws only this, never the thread (the pane reads who the
  * agents are, never what moves on each poll). Memoized: its props are stable, so the pane's own redraws skip it.
+ *
+ * Nothing in the bar moves for it: it has one width whatever the figure, and that room is there, empty, before a live
+ * Claude Code agent's first figure. A phone has no room to keep empty: there the bar is fitted again as the meter
+ * comes and goes, and the meter is the first to give way (headFit.ts, `context`).
  */
 export const ThreadContextMeter = memo(function ThreadContextMeter({
   participants,
   agentContext,
   machine,
+  phone = false,
 }: {
   participants: readonly InboxParticipant[];
   agentContext: { rows: readonly InboxListRow[]; machines: MachinesModel } | null;
   /** The thread's machine; null: this one. */
   machine: string | null;
+  /** In a phone's bar, which gives way to fit (never a worker tab's strip). */
+  phone?: boolean;
 }) {
   const groups = useInboxAgents();
-  const agents = threadContext(participants, groups, agentContext?.machines ?? NO_MACHINES, agentContext?.rows ?? NO_ROWS, machine);
-  if (agents.length === 0) return null;
+  const of = [participants, groups, agentContext?.machines ?? NO_MACHINES, agentContext?.rows ?? NO_ROWS, machine] as const;
+  const agents = threadContext(...of);
+  const drawn = agents.length > 0;
+  const head = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (phone && head.current) fitPhoneHead(head.current);
+  }, [phone, drawn]);
+  if (!drawn) return !phone && awaitsThreadContext(...of) ? <span className="ib-ctxm" aria-hidden="true" /> : null;
   const fullest = agents.reduce((a, b) => (b.context > a.context ? b : a));
   const n = fullest.context;
   const label = agents.length > 1 ? `Context ${n}% used: ${agents.map((a) => `${a.name} ${a.context}%`).join(', ')}` : `Context ${n}% used`;
@@ -52,7 +66,7 @@ export const ThreadContextMeter = memo(function ThreadContextMeter({
     );
   return (
     <Tip content={tip}>
-      <span className="ib-ctxm" role="img" aria-label={label} data-thread-context={n} data-level={contextLevel(n)}>
+      <span ref={(el) => void (el && (head.current = el.closest<HTMLElement>('.ib-phead')))} className="ib-ctxm" role="img" aria-label={label} data-thread-context={n} data-level={contextLevel(n)}>
         <svg className="ib-ctxm-ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
           <circle className="ib-ctxm-track" cx="8" cy="8" r={R} />
           <circle className="ib-ctxm-fill" cx="8" cy="8" r={R} strokeDasharray={`${(CIRCLE * n) / 100} ${CIRCLE}`} transform="rotate(-90 8 8)" />

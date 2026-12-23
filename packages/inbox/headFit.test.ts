@@ -42,12 +42,19 @@ describe("a phone's thread header", () => {
 
   test('a bar with the questions switch gives it to the ⋯ sheet before "Inbox"; with both buttons every step is tried', () => {
     expect(headFitsFor(false, true)).toEqual([[], ['tight'], ['tight', 'questions'], ['tight', 'questions', 'back']]);
-    expect(headFitsFor(true, true)).toBe(PHONE_HEAD_FITS);
-    expect(PHONE_HEAD_FITS.at(-2)).toEqual(['tight', 'pane', 'questions']);
+    expect(headFitsFor(true, true, true)).toEqual(PHONE_HEAD_FITS);
+    expect(PHONE_HEAD_FITS.at(-2)).toEqual(['context', 'tight', 'pane', 'questions']);
     // Each way is tried once: no way repeats the one before it, whichever buttons the bar has.
-    for (const fits of [headFitsFor(false), headFitsFor(true), headFitsFor(false, true), headFitsFor(true, true)]) {
+    for (const fits of [headFitsFor(false), headFitsFor(true), headFitsFor(false, true), headFitsFor(true, true), headFitsFor(false, false, true)]) {
       expect(new Set(fits.map((fit) => fit.join(' '))).size).toBe(fits.length);
     }
+  });
+
+  // Catches: a figure that arrives taking room from the way back or a button instead of leaving the bar itself.
+  test('the context meter gives way before anything else in the bar', () => {
+    const with_ = headFitsFor(true, true, true);
+    expect(with_[1]).toEqual(['context']);
+    expect(with_.slice(1).map((fit) => fit.slice(1))).toEqual(headFitsFor(true, true).map((fit) => [...fit]));
   });
 
   // The approval "inbox-thread-header": the subject is in the bar at every width with room, so a way that leaves it

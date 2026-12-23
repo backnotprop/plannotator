@@ -431,6 +431,11 @@ export function threadContext(
   return out;
 }
 
+/** Whether a live agent of the thread may still report its figure (Claude Code, before its first answer): the bar keeps the meter's room for it. */
+export function awaitsThreadContext(...of: Parameters<typeof threadContext>): boolean {
+  return threadAgents(...of).found.some(({ agent }) => !!agent?.live && agent.state !== 'ended' && agent.host === 'claude-code');
+}
+
 /** The meter's color: muted below 70%, amber from 70% to 89%, red from 90%. */
 export function contextLevel(context: number): 'low' | 'high' | 'full' {
   return context >= 90 ? 'full' : context >= 70 ? 'high' : 'low';

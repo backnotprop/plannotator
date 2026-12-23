@@ -3,7 +3,8 @@
  * Studio (the window's) and MacBook, linked through the real CLI pairing (inbox-machines.md: every feature works the
  * same on a linked machine's thread).
  *
- *  1. Studio's own thread: its agent's poll says 63, the bar shows 63% (muted); the next poll's 92 shows red.
+ *  1. Studio's own thread: its agent's poll says 63, the bar shows 63% (muted); the next poll's 92 shows red. Nothing
+ *     in the bar moves as the first figure comes or as it changes (5 to 100).
  *  2. MacBook's thread, opened in Studio's window: MacBook's agent's figure (77, amber), never Studio's agent with the
  *     same session id (12). A poll with no figure (an older engine) takes the meter away.
  *  3. The same from MacBook's own window, the other way round: Studio's thread shows Studio's agent's figure.
@@ -165,6 +166,24 @@ test.afterAll(async () => {
   expect(errors).toEqual([]);
 });
 
+/** Every part of the bar but the meter's own, with its place and width. */
+const places = (p: Page) =>
+  p.locator('section.ib-pane .ib-phead').evaluate((head) => [...head.children].map((el) => { const r = el.getBoundingClientRect(); return [el.tagName, Math.round(r.left * 10), Math.round(r.width * 10)]; }));
+
+test('0. the first figure, and every next one, moves nothing in the bar', async () => {
+  await poll(studio, studioProject);
+  await open(studio, studioThread);
+  await expect(page.locator('section.ib-pane .ib-phead .ib-ctxm')).toHaveCount(1, { timeout: 20_000 });
+  await expect(meter()).toHaveCount(0);
+  const before = await places(page);
+  for (const figure of [5, 63, 100]) {
+    await poll(studio, studioProject, figure);
+    await expect(meter()).toHaveAttribute('data-thread-context', String(figure), { timeout: 20_000 });
+    expect(await places(page)).toEqual(before);
+    expect(await meter().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});
+
 test("1. Studio's own thread: the agent's figure, muted at 63, red at 92 on the next poll", async () => {
   await poll(studio, studioProject, 63);
   await open(studio, studioThread);
@@ -214,12 +233,18 @@ test('4. a phone: the meter fits beside the title, or leaves before the title do
     await expect(p.locator('section.ib-pane .ib-phead')).toBeVisible();
     await p.waitForTimeout(1_000);
     const head = p.locator('section.ib-pane .ib-phead');
-    // The title is always drawn; the meter is either whole and visible, or gone with the Artifacts count.
+    // The title is always drawn; the meter is either whole and visible, or gone.
     await expect(head.locator('h2.ib-phsubj')).toBeVisible();
     const fit = (await head.getAttribute('data-fit')) ?? '';
-    if (fit.split(' ').includes('count')) await expect(meter(p)).toBeHidden();
+    if (fit.split(' ').includes('context')) await expect(meter(p)).toBeHidden();
     else await expect(meter(p)).toBeVisible();
     await p.screenshot({ path: join(shots, '04-phone.png') });
+    // The meter comes and goes, and no button or way back moves for it.
+    const controls = () => head.locator(':scope > :not(.ib-ctxm):not(h2)').evaluateAll((els) => els.map((el) => [Math.round(el.getBoundingClientRect().left), Math.round(el.getBoundingClientRect().width)]));
+    const withMeter = await controls();
+    await poll(studio, studioProject);
+    await expect(p.locator('[data-thread-context]')).toHaveCount(0, { timeout: 30_000 });
+    expect(await controls()).toEqual(withMeter);
   } finally {
     await phone.close();
   }
