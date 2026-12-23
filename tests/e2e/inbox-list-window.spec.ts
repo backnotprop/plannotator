@@ -777,10 +777,13 @@ test('a row above the view that grows by itself moves no row they see', async ()
 });
 
 test('threads leaving one by one above a reader do not add up to a move', async () => {
-  await open(`#thread=${world.waiting[5]}`);
+  await open();
+  // As some fonts make them: the scroll position is written in whole pixels, the rows are not.
+  await page.addStyleTag({ content: '.ib-lbody .ib-group [data-item] { min-height: 44.3px; }' });
   await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
   await rested();
   const { id, top } = await around(page);
+  expect(await body().locator(`.ib-group [data-item="${id}"]`).evaluate((el) => el.getBoundingClientRect().height % 1)).toBeGreaterThan(0.2);
   for (let n = 0; n < 12; n++) {
     await leave(page, [(await around(page)).above.at(-1)!]);
     await rested();
