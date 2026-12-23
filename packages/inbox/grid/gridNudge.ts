@@ -65,7 +65,7 @@ export function sendGridNudge(line: Pick<GridLine, 'machine'>, action: GridNudge
     // What the person saw (the row's newest seq there): an agent message since refuses it, and a linked computer's reply must carry it.
     seen_through_seq: action.seq,
     nudge: { quiet_from: new Date(at).toISOString(), ...(from ? { from } : {}) },
-  });
+  }, { resend: true });
 }
 
 /**

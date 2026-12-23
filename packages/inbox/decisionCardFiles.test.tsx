@@ -121,6 +121,7 @@ async function mount(decision: InboxDecision): Promise<void> {
         onOpenMessage={() => heard.messages++}
         onOpenFileRef={() => {}}
         onImage={() => {}}
+        onPicture={() => {}}
         onOptionSet={() => {}}
         onTryPrototype={() => {}}
         fieldOpenRef={{ current: null }}

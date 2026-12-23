@@ -122,7 +122,7 @@ test('each group of models has its own limits, a linked machine shows its own, a
   await expect(row(page, 'self:1')).toContainText('12 left');
   await expect(group(page).locator('[data-ov-row*=":ibx_"] .ib-u-id')).toContainText('Mini', { timeout: 20_000 });
   await expect(group(page).locator('[data-ov-row*=":ibx_"]')).toContainText('This plan doesn’t report limits.', { timeout: 20_000 });
-  await expect(page.locator('[data-accounts-figure]').first()).toContainText('93%');
+  await expect(page.locator('[data-accounts-nav]').first()).toHaveAttribute('data-usage-pct', '93');
   await shot(page, 'desktop');
 
   await page.setViewportSize({ width: 390, height: 844 });

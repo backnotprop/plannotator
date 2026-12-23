@@ -1,0 +1,197 @@
+name: Candidate
+
+# A release candidate: the release build's own compile step on a ref, published
+# as a GitHub pre-release vX.Y.Z-rc.N. Never "latest" (the installer, the
+# Inbox's update check and `plannotator update` read releases/latest, which
+# skips pre-releases), nothing on npm, no plugin marketplace or website change,
+# no version bump committed. Started by hand only:
+#   gh workflow run candidate.yml -f ref=main -f version=0.29.45 -f rc=1
+# A person moves onto it with `plannotator update --candidate` and back with
+# `plannotator update --release` (apps/hook/server/update-channel.ts).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        default: main
+        type: string
+      version:
+        description: The release this candidate leads to (X.Y.Z), e.g. 0.29.45
+        required: true
+        type: string
+      rc:
+        description: Candidate number N (vX.Y.Z-rc.N)
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-${{ inputs.version }}-rc.${{ inputs.rc }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
+      sha: ${{ steps.name.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Name the candidate
+        id: name
+        env:
+          VERSION: ${{ inputs.version }}
+          RC: ${{ inputs.rc }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be X.Y.Z" >&2; exit 1; }
+          [[ "$RC" =~ ^[0-9]+$ ]] || { echo "rc must be a number" >&2; exit 1; }
+          echo "tag=v$VERSION-rc.$RC" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Bun 1.4.4 (authenticated download)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-install-bun.sh 1.4.4
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Pin a guide viewer guides.show serves
+        run: bash scripts/candidate-viewer-pin.sh "$GITHUB_REPOSITORY"
+
+      # The pages carry the candidate's version (each vite.config.ts reads package.json's), so a window open
+      # during a switch says "Inbox updated to" it and the candidate's own page does not. Never committed.
+      - name: Build UI
+        env:
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          set -euo pipefail
+          jq --arg v "${TAG#v}" '.version = $v' package.json > package.json.candidate && mv package.json.candidate package.json
+          bun run build:review
+          bun run build:hook
+
+      # release.yml's compile step, with the candidate's version. Paste-service
+      # binaries are left out: a candidate is for trying the Inbox and the CLI.
+      - name: Compile binaries
+        env:
+          TAG: ${{ steps.name.outputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          for t in darwin-arm64 darwin-x64 linux-x64-baseline linux-arm64 windows-x64-baseline windows-arm64; do
+            out="plannotator-${t%-baseline}"; out="${out/windows/win32}"
+            case "$t" in windows*) out="$out.exe" ;; esac
+            bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --minify-syntax --minify-whitespace --target=bun-$t --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile "$out"
+            sha256sum "$out" > "$out.sha256"
+          done
+          bun scripts/check-bun-runtime-trust.ts plannotator-darwin-arm64 plannotator-darwin-x64 plannotator-linux-x64 plannotator-linux-arm64 plannotator-win32-x64.exe plannotator-win32-arm64.exe
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-binaries
+          path: plannotator-*
+
+  # There and back: the latest release writes a store, the candidate opens and
+  # uses it, the release opens it again, record for record. The gate script
+  # comes from this workflow's own commit, never from the candidate's ref.
+  roundtrip:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Bun 1.4.4 (authenticated download)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-install-bun.sh 1.4.4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-binaries
+          path: candidate
+      - name: The latest release's binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern plannotator-linux-x64 --pattern plannotator-linux-x64.sha256 --dir release
+          (cd release && sha256sum -c plannotator-linux-x64.sha256)
+          chmod +x release/plannotator-linux-x64 candidate/plannotator-linux-x64
+      - name: Release -> candidate -> release on one store
+        run: bun scripts/candidate-roundtrip.ts candidate/plannotator-linux-x64 release/plannotator-linux-x64
+
+  # The macOS binaries are cross-compiled on Linux: run one on a Mac before
+  # anyone can switch to it.
+  macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-binaries
+          path: candidate
+      - name: The darwin-arm64 binary starts and names its version
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          (cd candidate && shasum -a 256 -c plannotator-darwin-arm64.sha256)
+          chmod +x candidate/plannotator-darwin-arm64
+          said="$(candidate/plannotator-darwin-arm64 --version)"
+          echo "$said"
+          [[ "$said" == *"${TAG#v}"* ]] || { echo "expected ${TAG#v}" >&2; exit 1; }
+
+  publish:
+    needs: [build, roundtrip, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-binaries
+          path: artifacts
+      # A tag made with this job's token starts no other workflow; release.yml
+      # also ignores -rc tags, so nothing is attested, released or published to npm.
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --target "$SHA" --prerelease --latest=false \
+            --title "$TAG (candidate)" \
+            --notes "Release candidate built from $REF ($SHA). Not a release: try it with \`plannotator update --candidate $TAG\`, go back with \`plannotator update --release\`."

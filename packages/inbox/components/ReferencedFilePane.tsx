@@ -25,7 +25,8 @@ import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport'
 import type { Annotation } from '@plannotator/ui/types';
 import { inboxApi, InboxApiError } from '../api';
 import { referencedFileRawUrl, type ReferencedFileScope, type ReferencedFileView } from '../openInWire';
-import { attachmentBlocks, codeCommentAnnotation, inboxViewKind } from '../attachments';
+import { attachmentBlocks, CODE_HIGHLIGHT_MAX_CHARS, codeCommentAnnotation, inboxViewKind } from '../attachments';
+import { attachmentDrawReady } from '../threadDrawReady';
 import { referencedCommentQueue } from '../referencedComments';
 import { InboxFileSourceProvider, useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { Icon } from '../icons';
@@ -33,9 +34,11 @@ import { ReferenceHead } from './ReferenceHead';
 import { CopyFileButton } from './CopyFileButton';
 import { ImageAttachmentView } from './ImageAttachmentView';
 import { SkillFilePane } from './SkillFilePane';
-import { VideoAttachmentView } from './VideoAttachmentView';
+import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
 import type { FileRef } from '../fileRefs';
 import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
+import { useAskAgain } from '../askAgain';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 const noop = () => {};
 const NO_ANNOTATIONS: [] = [];
@@ -123,10 +126,14 @@ function ReferencedFile({
   /** It is an attachment of its message now (a comment made it one, or it already was): open that, `focus` its comment. */
   onAttached: (attachmentId: string, focus: string | null) => void | Promise<void>;
 }) {
+  useCoversStrip(full);
   const source = useInboxFileSource();
   const [loaded, setLoaded] = useState<{ key: string; view: ReferencedFileView } | null>(null);
   /** The view could not be read (a network or server error): its words, never a claim about where the file is. */
   const [failed, setFailed] = useState<string | null>(null);
+  /** The read got no answer (the line was down, the Inbox stopped for a moment): once a read does, the view reads again. */
+  const [lost, setLost] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId, ...(fileRef.from ? { from: fileRef.from } : {}) }), [threadId, fileRef.messageId, fileRef.from]);
   const key = `${threadId}\u0000${fileRef.messageId}\u0000${fileRef.from ?? ""}\u0000${fileRef.path}`;
@@ -137,29 +144,46 @@ function ReferencedFile({
     let live = true;
     setLoaded(null);
     setFailed(null);
+    setLost(null);
     setError(null);
     inboxApi
       .referencedFile(scope, fileRef.path)
       .then(async (answer) => {
-        if (answer.found && answer.contents !== undefined && CODE_KINDS.has(drawnKind(answer, fileRef.line))) await codeFileReady();
+        // Drawn highlighted from its first frame, as an attachment is: a plain draw swapped for the highlighted one puts
+        // WebKit's scroll back at the top (WebKit bug 308027), losing the line it opened at.
+        if (answer.found && answer.contents !== undefined && CODE_KINDS.has(drawnKind(answer, fileRef.line))) {
+          await Promise.all([codeFileReady(), attachmentDrawReady('code', answer.name, { text: answer.contents }, answer.contents.length <= CODE_HIGHLIGHT_MAX_CHARS)]);
+        }
         if (!live) return;
         // The message carries this file already: it opens as that attachment, comments and all.
         if (!inspect && answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
         else setLoaded({ key, view: answer });
       })
-      .catch((cause) => live && setFailed(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.'));
+      .catch((cause) => {
+        if (!live) return;
+        setFailed(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.');
+        if (!(cause instanceof InboxApiError)) setLost(key);
+      });
     return () => {
       live = false;
     };
     // `key` names the message and the path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, key, inspect]);
+  }, [threadId, key, inspect, attempt]);
+  useAskAgain(lost === key ? key : null, () => inboxApi.referencedFile(scope, fileRef.path), () => setAttempt((n) => n + 1));
 
   const sectionRef = useRef<HTMLElement>(null);
+  const videoRef = useRef<VideoAttachmentViewHandle>(null);
   useFileFocus(sectionRef, fileRef.path, key);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // A film in comment mode goes back to playing first (an empty comment box has the key too).
+      if (videoRef.current?.leavesComment(event.target instanceof Element ? event.target : null)) {
+        event.preventDefault();
+        videoRef.current.leaveComment();
+        return;
+      }
       if (!sectionRef.current?.contains(document.activeElement) && document.activeElement !== document.body) return;
       event.preventDefault();
       onClose();
@@ -347,7 +371,7 @@ function ReferencedFile({
               {kind === 'image' ? (
                 <ImageAttachmentView key={key} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} readOnly={!writes} onSave={save} onError={setError} />
               ) : (
-                <VideoAttachmentView key={key} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} onSelect={noop} readOnly={!writes} onSave={save} onError={setError} phone={phone} />
+                <VideoAttachmentView key={key} ref={videoRef} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} onSelect={noop} readOnly={!writes} onSave={save} onError={setError} phone={phone} />
               )}
             </InboxFileSourceProvider>
           )}

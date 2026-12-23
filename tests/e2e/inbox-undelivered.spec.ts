@@ -490,3 +490,79 @@ test('several waiting (approval "inbox-send-all"): one line counts them, Take ba
   await expect(pane.locator('[data-delivery="delivered"]').last()).toContainText(/Delivered to Claude Code, .+ · 3 messages together/);
   await shot(page, '11-several-delivered');
 });
+
+test('Take back on a thread\'s first message closes the thread it deleted: the words are back in a draft, and no "not in the Inbox" is left', async () => {
+  const { page } = world;
+  const words = 'Pack the van for the offsite';
+  const a = await agent();
+  const seen = await a.send({ project_path: world.billing, subject: 'Billing notes', body: 'The billing notes are written.' }, { wakes: true });
+  const session = await sessionOf(seen.thread_id);
+  world.connections.push(new Connection(session, world.billing, { busy: true, sendNow: true }));
+  await page.clock.setFixedTime(new Date());
+  await page.goto(world.url);
+  await page.reload();
+  await page.getByRole('button', { name: /^New message/ }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'New message' });
+  await dialog.locator('[data-compose-to]').first().click();
+  await page.locator(`[data-compose-session="${session}"]`).click();
+  await dialog.locator('textarea').first().fill(words);
+  await dialog.locator('[data-compose-send]').click();
+  await expect(dialog).toBeHidden();
+  const row = page.locator('[data-row]', { hasText: words });
+  await row.click();
+  const pane = page.locator('section.ib-pane');
+  await pane.getByRole('button', { name: 'Take back', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Draft' }).getByRole('textbox', { name: 'Message' })).toHaveValue(words);
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText('This thread is not in the Inbox')).toHaveCount(0);
+  expect(new URL(page.url()).hash).not.toContain('thread=');
+  await shot(page, '12-first-taken-back');
+  await page.reload();
+  await expect(page.locator('[data-row]').first()).toBeVisible();
+  await expect(page.getByText('This thread is not in the Inbox')).toHaveCount(0);
+});
+
+test('a thread deleted elsewhere while it is open says so at once, offers no Reply, and keeps the words typed', async () => {
+  const { page } = world;
+  const a = await agent();
+  const sent = await a.send({ project_path: world.billing, subject: 'Van list', body: `The van list is ready.\n\n:::question\nPack the chairs too?\n- [ ] Yes\n- [ ] No\n:::` }, { wakes: true });
+  const other = await a.send({ project_path: world.billing, subject: 'Chair count', body: 'There are twelve chairs.' }, { wakes: true });
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
+  await page.reload();
+  const pane = page.locator('section.ib-pane');
+  await pane.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+  const typed = `Also pack the folding chairs and\n${'x'.repeat(400)}\n${Array.from({ length: 120 }, (_, n) => `chair ${n + 1}`).join('\n')}\nthe last chair`;
+  await pane.getByRole('textbox', { name: 'Reply to Claude Code' }).fill(typed);
+  const api = `http://127.0.0.1:${registry().port}`;
+  const remove = async (threadId: string) => {
+    const session = ((await (await fetch(`${api}/api/inbox/threads`)).json()) as { serverSession: string }).serverSession;
+    const response = await fetch(`${api}/api/inbox/threads/${threadId}/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession: session }) });
+    expect(response.status, await response.text()).toBe(200);
+  };
+  // Another thread's deletion leaves this one as it is.
+  await remove(other.thread_id);
+  await expect(page.locator('[data-row]', { hasText: 'Chair count' })).toHaveCount(0);
+  await expect(pane.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue(typed);
+  await expect(pane.getByRole('radio', { disabled: false })).toHaveCount(2);
+  await remove(sent.thread_id);
+  await expect(pane.getByText('This thread is not in the Inbox. It may have been deleted.')).toBeVisible();
+  await expect(pane.locator('[data-gone-words]')).toContainText('Also pack the folding chairs and');
+  await expect(pane.getByRole('button', { name: /^(Reply|Send|Take back)$/ })).toHaveCount(0);
+  await pane.getByRole('button', { name: /^More: / }).first().click();
+  await expect(page.getByRole('menuitem').first()).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^(Reply|Take back)/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(pane.getByRole('radio', { disabled: false })).toHaveCount(0);
+  const words = pane.locator('[data-gone-words] > div').last();
+  for (const size of [{ width: 390, height: 844 }, { width: 1900, height: 1000 }]) {
+    await page.setViewportSize(size);
+    await expect(pane.getByText('This thread is not in the Inbox. It may have been deleted.')).toBeInViewport({ ratio: 1 });
+    await expect(words).toBeInViewport({ ratio: 1 });
+    expect(await words.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await words.hover();
+    await page.mouse.wheel(0, 20_000);
+    await expect.poll(() => words.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+    await shot(page, `13-deleted-while-open-${size.width}`);
+    await words.evaluate((el) => el.scrollTo(0, 0));
+  }
+});

@@ -1,0 +1,62 @@
+/* The sidebar's foot bar (components/Sidebar.tsx, `settings`): Settings, the wide target at the left, then Usage, "?" and
+   light/dark at the right, 32 px targets in a 44 px row. Narrower than the default sidebar the icons close up to 28 px
+   targets 4 px apart (the gap plus a margin: the row is the container and cannot restyle itself); only where the whole
+   word still cannot fit is it hidden (its glyph and tip stay), never cut. The queries' em is the word's size, so they
+   follow the text size. A phone's sheet keeps its own 44 px row (inbox.css). */
+.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) { container: ib-setbar / inline-size; font-size: var(--ib-fs-14, 14px); display: flex; align-items: center; gap: 2px; height: 44px; margin-top: 4px; }
+.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { flex: 1 1 auto; width: auto; min-width: 0; height: 36px; padding-right: 9px; }
+.pn-inbox .ib-setrow > .ib-nav > svg { flex: none; }
+.pn-inbox .ib-setrow-l { flex: none; white-space: nowrap; }
+.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { position: static; transform: none; flex: none; width: 32px; height: 32px; }
+/* The "?" trigger stays positioned so its What's new dot anchors to the button, not the row. */
+.pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) .ib-help-tg { position: relative; top: auto; right: auto; }
+@container ib-setbar (max-width: 209.5px) {
+  .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) > .ib-nav { padding-right: 5px; }
+  .pn-inbox .ib-setrow[data-bar]:not([data-sheet-foot]) :is(.ib-keys-tg, .ib-theme-tg, .ib-usage-tg) { width: 28px; margin-left: 2px; }
+}
+/* 138 px: the glyph and its gaps (34), the gap to "?" (9), three 28 px targets 4 px apart (92) and 3 px to spare. */
+@container ib-setbar (max-width: calc(137.5px + 4em)) {
+  .pn-inbox .ib-setrow[data-keys][data-theme]:has(.ib-usage-tg) .ib-setrow-l { display: none; }
+}
+.pn-inbox .ib-usage-tg { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ib-r8-s, 6px); color: var(--muted-foreground); }
+.pn-inbox .ib-usage-tg:focus-visible { outline-offset: 0; }
+@media (hover: hover) {
+  .pn-inbox .ib-usage-tg:hover { background: var(--ib-side-menu-s, var(--muted)); color: var(--foreground); }
+}
+.pn-inbox .ib-usage-tg.ib-on { color: var(--foreground); }
+.pn-inbox .ib-sb-sheet-in .ib-setrow .ib-usage-tg { flex: none; width: 44px; height: 44px; border-radius: 10px; }
+.pn-inbox .ib-sb-sheet-in .ib-setrow .ib-usage-tg { margin-left: auto; }
+.pn-inbox .ib-sb-sheet-in .ib-setrow .ib-usage-tg ~ .ib-theme-tg, .pn-inbox .ib-sb-sheet-in .ib-setrow .ib-usage-tg ~ .ib-help-tg { margin-left: 0; }
+
+/* The icon: a faint track and the part used in the foreground; the warning colour from 90%. Dashed: nothing known. */
+.ib-ug { overflow: visible; }
+.pn-inbox .ib-sb-sheet-in .ib-ug { width: 20px; height: 20px; }
+.ib-ug-track { stroke: currentColor; opacity: .3; }
+.ib-ug-fill { stroke: var(--foreground); opacity: .86; }
+.ib-ug-dot { fill: currentColor; stroke: none; }
+.ib-usage-tg[data-high] .ib-ug-fill { stroke: var(--ib-usage-heat); opacity: 1; }
+.ib-usage-tg[data-high] .ib-ug-dot { fill: var(--ib-usage-heat); }
+.ib-usage-tg:not([data-usage-pct]) .ib-ug-track { stroke-dasharray: 5 5; stroke-linecap: butt; opacity: .7; }
+.ib-usage-tg[data-setup] { color: var(--primary); }
+
+/* The panel (inside the app's tooltip): one block per account, a line per limit. */
+.ib-up { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: flex; flex-direction: column; width: 320px; max-width: calc(100vw - 24px); padding: 6px 4px 4px; white-space: normal; font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.ib-up-head { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 6px; }
+.ib-up-head > strong { color: var(--popover-foreground); font-weight: 600; font-size: var(--ib-fs-13, 13px); }
+.ib-up-acct { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-top: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
+.ib-up-acct[data-stale] { opacity: .6; }
+.ib-up-who { display: flex; align-items: center; gap: 6px; min-width: 0; padding-bottom: 2px; }
+.ib-up-who > strong { color: var(--popover-foreground); font-weight: 550; white-space: nowrap; }
+.ib-up-name { margin-left: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ib-up-side { margin-left: auto; padding-left: 8px; white-space: nowrap; }
+.ib-up-limit { display: grid; grid-template-columns: minmax(0, 1fr) 52px 36px 96px; align-items: center; column-gap: 8px; padding-left: 22px; }
+.ib-up-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-up-track { position: relative; height: 3px; border-radius: 2px; overflow: hidden; background: color-mix(in oklab, var(--foreground) 14%, transparent); }
+.ib-up-track > i { position: absolute; inset: 0; transform-origin: left; border-radius: inherit; background: color-mix(in oklab, var(--foreground) 72%, transparent); }
+.ib-up-pct { text-align: right; color: var(--popover-foreground); }
+.ib-up-reset { text-align: right; white-space: nowrap; }
+.ib-up-limit[data-hot] .ib-up-track > i { background: var(--ib-usage-heat); }
+.ib-up-limit[data-hot] .ib-up-pct { color: var(--ib-usage-heat); font-weight: 600; }
+.ib-up-note { display: block; padding: 2px 0 0 22px; }
+.ib-up > .ib-up-note { padding: 0 0 4px; }
+.ib-up-foot { padding-top: 6px; border-top: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }

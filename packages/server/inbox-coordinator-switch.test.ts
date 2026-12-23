@@ -28,6 +28,8 @@ import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { agentAuthor } from "./inbox-mcp-read";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

@@ -36,14 +36,17 @@
  *    its words' first line means T3 took it; its absence, that it may go
  *    again.
  *
- * Not on Windows: there `t3.cmd` goes through cmd.exe, which this build does
- * not trust with the text; a reply waits for a grant or the agent's read.
+ * On Windows the program `t3.cmd` starts runs directly, never through cmd.exe, which would read the text again
+ * (inbox-windows-app-cli.ts); a `t3.cmd` of another shape is not used.
  */
 
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { inboxT3ClaimName } from "@plannotator/shared/inbox/claims";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
+import { appCliOf, type AppCli } from "./inbox-windows-app-cli";
+import { envPathOf } from "./env-path";
+import { syncSection } from "./inbox-perf";
 
 /** One `t3 thread` call may take this long. */
 export const INBOX_T3_SEND_TIMEOUT_MS = 30_000;
@@ -69,6 +72,7 @@ const T3_THREAD_GONE = /^Thread .+ (was not found|is no longer available)\.$/;
 
 /** The variables the `t3` command gets from this process: nothing that names an agent, a session or a token. */
 const T3_ENV_KEYS = ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES"];
+const T3_WINDOWS_ENV_KEYS = ["USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT"];
 
 export type T3LocalSend =
   /** T3 took it: a new turn now, or queued behind the running one. */
@@ -89,7 +93,8 @@ export type T3LocalSend =
  */
 export interface T3Route {
   route: "mod" | "t3_send" | "grant" | "waiting";
-  agent: "claude" | "codex";
+  /** `claude`: the Claude Code mod took it; `t3`: the T3 wake (a thread filed as its T3 thread, whichever agent T3 runs there); `codex`: the Codex wake (a Codex thread T3 runs). */
+  agent: "claude" | "t3" | "codex";
   /** The Inbox's thread and the reply's id. */
   thread: string;
   reply: string;
@@ -100,7 +105,7 @@ export interface T3Route {
 export type T3ReadBack = "present" | "absent" | "gone" | "unknown";
 
 export interface T3Local {
-  /** Whether T3's `t3` command is on this machine and can be used (never on Windows; a test run's only in a scratch home). */
+  /** Whether T3's `t3` command is on this machine and can be used (a test run's only in a scratch home). */
   installed(): boolean;
   /** Whether a T3 server runs for this home now. */
   running(): boolean;
@@ -142,12 +147,22 @@ export function t3CommandOf(environment: AgentEnvironment): string | null {
   return environment.which("t3");
 }
 
+export function t3CallOf(environment: AgentEnvironment, command: string): AppCli {
+  const cli = appCliOf(command, environment.platform, environment.which) ?? { argv: [command], env: {} };
+  return { argv: cli.argv, env: { ...t3ChildEnv(environment), ...cli.env } };
+}
+
 /** The env a `t3` call gets: only T3_ENV_KEYS from `environment`, and T3's home. Never an agent's, a session's or a token's name. */
 export function t3ChildEnv(environment: AgentEnvironment): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of T3_ENV_KEYS) {
     const value = environment.env[key];
     if (value !== undefined) env[key] = value;
+  }
+  if (environment.platform === "win32") {
+    for (const [key, value] of Object.entries(environment.env)) if (value !== undefined && T3_WINDOWS_ENV_KEYS.includes(key.toUpperCase())) env[key] = value;
+    const path = envPathOf(environment.env, environment.platform);
+    if (path !== undefined) env.PATH = path;
   }
   env.T3CODE_HOME = t3HomeOf(environment);
   return env;
@@ -242,6 +257,17 @@ export function t3ReadBackOf(json: string, marker: string): "present" | "absent"
   return messages.length >= READ_BACK_MESSAGES ? "unknown" : "absent";
 }
 
+/**
+ * The `t3` command the Inbox may run for this environment, or null (`T3Local.installed`). A test run reads agent
+ * files only in a scratch home (never the person's real ~/.t3), and takes only a `t3` in a temp folder too (never one
+ * a real T3CODE_HOME or PATH names), as the T3 launch host's. Files and PATH only: nothing is run.
+ */
+export function t3UsableCommandOf(environment: AgentEnvironment): string | null {
+  if (!agentHomeAllowed(environment)) return null;
+  const command = t3CommandOf(environment);
+  return command && appCliOf(command, environment.platform, environment.which) && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
+}
+
 export function createT3Local(options: {
   environment: AgentEnvironment;
   now?: () => number;
@@ -254,19 +280,14 @@ export function createT3Local(options: {
   const home = () => t3HomeOf(environment);
   // A test run reads agent files only in a scratch home (never the person's real ~/.t3).
   const allowed = () => agentHomeAllowed(environment);
-  // In a test run, only a `t3` in a temp folder too (never one a real T3CODE_HOME or PATH names), as the T3 launch host's.
-  const launcher = (): string | null => {
-    const command = t3CommandOf(environment);
-    return command && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
-  };
-  const installed = () => environment.platform !== "win32" && allowed() && launcher() !== null;
+  const launcher = (): string | null => t3UsableCommandOf(environment);
+  const installed = () => launcher() !== null;
   const server = () => (installed() ? t3ServerOf(home()) : null);
   const running = () => server() !== null;
   const settled = () => {
     const up = server();
     return up !== null && Date.now() - up.startedAt >= (options.settleMs ?? INBOX_T3_SETTLE_MS);
   };
-  const childEnv = (): Record<string, string> => t3ChildEnv(environment);
 
   /** What waits for T3 to run, and for it to stop: one probe looks for both. */
   const waiting = new Set<() => void>();
@@ -284,14 +305,15 @@ export function createT3Local(options: {
   };
   const probeSoon = () => {
     if (probe) return;
-    probe = setInterval(look, options.probeMs ?? INBOX_T3_PROBE_MS);
+    probe = setInterval(() => syncSection("timer:t3-probe", look), options.probeMs ?? INBOX_T3_PROBE_MS);
     (probe as { unref?: () => void }).unref?.();
   };
 
   const run = async (args: string[], extra: { signal?: AbortSignal; stdin?: string; outputCap?: number } = {}) => {
-    const result = await environment.run([launcher() ?? t3LauncherOf(environment), "thread", ...args], {
+    const call = t3CallOf(environment, launcher() ?? t3LauncherOf(environment));
+    const result = await environment.run([...call.argv, "thread", ...args], {
       timeoutMs: options.sendTimeoutMs ?? INBOX_T3_SEND_TIMEOUT_MS,
-      env: childEnv(),
+      env: call.env,
       cleanEnv: true,
       ...extra,
     });
@@ -384,7 +406,7 @@ export interface T3Claims {
 
 export function createT3Claims(root: string, now: () => number = Date.now): T3Claims {
   // A session id is opaque and may be long: two T3 threads must never share a folder.
-  const dirOf = (itemId: string, session: string) => join(root, `${itemId}.${createHash("sha256").update(session).digest("hex").slice(0, 32)}`);
+  const dirOf = (itemId: string, session: string) => join(root, inboxT3ClaimName(itemId, session));
   return {
     has: (itemId, session) => existsSync(dirOf(itemId, session)),
     madeAt: (itemId, session) => {

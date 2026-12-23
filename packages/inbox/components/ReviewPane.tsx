@@ -73,6 +73,7 @@ import { InboxApiError, inboxApi } from '../api';
 import type { MachineView, OutboxView } from '@plannotator/core/inbox-wire-models';
 import { heldViewed } from '../guide/heldViewed';
 import { useViewedTicks } from '../guide/useViewedTicks';
+import { withReviewTies } from '../thread/reviewTies';
 import { ownerSwitch, readsServedFor, useLinkedReadsRev } from '../linkedReads';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { outboxLine } from '../machines';
@@ -260,6 +261,8 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
   const [reveal, setReveal] = useState<{ path: string; token: number } | null>(null);
   // A jump to a chapter unfolds it (GuideView), also a chapter with no file to reveal.
   const [chapterJump, setChapterJump] = useState<{ index: number; token: number } | null>(null);
+  // J past the last open file and K before the first unfold a folded chapter through it (ReviewKeys).
+  const openChapter = useCallback((index: number) => setChapterJump((was) => ({ index, token: (was?.token ?? 0) + 1 })), []);
   const [current, setCurrent] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -285,7 +288,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
     if (!folded) setSheet(false);
   }, [folded]);
   // The PR page's Details, when this thread was handed one PR: one thing over the code at a time.
-  const pullDetails = useThreadPullDetails(thread, postKey ? postPull : undefined, () => setSheet(false));
+  const pullDetails = useThreadPullDetails(withReviewTies(thread, codeReview), postKey ? postPull : undefined, () => setSheet(false));
   useEffect(() => {
     if (sheet) pullDetails.shut();
   }, [sheet]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -972,7 +975,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
             // The reader is a chunk loaded on first use: one that cannot arrive says so here (ReaderPart).
             <div ref={contentRef}>
             <ReaderPart diff={snapshot.review.rawPatch} images={images}>
-              <ReviewKeysHere diff={snapshot.review.rawPatch} viewed={!!viewedProp} />
+              <ReviewKeysHere diff={snapshot.review.rawPatch} viewed={!!viewedProp} onOpenChapter={openChapter} />
               <OpenInCodeSpans scope={{ thread: thread.thread_id, message: message.id }} on={codeReview}>
               <ContextNotesProvider api={noteRows.api}>
               <GuideReader

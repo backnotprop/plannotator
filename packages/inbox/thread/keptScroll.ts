@@ -10,6 +10,8 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 export function useKeptScroll(bodyRef: RefObject<HTMLElement | null>, away: boolean, threadId = '') {
   const kept = useRef({ threadId, top: 0 });
   const was = useRef(away);
+  // Read as it leaves, before the commit hides it: the scroll event of a scroll set just before comes a frame late.
+  if (away && !was.current && bodyRef.current && bodyRef.current.clientHeight > 0 && kept.current.threadId === threadId) kept.current.top = bodyRef.current.scrollTop;
   useLayoutEffect(() => {
     if (was.current === away) return;
     was.current = away;

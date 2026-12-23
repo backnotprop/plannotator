@@ -131,10 +131,28 @@ async function headerBlankDrags(on: Page, selector: string): Promise<boolean> {
   });
 }
 
-/** Whether the band above a layer drags, right of the window's buttons. */
-async function bandDrags(on: Page): Promise<boolean> {
+/** Whether the band above a layer drags, right of the window's buttons (or of what else holds the band's left). */
+async function bandDrags(on: Page, from = W): Promise<boolean> {
   await installDragAt(on);
-  return on.evaluate(([x, y]) => (window as unknown as { dragAt: (x: number, y: number) => boolean }).dragAt(x!, y!), [W + 40, H / 2]);
+  return on.evaluate(([x, y]) => (window as unknown as { dragAt: (x: number, y: number) => boolean }).dragAt(x!, y!), [from + 40, H / 2]);
+}
+
+/** The window strip's right edge while a pointer reaches its sidebar button; null while a layer hides or covers it. */
+const stripRight = (on: Page) =>
+  on.locator('[data-window-strip]').evaluate((el) => {
+    const trigger = el.querySelector('.ib-sb-trigger')!.getBoundingClientRect();
+    const hit = document.elementFromPoint(trigger.left + trigger.width / 2, trigger.top + trigger.height / 2);
+    return hit && el.contains(hit) ? el.getBoundingClientRect().right : null;
+  });
+
+/** Whether Tab, from wherever focus is, lands on a window strip button within a full lap of the page's controls. */
+async function tabReachesStrip(on: Page): Promise<boolean> {
+  const laps = await on.evaluate(() => document.querySelectorAll('button, a[href], input, textarea, select, [tabindex]').length + 2);
+  for (let i = 0; i < Math.min(laps, 120); i += 1) {
+    await on.keyboard.press('Tab');
+    if (await on.evaluate(() => !!document.activeElement?.closest('[data-window-strip]'))) return true;
+  }
+  return false;
 }
 
 /** Nothing in the page asks to drag, and the band does not exist. */
@@ -202,23 +220,24 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 60 px, as `.ib-lhead` below.
+  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 46 px, as `.ib-lhead` below.
   expect((await boxOf(page, '.ib-dh')).top).toBe(0);
-  expect((await boxOf(page, '.ib-dh')).height).toBe(60);
+  expect((await boxOf(page, '.ib-dh')).height).toBe(46);
   await openRoute(page, world, '#whats-new=');
-  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(60);
+  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(46);
   await openRoute(page, world, '');
-  expect(await top(page, '.ib-brand')).toBe(14);
-  expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
+  // The sidebar's heading sits under the window strip.
+  expect(await top(page, '.ib-brand')).toBe(46);
+  expect((await boxOf(page, '.ib-lhead')).height).toBe(46);
   await nothingDrags(page);
 
-  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
-  expect(await contentInset(page, '.ib-lhead')).toBe(13);
+  // No toggle in the head (the window strip has it): the title leads 22 px in.
+  expect(await contentInset(page, '.ib-lhead')).toBe(22);
 
   await openRoute(page, world, '', 'collapsed');
-  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
-  expect(await contentInset(page, '.ib-lhead')).toBe(13);
-  expect(await top(page, '.ib-peek-strip')).toBe(0);
+  // Closed, the title leads after the strip, on the heads' shared edge; the peek's hover strip starts under it.
+  expect(await firstContentLeft(page, '.ib-lhead')).toBe(112);
+  expect(await top(page, '.ib-peek-strip')).toBe(46);
   await nothingDrags(page);
 
   await openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`);
@@ -264,8 +283,9 @@ test('the sidebar collapsed: the header at the left edge clears the width and it
   expect(dragging).toEqual([]);
   await shot(page, 'sidebar-collapsed');
 
-  // A real press on the toggle, where the buttons would have covered it without the hook.
-  const toggle = page.locator('.ib-lhead .ib-sb-trigger');
+  // A real press on the window strip's toggle, past the buttons.
+  const toggle = page.locator('[data-window-strip] .ib-sb-trigger');
+  expect((await toggle.boundingBox())!.x).toBeGreaterThanOrEqual(W);
   const box = (await toggle.boundingBox())!;
   const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('.ib-sb-trigger') !== null, [box.x + box.width / 2, box.y + box.height / 2]);
   expect(hit).toBe(true);
@@ -347,13 +367,17 @@ test('the other pages: the header at the left edge clears the width, its control
 });
 
 test('full-window layers clear the height, their controls click and their band drags', async () => {
-  const layers: { name: string; open: () => Promise<void>; first: string }[] = [
-    { name: 'full-screen-file', open: () => openFullScreenFile(page, world, world.picture), first: '.ib-view.ib-full .ib-vbody' },
-    { name: 'settings', open: () => openRoute(page, world, '#settings', 'collapsed'), first: '.ib-sback' },
-    { name: 'settings-sidebar-open', open: () => openRoute(page, world, '#settings', 'open'), first: '.ib-sback' },
-    { name: 'pr-page', open: () => openRoute(page, world, '#reviews&stack=none&layer=none', 'collapsed'), first: '.ib-prreview .ib-vhead' },
-    { name: 'guided-review', open: () => openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`), first: '.ib-viewer .ib-vhead' },
-    { name: 'code-review', open: () => openRoute(page, world, `#thread=${world.review.thread}&guide=${world.review.message}`, 'collapsed'), first: '.ib-review .ib-vhead' },
+  // A full-screen file, a guided review and a code review hide the strip (the reviews have their own back and close);
+  // the other layers keep it (its sidebar button and Back), and the band starts past it.
+  const guided = { thread: `#thread=${world.thread}`, layer: `#thread=${world.thread}&guide=${world.guide}`, sidebar: 'open' as const };
+  const code = { thread: `#thread=${world.review.thread}`, layer: `#thread=${world.review.thread}&guide=${world.review.message}`, sidebar: 'collapsed' as const };
+  const layers: { name: string; open: () => Promise<void>; first: string; strip: boolean; review?: typeof guided | typeof code }[] = [
+    { name: 'full-screen-file', open: () => openFullScreenFile(page, world, world.picture), first: '.ib-view.ib-full .ib-vbody', strip: false },
+    { name: 'settings', open: () => openRoute(page, world, '#settings', 'collapsed'), first: '.ib-sback', strip: true },
+    { name: 'settings-sidebar-open', open: () => openRoute(page, world, '#settings', 'open'), first: '.ib-sback', strip: true },
+    { name: 'pr-page', open: () => openRoute(page, world, '#reviews&stack=none&layer=none', 'collapsed'), first: '.ib-prreview .ib-vhead', strip: true },
+    { name: 'guided-review', open: () => openRoute(page, world, guided.layer, guided.sidebar), first: '.ib-viewer .ib-vhead', strip: false, review: guided },
+    { name: 'code-review', open: () => openRoute(page, world, code.layer, code.sidebar), first: '.ib-review .ib-vhead', strip: false, review: code },
   ];
   for (const layer of layers) {
     await test.step(layer.name, async () => {
@@ -361,12 +385,56 @@ test('full-window layers clear the height, their controls click and their band d
       await page.locator(layer.first).first().waitFor();
       await setControls(page);
       expect(await top(page, layer.first), layer.name).toBeGreaterThanOrEqual(H);
-      expect(await bandDrags(page), layer.name).toBe(true);
+      const right = await stripRight(page);
+      expect(right !== null, layer.name).toBe(layer.strip);
+      await expect(page.locator('[data-window-strip]'), layer.name).toHaveCSS('visibility', layer.strip ? 'visible' : 'hidden');
+      expect(await bandDrags(page, Math.max(W, right ?? 0)), layer.name).toBe(true);
       const { reached, dragging } = await controlsThatDrag(page);
       expect(reached, layer.name).toBeGreaterThan(0);
       expect(dragging, layer.name).toEqual([]);
       await shot(page, layer.name);
+      if (!layer.strip) expect(await tabReachesStrip(page), layer.name).toBe(false);
+      if (layer.review) await ownBackAndClose(layer.review, layer.first, layer.name);
+      if (right === null) return;
+      const sidebar = page.locator('.ib-sb');
+      const before = await sidebar.getAttribute('data-state');
+      await page.locator('[data-window-strip] .ib-sb-trigger').click({ timeout: 10_000 });
+      await expect(sidebar, layer.name).not.toHaveAttribute('data-state', before!);
+      await expect(page.locator(layer.first).first(), layer.name).toBeVisible();
+      await page.locator('[data-window-strip] [aria-label="Back"]').click({ timeout: 10_000 });
+      await expect(page.locator(layer.first), layer.name).toHaveCount(0);
     });
+  }
+  // From the thread, focus parked on the strip: the layer hides it, and each way out shows it again. By key (its Back,
+  // Escape) focus lands in the thread where the browser's Back puts it (traverseFocus.ts); by pointer (its Back, its
+  // close) it goes back to the strip button it was on when the review opened.
+  async function ownBackAndClose(review: typeof guided | typeof code, first: string, name: string): Promise<void> {
+    const strip = page.locator('[data-window-strip]');
+    for (const shut of ['back-key', 'escape', 'back-click', 'close-click'] as const) {
+      await openRoute(page, world, review.thread, review.sidebar);
+      await page.locator('[data-window-strip] .ib-sb-trigger').focus();
+      await page.evaluate((to) => { window.location.hash = to; }, review.layer);
+      await page.locator(first).first().waitFor();
+      await expect(strip, `${name} ${shut}`).toHaveCSS('visibility', 'hidden');
+      expect(await tabReachesStrip(page), `${name} ${shut}`).toBe(false);
+      // The probe's last Tab can rest on "Skip to the list", drawn over the review's Back: each way out starts from no key focus.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      const back = page.locator('.ib-review .ib-vhead .ib-back[aria-label="Thread"]');
+      if (shut === 'back-key') {
+        await back.focus();
+        await page.keyboard.press('Enter');
+      } else if (shut === 'escape') {
+        // From inside the review (the strip it was on is hidden).
+        await back.focus();
+        await page.keyboard.press('Escape');
+      }
+      else if (shut === 'back-click') await back.click({ timeout: 10_000 });
+      else await page.locator('.ib-review [aria-label="Close the review"]').click({ timeout: 10_000 });
+      await expect(page.locator(first), `${name} ${shut}`).toHaveCount(0);
+      await expect(strip, `${name} ${shut}`).toHaveCSS('visibility', 'visible');
+      if (shut === 'back-click' || shut === 'close-click') await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return at?.closest('[data-window-strip] .ib-sb-trigger') ? 'strip' : `${at?.tagName}.${at?.className} ${at?.getAttribute('aria-label') ?? ''}`; }), `${name} ${shut}`).toBe('strip');
+      else await expect.poll(() => page.evaluate(() => { const at = document.activeElement as HTMLElement | null; return !!at && at !== document.body && at.checkVisibility() && !at.closest('.ib-review, [data-window-strip]'); }), `${name} ${shut}`).toBe(true);
+    }
   }
   // The header of a layer drags on its own blank space too.
   await openRoute(page, world, `#thread=${world.thread}&guide=${world.guide}`);
@@ -381,21 +449,23 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
     expect(await centerY(page), sidebar).toBe('23px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
-    expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);
-    expect((await boxOf(page, '.ib-lhead h1')).centre, sidebar).toBe(line);
+    // The head's 1 px rule can take half a pixel off its content, as below.
+    expect(Math.abs((await boxOf(page, '[data-window-strip] .ib-sb-trigger')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await boxOf(page, '.ib-lhead h1')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
     expect((await boxOf(page, '.ib-phead')).centre, sidebar).toBe(line);
     // The sidebar's first row starts where the buttons' room ends.
     if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(H);
   }
-  // A page whose head is its own comes up to the same line, and its toggle clears the buttons.
+  // A page whose head is its own comes up to the same line, and its lead clears the strip.
   for (const [hash, head] of [['#board', '.ib-bhead'], ['#whats-new=', '.ib-wn-bar'], ['#drafts', '.ib-dh']] as const) {
     await openRoute(page, world, hash, 'collapsed');
     await setControls(page);
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, head)).centre, hash).toBe(line);
     // A head's 1 px rule can take half a pixel off its content, as it does the thread toolbar's buttons.
-    expect(Math.abs((await boxOf(page, `${head} .ib-sb-trigger`)).centre - line), hash).toBeLessThanOrEqual(0.5);
-    expect(await page.locator(`${head} .ib-sb-trigger`).evaluate((el) => el.getBoundingClientRect().left), hash).toBeGreaterThanOrEqual(W);
+    expect(Math.abs((await boxOf(page, '[data-window-strip] .ib-sb-trigger')).centre - line), hash).toBeLessThanOrEqual(0.5);
+    expect(await page.locator('[data-window-strip] [aria-label="Forward"]').evaluate((el) => el.getBoundingClientRect().right), hash).toBeLessThanOrEqual(await firstContentLeft(page, head));
+    expect(await page.locator(`${head} .ib-sb-trigger`).count(), hash).toBe(0);
   }
 });
 

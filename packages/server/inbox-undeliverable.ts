@@ -10,18 +10,24 @@ import { parseInboxUndeliverable } from "@plannotator/shared/inbox/connection";
 const KEEP = 200;
 
 export function inboxUndeliverableNotes(log: (line: string) => void = (line) => process.stderr.write(`${line}\n`)) {
-  const said = new Map<string, string>();
-  return (session: string, value: unknown): void => {
-    const note = parseInboxUndeliverable(value);
-    if (!note) {
+  const said = new Map<string, { key: string; since: number }>();
+  const note = (session: string, value: unknown): void => {
+    const word = parseInboxUndeliverable(value);
+    if (!word) {
       said.delete(session);
       return;
     }
-    const key = `${note.id} ${note.reason}`;
-    if (said.get(session) === key) return;
+    const key = `${word.id} ${word.reason}`;
+    if (said.get(session)?.key === key) return;
     said.delete(session);
-    said.set(session, key);
+    said.set(session, { key, since: word.since });
     if (said.size > KEEP) said.delete(said.keys().next().value as string);
-    log(`Inbox: session ${session} has not delivered ${note.id} since ${new Date(note.since).toISOString()} (${note.reason}).`);
+    log(`Inbox: session ${session} has not delivered ${word.id} since ${new Date(word.since).toISOString()} (${word.reason}).`);
   };
+  /** Since when a session `is` accepts has not taken a message, as its connection last said; null: it says none. */
+  const since = (is: (session: string) => boolean): number | null => {
+    for (const [session, word] of said) if (is(session)) return word.since;
+    return null;
+  };
+  return { note, since };
 }

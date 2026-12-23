@@ -350,7 +350,7 @@ test.skipIf(!hasDom)('the peek opens a picture list, one row per message; it own
   expect(peek.querySelectorAll('[role="rowheader"]')[0]!.textContent).toMatch(/\d{1,2}:\d{2} [AP]M/);
   // The open file is ringed; images have thumbnails, other files type tiles; attached files a paperclip.
   expect(peek.querySelector('[aria-selected="true"]')!.getAttribute('data-peek-item')).toBe(shotA.id);
-  expect(peek.querySelector(`[data-peek-item="${shotA.id}"] img`)!.getAttribute('src')).toBe(`/api/inbox/attachments/${shotA.id}/image`);
+  expect(peek.querySelector(`[data-peek-item="${shotA.id}"] img`)!.getAttribute('src')).toBe(`/api/inbox/attachments/${shotA.id}/image?h=${'a'.repeat(64)}`);
   expect(peek.querySelector(`[data-peek-item="${spec.id}"]`)!.textContent).toContain('PDF');
   expect(peek.querySelectorAll('[data-peek-attached]')).toHaveLength(4);
   // The open file's cell has focus; ] does not step under the peek.

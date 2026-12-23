@@ -146,10 +146,10 @@ test('the window loads no clear rules: the store takes them from the presence, w
     .filter((chain) => chain)
     .map((chain) => chain!.map((f) => relative(root, f)).join(' -> '));
   expect(reached).toEqual([]);
-  // The walk is real: the store and the sidebar's entry load with the window; the presence that clears does not.
+  // The walk is real: the store and the sidebar's entry load with the window; the chunk's own parts do not.
   expect(graph.has(join(import.meta.dir, 'coordinatorStore.ts'))).toBe(true);
   expect(graph.has(join(import.meta.dir, 'CoordinatorNav.tsx'))).toBe(true);
-  expect(graph.has(join(import.meta.dir, 'PresenceLines.tsx'))).toBe(false);
+  expect(graph.has(join(import.meta.dir, 'CoordinatorParts.tsx'))).toBe(false);
 });
 
 test.skipIf(!hasDom)('an ordinary thread pane is drawn once: no coordinator clock, and a record change elsewhere does not draw it again', async () => {

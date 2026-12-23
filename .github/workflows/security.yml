@@ -1,16 +1,9 @@
 name: Security Scanning
 
+# No pull_request or push trigger: a PR and a merge to main start no run.
+# It runs weekly and by hand. It is not in the heavy run: a scanner's own
+# failure (a stale database, a failed download) would block releases.
 on:
-  pull_request:
-    branches:
-      - main
-    # The default three, plus ready_for_review: a draft PR is not scanned (the
-    # `changes` job reads it live and every scan skips); marking it ready scans
-    # its head, and every push after that is scanned. main is scanned on every push.
-    types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches:
-      - main
   schedule:
     - cron: "23 15 * * 6"
   workflow_dispatch:
@@ -279,17 +272,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in 1 2 3; do
-            if docker pull "$SEMGREP_IMAGE"; then
-              break
-            fi
-            if (( attempt == 3 )); then
-              echo 'Semgrep image pull failed after three attempts.' >&2
-              exit 1
-            fi
-            echo "Semgrep image pull failed; retrying (attempt $((attempt + 1))/3)." >&2
-            sleep $((attempt * 5))
-          done
+          # Docker Hub, then without the login GitHub's machines bring along (on 2026-12-16 Docker Hub refused it and
+          # every pull request's scan failed), then Google's mirror of Docker Hub. The digest pins the same image on each.
+          mirror="mirror.gcr.io/${SEMGREP_IMAGE%%:*}@${SEMGREP_IMAGE##*@}"
+          if docker pull "$SEMGREP_IMAGE"; then
+            :
+          elif DOCKER_CONFIG=$(mktemp -d) docker pull "$SEMGREP_IMAGE"; then
+            echo 'Pulled without the login.' >&2
+          elif DOCKER_CONFIG=$(mktemp -d) docker pull "$mirror"; then
+            echo 'Pulled from the mirror.' >&2
+            SEMGREP_IMAGE=$mirror
+            echo "SEMGREP_IMAGE=$mirror" >> "$GITHUB_ENV"
+          else
+            echo 'Semgrep image pull failed from Docker Hub and from the mirror.' >&2
+            exit 1
+          fi
 
           repo_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$SEMGREP_IMAGE")
           expected_digest=${SEMGREP_IMAGE##*@}

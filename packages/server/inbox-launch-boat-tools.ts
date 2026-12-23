@@ -28,7 +28,8 @@ import { inboxUploadAttachments, readInboxUpload, receiveInboxUpload } from "@pl
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
-import { BoatError, boatCall, boatMachine } from "./inbox-boat-machine";
+import { boatFolderSwap, boatPathInside, boatPathThere } from "./inbox-boat-paths";
+import { BoatError, boatCall, boatMachine, type BoatFetch } from "./inbox-boat-machine";
 import { BOAT_CHANNEL_LINE_MAX, boatChannels, type BoatCalls } from "./inbox-boat-process";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import type { BoatFiles } from "./inbox-launch-boat-files";
@@ -47,23 +48,42 @@ const PART = BOAT_CHANNEL_LINE_MAX - 200;
 const FILE_INLINE = 1024 * 1024;
 /** Answers kept per agent for a call sent again after its answer was lost. */
 const KEPT_ANSWERS = 64;
+/** A command of these tools on the machine is quick; one boat has not answered by then is asked again. */
+const COMMAND_S = 50;
+const COMMAND_MS = (COMMAND_S + 10) * 1000;
+/** An answer still being made after this long is said to be on its way, so the script waits for it (`SCRIPT`). */
+const WORKING_MS = 20_000;
+/** A file to or from the machine for one call, the largest the Inbox takes: well under the script's 15 minutes. */
+const FILE_MS = 10 * 60_000;
+/**
+ * What the agent hears when the Inbox did not answer its call (the script's error, plain words: no quote, percent sign
+ * or backslash).
+ */
+export const NO_ANSWER =
+  "The Inbox on the person's computer did not answer. That computer may be asleep, offline or restarting. This call may not have arrived: go on with your work and try it again later. Before you send a message again, check with read_thread that it is not there already.";
 
 /**
  * The MCP server on the machine (its one argument: the machine's home). It finds its channel (the `chan` FIFO of the
- * process its agent is: the pid files of inbox-boat-process.ts name the runners, and one of them is its ancestor),
+ * process its agent is: the runner of inbox-boat-process.ts is its ancestor and holds it open as fd 4, so a lost file
+ * does not matter; without /proc the pid files name the runners),
  * sends each line in base64 parts with the call's id (`<id> <n> <part>`, then `<id> . <count>`), waits for
- * `$ANSWERS/<id>` and prints it. A notification has no answer. A call still without one after 20 seconds is sent
- * again; the Inbox answers each id once.
+ * `$ANSWERS/<id>` and prints it. A notification has no answer. A call still without one is sent again every 20
+ * seconds; the Inbox answers each id once. After 90 seconds with no answer (15 minutes once `.working.<id>` says the
+ * Inbox has it), or at once when the call can't be sent, the agent gets `NO_ANSWER` as the call's error, instead of
+ * hanging until its own limit.
  */
 export const SCRIPT = `#!/bin/sh
 home="\${1:-$HOME}/.plannotator"; ans="$home/mcp"
 mkdir -p "$ans" || exit 1
 find "$ans" -type f ! -name '*.b64' -mmin +60 -delete 2>/dev/null
-chan=""; t=0
+chan=""; run=""; born=""; t=0
+# When the runner started: its number may be another process's one day.
+started() { sed 's/^.*) //' "/proc/$run/stat" 2>/dev/null | cut -d' ' -f20; }
 # Started in the same moment as its agent, it may be here before the agent's pid file is.
 while [ -z "$chan" ] && [ $t -lt 50 ]; do
   a=$$
   while [ -z "$chan" ] && [ -n "$a" ] && [ "$a" -gt 1 ]; do
+    [ -p "/proc/$a/fd/4" ] && grep -qa 'mkfifo "[$]d/chan"' "/proc/$a/cmdline" && { chan="/proc/$a/fd/4"; run=$a; born=$(started); break; }
     for f in "$home"/proc/*/pid; do
       [ -f "$f" ] || continue
       read -r p run < "$f" || continue
@@ -75,28 +95,78 @@ while [ -z "$chan" ] && [ $t -lt 50 ]; do
 done
 [ -n "$chan" ] || { echo "plannotator: no Inbox channel for this process" >&2; exit 1; }
 send() {
+  [ -p "$chan" ] && { [ -z "$born" ] || [ "$(started)" = "$born" ]; } || return 1
   n=0
   while IFS= read -r part; do
-    printf '\\036PLNB %s %s %s\\n' "$1" "$n" "$part" > "$chan" || return 1
+    printf '\\036PLNB %s %s %s\\n' "$1" "$n" "$part" 2>/dev/null > "$chan" || return 1
     n=$((n+1))
   done < "$ans/.$1.b64"
-  printf '\\036PLNB %s . %s\\n' "$1" "$n" > "$chan"
+  printf '\\036PLNB %s . %s\\n' "$1" "$n" 2>/dev/null > "$chan"
+}
+# The call $1 answered with the error.
+no() { out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "${NO_ANSWER}"; }
+# The JSON-RPC id of a message: its top-level "id", as it was written.
+rid() {
+  printf '%s' "$1" | awk 'BEGIN { q = sprintf("%c", 34); b = sprintf("%c", 92); w = sprintf(" %c%c%c", 9, 10, 13) }
+{ s = s $0 }
+END {
+  n = length(s); d = 0; i = 1
+  while (i <= n) {
+    c = substr(s, i, 1)
+    if (c == q) {
+      j = i + 1
+      while (j <= n && substr(s, j, 1) != q) j += substr(s, j, 1) == b ? 2 : 1
+      k = substr(s, i, j - i + 1); i = j + 1
+      if (d != 1 || k != q "id" q) continue
+      while (i <= n && index(w, substr(s, i, 1))) i++
+      if (substr(s, i, 1) != ":") continue
+      i++
+      while (i <= n && index(w, substr(s, i, 1))) i++
+      v = i
+      if (substr(s, i, 1) == q) {
+        j = i + 1
+        while (j <= n && substr(s, j, 1) != q) j += substr(s, j, 1) == b ? 2 : 1
+        print substr(s, v, j - v + 1)
+      } else {
+        while (i <= n && !index(w ",}", substr(s, i, 1))) i++
+        print substr(s, v, i - v)
+      }
+      exit
+    }
+    if (c == "{" || c == "[") d++
+    else if (c == "}" || c == "]") d--
+    i++
+  }
+  print "null"
+}'
+}
+out() {
+  until mkdir "$ans/.out.$$" 2>/dev/null; do sleep 0.01; done
+  "$@"
+  rmdir "$ans/.out.$$"
 }
 call() {
   id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')
   printf '%s' "$1" | base64 | tr -d '\\n' | fold -w ${PART} > "$ans/.$id.b64"; echo >> "$ans/.$id.b64"
-  send "$id"
+  send "$id"; sent=$?
   case "$1" in *'"method":"notifications/'*) rm -f "$ans/.$id.b64"; return 0;; esac
-  t=0
+  [ $sent -eq 0 ] || { rm -f "$ans/.$id.b64"; no "$1"; return 0; }
+  # t counts tenths of a second: sent again every 20 s; with no answer after 90 s (15 min once the Inbox said it is
+  # working on it, for a large file) the agent hears so, rather than waiting on its own limit (Claude Code's is 30 min).
+  t=0; again=\${PLANNOTATOR_BOAT_RESEND:-200}; r=$again
   until [ -f "$ans/$id" ]; do
-    if [ $t -lt 50 ]; then sleep 0.1; else sleep 1; t=$((t+9)); fi
-    t=$((t+1))
-    [ $((t % \${PLANNOTATOR_BOAT_RESEND:-200})) -eq 0 ] && send "$id"
+    if [ $t -lt 50 ]; then sleep 0.1; t=$((t+1)); else sleep 1; t=$((t+10)); fi
+    [ $t -ge $r ] && { send "$id"; r=$((t+again)); }
+    if [ -f "$ans/.working.$id" ]; then g=\${PLANNOTATOR_BOAT_WORKING:-9000}; else g=\${PLANNOTATOR_BOAT_GIVE_UP:-900}; fi
+    # An answer that came during the last wait is taken, not given up.
+    if [ $t -ge $g ] && [ ! -f "$ans/$id" ]; then
+      rm -f "$ans/.$id.b64" "$ans/.working.$id"
+      no "$1"
+      return 0
+    fi
   done
-  until mkdir "$ans/.out.$$" 2>/dev/null; do sleep 0.01; done
-  cat "$ans/$id"
-  rmdir "$ans/.out.$$"
-  rm -f "$ans/$id" "$ans/.$id.b64"
+  out cat "$ans/$id"
+  rm -f "$ans/$id" "$ans/.$id.b64" "$ans/.working.$id"
 }
 while IFS= read -r line || [ -n "$line" ]; do
   [ -n "$line" ] && call "$line" &
@@ -151,17 +221,11 @@ export interface LaunchBoatToolsOptions {
    */
   admit?: (body: unknown) => { body: unknown } | { refused: unknown };
   log?: (line: string) => void;
-}
-
-/** `from` as `to` in JSON text, as inbox-launch-boat.ts swaps folders: the folder itself or a path in it, never a sibling. */
-function folderSwap(from: string, to: string): (text: string) => string {
-  const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
-  const found = new RegExp(`${inJson(from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "g");
-  return (text) => text.replace(found, () => inJson(to));
+  /** How long a command may take, and an answer before it is said to be under way (tests: shorter). */
+  times?: { commandMs?: number; workingMs?: number; fileMs?: number };
 }
 
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
 
 interface Live {
   place: BoatPlace;
@@ -207,10 +271,21 @@ export function createLaunchBoatTools(options: LaunchBoatToolsOptions): LaunchBo
       live.waits.add(gone);
     });
 
+  // A request boat never answers (a connection that went dead) would hold its call, and every time it is sent again, for
+  // good: it is given up and asked again.
+  const timed: BoatFetch = (url, init) => calls.fetch(url, { ...init, signal: AbortSignal.timeout(options.times?.commandMs ?? COMMAND_MS) });
+  const fileMs = options.times?.fileMs ?? FILE_MS;
+  const fileTimed: BoatFetch = (url, init) => calls.fetch(url, { ...init, signal: AbortSignal.timeout(fileMs) });
+  /** The files an answer names, on their way to the machine (`options.files`, its own fetch): in their time, or an error. */
+  const inFileTime = <T>(work: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error("The files of this answer did not reach your machine in time; ask again.")), fileMs)));
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
+  };
   const run = async (machine: string, command: string, stdin?: string) => {
     for (let tries = 0; ; tries++) {
       try {
-        return await boatCall(calls.fetch, calls.key, "POST", `/sandboxes/${machine}/commands`, { command, ...(stdin !== undefined ? { stdin } : {}), timeoutSeconds: 120 });
+        return await boatCall(timed, calls.key, "POST", `/sandboxes/${machine}/commands`, { command, ...(stdin !== undefined ? { stdin } : {}), timeoutSeconds: COMMAND_S });
       } catch (error) {
         const refused = error instanceof BoatError && error.status < 500 && error.status !== 429;
         if (refused || tries >= RETRY_MS.length) throw error;
@@ -240,7 +315,7 @@ done`;
   /** A file's bytes from the machine, kept as an upload under `name`. */
   const take = async (machine: string, path: string, size: number, name: string, at: string): Promise<string> => {
     let bytes: Uint8Array;
-    if (size > FILE_INLINE) bytes = await boatMachine(machine, calls.key, calls.fetch).get(path);
+    if (size > FILE_INLINE) bytes = await boatMachine(machine, calls.key, fileTimed).get(path);
     else {
       const done = await run(machine, `base64 < ${quote(path)}`);
       if (done.exitCode !== 0) throw new InboxError("validation_error", `${path}: could not be read.`);
@@ -255,7 +330,8 @@ done`;
   };
 
   /** The machine's path for one here: the launch's folder is its folder there. */
-  const thereOf = (live: Live, path: string) => (inside(path, live.place.here) ? live.place.there + path.slice(live.place.here.length) : path);
+  const thereOf = (live: Live, path: string) => boatPathThere(path, live.place.here, live.place.there);
+  const toldOf = (live: Live, path: string) => (process.platform === "win32" ? thereOf(live, path) : path);
 
   /**
    * The attachments, read from the machine by the local rules (shared/inbox/attachments.ts `recordInboxAttachments`):
@@ -283,11 +359,11 @@ done`;
         throw new InboxError("validation_error", `${field}: ${message}`, { field });
       };
       const it = seen[k++];
-      if (!it || it.type === "n") return refuse(`${path}: no such file.`);
+      if (!it || it.type === "n") return refuse(`${toldOf(live, path)}: no such file.`);
       const realRefusal = inboxAttachmentNameRefusal(it.real);
       if (realRefusal) refuse(`${basename(path)} resolves to ${basename(it.real)}: ${realRefusal}`);
-      if (it.type === "d") refuse(`${path}: a folder. Attach the files in it, or a zip of them.`);
-      if (it.type !== "f") refuse(`${path}: not a regular file.`);
+      if (it.type === "d") refuse(`${toldOf(live, path)}: a folder. Attach the files in it, or a zip of them.`);
+      if (it.type !== "f") refuse(`${toldOf(live, path)}: not a regular file.`);
       if (it.size > INBOX_UPLOAD_MAX_BYTES) throw new InboxError("upload_too_large", `${field}: Not attached: a file is at most ${Math.round(INBOX_UPLOAD_MAX_BYTES / (1024 * 1024))} MB.`, { field });
       return it;
     });
@@ -300,7 +376,7 @@ done`;
     // Its answer names the file it sent, as a local agent's does; the record keeps the copy.
     attachments.forEach((attachment, index) => {
       const path = paths0[index];
-      if (path) named.set(attachment.path, path);
+      if (path) named.set(attachment.path, toldOf(live, path));
     });
     return attachments;
   };
@@ -337,7 +413,7 @@ done`;
     // Another project of the person's is open to it, as to an agent here. A path that is only its machine's is none.
     if (args.project_path !== undefined) {
       const path = typeof args.project_path === "string" ? resolve(folder, args.project_path) : null;
-      if (path === null || (!inside(path, folder) && !store.projectByRoot(path))) return `project_path: the Inbox has no project at ${String(args.project_path)}. You work in ${folder}; leave it out for that one.`;
+      if (path === null || (!boatPathInside(path, folder) && !store.projectByRoot(path))) return `project_path: the Inbox has no project at ${String(args.project_path)}. You work in ${folder}; leave it out for that one.`;
     }
     if (PROJECT_ONLY_TOOLS.has(name)) {
       args.project_path ??= folder;
@@ -414,7 +490,7 @@ done`;
     );
     let text = rpcLines(await res.text());
     for (const [copy, path] of named) text = text.replaceAll(JSON.stringify(copy).slice(1, -1), JSON.stringify(path).slice(1, -1));
-    return live.toThere(options.files ? await options.files(live.place.machine, text) : text);
+    return live.toThere(options.files ? await inFileTime(options.files(live.place.machine, text)) : text);
   };
 
   const put = async (live: Live, callId: string, text: string) => {
@@ -439,10 +515,13 @@ done`;
     // A turn that outlived its Inbox is heard again from where it began (inbox-launch-boat.ts `attach`).
     if (live.answered.has(callId)) return;
     live.busy.add(callId);
+    // A long one (a large file on its way) is said to be under way, so the agent's script waits for it.
+    const working = setTimeout(() => void run(live.place.machine, `mkdir -p "${ANSWERS}" && : > "${ANSWERS}/.working.${callId}"`).catch(() => {}), options.times?.workingMs ?? WORKING_MS);
     let text: string;
     try {
       text = await answer(live, callId, line);
     } catch (error) {
+      clearTimeout(working);
       live.busy.delete(callId);
       // The launch ended while it waited: nothing to answer.
       if (!lives.has(live.place.launchId)) return;
@@ -456,6 +535,7 @@ done`;
       })();
       text = id === null ? "" : `${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: error instanceof Error ? error.message : String(error) } })}\n`;
     }
+    clearTimeout(working);
     live.busy.delete(callId);
     live.done.set(callId, text);
     if (live.done.size > KEPT_ANSWERS) live.done.delete(live.done.keys().next().value!);
@@ -498,8 +578,7 @@ done`;
         done: lives.get(place.launchId)?.done ?? new Map(),
         answered: lives.get(place.launchId)?.answered ?? answeredBefore(place.dir),
         waits: new Set(),
-        toHere: folderSwap(place.there, place.here),
-        toThere: folderSwap(place.here, place.there),
+        ...boatFolderSwap(place.here, place.there),
       };
       live.unlisten = boatChannels.listen(calls.fetch, place.machine, (line) => heard(live, line));
       lives.set(place.launchId, live);

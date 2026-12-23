@@ -1,13 +1,12 @@
 /**
  * The list's own places for a dragged thread (approval "inbox-drag-threads", drag-system.html): Priority docked on the
- * list's top edge, Archive and Quiet on its bottom edge, and another row held for a moment (Combine). They show only
+ * list's top edge, Archive and Mark read on its bottom edge, and another row held for a moment (Combine). They show only
  * while a thread is carried (threadDrag.ts, the window's one thread drag), float over the list so nothing moves under
  * the pointer (fixed over the list column, drawn in the window's root beside the toast so a toast never covers them),
  * and each drop runs what the row menu already runs, with its toast and Undo:
  *
  *  - Priority: Add to Priority.
- *  - Quiet: Mark read ("Quiet" is not a flag; Mark read is what makes a row quiet). The warning Mark read asks before
- *    it sets questions aside still asks.
+ *  - Mark read (the place `quiet`): the warning it asks before it sets questions aside still asks.
  *
  * A place that takes the drop is its icon and name only (the owner, 2026-11-16: no description lines).
  *  - Archive: Archive. Red only while the pointer is over it.
@@ -54,7 +53,8 @@ export interface DropRules {
 export function edgePlaces(rows: readonly InboxListRow[], rules: DropRules): Record<EdgePlace, PlaceAnswer> {
   const many = rows.length > 1;
   const first = rows[0];
-  const priority = rows.filter((row) => rules.prioritizes(row) && priorityAction(row) === 'priority-add');
+  // An agent's item is no pin: the drop puts it at the top.
+  const priority = rows.filter((row) => rules.prioritizes(row) && priorityAction({ ...row, ranked: undefined }) === 'priority-add');
   const read = rules.canMarkRead ? rows.filter((row) => rules.drawn(row) !== 'archived' && offersRowMarkRead(row, rules.drawn(row))) : [];
   const archive = rows.filter((row) => row.resolved_at === null);
   // A place that takes the drop is its name alone (the owner, 2026-11-16: no description lines); Mark read's own
@@ -73,7 +73,7 @@ export function edgePlaces(rows: readonly InboxListRow[], rules: DropRules): Rec
         ? { answer: 'take', sub: '', rows: read }
         : {
             answer: rows.length ? 'refuse' : null,
-            sub: !first ? '' : rules.drawn(first) === 'archived' || inboxRowArchived(first) ? 'Archived: nothing to mark read' : first.section === 'quiet' ? 'Already in Quiet' : (first.read_at ?? null) !== null ? 'Already read' : 'Nothing waits on you here',
+            sub: !first ? '' : rules.drawn(first) === 'archived' || inboxRowArchived(first) ? 'Archived: nothing to mark read' : first.section === 'quiet' || (first.read_at ?? null) !== null ? 'Already read' : 'Nothing waits on you here',
             rows: [],
           },
     archive: archive.length ? { answer: 'take', sub: '', rows: archive } : { answer: rows.length ? 'refuse' : null, sub: 'Already archived', rows: [] },
@@ -83,15 +83,15 @@ export function edgePlaces(rows: readonly InboxListRow[], rules: DropRules): Rec
 const PLACES: { place: EdgePlace; edge: 'top' | 'bottom'; label: string; icon: IconName; what: string; action: RowMenuAction }[] = [
   { place: 'priority', edge: 'top', label: 'Priority', icon: 'toTop', what: 'Priority', action: 'priority-add' },
   { place: 'archive', edge: 'bottom', label: 'Archive', icon: 'archive', what: 'Archive', action: 'archive' },
-  { place: 'quiet', edge: 'bottom', label: 'Quiet', icon: 'checkCircle', what: 'Quiet', action: 'read' },
+  { place: 'quiet', edge: 'bottom', label: 'Mark read', icon: 'checkCircle', what: 'Mark read', action: 'read' },
 ];
 
 /** The rows' drag help (their `aria-describedby`, InboxList.tsx), with their `aria-roledescription` "draggable thread". */
 export const THREAD_DRAG_HELP_ID = 'ib-thread-drag-help';
 
-/** The drag help's words: only the places this list offers (Quiet where it marks read, Combine where it combines). */
+/** The drag help's words: only the places this list offers (Mark read where it marks read, Combine where it combines). */
 export function dragHelp(canMarkRead: boolean, combines: boolean): string {
-  const ways = ['to the reply box to mention it', 'to the top for Priority', canMarkRead ? 'to the bottom for Quiet or Archive' : 'to the bottom for Archive'];
+  const ways = ['to the reply box to mention it', 'to the top for Priority', canMarkRead ? 'to the bottom for Mark read or Archive' : 'to the bottom for Archive'];
   if (combines) ways.push('hold over another thread to combine');
   return `Drag ${ways.slice(0, -1).join(', ')}, or ${ways.at(-1)}. Or open the menu with Shift F10.`;
 }

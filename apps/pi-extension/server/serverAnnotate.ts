@@ -33,10 +33,9 @@ import { ANNOTATE_LIVE_VERSION_PATH, annotateLiveVersionFilePath, saveAnnotateLi
 import { annotateVscodeDiffFiles } from "../generated/annotate-vscode-diff.ts";
 import { openEditorDiff } from "./ide.ts";
 import { htmlDiff } from "../generated/html-diff.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision, type FeedbackSurface } from "../generated/feedback-archive.ts";
-import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
 import { getAnnotateFileFeedbackTemplate, getAnnotateMessageFeedbackTemplate } from "../generated/prompts.ts";
 import {
 	disabledSourceSave,
@@ -382,12 +381,9 @@ export async function startAnnotateServer(options: {
 	const bundleRoot = bundleFiles ? annotateBundleRoot(bundlePaths) : null;
 
 	const gitUser = detectGitUser();
-	const sharingEnabled =
-		options.sharingEnabled ?? resolveSharingEnabled(loadConfig());
-	const shareBaseUrl =
-		(options.shareBaseUrl ?? process.env.PLANNOTATOR_SHARE_URL) || undefined;
-	const pasteApiUrl =
-		(options.pasteApiUrl ?? process.env.PLANNOTATOR_PASTE_URL) || undefined;
+	const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled);
+	const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
+	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 
 	let resolveDecision!: (result: {
 		feedback: string;
@@ -587,6 +583,8 @@ export async function startAnnotateServer(options: {
 	function computeFolderAnnotateHistory(resolvedFilePath: string, content: string): FolderAnnotateHistory | null {
 		const cached = folderAnnotateHistoryCache.get(resolvedFilePath);
 		if (cached !== undefined) return cached;
+		// Leave an empty file uncached so its first content can still become version one.
+		if (content.length === 0) return null;
 		const full = computeAnnotateHistory(annotateProjectName, resolvedFilePath, content);
 		const result: FolderAnnotateHistory | null = full
 			? { slug: full.slug, previousPlan: full.previousPlan, versionInfo: full.versionInfo }
@@ -1247,7 +1245,7 @@ export async function startAnnotateServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; quickLabels?: unknown[] | null };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; quickLabels?: unknown[] | null };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -1262,7 +1260,6 @@ export async function startAnnotateServer(options: {
 					toSave.displayOptions = displayOptions;
 				}
 				if (body.theme !== undefined) toSave.theme = body.theme;
-				if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
 				if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
 				if (typeof body.updateCheck === "boolean") toSave.updateCheck = body.updateCheck;
 				// The agent tool switch: boolean only; it applies to the next session.

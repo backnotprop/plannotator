@@ -1,8 +1,8 @@
 /**
  * Who is in a thread with two or more sessions (issue #3108), in a real browser against the compiled binary: the
  * header's line shows the sessions' marks and "N sessions", and a mouse resting on it, a tap or keyboard focus opens
- * it in place into each session's name and state. An agent with a status mark: the open message's agent icon names the
- * agent and its state in its tooltip, and a click on it still folds the message.
+ * it in place into each session's name and state. An agent with a status mark: the face beside the title names the
+ * agent and its state in its tooltip; its messages' icons stay still, and a click on one still folds the message.
  *
  * Nothing is mocked: the binary runs `plannotator inbox --background` under a temp PLANNOTATOR_DATA_DIR and HOME; the
  * threads are written through the Inbox's own /mcp and the live sessions poll its bridge with their titles, as the
@@ -109,8 +109,8 @@ test('one session: no line of sessions in the header', async ({ page }) => {
   await expect(line(page)).toHaveCount(0);
 });
 
-test("an agent with a status mark, in the open message's head: its icon, mark included, names the agent and its state; a click on it folds the message", async ({ page }) => {
-  // A message head carries Rex's mark only (agents/rexMark.tsx `useRexMarkOf`); no Rex runs here, so the agents list
+test("an agent with a status mark: the title's face, mark included, names the agent and its state; its message's icon stays still, and a click on it folds the message", async ({ page }) => {
+  // The title's face carries Rex's mark only (agents/rexMark.tsx `useRexMarkOf`); no Rex runs here, so the agents list
   // the window reads gets the record a Rex pane would put on the billing session (server/inbox-rex-status.ts).
   await page.route('**/api/inbox/**', async (route) => {
     if (route.request().method() !== 'GET' || route.request().url().includes('events')) return route.continue();
@@ -124,13 +124,17 @@ test("an agent with a status mark, in the open message's head: its icon, mark in
   const pane = page.locator('section.ib-pane');
   const article = pane.locator('[data-message-article]').filter({ has: page.locator('[data-open-head] [data-fold-head]') }).last();
   const id = (await article.getAttribute('data-message-article'))!;
-  const mark = article.locator('[data-open-head] .ib-rxm');
+  const mark = pane.locator('.ib-phead [data-title-face] .ib-rxm');
   await expect(mark).toHaveAttribute('aria-label', 'Asking for permission');
-  // Over the badge's own corner, past the icon's edge: the pointer reaches the icon's one target, not the fold button.
+  await expect(article.locator('[data-open-head] .ib-mk')).toBeVisible();
+  await expect(pane.locator('[data-message-article] .ib-rxm')).toHaveCount(0);
+  // Over the badge's own corner, past the icon's edge: the pointer reaches the icon's one target.
   const badge = (await mark.boundingBox())!;
   await page.mouse.move(badge.x + badge.width - 2, badge.y + badge.height - 2);
   await expect(page.locator('[data-side].bg-popover')).toHaveText('Claude Code, Asking for permission');
-  await article.locator('[data-open-head] .ib-mk').click();
+  // A press on the message's icon folds the message (the icon takes no pointer; the fold button under the row does).
+  const icon = (await article.locator('[data-open-head] .ib-mk').boundingBox())!;
+  await page.mouse.click(icon.x + icon.width / 2, icon.y + icon.height / 2);
   await expect(pane.locator(`[data-message-article="${id}"]`)).toHaveAttribute('data-folded', '');
 });
 

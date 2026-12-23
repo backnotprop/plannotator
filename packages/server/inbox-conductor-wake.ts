@@ -13,7 +13,8 @@
  * taken once.
  */
 
-import { INBOX_CONDUCTOR_HOST, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_CONDUCTOR_HOST, INBOX_HOST_NAMES, type InboxMessage } from "@plannotator/core/inbox-types";
+import { agentCommandLeadOf } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { LaunchDelivery } from "./inbox-launch-host";
 
@@ -30,6 +31,9 @@ export interface InboxConductorWake {
 /** What the agent reads for one item: the person's words and the answers they picked. Its files go as files (the host). */
 export function conductorWords(store: Pick<InboxStore, "questionsOf" | "message">, item: InboxMessage): string {
   const parts: string[] = [];
+  // Another agent's start or words by command: the notice first, so they never read as the person's (coordinator-words.ts).
+  const lead = agentCommandLeadOf(item, INBOX_HOST_NAMES);
+  if (lead) parts.push(lead);
   if (item.body.trim()) parts.push(item.body.trim());
   const asked = item.reply_to ? store.questionsOf(item.reply_to) : [];
   for (const q of asked) {
@@ -60,7 +64,8 @@ export function createInboxConductorWake(options: {
         if (stopped) return;
         const now = store.message(item.id);
         if (!now || now.taken_back_at) continue;
-        const result = await options.deliver(session, conductorWords(store, now), item.id).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+        const words = store.withStepNotice(now, session, conductorWords(store, now));
+        const result = await options.deliver(session, words, item.id).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
         if (result === "delivered") {
           retryAt.delete(session);
           try {

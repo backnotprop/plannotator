@@ -42,6 +42,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-app-icons.ts',
   'packages/server/inbox-artifact-actions.ts',
   'packages/server/inbox-artifact-pins.ts',
+  'packages/server/inbox-artifact-marks.ts',
   'packages/server/inbox-assistant-routes.ts',
   'packages/server/inbox-spaces-routes.ts',
   'packages/server/inbox-ask.ts',
@@ -59,10 +60,10 @@ export const ROUTE_FILES = [
   'packages/server/inbox-dont-ask.ts',
   'packages/server/inbox-embeds.ts',
   'packages/server/inbox-feedback.ts',
-  'packages/server/inbox-ghost-route.ts',
   'packages/server/inbox-guides.ts',
   'packages/server/inbox-icon-sets.ts',
   'packages/server/inbox-launch.ts',
+  'packages/server/inbox-later.ts',
   'packages/server/inbox-linear-key.ts',
   'packages/server/inbox-cloud-accounts.ts',
   'packages/server/inbox-account-routes.ts',
@@ -112,7 +113,7 @@ export const ROUTE_FILES = [
 ] as const;
 
 /** A path is a route of the Inbox when it starts with one of these. */
-const ROUTE_START = /^\/(api\/|mcp$|favicon\.(png|ico)$|manifest\.webmanifest$|apple-touch-icon\.png$|plannotator-themes\.js$|app-icon\/|assets\/|$)/;
+const ROUTE_START = /^\/(api\/|mcp$|favicon\.(png|ico)$|manifest\.webmanifest$|apple-touch-icon\.png$|plannotator-themes\.js$|sw\.js$|app-icon\/|assets\/|$)/;
 
 const PARAM = ':id';
 

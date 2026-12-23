@@ -873,8 +873,10 @@ export interface InboxSearchMessageRow extends RowBase {
    * Who wrote it. `host` (additive): an agent's host as the store has it
    * (`claude-code`, `codex`, ...; null when unknown), so the window draws
    * that agent's mark; null for the person. An older Inbox omits it.
+   * `unknown`: a kind this build does not know, shown by its record's name,
+   * which an agent is never told.
    */
-  author: { kind: 'agent' | 'me'; name: string; host?: string | null; session?: string };
+  author: { kind: 'agent' | 'me'; name: string; host?: string | null; session?: string; unknown?: true };
   /** The thread's subject. */
   title: string;
   /** The thread's name (`thread_name`), null for an unnamed thread. Additive. */

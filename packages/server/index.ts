@@ -57,10 +57,9 @@ import {
 import { getRepoInfo } from "./repo";
 import { createRefCardsWithLinear, refCardRouteResponse, type RefRunner } from "./ref-cards";
 import { detectProjectName } from "./project";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, permissionModeToSave, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory } from "./config";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, permissionModeToSave, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory, resolvePasteApiUrl, resolveShareBaseUrl, resolveSharingEnabled } from "./config";
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, type FeedbackDecision } from "@plannotator/shared/feedback-archive";
-import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
 import { readImprovementHook, getImprovementHookExpectedPath } from "@plannotator/shared/improvement-hooks";
 import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
 import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleDraftSave, handleDraftLoad, handleDraftDelete, missingDraftResponse, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, type OpencodeClient } from "./shared-handlers";
@@ -167,6 +166,15 @@ export interface ServerOptions {
    * Default false, so an unknown host is never offered a row that loses text.
    */
   approvalNotesSupported?: boolean;
+  /**
+   * Claude Code only: the host can leave the decision to Claude Code's own
+   * plan dialog. Advertised on /api/plan as `hostDialogApproval: true`, which
+   * offers "Decide in Claude Code instead"; `POST /api/host-dialog` then
+   * closes the review with no decision (`toHostDialog`): nothing approved,
+   * nothing archived. Absent reads as false (every other host, and the Pi
+   * server, which never hosts Claude Code): the route answers 404.
+   */
+  hostDialogApproval?: boolean;
 }
 
 /** What `updatePlan` did with a revised plan pushed into the open review. */
@@ -197,6 +205,9 @@ export interface ServerResult {
      *  (`answersOnly: true` on /api/deny). Consumers pick the
      *  `plan.answered` prompt through `composePlanDeniedMessage`. */
     answersOnly?: boolean;
+    /** "Decide in Claude Code instead" (`approved` false): not a decision.
+     *  The host leaves it to Claude Code's own plan dialog. */
+    toHostDialog?: true;
   }>;
   /** Wait for user to close (archive mode only) */
   waitForDone?: () => Promise<void>;
@@ -245,8 +256,13 @@ async function historyProjects(historyRoot: string | undefined): Promise<string[
 export async function startPlannotatorServer(
   options: ServerOptions
 ): Promise<ServerResult> {
-  const { origin, htmlContent, permissionMode, sharingEnabled = true, shareBaseUrl, pasteApiUrl, onReady, mode, customPlanPath, planFilePath } = options;
+  const { origin, htmlContent, permissionMode, onReady, mode, customPlanPath, planFilePath } = options;
+  // Managed settings win over what the caller passed (packages/shared/config.ts, "Managed settings").
+  const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled ?? true);
+  const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
+  const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
   const approvalNotesSupported = options.approvalNotesSupported === true;
+  const hostDialogApproval = options.hostDialogApproval === true;
   // `plan`, its slug, file trust and version diff are `let`: a host with
   // `planRevisions` pushes revised plans into the open review (updatePlan).
   let plan = options.plan;
@@ -257,10 +273,17 @@ export async function startPlannotatorServer(
   // shows and a stale one is refused (409), so nobody approves unseen text.
   let planRevision = 0;
   let decisionSettled = false;
-  // Set the moment a decision passes the revision check, before its awaits
-  // (note integrations): updatePlan then refuses, so the plan a decision
-  // names cannot be swapped while that decision is still being recorded.
-  let decisionClaimed = false;
+  // What settled it: a later decision from another tab is told (`duplicate`), so its page shows what really happened.
+  let settledAs: "approved" | "denied" | "handed-over" | undefined;
+  const duplicateBody = () => ({ ok: true, duplicate: true, ...(settledAs ? { decision: settledAs } : {}) });
+  // Hold the revision while a decision awaits note integrations. Count claims
+  // so one failed save cannot release another request still in progress.
+  let decisionClaims = 0;
+  const planSaveFailed = (error: unknown): Response => {
+    decisionClaims -= 1;
+    console.error("[plannotator] Failed to save plan:", error);
+    return Response.json({ error: "Could not save the plan. Check the plan save directory and retry." }, { status: 500 });
+  };
   // Stale-tab guard (packages/core/server-session.ts): advertised on
   // /api/plan, echoed by every decision; a different nonce is a tab left open
   // on a port a NEW server now owns, refused with 409 session_mismatch. A
@@ -276,7 +299,7 @@ export async function startPlannotatorServer(
       unsentAnnotations: draftKey
         ? countUnsentDraftComments(loadDraft(draftKey)) + (planDocumentDrafts?.countUnsent(countUnsentDraftComments) ?? 0)
         : 0,
-      decided: decisionSettled || decisionClaimed,
+      decided: decisionSettled || decisionClaims > 0,
     }),
   };
 
@@ -350,6 +373,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
+    toHostDialog?: true;
   }) => void;
   let decisionPromise: Promise<{
     approved: boolean;
@@ -358,6 +382,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
+    toHostDialog?: true;
   }>;
 
   if (mode !== "archive") {
@@ -552,7 +577,7 @@ export async function startPlannotatorServer(
                 ...getUpdateAdvert(origin, { exposed: isRemote }),
               });
             }
-            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
+            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, ...(hostDialogApproval ? { hostDialogApproval: true } : {}), sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
           }
 
           // API: The live plan revision (open reviews that receive revised plans)
@@ -618,7 +643,7 @@ export async function startPlannotatorServer(
               return Response.json({ error: "Cross-origin config writes are not allowed" }, { status: 403 });
             }
             try {
-              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null; pfmReminder?: boolean };
+              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null; pfmReminder?: boolean };
               const toSave: Record<string, unknown> = {};
               // OpenCode's agent switch (#1390): a known shape or nothing is saved.
               const agentSwitch = agentSwitchConfigToSave(body);
@@ -633,7 +658,6 @@ export async function startPlannotatorServer(
                 toSave.displayOptions = displayOptions;
               }
               if (body.theme !== undefined) toSave.theme = body.theme;
-              if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
               if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
               if (typeof body.updateCheck === "boolean") toSave.updateCheck = body.updateCheck;
               // The agent tool switch: boolean only; it applies to the next session.
@@ -850,9 +874,9 @@ export async function startPlannotatorServer(
             const rawApproveBody = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
             if (checkServerSession(rawApproveBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
             // Match Pi: a retry before shutdown must not archive a second decision.
-            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            if (decisionSettled) return Response.json(duplicateBody());
             if (isStaleRevision(rawApproveBody)) return staleRevisionResponse();
-            decisionClaimed = true;
+            decisionClaims += 1;
             try {
               const body = (rawApproveBody ?? {}) as {
                 obsidian?: ObsidianConfig;
@@ -918,11 +942,15 @@ export async function startPlannotatorServer(
             // Save annotations and final snapshot (if enabled)
             let savedPath: string | undefined;
             if (planSaveEnabled) {
-              const annotations = feedback || "";
-              if (annotations) {
-                saveAnnotations(slug, annotations, planSaveCustomPath);
+              try {
+                const annotations = feedback || "";
+                if (annotations) {
+                  saveAnnotations(slug, annotations, planSaveCustomPath);
+                }
+                savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath);
+              } catch (error) {
+                return planSaveFailed(error);
               }
-              savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath);
             }
 
             // Archive the submission BEFORE the draft (the reviewer's other
@@ -939,8 +967,28 @@ export async function startPlannotatorServer(
             // Use permission mode from client request if provided, otherwise fall back to hook input
             const effectivePermissionMode = requestedPermissionMode || permissionMode;
             decisionSettled = true;
+            settledAs = "approved";
             resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode });
             return Response.json({ ok: true, savedPath });
+          }
+
+          // API: "Decide in Claude Code instead": close with no decision; the
+          // host leaves it to Claude Code's own plan dialog. Not an approval:
+          // no plan snapshot, no feedback-archive line, no integrations. The
+          // draft goes (the tab warned about unsent comments first), as with Close.
+          if (url.pathname === "/api/host-dialog" && req.method === "POST" && hostDialogApproval) {
+            const rawBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+            if (checkServerSession(rawBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
+            // An Approve or Deny already saving (another tab) decides: wait for it, then say which.
+            while (decisionClaims > 0 && !decisionSettled) await Bun.sleep(50);
+            if (decisionSettled) return Response.json(duplicateBody());
+            if (isStaleRevision(rawBody)) return staleRevisionResponse();
+            deleteDraft(draftKey, readDraftGenerationFromBody(rawBody ?? {}));
+            planDocumentDrafts?.settle(url.searchParams.get("client"));
+            decisionSettled = true;
+            settledAs = "handed-over";
+            resolveDecision({ approved: false, toHostDialog: true });
+            return Response.json({ ok: true });
           }
 
           // API: Deny with feedback
@@ -952,9 +1000,9 @@ export async function startPlannotatorServer(
             let answersOnly = false;
             const rawDenyBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
             if (checkServerSession(rawDenyBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
-            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            if (decisionSettled) return Response.json(duplicateBody());
             if (isStaleRevision(rawDenyBody)) return staleRevisionResponse();
-            decisionClaimed = true;
+            decisionClaims += 1;
             try {
               if (!rawDenyBody || typeof rawDenyBody !== "object") throw new Error("no body");
               const body = rawDenyBody as {
@@ -979,8 +1027,12 @@ export async function startPlannotatorServer(
             // Save annotations and final snapshot (if enabled)
             let savedPath: string | undefined;
             if (planSaveEnabled) {
-              saveAnnotations(slug, feedback, planSaveCustomPath);
-              savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath);
+              try {
+                saveAnnotations(slug, feedback, planSaveCustomPath);
+                savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath);
+              } catch (error) {
+                return planSaveFailed(error);
+              }
             }
 
             archivePlanDecision("denied", feedback);
@@ -988,6 +1040,7 @@ export async function startPlannotatorServer(
             deleteDraft(draftKey, draftGeneration);
             planDocumentDrafts?.settle(url.searchParams.get("client"));
             decisionSettled = true;
+            settledAs = "denied";
             if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
             resolveDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
             return Response.json({ ok: true, savedPath });
@@ -1066,12 +1119,14 @@ export async function startPlannotatorServer(
     waitForDecision: () => decisionPromise,
     ...(donePromise && { waitForDone: () => donePromise }),
     updatePlan: (next) => {
-      if (mode === "archive" || decisionSettled || decisionClaimed) return null;
+      if (mode === "archive" || decisionSettled || decisionClaims > 0) return null;
       if (samePlanText(next, plan)) return { revision: planRevision, version: versionInfo.version, unchanged: true };
-      // Same bookkeeping a resubmission gets from a fresh server.
-      slug = generateSlug(next);
-      historySlug = resolveHistorySlug(project, slug, { current: historySlug });
-      const historyResult = saveToHistory(project, historySlug, next);
+      // A failed history write must leave both names attached to the plan still on screen.
+      const nextSlug = generateSlug(next);
+      const nextHistorySlug = resolveHistorySlug(project, nextSlug, { current: historySlug });
+      const historyResult = saveToHistory(project, nextHistorySlug, next);
+      slug = nextSlug;
+      historySlug = nextHistorySlug;
       currentPlanPath = historyResult.path;
       previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
       versionInfo = { version: historyResult.version, totalVersions: getVersionCount(project, historySlug), project };

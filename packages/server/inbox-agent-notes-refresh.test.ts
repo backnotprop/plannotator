@@ -16,6 +16,8 @@ import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agen
 import { addInboxNote, INBOX_NOTE_BLOCK, INBOX_NOTE_EARLIER_BLOCKS, INBOX_NOTE_VERSION, noteStatus, planInboxNoteRemoval, readInboxAgentNotes, refreshInboxNotes, removeInboxNote } from "./inbox-agent-notes";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { startInboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 let fake: FakeAgents;
 let dataDir: string;
@@ -83,6 +85,7 @@ test("every version's block is frozen: a released note's bytes never change with
     "8fceba78c9cdbdab7bd6a4a9d7f3f962bb08c9d12ed81de1c8b66f617fb11eed",
     "ce3ffe3b87ce12f19534b5944b04efa66cc34cc390a0b6959edc4afe44a055f1",
     "1984ae0cf3cc9730f784336f62cdb7e81797856ade1c5a0f8d30d048d40322fe",
+    "4b449d8dfb43d1a2d27f190b22f95cc5f4a7839c4e160b554144387986ef3278",
   ]);
   expect(INBOX_NOTE_EARLIER_BLOCKS[0]).toBe(V1_BLOCK);
 });

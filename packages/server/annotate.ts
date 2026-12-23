@@ -64,10 +64,9 @@ import {
   type AnnotateClientLeaseStreamSession,
 } from "@plannotator/shared/annotate-client-lease";
 import { createAnnotateDecisionSettler, isNothingToSendFeedbackBody } from "@plannotator/shared/annotate-decision";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, loadConfig, resolveAIEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract } from "./config";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, loadConfig, resolveAIEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, resolvePasteApiUrl, resolveShareBaseUrl, resolveSharingEnabled } from "./config";
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, type FeedbackDecision, type FeedbackSurface } from "@plannotator/shared/feedback-archive";
-import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
 import { existsSync } from "fs";
 import { dirname, resolve as resolvePath } from "path";
 import { htmlAssetFileState } from "@plannotator/shared/html-assets-node";
@@ -308,9 +307,9 @@ export async function startAnnotateServer(
     sourceInfo,
     title,
     sourceConverted,
-    sharingEnabled = true,
-    shareBaseUrl,
-    pasteApiUrl,
+    sharingEnabled: requestedSharing = true,
+    shareBaseUrl: requestedShareBaseUrl,
+    pasteApiUrl: requestedPasteApiUrl,
     gate = false,
     approvalNotesSupported = false,
     clientLeaseTestOverrides,
@@ -321,6 +320,10 @@ export async function startAnnotateServer(
     liveApp,
     onReady,
   } = options;
+  // Managed settings win over what the caller passed (packages/shared/config.ts, "Managed settings").
+  const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, requestedSharing);
+  const shareBaseUrl = resolveShareBaseUrl(requestedShareBaseUrl);
+  const pasteApiUrl = resolvePasteApiUrl(requestedPasteApiUrl);
 
   // Several files reviewed as one (`annotate-bundle`): the explicit, ordered
   // list, and the deepest directory containing them all (labels and the
@@ -430,6 +433,8 @@ export async function startAnnotateServer(
   function computeFolderAnnotateHistory(resolvedFilePath: string, content: string): FolderAnnotateHistory | null {
     const cached = folderAnnotateHistoryCache.get(resolvedFilePath);
     if (cached !== undefined) return cached;
+    // Leave an empty file uncached so its first content can still become version one.
+    if (content.length === 0) return null;
     const full = computeAnnotateHistory(annotateProjectName, resolvedFilePath, content);
     const result: FolderAnnotateHistory | null = full
       ? { slug: full.slug, previousPlan: full.previousPlan, versionInfo: full.versionInfo }
@@ -1250,7 +1255,7 @@ export async function startAnnotateServer(
               return Response.json({ error: "Cross-origin config writes are not allowed" }, { status: 403 });
             }
             try {
-              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null };
+              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null };
               const toSave: Record<string, unknown> = {};
               // OpenCode's agent switch (#1390): a known shape or nothing is saved.
               const agentSwitch = agentSwitchConfigToSave(body);
@@ -1265,7 +1270,6 @@ export async function startAnnotateServer(
                 toSave.displayOptions = displayOptions;
               }
               if (body.theme !== undefined) toSave.theme = body.theme;
-              if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
               if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
               if (typeof body.updateCheck === "boolean") toSave.updateCheck = body.updateCheck;
               // The agent tool switch: boolean only; it applies to the next session.

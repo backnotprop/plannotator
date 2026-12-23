@@ -23,15 +23,21 @@
  *    index's own test when the index changed. Root RELEASE_NOTES*.md files are
  *    allowed too (they are untracked by design, but a stray one changes no
  *    test).
+ *  - Otherwise, on a tag, a full heavy run dispatched by hand on the tag
+ *    itself (`gh workflow run heavy.yml --ref vX.Y.Z`, when main has moved past
+ *    the tagged commit) that passed on exactly the tagged commit is reused: the
+ *    rule is ci-heavy.ts's gate (`gateRun`), so a partial, failed or other
+ *    branch's run never counts. release.yml asks only after heavy-gate ended.
  *  - Anything else runs the full `bun test` as before: another changed file, a
- *    version file whose other fields changed, no passed run in the ancestry, a
- *    pull_request event, or any error (the GitHub API, git, a parse). The
- *    script never fails the job and prints why it decided what it did.
+ *    version file whose other fields changed, no passed run in the ancestry or
+ *    on the tag, a pull_request event, or any error (the GitHub API, git, a
+ *    parse). The script never fails the job and prints why it decided what it
+ *    did.
  *
  * scripts/release-test-reuse.test.ts checks the decision and its fallbacks.
  */
 import { appendFileSync } from 'node:fs';
-import { HEAVY_GATE, isPartial, pagedJobs, type Job } from './ci-heavy';
+import { gateReads, gateRun, greenHeavy, pagedJobs, type Job, type Run as HeavyRun } from './ci-heavy';
 
 /** The JSON files whose top-level `version` a release bumps (scripts/check-release-version.mjs JSON_VERSION_PATHS). */
 export const JSON_VERSION_FILES = [
@@ -115,13 +121,22 @@ export function passedMainRuns(api: Deps['api'], repo: string): Run[] {
   );
 }
 
-/** Its `Heavy CI (all green)` job passed (a scheduled run that skipped has it skipped) and it was not a partial run. The jobs list is read page by page. */
-export function ranInFull(api: Deps['api'], repo: string, id: number): boolean {
-  const jobs = pagedJobs((n) => {
+/** A run's jobs in their latest attempt, read page by page. */
+const jobsOf = (api: Deps['api'], repo: string) => (id: number): Job[] =>
+  pagedJobs((n) => {
     const body = api(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100&page=${n}`) as { jobs?: unknown; total_count?: number } | null;
     return { jobs: Array.isArray(body?.jobs) ? (body.jobs as Job[]) : [], total_count: body?.total_count };
   });
-  return !isPartial(jobs) && jobs.some((j) => j.name === HEAVY_GATE && j.conclusion === 'success');
+
+/** The full heavy run dispatched on the release tag `tag` that passed on `head`, by ci-heavy.ts's gate rule, or null. */
+export function tagRun(api: Deps['api'], repo: string, head: string, tag: string): Run | null {
+  const runs = gateReads(jobsOf(api, repo), (query) => {
+    const body = api(`repos/${repo}/actions/workflows/heavy.yml/runs?${query}`) as { workflow_runs?: HeavyRun[] } | null;
+    if (!body || !Array.isArray(body.workflow_runs)) throw new Error('the runs list has no workflow_runs');
+    return { workflow_runs: body.workflow_runs };
+  }).newestRunsOn(head);
+  const onTag = runs.filter((r) => r.head_branch === tag && r.head_repository?.full_name === repo);
+  return gateRun(onTag, head, jobsOf(api, repo), tag) as Run | null;
 }
 
 /**
@@ -203,6 +218,19 @@ export function bumpOnly(base: string, head: string, git: Deps['git']): { proble
   return { problem: '', indexChanged };
 }
 
+const runUrl = (run: Run, repo: string) => run.html_url ?? `https://github.com/${repo}/actions/runs/${run.id}`;
+
+/** The decision from main's passed heavy runs in this commit's history. */
+function mainDecision(repo: string, head: string, deps: Deps): Decision {
+  const run = nearestAncestorRun(passedMainRuns(deps.api, repo), head, deps, (r) => greenHeavy(r as HeavyRun, jobsOf(deps.api, repo)));
+  if (!run) return full(`no passed heavy run on main among the last ${LOOKBACK_RUNS} is in this commit's history`);
+  const sha = run.head_sha!;
+  const { problem, indexChanged } = bumpOnly(sha, head, deps.git);
+  const url = runUrl(run, repo);
+  if (problem) return full(`${problem} since ${sha.slice(0, 12)} (heavy run ${url})`);
+  return { reuse: true, why: `only release bump files changed since ${sha} (the heavy run passed in run ${url})`, run: { id: run.id, url, sha }, indexChanged };
+}
+
 /** The decision for this run. Never throws: any failure runs the full tests. */
 export function decide(env: Record<string, string | undefined>, deps: Deps): Decision {
   try {
@@ -211,13 +239,13 @@ export function decide(env: Record<string, string | undefined>, deps: Deps): Dec
     const repo = env.GITHUB_REPOSITORY;
     if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return full('no GITHUB_REPOSITORY');
     const head = deps.git(['rev-parse', 'HEAD^{commit}']).trim();
-    const run = nearestAncestorRun(passedMainRuns(deps.api, repo), head, deps, (r) => ranInFull(deps.api, repo, r.id));
-    if (!run) return full(`no passed heavy run on main among the last ${LOOKBACK_RUNS} is in this commit's history`);
-    const sha = run.head_sha!;
-    const { problem, indexChanged } = bumpOnly(sha, head, deps.git);
-    const url = run.html_url ?? `https://github.com/${repo}/actions/runs/${run.id}`;
-    if (problem) return full(`${problem} since ${sha.slice(0, 12)} (heavy run ${url})`);
-    return { reuse: true, why: `only release bump files changed since ${sha} (the heavy run passed in run ${url})`, run: { id: run.id, url, sha }, indexChanged };
+    const fromMain = mainDecision(repo, head, deps);
+    const tag = env.GITHUB_REF?.startsWith('refs/tags/') ? env.GITHUB_REF.slice('refs/tags/'.length) : '';
+    if (fromMain.reuse || !tag) return fromMain;
+    const run = tagRun(deps.api, repo, head, tag);
+    if (!run) return full(`${fromMain.why}, and no full heavy run dispatched on ${tag} passed on ${head.slice(0, 12)}`);
+    const url = runUrl(run, repo);
+    return { reuse: true, why: `the full heavy run dispatched on ${tag} passed on this very commit ${head} (run ${url})`, run: { id: run.id, url, sha: head }, indexChanged: false };
   } catch (err) {
     return full(`the lookup failed: ${String(err).split('\n')[0]}`);
   }
@@ -248,7 +276,7 @@ function liveDeps(cwd: string): Deps {
 if (import.meta.main) {
   const decision = decide(process.env, liveDeps(process.cwd()));
   const line = decision.reuse
-    ? `Release tests: reusing main's heavy run: ${decision.why}. Skipping the full bun test.`
+    ? `Release tests: reusing a heavy run: ${decision.why}. Skipping the full bun test.`
     : `Release tests: running the full bun test: ${decision.why}.`;
   console.log(line);
   if (decision.reuse) console.log(`::notice title=Release tests reused::${decision.why}`);

@@ -40,13 +40,14 @@
  *
  * Names (the window's ladder, packages/inbox/agents/model.ts `agentRowName`): `label`, `title` (the host's own title
  * for the session) and `first_thread` (the thread it got first, with that thread's name as it read when first kept: a
- * rename or deletion of the thread later changes neither).
+ * rename or deletion of the thread later changes neither). A session started for a Board card has the card's title for
+ * it; one that ran already has no `first_thread` when that thread is a card's: the name would be another piece of work's.
  */
 
 import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
-import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
 import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -70,6 +71,8 @@ export interface InboxAgentLaunch {
    * failed start and never ended. Absent: false.
    */
   turn_error?: boolean;
+  /** Who stopped its session (`stoppedBy` in inbox-launch.ts); null for one that only reads stopped. */
+  stopped?: "you" | "other" | null;
   /** Its scratch folder's name; null in a project. */
   scratch: string | null;
   /** A routine's run (its root is a run divider). */
@@ -120,6 +123,8 @@ export interface InboxAgentsEvidence {
   firstThreadOf?: (sessions: readonly string[]) => { id: string; name: string | null; at: string } | null;
   /** A thread's name as the list shows it (its short name, else its subject); null when unknown. */
   threadNameOf?: (threadId: string) => string | null;
+  /** The title of the Board card a thread began with; null for any other thread. */
+  cardTitleOf?: (threadId: string) => string | null;
   /**
    * A launched session's title from its own host (Antigravity's ACP title update, inbox-launch-antigravity.ts), for a
    * launch no live session names; null when none. Absent: none.
@@ -130,6 +135,8 @@ export interface InboxAgentsEvidence {
    * its conversation continues, and given what this list worked out. Absent: nothing kept.
    */
   kept?: Pick<InboxFirstSeen, "get" | "note">;
+  /** The Board cards' agent sessions this Inbox knows ended (`cardAgentEnded` in inbox-sessions.ts). Absent: none. */
+  cardSessions?: readonly { session: string; ended: boolean }[];
   /** Now (epoch ms), for `kept`. Default Date.now. */
   now?: () => number;
   /** This machine's records, before the cap so badges also reach agents with no listed row. */
@@ -221,6 +228,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   // A routine is one agent however many runs it has: its newest run's. An earlier run's session is listed
   // only while it is live.
   const newestRun = new Map<string, InboxAgentLaunch>();
+  const done = new Set<string>();
   for (const launch of evidence.launches) {
     const was = launch.scheduled ? newestRun.get(launch.thread_id) : undefined;
     if (launch.scheduled && (!was || launch.started_at > was.started_at)) newestRun.set(launch.thread_id, launch);
@@ -235,6 +243,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     }
     // A launch that is done (its thread archived) is listed only while its session is still live.
     if (evidence.archived.has(launch.thread_id) && !known?.live) {
+      done.add(launch.session);
       bySession.delete(session);
       continue;
     }
@@ -252,7 +261,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(launch.boat ? { boat: launch.boat } : {}),
       ...(launch.context !== undefined ? { context: launch.context } : {}),
       session,
-      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, ...(turnError ? { turn_error: true as const } : {}), scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
+      launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, ...(turnError ? { turn_error: true as const } : {}), ...(launch.stopped ? { stopped: launch.stopped } : {}), scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
       host: known?.host ?? launch.host,
       state: working ? "working" : ended ? "ended" : "idle",
       waiting: 0,
@@ -296,7 +305,9 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const launched = agent.launch ? { id: agent.launch.thread_id, name: evidence.threadNameOf?.(agent.launch.thread_id) ?? null } : null;
     const named = launched ?? first;
     // The first thread's name as it read when first kept: a rename or deletion of that thread later changes nothing.
-    const thread = kept.find((k) => k.thread)?.thread ?? (named?.name ? { id: named.id, name: named.name } : null);
+    const got = kept.find((k) => k.thread)?.thread ?? (named?.name ? { id: named.id, name: named.name } : null);
+    const card = got && evidence.cardTitleOf?.(got.id);
+    const thread = !got || !card ? got : agent.launch?.thread_id === got.id ? { id: got.id, name: card } : null;
     // Never heard start (it only owns a waiting thread): its first message, else when it last wrote.
     let at = earliest(seen.get(key), ...sessions.map((session) => seen.get(session)), kept[0]?.first, ms(first?.at), ms(agent.started_at)) ?? ms(agent.last_seen_at) ?? 0;
     if (evidence.kept && at > 0) at = evidence.kept.note(agent.session, at, (evidence.now ?? Date.now)(), thread).first;
@@ -344,6 +355,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     if (agent.launch) ids.push(`launch:${agent.launch.id}`);
   }
   const marked = kept.map(mark);
+  const ended = (evidence.cardSessions ?? []).filter((card) => (card.ended || done.has(card.session)) && !bySession.get(nowAs(card.session))?.live).map((card) => card.session);
   // Ended on an earlier day: heard from last before today (only an ended session the evidence gave is dated).
   const earlier = new Set(evidence.today === undefined ? [] : evidence.sessions.filter((entry) => !entry.live && entry.lastSeen < evidence.today!).map((entry) => entry.session));
   return {
@@ -353,6 +365,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
     ...(boats.length > 0 ? { boats: [...new Set(boats)] } : {}),
     ...(Object.keys(places).length ? { places } : {}),
+    ...(ended.length > 0 ? { cards_ended: [...new Set(ended)].sort() } : {}),
   };
 }
 
@@ -413,5 +426,5 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   const tiles = raw.faces !== undefined && raw.face_tiles === true ? { face_tiles: true as const } : {};
   // Its boat account, linked there: its agents move from there (mark `cloud-move`).
   const boat = raw.boat === true ? { boat: true as const } : {};
-  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}), ...inboxBadgeIdsChecked(raw) };
+  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}), ...inboxBadgeIdsChecked(raw), ...inboxCardsEndedChecked(raw) };
 }

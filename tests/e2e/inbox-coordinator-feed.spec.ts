@@ -200,12 +200,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const first = fake.wakes()[0]!;
   const session = first.sessionId;
   const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
-  await expect(chatPane.locator('article[data-author="agent"]').first()).toBeVisible({ timeout: 30_000 });
+  // Not its first message, the card: the Inbox draws that one (inbox-coordinator-first-message.spec.ts).
+  await expect(chatPane.locator('article[data-author="agent"]:not([data-co-first])').first()).toBeVisible({ timeout: 30_000 });
   // Its chat opens in place and says itself that the agent starts: no "Starting …" toast over its reply box.
   await expect(page.getByText(/^Starting Claude Code/)).toHaveCount(0);
   const chat = (await chatPane.getAttribute('data-thread-id'))!;
   const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
-  const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
+  const settle = async (n: number) => expect(chatPane.locator('article.ib-message:not([data-co-first])')).toHaveCount(n, { timeout: 30_000 });
 
   const initial = await geometry(chatPane);
   expect(initial.edges).toHaveLength(1);
@@ -296,7 +297,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking).toBe(true);
   await expect(pane.locator('[data-co-head] [data-co-working]')).toBeVisible();
-  await expect(pane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/Release desk/);
+  await expect(pane.locator('article[data-author="agent"]:not([data-co-first])').first()).toHaveAccessibleName(/Release desk/);
   await expect(pane.locator('article[data-author="person"]').first()).toHaveAccessibleName('You');
   expect(shape.footAfterEveryMessage && shape.aboveReply, 'progress sits between the feed and Reply').toBe(true);
   expect(await geometry(pane)).toEqual(initial);
@@ -317,6 +318,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await mine.locator('.ib-body').hover();
   await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '1');
   await expect(mine.locator('[data-message-reply]')).toBeVisible();
+  // A reply its agent has says so under the bubble, as in any thread.
+  await expect(pane.locator('article[data-author="person"] .ib-delivered[data-delivery="delivered"]').first()).toBeVisible();
   await expect(mine.locator('[data-message-more]')).toBeVisible();
 
   const scrollTo = (p: Page, end: boolean) => p.evaluate((toEnd) => {
@@ -461,41 +464,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shootGrouped(plain, second, 'thread-desktop', true);
   expect.soft(plainCovered.meets, `in a thread the header covers the first line: ${JSON.stringify(plainCovered)}`).toBe(false);
 
-  // The Recap, with a summary whose lines the agent wrote as a Markdown list (one long enough to wrap), on a desktop
-  // and a phone: its pictures in .local/test-results/coordinator-recap/. Passes before and after the bullets were fixed,
-  // so its pictures compare the two.
-  const recapLines = [
-    'Done: changelog for 2.4',
-    'Waiting: signing fix, on Apple notarization. The notary service has been slow all week, so this may take until tomorrow morning before we can tag and publish',
-    'Done: download page, on desktop and phone',
-  ];
-  await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ verb: 'summary', text: recapLines.map((line) => `- ${line}`).join('\n'), by: { host: 'claude-code', session, name: 'Claude Code' } }),
-  });
-  const recapShots = join(repo, '.local/test-results/coordinator-recap');
-  mkdirSync(recapShots, { recursive: true });
-  const recapIn = async (p: Page, name: string, whole: boolean) => {
-    // A desktop's Recap button; a phone's header (its name) opens it.
-    await p.locator('section.ib-pane[data-co-chat] :is(button.ib-co-recap, button[data-co-head])').first().click();
-    const recap = p.locator('dialog[data-dialog="coordinator-recap"]');
-    await expect(recap.locator('.ib-co-since-t')).toHaveCount(recapLines.length, { timeout: 30_000 });
-    await expect(recap.locator('.ib-co-since-t').nth(1)).toContainText('until tomorrow morning');
-    for (const scheme of ['light', 'dark'] as const) {
-      await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      await p.mouse.move(1, 1);
-      await p.waitForTimeout(400);
-      await (whole ? p : recap).screenshot({ path: join(recapShots, `recap-${name}-${scheme}.png`) });
-    }
-    await recap.getByRole('button', { name: 'Close recap' }).click();
-    await expect(recap).toHaveCount(0);
-  };
-  await recapIn(page, 'desktop', false);
-  await recapIn(phone, 'phone', true);
+  // The steps below ran after the Recap pictures (removed with Recap, 2026-12-16), which left both windows dark and in
+  // reduced motion; they measure the scroll a Back keeps, so keep that.
+  for (const p of [page, phone]) await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await backToCoordinator(page);
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);
+  await backToCoordinator(phone, undefined, true);
   await backThroughWall(page, seeded.thread_id);
   await coldCoordinator(page, chat, first.id);
   expect(errors).toEqual([]);

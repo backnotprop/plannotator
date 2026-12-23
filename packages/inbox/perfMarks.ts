@@ -7,13 +7,15 @@
  *   pn:first-list      page start → the first list drawn
  *   pn:thread-open     a thread's read starts → its messages drawn (detail: messages)
  *   pn:list-back       a thread closed (the route's hashchange) → the list drawn beside no thread
+ *   pn:refresh         Refresh pressed → the list the window holds drawn
+ *   pn:refresh-read    the same press → the rows its list read brought drawn (detail: rows)
  *   pn:record-refresh  an event from the server → the list and the open thread read again and drawn
  *   pn:theme           the light/dark switch → the next frame (pn:theme-settled: → the main thread is free again)
  *   pn:expand-all      "Expand all messages" → drawn
  *   pn:keystroke       a key in the reply box → the next frame; only noted when ≥ 50 ms
  *   pn:send            a Send pressed → its box cleared → its reply drawn → the main thread free again
  *
- * A slow record-refresh, thread-open or send writes its `slow_ui` line with a breakdown of where the time went
+ * A slow refresh, refresh-read, record-refresh, thread-open or send writes its `slow_ui` line with a breakdown of where the time went
  * (perfBreakdown.ts); a long frame of 200 ms or more writes a `stall` line.
  * Debug off, every entry point returns after one boolean check: no clock read, no frame callback, no measure,
  * no observer.
@@ -27,9 +29,9 @@
 import { debugLogOn, debugMemory, debugNote, whenDebugLogStops } from './debugLog';
 import { breakdownSpent, noteRecordHeard, startBreakdown, writeSlowMoment } from './perfBreakdown';
 
-export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke' | 'send';
+export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'refresh' | 'refresh-read' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke' | 'send';
 /** The moments whose slow line perfBreakdown.ts writes, with its breakdown, instead of the measure observer. */
-const BROKEN_DOWN = new Set<string>(['record-refresh', 'thread-open', 'send']);
+const BROKEN_DOWN = new Set<string>(['refresh', 'refresh-read', 'record-refresh', 'thread-open', 'send']);
 
 /** An interaction at least this slow is written to the debug log (when it is on). */
 export const SLOW_UI_MS = 100;
@@ -112,7 +114,7 @@ function perfMeasure(what: PerfWhat, start: number, detail?: Record<string, numb
 
 /**
  * From `start` (perfStart) to the next frame drawn. Called when the moment's data is in hand (`landed`): a slow
- * record-refresh or thread-open writes its line with the breakdown (perfBreakdown.ts), and its first drawn
+ * moment of `BROKEN_DOWN` writes its line with the breakdown (perfBreakdown.ts), and its first drawn
  * record-refresh is the reply a Send waits for.
  */
 export function perfUntilNextFrame(what: PerfWhat, start: PerfStart | null, detail?: Record<string, number>, extra?: Record<string, number>): void {
@@ -206,6 +208,13 @@ export function perfKeystroke(): void {
   afterNextFrame('keystroke', start, (now) => {
     if (now - start.at >= KEYSTROKE_NOTE_MS) perfMeasure('keystroke', start.at);
   });
+}
+
+/** Refresh pressed (click, key or a phone's pull): timed from the event itself when one is being handled. */
+export function perfRefreshPress(): PerfStart | null {
+  if (!perfOn()) return null;
+  const event = window.event as Event | undefined;
+  return perfStart(event && OPEN_INPUTS.has(event.type) ? event.timeStamp : undefined);
 }
 
 /**

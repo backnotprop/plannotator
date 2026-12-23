@@ -154,6 +154,16 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
         events: page.map((item) => eventJson(c, item, at)),
       });
     }
+    // What the person decided is a record, not a to-do: every answer in its threads, newest first, handled or not, and
+    // one under a later finish too (a thread's row shows only its lead).
+    if (filter.kind === "answered" && !aside) {
+      const answers = items.find(c.id, filter).reverse();
+      const rest = cursor ? answers.filter((i) => i.n < cursor.n) : answers;
+      const page = rest.slice(0, COORDINATOR_ITEM_PAGE);
+      const own = answers.filter((i) => i.by === "you").length;
+      const head = answers.length ? `${n(answers.length)} ${answers.length === 1 ? "answer" : "answers"} in your threads, newest first: ${n(answers.length - own)} by the person, ${n(own)} by you.` : "Nothing in your inbox matches.";
+      return out(head, page.map((item) => itemLine(item, at, { place: place(item.thread) })), rest.length - page.length, page.at(-1), page, { matched: answers.length, events: page.map((item) => eventJson(c, item, at)) });
+    }
     const rows = rowsNow(filter);
     const byLead = new Map(rows.map((row) => [row.lead.n, row]));
     const order = inItemOrder(rows.map((row) => row.lead));

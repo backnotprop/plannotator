@@ -1,8 +1,8 @@
 /**
- * Routines on a real Inbox (temp data dir, the fake agent, a stand-in login item): the switch and what it
+ * Routines on a real Inbox (temp data dir, the fake agent): the switch and what it
  * hides, the window's routes, and the agents' `routine` tool. What each test guards: off, agents get no tool
- * and a call writes nothing, the routes answer the plain off answer; on, the login item is added and removed with the
- * switch; an agent's routine arrives off and only the person turns it on the first time; a refused schedule
+ * and a call writes nothing, the routes answer the plain off answer; on, the tool comes and goes with the switch and
+ * nothing is installed at login; an agent's routine arrives off and only the person turns it on the first time; a refused schedule
  * writes nothing; an agent's edit says old and new in its thread, and a folder move turns it off again; the person's
  * own /create-routine Send turns on the one routine the agent it went to then makes in that thread: from the window
  * (reply, New message, a new thread), a paired phone, or a linked machine with the window's mark. A bare call to any
@@ -11,7 +11,7 @@
  * cannot take the person's approval.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
@@ -21,6 +21,8 @@ import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { builtinSkillContent, composeInboxSkillsBlock, withSkillsBlock } from "../inbox/skills";
 import { startInboxServer } from "./inbox";
 import { parseLinkOffer } from "./inbox-links";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -39,7 +41,7 @@ function setEnv(name: string, value: string | undefined) {
 
 type ToolResult = { isError?: boolean; content: { type: string; text: string }[]; structuredContent?: Record<string, any> };
 
-async function world(options: { phones?: boolean } = {}) {
+async function world(options: { phones?: boolean; before?: (home: string, dataDir: string) => void } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-scheduled-server-")));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -54,9 +56,9 @@ async function world(options: { phones?: boolean } = {}) {
   setEnv("HOME", home);
   setEnv("PLANNOTATOR_INBOX_TAILSCALE", undefined);
   setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
+  options.before?.(home, dataDir);
   const fake = fakeLaunchHost();
-  const login = { calls: [] as string[], path: null, add: async () => (login.calls.push("add"), "added" as const), remove: async () => void login.calls.push("remove") };
-  const server = await startInboxServer({ dataDir, binaryPath: null, phones: options.phones ?? false, launchHosts: () => [fake.host], scheduledLogin: login });
+  const server = await startInboxServer({ dataDir, binaryPath: null, phones: options.phones ?? false, launchHosts: () => [fake.host] });
   restore.push(() => server.stop());
   const base = `http://127.0.0.1:${server.port}`;
   let id = 0;
@@ -84,7 +86,7 @@ async function world(options: { phones?: boolean } = {}) {
       .map((m) => server.store.message(m)!)
       .filter((m) => m.scheduled_change);
   const daily = { cron: "0 9 * * 1-5", tz: "America/New_York" };
-  return { server, base, dataDir, folder, other, fake, login, rpc, tools, call, window, setOn, thread, lines, daily };
+  return { server, base, dataDir, folder, other, fake, rpc, tools, call, window, setOn, thread, lines, daily };
 }
 
 describe("the switch", () => {
@@ -99,18 +101,46 @@ describe("the switch", () => {
     expect(((await list.json()) as { code: string }).code).toBe("routines_off");
     expect((await w.window("/api/inbox/scheduled", { name: "x", prompt: "y", schedule: null, folder: { scratch: true }, agent: FAKE })).status).toBe(404);
     expect(w.server.store.scheduledThreads()).toEqual([]);
-    expect(w.login.calls).toEqual([]);
     expect((await (await fetch(`${w.base}/api/inbox/settings`)).json()).scheduled_threads).toEqual({ on: false });
   });
 
-  test("on adds the login item and the tool; off removes both", async () => {
+  test("on adds the tool and installs nothing at login; off removes the tool", async () => {
     const w = await world();
-    expect((await w.setOn(true)).scheduled_threads).toEqual({ on: true, login: "added" });
+    // Where an older version put its login item, under the home the sandboxed Inbox uses.
+    const loginItems = [
+      join(w.dataDir, "agents-home", "Library", "LaunchAgents", "ai.plannotator.inbox.plist"),
+      join(w.dataDir, "agents-home", ".config", "systemd", "user", "plannotator-inbox.service"),
+    ];
+    expect((await w.setOn(true)).scheduled_threads).toEqual({ on: true });
     expect(await w.tools()).toContain("routine");
-    expect(w.login.calls).toEqual(["add"]);
+    expect(loginItems.filter((file) => existsSync(file))).toEqual([]);
     expect((await w.setOn(false)).scheduled_threads).toEqual({ on: false });
-    expect(w.login.calls).toEqual(["add", "remove"]);
     expect(await w.tools()).not.toContain("routine");
+    expect(loginItems.filter((file) => existsSync(file))).toEqual([]);
+  });
+
+  // Where an older version put its login item, under the home the sandboxed Inbox uses (inbox-scheduled-login.ts).
+  const macItem = (home: string) => join(home, "Library", "LaunchAgents", "ai.plannotator.inbox.plist");
+  const linuxItem = (home: string) => join(home, ".config", "systemd", "user", "plannotator-inbox.service");
+
+  test("a login item that cannot be read or removed never stops the Inbox from starting", async () => {
+    // A folder where the file would be: reading or removing it throws.
+    const w = await world({ before: (home) => [macItem(home), linuxItem(home)].forEach((dir) => mkdirSync(dir, { recursive: true })) });
+    expect((await fetch(`${w.base}/api/inbox/settings`)).status).toBe(200);
+    expect(await w.tools()).toContain("send_message");
+  });
+
+  test.skipIf(process.platform !== "linux")("an Inbox start removes the login item an older version wrote for its data dir", async () => {
+    let unit = "";
+    await world({
+      before: (home, dataDir) => {
+        unit = linuxItem(home);
+        mkdirSync(join(unit, ".."), { recursive: true });
+        writeFileSync(unit, `[Unit]\nDescription=Plannotator Inbox\n\n[Service]\nEnvironment="PLANNOTATOR_DATA_DIR=${dataDir}"\nExecStart="plannotator" "inbox" "--no-open"\n`);
+      },
+    });
+    for (let i = 0; i < 50 && existsSync(unit); i++) await Bun.sleep(20);
+    expect(existsSync(unit)).toBe(false);
   });
 });
 

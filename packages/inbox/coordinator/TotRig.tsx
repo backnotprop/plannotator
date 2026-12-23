@@ -55,10 +55,10 @@ function Expression({ classic, mood }: { classic: boolean; mood: TotMood }) {
 }
 
 /** Only an edge into success gets Pride. Opening a past conversation must never replay it. */
-export const TotRig = memo(function TotRig({ tot, signal = 'idle', preview = false }: { tot: CoordinatorTot; signal?: TotMood; preview?: boolean }) {
+export const TotRig = memo(function TotRig({ tot, signal = 'idle', preview = false, calm = false }: { tot: CoordinatorTot; signal?: TotMood; preview?: boolean; calm?: boolean }) {
   const root = useRef<HTMLSpanElement>(null);
   const previous = useRef(signal);
-  const [mood, setMood] = useState<TotMood>(signal === 'done' ? 'idle' : signal);
+  const [mood, setMood] = useState<TotMood>(signal === 'done' || (calm && signal === 'working') ? 'idle' : signal);
   const pose = useRef(new Map<HTMLElement, string>());
   const index = order.indexOf(tot);
   useTotMotion(root, index, mood, pose);
@@ -91,8 +91,8 @@ export const TotRig = memo(function TotRig({ tot, signal = 'idle', preview = fal
   useLayoutEffect(() => {
     const celebrate = previous.current === 'working' && signal === 'done' && visibleMotion(root.current!);
     previous.current = signal;
-    change(signal === 'done' && !celebrate ? 'idle' : signal);
-  }, [signal]);
+    change(signal === 'done' && !celebrate ? 'idle' : calm && signal === 'working' ? 'idle' : signal);
+  }, [signal, calm]);
 
   const classic = tot === 'classic-totman';
   const sleep = tot === 'night-owl';

@@ -1,0 +1,19 @@
+.ib-review-wall { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.ib-review-wall .ib-co-scroll { padding: 14px clamp(12px, 2vw, 28px); scrollbar-gutter: stable; }
+.ib-review-size { float: right; }
+.ib-review-wall h2 { display: flex; align-items: center; gap: 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; min-height: 36px; margin: 0 0 8px; }
+.ib-review-wall h2 span, .ib-review-wall .ib-co-btn span { font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-review-wall ul { clear: both; list-style: none; padding: 0; margin: 0 0 14px; }
+.ib-review-row { display: grid; gap: 12px; padding-bottom: 12px; }
+.ib-review-row button { display: flex; flex-direction: column; padding: 6px; border-radius: 12px; text-align: start; background: var(--card); min-width: 0; }
+.ib-review-row button span { display: grid; place-items: center; width: 100%; aspect-ratio: 1.55; overflow: hidden; border-radius: 8px; background: var(--muted); }
+.ib-review-row img { width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: top left; }
+.ib-review-row button span:has(img + img) { grid-template-columns: 1fr 1fr; gap: 3px; }
+.ib-review-row b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 8px 6px 4px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 550; line-height: 1.36; overflow-wrap: anywhere; }
+@media (hover: hover) and (pointer: fine) {
+  .ib-review-row button:hover { background: var(--muted); }
+}
+.ib-review-row button { position: relative; }
+.ib-review-row [data-new]::after { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--primary); position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px var(--card); }
+.ib-review-mark { float: right; }
+.ib-review-seen b { color: var(--muted-foreground); }

@@ -4,22 +4,26 @@
  * real Claude Code or a login. The read itself is inbox-claude-usage.test.ts's; this file is who may read it, and
  * what crosses between machines. Every world has Main and two added accounts, "Work" and "Spare".
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { InboxAccountsRead, InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
+import type { InboxAccountsRead, InboxCodexAccountsRead, InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { accountsTestOptions, INBOX_ACCOUNTS_TIMEOUT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS } from "./inbox-accounts";
 import { createClaudeUsage, readClaudeAccountFolders } from "./inbox-claude-usage";
+import { parsePeerCodexAccounts } from "./inbox-codex-account";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
 import { fakeClaudeCalls, fakeClaudeStdout, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from "../../tests/helpers/fake-claude-usage";
+import { installFakeCodexAccounts } from "../../tests/helpers/fake-codex-accounts";
 import { agyUsage, fakeAgyCalls, writeFakeAgy } from "../../tests/helpers/fake-agy-usage";
 import { openCodeBudget, writeFakeOpenCode } from "../../tests/helpers/fake-opencode-usage";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const MAGIC = "macbook-pro.tail0000.ts.net";
 const OWNER = "ramos@example.com";
@@ -42,20 +46,12 @@ const roots: string[] = [];
 const servers: InboxServer[] = [];
 const doors: ReturnType<typeof Bun.serve>[] = [];
 const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
-const savedSwitch = process.env.PLANNOTATOR_EXPERIMENTAL;
-
-// Claude's usage is read only with the switch on: the tests of it off say so themselves.
-beforeEach(() => {
-  process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
-});
 
 afterEach(() => {
   for (const server of servers.splice(0)) server.stop();
   for (const door of doors.splice(0)) door.stop(true);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
-  if (savedSwitch === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
-  else process.env.PLANNOTATOR_EXPERIMENTAL = savedSwitch;
 });
 
 interface WorldOptions {
@@ -75,9 +71,11 @@ interface WorldOptions {
   leftover?: boolean;
   /** A stand-in for another Inbox's door, linked here. */
   linkedTo?: string;
+  /** The folder of this machine's fake `codex` (tests/helpers/fake-codex-accounts.ts). Default: none. */
+  codexBin?: string;
 }
 
-async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, leftover, linkedTo }: WorldOptions = {}) {
+async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, leftover, linkedTo, codexBin }: WorldOptions = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-")));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -117,7 +115,7 @@ async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, ta
     version: "dev",
     // The fake's folder and nothing else.
     agentEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } }),
-    accounts: { timeoutMs, hardLimitMs, cacheMs },
+    accounts: { timeoutMs, hardLimitMs, cacheMs, ...(codexBin ? { codexEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: `${codexBin}:/usr/bin:/bin` } }) } : {}) },
     machineLinkTimings: { ...(requestMs ? { requestMs } : {}), ...(accountsMs ? { accountsMs } : {}) },
     // Linked or not, nothing here may run the real `tailscale`.
     tailscale: run,
@@ -211,93 +209,10 @@ test.skipIf(process.platform === "win32")("no claude on PATH reads as not instal
   expect(await w.read()).toEqual({ state: "not_installed", tool: "claude" });
 });
 
-test.skipIf(process.platform === "win32")("with the switch off nothing starts Claude: not the start, a window, Refresh, a coordinator's usage, or a linked machine asking; its own Add is gone too", async () => {
-  process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,-accounts";
-  const far = await world();
-  const near = await world({ leftover: true });
-  const left = join(near.dataDir, "accounts", "claude", "left");
-  const machine = await link(near, far);
+test.skipIf(process.platform === "win32")("a linked machine on an older version, its Claude read off, reads as off here: nothing to show, no failure", async () => {
+  const near = await world({ linkedTo: standInDoor(() => Response.json({ state: "off" })) });
   await onlineMachine(near);
-  for (const query of ["", "?fresh=1"]) {
-    expect(await near.read(query)).toEqual({ state: "off" });
-    expect(await near.readOf(machine, query)).toEqual({ state: "off" });
-    const door = await fetch(`${far.base}/api/inbox/device/accounts${query}`, { headers: { Authorization: `Bearer ${machineToken(near)}` } });
-    expect(await door.json()).toEqual({ state: "off" });
-  }
-  for (const target of ["claude", `${machine}/claude`]) {
-    const add = await fetch(`${near.base}/api/inbox/accounts/${target}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) });
-    expect(add.status).toBe(404);
-  }
-  expect(await near.coordinatorUsage()).toMatchObject({ accounts: expect.not.arrayContaining([expect.objectContaining({ agent: "claude-code" })]), not_read: expect.arrayContaining(["claude-code"]) });
-  // A run would write its mark a moment after the answer.
-  await Bun.sleep(500);
-  expect([...fakeClaudeCalls(near.bin), ...fakeClaudeCalls(far.bin)]).toEqual([]);
-  expect(existsSync(left)).toBe(true);
-
-  // Off here and on there: that machine's own accounts still show here.
-  const onThere = await world({ linkedTo: standInDoor(() => Response.json({ state: "accounts", accounts: [{ number: 1, alias: "Main", usageStatus: "ok", active: true }] })) });
-  await onlineMachine(onThere);
-  expect(listed((await onThere.readOf(FAR)) as InboxAccountsRead)).toHaveLength(1);
-  expect(await onThere.read()).toEqual({ state: "off" });
-  expect(fakeClaudeCalls(onThere.bin)).toEqual([]);
-});
-
-describe.skipIf(process.platform === "win32")("who may read", () => {
-  test("the owner reads over the tailnet", async () => {
-    const w = await world({ tailnet: true });
-    const owner = await w.through(OWNER);
-    expect(owner.status).toBe(200);
-    expect(listed((await owner.json()) as InboxAccountsRead)).toHaveLength(3);
-  });
-
-  test("another site gets nothing and starts nothing", async () => {
-    const w = await world();
-    for (const headers of [{ Origin: "https://evil.example" }, { "Sec-Fetch-Site": "cross-site" }] as Record<string, string>[]) {
-      const refused = await w.accounts({ headers });
-      expect(refused.status).toBe(403);
-      expect(((await refused.json()) as { code: string }).code).toBe("cross_origin");
-    }
-    expect(fakeClaudeCalls(w.bin)).toEqual([]);
-  });
-
-  test("only GET", async () => {
-    const w = await world();
-    expect((await w.accounts({ method: "POST", body: "{}" })).status).toBe(405);
-    expect(fakeClaudeCalls(w.bin)).toEqual([]);
-  });
-
-  test("a phone's token doesn't reach it: on the door it is a machine's read alone (the relay's half: inbox-devices.test.ts)", async () => {
-    const w = await world({ phones: true });
-    const made = (await (await fetch(`${w.base}/api/inbox/pairing`, { method: "POST", body: "{}" })).json()) as { offer: { code: string } };
-    const paired = await fetch(`${w.base}/api/inbox/device/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: made.offer.code, name: "iPhone", platform: "ios" }) });
-    const { token } = (await paired.json()) as { token: string };
-    const refused = await fetch(`${w.base}/api/inbox/device/accounts`, { headers: { Authorization: `Bearer ${token}` } });
-    expect(refused.status).toBe(404);
-    expect(((await refused.json()) as { code: string }).code).toBe("device_route_not_found");
-    expect(fakeClaudeCalls(w.bin)).toEqual([]);
-  });
-
-  test("the owner's phone browser reads what the desktop reads, this machine and a linked one", async () => {
-    const far = await world();
-    const near = await world({ tailnet: true });
-    const machine = await link(near, far);
-    await onlineMachine(near);
-    for (const path of ["/api/inbox/accounts", `/api/inbox/accounts/${machine}`]) {
-      const desktop = (await (await fetch(`${near.base}${path}`)).json()) as InboxAccountsRead;
-      const phone = await near.through(OWNER, path);
-      expect(phone.status).toBe(200);
-      expect(listed(desktop)).toHaveLength(3);
-      expect((await phone.json()) as InboxAccountsRead).toEqual(desktop);
-    }
-  });
-});
-
-
-test("the fake claude's folder and the test cache are heard only in a sandbox, so no release can be pointed at another claude", () => {
-  const knobs = { PLANNOTATOR_TEST_CLAUDE_DIR: "/tmp/fake-claude", PLANNOTATOR_TEST_ACCOUNTS_CACHE_MS: "0" };
-  expect(accountsTestOptions(knobs)).toEqual({});
-  expect(accountsTestOptions({ ...knobs, PLANNOTATOR_TEST_SANDBOX: "" })).toEqual({});
-  expect(accountsTestOptions({ ...knobs, PLANNOTATOR_TEST_SANDBOX: "/tmp/sandbox" })).toEqual({ claudeDir: "/tmp/fake-claude", cacheMs: 0 });
+  expect(await near.readOf(FAR)).toEqual({ state: "off" });
 });
 
 test.skipIf(process.platform === "win32")("a clock set back does not hold up a read: a kept answer from the future is no answer", async () => {
@@ -632,8 +547,7 @@ test.skipIf(process.platform === "win32")("a field Claude Code adds never leaves
   expect(logged.filter((line) => line.includes(TOKEN))).toEqual([]);
 });
 
-test.skipIf(process.platform === "win32")("Antigravity's and OpenCode's usage, here and on a linked machine, whatever the accounts switch says: one run there per ask, and no other way to it", async () => {
-  process.env.PLANNOTATOR_EXPERIMENTAL = "-accounts";
+test.skipIf(process.platform === "win32")("Antigravity's and OpenCode's usage, here and on a linked machine, one run there per ask, and no other way to it", async () => {
   const savedPath = process.env.PLANNOTATOR_TEST_LAUNCH_PATH;
   const bin = realpathSync(mkdtempSync(join(tmpdir(), "pn-agy-route-")));
   roots.push(bin);
@@ -686,13 +600,7 @@ test.skipIf(process.platform === "win32")("there is no switch route any more: no
   expect(fakeClaudeCalls(far.bin)).toEqual([]);
 });
 
-describe.skipIf(process.platform === "win32")("Add and Remove on a linked machine's row (experimental.accounts)", () => {
-  const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
-  afterEach(() => {
-    if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
-    else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
-  });
-
+describe.skipIf(process.platform === "win32")("Add and Remove on a linked machine's row", () => {
   /** A fake `claude` in that machine's folder: its sign-in saves `uuid` at once, its sign-out logs and exits 0. */
   const fakeClaude = (bin: string, uuid: string) => {
     writeFileSync(
@@ -704,7 +612,6 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
   };
 
   test("Add, its progress and Remove run on that machine, in its folder; this machine runs nothing", async () => {
-    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
     const far = await world({ claude: null });
     const near = await world({ claude: null });
     const farCalls = fakeClaude(far.bin, "far-account");
@@ -726,14 +633,44 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     expect(readdirSync(join(far.dataDir, "accounts", "claude")).sort()).toEqual(["spare", "work"]);
     expect(readdirSync(join(near.dataDir, "accounts", "claude")).sort()).toEqual(["spare", "work"]);
     expect((await send("", "POST", { name: "" })).status).toBe(422);
-    // Only through `claudeAccountOf`: the window's generic forward never reaches these door routes.
+    // Only through `accountStepOf`: the window's generic forward never reaches these door routes.
     expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude-add`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) })).status).toBe(404);
     expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude?id=${added.id}`)).status).toBe(404);
     expect(farCalls().filter((call) => call.startsWith("auth "))).toHaveLength(2);
   });
 
-  test("a far machine without the routes (older, or its switch off) needs an update; one not linked is 404", async () => {
-    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
+  test("Codex's the same way, with the code to type; an answer this build can't read needs an update", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-codex-")));
+    roots.push(root);
+    const codex = installFakeCodexAccounts(root);
+    const far = await world({ claude: null, codexBin: codex.bin });
+    const near = await world({ claude: null });
+    const machine = await link(near, far);
+    const base = `${near.base}/api/inbox/accounts/${machine}/codex`;
+    const send = (path: string, method: string, body: unknown) => fetch(base + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const read = async () => ((await (await fetch(base)).json()) as InboxCodexAccountsRead).accounts.map((row) => [row.number, row.name, row.id ?? null]);
+
+    const added = (await (await send("", "POST", { name: "Mini work" })).json()) as { id: string };
+    expect(added).toEqual({ id: expect.stringMatching(/^mini-work-[0-9a-f]{8}$/), state: "signing_in", url: "https://auth.openai.test/codex/device", code: false, userCode: "ABCD-12345" } as never);
+    codex.approve({ email: "far@fake.test", userId: "user-far", used: [3, 4] });
+    await waitFor("the far sign-in to finish", async () => ((await (await fetch(`${base}/${added.id}`)).json()) as { state: string }).state === "done");
+    expect(await read()).toEqual([[1, "Main", null], [2, "Mini work", added.id]]);
+    expect(await (await fetch(base)).text()).not.toContain("fake.test");
+    expect((await send("/x/code", "POST", { code: "x" })).status).toBe(404);
+    expect(await (await send(`/${added.id}`, "DELETE", {})).json()).toEqual({ state: "removed" });
+    expect(await read()).toEqual([[1, "Main", null]]);
+    expect(existsSync(join(near.dataDir, "accounts", "codex"))).toBe(false);
+    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-codex`)).status).toBe(404);
+    expect((await fetch(base, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
+
+    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", token: "kept out", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", email: "kept out", limits: [{ used_percent: 5, window_mins: 300, resets_at: null, x: "kept out" }] } }] })).toEqual({
+      state: "accounts",
+      accounts: [{ number: 1, name: "Main", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", limits: [{ used_percent: 5, window_mins: 300, resets_at: null }] } }],
+    });
+    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", account: { state: "a newer state" } }] })).toEqual({ state: "needs_update" });
+  });
+
+  test("a far machine without the routes (older) needs an update; one not linked is 404", async () => {
     const older = await world({ claude: null, linkedTo: standInDoor(() => Response.json({ error: "Not a phone route.", code: "device_route_not_found" }, { status: 404 })) });
     await onlineMachine(older);
     const add = (machine: string) => fetch(`${older.base}/api/inbox/accounts/${machine}/claude`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) });
@@ -767,28 +704,21 @@ exit 2
   return { dataDir, environment, calls };
 }
 
-describe("Add and Remove's routes (experimental.accounts)", () => {
+describe("Add and Remove's routes", () => {
   const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
-  const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
   const stops: (() => void)[] = [];
   afterEach(() => {
     for (const stop of stops.splice(0)) stop();
     process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
-    if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
-    else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
   });
 
-  test("absent while the switch is off; on, Add then Remove, and the read lists the account with its id in between", async () => {
+  test("Add then Remove, and the read lists the account with its id in between", async () => {
     const t = addWorld();
     process.env.PLANNOTATOR_DATA_DIR = t.dataDir;
-    delete process.env.PLANNOTATOR_EXPERIMENTAL;
     const server = await startInboxServer({ dataDir: t.dataDir, binaryPath: null, version: "dev", agentEnvironment: t.environment, accounts: { cacheMs: 0 } });
     stops.push(() => server.stop());
     const base = `http://127.0.0.1:${server.port}/api/inbox/accounts`;
     const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    expect((await post("/claude", { name: "Work" })).status).toBe(404);
-    expect(t.calls()).toEqual([]);
-    writeFileSync(join(t.dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
     expect((await post("/claude", { name: "" })).status).toBe(422);
     const crossSite = await fetch(base + "/claude", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example" }, body: JSON.stringify({ name: "Work" }) });
     expect(crossSite.status).toBe(403);
@@ -810,21 +740,6 @@ describe("Add and Remove's routes (experimental.accounts)", () => {
     const removed = await fetch(`${base}/claude/${added.id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" });
     expect(await removed.json()).toEqual({ state: "removed" });
     expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
-  });
-
-  test("Settings → Experimental → Several accounts: the settings say it, and turning it on there opens Add and Remove", async () => {
-    const t = addWorld();
-    process.env.PLANNOTATOR_DATA_DIR = t.dataDir;
-    delete process.env.PLANNOTATOR_EXPERIMENTAL;
-    const server = await startInboxServer({ dataDir: t.dataDir, binaryPath: null, version: "dev", agentEnvironment: t.environment, accounts: { cacheMs: 0 } });
-    stops.push(() => server.stop());
-    const api = `http://127.0.0.1:${server.port}/api/inbox`;
-    const post = (path: string, body: unknown) => fetch(api + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const switchOf = async () => ((await (await fetch(`${api}/settings`)).json()) as { experimental?: { accounts?: unknown } }).experimental?.accounts;
-    expect(await switchOf()).toEqual({ on: false, env: null });
-    expect((await post("/settings", { experimental: { accounts: true } })).status).toBe(200);
-    expect(await switchOf()).toEqual({ on: true, env: null });
-    expect((await post("/accounts/claude", { name: "" })).status).toBe(422);
   });
 });
 

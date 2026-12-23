@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { markReconnecting } from '../pageMarks';
 import { keyboardFocused } from '../shortcuts/guards';
 
 /**
@@ -26,7 +27,7 @@ export function ReconnectingLine({ busy, onReload }: { busy: boolean; onReload: 
     };
   }, []);
   return (
-    <p className="ib-relink" data-inbox-reconnecting="">
+    <p ref={markReconnecting} className="ib-relink" data-inbox-reconnecting="">
       <span id={words}>Reconnecting…</span>
       <button
         ref={button}
@@ -53,7 +54,7 @@ export function focusAfterLine(el: HTMLElement): HTMLElement | null {
   if (foot) return foot.querySelector<HTMLElement>('.ib-rbox:not([hidden]) textarea') ?? foot.querySelector<HTMLElement>('[data-reply-button]');
   const list = el.closest('section');
   if (!list) return null;
-  const rows = [...list.querySelectorAll<HTMLElement>('button.ib-row')];
+  const rows = [...list.querySelectorAll<HTMLElement>('button.ib-row, button.ib-nrow[data-thread-id]')];
   return rows.find((row) => row.getAttribute('aria-current') === 'true') ?? rows.at(-1) ?? null;
 }
 

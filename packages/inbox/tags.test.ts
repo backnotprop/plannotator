@@ -7,6 +7,7 @@ import type { TaggableModel, TaggableSession } from './api';
 import {
   TAG_READERS_GROUP,
   effectiveTagMode,
+  recipientTag,
   sendTagsByTarget,
   sentRecipientsWords,
   tagDeliveryLine,
@@ -130,6 +131,24 @@ describe('the picker', () => {
     expect([...toNoOne]).toEqual([['msg-a', []], ['msg-b', []]]);
   });
 
+  test("the last reply's own agent, picked in the words or in a comment: named apart from the tags that wake", () => {
+    const options = tagOptions(model, 'cc-owner', billing.id, time);
+    const targets = [
+      { id: 'msg-a', owner: 'cc-two' },
+      { id: 'msg-b', owner: 'cc-owner' },
+    ];
+    const own = { recipient_tag: { host: 'claude-code', session: 'cc-owner', label: options.find((o) => o.id === 'cc-owner')!.label } };
+    expect(recipientTag(targets, ['pi-1', 'cc-owner'], new Map(), options)).toEqual(own);
+    expect(recipientTag(targets, [], new Map([['msg-a', ['cc-owner']]]), options)).toEqual(own);
+    expect(recipientTag(targets, ['pi-1'], new Map([['msg-a', ['cc-two']]]), options)).toEqual({});
+    expect(recipientTag(targets, ['cc-owner'], new Map(), null)).toEqual({});
+    // A long name is cut in the words: the label is what stands there, not the whole title.
+    const long = tagOptions({ ...model, sessions: model.sessions.map((s) => (s.session === 'cc-owner' ? { ...s, label: 'Move the billing webhooks to the new queue before Friday' } : s)) }, 'cc-owner', billing.id, time);
+    const cut = recipientTag(targets, ['cc-owner'], new Map(), long).recipient_tag!.label;
+    expect(cut).toContain('…');
+    expect(`@${cut}`).toBe(mentionToken(tagPeople(long).find((p) => p.id === 'cc-owner')!));
+  });
+
   test('the heads-ups: one for a session that does not own the thread, another for one that cannot be woken', () => {
     const options = tagOptions(model, 'cc-owner', billing.id, time);
     expect(tagHeadsUp(options.find((o) => o.id === 'cc-two')!, 'reply')).toBe(
@@ -186,6 +205,18 @@ describe('a sent reply', () => {
     const text = 'Ok. @Claude Code (another session) re-run it. @Pi raise it; @Pilot no; a@Pi no; (@Pi) yes.';
     const spans = tagTokenSpans(text, ['Pi', 'Claude Code', 'Claude Code (another session)']).map((s) => text.slice(s.start, s.end));
     expect(spans).toEqual(['@Claude Code (another session)', '@Pi', '@Pi']);
+  });
+
+  test('a painted token compares names in NFC: a decomposed accent is the stored name, and a mark never ends a shorter one', () => {
+    const text = 'Ask @René and @Zoë, not @Renée.';
+    const found = tagTokenSpans(text, ['René', 'Zoë', 'Rene']);
+    // Offsets are into the words as written; the label is the one the tag carries.
+    expect(found.map((s) => [text.slice(s.start, s.end), s.label])).toEqual([
+      ['@René', 'René'],
+      ['@Zoë', 'Zoë'],
+    ]);
+    // "Rene" alone is never painted inside "Rene" + a combining accent.
+    expect(tagTokenSpans('hi @René', ['Rene'])).toEqual([]);
   });
 });
 

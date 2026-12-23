@@ -40,6 +40,11 @@ const tell = () => {
 
 /** A launch's key: its id alone for this Inbox's own, `<machine>/<id>` for a linked machine's. */
 const keyOf = (launchId: string, machine: string | null): string => (machine ? `${machine}/${launchId}` : launchId);
+/**
+ * Steps kept under a thread's id are of an agent the Inbox did not start (server inbox-outside-steps.ts): this Inbox's
+ * own come, as a linked machine's do, only while a window says it shows that thread.
+ */
+const asked = (launchId: string, machine: string | null): boolean => machine !== null || launchId.startsWith('msg_');
 /** The machine a line names, or null when it is this Inbox (no machine, or this Inbox's own id). */
 const farMachine = (machine: string | null | undefined): string | null => (machine && machine !== selfMachineId() ? machine : null);
 
@@ -57,7 +62,10 @@ export function mergeRunSteps(held: InboxRunSteps | undefined, next: InboxRunSte
       if (heard >= (byN.get(step.n)?.heard ?? 0)) byN.set(step.n, { ...step, heard });
     }
   const steps = [...byN.values()].sort((a, b) => a.n - b.n).slice(-INBOX_RUN_STEPS_KEPT);
-  return { ...(next.heard_at >= held.heard_at ? next : held), steps };
+  const [newer, older] = next.heard_at >= held.heard_at ? [next, held] : [held, next];
+  // A frame carries the plan only when it changed: one without it keeps the last.
+  const plan = newer.plan ?? older.plan;
+  return { ...newer, ...(plan ? { plan } : {}), steps };
 }
 
 export const runSteps = {
@@ -107,7 +115,7 @@ export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
     // `whole`: all its steps, sent as that machine began to watch the launch. Heard any time ago, it says nothing of the clocks.
     if (parsed.whole !== true) ahead.set(clock, Math.min(ahead.get(clock) ?? Infinity, arrived - steps.heard_at));
     // Another tab's: this one will not hear the rest, so it keeps none of it.
-    if (machine && !shown.has(keyOf(steps.launch_id, machine))) return;
+    if (asked(steps.launch_id, machine) && !shown.has(keyOf(steps.launch_id, machine))) return;
     runSteps.take(steps, machine);
   } catch {
   }
@@ -142,8 +150,9 @@ let watchTimer: ReturnType<typeof setTimeout> | null = null;
 let told: string | null = '';
 
 function watchNow(force = false): void {
-  const watch = [...shown.values()].flatMap(({ machine, launch, watching }) => (machine && watching > 0 ? [{ machine, launch_id: launch }] : []));
-  const key = watch.map((w) => `${w.machine}/${w.launch_id}`).sort().join(',');
+  // This Inbox's own launches come anyway; a thread of its own whose agent it did not start is named with no machine.
+  const watch = [...shown.values()].flatMap(({ machine, launch, watching }) => (watching > 0 ? [{ machine, launch_id: launch }] : []));
+  const key = watch.map((w) => `${w.machine ?? ''}/${w.launch_id}`).sort().join(',');
   if (!force && key === told) return;
   told = key;
   void fetch(inboxUrl('/machines/steps-watch'), {
@@ -155,6 +164,8 @@ function watchNow(force = false): void {
     .then((answer) => {
       // An older Inbox here (404) watches nothing: the lines show the first read alone, as nothing more can come.
       if (!answer.ok && told === key) told = null;
+      // Read to its end: Chromium keeps a request whose answer nobody reads open.
+      return answer.text();
     })
     .catch(() => {
       if (told === key) told = null;
@@ -193,7 +204,7 @@ function show(launchId: string, machine: string | null, line: { watching: boolea
     setTimeout(() => {
       if (held.lines > 0 || shown.get(key) !== held) return;
       shown.delete(key);
-      if (machine) drop(key);
+      if (asked(launchId, machine)) drop(key);
     }, 0);
   };
 }
@@ -245,4 +256,35 @@ export function useRunSteps(launchId: string | null, machine: string | null, liv
     return leave;
   }, [launchId, far, served, live, reply, endMissed, back, linkedRev]);
   return value;
+}
+
+const onVisibility = (listener: () => void): (() => void) => {
+  document.addEventListener('visibilitychange', listener);
+  return () => document.removeEventListener('visibilitychange', listener);
+};
+
+/**
+ * When the turn under way began, of a thread's agent that the Inbox did not start; null: none. While this is used on a visible page its steps are asked for (`threadId` null: not). Only the
+ * turn's start and end draw the caller again, never a step: `WorkLine` reads those.
+ */
+export function useOutsideTurn(threadId: string | null, machine: string | null): number | null {
+  const far = farMachine(machine);
+  const linkedRev = useSyncExternalStore(onLinkedMachines, linkedMachinesRev, () => 0);
+  const visible = useSyncExternalStore(onVisibility, () => !document.hidden, () => true);
+  const thread = threadId && visible && (!far || hasMachineMark(far, INBOX_RUN_STEPS_MARK)) ? threadId : null;
+  const back = useSyncExternalStore(runSteps.subscribe, () => (far ? (backs.get(far) ?? 0) : 0), () => 0);
+  useEffect(() => {
+    if (!thread) return;
+    const leave = show(thread, far, { watching: true, reply: null });
+    if (!read.has(keyOf(thread, far))) readSteps(thread, far);
+    return leave;
+  }, [thread, far, back, linkedRev]);
+  return useSyncExternalStore(
+    runSteps.subscribe,
+    () => {
+      const turn = thread ? runSteps.get(thread, far) : null;
+      return turn && turn.ended_at === undefined ? turn.turn_at : null;
+    },
+    () => null,
+  );
 }

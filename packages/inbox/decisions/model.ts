@@ -8,7 +8,8 @@
  * thread (`sendTargetsOf`); what is not answered stays open.
  */
 import type { InboxDecision, InboxListRow, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
-import { readInboxQuestionKind, inboxAgentName } from '@plannotator/core/inbox-types';
+import { readInboxQuestionKind, inboxAgentName, isAgentAuthor } from '@plannotator/core/inbox-types';
+import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { INBOX_STOPPED_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
 import { sendTargetsOf, type SendTarget } from '../sendTargets';
@@ -55,6 +56,9 @@ export interface DecisionWatch {
   workers: Map<string, number>;
   counts: ReadonlyMap<string, number>;
   readFor: ReadonlySet<string>;
+  /** The reads sent and the newest one applied (keptRead.ts): an answer older than the one applied is dropped. */
+  sent?: number;
+  applied?: number;
 }
 
 export function newDecisionWatch(): DecisionWatch {
@@ -63,16 +67,27 @@ export function newDecisionWatch(): DecisionWatch {
 
 /**
  * What the window keeps of a decisions read: the decisions of the watched threads (returned), and a count for every
- * thread (`watch.counts` and `watch.readFor`, replaced). The read lists every open decision in the store (a large
- * store: thousands, megabytes); held whole, it was memory every window paid all day, decision mode opened or not.
+ * thread (`watch.counts` and `watch.readFor`, replaced). An older Inbox's read lists every open decision in the store
+ * (a large store: thousands, megabytes); held whole, it was memory every window paid all day, decision mode opened or
+ * not. One that takes `counts=1` answers only the threads asked for, and every thread's count (`given`).
  */
-export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch, snoozed?: readonly string[]): InboxDecision[] {
+export function keepWatched(
+  all: readonly InboxDecision[],
+  watch: DecisionWatch,
+  snoozed?: readonly string[],
+  /** The Inbox's count of every thread, when it answered only the threads asked (`counts=1`). */
+  given?: Readonly<Record<string, number>>,
+  /** The threads that read asked for: with `given`, only these are kept as read (a thread watched since was not asked). */
+  asked?: ReadonlySet<string>,
+): InboxDecision[] {
   // The ordinary pane cache can rotate. Keep every visible Coordinator disclosure and sitting independently.
-  const readFor = new Set([...watch.threads, ...watch.workers.keys()]);
+  const watched = new Set([...watch.threads, ...watch.workers.keys()]);
+  const readFor = given && asked ? new Set([...watched].filter((id) => asked.has(id))) : watched;
   const kept: InboxDecision[] = [];
   const counts = new Map<string, number>();
+  if (given) for (const [threadId, n] of Object.entries(given)) if (!snoozed?.includes(threadId) && n > 0) counts.set(threadId, n);
   for (const decision of all) {
-    if (!snoozed?.includes(decision.thread.id)) counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
+    if (!given && !snoozed?.includes(decision.thread.id)) counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
     if (readFor.has(decision.thread.id)) kept.push(decision);
   }
   watch.counts = counts;
@@ -87,7 +102,7 @@ export function groupKeyOf(decision: Pick<InboxDecision, 'session' | 'thread'>):
 
 /** An agent message's session key, as the projection writes it (`s:<host>\0<session>`, or `m:<message id>`). */
 export function sessionKeyOfMessage(message: InboxMessageWire): string {
-  if (message.author.kind !== 'agent' || !message.author.session) return `m:${message.id}`;
+  if (!isAgentAuthor(message.author) || !message.author.session) return `m:${message.id}`;
   return `s:${message.author.host ?? ''}\u0000${message.author.session}`;
 }
 
@@ -96,11 +111,13 @@ export function isActionDecision(decision: InboxDecision): boolean {
   return readInboxQuestionKind(decision.question.kind) === 'action';
 }
 
+export const isPermissionDecision = (decision: InboxDecision) => isInboxPermissionSession(decision.session.session);
+
 /** Handled: answered (picked, skipped), marked done, or no longer waiting at all. */
 export function isHandled(state: QueueState, id: string): boolean {
   if (state.gone.has(id)) return true;
   const decision = state.cache.get(id);
-  return !!decision && decision.question.state !== 'open' && !(state.globalQueue && decision.question.state === 'picked');
+  return !!decision && decision.question.state !== 'open' && !((state.globalQueue || isPermissionDecision(decision)) && decision.question.state === 'picked');
 }
 
 /**
@@ -135,7 +152,7 @@ export function mergeDecisions(
   const gone = new Map(state.gone);
   for (const id of order) {
     // A linked computer can still list a card after its reply was sent or queued in the outbox.
-    if (state.globalQueue && sent.has(id)) {
+    if (sent.has(id) && (state.globalQueue || isPermissionDecision(cache.get(id)!))) {
       gone.set(id, 'sent');
       continue;
     }
@@ -240,7 +257,11 @@ export function groupIds(state: QueueState, key: string): string[] {
  * already took.
  */
 export function freshPicks(state: QueueState, key: string, carried: ReadonlySet<string> = new Set()): string[] {
-  return groupIds(state, key).filter((id) => !state.gone.has(id) && !carried.has(id) && state.cache.get(id)!.question.state === 'picked');
+  // A permission card sends its own answer. A pick between its two writes must never ride a group Send.
+  return groupIds(state, key).filter((id) => {
+    const decision = state.cache.get(id)!;
+    return !state.gone.has(id) && !carried.has(id) && decision.question.state === 'picked' && !isPermissionDecision(decision);
+  });
 }
 
 /**

@@ -70,12 +70,12 @@ function lineOf(id: string, name: string): CoordinatorLine {
 }
 
 /** A real store with the worker's thread; the window's thread reads and replies answered from it, each reply noted. */
-async function world(body: string, subject: string, other: () => Response = () => new Response('{}', { status: 404 }), lose: ('before' | 'after')[] = []) {
+async function world(body: string, subject: string, other: () => Response = () => new Response('{}', { status: 404 }), lose: ('before' | 'after')[] = [], extra: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'plannotator-passed-up-'));
   dirs.push(dir);
   const store = InboxStore.open(dir);
   const project = store.ensureProject({ name: 'ledger', root: '/work/ledger' });
-  const asked = store.sendMessage({ project_id: project.id, author: WORKER, body, subject }).message;
+  const asked = store.sendMessage({ project_id: project.id, author: WORKER, body, subject, ...extra }).message;
   const threadId = asked.thread_id;
   const model = () => ({ serverSession: 's', cursor: 1, thread: store.windowThread(threadId)! });
   const replies: { messageId: string; body: Record<string, unknown> }[] = [];
@@ -155,16 +155,23 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
 
   const item = w.pane.querySelector<HTMLElement>(`[data-co-under="msg_say"] [data-co-passed-up="${id}"]`)!;
   expect(item).not.toBeNull();
-  expect(item.querySelector('.ib-co-pu-who')?.textContent).toBe('Codex asks in Ledger rounding bug');
+  // The coordinator's reason is its own message: under its name, never a line no one said.
+  const said = item.querySelector<HTMLElement>('[data-co-pu-why]')!;
+  expect(said.querySelector('.ib-co-pu-by-n')?.textContent).toBe('Release week');
+  expect(said.querySelector('.ib-co-pu-why')?.textContent).toBe('It changes statements customers already have.');
+  // The thread's own message head, naming the thread where its folder would be.
+  expect(item.querySelector('[data-open-head] .ib-fl-nm')?.textContent).toBe('Codex');
+  expect(item.querySelector('[data-open-head] .ib-fl-in')?.textContent).toContain('Ledger rounding bug');
   const card = item.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
   expect(card.textContent).toContain('Which refunds should the fix correct?');
   expect(card.textContent).toContain('340 refunds since January are one cent off.');
-  expect(card.textContent).not.toContain('Should the fix ship behind a flag?');
-  const rows = [...card.querySelectorAll<HTMLLabelElement>('label[data-question-option]')];
+  // The message whole, as its thread draws it: its other question too.
+  expect(card.textContent).toContain('Should the fix ship behind a flag?');
+  const rows = [...card.querySelector(`fieldset[data-question-key="${first!.key}"]`)!.querySelectorAll<HTMLLabelElement>('label[data-question-option]')];
   expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('Only new refunds'), expect.stringContaining('Everything since January')]);
-  expect(card.textContent).toContain('Goes to Codex in Ledger rounding bug');
   const send = () => item.querySelector<HTMLButtonElement>('[data-co-passed-up-send]');
-  expect(send()!.disabled).toBe(true);
+  // The thread's foot: Send only while something waits in the draft.
+  expect(send()).toBeNull();
 
   await act(async () => rows[1]!.querySelector<HTMLInputElement>('input[data-question-control]')!.click());
   expect(send()!.disabled).toBe(false);
@@ -192,6 +199,42 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   expectFocusOn(fold);
   await act(async () => fold.click());
   expect(w.opened).toEqual([w.threadId]);
+});
+
+test.skipIf(!hasDom)('a passed-up card brings the pictures its message shows around the block, once each', async () => {
+  // The real case (2026-12-16): three pictures above the block, and "finish it like these pictures" inside it.
+  const body = [
+    'The new start, step by step.',
+    '',
+    '![New message with one box](https://pictures.test/1-new.png)',
+    '',
+    '![The first message with the card](https://pictures.test/2-first.png)',
+    '',
+    ':::question',
+    'Is this how a coordinator should start?',
+    '',
+    'A yes means I finish it like these pictures.',
+    '',
+    '- [ ] Yes, build it like this',
+    '- [ ] Change something first',
+    '',
+    'Shows: ![The first message with the card](https://pictures.test/2-first.png)',
+    ':::',
+    '',
+    '![After answering](https://pictures.test/3-after.png)',
+  ].join('\n');
+  const w = await world(body, 'First message');
+  const [q] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
+  const id = `${w.asked.id}/${q!.key}`;
+  await w.render(w.coordinatorWith({ id, kind: 'question', prompt: q!.prompt, from_message_id: 'msg_say', at: iso(MIN) }));
+
+  const card = w.pane.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
+  expect(card).not.toBeNull();
+  // The message whole, as its thread draws it: its pictures where it shows them, each once, no "Based on" copy.
+  const pictures = [...card.querySelectorAll<HTMLImageElement>('img')].map((img) => img.getAttribute('alt'));
+  for (const alt of ['New message with one box', 'The first message with the card', 'After answering']) expect(pictures.filter((a) => a === alt).length).toBeGreaterThanOrEqual(1);
+  // The thread itself stores the message as written.
+  expect(w.store.windowThread(w.threadId)!.messages[0]!.body).toBe(body);
 });
 
 test.skipIf(!hasDom)('a lost Send response: a Send that failed says so and goes again with the same key; one that landed folds', async () => {
@@ -231,7 +274,7 @@ test.skipIf(!hasDom)('a passed-up plan is the thread\'s own plan card; Start ans
   const w = await world(PLAN, 'Resumable uploads');
   await w.render(w.coordinatorWith({ id: w.asked.id, kind: 'plan', why: null, prompt: 'Resumable uploads for large files.', from_message_id: 'msg_say', at: iso(MIN) }));
   const item = w.pane.querySelector<HTMLElement>(`[data-co-passed-up="${w.asked.id}"]`)!;
-  expect(item.querySelector('.ib-co-pu-who')?.textContent).toBe('Codex’s plan in Resumable uploads');
+  expect(item.querySelector('[data-open-head] .ib-fl-in')?.textContent).toContain('Resumable uploads');
   const card = item.querySelector<HTMLElement>(`[data-co-passed-up-plan="${w.asked.id}"]`)!;
   expect(card.textContent).toContain('Split uploads into 8 MB chunks');
   const start = card.querySelector<HTMLButtonElement>('[data-plan-start]')!;
@@ -308,4 +351,37 @@ test.skipIf(!hasDom)('the chat\'s "Only the questions" shows a passed-up questio
   } finally {
     await act(async () => resetCoordinatorsForTest());
   }
+});
+
+test.skipIf(!hasDom)('Try prototype on a passed-up card opens its window, and Pick there answers the card\'s question', async () => {
+  await import('../components/PrototypeWindow');
+  const body = [
+    'The layout choice.',
+    '',
+    ':::question',
+    'Which layout for the page?',
+    '',
+    '- [ ] Wide',
+    '  Prototype: https://example.com',
+    '- [ ] Narrow',
+    ':::',
+  ].join('\n');
+  const attachments = () => Response.json({ serverSession: 's', attachments: [], annotations: [] });
+  const w = await world(body, 'Layout', attachments, [], { live_sites: [{ id: 'liv_00000000000000aa', url: 'https://example.com/', web: true, framed: false, opened_by: 'agent' }] });
+  const [q] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
+  const id = `${w.asked.id}/${q!.key}`;
+  await w.render(w.coordinatorWith({ id, kind: 'question', prompt: q!.prompt, from_message_id: 'msg_say', at: iso(MIN) }));
+
+  const tab = w.pane.querySelector<HTMLButtonElement>(`[data-co-passed-up-question="${id}"] button[data-try-prototype]`);
+  expect(tab).not.toBeNull();
+  await act(async () => tab!.click());
+  for (let i = 0; i < 100 && !document.querySelector('[data-prototype-window]'); i++) await act(() => new Promise((r) => setTimeout(r, 20)));
+  const window = document.querySelector<HTMLElement>('[data-prototype-window]');
+  expect(window).not.toBeNull();
+  expect(window!.getAttribute('data-prototype-kind')).toBe('web');
+  const pick = window!.querySelector<HTMLButtonElement>('[data-prototype-pick]');
+  expect(pick).not.toBeNull();
+  await act(async () => pick!.click());
+  for (let i = 0; i < 50 && !w.store.windowThread(w.threadId)!.messages[0]!.questions![0]!.answer; i++) await act(() => new Promise((r) => setTimeout(r, 20)));
+  expect(w.store.windowThread(w.threadId)!.messages[0]!.questions![0]!.answer?.selected).toEqual(['Wide']);
 });

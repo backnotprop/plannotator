@@ -78,6 +78,12 @@ test.afterAll(async () => {
   }
 });
 
+async function archive(id: string, resolved: boolean): Promise<void> {
+  const { serverSession } = (await (await fetch(`${world.url}/api/inbox/health`)).json()) as { serverSession: string };
+  const res = await fetch(`${world.url}/api/inbox/messages/${id}/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolved, serverSession }) });
+  expect(res.ok).toBe(true);
+}
+
 const row = (page: Page, id: string) => page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`);
 const notice = (page: Page) => page.locator('[data-inbox-notice]');
 const live = (page: Page) => page.locator('[data-inbox-live]');
@@ -262,8 +268,7 @@ for (const phone of [
           await page.waitForTimeout(100);
         }
 
-        // The row under the finger leaves the list mid-pull (its thread moves to "Waiting on you", so the row is drawn
-        // anew): Chromium's real touch keeps sending the touch to the detached row; the lift still ends the pull.
+        // The row under the finger leaves the list mid-pull (its thread is archived in another window): Chromium's real touch keeps sending the touch to the detached row; the lift still ends the pull.
         if (phone.browserName === 'chromium') {
           const start = (await row(page, late).boundingBox())!;
           const fx = start.x + start.width / 2;
@@ -272,16 +277,17 @@ for (const phone of [
           await touch.move(fx, fy + 260);
           await expect(indicator(page)).toHaveAttribute('data-state', 'ready');
           const old = await row(page, late).elementHandle();
-          await world.agent.send({ project_path: world.path, reply_to: late, body: ':::question\nShip it today?\n- Yes\n- No\n:::', agent_session: `ses_pull_ask_${tag}` } as Parameters<SimAgent['send']>[0]);
-          await expect(notice(page)).toContainText(/^.+ asked in “/);
-          // Show, taken in without lifting the finger (as a second finger could).
-          await notice(page).evaluate((el) => (el as HTMLElement).click());
+          await archive(late, true);
           await expect.poll(() => old!.evaluate((el) => el.isConnected)).toBe(false);
+          // The archive's own event owes the list a read too: that one lands first.
+          await page.waitForTimeout(500);
           before = reads;
           await touch.up();
           await expect(indicator(page)).not.toHaveAttribute('data-state', /./);
           expect(await body(page).evaluate((el) => (el as HTMLElement).style.transform)).toBe('');
           expect(reads - before).toBe(1);
+          await archive(late, false);
+          await page.reload();
         }
 
         // A tap on a row still opens its thread.

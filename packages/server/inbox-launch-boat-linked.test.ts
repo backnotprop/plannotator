@@ -8,7 +8,7 @@
  *  - a deleted agent's machine stays known while another account is linked, and goes with a new key of its own;
  *  - after the person links another key, a new start goes to the new account and a running one stays on its own.
  */
-import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
+import { afterEach, expect, test, setDefaultTimeout, setSystemTime } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,6 +135,52 @@ test("a start boat holds back reads as starting past the minute to connect, and 
   expect(t.boat.machines.size).toBe(1);
   expect(typeof t.linked.seating(first.launch!.id)).toBe("number");
 }, 30_000);
+
+test("boat never answers a look: that look ends by itself, and the next one asks again", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boat-look-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  let [asked, silent] = [0, true];
+  const fetch = (_: string, init: RequestInit) => {
+    asked++;
+    if (!silent) return Promise.resolve(Response.json({ sandboxes: [] }));
+    return new Promise<Response>((_yes, no) => init.signal?.addEventListener("abort", () => no(init.signal!.reason)));
+  };
+  const linked = linkedLaunchBoat({ dataDir: root, keyOf: async () => FAKE_BOAT_KEY, fetch, lookWaitMs: 50 });
+  cleanup.push(() => linked.close(), () => void setSystemTime());
+  await linked.look();
+  await linked.look();
+  expect(asked).toBe(1);
+  silent = false;
+  setSystemTime(new Date(Date.now() + 31_000));
+  await linked.look();
+  expect(asked).toBe(2);
+}, 5_000);
+
+test("how busy a machine is, is asked only of one known to be awake, and once for all who ask at a time", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boat-load-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const asked: string[] = [];
+  const state: { now: "awake" | "asleep" | null } = { now: null };
+  const linked = linkedLaunchBoat({
+    dataDir: root,
+    keyOf: async () => FAKE_BOAT_KEY,
+    fetch: async (url) => (asked.push(new URL(url).pathname), Response.json({ ok: true })),
+    facts: { heard: (fetch) => fetch, placed: () => {}, of: () => state.now && { machine: { state: state.now, since: new Date().toISOString() } } },
+  });
+  cleanup.push(() => linked.close());
+  mkdirSync(join(root, "lch_a"));
+  writeFileSync(join(root, "lch_a", "boat.json"), JSON.stringify({ launchId: "lch_a", machine: "bx_a" }));
+  linked.boat((id) => join(root, id));
+  await linked.load("lch_a");
+  state.now = "asleep";
+  await linked.load("lch_a");
+  await linked.load("lch_none");
+  expect(asked).toEqual([]);
+  state.now = "awake";
+  await Promise.all([linked.load("lch_a"), linked.load("lch_a")]);
+  await linked.load("lch_a");
+  expect(asked).toEqual(["/api/v1/sandboxes/bx_a/metrics"]);
+}, 5_000);
 
 test("no boat account linked: the start fails in words that say how to link it", async () => {
   const t = await setup({ key: () => null });

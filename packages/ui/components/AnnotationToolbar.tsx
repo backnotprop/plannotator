@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { AnnotationType } from "../types";
 import { createPortal } from "react-dom";
+import { portalHost } from "../utils/portalHost";
 import { countToolbarAction } from "../utils/usageCount";
 import { useDismissOnOutsideAndEscape } from "../hooks/useDismissOnOutsideAndEscape";
 import { type QuickLabel, getQuickLabels, quickLabelIndexForDigit, THUMBS_UP_LABEL } from "../utils/quickLabels";
@@ -653,7 +654,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
         />
       </div>
     </div>,
-    document.body
+    portalHost(element)
   );
 };
 

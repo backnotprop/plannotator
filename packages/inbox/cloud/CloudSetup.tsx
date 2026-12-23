@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { InboxCloudAgentView, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { Icon } from '../icons';
 import { CloudStatus } from './CloudStatus';
 
-function CopyBox({ text, data, label, primary }: { text: string; data: string; label: string; primary?: boolean }) {
+export function CopyBox({ text, data, label, primary }: { text: string; data: string; label: string; primary?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="ib-cl-box" data-cloud-copy-block={data}>
@@ -14,7 +14,8 @@ function CopyBox({ text, data, label, primary }: { text: string; data: string; l
           <Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="ib-cl-block">{text}</pre>
+      {/* A list in a command breaks after a comma, never inside a word. */}
+      <pre className="ib-cl-block">{text.split(',').map((part, i) => (i === 0 ? part : <Fragment key={i}>,<wbr />{part}</Fragment>))}</pre>
     </div>
   );
 }

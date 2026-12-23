@@ -12,7 +12,6 @@ import { join, resolve as resolvePath } from "node:path";
 import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders } from "../generated/draft.ts";
 import { type createReviewDraftSession, type ReviewDraftKeys } from "../generated/review-draft.ts";
 import { faviconBody, faviconIcoBody } from "../generated/favicon.ts";
-import { getServerConfig } from "../generated/config.ts";
 import { getPlannotatorDataDir } from "../generated/data-dir.ts";
 import { customThemesAnswer, pageWithCustomThemes } from "../generated/theme-files.ts";
 import { listReferenceSkills, readReferenceSkillContent } from "../generated/review-skill-loader.ts";
@@ -298,14 +297,11 @@ export { readDraftGenerationFromUrl };
 
 /**
  * Serve the app favicon. Mirrors packages/server/shared-handlers.ts
- * handleFavicon() exactly: the persisted style decides the payload, the response
- * declares its real type, and it is not cached because one URL has three
- * possible bodies, for `/favicon.ico` and `/favicon.png`. See that file for
- * the full reasoning.
+ * handleFavicon() exactly: one icon for everybody, `/favicon.ico` the .ico and
+ * `/favicon.png` the PNG, not cached. See that file.
  */
 export function handleFavicon(res: Res, pathname = "/favicon.png"): void {
-	const style = getServerConfig(null).favicon;
-	const { body, contentType } = pathname === "/favicon.ico" ? faviconIcoBody(style) : faviconBody(style);
+	const { body, contentType } = pathname === "/favicon.ico" ? faviconIcoBody() : faviconBody();
 	send(res, Buffer.from(body), 200, {
 		"Content-Type": contentType,
 		"Cache-Control": "no-cache",

@@ -14,6 +14,8 @@ import { runInboxCallCommand } from "../../apps/hook/server/inbox-call-command";
 import { cloudAgentsPath } from "./inbox-cloud-agents";
 import { INBOX_AGENT_ATTACHMENTS_MAX_BYTES } from "./inbox-agent-door";
 import { DOOR_KEY as KEY, doorCleanups, doorWorld, filesUnder, stubRoutine, until } from "../../tests/helpers/inbox-agent-door-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());

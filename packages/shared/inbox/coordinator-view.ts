@@ -10,13 +10,14 @@
  */
 import { statusLineOf } from "./coordinator";
 import type { InboxAgent, InboxCloudFacts, InboxRun, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
-import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
 import { waitsForLimit } from "./coordinator-limits";
 import { coordinatorPlaceOf, type CoordinatorGroup } from "./coordinator-groups";
-import { coordinatorStuck } from "./coordinator-stuck";
+import { coordinatorStuckReading, type CoordinatorStuckReading } from "./coordinator-stuck";
+import { correctionOf, type CoordinatorCorrection } from "./coordinator-correct";
 import type { GridThreadIn } from "./grid";
 
 /** A held thread's state as the commands name it (`list --state`). No `shipped`: it needs a release fact, and none is kept yet. */
@@ -55,6 +56,8 @@ export interface CoordinatorThreadIn {
   failed?: boolean;
   /** Its newest launch's run line (null or absent: none, or live and idle): what tells an agent that hangs. */
   run?: InboxRun | null;
+  /** Its agent runs an older Plannotator that a reload replaces. */
+  old_plugin?: boolean;
   /** The Inbox started moments ago: a session that only rests may still read as stopped or ended until it is heard again. */
   reconnecting?: boolean;
 }
@@ -123,8 +126,14 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 
 /** Why the thread is stuck, or null when it is not (coordinator-stuck.ts): what `stateOf` places it by, and the windows (`stuck_threads`). Never one marked done or archived: nobody waits on it. */
 export function stuckOf(t: CoordinatorThreadIn, now: number): { why: string | null } | null {
+  const read = stuckReadingOf(t, now);
+  return read && { why: read.why };
+}
+
+/** The same, with the key a correction is held to and whether it is a real problem (coordinator-stuck.ts). */
+export function stuckReadingOf(t: CoordinatorThreadIn, now: number): CoordinatorStuckReading | null {
   if (!t.row || t.entry.done_at || (t.row.resolved_at && inboxRowArchived(t.row))) return null;
-  return coordinatorStuck(t, gridInOf(t, t.row), now);
+  return coordinatorStuckReading(t, gridInOf(t, t.row), now);
 }
 
 /** The thread's state as every command, count and notice has it: one the coordinator put in Quiet is quiet, and in no other count, unless it needs the person. */
@@ -145,10 +154,14 @@ export function workStateOf(t: CoordinatorThreadIn, now: number): CoordinatorSta
   if (!t.row) return t.entry.done_at ? "done" : "unknown";
   if (t.row.answered_not_sent) return "needs_person";
   const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
-    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, stuck: stuckOf(t, now),
+    done: !!t.entry.done_at, stopped: t.stopped, stuck: stuckOf(t, now), corrected: correctedOf(t, now)?.as ?? null,
   });
   return STATE_OF[place.group];
 }
+
+/** The coordinator's correction of the thread that holds now (coordinator-correct.ts), or null. */
+export const correctedOf = (t: CoordinatorThreadIn, now: number): CoordinatorCorrection | null =>
+  t.row && t.entry.corrected ? correctionOf(t.entry, gridInOf(t, t.row), !!t.failed, stuckReadingOf(t, now)?.key ?? null) : null;
 
 /** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
 export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "failed" | "ended" | null; blocked_on: string | null } {
@@ -184,7 +197,7 @@ function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "pers
   const last = [...(t.thread?.messages ?? [])].reverse().find(words);
   if (!last) return null;
   // The coordinator's answer or plan reply is stored as the person's, but they did not write it.
-  const by = isInboxCoordinatorReply(last) ? "coordinator" : last.author.kind === "person" ? "person" : "agent";
+  const by = isInboxCoordinatorReply(last) ? "coordinator" : isPersonAuthor(last.author) ? "person" : "agent";
   // A message that opens with a question card: the question, not the card's fence.
   const line = firstLine(last.body ?? "");
   return { at: last.created_at, by, words: line.startsWith(":::") && last.questions?.[0] ? firstLine(last.questions[0].prompt) : line };
@@ -237,11 +250,13 @@ export function threadOf(t: CoordinatorThreadIn, now: number) {
   // The checklist itself, else the row's counts (a thread read only from its row).
   const counted = t.row?.steps_progress;
   const line = statusLineOf(t.entry);
+  const corrected = correctedOf(t, now);
   return {
     id: t.entry.thread_id,
     name: threadName(t),
     state: stateOf(t, now),
     ...(t.entry.quiet_at ? { quiet: true } : {}),
+    ...(corrected ? { corrected: { as: corrected.as, why: corrected.why ?? null, at: corrected.at } } : {}),
     how: t.entry.how,
     project: t.row?.project.name ?? t.thread?.project.name ?? null,
     agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
@@ -297,7 +312,7 @@ export interface CoordinatorChatIn {
 /** The person in the chat: the newest chat message they had seen, and their own last message there. */
 export function chatPersonOf(chat: CoordinatorChatIn) {
   const seen = seenUpTo(chat.thread);
-  const wrote = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && words(m))?.created_at ?? null;
+  const wrote = [...(chat.thread?.messages ?? [])].reverse().find((m) => isPersonAuthor(m.author) && words(m))?.created_at ?? null;
   const times = [seen.at, wrote].filter((x): x is string => !!x).sort();
   return { last_here: times.at(-1) ?? null, last_wrote: wrote };
 }

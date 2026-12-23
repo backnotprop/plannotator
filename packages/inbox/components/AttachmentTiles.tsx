@@ -1,5 +1,5 @@
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { pageDrawnIds } from '../data/actions/pageFiles';
 import { useViewsOn } from '../views/viewsOn';
@@ -16,6 +16,9 @@ import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
+import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
+import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
+import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
@@ -112,8 +115,10 @@ export function ImageGallery({
   openIn,
   onOpenAs,
   pinOf,
+  marks = [],
 }: {
   images: readonly InboxAttachmentState[];
+  marks?: readonly ThreadArtifactMark[];
   replacesTile?: boolean;
   annotationCounts: ReadonlyMap<string, number>;
   onOpen: (attachment: InboxAttachmentState) => void;
@@ -125,8 +130,9 @@ export function ImageGallery({
   if (images.length === 0) return null;
   return (
     <div className="ib-gallery" data-image-gallery="">
-      {images.map((image) => (
-        <GalleryImage key={image.id} replacesTile={replacesTile} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
+      {images.map((image, index) => (
+        // A picture sent from this window keeps its `<img>` when the Inbox's message takes the drawn one's place (its id changes).
+        <GalleryImage key={localPictureOf(image) ? `sent-${index}` : image.id} replacesTile={replacesTile} image={image} mark={markOfFile(marks, image.id)} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
       ))}
     </div>
   );
@@ -158,8 +164,10 @@ function GalleryImage({
   openIn,
   onOpenAs,
   pin,
+  mark,
 }: {
   image: InboxAttachmentState;
+  mark: ThreadArtifactMark | null;
   replacesTile: boolean;
   count: number;
   onOpen: (attachment: InboxAttachmentState) => void;
@@ -169,8 +177,10 @@ function GalleryImage({
 }) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [failed, setFailed] = useState(false);
-  const width = natural?.width ?? image.width ?? 4;
-  const height = natural?.height ?? image.height ?? 3;
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const local = localPictureOf(image);
+  const width = natural?.width ?? image.width ?? local?.width ?? 4;
+  const height = natural?.height ?? image.height ?? local?.height ?? 3;
   const ratio = width / height;
   const shown = Math.max(ratio, TALL_RATIO);
   const tall = ratio < TALL_RATIO;
@@ -179,7 +189,7 @@ function GalleryImage({
   const src = source.imageUrl(image, readableVersion(image));
   // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts). A very wide
   // one takes the message's whole width, so its copy is wider.
-  const shownSrc = drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
+  const shownSrc = local?.url ?? drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
@@ -190,6 +200,24 @@ function GalleryImage({
   const frame = wide
     ? { flex: `1 1 ${Math.max(width, 240)}px`, maxWidth: `min(100%, ${Math.max(width, 240)}px)` }
     : { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
+  // Removed: only where no tile says so (the coordinator's chat; AttachmentTiles leaves it out of the foot's gallery).
+  if (mark?.removed_at) return <RemovedLine mark={mark} fileId={image.id} name={image.name} place="gallery" />;
+  // In trash: the same box, no picture, the tile's own line.
+  if (mark?.trashed_at) {
+    return (
+      <div className="ib-gal-w" style={frame} data-gallery-image={image.id} data-gallery-gone="">
+        <div className="ib-gal-item ib-att-gone">
+          <span className="ib-gal-frame ib-gal-gone" style={{ aspectRatio: String(shown) }}>
+            <Icon name="photo" size={20} />
+          </span>
+          <span className="ib-gal-cap">
+            <FileName name={image.name} className="ib-nm" />
+            <MarkLine mark={mark} fileId={image.id} name={image.name} threadId={pin?.threadId} />
+          </span>
+        </div>
+      </div>
+    );
+  }
   const item = (
     <button
       type="button"
@@ -210,14 +238,20 @@ function GalleryImage({
           <img
             src={shownSrc}
             alt=""
-            loading="lazy"
-            decoding="async"
+            // Already here: drawn with the words, not some frames after them.
+            loading={local ? 'eager' : 'lazy'}
+            decoding={local ? 'sync' : 'async'}
             draggable={false}
             onLoad={(event) => {
               const img = event.currentTarget;
               if (img.naturalWidth > 0 && img.naturalHeight > 0) setNatural({ width: img.naturalWidth, height: img.naturalHeight });
             }}
-            onError={() => setFailed(true)}
+            onError={() => {
+              if (!local) return setFailed(true);
+              forgetLocalPicture(image);
+              setNatural(null);
+              redraw();
+            }}
           />
         )}
         {count > 0 && <span className="ib-gal-count">{count}</span>}
@@ -303,6 +337,18 @@ export function AttachmentTiles({
   pageOf?: { body?: string | null; author?: { kind: string } | null };
 }) {
   const viewsOn = useViewsOn();
+  // In trash, removed, or an older version of a file sent again (data/artifactMarks.ts).
+  const marks = useThreadMarks(attachments[0] && pinOf ? pinOf(attachments[0]).threadId : null);
+  const block = useRef<HTMLDivElement>(null);
+  const removed = marks.filter((m) => m.removed_at).map((m) => m.key).join('\n');
+  const held = useRef({ removed, end: null as number | null });
+  // Noted before the commit that draws the new lines: the DOM is still the old one here.
+  if (held.current.removed !== removed) held.current = { removed, end: endAboveView(block.current) };
+  useLayoutEffect(() => {
+    const { end } = held.current;
+    held.current.end = null;
+    if (end !== null && block.current) keepEnd(block.current, end);
+  }, [removed]);
   const body = pageOf?.body, author = pageOf?.author?.kind;
   const drawn = useMemo(
     () => (viewsOn && placement === 'foot' && pageOf ? pageDrawnIds(inboxHtmlBlocksOf({ body, author: author ? { kind: author } : null }), attachments) : null),
@@ -321,9 +367,9 @@ export function AttachmentTiles({
   const folds = drawn !== null && drawn.size > 0;
   const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id);
   const tiles = allTiles.filter(shown);
-  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a));
+  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (
-    <div className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
+    <div ref={block} className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
       {!header && allTiles.length > 0 && (folds ? (
         <button type="button" className="ib-attach-h ib-attach-fold" data-fold-row="" data-page-drawn-fold="" aria-expanded={drawnOpen}
           aria-label={`${plural(attachments.length, 'attachment')}, ${drawn.size} shown in the page`} onClick={() => setDrawnOpen((was) => !was)}>
@@ -337,9 +383,9 @@ export function AttachmentTiles({
           {plural(attachments.length, 'attachment')}
         </div>
       ))}
-      <ImageGallery images={images} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
+      <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
-        {tiles.map((attachment) => {
+        {tiles.map((attachment, index) => {
           const count = annotationCounts.get(attachment.path) ?? 0;
           // The tile says it short ("Changed 6:43 PM"), on one line, and keeps
           // the annotation count beside it; the whole sentence is its hover
@@ -347,18 +393,21 @@ export function AttachmentTiles({
           const changed = changedLine(attachment, true);
           const changedLong = changedLine(attachment);
           const isImage = readInboxAttachmentKind(attachment.kind) === 'image';
+          const local = localPictureOf(attachment);
           // A video or a recording: played, with comments at moments.
           const isVideo = isInboxTimedKind(attachment.kind);
           // A video's (and a recording's) caption keeps one separator throughout: "WebM video · 0:12 · 2 comments · 81.8 KB".
           const counted = count > 0 ? (isVideo ? ` · ${plural(count, 'comment')}` : `, ${plural(count, 'annotation')}`) : '';
           const timed = isVideo ? timedParts(attachment, count) : null;
-          const detail = `${changed ?? sizeLine(attachment)}${counted}`;
-          const detailLong = `${changedLong ?? sizeLine(attachment)}${counted}`;
+          const mark = markOfFile(marks, attachment.id);
+          const marked = fileMarkLine(mark, attachment.id);
+          const detail = `${marked ?? changed ?? sizeLine(attachment)}${counted}`;
+          const detailLong = `${marked ?? changedLong ?? sizeLine(attachment)}${counted}`;
           // The header's band shows the same tiles while the foot's are on the page: ids stay unique.
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
-          const icon = isImage ? (
+          const icon = isImage && !mark?.trashed_at && !mark?.removed_at ? (
             <span className="ib-fi ib-thumb">
-              <img src={drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading="lazy" decoding="async" draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+              <img src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
             </span>
           ) : (
             <span className="ib-fi">
@@ -372,6 +421,10 @@ export function AttachmentTiles({
                 // A file the agent asked to approve: where it stands takes the kind line's place (AttachmentApproval).
                 <span className="ib-kd ib-apv" id={detailId} data-approval={attachment.approval}>
                   {APPROVAL_LINE[attachment.approval!]}
+                </span>
+              ) : marked ? (
+                <span className="ib-kd" id={detailId} data-file-mark="">
+                  {marked}
                 </span>
               ) : changed ? (
                 <Tip content={detailLong}>
@@ -410,7 +463,7 @@ export function AttachmentTiles({
           // your reply and Download. A right-click anywhere on the tile opens the same list (TileMenu).
           const withMenu = (tile: React.ReactElement) => (
             <TileMenu
-              key={attachment.id}
+              key={local ? `sent-${index}` : attachment.id}
               attachment={attachment}
               surface={openIn}
               fileTile
@@ -429,6 +482,20 @@ export function AttachmentTiles({
               }
             />
           );
+          if (mark?.removed_at) return <RemovedLine key={attachment.id} mark={mark} fileId={attachment.id} name={attachment.name} id={detailId} place="tile" />;
+          // In trash: the line says so and Restore brings it back; the file opens again once restored.
+          if (mark?.trashed_at && !mark.removed_at && pinOf) {
+            const threadId = pinOf(attachment).threadId;
+            return withMenu(
+              <div className="ib-att-t ib-att-gone" key={attachment.id} data-attachment-id={attachment.id} data-attachment-name={attachment.name} data-attachment-kind={readInboxAttachmentKind(attachment.kind)}>
+                {icon}
+                <span className="ib-att-text">
+                  <FileName name={attachment.name} className="ib-nm" />
+                  <MarkLine mark={mark} fileId={attachment.id} name={attachment.name} threadId={threadId} id={detailId} />
+                </span>
+              </div>,
+            );
+          }
           if (!opensInWindow(attachment)) {
             // A download: the whole tile is the link, never a viewer on this origin.
             return withMenu(

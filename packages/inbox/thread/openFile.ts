@@ -8,6 +8,7 @@ import { fullMark, fileEntryOp, pageBackPastSwitch, type FrameMove } from '../fu
 import { backBy, backTo } from '../history';
 import type { ThreadPaneProps } from './paneProps';
 import { countUsage } from '../usageApi';
+import { viewerClosesBack } from '../app/decideViewer';
 
 /** Whether a file-open call opens an artifact (counted once): a file other than the one on screen, not a Back through history. */
 export function artifactOpening(onScreen: string | undefined, opening: string, options?: { back?: boolean }): boolean {
@@ -17,6 +18,7 @@ export function artifactOpening(onScreen: string | undefined, opening: string, o
 /** A thread pane's file opener (ThreadPane's `onOpenFile`): the file in the address, its frames kept as history entries. */
 export function fileOpener(routeRef: RefObject<Route>): ThreadPaneProps['onOpenFile'] {
   return (file, options) => {
+    if (!file && viewerClosesBack(routeRef.current.thread)) return;
     if (!file) return (options?.closes ? closeByPerson : closeTo)({ ...routeRef.current, file });
     // The anonymous usage totals: an artifact opened (another file than the one on screen; not a view, version or Back).
     if (artifactOpening(routeRef.current?.file?.id, file.id, options)) countUsage('inbox.artifacts.opened');
@@ -49,6 +51,8 @@ export function fileOpener(routeRef: RefObject<Route>): ThreadPaneProps['onOpenF
       if (move === 'exit-full' && mark?.over) return writeRoute(routeOf(mark.over), { replace: true, fullMark: null });
       if (move === 'exit-full' || move === 'show-side') return writeRoute(next, { replace: true, fullMark: null });
       if (move === 'switch-full' || move === 'open-full') return show({ move });
+      // A file opened full screen from the chat itself is an entry of its own: Back returns to the chat, never past it.
+      if (!routeRef.current.file && next.file.view === 'full') return show({});
       return writeRoute(next, { replace: true, fullMark: next.file.view === 'full' ? mark : null });
     }
     if (options?.back) {

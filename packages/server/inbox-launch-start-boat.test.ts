@@ -237,6 +237,19 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect(launchOf(thread_id).from?.machine).toBe(laptop.id);
   }, 40_000);
 
+  test("New coordinator never starts on boat: asked for, or as the only place its agent runs, nothing is written and no machine is made", async () => {
+    const threads = studio.server.store.listRows().length;
+    const machines = boat.machines.size;
+    const asked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO1", { start_in: "boat" }), coordinator: {} });
+    expect(asked.status).toBe(422);
+    expect(((await asked.json()) as Json).error).toContain("A coordinator runs on a computer, not on boat.");
+    const unpicked = await windowPost(studio, "/api/inbox/messages", { ...send(project.id, "Coordinator BOATCO2"), coordinator: {} });
+    expect(unpicked.ok).toBe(false);
+    expect(studio.server.store.listRows().length).toBe(threads);
+    expect(boat.machines.size).toBe(machines);
+    expect(fake.turnTexts().some((text) => /BOATCO/.test(text))).toBe(false);
+  });
+
   test("all of it together: the code as it is here, the agent's own message with a file of its machine, and its work back in the folder", async () => {
     const repo = join(root, "shop");
     mkdirSync(repo);
@@ -245,7 +258,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       if (run.exitCode !== 0) throw new Error(run.stderr.toString());
       return run.stdout.toString().trim();
     };
-    git(repo, "git init -q -b main && git config user.name Dana && git config user.email dana@shop.invalid && git remote add origin git@github.com:acme/shop.git && echo one > a.txt && git add -A && git commit -qm base && echo two > a.txt && echo KEY=1 > .env");
+    git(repo, "git init -q -b main && git config user.name Dana && git config user.email dana@shop.invalid && git remote add origin git@git.acme.invalid:acme/shop.git && echo one > a.txt && git add -A && git commit -qm base && echo two > a.txt && echo KEY=1 > .env");
     const shop = studio.server.store.ensureProject({ name: "shop", root: repo });
     const sent = await windowPost(studio, "/api/inbox/messages", send(shop.id, "All together TOGETHER1", { start_in: "boat" }));
     expect(sent.status).toBe(200);
@@ -256,7 +269,9 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const there = join(boat.machines.get(machine)!.home, "shop");
     expect(readFileSync(join(there, "a.txt"), "utf8")).toBe("two\n");
     expect(existsSync(join(there, ".env"))).toBe(false);
-    expect(git(there, "git remote get-url origin && git config user.email")).toBe("https://github.com/acme/shop.git\ndana@shop.invalid");
+    expect(git(there, "git remote get-url origin && git config user.email")).toBe("https://git.acme.invalid/acme/shop.git\ndana@shop.invalid");
+    // The person started it: it works in their folder, on their branch.
+    expect(launchOf(thread_id).boat_branch).toBeUndefined();
 
     // Its work, and a message of its own with a file that is only there.
     git(there, "echo three > b.txt && git add b.txt && git commit -qm 'Add b' && echo notes > notes.md");
@@ -291,9 +306,37 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       const res = await fetch(`${at(studio)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: COORDINATOR }, ...body }) });
       return { status: res.status, json: (await res.json()) as Json };
     };
+    const git = (cwd: string, script: string) => {
+      const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: "/usr/bin:/bin", HOME: root } });
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+      return run.stdout.toString().trim();
+    };
+    git(project.root, "git init -q -b main && git config user.name Dana && git config user.email dana@ledger.invalid && echo one > a.txt && git add -A && git commit -qm base && echo loose > somebodys.txt");
     const started = await command({ verb: "start", agent: "codex", project: "ledger", name: "Rounding", body: "From the coordinator COORD1", in: "boat" });
     expect(started.status).toBe(200);
-    await answered(started.json.json.thread, "From the coordinator COORD1");
+    const thread = started.json.json.thread as string;
+    await answered(thread, "From the coordinator COORD1");
+    // On a branch of its own, which it was told of with its first words, without what others left uncommitted.
+    const { id, boat_branch: branch } = launchOf(thread);
+    expect(branch).toMatch(/^boat-rounding-[a-z0-9]{4}$/);
+    expect(started.json.json.branch).toBe(branch);
+    // The answer says which commit it starts from; another one can be named, and one nobody has starts nothing.
+    const base = git(project.root, "git rev-parse HEAD").slice(0, 10);
+    expect(started.json.text).toContain(`It starts from ${base}, the checkout's last commit.`);
+    const threads = studio.server.store.listRows().length;
+    const nowhere = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "nowhere" });
+    expect(nowhere.json.error).toContain("no branch or commit nowhere");
+    const option = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "--upload-pack=x" });
+    expect(option.json.error).toContain("no branch or commit --upload-pack=x");
+    expect(studio.server.store.listRows().length).toBe(threads);
+    expect(fake.turnTexts().find((text) => text.includes("COORD1"))).toContain(`\`${branch}\``);
+    const there = join(boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine)!.home, "ledger");
+    expect(git(there, "git symbolic-ref --short HEAD && ls")).toBe(`${branch}\na.txt`);
+    // Its commit comes back as that branch after a turn; the checkout is as it was.
+    git(there, "echo two > a.txt && git commit -qam 'Round to cents'");
+    expect((await windowPost(studio, `/api/inbox/messages/${thread}/reply`, { words: "Go on COORD2", idempotency_key: "coord-2" })).status).toBe(200);
+    await waitFor("its commit is on its branch", () => git(project.root, "git for-each-ref --format='%(refname:short) %(subject)' 'refs/heads/boat-*'") === `${branch} Round to cents`, 20_000);
+    expect(git(project.root, "git symbolic-ref --short HEAD && git status --porcelain && cat a.txt")).toBe("main\n?? somebodys.txt\none");
     // A kind boat doesn't run is refused with why, before anything is written.
     const pi = await command({ verb: "start", agent: "pi", project: "ledger", name: "Nope", body: "Never", in: "boat" });
     expect(pi.json.error).toContain("can't run on boat");
@@ -304,11 +347,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
   }, 60_000);
 
-  test("a coordinator looks up how an agent on boat is, here and from a linked computer, and boat is asked nothing for it", async () => {
-    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Say how you are FACTS1", { start_in: "boat" }));
-    const { thread_id } = (await sent.json()) as Json;
-    await answered(thread_id, "FACTS1");
-    await waitFor("it may sleep", () => boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine)!.ttlSeconds === 600, 10_000);
+  test("a coordinator looks up how an agent on boat is, here and from a linked computer, and boat is asked once for all machines, only then", async () => {
     const coordinatorOn = async (m: Machine) => {
       const session = `ses-facts-${m.name}`;
       const folder = m.server.store.ensureProject({ name: `facts-${m.name}`, root: m.data });
@@ -321,18 +360,44 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       };
     };
     const [here, there] = [await coordinatorOn(studio), await coordinatorOn(laptop)];
+    const { thread: thread_id } = (await here({ verb: "start", agent: "codex", project: "ledger", name: "Facts", body: "Say how you are FACTS1", in: "boat" })).json;
+    await answered(thread_id, "FACTS1");
+    await waitFor("it may sleep", () => boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine)!.ttlSeconds === 600, 10_000);
     await waitFor("Laptop knows the thread", async () => (await there({ verb: "follow", threads: [thread_id] })).status === 200, 20_000);
+    // The coordinators' own watches read their threads all the while: that asks boat nothing.
     const calls = boat.calls.length;
+    await Bun.sleep(2_500);
+    expect(boat.calls.length).toBe(calls);
     for (const show of [() => here({ verb: "show", thread: thread_id, any: true }), () => there({ verb: "show", thread: thread_id })]) {
       const shown = await waitFor("its state", async () => {
         const one = await show();
         return one.status === 200 && one.json.cloud ? one : null;
       }, 20_000);
-      expect(shown.json.cloud).toMatchObject({ machine: { state: "awake" }, conversation: { tokens: 68_000, window: 272_000 } });
+      expect(shown.json.cloud).toMatchObject({ machine: { state: "awake" }, conversation: { tokens: 68_000, window: 272_000 }, cost: { dollars: 0.42 } });
+      expect(shown.text).toContain("machine cost: $0.42 since 2026-12-01");
       expect(shown.text).toContain("conversation: 25% full, 68,000 of 272,000 tokens");
       expect(shown.text).toContain("machine: awake");
     }
-    expect(boat.calls.length).toBe(calls);
+    const rows = (await here({ verb: "list" })).text.split("\n").filter((line) => line.includes(thread_id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEndWith(" · 25%, $0.42");
+    // One request for every machine, whoever looked and however often, and no other: Laptop's follow before was no look.
+    expect(boat.calls.filter((c) => c.path.includes("include=cost"))).toHaveLength(1);
+    expect(boat.calls.length - calls).toBe(1);
+    // `agent` is about this one: its machine is asked how busy it is, once for two in a row. Laptop's own agent on Studio's boat too.
+    const asked = () => boat.calls.filter((c) => c.path.includes("/metrics")).length;
+    const load = "machine load: memory 31% of 7.8 GB, disk 18% of 50 GB, processor 13%";
+    for (let i = 0; i < 2; i++) {
+      const { text } = await here({ verb: "agent", thread: thread_id });
+      expect(text).toContain(load);
+      expect(text).toContain('"python3" (processor 48%, 1.9 GB)');
+    }
+    expect(asked()).toBe(1);
+    const begun = await there({ verb: "start", agent: "codex", computer: studio.id, project: "ledger", name: "Facts there", body: "Say how you are FACTS2", in: "boat" });
+    const far = begun.json.thread;
+    await answered(far, "FACTS2");
+    expect((await there({ verb: "agent", thread: far })).text).toContain(load);
+    expect(asked()).toBe(2);
     // The window's own list says how full it is, as of an agent here.
     const agent = ((await getJson(studio, "/api/inbox/threads")).agents as Json[]).flatMap((g) => g.agents as Json[]).find((a) => a.launch?.thread_id === thread_id);
     expect(agent?.context).toBe(25);

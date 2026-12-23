@@ -12,6 +12,7 @@ import { useFenceTheme } from '../hooks/useFenceTheme';
 import { computeListIndices, extractFrontmatter, groupBlocks, selectionSourceLines, type Frontmatter, type FrontmatterValue } from '../utils/parser';
 import { buildHeadingSlugMap } from '../utils/slugify';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { setMarkdownSource } from '../utils/selectionMarkdown';
 import { getRichCopyEnabled } from '../utils/richCopyPolicy';
 import { BlockRenderer } from './BlockRenderer';
 import { FootnoteList, FootnoteProvider, useFootnotes } from './footnotes/Footnotes';
@@ -97,6 +98,7 @@ import { isExcalidrawLanguage, isGraphvizLanguage, isMermaidLanguage, isNativeDi
 import { excalidrawDrawingsOn } from '../utils/excalidraw';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
+import { QuestionFences } from './blocks/QuestionFences';
 import { getIdentity } from '../utils/identity';
 import { type QuickLabel } from '../utils/quickLabels';
 import type { SelectionAction, SelectionActionContext } from '../utils/selectionActions';
@@ -475,6 +477,8 @@ export interface ViewerProps {
    *  `QuestionBlock` `onZoomChoice`). Absent: the zoom opens the picture
    *  through `onImageClick`, as before. */
   onQuestionPictureZoom?: (key: string, index: number, url: string, alt: string) => void;
+  /** A picture tile's second opener, on its hover (see `QuestionBlock` `onViewChoice`). Absent: none. */
+  onQuestionPictureView?: (key: string, index: number, url: string, alt: string) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (see `QuestionBlock`
    *  `pictureSize`). Absent: unknown, and nothing changes. */
@@ -1103,6 +1107,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionPictureChoices = true,
   questionPictureBadge,
   onQuestionPictureZoom,
+  onQuestionPictureView,
   questionPictureSize,
   questionAcceptBehavior,
   questionLayout,
@@ -1205,6 +1210,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const copyPlanRef = useRef(handleCopyPlan);
   copyPlanRef.current = handleCopyPlan;
   const containerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setMarkdownSource(containerRef.current, markdown), [markdown]);
   // "Open in" opens the document's file at the picked comment's line, else the
   // selected text's, read at the click (documentOpenInLine). A plan diff view's
   // blocks are not the file's lines, so it sends none.
@@ -2205,6 +2211,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     <CommentDraftScopeContext.Provider value={commentDraftScope}>
     <RefUserLinksContext.Provider value={refUserLink ?? refRepo?.users !== false}>
     <FootnoteProvider index={footnotes}>
+    <QuestionFences htmlEmbeds={htmlEmbeds} nativeDiagramPoster={nativeDiagramPoster} nativeDiagramCompactCard={nativeDiagramCompactCard}
+      onOpenDiagramFile={onOpenDiagramFile} renderExpandedDiagramFile={renderExpandedDiagramFile}>
     <div
       className={`relative z-50 w-full${fillHeight ? ' flex flex-col print:block' : ''}`}
       data-viewer-fill-height={fillHeight ? '' : undefined}
@@ -2292,7 +2300,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                 {documentActions}
               </StickyActionsLane>
             ) : (
-              <div data-print-hide data-sticky-actions className={`z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
+              <div data-print-hide data-sticky-actions className={`relative z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </div>
             )}
@@ -2539,6 +2547,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   questionPictureChoices={questionPictureChoices}
                   questionPictureBadge={questionPictureBadge}
                   onQuestionPictureZoom={onQuestionPictureZoom}
+                  onQuestionPictureView={onQuestionPictureView}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
                   questionLayout={questionLayout}
@@ -2845,6 +2854,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         document.body
       )}
     </div>
+    </QuestionFences>
     </FootnoteProvider>
     </RefUserLinksContext.Provider>
     </CommentDraftScopeContext.Provider>

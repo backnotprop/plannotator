@@ -1,0 +1,51 @@
+name: Fork look
+
+# Light checks on a pull request from a fork only (the owner, 2026-12-17: "Is
+# there any way we can enforce it only for external contributors"): the types,
+# the tree-wide guards and the unit and DOM tests of the changed files, against
+# the merge base, with the same script as the look at main
+# (scripts/main-look.ts). A pull request from this repository's own branches
+# starts no job: the job's `if` skips it before it takes a runner. It runs on
+# `pull_request` (never pull_request_target) with a read-only token, no
+# secrets and GitHub's own runners; a first-time contributor still needs the
+# approval the repository asks for today. Not required for merging. It reports
+# in its summary (a read-only token cannot comment) and never fails its job.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-look-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  look:
+    name: Fork look (report only)
+    if: github.event.pull_request.head.repo.fork == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Restore Bun's downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-install-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile && bash apps/pi-extension/vendor.sh
+
+      - name: Look
+        continue-on-error: true
+        run: bun run scripts/main-look.ts run

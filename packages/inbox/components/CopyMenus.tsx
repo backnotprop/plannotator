@@ -27,6 +27,7 @@ import { WorkerMenuItems, type WorkerSteps } from '../coordinator/WorkerMenuItem
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
+import { ThreadDetailsItem, type ThreadDetailsProps } from '../parts/ThreadDetails';
 import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
@@ -328,8 +329,8 @@ export interface ThreadMoreLaunch {
 export function ThreadMore(
   props: CopyMenuHost & {
     pin?: { pinned: boolean; onToggle: () => void };
-    /** Add to Priority (`on` false) or Remove from Priority; absent where the thread's row offers neither. */
-    priority?: { on: boolean; onToggle: () => void };
+    /** Add to Priority (`on` false) or Remove from Priority (`label`: its words, priority.ts); absent where the thread's row offers neither. */
+    priority?: { on: boolean; label: string; onToggle: () => void };
     /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
     canMarkRead?: boolean;
@@ -349,11 +350,12 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
+    /** Details (parts/ThreadDetails.tsx): what the thread's top no longer says, one press away above Archive. */
+    details?: ThreadDetailsProps;
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
       steps?: WorkerSteps;
       artifacts: { label: string; open: () => void } | null;
-      fold: { allOpen: boolean; toggle: () => void } | null;
     };
   },
 ) {
@@ -484,9 +486,9 @@ export function ThreadMore(
     </Menu.Item>
   );
   const priorityItem = priority && (
-    <Menu.Item className="ib-pmi" label={priority.on ? 'Remove from Priority' : 'Add to Priority'} onClick={priority.onToggle} data-thread-priority-item="">
+    <Menu.Item className="ib-pmi" label={priority.label} onClick={priority.onToggle} data-thread-priority-item="">
       <Icon name={priority.on ? 'toBottom' : 'toTop'} size={15} />
-      {priority.on ? 'Remove from Priority' : 'Add to Priority'}
+      {priority.label}
     </Menu.Item>
   );
   const leadItems = !!(markRead || markUnread || snooze);
@@ -641,12 +643,6 @@ export function ThreadMore(
                     <Icon name="artifacts" size={15} />{props.chatActions.artifacts.label}
                   </Menu.Item>
                 )}
-                {props.chatActions?.fold && (
-                  <Menu.Item className="ib-pmi" label={props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'} onClick={props.chatActions.fold.toggle}>
-                    <Icon name={props.chatActions.fold.allOpen ? 'fold' : 'unfold'} size={15} />
-                    {props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'}
-                  </Menu.Item>
-                )}
                 {phone && <PaneMenuItem trigger={ref} />}
                 {phone && <QuestionsOnlyMenuItem trigger={ref} />}
                 {lead}
@@ -693,6 +689,7 @@ export function ThreadMore(
                 )}
                 {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
                 <CoordinatorMenuItem thread={thread} />
+                {props.details && <ThreadDetailsItem {...props.details} />}
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />

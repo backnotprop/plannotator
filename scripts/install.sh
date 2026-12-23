@@ -1070,7 +1070,12 @@ fi
 
 sha256_of() {
     if [ "$(uname -s)" = "Darwin" ]; then
-        shasum -a 256 "$1" | cut -d' ' -f1
+        # openssl hashes the ~300 MB binary about 4x faster than shasum (perl).
+        if command -v openssl >/dev/null 2>&1; then
+            openssl dgst -sha256 -r "$1" | cut -d' ' -f1
+        else
+            shasum -a 256 "$1" | cut -d' ' -f1
+        fi
     else
         sha256sum "$1" | cut -d' ' -f1
     fi
@@ -1099,6 +1104,21 @@ unpack_release_asset() {
 tmp_file=$(mktemp)
 taken=""
 actual_checksum=""
+# Plannotator downloaded and checked this release in the background
+# (PLANNOTATOR_STAGED_BINARY, set only by its update wrapper, only with a
+# pinned checksum): used when it still matches, else downloaded as before.
+staged_binary="${PLANNOTATOR_STAGED_BINARY:-}"
+if [ -n "$staged_binary" ] && [ -n "$pinned_checksum" ] && [ -f "$staged_binary" ] && [ ! -L "$staged_binary" ]; then
+    if [ "$(sha256_of "$staged_binary")" = "$expected_checksum" ]; then
+        rm -f "$tmp_file"
+        tmp_file="$staged_binary"
+        actual_checksum="$expected_checksum"
+        taken="staged"
+    else
+        echo "The update downloaded in the background doesn't match its checksum; downloading it again."
+    fi
+fi
+[ -z "$taken" ] || packed_suffixes=""
 for packed_suffix in $packed_suffixes; do
     can_unpack "$packed_suffix" || continue
     curl -fsSLI -o /dev/null --connect-timeout 30 --max-time 60 "${binary_url}${packed_suffix}" 2>/dev/null || continue
@@ -1127,7 +1147,11 @@ if [ -z "$taken" ]; then
     fi
     taken="$binary_name"
 fi
-echo "Downloaded ${taken}."
+if [ "$taken" = "staged" ]; then
+    echo "Using ${binary_name} ${latest_tag}, downloaded in the background."
+else
+    echo "Downloaded ${taken}."
+fi
 
 [ -n "$actual_checksum" ] || actual_checksum=$(sha256_of "$tmp_file")
 
@@ -1738,7 +1762,11 @@ CODEX_CONFIG_EOF
                 }
             }
         ' "$CODEX_CONFIG" > "$tmp_config"; then
-            mv "$tmp_config" "$CODEX_CONFIG"
+            if cmp -s "$tmp_config" "$CODEX_CONFIG"; then
+                rm -f "$tmp_config"
+            else
+                mv "$tmp_config" "$CODEX_CONFIG"
+            fi
             echo "Enabled Codex hooks in ${CODEX_CONFIG}"
             return 0
         fi
@@ -1811,8 +1839,9 @@ if (!updated && !foundCustomPlannotatorHook) {
   });
 }
 config.hooks.Stop = stopHooks;
-if (updated || !foundCustomPlannotatorHook) {
-  fs.writeFileSync(hooksPath, JSON.stringify(config, null, 2) + "\n");
+const merged = JSON.stringify(config, null, 2) + "\n";
+if ((updated || !foundCustomPlannotatorHook) && merged !== fs.readFileSync(hooksPath, "utf8")) {
+  fs.writeFileSync(hooksPath, merged);
 }
 process.stdout.write(updated ? "updated" : foundCustomPlannotatorHook ? "custom" : "added");
 NODE
@@ -3132,11 +3161,21 @@ VIBE_SKILLS_DIR="$VIBE_HOME/skills"
 GEMINI_COMMANDS_DIR="$HOME/.gemini/commands"
 skills_tmp=$(mktemp -d)
 
+# An update leaves files that did not change as they are: agent apps watch
+# their skill, command and config files, and a rewrite of the same bytes
+# still makes each running session reload them.
+copy_file_if_changed() {
+    cmp -s "$1" "$2/$(basename "$1")" 2>/dev/null || cp "$1" "$2/"
+}
+
 copy_skill_if_present() {
     local source_dir="$1"
     local target_dir="$2"
 
     if [ -d "$source_dir" ]; then
+        if diff -rq "$source_dir" "$target_dir/$(basename "$source_dir")" >/dev/null 2>&1; then
+            return 0
+        fi
         # Remove any existing copy first so re-runs replace rather than
         # nest (cp -r dir dest/dir would otherwise create dest/dir/dir).
         rm -rf "$target_dir/$(basename "$source_dir")"
@@ -3151,8 +3190,8 @@ install_diagram_skill() {
     if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest/.plannotator-installed" ]; }; then
         return 0
     fi
-    mkdir -p "$dest/agents" && cp "$src/agents/openai.yaml" "$dest/agents/" &&
-        cp "$src/.plannotator-installed" "$src/SKILL.md" "$dest/"
+    mkdir -p "$dest/agents" && copy_file_if_changed "$src/agents/openai.yaml" "$dest/agents" &&
+        copy_file_if_changed "$src/.plannotator-installed" "$dest" && copy_file_if_changed "$src/SKILL.md" "$dest"
 }
 
 # Copy every command file in a directory if the source dir exists.
@@ -3164,7 +3203,9 @@ copy_commands_if_present() {
 
     if [ -d "$source_dir" ] && [ -n "$(ls -A "$source_dir" 2>/dev/null)" ]; then
         mkdir -p "$target_dir"
-        cp "$source_dir"/* "$target_dir/"
+        for _cc_file in "$source_dir"/*; do
+            copy_file_if_changed "$_cc_file" "$target_dir"
+        done
     fi
 }
 
@@ -3797,7 +3838,8 @@ elif [ "$gemini_available" -eq 1 ]; then
     # Install policy file
     GEMINI_POLICIES_DIR="$HOME/.gemini/policies"
     mkdir -p "$GEMINI_POLICIES_DIR"
-    cat > "$GEMINI_POLICIES_DIR/plannotator.toml" << 'GEMINI_POLICY_EOF'
+    gemini_policy_tmp=$(mktemp)
+    cat > "$gemini_policy_tmp" << 'GEMINI_POLICY_EOF'
 # Plannotator policy for Gemini CLI
 # Allows exit_plan_mode without TUI confirmation so the browser UI is the sole gate.
 [[rule]]
@@ -3805,6 +3847,8 @@ toolName = "exit_plan_mode"
 decision = "allow"
 priority = 100
 GEMINI_POLICY_EOF
+    cmp -s "$gemini_policy_tmp" "$GEMINI_POLICIES_DIR/plannotator.toml" || cat "$gemini_policy_tmp" > "$GEMINI_POLICIES_DIR/plannotator.toml"
+    rm -f "$gemini_policy_tmp"
     echo "Installed Gemini policy to ${GEMINI_POLICIES_DIR}/plannotator.toml"
 
     # Configure hook in settings.json
@@ -4227,21 +4271,104 @@ if [ "$skip_skills" -eq 0 ] && [ "$extras_choice" != "yes" ]; then
     echo "  npx skills add backnotprop/plannotator/apps/skills/extra --global"
 fi
 
-# Warn if plannotator is configured in both settings.json hooks AND the plugin (causes double execution)
-# Only warn when the plugin is installed — manual-only users won't have overlap
+# True when Claude Code settings file $1 has its own plan-review hook: a
+# PermissionRequest entry whose matcher covers ExitPlanMode with a command whose
+# program is plannotator (any folder, any arguments). A command that only names
+# plannotator in a path or argument is someone else's hook. Missing, unreadable
+# or malformed settings never match. install.ps1 (Test-ManualPlanHook) and
+# install.cmd apply the same rule.
+manual_plan_hook_present() {
+    [ -f "$1" ] || return 1
+    awk '
+        BEGIN { SQ = "\047"; ENVRE = "^[A-Za-z_][A-Za-z0-9_]*=[^ \t\"\047]*[ \t]+" }
+        function program_is_plannotator(s,   q, e, j) {
+            sub(/^[ \t\r\n]+/, "", s)
+            while (match(s, ENVRE)) s = substr(s, RLENGTH + 1)
+            q = substr(s, 1, 1)
+            if (q == "\"" || q == SQ) {
+                e = index(substr(s, 2), q)
+                if (e == 0) return 0
+                s = substr(s, 2, e - 1)
+            } else if (match(s, /[ \t\r\n;&|<>]/)) s = substr(s, 1, RSTART - 1)
+            for (j = length(s); j > 0; j--) {
+                q = substr(s, j, 1)
+                if (q == "/" || q == "\\") { s = substr(s, j + 1); break }
+            }
+            s = tolower(s)
+            return s == "plannotator" || s == "plannotator.exe"
+        }
+        function covers_exit_plan(m,   p, a, j) {
+            if (m == "" || m == "*") return 1
+            if (m ~ /^[A-Za-z0-9_|]+$/) {
+                p = split(m, a, "|")
+                for (j = 1; j <= p; j++) if (a[j] == "ExitPlanMode") return 1
+                return 0
+            }
+            return "ExitPlanMode" ~ m
+        }
+        function in_entry() {
+            return t[1] == "o" && k[1] == "hooks" && t[2] == "o" && k[2] == "PermissionRequest" && t[3] == "a" && t[4] == "o"
+        }
+        function string_value(s) {
+            if (d == 4 && in_entry() && k[4] == "matcher") matcher[x[3]] = s
+            if (d == 6 && in_entry() && k[4] == "hooks" && t[5] == "a" && t[6] == "o" && k[6] == "command" && program_is_plannotator(s)) runs[x[3]] = 1
+        }
+        { buf = buf $0 "\n" }
+        END {
+            n = length(buf); i = 1; d = 0; ok = 1; top = 0
+            while (i <= n) {
+                c = substr(buf, i, 1)
+                if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+                if (top) { ok = 0; break }
+                if (c == "{" || c == "[") {
+                    if (d > 0 && t[d] == "o" && w[d]) { ok = 0; break }
+                    d++; t[d] = (c == "{") ? "o" : "a"; w[d] = 1; x[d] = 0; k[d] = ""; i++; continue
+                }
+                if (c == "}" || c == "]") {
+                    if (d == 0 || (c == "}" && t[d] != "o") || (c == "]" && t[d] != "a")) { ok = 0; break }
+                    d--; if (d == 0) top = 1
+                    i++; continue
+                }
+                if (c == ",") {
+                    if (d == 0) { ok = 0; break }
+                    if (t[d] == "a") x[d]++; else w[d] = 1
+                    i++; continue
+                }
+                if (c == ":") {
+                    if (d == 0 || t[d] != "o" || !w[d]) { ok = 0; break }
+                    w[d] = 0; i++; continue
+                }
+                if (c == "\"") {
+                    s = ""; i++
+                    while (i <= n) {
+                        c = substr(buf, i, 1)
+                        if (c == "\"") break
+                        if (c == "\\") {
+                            i++; c = substr(buf, i, 1)
+                            if (c == "n") c = "\n"; else if (c == "t") c = "\t"; else if (c == "r") c = "\r"; else if (c == "u") c = "\\u"
+                        }
+                        s = s c; i++
+                    }
+                    if (i > n) { ok = 0; break }
+                    i++
+                    if (d > 0 && t[d] == "o" && w[d]) k[d] = s
+                    else { string_value(s); if (d == 0) top = 1 }
+                    continue
+                }
+                if (d > 0 && t[d] == "o" && w[d]) { ok = 0; break }
+                while (i <= n && index(" \t\r\n,]}", substr(buf, i, 1)) == 0) i++
+                if (d == 0) top = 1
+            }
+            if (!ok || d != 0 || !top) exit 1
+            for (e in runs) if (covers_exit_plan((e in matcher) ? matcher[e] : "")) exit 0
+            exit 1
+        }' "$1" 2>/dev/null
+}
+
+# Warn when the plugin's plan-review hook and a manual one in settings.json
+# would both run on each plan review. Manual-only users have no overlap.
 CLAUDE_SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
-duplicate_plan_hook=0
-if [ -f "$PLUGIN_HOOKS" ] && [ -f "$CLAUDE_SETTINGS" ] && grep -q '"command".*plannotator' "$CLAUDE_SETTINGS" 2>/dev/null; then
-    # The opt-in T3 Bash hook has no counterpart in the default plugin.
-    # Inspect event/matcher pairs so compact JSON with a real plan-hook
-    # overlap still warns even when it also contains the T3 hook.
-    if grep -q 't3-hook' "$CLAUDE_SETTINGS"; then
-        if "$INSTALL_DIR/plannotator" t3-hook plan-hook-present "$CLAUDE_SETTINGS"; then duplicate_plan_hook=1; fi
-    else
-        duplicate_plan_hook=1
-    fi
-fi
-if [ "$duplicate_plan_hook" -eq 1 ]; then
+if [ -f "$PLUGIN_HOOKS" ] && manual_plan_hook_present "$CLAUDE_SETTINGS"; then
     echo ""
     echo "⚠️ ⚠️ ⚠️  WARNING: DUPLICATE HOOK DETECTED  ⚠️ ⚠️ ⚠️"
     echo ""

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { inboxApi } from '../api';
 import { playCodeReviewArt } from '../codeReviewOfferArt';
-import { useReducedMotion } from '../tour/Tour';
+import { useReducedMotion } from '../tour/tourShell';
 import { Modal } from './Updates';
 
 /**

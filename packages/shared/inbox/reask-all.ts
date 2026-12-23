@@ -23,7 +23,7 @@
 
 import { itemsOf, reaskSessionKey, reaskTargets } from "@plannotator/core/inbox-reask";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { inboxRemovedNow, type InboxMessageWire, type InboxSentFrom, type RemovalMessage } from "@plannotator/core/inbox-types";
+import { inboxRemovedNow, type InboxMessageWire, type InboxSentFrom, type RemovalMessage, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { InboxError } from "./schema";
 import type { InboxReaskInput, InboxStore } from "./store";
 
@@ -93,7 +93,7 @@ export function reaskThreadAll(store: InboxStore, threadId: string, key: string,
   const noteKey = `reask-all-${key}`;
   // A retry of the same press: the notes it already wrote are its answer (their sessions now wait, so none is taken again).
   for (const note of thread.messages) {
-    if (note.author.kind !== "person" || note.idempotency_key !== noteKey || !note.reply_to) continue;
+    if (!isPersonAuthor(note.author) || note.idempotency_key !== noteKey || !note.reply_to) continue;
     const asked = store.message(note.reply_to);
     if (asked?.author.kind !== "agent") continue;
     out.asked.push({ host: asked.author.host ?? null, session: asked.author.session ?? null, message_id: asked.id, reply_id: note.id });
@@ -107,7 +107,7 @@ export function reaskThreadAll(store: InboxStore, threadId: string, key: string,
   // Sessions with an item open the rule left out: asked again already (never a permission prompt, nor a removed one).
   const left = new Set<string>();
   for (const m of thread.messages) {
-    if (m.author.kind !== "agent" || !live(m) || isOut(m) || isInboxPermissionSession(m.author.session) || !itemsOf(m).some((q) => q.state === "open")) continue;
+    if (!isAgentAuthor(m.author) || !live(m) || isOut(m) || isInboxPermissionSession(m.author.session) || !itemsOf(m).some((q) => q.state === "open")) continue;
     if (!taken.has(reaskSessionKey(m))) left.add(reaskSessionKey(m));
   }
   out.already = left.size;

@@ -69,6 +69,8 @@ describe.skipIf(!hasDom)('the review’s keys in the Inbox', () => {
   let host: HTMLElement;
   let scroller: HTMLElement;
   let scrollTop = 0;
+  /** How far the review's content goes: the three files, unless a test ends it sooner. */
+  let scrollHeight = 1500;
   /** Where the page went: each file or change brought into view. */
   let reached: string[] = [];
   let clicks: string[] = [];
@@ -87,7 +89,8 @@ describe.skipIf(!hasDom)('the review’s keys in the Inbox', () => {
     (el as HTMLElement).scrollIntoView = (options?: boolean | ScrollIntoViewOptions) => {
       reached.push(`${(el as HTMLElement).dataset.guideFileShell ?? (el as HTMLElement).dataset.lineIndex}`);
       const block = typeof options === 'object' ? options.block : 'start';
-      scrollTop = block === 'center' ? top - VIEW / 2 : top;
+      // As a browser does, no further than the end of the scroll.
+      scrollTop = Math.min(block === 'center' ? top - VIEW / 2 : top, scrollHeight - VIEW);
       onScroll();
     };
   };
@@ -143,7 +146,7 @@ describe.skipIf(!hasDom)('the review’s keys in the Inbox', () => {
       },
     });
     Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => VIEW });
-    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 1500 });
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => scrollHeight });
     place(scroller, scrollTop, VIEW);
     scroller.getBoundingClientRect = () => ({ top: 0, bottom: VIEW, height: VIEW, left: 0, right: 800, width: 800, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
     for (const file of FILES) {
@@ -182,6 +185,7 @@ describe.skipIf(!hasDom)('the review’s keys in the Inbox', () => {
     reached = [];
     clicks = [];
     scrollTop = 0;
+    scrollHeight = 1500;
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -302,6 +306,28 @@ describe.skipIf(!hasDom)('the review’s keys in the Inbox', () => {
     press('k');
     expect(reached).toEqual([]);
     expect(scrollTop).toBe(50);
+    expect(inbox).toEqual([]);
+  });
+
+  test('J onto a last file the view cannot bring to the top counts as on it: J again stays, K goes to the file before it', async () => {
+    // The content ends 250 px below the last file's top: at the end of the scroll it sits 150 px down the view, past
+    // the reading line (100 px), so read off the scroll alone the file before it is still the one being read.
+    scrollHeight = 1250;
+    await mount();
+    press('j');
+    press('j');
+    expect(reached).toEqual(['src/b.ts', 'src/c.ts']);
+    expect(scrollTop).toBe(850);
+    press('j');
+    expect(reached).toEqual(['src/b.ts', 'src/c.ts']);
+    press('k');
+    expect(reached).toEqual(['src/b.ts', 'src/c.ts', 'src/b.ts']);
+    // Scrolled by hand, it is read off the view again: b at the top, so J goes to c.
+    press('j');
+    scrollTop = 700;
+    reached = [];
+    press('j');
+    expect(reached).toEqual(['src/c.ts']);
     expect(inbox).toEqual([]);
   });
 

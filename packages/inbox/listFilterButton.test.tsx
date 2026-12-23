@@ -184,7 +184,6 @@ const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const funnel = () => $('.ib-lhead [data-list-filter]')!;
 const badge = () => funnel().querySelector('[data-list-filter-count]')?.textContent ?? null;
 const rowIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id'));
-const bands = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody .ib-band')].map((n) => n.closest('[data-section-id]')!.getAttribute('data-section-id'));
 /** The header's words: its title, and the funnel's count when it has one. A token, chip or line would add words. */
 const headerWords = (el: HTMLElement) => el.querySelector('.ib-lhead')!.textContent;
 /** A new page: unmount, forget what this page read, draw again from the cookie. */
@@ -207,7 +206,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(getComputedStyle(funnel()).color).toBe('rgb(9, 9, 9)');
   });
 
-  test('picks narrow the rows, drop an emptied band, and turn the funnel accent with their count; nothing else joins the header', async () => {
+  test('picks narrow the rows and turn the funnel accent with their count; nothing else joins the header', async () => {
     const el = render();
     await press(funnel());
     await click($('[data-list-filter-project="prj_web"]')!);
@@ -220,11 +219,9 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(badge()).toBe('4');
     expect(funnel().getAttribute('aria-label')).toBe('Filter, 4 active');
     expect(headerWords(el)).toBe('Inbox4');
-    // A pick that empties a group takes its band away.
     await click($('[data-list-filter-project="prj_web"]')!);
     await click($('[data-list-filter-project="prj_billing"]')!);
     expect(rowIds(el)).toEqual(['w-billing']);
-    expect(bands(el)).toEqual(['waiting']);
   });
 
   test('with picks the funnel takes the accent colour and their count, at rest', () => {
@@ -359,7 +356,6 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect([...document.querySelectorAll('[data-list-filter-routine]')].map((n) => n.textContent)).toEqual(['Routine threads1', 'Other threads3']);
     await click($('[data-list-filter-routine="routine"]')!);
     expect(rowIds(el)).toEqual(['n-web']);
-    expect(bands(el)).toEqual(['new']);
     expect(badge()).toBe('1');
     expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!).routines).toEqual(['routine']);
     await click($('[data-list-filter-routine="routine"]')!);

@@ -77,6 +77,8 @@ export const runApi = {
   stop: (messageId: string, key: string) => apiPost<{ ok: true }>(url(messageId, 'run'), { key, op: 'stop' }),
   /** `copied`: the command is on the clipboard of the computer where the terminal opened. */
   terminal: (messageId: string, key: string, command: string) => apiPost<{ ok: true; terminal: string; copied: boolean }>(url(messageId, 'run'), { key, op: 'terminal', command }),
+  /** The person's answer to the question a run waits on: one line to its stdin (`secret`: hidden in its output). */
+  input: (messageId: string, key: string, text: string, secret: boolean) => apiPost<{ ok: true }>(url(messageId, 'run'), { key, op: 'input', text, secret }),
   saveSecret: (messageId: string, name: string, value: string) => apiPost<{ ok: true }>(url(messageId, 'secret'), { name, value }),
   removeSecret: (messageId: string, name: string) => apiPost<{ ok: true }>(url(messageId, 'secret'), { name, value: null }),
 };

@@ -2,6 +2,9 @@
  * The `coordinator` window's list (docs/agent-guides/inbox-coordinator.md): each thread a coordinator holds goes in one
  * group, from what the Inbox already knows of it, read the way Grid reads it (`gridPlace`, its thresholds): Grid's
  * "Needs you" takes priority over a merge. A landed PR counts as merged once any checklist is complete.
+ * A checklist step left `waiting` never puts a thread under "Needs you": only what the person can act on does (a
+ * question, an action item, a plan, an unsent pick, a terminal prompt). Its worker's words go to the coordinator,
+ * whose `tell` is not the person's answer, so such a step would stand there with nothing to answer.
  * A thread the coordinator marked done with no merged PR is done, or working while its agent works again.
  * Stuck is only an agent that should be going on and cannot without someone (coordinator-stuck.ts decides it). A PR open for
  * review (not a draft) is in review, however quiet its agent; the rest is working, one that finished its turn and waits too:
@@ -51,12 +54,10 @@ export interface CoordinatorGroupIn {
   release?: string | null;
   /** Its agent was stopped (by the person, the coordinator or an Inbox restart) and has not started again: never drawn as working now. */
   stopped?: boolean;
-  /** The owner still sees a waiting step, with no answer since it was written. */
-  stepsWaiting?: boolean;
-  /** A question the coordinator can still answer itself, not yet brought to the person. */
-  unasked?: boolean;
   /** It is stuck, and why (coordinator-stuck.ts `coordinatorStuck`). */
   stuck?: { why: string | null } | null;
+  /** The coordinator's correction that holds now (coordinator-correct.ts `correctionOf`): waiting is not stuck, working is not merged. */
+  corrected?: "waiting" | "working" | null;
 }
 
 /** No agent on the thread: Grid places nothing, so the line is read as if one were there and its state not known. */
@@ -70,21 +71,14 @@ function lineOf(t: GridThreadIn, now: number): GridLine {
 }
 
 export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: CoordinatorGroupIn = {}): CoordinatorPlace {
-  // A coordinator can handle an ordinary question itself. Never hide a person's action item
-  // or fold an unanswered question into Done when the last PR merges.
   let line = lineOf(t, now);
-  if (line.group === "you" && extra.unasked && !t.actions && !extra.done) {
-    const work = lineOf({ ...t, waiting_since: null, open: 0, section: "" }, now);
-    if (work.group !== "land") line = work;
-  }
   const steps = t.steps && t.steps.total > 0 ? { done: Math.min(t.steps.done, t.steps.total), total: t.steps.total } : null;
   const base = { steps, pr: line.pr, at: line.at };
   if (line.group === "you") return { ...base, group: "needs_you", mark: t.actions > 0 && t.open <= t.actions ? "action" : "question", why: line.ask };
-  // Marked done, only a question or an action item (above) is still the person's: a step left waiting is not.
-  if (extra.stepsWaiting && !extra.done) return { ...base, group: "needs_you", mark: "question", why: "Waiting on you" };
   // A merged phase isn't the end of a checklist. Keep the PR label, but place the
   // remaining work by the agent's activity, including a stopped or stale worker.
-  const unfinished = !extra.done && line.group === "land" && steps && steps.done < steps.total;
+  // So is one the coordinator corrected to working: it looked, and the work goes on.
+  const unfinished = !extra.done && line.group === "land" && ((steps && steps.done < steps.total) || extra.corrected === "working");
   if (unfinished) {
     line = lineOf({ ...t, pulls: [] }, now);
     base.at = line.at;
@@ -93,7 +87,7 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   // Marked done, then written to again: under Working while its agent works on it, back under Done when it stops (the
   // owner, 2026-12-14). A run line says only that its session is busy, so `current` says it is this thread's work.
   if (extra.done) return extra.current && (t.running || t.agentState === "working") ? { ...base, group: "working", mark: "working", why: null } : { ...base, group: "done", mark: "done", why: null };
-  if (extra.stuck) return { ...base, group: "stuck", mark: "stuck", why: extra.stuck.why };
+  if (extra.stuck && extra.corrected !== "waiting") return { ...base, group: "stuck", mark: "stuck", why: extra.stuck.why };
   // A PR open for review waits on its reviewers, not on its agent: in review however quiet the agent is, or gone.
   if (line.pull?.state === "open") return { ...base, group: "in_review", mark: "review", why: null };
   const working = !extra.stopped && (t.running || (t.agentState === "working" && t.agentHere));

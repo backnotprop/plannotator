@@ -85,7 +85,7 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
 });
 
-test.skipIf(!hasDom)("an own start's agent is the entry's name with its letter tile, at the top and on its message, never the cloud agent", async () => {
+test.skipIf(!hasDom)("an own start's agent is the entry's name with its letter tile, at the top and beside the title, never the cloud agent", async () => {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -98,8 +98,8 @@ test.skipIf(!hasDom)("an own start's agent is the entry's name with its letter t
   });
   for (let i = 0; i < 3; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
   expect(host.querySelector('[data-started-by]')?.textContent).toBe('You started this threadto boxd in harbor');
-  const article = host.querySelector(`[data-message-article="msg_01M4XXVG0ZCPSD10B1KPG7DPMC"]`)!;
-  expect(article.querySelector('[data-agent-face="own-start"] .ib-lm')?.textContent).toBe('BD');
+  // Its one agent's face is beside the title (thread/TitleFace.tsx), its messages draw none of their own.
+  expect(host.querySelector('.ib-phead [data-title-face] [data-agent-face="own-start"] .ib-lm')?.textContent).toBe('BD');
   expect(host.querySelector('.ib-run-text')?.textContent).toBe('Connected on boxd');
   expect(host.querySelector('[data-run-stop]')?.textContent).toBe('Stop');
 });

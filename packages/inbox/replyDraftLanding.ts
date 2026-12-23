@@ -67,12 +67,34 @@ export function replyDraftLandings(changed: () => void) {
   /** Per thread: the Sends on their way. A draft read meanwhile may hold words the Send is carrying. */
   const sendsOut = new Map<string, Set<Promise<void>>>();
 
+  /**
+   * Per thread: the files its Sends on their way carry, by tile and by upload. They belong to the sent message until
+   * that Send ends, whatever is drawn meanwhile: the thread's read can bring the message before the Send is answered.
+   */
+  const filesOut = new Map<string, Set<ReadonlySet<string>>>();
+  const replyFileOut = (threadId: string, file: { key: string; upload: InboxUpload | null }): boolean =>
+    [...(filesOut.get(threadId) ?? [])].some((files) => files.has(file.key) || (!!file.upload && files.has(file.upload.upload_id)));
+
+  /** Files a reply still has to upload after its box let them go: a page closing now would lose them, so it asks. */
+  function replyWaitsForFiles(done: Promise<unknown>): void {
+    landing += 1;
+    changed();
+    const ended = () => {
+      landing -= 1;
+      changed();
+    };
+    void done.then(ended, ended);
+  }
+
   /** The uploads that went with a Send of this page: never put in a draft again (each file attached gets its own id). */
   const uploadsGone = new Set<string>();
   const uploadsWent = (ids: readonly string[]) => ids.forEach((id) => uploadsGone.add(id));
 
   /** A Send of this thread starts: words and files landing in its draft wait for it. Returns what ends the wait. */
-  function replySendStarts(threadId: string): () => void {
+  function replySendStarts(threadId: string, files: ReadonlySet<string> = new Set()): () => void {
+    const out = filesOut.get(threadId) ?? new Set();
+    filesOut.set(threadId, out);
+    out.add(files);
     const sends = sendsOut.get(threadId) ?? new Set<Promise<void>>();
     sendsOut.set(threadId, sends);
     let end = () => {};
@@ -80,6 +102,7 @@ export function replyDraftLandings(changed: () => void) {
     sends.add(send);
     return () => {
       sends.delete(send);
+      out.delete(files);
       end();
     };
   }
@@ -138,9 +161,9 @@ export function replyDraftLandings(changed: () => void) {
   }
 
   return {
-    discardsOf, takeHeldVoiceWords, landInReplyDraft, landWordsInReplyDraft, replySendStarts, replyDraftDiscarded, uploadsWent, uploadsGone,
+    discardsOf, takeHeldVoiceWords, landInReplyDraft, landWordsInReplyDraft, replySendStarts, replyFileOut, replyWaitsForFiles, replyDraftDiscarded, uploadsWent, uploadsGone,
     /** Something has not landed yet. */
     waiting: () => landing > 0 || heldVoice.size > 0,
-    clear: () => [discards, heldVoice, sendsOut, uploadsGone].forEach((kept) => kept.clear()),
+    clear: () => [discards, heldVoice, sendsOut, filesOut, uploadsGone].forEach((kept) => kept.clear()),
   };
 }

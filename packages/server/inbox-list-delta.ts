@@ -59,6 +59,10 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
   // A version names this run, so one from before a restart is never taken for one of now.
   const run = randomBytes(6).toString("hex");
   const kinds = new Map<string, Kind>();
+  // Windows that ask together share one model, each with its own base: what it holds is stringified and hashed once.
+  const read = new WeakMap<object, { texts: Map<unknown, string>; hashes: Map<unknown, number | bigint> }>();
+  // A finished row is frozen and kept between reads (inbox-kept-rows.ts): hashed once for as long as it stands.
+  const frozen = new WeakMap<object, number | bigint>();
   let kindIds = 0;
   let version = 0;
 
@@ -93,12 +97,24 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     const kind = kindOf(key);
     const now = ++version;
     const listVersion = `${run}.${kind.id}.${now}`;
+    let memo = read.get(model);
+    if (!memo) read.set(model, (memo = { texts: new Map(), hashes: new Map() }));
+    const { texts, hashes } = memo;
     // The JSON of each row, as the answer sends it: the same text is the same row.
-    const texts = new Map<unknown, string>();
     const textOf = (row: object) => {
       let text = texts.get(row);
       if (text === undefined) texts.set(row, (text = JSON.stringify(row)));
       return text;
+    };
+    const hashOf = (value: unknown) => {
+      const kept = typeof value === "object" && value !== null && Object.isFrozen(value) ? value : null;
+      let h = (kept && frozen.get(kept)) ?? hashes.get(value);
+      if (h === undefined) {
+        h = hash(texts.get(value) ?? JSON.stringify(value));
+        if (kept) frozen.set(kept, h);
+        else hashes.set(value, h);
+      }
+      return h;
     };
     const rows = inboxListRowsById(model, (a, b) => textOf(a) === textOf(b));
     if (!rows) {
@@ -113,7 +129,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     const changed: InboxListDelta["rows"] = [];
     const base = versionOf(since, kind);
     for (const [id, row] of rows) {
-      const h = hash(textOf(row));
+      const h = hashOf(row);
       const held = kind.rows.get(id);
       const fresh = !held || held.hash !== h;
       if (fresh) kind.rows.set(id, { hash: h, at: now });
@@ -132,7 +148,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       maps[name] = [];
       entries[name] = {};
       for (const [id, entry] of Object.entries(value)) {
-        const h = hash(JSON.stringify(entry));
+        const h = hashOf(entry);
         let was = held.get(id);
         if (!was || was.hash !== h) held.set(id, (was = { hash: h, at: now }));
         if (base !== null && was.at > base) entries[name]![id] = entry;
@@ -146,7 +162,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     const unchanged: string[] = [];
     for (const [name, value] of Object.entries(model)) {
       if (ALWAYS_SENT.has(name) || name in maps || value === undefined) continue;
-      const h = hash(JSON.stringify(value));
+      const h = hashOf(value);
       const held = kind.fields.get(name);
       const fresh = !held || held.hash !== h;
       if (fresh) kind.fields.set(name, { hash: h, at: now });

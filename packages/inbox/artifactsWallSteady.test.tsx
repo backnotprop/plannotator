@@ -7,7 +7,7 @@
  * Failures to catch: a count drawn only once it is known (no slot before it), the counts dropped while a filter's read
  * comes, the counts a tile was opened with not shown at once on the way back, and Show more changing its width as it
  * turns to Loading…. Only a browser measures the width; this guards that the slot and the counts are there from the
- * first frame. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ * first frame; and the page reading All twice on every open (the pins' first read taken for a change). DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
@@ -16,6 +16,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxArtifactRow, InboxArtifactsPage } from '@plannotator/core/inbox-artifact-pins';
 
 const hasDom = typeof document !== 'undefined';
+// A page address, as the window has: a picture's relative address parses (about:blank fails it, and Mini falls back).
+if (hasDom) (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://127.0.0.1:4000/');
 const { ArtifactsWall } = (hasDom ? await import('./components/ArtifactsWall') : {}) as typeof import('./components/ArtifactsWall');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { resetArtifactPinsForTest } = (hasDom ? await import('./artifactPins') : {}) as typeof import('./artifactPins');
@@ -70,6 +72,8 @@ function heldReads() {
   const waiting: ((page: InboxArtifactsPage) => void)[] = [];
   const queries: Record<string, unknown>[] = [];
   const read = ((query: Record<string, unknown>) => {
+    // The Key artifacts band's own read answers at once, empty: the held ones are the days'.
+    if (query.view === 'key') return Promise.resolve({ artifacts: [], next_cursor: null, total: 0, counts: COUNTS });
     queries.push(query);
     return new Promise<InboxArtifactsPage>((answer) => waiting.push(answer));
   }) as unknown as typeof import('./api').inboxApi.artifacts;
@@ -271,4 +275,21 @@ test.skipIf(!hasDom)('Mini on the phone Wall opens the right file and offers its
     if (saved === null) localStorage.removeItem(key);
     else localStorage.setItem(key, saved);
   }
+});
+
+test.skipIf(!hasDom)('opening reads All once: the pins arriving is no change; a real pin change still reads again', async () => {
+  const { setArtifactPinned } = await import('./artifactPins');
+  resetArtifactPinsForTest();
+  let all = 0;
+  const read = ((query: Record<string, unknown>) => {
+    if (query.view !== 'key') all += 1;
+    return Promise.resolve({ artifacts: [row(1)], next_cursor: null, total: 1, counts: COUNTS });
+  }) as unknown as typeof import('./api').inboxApi.artifacts;
+  mount(read);
+  await act(async () => new Promise((done) => setTimeout(done, 400)));
+  expect(all).toBe(1);
+  globalThis.fetch = (async () => Response.json({ pins: [{ key: 'guide:msg_1', thread_id: THREAD, pinned_at: new Date().toISOString() }] })) as unknown as typeof fetch;
+  await act(async () => void (await setArtifactPinned(THREAD, 'guide:msg_1', true)));
+  await act(async () => new Promise((done) => setTimeout(done, 400)));
+  expect(all).toBe(2);
 });

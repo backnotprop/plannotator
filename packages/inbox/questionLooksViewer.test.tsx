@@ -45,6 +45,7 @@ function lookCard(lines: string[], opts: { files?: InboxAttachment[]; earlier?: 
       onOpenMessage={() => {}}
       onOpenFileRef={() => {}}
       onImage={() => {}}
+      onPicture={() => {}}
       onOptionSet={() => {}}
       onTryPrototype={() => {}}
       fieldOpenRef={fieldOpenRef}
@@ -139,6 +140,19 @@ describe.skipIf(!hasDom)('the Decision viewer: what it shows', () => {
     expect(lookViewer(el)!.querySelector('pre')).toBeNull();
     await act(async () => rows(el)[0]!.click());
     expect(lookViewer(el)!.querySelector('pre.ib-dm-look-text')?.textContent).toBe('give-up after 6 s');
+  });
+
+  test('a .mmd and a .dot file open as diagrams, not as their source', async () => {
+    const files = [att('att_mmd', 'docs/queue.mmd', 'mermaid'), att('att_dot', 'docs/queue.dot', 'graphviz')];
+    const lines = ['Shows: [queue.mmd](docs/queue.mmd)', 'Shows: [queue.dot](docs/queue.dot)'];
+    const { el } = lookCard(lines, { files, view: (file) => ({ text: file.kind === 'mermaid' ? 'graph TD\n  A-->B' : 'digraph { a -> b }', html: null }) });
+    for (const [row, kind] of ['mermaid', 'graphviz'].entries()) {
+      await act(async () => rows(el)[row]!.click());
+      const drawn = () => lookViewer(el)!.querySelector(`[data-diagram-block="${kind}"]`);
+      for (let i = 0; i < 100 && !drawn(); i++) await act(async () => void (await new Promise((done) => setTimeout(done, 10))));
+      expect(drawn()).not.toBeNull();
+      expect(lookViewer(el)!.querySelector('pre.ib-dm-look-text')).toBeNull();
+    }
   });
 
   test('a page opens in the page viewer the thread uses (never its source as text); too large, the pane\'s words', async () => {

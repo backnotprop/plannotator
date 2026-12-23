@@ -5,7 +5,7 @@ import { SentFeedbackRows } from '../parts/SentFeedback/SentFeedback';
 import { isPendingReply } from '../thread/pendingReply';
 import { plural } from '../format';
 import type { SentAnswerGroup } from '../sentReply';
-import type { SentGroup } from '../thread/sentFeedbackRows';
+import { answerGroups, type SentGroup, type SentRowJump } from '../thread/sentFeedbackRows';
 
 interface Contents {
   message: InboxMessageWire;
@@ -13,7 +13,10 @@ interface Contents {
   comments?: SentGroup[] | null;
 }
 
-/** Prefer what the person wrote, including when the only words were on a selection or a card. */
+/**
+ * What the fold shows: what the person wrote, or with no words of their own, what they wrote on the selections.
+ * Answers are never part of it: they stay rows, folded or not.
+ */
 export function previewOf({ message, answers, comments }: Contents) {
   const rows = comments?.flatMap(group => group.rows) ?? [];
   const picks = answers?.flatMap(group => group.answers) ?? [];
@@ -22,12 +25,12 @@ export function previewOf({ message, answers, comments }: Contents) {
   const pictures = files.filter(file => file.kind === 'image').length + attached.filter(item => !item.file).length;
   const count = message.sent_annotations ?? rows.length;
   const other = files.length + attached.length - pictures;
-  const summary = [count && plural(count, 'comment'), picks.length && plural(picks.length, 'answer'),
+  const summary = [count && plural(count, 'comment'),
     pictures && plural(pictures, 'picture'), other && plural(other, 'file')].filter(Boolean).join(', ');
   const own = (message.own_words ?? replyWords(message.body)).trim();
-  const words = own || rows.map(row => row.whole || row.label?.text || row.anchor).join('\n')
-    || picks.map(a => a.answer).join('\n') || files.map(file => file.name).join('\n');
-  return { words: firstWords(words, 600, 800) || words.slice(0, 600), summary, batch: count > 0 || picks.length > 1 || pictures > 0 || other > 1 };
+  const words = own || (picks.length > 0 ? '' : rows.map(row => row.whole || row.label?.text || row.anchor).join('\n')
+    || files.map(file => file.name).join('\n'));
+  return { words: firstWords(words, 600, 800) || words.slice(0, 600), summary, batch: count > 0 || pictures > 0 || other > 1 };
 }
 
 /** Open synchronously, before the destination is measured. Native Find can open the same disclosure. */
@@ -36,8 +39,9 @@ export function openPersonMessage(article: HTMLElement | null) {
   if (details) details.open = true;
 }
 
-export function PersonMessage({ message, answers, comments, landed, stopHold, children }: Contents & {
+export function PersonMessage({ message, answers, comments, landed, stopHold, onOpenRow, children }: Contents & {
   landed: boolean;
+  onOpenRow: (jump: SentRowJump) => void;
   stopHold: () => void;
   children: ReactNode;
 }) {
@@ -50,9 +54,11 @@ export function PersonMessage({ message, answers, comments, landed, stopHold, ch
     const full = box.querySelector<HTMLElement>('.ib-co-full')!;
     const measure = () => {
       if (box.hasAttribute('data-long')) return;
-      // Include the bubble padding, the quote, sent rows and tiles. A short message can wrap after a resize.
+      // Include the bubble padding, the quote, sent rows and tiles, but not the answers, which do not fold. A short
+      // message can wrap after a resize.
       const limit = 20 + 4 * parseFloat(getComputedStyle(box).lineHeight);
-      if (!batch && !(full.offsetHeight > limit + 1)) return;
+      const rows = [...full.querySelectorAll<HTMLElement>('[data-sent-group^="q:"]')].reduce((sum, group) => sum + group.offsetHeight, 0);
+      if (!batch && !(full.offsetHeight - rows > limit + 1)) return;
       box.setAttribute('data-long', '');
       if (!landed) box.open = false;
     };
@@ -65,6 +71,7 @@ export function PersonMessage({ message, answers, comments, landed, stopHold, ch
 
   // The excerpt is generated text so Find sees each word once, in the original, including past the fourth line.
   return (
+    <div className="ib-co-sent">
     <details className="ib-co-person" ref={ref} open>
       <summary aria-label={['Show more', summary, words].filter(Boolean).join('. ')} onClick={stopHold}>
         {words && <span className="ib-co-excerpt" dir="auto" data-words={words} />}
@@ -82,5 +89,8 @@ export function PersonMessage({ message, answers, comments, landed, stopHold, ch
         box.scrollIntoView({ block: 'nearest' });
       }}>Show less</button>
     </details>
+    {/* Folded, the answers are still answers: the rows any thread shows for them. */}
+    {answers && answers.length > 0 && <div className="ib-co-answers"><SentFeedbackRows groups={answerGroups(answers)} onOpen={onOpenRow} /></div>}
+    </div>
   );
 }

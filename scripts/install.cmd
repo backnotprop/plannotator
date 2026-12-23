@@ -1673,15 +1673,13 @@ if "!CLONE_OK!"=="1" (
         if not exist "!CLAUDE_SKILLS_DIR!" mkdir "!CLAUDE_SKILLS_DIR!"
         for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox) do (
             if exist "apps\skills\claude\%%S" (
-                if exist "!CLAUDE_SKILLS_DIR!\%%S" rmdir /s /q "!CLAUDE_SKILLS_DIR!\%%S" >nul 2>&1
-                xcopy /s /i /y /q "apps\skills\claude\%%S" "!CLAUDE_SKILLS_DIR!\%%S\" >nul 2>&1
+                call :CopySkillIfChanged "apps\skills\claude\%%S" "!CLAUDE_SKILLS_DIR!\%%S"
             )
         )
         REM The plannotator knowledge skill (CLI reference) has no Claude-only
         REM injection form, so Claude installs the single-sourced core copy.
         if exist "apps\skills\core\plannotator" (
-            if exist "!CLAUDE_SKILLS_DIR!\plannotator" rmdir /s /q "!CLAUDE_SKILLS_DIR!\plannotator" >nul 2>&1
-            xcopy /s /i /y /q "apps\skills\core\plannotator" "!CLAUDE_SKILLS_DIR!\plannotator\" >nul 2>&1
+            call :CopySkillIfChanged "apps\skills\core\plannotator" "!CLAUDE_SKILLS_DIR!\plannotator"
         )
         call :InstallDiagramSkill "!CLAUDE_SKILLS_DIR!"
         echo Installed Claude Code skills to !CLAUDE_SKILLS_DIR!\
@@ -1693,8 +1691,7 @@ if "!CLONE_OK!"=="1" (
         for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox plannotator) do (
             if exist "apps\skills\core\%%S" (
                 REM Replace rather than merge so files removed upstream don't linger.
-                if exist "!AGENTS_SKILLS_DIR!\%%S" rmdir /s /q "!AGENTS_SKILLS_DIR!\%%S" >nul 2>&1
-                xcopy /s /i /y /q "apps\skills\core\%%S" "!AGENTS_SKILLS_DIR!\%%S\" >nul 2>&1
+                call :CopySkillIfChanged "apps\skills\core\%%S" "!AGENTS_SKILLS_DIR!\%%S"
             )
         )
         call :InstallDiagramSkill "!AGENTS_SKILLS_DIR!"
@@ -1712,7 +1709,7 @@ if "!CLONE_OK!"=="1" (
     REM out via --skip-opencode (#1178).
     if "!INSTALL_OPENCODE_COMMANDS!"=="1" if exist "apps\opencode-plugin\commands" (
         if not exist "!OPENCODE_COMMANDS_DIR!" mkdir "!OPENCODE_COMMANDS_DIR!"
-        xcopy /y /q "apps\opencode-plugin\commands\*.md" "!OPENCODE_COMMANDS_DIR!\" >nul 2>&1
+        for %%F in ("apps\opencode-plugin\commands\*.md") do call :CopyFileIfChanged "%%~fF" "!OPENCODE_COMMANDS_DIR!\%%~nxF" >nul 2>&1
         echo Installed OpenCode commands to !OPENCODE_COMMANDS_DIR!\
     )
 
@@ -1720,7 +1717,7 @@ if "!CLONE_OK!"=="1" (
     REM format) and not opted out (#1178).
     if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="0" if exist "apps\gemini\commands" (
         if not exist "!GEMINI_COMMANDS_DIR!" mkdir "!GEMINI_COMMANDS_DIR!"
-        xcopy /y /q "apps\gemini\commands\*.toml" "!GEMINI_COMMANDS_DIR!\" >nul 2>&1
+        for %%F in ("apps\gemini\commands\*.toml") do call :CopyFileIfChanged "%%~fF" "!GEMINI_COMMANDS_DIR!\%%~nxF" >nul 2>&1
         echo Installed Gemini commands to !GEMINI_COMMANDS_DIR!\
     )
 
@@ -1731,29 +1728,24 @@ if "!CLONE_OK!"=="1" (
         REM Kiro-specific skills with origin baked in come from apps\kiro-cli\skills.
         for %%S in (plannotator-review plannotator-annotate) do (
             if exist "apps\kiro-cli\skills\%%S" (
-                if exist "!KIRO_SKILLS_DIR!\%%S" rmdir /s /q "!KIRO_SKILLS_DIR!\%%S" >nul 2>&1
-                xcopy /s /i /y /q "apps\kiro-cli\skills\%%S" "!KIRO_SKILLS_DIR!\%%S\" >nul 2>&1
+                call :CopySkillIfChanged "apps\kiro-cli\skills\%%S" "!KIRO_SKILLS_DIR!\%%S"
             )
         )
         REM /plannotator-inbox needs no origin label: the shell-neutral core copy.
         if exist "apps\skills\core\plannotator-inbox" (
-            if exist "!KIRO_SKILLS_DIR!\plannotator-inbox" rmdir /s /q "!KIRO_SKILLS_DIR!\plannotator-inbox" >nul 2>&1
-            xcopy /s /i /y /q "apps\skills\core\plannotator-inbox" "!KIRO_SKILLS_DIR!\plannotator-inbox\" >nul 2>&1
+            call :CopySkillIfChanged "apps\skills\core\plannotator-inbox" "!KIRO_SKILLS_DIR!\plannotator-inbox"
         )
         REM The plannotator knowledge skill (CLI reference) has no Kiro-specific
         REM form, so Kiro receives the single-sourced core copy like every other scope.
         if exist "apps\skills\core\plannotator" (
-            if exist "!KIRO_SKILLS_DIR!\plannotator" rmdir /s /q "!KIRO_SKILLS_DIR!\plannotator" >nul 2>&1
-            xcopy /s /i /y /q "apps\skills\core\plannotator" "!KIRO_SKILLS_DIR!\plannotator\" >nul 2>&1
+            call :CopySkillIfChanged "apps\skills\core\plannotator" "!KIRO_SKILLS_DIR!\plannotator"
         )
         REM The two extras Kiro keeps receiving come from apps\skills\extra.
         if exist "apps\skills\extra\plannotator-setup-goal" (
-            if exist "!KIRO_SKILLS_DIR!\plannotator-setup-goal" rmdir /s /q "!KIRO_SKILLS_DIR!\plannotator-setup-goal" >nul 2>&1
-            xcopy /s /i /y /q "apps\skills\extra\plannotator-setup-goal" "!KIRO_SKILLS_DIR!\plannotator-setup-goal\" >nul 2>&1
+            call :CopySkillIfChanged "apps\skills\extra\plannotator-setup-goal" "!KIRO_SKILLS_DIR!\plannotator-setup-goal"
         )
         if exist "apps\skills\extra\plannotator-visual-explainer" (
-            if exist "!KIRO_SKILLS_DIR!\plannotator-visual-explainer" rmdir /s /q "!KIRO_SKILLS_DIR!\plannotator-visual-explainer" >nul 2>&1
-            xcopy /s /i /y /q "apps\skills\extra\plannotator-visual-explainer" "!KIRO_SKILLS_DIR!\plannotator-visual-explainer\" >nul 2>&1
+            call :CopySkillIfChanged "apps\skills\extra\plannotator-visual-explainer" "!KIRO_SKILLS_DIR!\plannotator-visual-explainer"
         )
         REM Plannotator custom agent - don't clobber a user's existing one.
         if not exist "!KIRO_AGENTS_DIR!\plannotator.json" if exist "apps\kiro-cli\agents\plannotator.json" (
@@ -1774,8 +1766,7 @@ if "!CLONE_OK!"=="1" (
         if not exist "!QWEN_SKILLS_DIR!" mkdir "!QWEN_SKILLS_DIR!"
         for %%S in (plannotator-review plannotator-annotate plannotator-last) do (
             if exist "apps\qwen-code\skills\%%S" (
-                if exist "!QWEN_SKILLS_DIR!\%%S" rmdir /s /q "!QWEN_SKILLS_DIR!\%%S" >nul 2>&1
-                xcopy /s /i /y /q "apps\qwen-code\skills\%%S" "!QWEN_SKILLS_DIR!\%%S\" >nul 2>&1
+                call :CopySkillIfChanged "apps\qwen-code\skills\%%S" "!QWEN_SKILLS_DIR!\%%S"
             )
         )
         echo Installed Qwen Code skills to !QWEN_SKILLS_DIR!\
@@ -1974,6 +1965,7 @@ if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="1" (
 if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="0" (
     REM Install policy file
     if not exist "%USERPROFILE%\.gemini\policies" mkdir "%USERPROFILE%\.gemini\policies"
+    set "GEMINI_POLICY_TMP=%TEMP%\plannotator-gemini-policy-%RANDOM%.toml"
     (
 echo # Plannotator policy for Gemini CLI
 echo # Allows exit_plan_mode without TUI confirmation so the browser UI is the sole gate.
@@ -1981,7 +1973,9 @@ echo [[rule]]
 echo toolName = "exit_plan_mode"
 echo decision = "allow"
 echo priority = 100
-    ) > "%USERPROFILE%\.gemini\policies\plannotator.toml"
+    ) > "!GEMINI_POLICY_TMP!"
+    call :CopyFileIfChanged "!GEMINI_POLICY_TMP!" "%USERPROFILE%\.gemini\policies\plannotator.toml"
+    del /q "!GEMINI_POLICY_TMP!" >nul 2>&1
     echo Installed Gemini policy to %USERPROFILE%\.gemini\policies\plannotator.toml
 
     REM Configure hook in settings.json
@@ -2189,27 +2183,31 @@ if "!SKIP_SKILLS!"=="0" if not "!EXTRAS_CHOICE!"=="yes" (
     echo   npx skills add backnotprop/plannotator/apps/skills/extra --global
 )
 
-REM Warn if plannotator is configured in both settings.json hooks AND the plugin (causes double execution)
-REM Only warn when the plugin is installed - manual-only users won't have overlap
+REM Warn when the plugin's plan-review hook and a manual one in settings.json
+REM would both run on each plan review. Manual-only users have no overlap. The
+REM rule is install.ps1's Test-ManualPlanHook and install.sh's
+REM manual_plan_hook_present: a PermissionRequest entry whose matcher covers
+REM ExitPlanMode with a command whose program is plannotator. Missing,
+REM unreadable or malformed settings never match.
 if defined CLAUDE_CONFIG_DIR (
     set "CLAUDE_SETTINGS=%CLAUDE_CONFIG_DIR%\settings.json"
 ) else (
     set "CLAUDE_SETTINGS=%USERPROFILE%\.claude\settings.json"
 )
-if exist "!PLUGIN_HOOKS!" if exist "!CLAUDE_SETTINGS!" (
-    findstr /r /c:"\"command\".*plannotator" "!CLAUDE_SETTINGS!" >nul 2>&1
-    if !ERRORLEVEL! equ 0 (
-        echo.
-        echo WARNING: DUPLICATE HOOK DETECTED
-        echo.
-        echo   plannotator was found in your settings.json hooks:
-        echo   !CLAUDE_SETTINGS!
-        echo.
-        echo   This will cause plannotator to run TWICE on each plan review.
-        echo   Remove the plannotator hook from settings.json and rely on the
-        echo   plugin instead ^(installed automatically via marketplace^).
-        echo.
-    )
+set "DUPLICATE_PLAN_HOOK=0"
+set "PLN_DUP_SETTINGS=!CLAUDE_SETTINGS!"
+if exist "!PLUGIN_HOOKS!" if exist "!CLAUDE_SETTINGS!" powershell -NoProfile -ExecutionPolicy Bypass -Command "$o = [Management.Automation.PSCustomObject]; $q = [char]34; $a = [char]39; $c = [char]94; try { $s = Get-Content -LiteralPath $env:PLN_DUP_SETTINGS -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop; if ($s -isnot $o -or $s.hooks -isnot $o) { exit 1 }; foreach ($e in @($s.hooks.PermissionRequest)) { if ($e -isnot $o) { continue }; $m = [string]$e.matcher; if ($m -eq '' -or $m -eq '*') { $v = $true } elseif ($m -cmatch ($c + '[A-Za-z0-9_|]+$')) { $v = @($m -split '\|') -ccontains 'ExitPlanMode' } else { try { $v = 'ExitPlanMode' -cmatch $m } catch { $v = $false } }; if (-not $v) { continue }; foreach ($h in @($e.hooks)) { if ($h -isnot $o -or $h.command -isnot [string]) { continue }; $x = $h.command -replace ($c + '\s*([A-Za-z_][A-Za-z0-9_]*=[' + $c + '\s' + $q + $a + ']*\s+)*'), ''; if ($x -match ($c + '([' + $q + $a + '])(.*?)\1')) { $p = $Matches[2] } else { $p = ($x -split '[\s;&|<>]', 2)[0] }; $p = ($p -split '[\\/]')[-1]; if ($p -in @('plannotator', 'plannotator.exe')) { exit 0 } } } } catch { exit 1 }; exit 1" >nul 2>&1 && set "DUPLICATE_PLAN_HOOK=1"
+if "!DUPLICATE_PLAN_HOOK!"=="1" (
+    echo.
+    echo WARNING: DUPLICATE HOOK DETECTED
+    echo.
+    echo   plannotator was found in your settings.json hooks:
+    echo   !CLAUDE_SETTINGS!
+    echo.
+    echo   This will cause plannotator to run TWICE on each plan review.
+    echo   Remove the plannotator hook from settings.json and rely on the
+    echo   plugin instead ^(installed automatically via marketplace^).
+    echo.
 )
 
 REM The full install completed: remember its command-line flags for auto-update.
@@ -2276,9 +2274,73 @@ for %%D in ("!DEST!") do set "ATTR=%%~aD"
 if defined ATTR if not "!ATTR:l=!"=="!ATTR!" goto :eof
 if exist "!DEST!" if not exist "!DEST!\.plannotator-installed" goto :eof
 if not exist "!DEST!\agents" mkdir "!DEST!\agents" >nul 2>&1
-copy /y "!SRC!\agents\openai.yaml" "!DEST!\agents\" >nul
-copy /y "!SRC!\.plannotator-installed" "!DEST!\" >nul
-copy /y "!SRC!\SKILL.md" "!DEST!\" >nul
+call :CopyFileIfChanged "!SRC!\agents\openai.yaml" "!DEST!\agents\openai.yaml"
+call :CopyFileIfChanged "!SRC!\.plannotator-installed" "!DEST!\.plannotator-installed"
+call :CopyFileIfChanged "!SRC!\SKILL.md" "!DEST!\SKILL.md"
+goto :eof
+
+REM An update leaves files that did not change as they are: agent apps watch
+REM their skill, command and config files, and a rewrite of the same bytes
+REM still makes each running session reload them.
+:CopyFileIfChanged
+fc /b "%~1" "%~2" >nul 2>&1 || copy /y "%~1" "%~2" >nul
+goto :eof
+
+:CopySkillIfChanged
+REM %1 a skill folder in the checkout, %2 its installed copy. Replace rather
+REM than merge so files removed upstream don't linger.
+call :SameTree "%~1" "%~2"
+if "!SAME_TREE!"=="1" goto :eof
+if exist "%~2" rmdir /s /q "%~2" >nul 2>&1
+xcopy /s /i /y /q "%~1" "%~2\" >nul 2>&1
+goto :eof
+
+:SameTree
+REM Sets SAME_TREE=1 when folder %2 holds the same files and folders as %1,
+REM with the same bytes. A link, or anything it cannot read, counts as changed.
+setlocal EnableDelayedExpansion
+set "ST_SAME=0"
+set "ST_SRC=%~f1"
+set "ST_DEST=%~f2"
+set "ST_ATTR="
+for %%D in ("!ST_DEST!") do set "ST_ATTR=%%~aD"
+if not defined ST_ATTR goto :SameTreeDone
+if not "!ST_ATTR:~0,1!"=="d" goto :SameTreeDone
+if not "!ST_ATTR:l=!"=="!ST_ATTR!" goto :SameTreeDone
+call :StrLen ST_SRC_LEN "!ST_SRC!"
+call :StrLen ST_DEST_LEN "!ST_DEST!"
+set "ST_SAME=1"
+for /f "delims=" %%F in ('dir /s /b /a "!ST_SRC!" 2^>nul') do if "!ST_SAME!"=="1" (
+    set "ST_REL=%%F"
+    set "ST_REL=!ST_REL:~%ST_SRC_LEN%!"
+    set "ST_A=%%~aF"
+    if "!ST_A:~0,1!"=="d" (
+        if not exist "!ST_DEST!!ST_REL!\" set "ST_SAME=0"
+    ) else (
+        fc /b "%%F" "!ST_DEST!!ST_REL!" >nul 2>&1 || set "ST_SAME=0"
+    )
+)
+for /f "delims=" %%F in ('dir /s /b /a "!ST_DEST!" 2^>nul') do if "!ST_SAME!"=="1" (
+    set "ST_REL=%%F"
+    set "ST_REL=!ST_REL:~%ST_DEST_LEN%!"
+    if not exist "!ST_SRC!!ST_REL!" set "ST_SAME=0"
+)
+:SameTreeDone
+endlocal & set "SAME_TREE=%ST_SAME%"
+goto :eof
+
+:StrLen
+REM Sets the variable named %1 to the length of %2.
+setlocal EnableDelayedExpansion
+set "SL_S=%~2#"
+set "SL_N=0"
+for %%P in (4096 2048 1024 512 256 128 64 32 16 8 4 2 1) do (
+    if not "!SL_S:~%%P,1!"=="" (
+        set /a "SL_N+=%%P"
+        set "SL_S=!SL_S:~%%P!"
+    )
+)
+endlocal & set "%~1=%SL_N%"
 goto :eof
 
 :WriteInstallFlags

@@ -104,6 +104,8 @@ describe('every job', () => {
         } else if (kind === 'no-pr') {
           // No PR trigger, or a job whose `if` names only events that are not a PR.
           if (wf.on.pull_request !== undefined) expect(cond, id).toMatch(/^\$\{\{ github\.event_name == '(schedule|workflow_dispatch)'( \|\| github\.event_name == '(schedule|workflow_dispatch)')* \}\}$/);
+        } else if (kind === 'fork') {
+          expect(cond, id).toBe('github.event.pull_request.head.repo.fork == true');
         } else if (kind === 'tag') {
           expect(cond, id).toContain("startsWith(github.ref, 'refs/tags/v')");
         }
@@ -183,7 +185,7 @@ describe('rules', () => {
   test('every rule glob matches a tracked file', () => {
     const globs = new Set([
       ...RUN_ALL.map((r) => r.glob), ...HEAVY_FAIL_SAFE, ...Object.values(GATES).flat().flatMap(gatePaths),
-      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
+      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
     ]);
     const dead = [...globs].filter((g) => !tracked.some((f) => new Bun.Glob(g).match(f)));
     // The picker is in the tree once this lands; until then the guard runs from a branch.
@@ -440,14 +442,14 @@ describe('the phone contract (apps/mobile/contract)', () => {
     }
   });
 
-  test('the contract check runs only in mobile-contract.yml, on ubuntu, for the contract and its scripts', () => {
+  test('the contract check runs only in mobile-contract.yml, on ubuntu, never on a PR', () => {
     const runners = (script: string) => files.flatMap((file) =>
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => ((job.steps ?? []).some((s) => s.run?.includes(script)) ? [`${file} ${id}`] : [])),
     );
     expect(runners('scripts/mobile/check.ts')).toEqual(['mobile-contract.yml contract']);
     const wf = workflow('mobile-contract.yml') as Workflow & { on: Record<string, { paths?: string[]; branches?: string[] } | null> };
     expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04']);
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'packages/core/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
+    expect(wf.on.pull_request).toBeUndefined();
   });
 
   test('an Inbox pull request starts no mobile job', () => {
@@ -488,13 +490,17 @@ describe('the Inbox\'s tests and the mobile contract', () => {
   const transpilers = { ts: new Bun.Transpiler({ loader: 'ts' }), tsx: new Bun.Transpiler({ loader: 'tsx' }), js: new Bun.Transpiler({ loader: 'js' }) };
   const transpiler = (f: string) => (f.endsWith('.tsx') ? transpilers.tsx : /\.[cm]?ts$/.test(f) ? transpilers.ts : transpilers.js);
   const trackedSet = new Set(tracked);
-  const code = (f: string) => readFileSync(join(repoRoot, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+  const once = <T,>(read: (f: string) => T) => {
+    const seen = new Map<string, T>();
+    return (f: string): T => (seen.has(f) ? seen.get(f)! : (seen.set(f, read(f)), seen.get(f)!));
+  };
+  const code = once((f) => readFileSync(join(repoRoot, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1'));
   /** The repository files a file imports by a relative path. */
-  const importsOf = (f: string) => transpiler(f).scanImports(readFileSync(join(repoRoot, f), 'utf8')).flatMap(({ path }) => {
+  const importsOf = once((f) => transpiler(f).scanImports(readFileSync(join(repoRoot, f), 'utf8')).flatMap(({ path }) => {
     if (!path.startsWith('.')) return [path];
     const base = relative(repoRoot, resolve(repoRoot, dirname(f), path));
     return [['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((c) => trackedSet.has(c)) ?? base];
-  });
+  }));
   const testFiles = tracked.filter((f) => /\.test\.[cm]?[jt]sx?$/.test(f));
   /** Where the generated contract lives: the phone's own folder, and the shared files the phone installs from @plannotator/core. */
   const CONTRACT_DIRS = ['apps/mobile/contract/', 'packages/core/contract/'];

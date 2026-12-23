@@ -1,4 +1,5 @@
 import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCoversStrip } from '../shell/WindowStrip';
 
 /** Undefined outside the coordinator. A mounted tab behind the active one gets no slot. */
 export const FileTools = createContext<HTMLDivElement | null | undefined>(undefined);
@@ -19,8 +20,9 @@ export function useFileFocus(section: RefObject<HTMLElement | null>, file: strin
   }, [section, request, file, agentFile]);
 }
 
-/** A full-window file has its own bar. A phone or stacked coordinator stays inside the tab strip. */
+/** A full-window file has its own bar, and covers the window strip. A phone or stacked coordinator stays inside the tab strip. */
 export function useFileTools(full: boolean, locked: boolean) {
+  useCoversStrip(full);
   const slot = useContext(FileTools);
   return full && !locked ? undefined : slot;
 }
@@ -44,3 +46,6 @@ export function useSmallTab(slot: HTMLElement | null | undefined) {
   }, [slot]);
   return small;
 }
+
+/** Only a chat tab behind another dock panel. Closing the tab releases the entire pane. */
+export const BehindChatFile = createContext(false);

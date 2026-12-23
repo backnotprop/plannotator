@@ -475,6 +475,8 @@ export interface RulesSharedHost {
   readable?: () => boolean;
   /** The stamp file (RulesStampFile); none: memory only (tests). */
   stamps?: { load: () => RulesStampFile; save: (value: RulesStampFile) => void };
+  /** Told each change of the rules here: `saver` for an agent's `add_rule`, null for anything else (inbox-rules-changes.ts). */
+  rulesChanged?: (before: RuleSlots, after: RuleSlots, saver: RuleSaver | null) => void;
 }
 
 /** Who saves a change through `add_rule`: each rule it adds is recorded as theirs. */
@@ -620,6 +622,7 @@ export function createRulesShared(host: RulesSharedHost) {
       const reworded = edit && !had.has(edit.to) ? was.filter((one) => one.text === ruleUnits(edit.from)[0]).map((one) => ({ ...one, text: edit.to })) : [];
       keepSavedBy(savedByKept([...was, ...reworded, ...added], after));
       keepMarks(marksNow(marks, after, before, after, true));
+      host.rulesChanged?.(before, after, saver);
       changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
@@ -659,6 +662,7 @@ export function createRulesShared(host: RulesSharedHost) {
       if (moved) {
         if (lost(whole, next.rules)) host.saveConfig({ inboxRulesPrevious: { rules: whole, at: new Date().toISOString() } });
         host.savePrompts(sharedRulesChange(next.rules));
+        host.rulesChanged?.(whole, next.rules, null);
       }
       // Marked before any linked machine is told, so it reads the rules and their marks together; marks learned alone are told too.
       const learned = keepMarks(marksNow([...ownMarks, ...marks.mine, ...marks.theirs], next.rules, whole, far.rules));

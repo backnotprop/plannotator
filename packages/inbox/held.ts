@@ -201,17 +201,6 @@ export function showBroughtIn(shown: readonly InboxListSection[], latest: readon
 }
 
 /**
- * The groups the rows Show brings in (`showBroughtIn`) land in, in the list's
- * order. Show opens each of them that is closed (the owner, 2026-11-08: "When
- * I hit this two new, I want it to open up whatever groups they appear in"),
- * so the rows it lights are on screen.
- */
-export function showLandsIn(shown: readonly InboxListSection[], latest: readonly InboxListSection[]): InboxListGroupId[] {
-  const ids = showBroughtIn(shown, latest);
-  return latest.filter((section) => section.threads.some((row) => ids.has(row.thread_id))).map((section) => section.id);
-}
-
-/**
  * The held list with each row's own state brought up to date in place. The
  * rows keep their sections and their order, which wait for an action; but a
  * row whose thread changed without new agent activity (the reply was
@@ -380,6 +369,22 @@ export function settleThread(shown: readonly InboxListSection[], latest: readonl
     threads.splice(at < 0 ? threads.length : at, 0, next);
     return { ...section, threads };
   });
+}
+
+/**
+ * The thread just closed, settled from a read that came before its own look landed (the look's answer, or the
+ * linked machine's frame that carries it, was still on its way): that read placed it while still unseen (New), so it
+ * stayed there, drawn read. A later read with its row seen moves it where its state now puts it (Quiet, say), as the
+ * settle would have. `undefined`: its look has not landed yet; else the list (unchanged when the row is where it
+ * belongs, or when an agent wrote there after the close: that waits behind "N new").
+ */
+export function settleLateLook(shown: readonly InboxListSection[], latest: readonly InboxListSection[], closed: OpenThread): InboxListSection[] | undefined {
+  const next = rowsById(latest).get(closed.threadId);
+  if (!next) return shown as InboxListSection[];
+  const own = isOpenRow(next, closed);
+  if (own && next.unseen > 0) return undefined;
+  if (!own || drawnSection(shown, next.thread_id) === groupOf(next)) return shown as InboxListSection[];
+  return settleThread(shown, latest, closed.threadId);
 }
 
 /**
@@ -610,7 +615,19 @@ export function waitingCount(sections: readonly InboxListSection[], projectId?: 
 export function shownAfter(shown: InboxListSection[] | null, latest: InboxListSection[], how: { adopt: boolean; keep: string | null; open: OpenThread | null; gone: ReadonlySet<string> }): InboxListSection[] {
   if (shown === null || !hasRows(shown)) return latest;
   if (how.adopt) return how.keep ? adoptKeepingOpen(shown, latest, how.keep) : latest;
-  return routineRunsEnter(withoutRows(refreshHeldRows(shown, latest, how.open), how.gone), latest, how.open);
+  return laterRowsFollow(routineRunsEnter(withoutRows(refreshHeldRows(shown, latest, how.open), how.gone), latest, how.open), latest);
+}
+
+/**
+ * Send later's waiting New messages (`row.later`) are the person's own words, wherever they were scheduled (this
+ * window, another window, a command): their rows come in and leave at once, never behind "N new".
+ */
+export function laterRowsFollow(shown: readonly InboxListSection[], latest: readonly InboxListSection[]): InboxListSection[] {
+  const fresh = rowsById(latest);
+  const gone = new Set([...rowsById(shown).values()].filter((row) => row.later && !fresh.has(row.thread_id)).map((row) => row.thread_id));
+  const kept = gone.size > 0 ? withoutRows(shown, gone) : (shown as InboxListSection[]);
+  const adding = [...fresh.values()].filter((row) => row.later).map((row) => row.thread_id);
+  return adding.length > 0 ? addOwnThreads(kept, latest, adding) : kept;
 }
 
 /**

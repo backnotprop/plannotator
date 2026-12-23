@@ -10,6 +10,8 @@ export interface KeptReply {
   writing: string[];
   picks: [string, QuestionAnswer | null][];
   requests: { messageId: string; input: ReplyInput }[];
+  /** Files whose upload had not finished: their bytes live in the page alone, so a page that went took them along. */
+  waiting?: string[];
   prepared?: boolean;
   sent?: number;
 }

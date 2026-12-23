@@ -114,7 +114,7 @@ test.if(hasDom)('a reply: # lists the initiatives; Enter does nothing until a ro
 test.if(hasDom)('New card: a pick sets the card initiative, shown as its token, and the tag leaves the title', async () => {
   const made: NewCardInput[] = [];
   render(
-    <NewCardDialog
+    <NewCardDialog cardId="crd_01JX0000000000000000000009" places={{ self: null, machineName: () => 'Studio', takes: () => true }}
       projects={[PROJECT]}
       defaultProject={PROJECT.id}
       sessions={null}

@@ -10,7 +10,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import type { MachineRenameAnswer } from "./inbox-machines";
+import type { MachineRenameAnswer, MachineResolveAnswer } from "./inbox-machines";
 import { guarded, okComplete } from "./inbox-mcp-result";
 
 export const INBOX_RENAME_DESCRIPTION = "Rename an existing thread or update its one-line subject. A thread that routes by name keeps answering to its previous names.";
@@ -19,6 +19,8 @@ export interface InboxRenameMcpContext {
   store: InboxStore;
   /** A thread only a linked machine holds, through the forward and the outbox (as `snoozeOnMachine`). Null: no linked machine lists it. Absent: no machines here. */
   renameOnMachine?: (threadId: string, input: { name?: string; subject?: string; agent: { session: string | null; host: string | null } }) => Promise<MachineRenameAnswer | null>;
+  /** `resolve_message` of a thread only a linked machine holds, as `renameOnMachine`. A message id there is taken too. */
+  resolveOnMachine?: (id: string, resolved: boolean, agent: { session: string | null; host: string | null }) => Promise<MachineResolveAnswer | null>;
 }
 
 function summaryLine(result: { thread_id: string; thread_name: string | null; subject: string | null; changed: boolean }, where = ""): string {

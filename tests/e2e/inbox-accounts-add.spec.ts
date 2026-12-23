@@ -1,5 +1,5 @@
 /**
- * Settings → Experimental → Several accounts, then the Accounts page's Add account and Remove, in a real browser
+ * The Accounts page's Add account and Remove, there as installed, in a real browser
  * against the compiled binary under a temp PLANNOTATOR_DATA_DIR and HOME. The Inbox's whole PATH is a fake `claude`
  * (below): it signs in only with the code typed in the page's box, and signs out. The real Claude Code is never run.
  *
@@ -12,6 +12,7 @@ import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fakeClaudeStdout } from '../helpers/fake-claude-usage';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -42,6 +43,8 @@ test.beforeAll(async () => {
     `#!/bin/sh
 BIN='${bin}'
 printf "%s %s|%s\\n" "$1" "$2" "\${CLAUDE_CONFIG_DIR:-main}" >> "$BIN/calls.log"
+# Main's usage reads; an added account's does not, so its row says so.
+if [ "$1" = "-p" ] && [ -z "$CLAUDE_CONFIG_DIR" ]; then /bin/cat > /dev/null; /bin/cat "$BIN/usage"; exit 0; fi
 if [ "$1 $2" = "auth logout" ]; then /bin/rm -f "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0; fi
 if [ "$1 $2" = "auth login" ]; then
   echo "If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&client_id=stand-in"
@@ -54,6 +57,7 @@ exit 2
   );
   chmodSync(join(bin, 'claude'), 0o755);
   writeFileSync(join(bin, 'uuid'), 'side-account');
+  writeFileSync(join(bin, 'usage'), fakeClaudeStdout({ signedIn: { fiveHour: { pct: 34, resetsAt: new Date(Date.now() + 3_600_000).toISOString() } } }));
   const env = {
     PATH: bin,
     // A sandboxed Inbox finds `claude` only here, never the person's.
@@ -91,23 +95,6 @@ async function shot(page: Page, name: string) {
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(proofDir, `${name}.png`) });
 }
-
-test('off by default: no Add account; the Settings switch turns it on and saves it', async ({ page }) => {
-  await open(page, '#accounts');
-  await expect(page.locator('[data-accounts-page]')).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('[data-ov-add-open]')).toHaveCount(0);
-
-  await open(page, '#settings/capabilities');
-  const row = page.locator('[data-settings-experimental] [data-settings-accounts-switch]');
-  await expect(row).toBeVisible({ timeout: 20_000 });
-  const sw = row.getByRole('switch', { name: 'Several accounts' });
-  await expect(sw).toHaveAttribute('aria-checked', 'false');
-  await sw.click();
-  await expect(sw).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')).experimental).toEqual({ accounts: true });
-  await row.scrollIntoViewIfNeeded();
-  await shot(page, '0-settings-switch-on');
-});
 
 test('Add account: named, signed in with the code from the sign-in page, and its row arrives with Remove', async ({ page }) => {
   test.setTimeout(60_000);

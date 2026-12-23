@@ -1,6 +1,6 @@
 /**
- * The hidden switch `cloud-agents`: the person's boat and Conductor accounts. The Inbox sends `experimental.cloud_agents`
- * only while it is on, so with it off nothing offers to link one, and the window asks the Inbox nothing about them.
+ * The switch `cloud-agents` (on by default): the person's boat and Conductor accounts. The Inbox sends
+ * `experimental.cloud_agents` only while it is on, so with it off nothing offers to link one, and the window asks the Inbox nothing about them.
  */
 import { useSyncExternalStore } from 'react';
 

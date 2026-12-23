@@ -17,15 +17,9 @@ on:
   # run is part of the heavy run, never a Test run of its own, so deploy.yml
   # never reads it.
   workflow_call:
-  pull_request:
-    branches:
-      - main
-    # The default three, plus ready_for_review: a draft runs nothing but the
-    # plan's draft read, and its checks start when it is marked ready.
-    types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches:
-      - main
+  # No pull_request or push trigger (the owner, 2026-12-16: "If there's no
+  # merge conflicts, merge and we'll test pre-release"): a PR and a merge to
+  # main start no run. The PR and push logic below stays for a manual run.
 
 permissions:
   contents: read
@@ -81,7 +75,7 @@ permissions:
 # repo variable CI_AFFECTED=off makes every PR and every push run everything.
 #
 # The other heavy suites (Windows, the Inbox window e2e, Inbox Pi / Claude
-# Code / relay / login session, DAST) run only in heavy.yml. The Release dry
+# Code / login session, DAST) run only in heavy.yml. The Release dry
 # run still runs on a PR when its own paths change (release.yml).
 #
 # A draft PR runs no checks (2026-12-16: agents open drafts, push many times
@@ -112,14 +106,10 @@ concurrency:
 # The repo variable TEST_RUNNER moves the checks, unit, dom and opencode-v2
 # jobs to that runner label (e.g. `burst-e2e`, the rented machines); unset or
 # empty, they run on GitHub's ubuntu-24.04. guides-show stays there: it runs
-# for a minute or less, shorter than a rented machine takes to start. A
-# self-hosted runner must never run a fork's code, so only a push, a manual run
-# (both need write access), a scheduled heavy run (heavy.yml calls this
-# workflow, which then sees its `schedule` event; main's own code), or a PR whose head branch is in this repository goes
-# to it; a PR from a fork stays on ubuntu-24.04 whatever the variable says. So
-# does a PR a bot opened (Dependabot, Renovate: the PR author's account type is
-# Bot, whoever pushed last): its freshly bumped packages run their install
-# scripts unreviewed. The push to main that merges one is reviewed code by then.
+# for a minute or less, shorter than a rented machine takes to start. The
+# own machines serve only main or a release tag, for a schedule, a manual run or
+# a push (the heavy run calls this workflow: its event and ref are the caller's);
+# anything else, a manual run on another branch included, stays on ubuntu-24.04.
 jobs:
   # What this change runs (scripts/ci-affected.ts). Never fails on a doubt: the
   # picker answers "all" instead. It stays on ubuntu-24.04 like guides-show.
@@ -233,7 +223,7 @@ jobs:
     name: Checks (types, packages, own-process DOM tests, lane guards)
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.draft != 'true' && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
 
     steps:
@@ -371,7 +361,7 @@ jobs:
     name: Unit tests (${{ matrix.lane }})
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.draft != 'true' && needs.plan.outputs.unit_lanes != '[]' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # A backstop, not a budget: full lanes take about 8-11 min. Some tests run on
     # fake timers, where bun's per-test timeout cannot fire, so a stuck await
     # would otherwise idle until GitHub's 6-hour default.
@@ -379,7 +369,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3","unit-4","unit-5"]') }}
+        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3","unit-4","unit-5","unit-6","unit-7"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -460,14 +450,14 @@ jobs:
     name: DOM tests (${{ matrix.lane }})
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.draft != 'true' && needs.plan.outputs.dom_lanes != '[]' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # A backstop, not a budget: full lanes take about 7-14 min. Some DOM tests run on
     # fake timers, where bun's per-test timeout cannot fire.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.plan.outputs.dom_lanes || '["dom-1","dom-2","dom-3","dom-4","dom-5"]') }}
+        lane: ${{ fromJSON(needs.plan.outputs.dom_lanes || '["dom-1","dom-2","dom-3","dom-4","dom-5","dom-6","dom-7"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -554,7 +544,7 @@ jobs:
     name: OpenCode 2 installed package
     needs: plan
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # The smoke's own budgets (health 120s, plugin activation 300s) are the real assertion;
     # this is only a backstop so a genuinely wedged runner cannot idle for hours.
     timeout-minutes: 25
@@ -624,7 +614,7 @@ jobs:
       # release flags (apps/opencode-plugin/inbox-v2.test.ts).
       - name: Compile the binary for the Inbox proofs
         run: >-
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --minify-syntax --minify-whitespace
           --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 
       - name: Run the T3 connected-session proofs on the compiled binary

@@ -110,13 +110,15 @@ describe('a send the Inbox did not take', () => {
 })
 
 describe('what goes under a tool’s step', () => {
-  test('a command’s last line that says something; an errored call’s last line of what the model read; an edit’s lines', () => {
-    expect(toolEndDetail('Bash', { result: { stdout: ' 42 pass\n 0 fail\n\n', stderr: '' } })).toEqual({ detail: '0 fail' })
-    expect(toolEndDetail('Bash', { result: { stdout: '', stderr: 'warn: slow\n' } })).toEqual({ detail: 'warn: slow' })
+  test('a command’s last line and its output; an errored call’s last line and what the model read; an edit’s lines and patch', () => {
+    expect(toolEndDetail('Bash', { result: { stdout: ' 42 pass\n 0 fail\n\n', stderr: '' } })).toEqual({ detail: '0 fail', output: ' 42 pass\n 0 fail\n\n' })
+    expect(toolEndDetail('Bash', { result: { stdout: '', stderr: 'warn: slow\n' } })).toEqual({ detail: 'warn: slow', output: 'warn: slow\n' })
+    // Only its end: the Inbox keeps no more either.
+    expect(toolEndDetail('Bash', { result: { stdout: 'x'.repeat(20_000) + 'END' } }).output).toHaveLength(16_384)
     // As the engine gives an errored call: `text` what the model read, `result` the error text, never the record.
-    expect(toolEndDetail('Bash', { result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail\n', isError: true })).toEqual({ detail: '1 fail' })
-    expect(toolEndDetail('Read', { result: undefined, text: 'File does not exist.', isError: true })).toEqual({ detail: 'File does not exist.' })
-    expect(toolEndDetail('Edit', { result: { filePath: '/w/a.ts', structuredPatch: [{ lines: [' a', '-b', '+B', '+c'] }] } })).toEqual({ detail: '+2 −1' })
+    expect(toolEndDetail('Bash', { result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail\n', isError: true })).toEqual({ detail: '1 fail', output: 'Exit code 1\n3 pass\n1 fail\n' })
+    expect(toolEndDetail('Read', { result: undefined, text: 'File does not exist.', isError: true })).toEqual({ detail: 'File does not exist.', output: 'File does not exist.' })
+    expect(toolEndDetail('Edit', { result: { filePath: '/w/a.ts', structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: [' a', '-b', '+B', '+c'] }] } })).toEqual({ detail: '+2 −1', diff: '--- a/w/a.ts\n+++ b/w/a.ts\n@@ -1,2 +1,3 @@\n a\n-b\n+B\n+c' })
     expect(toolEndDetail('Read', { result: { file: {} } })).toEqual({})
     expect(toolEndDetail('Bash', null)).toEqual({})
     expect(lastLine(42)).toBeUndefined()
@@ -124,6 +126,8 @@ describe('what goes under a tool’s step', () => {
   })
 
   test('a call’s arguments as the words read them: its strings, cut, none of the call’s own fields', () => {
+    const command = 'echo one\n'.repeat(100) + 'echo last'
+    expect(stepInput({ tool: 'Bash', command, description: 'Show all lines' })).toEqual({ command, description: 'Show all lines' })
     expect(stepInput({ tool: 'Write', tool_use_id: 'toolu_1', agentId: 'a', requestMeta: { x: 'y' }, file_path: '/w/a.ts', content: 'x'.repeat(10_000), replace_all: true })).toEqual({ file_path: '/w/a.ts', content: 'x'.repeat(500) })
   })
 })
@@ -193,11 +197,17 @@ describe('the plugin’s watch on a turn', () => {
     const answered = stepThrough(sink, { tool_use_id: 'toolu_4', tool: 'plannotator' }, async () => ({}))
     answered.settled()
     expect(heard.filter((event) => event.kind === 'tool_end')).toEqual([
-      { kind: 'tool_end', id: 'toolu_1', failed: true, detail: 'ok' },
+      { kind: 'tool_end', id: 'toolu_1', failed: true, detail: 'ok', output: 'Exit code 1\nok' },
       { kind: 'tool_end', id: 'toolu_2', failed: true },
       { kind: 'tool_end', id: 'toolu_3', failed: true },
       { kind: 'tool_end', id: 'toolu_4' },
     ])
+    // TodoWrite's list is the turn's checklist once the call went through; a refused one changes nothing.
+    const todos = [{ content: 'Fix the cap', status: 'in_progress', activeForm: 'Fixing the cap' }]
+    await stepThrough(sink, { tool_use_id: 'toolu_6', tool: 'TodoWrite', todos } as never, async () => ({ deny: 'no' })).next({})
+    expect(heard.some((event) => event.kind === 'plan')).toBe(false)
+    await stepThrough(sink, { tool_use_id: 'toolu_7', tool: 'TodoWrite', todos } as never, async () => ({ result: {} })).next({})
+    expect(heard.slice(-2)).toEqual([{ kind: 'plan', entries: todos }, { kind: 'tool_end', id: 'toolu_7', failed: false }])
     const next = async () => ({})
     expect(stepThrough(null, { tool_use_id: 'toolu_5' }, next).next).toBe(next)
   })

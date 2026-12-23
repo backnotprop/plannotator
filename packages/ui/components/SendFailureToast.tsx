@@ -84,8 +84,8 @@ export function CopyFeedbackButton({ getText }: { getText: () => string | undefi
 }
 
 export function showSendFailureToast(options: {
-  /** What did not go out: names the toast's title. */
-  what: 'feedback' | 'approval';
+  /** What did not go out: names the toast's title (`hand-over`: plan review's "Decide in Claude Code instead"). */
+  what: 'feedback' | 'approval' | 'hand-over';
   /** The error the send threw (`DecisionSendError` says why). */
   error: unknown;
   /** Sends the same decision again, from the page as it is now. */
@@ -108,7 +108,7 @@ export function showSendFailureToast(options: {
     currentId = null;
     currentKind = null;
   };
-  toast.error(what === 'approval' ? 'Approval not sent' : 'Feedback not sent', {
+  toast.error(what === 'approval' ? 'Approval not sent' : what === 'hand-over' ? 'Not handed to Claude Code' : 'Feedback not sent', {
     id,
     onDismiss: forget,
     description: reason ?? describeSendFailure(failure),

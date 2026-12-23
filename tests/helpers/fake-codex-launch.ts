@@ -2,7 +2,8 @@
  * A fake `codex` for launch (packages/server/inbox-launch-codex.ts): a scratch `bin/codex` that answers
  * `--version`, `login status` and `queue`, and speaks the subset of `codex app-server` JSON-RPC over stdio a launch
  * uses: `initialize`, `account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume` (never a real one), `thread/start`, `thread/resume`, `thread/name/set`,
- * `turn/start` (a turn started during another one waits for it, or is refused with `refuseSecondTurn`), `turn/steer`,
+ * `turn/start` (a turn started during another one waits for it, is steered into it with `steer`, or is refused with
+ * `refuseSecondTurn`), `turn/steer`,
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
  * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
  * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
@@ -23,6 +24,8 @@ export interface FakeCodexLaunchState {
   version?: string;
   /** `codex login status` and `account/read`: signed in with ChatGPT (the default), an API key, or not at all. */
   login?: "chatgpt" | "apikey" | "none";
+  /** How long `codex login status` takes (ms). */
+  loginMs?: number;
   /** Whether the selected provider requires an OpenAI account. */
   requiresOpenaiAuth?: boolean;
   /** Reject the account read while leaving the CLI status available. */
@@ -71,6 +74,20 @@ export interface FakeCodexLaunchState {
   speak?: boolean;
   /** A `BACKGROUND` turn's command (left running past its turn) exits once this is set. */
   backgroundDone?: boolean;
+  /** Answer an Inbox turn through its real MCP endpoint, using the launched thread's identity. */
+  answerTurns?: boolean;
+  /** A turn that waited behind another is in the thread's history as it starts, and says `turn/started` this long after. */
+  startedNoticeMs?: number;
+  /**
+   * As Codex does today (codex-rs fb14bc4c, `turn_input.rs` `start_or_steer`): `turn/start` during a turn steers its
+   * words into that turn and answers that turn's id, and every `turn/start` answer has `startedAt: null`. Steered
+   * words (these and `turn/steer`'s) stay in memory until the turn next calls the model (`input_queue.rs`), then are
+   * in the thread as a `userMessage` item; a process that ends first loses them.
+   */
+  steer?: boolean;
+  /** Steered words wait for the turn's next model call: each change of `modelCalls`, or its end (not an interrupt). Otherwise at once. */
+  holdSteer?: boolean;
+  modelCalls?: number;
 }
 
 export type FakeCodexLaunchCall =
@@ -91,6 +108,8 @@ export interface FakeCodexLaunch {
   starts(): Extract<FakeCodexLaunchCall, { event: "start" }>[];
   /** The text of every turn the app-servers took, steered ones included. */
   turnTexts(): string[];
+  /** Every turn that started, and words steered into one (`steer`), as the thread's history keeps them (`thread/resume`'s `turns`). */
+  began(): { thread: string; id: string; text: string; pid: number; steer?: true }[];
   alive(pid: number): boolean;
   /** Every Codex it started that still runs is killed (a test's end). */
   endAll(): void;
@@ -114,11 +133,14 @@ if (args[0] === "--version" && s.versionMs) { log({ event: "cli", argv: args });
 if (args[0] === "--version") { process.stdout.write((s.version || "codex-cli 0.165.0") + "\n"); process.exit(0); }
 if (args[0] === "login" && args[1] === "status") {
   log({ event: "cli", argv: args });
+  if (s.loginMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.loginMs);
   const login = s.login || "chatgpt";
   if (login === "none") { process.stderr.write("Not logged in\n"); process.exit(1); }
   process.stderr.write(login === "apikey" ? "API key configured - sk-***abcd\n" : "Logged in using ChatGPT\n");
   process.exit(0);
 }
+// Nobody is left to end it: the test process that installed it, or its folder, is gone.
+setInterval(() => { try { process.kill(OWNER, 0); fs.accessSync(__filename); } catch { process.exit(0); } }, 1000).unref();
 if (args[0] !== "app-server") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const env = {};
@@ -134,6 +156,9 @@ let seq = 0;
 const uuid7 = () => { const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join(""); return "0199" + hex(4) + "-" + hex(4) + "-7" + hex(3) + "-8" + hex(3) + "-" + hex(12); };
 let thread = null;
 let active = null;
+// One writer per thread, as Codex has it: thread/resume is refused while another app-server that has the thread still runs.
+const writerOf = (id) => path.join(dir, "writer-" + id);
+const otherWriter = (id) => { try { const pid = Number(fs.readFileSync(writerOf(id), "utf8")); if (pid === process.pid) return false; process.kill(pid, 0); return true; } catch { return false; } };
 const waiting = [];
 const asked = new Map();
 let nextAsk = 1000;
@@ -156,10 +181,33 @@ const callTool = (name, args) => {
   return mcp.then((rpc) => rpc("tools/call", { name, arguments: args, _meta: { threadId: thread, "x-codex-turn-metadata": { turn_trigger: "user", turn_started_at_unix_ms: active ? active.startedAt : Date.now() } } }));
 };
 const textOf = (input) => (input || []).map((i) => i.text || "").join("");
+const historyFile = path.join(dir, "began.jsonl");
+const history = (id) => { try { return fs.readFileSync(historyFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((one) => one.thread === id); } catch { return []; } };
+const begin = (turn) => { if (!turn.begun) { turn.begun = true; fs.appendFileSync(historyFile, JSON.stringify({ thread, id: turn.id, text: turn.text, pid: process.pid }) + "\n"); } };
+const userItem = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
+// Steered words go in at the turn's next model call: in its history, then shown as a userMessage item.
+const drain = (turn) => {
+  for (const text of (turn.pending || []).splice(0)) {
+    fs.appendFileSync(historyFile, JSON.stringify({ thread, id: turn.id, text, pid: process.pid, steer: true }) + "\n");
+    const item = userItem("steer-" + (++seq), text);
+    send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item } });
+    send({ method: "item/completed", params: { threadId: thread, turnId: turn.id, item } });
+  }
+};
+const steerInto = (turn, text) => {
+  (turn.pending = turn.pending || []).push(text);
+  if (!state().holdSteer) return setTimeout(() => active === turn && drain(turn), 20);
+  const from = state().modelCalls || 0;
+  const tick = setInterval(() => {
+    if (active !== turn) return clearInterval(tick);
+    if ((state().modelCalls || 0) !== from) (clearInterval(tick), drain(turn));
+  }, 25);
+};
 function runTurn(turn) {
+  begin(turn);
   active = turn;
   send({ method: "turn/started", params: { threadId: thread, turn: { id: turn.id, status: "inProgress" } } });
-  send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "userMessage", id: "user-" + turn.id } } });
+  send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: userItem("user-" + turn.id, turn.text) } });
   // A QUIET turn says nothing of its own (a turn gone silent).
   if (!turn.text.includes("QUIET")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "agentMessage", id: "msg-" + turn.id } } });
   // OPENCALL: a command that waits on the person (a Plannotator review) and does not end here.
@@ -203,6 +251,18 @@ function runTurn(turn) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
       if (active !== turn) return;
     }
+    if (state().answerTurns) {
+      const item = /\((msg_[A-Z0-9]+)\)/.exec(turn.text.split("\n")[0]);
+      if (!item) throw new Error("Expected an Inbox item in the fake Codex turn");
+      const data = config["mcp_servers.plannotator-inbox.env.PLANNOTATOR_DATA_DIR"];
+      const inbox = JSON.parse(fs.readFileSync(path.join(data, "inbox", "inbox.json"), "utf8"));
+      await fetch("http://127.0.0.1:" + inbox.port + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + inbox.token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "Done: " + turn.text, reply_to: item[1], agent_session: thread, agent_host: "codex", agent_name: "Codex" } } }),
+      });
+      if (active !== turn) return;
+    }
     const ms = turn.text.includes("SLOW") ? 600000 : (state().turnMs ?? 200);
     turn.timer = setTimeout(() => finish(turn, state().failTurn ? "failed" : "completed"), ms);
   })();
@@ -210,6 +270,8 @@ function runTurn(turn) {
 function finish(turn, status) {
   if (active !== turn) return;
   clearTimeout(turn.timer);
+  // Codex records what it still holds before the turn ends; an interrupt drops it here (never shown, never in the thread).
+  if (status !== "interrupted") drain(turn);
   active = null;
   const failTurn = state().failTurn;
   if (state().limitsUpdate) send({ method: "account/rateLimits/updated", params: { rateLimits: state().limitsUpdate } });
@@ -218,7 +280,11 @@ function finish(turn, status) {
   send({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn.id, tokenUsage: { last: { totalTokens: 68000 }, total: { totalTokens: 900000 }, modelContextWindow: 272000 } } });
   send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? failure : null } } });
   const next = waiting.shift();
-  if (next) runTurn(next);
+  if (!next) return;
+  const late = state().startedNoticeMs;
+  if (!late) return runTurn(next);
+  begin(next);
+  setTimeout(() => runTurn(next), late);
 }
 let buffer = "";
 process.stdin.on("data", (chunk) => {
@@ -273,27 +339,31 @@ function handle(msg) {
       return setTimeout(() => reply({ outcome: "reset" }), now.consumeMs || 0);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      config = p.config || {}; thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+      config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; return reply({ thread: { id: thread } });
+      if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid));
+      { const turns = []; for (const one of history(thread)) { const at = turns.find((turn) => turn.id === one.id) || (turns.push({ id: one.id, items: [], status: "completed" }), turns.at(-1)); at.items.push(userItem("user-" + at.items.length + "-" + one.id, one.text)); }
+      return reply({ thread: { id: thread, turns } }); }
     case "thread/name/set": return reply({});
     case "turn/start": {
       const turn = { id: "turn-" + (++seq), text: textOf(p.input), startedAt: Date.now() };
       if (active && now.refuseSecondTurn) return fail("a turn is already running");
+      if (active && now.steer) { steerInto(active, turn.text); return reply({ turn: { id: active.id, status: "inProgress", startedAt: null } }); }
       if (active) { waiting.push(turn); return reply({ turn: { id: turn.id, status: "inProgress", startedAt: null } }); }
       // failAtOnce with failTurn: the turn fails as it starts, its answer and its end in one stdout write (one chunk).
       if (now.failTurn && now.failAtOnce) {
         const lines = [
           { id: msg.id, result: { turn: { id: turn.id, status: "inProgress", startedAt: Math.floor(Date.now() / 1000) } } },
           { method: "turn/started", params: { threadId: thread, turn: { id: turn.id, status: "inProgress" } } },
+          { method: "item/started", params: { threadId: thread, turnId: turn.id, item: userItem("user-" + turn.id, turn.text) } },
           { method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status: "failed", error: { message: now.failTurn } } } },
         ];
         return process.stdout.write(lines.map((line) => JSON.stringify(line) + "\n").join(""));
       }
-      reply({ turn: { id: turn.id, status: "inProgress", startedAt: Math.floor(Date.now() / 1000) } });
+      reply({ turn: { id: turn.id, status: "inProgress", startedAt: now.steer ? null : Math.floor(Date.now() / 1000) } });
       return runTurn(turn);
     }
-    case "turn/steer": if (!active || active.id !== p.expectedTurnId) return fail("no active turn to steer"); return reply({ turnId: active.id });
+    case "turn/steer": if (!active || active.id !== p.expectedTurnId) return fail("no active turn to steer"); steerInto(active, textOf(p.input)); return reply({ turnId: active.id });
     case "turn/interrupt": {
       if (!active || active.id !== p.turnId) return fail("no active turn to interrupt");
       const turn = active;
@@ -313,7 +383,7 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
   const file = (name: string) => join(bin, name);
   const set = (next: FakeCodexLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
-  writeFileSync(file("fake-codex-launch.cjs"), SCRIPT);
+  writeFileSync(file("fake-codex-launch.cjs"), `const OWNER = ${process.pid};\n${SCRIPT}`);
   writeFileSync(file("codex"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-codex-launch.cjs")}" "$@"\n`);
   chmodSync(file("codex"), 0o755);
   const calls = (): FakeCodexLaunchCall[] =>
@@ -333,6 +403,7 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
     rpc,
     starts: () => calls().filter((call): call is Extract<FakeCodexLaunchCall, { event: "start" }> => call.event === "start"),
     turnTexts: () => [...rpc("turn/start"), ...rpc("turn/steer")].map((call) => (call.params.input ?? []).map((i: { text?: string }) => i.text ?? "").join("")),
+    began: () => (existsSync(file("began.jsonl")) ? readFileSync(file("began.jsonl"), "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line)) : []),
     endAll() {
       for (const { pid } of this.starts()) {
         try {

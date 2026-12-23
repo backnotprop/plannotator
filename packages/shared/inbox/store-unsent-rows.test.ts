@@ -112,4 +112,21 @@ describe("unsentRows: the Drafts read's rows without building every row", () => 
     store.unsentRows();
     for (const message of quiet) expect(built.has(message.thread_id)).toBe(false);
   });
+
+  test("openOnly skips archived threads and wraps the pass in presence.onePass", () => {
+    const { store, draft, comment, picked, staged, noted, archived } = world();
+    let onePassCalls = 0;
+    store.setDeliveryPresence({
+      connection: () => null,
+      askerLive: () => true,
+      onePass: (read) => {
+        onePassCalls++;
+        return read();
+      },
+    });
+    const open = draftsOf(store.unsentRows({ openOnly: true }));
+    expect(onePassCalls).toBe(1);
+    expect(open.map((row) => row.thread_id).sort()).toEqual([draft, comment, picked, staged, noted].map((m) => m.thread_id).sort());
+    expect(store.unsentRows({ openOnly: true }).some((row) => row.thread_id === archived.thread_id)).toBe(false);
+  });
 });

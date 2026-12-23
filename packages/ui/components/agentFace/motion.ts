@@ -16,8 +16,8 @@
  *   slow part turn that eases in and out and settles, a soft breath of a few percent, or a ray's shimmer. How small
  *   and how often: CLAUDE_CALM (the owner chose this level, 2026-11-09).
  * - Attention: while the pointer is in the sidebar the section is in, each icon leans a little toward it (the `.am-look`
- *   layer: at most AGENT_LOOK.shift px and AGENT_LOOK.turn degrees) and a rig's eyes (the `.am-e` layer: Codex's
- *   prompt, OpenCode's square, Pi's top block) look that way too. Each icon follows on its own critically damped
+ *   layer: at most AGENT_LOOK.shift px and AGENT_LOOK.turn degrees) and a rig's eyes (the `.am-e` layer:
+ *   OpenCode's square, Pi's top block) look that way too. Each icon follows on its own critically damped
  *   spring, so they never snap together, and the lean is added to its own life, never in place of it. The pointer gone,
  *   or still for AGENT_LOOK.stillMs, they drift back. Touch never counts as a pointer.
  *
@@ -428,49 +428,16 @@ const claudeRig = (R: Rand): Rig => {
   };
 };
 
-/* Codex: the cloud bobs crisply, never stretching; the prompt is its face (> an eye, _ the cursor), and it looks about. */
+/* Codex: OpenAI's knot, one part: it bobs crisply, never stretching, hops now and then, and leans toward the pointer. */
 const codexRig = (R: Rand): Rig => {
-  const u = px(128);
+  const u = px(411);
   const Db = 3300 + 1500 * R();
-  const Df = 6100 + 2900 * R();
-  const Dc = 1040 + 280 * R();
   const p1 = R();
-  const p2 = R();
-  const side = () => (R() < 0.5 ? -1 : 1);
-  const blink = (I: Gestures, twice = false) => I.x('chev', once(twice ? 360 : 140, (t) => ({ sy: 1 - 0.9 * (bell(t, 140) + (twice ? bell(t - 220, 140) : 0)) })));
   return {
-    parts: { body: { sel: '[data-p="body"]' }, face: { sel: '[data-p="face"]' }, chev: { sel: '[data-p="chev"]' }, und: { sel: '[data-p="und"]' } },
-    life: (p) =>
-      p === 'body'
-        ? loop(Db, (t) => ({ y: -0.65 * u * (1 + sq(t / Db + p1, 1.6)) }), 50)
-        : p === 'face'
-          ? loop(Df, (t) => ({ x: u * (0.85 * S(t / Df + p2) + 0.3 * S((3 * t) / Df + p1)) }), 70)
-          : p === 'und'
-            ? loop(Dc, (t) => ({ o: t / Dc < 0.56 ? 1 : 0.2 }))
-            : undefined,
-    eyes: 'face',
+    parts: { body: { sel: '[data-p="body"]' } },
+    life: (p) => (p === 'body' ? loop(Db, (t) => ({ y: -0.65 * u * (1 + sq(t / Db + p1, 1.6)) }), 50) : undefined),
     lean: 1,
-    acts: [
-      [3, (I) => blink(I)],
-      [1.5, (I) => blink(I, true)],
-      [
-        2.5,
-        (I) => {
-          const s = side();
-          I.x('face', once(1100, (t) => ({ x: 1.9 * u * s * visit(t, 700, 0.8, 26) })));
-        },
-      ],
-      [2, (I) => I.x('body', once(600, (t) => hop(t, 600, 2.3 * u, 0.06, 0.85)))],
-      [1, (I) => I.x('face', once(460, (t) => ({ y: 1.4 * u * bell(t, 460) })))],
-      [1.2, (I) => I.x('face', once(1300, (t) => ({ y: -1.3 * u * visit(t, 850, 0.8, 22) })))],
-      [
-        1.5,
-        (I) => {
-          I.x('chev', once(700, (t) => ({ x: t < 690 ? 1.2 * u * bell(t % 230, 230) : 0 })));
-          I.x('und', once(700, (t) => ({ sx: t < 690 ? 1 + 0.25 * bell(t % 230, 230) : 1 })));
-        },
-      ],
-    ],
+    acts: [[1, (I) => I.x('body', once(600, (t) => hop(t, 600, 2.3 * u, 0.06, 0.85)))]],
   };
 };
 
@@ -833,13 +800,13 @@ const icons = new Map<HTMLElement, Icon>();
 // A covered page still has layout and can intersect the viewport. Keep the three
 // gates together, including for a host's own rig with no pointer tracker or agent tile.
 type MarkWatch = { outside: boolean; update: (off: boolean) => void };
-const watched = new Map<HTMLElement, MarkWatch>();
+const watched = new Map<Element, MarkWatch>();
 
-function checkVisibility(el: HTMLElement, watch: MarkWatch) {
+function checkVisibility(el: Element, watch: MarkWatch) {
   watch.update(watch.outside || document.hidden || !!el.closest('[data-marks-covered]'));
 }
 
-export function watchMarkMotion(el: HTMLElement, update: (off: boolean) => void): () => void {
+export function watchMarkMotion(el: Element, update: (off: boolean) => void): () => void {
   if (!watched.size) document.addEventListener('visibilitychange', pageVisibilityChanged);
   const watch = { outside: false, update };
   watched.set(el, watch);
@@ -848,10 +815,14 @@ export function watchMarkMotion(el: HTMLElement, update: (off: boolean) => void)
   return () => unwatch(el);
 }
 
-function unwatch(el: HTMLElement) {
+function unwatch(el: Element) {
   observer?.unobserve(el);
   watched.delete(el);
-  if (!watched.size) document.removeEventListener('visibilitychange', pageVisibilityChanged);
+  if (!watched.size) {
+    document.removeEventListener('visibilitychange', pageVisibilityChanged);
+    observer?.disconnect();
+    observer = undefined;
+  }
 }
 
 function syncMotion(icon: Icon, off: boolean): void {
@@ -890,7 +861,7 @@ function screenWatch(): IntersectionObserver | null {
     typeof IntersectionObserver === 'function'
       ? new IntersectionObserver((entries) => {
           for (const entry of entries) {
-            const el = entry.target as HTMLElement;
+            const el = entry.target;
             const watch = watched.get(el);
             if (!watch) continue;
             watch.outside = !entry.isIntersecting;

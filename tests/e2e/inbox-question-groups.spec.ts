@@ -145,13 +145,16 @@ test.afterAll(async () => {
 test('the full card draws its three groups; Details opens; another pick keeps Why under Recommended', async () => {
   const card = await open('Preview cleanup', FULL);
 
-  // 0. The context sentence right under the question (no raw contract line), then 1. what rides on it.
+  // 0. The context sentence right under the question (no raw contract line), then its picture, then 1. what rides on it.
   const nextOf = (selector: string) => card.locator(selector).evaluate((el) => {
     const next = el.nextElementSibling;
+    if (next?.hasAttribute('data-question-seen')) return 'seen';
     return next?.getAttribute('data-question-part') ?? next?.getAttribute('data-question-group') ?? null;
   });
   expect(await nextOf('[data-question-heading]')).toBe('context');
-  expect(await nextOf('[data-question-part="context"]')).toBe('rides-on');
+  expect(await nextOf('[data-question-part="context"]')).toBe('seen');
+  expect(await nextOf('[data-question-seen]')).toBe('rides-on');
+  await expect(card.locator('[data-question-seen] img')).toHaveAttribute('alt', 'Traffic, last 30 days');
   await expect(card.locator('[data-question-part="context"]')).toHaveText('The last 30 days show 0 visits to the 8 old previews.');
   const rides = card.locator('[data-question-group="rides-on"]');
   await expect(rides.locator('[data-question-row]')).toHaveCount(3);
@@ -171,10 +174,11 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
   await expect(reasoning.locator('[data-question-assumption]')).toHaveCount(2);
   await expect(reasoning.locator('button[data-question-not-true]')).toHaveCount(2);
 
-  // 3. Based on, last: the two previews and the Details fold (closed), never the context.
+  // 3. Based on, last: the log and the Details fold (closed), never the context or the picture.
   const based = card.locator('[data-question-group="based-on"]');
   await expect(based.locator('[data-question-part="context"]')).toHaveCount(0);
-  await expect(based.locator('[data-question-look]')).toHaveCount(2);
+  await expect(based.locator('[data-question-look]')).toHaveCount(1);
+  await expect(based.locator('[data-question-look]')).toContainText('preview-envs.log');
   // (The fold's button says "Details: …" to a screen reader, so the raw-line check is on the drawn context only.)
   await expect(card.locator('[data-question-part="context"]')).toHaveCount(1);
   await expect(card).not.toContainText('Shows:');
@@ -360,6 +364,9 @@ test('at 414px a passed-up question leaves its words readable above a full-size 
     // Exercise the card under its chat message. A loose one above the conversation has different space.
     const card = page.locator('[data-co-chat] article[data-message-article] [data-co-under] [data-co-passed-up-question]');
     await expect(card).toBeVisible();
+    // Send is the thread's foot's: there once something waits in the draft.
+    await card.locator('label[data-question-option]').first().click();
+    await expect(card.locator('[data-co-passed-up-send]')).toBeVisible();
     const fits = await card.evaluate((el) => {
       const words = el.querySelector<HTMLElement>('fieldset.question-block')!;
       const send = el.querySelector<HTMLElement>('[data-co-passed-up-send]')!.getBoundingClientRect();

@@ -14,13 +14,13 @@
  *    window's stream, landing as current; an older answer replacing a newer copy on screen;
  *  - a held copy drawn as current while its machine is away or not heard yet, after a gap, or past 5 minutes.
  */
-import { afterEach, expect, jest, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxEvent, type ListModel, type MachineView, type ThreadModel } from '../api';
 import { THREAD_KEEP_MS } from '../data/client';
 import { hearMachines, resetMachineStates } from '../data/machineStates';
-import { dropThread, heldThread, isThreadStale, marksKept, putThread, readMark, readThread, showableThread, staleThread, staleThreads } from '../data/queries/thread';
+import { dropThread, heldThread, isThreadStale, marksKept, putThread, readMark, readThread, resetThreadReadsForTests, showableThread, staleThread, staleThreads } from '../data/queries/thread';
 import { staleMachineRecord } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { newRecordBatch, noteRecord } from '../openThreadReads';
@@ -58,11 +58,14 @@ const settle = async () => {
 };
 
 let stops: (() => void)[] = [];
+// Reads, misses and marks are module-level: start from none whatever ran before in this process.
+beforeEach(resetThreadReadsForTests);
 afterEach(() => {
   for (const stop of stops) stop();
   stops = [];
   resetMachineRoutes();
   resetMachineStates();
+  resetThreadReadsForTests();
   jest.useRealTimers();
 });
 

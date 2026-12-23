@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useRef, useState } from 'react';
 import type { InboxPullStack, InboxReviewChanges, InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
@@ -32,7 +33,7 @@ export function pictureItAsked(thread: InboxThread, subject: PictureItSubject): 
   const words = pictureItWords(subject);
   const page = latestPictureItPage(thread);
   const after = page ? thread.messages.findIndex((m) => m.id === page.message_id) + 1 : 0;
-  return thread.messages.slice(after).some((m) => m.author.kind === 'person' && m.body.trimStart().startsWith(words));
+  return thread.messages.slice(after).some((m) => isPersonAuthor(m.author) && m.body.trimStart().startsWith(words));
 }
 
 export const PICTURE_IT_NOT_SENT = 'The Picture it request was not sent.';

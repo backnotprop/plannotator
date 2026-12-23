@@ -71,13 +71,13 @@ describe("what a poll answer carries", () => {
   test("the offer goes only to a connection that said it reloads itself (auto_reload: true)", async () => {
     const live = liveWith([installAt("0.28.51")], "0.28.51");
     await live.pollStarted("ses-a", "claude-code", { plugin: pluginOf("0.28.50") });
-    expect(live.reloadAnswerFor("ses-a", { session: "ses-a", [INBOX_AUTO_RELOAD_POLL_FIELD]: true })).toEqual({ [INBOX_RELOAD_FIELD]: { installed: "0.28.51" } });
+    expect(live.reloadAnswerFor("ses-a", { session: "ses-a", [INBOX_AUTO_RELOAD_POLL_FIELD]: true }).answer).toEqual({ [INBOX_RELOAD_FIELD]: { installed: "0.28.51" } });
     // An older mod (no field), or a field that is not exactly true, is never told: it would not reload, and must not be asked to.
-    expect(live.reloadAnswerFor("ses-a", { session: "ses-a" })).toEqual({});
-    expect(live.reloadAnswerFor("ses-a", { session: "ses-a", [INBOX_AUTO_RELOAD_POLL_FIELD]: "true" })).toEqual({});
+    expect(live.reloadAnswerFor("ses-a", { session: "ses-a" }).answer).toEqual({});
+    expect(live.reloadAnswerFor("ses-a", { session: "ses-a", [INBOX_AUTO_RELOAD_POLL_FIELD]: "true" }).answer).toEqual({});
     // Up to date: nothing, even to a connection that asks.
     await live.pollStarted("ses-a", "claude-code", { plugin: pluginOf("0.28.51") });
-    expect(live.reloadAnswerFor("ses-a", { session: "ses-a", [INBOX_AUTO_RELOAD_POLL_FIELD]: true })).toEqual({});
+    expect(live.reloadAnswerFor("ses-a", { session: "ses-a", [INBOX_AUTO_RELOAD_POLL_FIELD]: true }).answer).toEqual({});
   });
 });
 

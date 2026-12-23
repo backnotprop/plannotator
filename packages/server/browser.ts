@@ -39,11 +39,13 @@ export async function tryVscodeIpc(url: string, options: { timeoutMs?: number } 
       fs.readFileSync(ipcRegistryPath(), "utf-8"),
     );
     const cwd = process.cwd();
-    // Find the best matching workspace (longest prefix match)
+    // The innermost registered workspace that holds cwd: `/w/proj` holds `/w/proj/src`, not `/w/proj-b` (#4387).
     let bestMatch = "";
     let bestPort = 0;
     for (const [workspace, port] of Object.entries(registry)) {
-      if (cwd.startsWith(workspace) && workspace.length > bestMatch.length) {
+      const rel = path.relative(workspace, cwd);
+      const holds = rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+      if (holds && workspace.length > bestMatch.length) {
         bestMatch = workspace;
         bestPort = port;
       }
@@ -143,6 +145,14 @@ export function isPosixBrowserTarget(value: string): boolean {
  *
  * Fails silently if browser can't be opened
  */
+/**
+ * A session in Claude Code's VS Code panel (#4387) with no browser named: the page opens in a tab of the panel's own
+ * window, through the Plannotator extension registered for its workspace, before any local browser.
+ */
+function inVscodePanel(): boolean {
+  return process.env.CLAUDE_CODE_ENTRYPOINT === "claude-vscode" && resolveBrowserIntent(process.env).kind === "default";
+}
+
 export function shouldTryRemoteBrowserFallback(isRemote: boolean): boolean {
   if (!isRemote) return false;
   // Only the default chain asks VS Code: an explicit handler runs itself, and
@@ -341,6 +351,7 @@ export async function openBrowserDetached(
   if (shouldTryRemoteBrowserFallback(options.isRemote ?? false)) {
     return (await tryVscodeIpc(url, { timeoutMs: DETACHED_IPC_TIMEOUT_MS })) ? "opened" : "remote";
   }
+  if (inVscodePanel() && await tryVscodeIpc(url, { timeoutMs: DETACHED_IPC_TIMEOUT_MS })) return "opened";
   const browser = intent.kind === "explicit" ? intent.browser : undefined;
   const plannotatorBrowser = intent.kind === "explicit" && intent.source === "PLANNOTATOR_BROWSER"
     ? intent.browser
@@ -421,6 +432,7 @@ export async function openBrowser(
         return true;
       }
     }
+    if (!isRemote && inVscodePanel() && await tryVscodeIpc(url, { timeoutMs: DETACHED_IPC_TIMEOUT_MS })) return true;
 
     if (options?.useGlimpse && !browser && !isRemote && resolveUseGlimpse(loadConfig())) {
       const openedViaGlimpse = await openGlimpse(url);

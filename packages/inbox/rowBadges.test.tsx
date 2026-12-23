@@ -344,7 +344,7 @@ describe.if(hasDom)('the marks in the list', () => {
       const el = mount({ sections: STEPS, narrow });
       const scope = narrow ? '.ib-nrow' : '.ib-row';
       const r = el.querySelector<HTMLElement>(`${scope}[data-thread-id="msg_answered"]`)!;
-      expect(r.querySelector('[data-count-words]')!.getAttribute('data-count-words')).toBe('Answered, not sent');
+      expect(r.querySelector('[data-count-words]')).toBeNull();
       expect(said(qmark(el, 'msg_answered', scope))).toBe('Holding up work: 1 question');
       // The open action box gives way to the words, as the counts did before.
       expect(abox(el, 'msg_answered', scope)).toBeNull();

@@ -45,7 +45,7 @@ import { RefMarkIcon } from '../board/RefMark';
 import { RowAgentTiles } from '../components/RowAgents';
 import { Tip } from '../components/Tip';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
 import { newUuid } from '../uuid';
 import { matchesShortcutBinding, resolveShortcutBindings } from '@plannotator/ui/shortcuts';
@@ -266,7 +266,7 @@ export function PullsPage(given: PullsPageProps) {
     <section ref={col} className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="" data-reviews-picking={picks.view.on ? '' : undefined}>
       {picks.view.on && model && <ReviewsPickBar picks={picks} model={model} phone={phone} onToast={props.onToast} onRan={readAfter.later} onHide={hidePulls} />}
       <div className="ib-lhead" ref={head} hidden={picks.view.on && !!model}>
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1 dir="auto" tabIndex={-1} data-pulls-heading="">
           Reviews
         </h1>
@@ -480,7 +480,7 @@ export function ReviewsOff({ phone, onSettings }: { phone: boolean; onSettings: 
     <>
       <section className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-reviews-off="">
         <div className="ib-lhead">
-          <SidebarTrigger />
+          <PhoneSidebarTrigger />
           <h1 dir="auto" tabIndex={-1}>
             Reviews
           </h1>

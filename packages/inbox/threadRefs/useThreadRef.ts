@@ -36,7 +36,7 @@ export type ThreadRefFound =
 const rowsOf = new WeakMap<ListModel, Map<string, InboxListRow>>();
 
 /** Every row the list holds, by thread id (once per list read, however many chips read it). */
-function listRows(list: ListModel): Map<string, InboxListRow> {
+export function listRows(list: ListModel): Map<string, InboxListRow> {
   let rows = rowsOf.get(list);
   if (rows) return rows;
   rows = new Map();

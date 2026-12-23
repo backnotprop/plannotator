@@ -40,6 +40,8 @@ import {
 } from "../../tests/helpers/inbox-world.ts";
 import { expectMeasuredCost } from "../../tests/helpers/inbox-tool-cost.ts";
 import { messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model.ts";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout.ts";
+realProcessTimeout();
 
 /**
  * The last message of a request that is not the Inbox reminder: Pi appends the
@@ -469,8 +471,8 @@ describe.skipIf(!piRuns)("Pi ↔ Plannotator Inbox (the real Pi in RPC mode, a r
 		expect(lines[2]).toStartWith(`[Thread ${asked.thread_id}: 2 messages, `);
 		expect(lines.at(-1)).toBe(INBOX_WAKE_CLOSING_LINE);
 		expect(wake).toContain(words);
-		const wakeRequest = m.requests.find((request) => lastMessage(request).text === wake);
-		expect(wakeRequest && lastMessage(wakeRequest).role).toBe("user");
+		const wakeRequest = await waitFor("the wake's model request", () => m.requests.find((request) => lastMessage(request).text === wake));
+		expect(lastMessage(wakeRequest).role).toBe("user");
 		w.proof(`Pi started the user message (followUp), and the model received it as the last user message:\n${wake}\n`);
 
 		const delivered = await waitFor("the delivery record", async () => (await thread(w, asked.thread_id)).messages.find((message) => message.id === replyId)?.delivery);

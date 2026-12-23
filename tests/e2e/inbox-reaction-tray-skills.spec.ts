@@ -20,6 +20,7 @@
  */
 
 import { expect, test, type Browser, type Locator, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -73,11 +74,12 @@ test.beforeAll(async () => {
   const long = await agent.send({ project_path: project, thread: 'Harbor search index', subject: 'The search index rebuild is done', body: 'I rebuilt the search index for harbor.\n\n- 1,204 documents indexed\n- 3 skipped (empty)' });
   await agent.send({ project_path: project, reply_to: long.thread_id, body: 'Query times: p50 is 38 ms, p95 is 120 ms. Nothing needs you here.' });
   const short = await agent.send({ project_path: project, thread: 'Docs deploy', subject: 'Docs deploy finished', body: 'The docs deploy for quill-docs finished. Nothing needs you here.' });
-  // A thread that scrolls, ending in a long message: its face can be placed anywhere in the window.
+  // A thread that scrolls, a long first message, ending in a long message: the newest message's face (at its head since
+  // #5831) can be placed anywhere in the window. The first message is the long one above: the ones between fold.
   const books = scratchProject(join(root, 'src'), 'ledger');
-  const ledger = await agent.send({ project_path: books, thread: 'Ledger import', subject: 'The March import is in', body: 'I imported the March statements into ledger.\n\n- 412 entries\n- 2 duplicates dropped' });
-  for (const body of ['The totals match the bank export to the cent.', 'The two duplicates were the same card refund, entered twice.']) await agent.send({ project_path: books, reply_to: ledger.thread_id, body });
   const lines = Array.from({ length: 30 }, (_, i) => `- Account ${String(i + 1).padStart(2, '0')}: balanced, no open items`).join('\n');
+  const ledger = await agent.send({ project_path: books, thread: 'Ledger import', subject: 'The March import is in', body: `I imported the March statements into ledger.\n\n- 412 entries\n- 2 duplicates dropped\n\n${lines.replaceAll('balanced, no open items', 'imported')}` });
+  for (const body of ['The totals match the bank export to the cent.', 'The two duplicates were the same card refund, entered twice.']) await agent.send({ project_path: books, reply_to: ledger.thread_id, body });
   await agent.send({ project_path: books, reply_to: ledger.thread_id, body: `Every account balances after the import.\n\n${lines}` });
   world = { url: started.stdout.trim(), agent, long: String(long.thread_id), short: String(short.thread_id), ledger: String(ledger.thread_id) };
 });
@@ -153,11 +155,17 @@ test('a computer: the tray\'s / list is all on screen, above the tray near the b
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   try {
-    // The thread's 👍, at the bottom of the pane: the tray opens above it.
-    await page.goto(`${world.url}#thread=${world.long}`);
-    await page.locator('section.ib-pane [data-react-more]').focus();
-    await page.keyboard.press('Enter');
-    await expect(page.locator('[data-reaction-tray]')).toBeVisible();
+    // The newest message's face near the bottom of the window (the thread's foot has no 👍 since the owner's pick
+    // "A · On the message"): the list opens above the tray.
+    await page.goto(`${world.url}#thread=${world.ledger}`);
+    const newest = page.locator('section.ib-pane [data-react-face]').last();
+    await expect(newest).toHaveCount(1);
+    await newest.evaluate((f) => {
+      const body = f.closest('section.ib-pane')!.querySelector<HTMLElement>('.ib-pbody')!;
+      body.scrollTop += f.getBoundingClientRect().top - (innerHeight - 170);
+    });
+    await page.waitForTimeout(200);
+    await allReactionsFrom(page, newest);
     await nameWith(page, 'turkey', '🦃', '/br');
     // Outside the tray's card: its clip-path cut what was more than 60 px above it.
     expect(await page.locator('.ib-react-pop [data-skill-menu]').count()).toBe(0);
@@ -191,12 +199,13 @@ test('a computer: the tray\'s / list is all on screen, above the tray near the b
 });
 
 /**
- * Scrolls the thread so the name field's card sits where the list fits above it in the whole window but not under
- * the thread's header: measured against the window (as it once was), it opened above and lay over the header's Back
- * and actions. Returns the header's bottom.
+ * Where the name field's card should sit: the list fits above it in the whole window but not under the thread's header
+ * (measured against the window, as it once was, it opened above and lay over the header's Back and actions). Returns
+ * the header's bottom, the band's middle and the card's top now.
  */
-async function cardWhereHeaderWasCovered(page: Page): Promise<number> {
-  const band = await page.evaluate(() => {
+async function headerBand(page: Page): Promise<{ head: number; fitsAboveInWindow: number; coversHeader: number; target: number; cardTop: number }> {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  return page.evaluate(() => {
     const head = document.querySelector('section.ib-pane > .ib-phead')!.getBoundingClientRect().bottom;
     const card = document.querySelector('[data-name-field]')!.closest<HTMLElement>('.ib-react-pop')!;
     const menu = document.querySelector<HTMLElement>('[data-skill-menu]')!;
@@ -206,22 +215,30 @@ async function cardWhereHeaderWasCovered(page: Page): Promise<number> {
     // The list hangs off a box 2 px over the card; 6 px gap and 8 px from the edge (SkillReferenceMenu).
     const fitsAboveInWindow = tall + chrome + 14;
     const coversHeader = head + tall + chrome + 6;
-    const target = Math.round((fitsAboveInWindow + coversHeader) / 2) + 2;
-    const body = card.ownerDocument.querySelector<HTMLElement>('section.ib-pane .ib-pbody')!;
-    body.scrollTop += card.getBoundingClientRect().top - target;
-    return { head, fitsAboveInWindow, coversHeader, target };
+    return { head, fitsAboveInWindow, coversHeader, target: Math.round((fitsAboveInWindow + coversHeader) / 2) + 2, cardTop: card.getBoundingClientRect().top };
   });
-  await page.waitForFunction((target) => {
-    const card = document.querySelector('[data-name-field]')?.closest('.ib-react-pop');
-    return !!card && Math.abs(card.getBoundingClientRect().top - target) < 1.5;
-  }, band.target);
-  // Two frames: the list measures again after the scroll.
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  const cardTop = await page.evaluate(() => document.querySelector('[data-name-field]')!.closest('.ib-react-pop')!.getBoundingClientRect().top);
-  expect(cardTop - 2).toBeGreaterThanOrEqual(band.fitsAboveInWindow);
-  expect(cardTop - 2).toBeLessThan(band.coversHeader);
-  return band.head;
 }
+
+/**
+ * Scrolls the thread by the wheel, as a person would, until the newest message's face is at `y`: a scroll set by script
+ * while the thread still lands on its newest message is taken back (the view keeps to the end), and the wait never ended.
+ */
+async function faceAt(page: Page, y: number): Promise<void> {
+  const slot = page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last();
+  await expect(slot).toBeAttached();
+  const box = (await page.locator('section.ib-pane .ib-pbody').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const end = Date.now() + 15_000;
+  for (;;) {
+    const off = (await slot.evaluate((el) => el.getBoundingClientRect().top)) - y;
+    if (Math.abs(off) < 2) return;
+    if (Date.now() > end) throw new Error(`the newest message's face never settled at ${y} px (${Math.round(off)} px off)`);
+    await page.mouse.wheel(0, off);
+    await page.waitForTimeout(150);
+  }
+}
+
+const faceTop = (page: Page) => page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last().evaluate((el) => el.getBoundingClientRect().top);
 
 test('a computer, the tray mid-window: the list keeps under the thread\'s header, and a real click on a row keeps the field open', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'no-preference' });
@@ -229,22 +246,27 @@ test('a computer, the tray mid-window: the list keeps under the thread\'s header
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   try {
+    // The card opens where its face puts it and stays put while the thread scrolls (since #5831): opened once from mid-
+    // window to measure, then again from where its face puts the card in the band.
     await page.goto(`${world.url}#thread=${world.ledger}`);
-    // The newest message's face about halfway down the window.
-    const slot = page.locator('section.ib-pane [data-react-face-slot]:has([data-react-face])').last();
-    await expect(slot).toBeAttached();
-    // Scrolled until it stays there (the thread may still place itself as it opens).
-    await page.waitForFunction(() => {
-      const slots = document.querySelectorAll<HTMLElement>('section.ib-pane [data-react-face-slot]:has([data-react-face])');
-      const last = slots[slots.length - 1]!;
-      const off = last.getBoundingClientRect().top - 440;
-      if (Math.abs(off) < 2) return true;
-      last.closest<HTMLElement>('.ib-pbody')!.scrollTop += off;
-      return false;
-    });
+    // Read in the test before, the earlier messages fold to a line each and leave the newest one's face no room to come
+    // down: opened, as a person opens them, they give it that room.
+    await openEveryMessage(page.locator('section.ib-pane'));
+    await expect(page.locator('section.ib-pane [data-folded]')).toHaveCount(0);
+    await faceAt(page, 440);
     await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
     await nameWith(page, 'ship', '🚢', '/br');
-    const head = await cardWhereHeaderWasCovered(page);
+    const first = await headerBand(page);
+    const face = (await faceTop(page)) + first.target - first.cardTop;
+    for (let i = 0; i < 3 && (await page.locator('[data-reaction-tray]').count()) > 0; i++) await page.keyboard.press('Escape');
+    await expect(page.locator('[data-reaction-tray]')).toHaveCount(0);
+    await faceAt(page, Math.round(face));
+    await allReactionsFrom(page, page.locator('section.ib-pane [data-react-face]').last());
+    await nameWith(page, 'anchor', '⚓', '/br');
+    const band = await headerBand(page);
+    expect(band.cardTop - 2).toBeGreaterThanOrEqual(band.fitsAboveInWindow);
+    expect(band.cardTop - 2).toBeLessThan(band.coversHeader);
+    const head = band.head;
     const mid = await allRowsShown(page);
     expect(mid.menu.y).toBeGreaterThanOrEqual(head);
     expect(mid.side).toBe('below');
