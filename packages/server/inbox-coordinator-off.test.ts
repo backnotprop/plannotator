@@ -163,8 +163,7 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     const stopped = await agentCall("launch:lch_test", { verb: "stop", thread: "msg_ledger" });
     expect([stopped.status, ((await stopped.json()) as { code?: string }).code]).toEqual([409, "thread_not_managed"]);
     // A tag in the coordinator's chat names the agent to use and goes to no one: the reply keeps none (so no tagged
-    // session is woken or added), while the same tag in an ordinary thread is resolved as a tag is (here refused: the
-    // session is not live), and nothing of the coordinator's applies there.
+    // session is woken or added), while the same tag in an ordinary thread is kept, and nothing of the coordinator's applies there.
     const reply = (messageId: string, key: string) =>
       fetch(`${base}/api/inbox/messages/${messageId}/reply`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, words: "@Codex for the ledger rounding bug.", idempotency_key: key, tags: [{ host: "codex", session: "ses_codex_gone" }] }) });
     const inChat = await reply(chat.id, "coordinator-tag-1");
@@ -173,7 +172,8 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     expect([kept.body, kept.tags ?? null]).toEqual(["@Codex for the ledger rounding bug.", null]);
     const plain = server.store.startPersonThread({ project_id: project.id, body: "An ordinary thread.", to: { host: "claude-code", session: "launch:lch_other" }, idempotency_key: "coordinator-off-2" }).message;
     const ordinary = await reply(plain.id, "coordinator-tag-2");
-    expect([ordinary.status, ((await ordinary.json()) as { code?: string }).code]).toEqual([409, "session_not_live"]);
+    expect(ordinary.status).toBe(200);
+    expect(server.store.thread(plain.thread_id)!.messages.at(-1)!.tags).toMatchObject([{ host: "codex", session: "ses_codex_gone" }]);
   } finally {
     await stream.stop();
   }
