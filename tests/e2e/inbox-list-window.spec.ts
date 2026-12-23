@@ -413,3 +413,26 @@ test('news coming straight in above a reader moves no row they see', async () =>
     await turn(false);
   }
 });
+
+test('rows brought in above the view stay behind the pill until the person goes there, whatever Refresh brings after', async () => {
+  const agent = await SimAgent.connect({ binary, env: world.env, name: 'Claude Code', host: 'claude-code' });
+  const project = scratchProject(join(world.root, 'src'), 'harbor-pill');
+  const bar = page.locator('[data-inbox-notice]');
+  const pill = page.locator('[data-list-new-pill]');
+  try {
+    await open();
+    await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+    await rested();
+    for (const n of [1, 2, 3]) {
+      await agent.send({ project_path: project, subject: `Pilot ${n}`, body: `Ready.\n\n${QUESTION}` });
+      await expect(bar).toHaveCount(1);
+      await page.locator('.ib-side [data-inbox-nav]').click();
+      await expect(bar).toHaveCount(0);
+      await expect(pill).toHaveText(`${n} new`);
+    }
+    await pill.click();
+    await expect(body().getByText('Pilot 1', { exact: true })).toBeInViewport();
+  } finally {
+    await agent.close().catch(() => {});
+  }
+});
