@@ -1,6 +1,5 @@
-import { Component, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
-import { holdView, restoreView, type ViewHold } from '../holdView';
 import { countLine, type NewsLine } from '../newsWords';
 import { markHeldBar, markHeldBarTwo } from '../pageMarks';
 import { isTextCut, Tip } from './Tip';
@@ -89,32 +88,6 @@ export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inb
       {here && tip && <HeldTip host={tip} onShow={onShow} />}
     </div>
   );
-}
-
-/**
- * The bar's arrival never moves what the person is reading (the owner, 2026-11-18: a sticky bar must not make the
- * list jump under the finger). The bar is drawn in the flow at the list's top, so it coming (or a second line coming,
- * or it going without Show) moves every row by its height. Chromium's scroll anchoring makes up for that on a
- * desktop; Safari has none and a phone's list turns it off. So while the list is scrolled down, the rows on screen
- * are noted before the commit (`getSnapshotBeforeUpdate`, before any DOM change) and put back after it (holdView.ts,
- * the rule Show uses), by however far they moved: 0 where the browser already kept them. At the list's very top the
- * bar takes its place above the rows, as it always has: held there, it would cover the first row.
- */
-export class HoldViewOnBar extends Component<{ body: RefObject<HTMLElement | null>; lines: number; children?: ReactNode }> {
-  getSnapshotBeforeUpdate(prev: { lines: number }): ViewHold | null {
-    const body = this.props.body.current;
-    if (prev.lines === this.props.lines || !body || body.scrollTop <= 0) return null;
-    return holdView(body);
-  }
-
-  componentDidUpdate(_prev: unknown, _state: unknown, hold: ViewHold | null) {
-    const body = this.props.body.current;
-    if (hold && body) restoreView(body, hold);
-  }
-
-  render() {
-    return this.props.children ?? null;
-  }
 }
 
 /**

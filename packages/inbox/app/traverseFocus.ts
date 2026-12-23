@@ -13,7 +13,7 @@ import { hashOf } from './writeRoute';
 
 // The first row can be thousands of pixels above the reader. Prefer the
 // keyboard row they left. If it disappeared or scrolled away, use a row in
-// view without measuring every row (which defeats content-visibility).
+// view.
 function focusReturningList(id: string | null): boolean {
   const body = document.querySelector<HTMLElement>('.ib-main:not([data-list-away]) #ib-list .ib-lbody');
   if (!body) return false;
