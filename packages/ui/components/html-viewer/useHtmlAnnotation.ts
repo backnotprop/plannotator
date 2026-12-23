@@ -30,9 +30,9 @@ import {
 
 const PREFIX = "plannotator-bridge-";
 /** How long after the first letter a key the frame sends still belongs to the comment it opened. */
-const LATE_KEY_MS = 500;
-/** How many: a fast hand's worth. */
-const LATE_KEYS = 8;
+const LATE_KEY_MS = 300;
+/** How many: the focus leaves the frame with the first letter, so only the few on their way then. */
+const LATE_KEYS = 3;
 
 /** Outcome of comparing a bridge `ready` message's stamp with this parent. */
 export interface BridgeProtocolVerdict {
@@ -790,7 +790,7 @@ export function useHtmlAnnotation({
   const commentPopoverRef = useRef(commentPopover);
   commentPopoverRef.current = commentPopover;
   // The letters that opened the comment box: the frame's, then the ones that reached this page.
-  const typedRef = useRef<{ frame: string; page: string; at: number } | null>(null);
+  const typedRef = useRef<{ frame: string; page: string; late: number; at: number } | null>(null);
   const quickLabelPickerRef = useRef(quickLabelPicker);
   quickLabelPickerRef.current = quickLabelPicker;
 
@@ -1315,7 +1315,8 @@ export function useHtmlAnnotation({
         if (!toolbarStateRef.current) {
           // Pressed in the frame before the focus had left it: it comes before anything typed on this side.
           const typed = typedRef.current;
-          if (!typed || !commentPopoverRef.current || typed.frame.length > LATE_KEYS || Date.now() - typed.at > LATE_KEY_MS) return;
+          if (!typed || !commentPopoverRef.current || typed.late === LATE_KEYS || Date.now() - typed.at > LATE_KEY_MS) return;
+          typed.late += 1;
           typed.frame += key;
           const initialText = typed.frame + typed.page;
           openTyped(initialText, () => setCommentPopover((open) => (open ? { ...open, initialText } : open)));
@@ -1325,7 +1326,7 @@ export function useHtmlAnnotation({
         // Release iframe focus so the popover textarea can take it (and the rest of
         // the typing) — otherwise the iframe keeps focus and the bridge eats keys.
         iframeRef.current?.blur();
-        typedRef.current = { frame: key, page: "", at: Date.now() };
+        typedRef.current = { frame: key, page: "", late: 0, at: Date.now() };
         // At once: a message's state waits for a later task, and the keys until then would land on the page.
         openTyped(key, () => {
           setToolbarState(null);
@@ -1337,6 +1338,7 @@ export function useHtmlAnnotation({
             draftKey: htmlCommentDraftKey(text, pendingAnchorRef.current),
           });
         });
+        typedRef.current.at = Date.now();
       }
 
       if (type === `${PREFIX}mark-click`) {
@@ -1459,7 +1461,7 @@ export function useHtmlAnnotation({
       if (!enabledRef.current) return;
       const text = pendingTextRef.current;
       if (!text) return;
-      typedRef.current = initialChar ? { frame: "", page: initialChar, at: Date.now() } : null;
+      typedRef.current = initialChar ? { frame: "", page: initialChar, late: 0, at: Date.now() } : null;
       const anchor = anchorRef.current ?? getOrCreateAnchor();
       setToolbarState(null);
       setCommentPopover({

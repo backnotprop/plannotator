@@ -88,9 +88,23 @@ async function select(page: Page, surface: Surface): Promise<void> {
   // The page's own scripts may still be settling under a first drag.
   await expect(async () => {
     const rect = (await words.boundingBox())!;
+    // Measured each time: a draft's mark moves the letters, and a fixed distance would select other words.
+    const width = await words.evaluate((el, upTo) => {
+      const range = document.createRange();
+      range.setStart(el, 0);
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let left = upTo; texts.nextNode(); left -= texts.currentNode.nodeValue!.length) {
+        const text = texts.currentNode as Text;
+        if (text.length < left) continue;
+        range.setStart(text, left - 1);
+        range.setEnd(text, left);
+        break;
+      }
+      return range.getBoundingClientRect().right - el.getBoundingClientRect().left;
+    }, 'Keep the ledger'.length);
     await page.mouse.move(rect.x + 2, rect.y + rect.height / 2);
     await page.mouse.down();
-    await page.mouse.move(rect.x + 120, rect.y + rect.height / 2, { steps: 6 });
+    await page.mouse.move(rect.x + width - 1, rect.y + rect.height / 2, { steps: 6 });
     await page.mouse.up();
     await expect(page.locator('.annotation-toolbar')).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 20_000 });
@@ -161,6 +175,26 @@ for (const surface of ['message', 'file', 'annotate', 'html', 'plan'] as const) 
     });
   }
 }
+
+test('html, a comment not sent yet: a letter the frame sends after the next one goes before it, after the draft', async ({ page }) => {
+  await selectWords(page, 'html', false);
+  await page.keyboard.press('x');
+  await box(page).fill('it breaks');
+  await page.keyboard.press('Escape');
+  await expect(box(page)).toHaveCount(0);
+  await select(page, 'html');
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await Promise.all([
+    page.keyboard.press('i'),
+    page.frameLocator('iframe').first().locator('body').evaluate((body) => new Promise<void>((done) => {
+      setTimeout(() => {
+        body.dispatchEvent(new KeyboardEvent('keydown', { key: 'H', bubbles: true, cancelable: true }));
+        done();
+      }, 60);
+    })),
+  ]);
+  await expect(box(page)).toHaveValue('it breaksHi');
+});
 
 for (const held of [false, true]) {
   test(`letters from an input method${held ? ", the box's code arriving in the middle of one" : ''}: each once and in order`, async ({ page, browserName }) => {
