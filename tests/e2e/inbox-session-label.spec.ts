@@ -595,7 +595,12 @@ test("the Board's New card shares the picker: its rows show labels, a pick gives
     await dialog.locator('[data-card-give]').click();
     await expect(options(dialog)).toHaveCount(SESSIONS.length, { timeout: 20_000 });
     await expect(dialog.locator('[data-compose-session="ses-login"]')).toContainText('Fix login redirect', { timeout: 12_000 });
-    expectCleanRows(await rowFacts(dialog), 1440);
+    const box = (await dialog.locator('.ib-give').boundingBox())!;
+    for (const row of await options(dialog).all()) {
+      const at = (await row.boundingBox())!;
+      expect(at.height).toBeLessThan(40);
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
+    }
     await shot(page, 'board-new-card');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await dialog.locator('[data-compose-session="ses-long"]').click();

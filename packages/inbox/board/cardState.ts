@@ -23,6 +23,12 @@ export type CardState =
 /** A give another window started and never finished shows as not sent after this long. */
 const GIVE_LOST_MS = 30_000;
 
+/** When the next such give shows as not sent, or null while there is none. */
+export function nextLostGive(cards: readonly InboxCardWire[], now: number): number | null {
+  const due = cards.flatMap((card) => (card.route ? [Date.parse(card.route.at) + GIVE_LOST_MS] : [])).filter((at) => at > now);
+  return due.length ? Math.min(...due) : null;
+}
+
 export interface CardAgents {
   /** Its agent as the agents list has it, `ended` when it is gone from it, or null while that is not known. */
   of: (card: InboxCardWire) => InboxAgent | 'ended' | null;

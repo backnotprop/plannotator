@@ -38,6 +38,7 @@ import type { MachineView } from '../api';
 import { cardById } from './boardChanged';
 import { cardApi } from './cardApi';
 import { useCardGive } from './useCardGive';
+import { nextLostGive } from './cardState';
 import { useCardStates } from './useCardStates';
 import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCards';
 import { Lanes } from './BoardLanes';
@@ -198,6 +199,12 @@ export function BoardPage(props: BoardPageProps) {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
+  const lostAt = nextLostGive(allCards, now);
+  useEffect(() => {
+    if (lostAt === null) return;
+    const timer = setTimeout(() => setNow(Date.now()), lostAt - Date.now() + 50);
+    return () => clearTimeout(timer);
+  }, [lostAt]);
   // Cards on the lanes (Backlog, and Done's last week, too): none is the empty Board's line.
   const onLanes = (card: InboxCardWire) => INBOX_CARD_LIVE_COLUMNS.includes(card.column) || inDoneLane(card, now);
   const liveCount = cards.filter(onLanes).length;

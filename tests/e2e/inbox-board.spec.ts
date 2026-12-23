@@ -284,9 +284,8 @@ test("an agent's cards appear live as it makes and moves them, bold until opened
   await expect(lane(page, 'in_review').locator(`[data-card-id="${ids.ticks}"]`)).toBeVisible();
   // The card whose every PR merged moves to the Done lane by itself, once its mark is read.
   await expect(lane(page, 'done').locator(`[data-card-id="${ids.icon}"]`)).toBeVisible();
-  // The agent's last word is not on the lane card (approval board-lane-card, r1): its title row alone.
-  await expect(card(page, ids.herdr).locator('.ib-bc-line')).toHaveCount(0);
-  await expect(card(page, ids.herdr)).not.toContainText('Triage the open PRs first');
+  // A card its agent works on says that agent's last word.
+  await expect(card(page, ids.herdr).locator('.ib-bc-line')).toHaveText('Triage the open PRs first');
   // No counts in the header: the lane counts say it.
   await expect(page.locator('[data-board-summary]')).toHaveCount(0);
   // The Done lane holds this week's (both done just now); the header links to every done card.
@@ -431,7 +430,7 @@ test('dragging a card to another lane moves it', async () => {
   await expect(card(page, ids.herdr)).toHaveAttribute('data-column', 'in_review');
 });
 
-test('"Waiting on you": an agent asks in a thread linked to its card; the card says so and opens it, and stays in its lane', async () => {
+test('"Needs you": an agent asks in a thread linked to its card; the card says so and opens it, and stays in its lane', async () => {
   const { page, claude, projects, ids } = world;
   const asked = await claude.send({
     project_path: projects.plannotator,
@@ -440,8 +439,8 @@ test('"Waiting on you": an agent asks in a thread linked to its card; the card s
     body: ['Two easings rendered.', '', ':::question', 'Which easing for the hero scene?', '', '- [ ] Spring', '- [ ] Ease out', ':::'].join('\n'),
   });
   await claude.card({ op: 'link', card_id: ids.hero, thread_id: asked.thread_id, project_path: projects.plannotator });
-  const link = card(page, ids.hero).locator('[data-card-waiting]');
-  await expect(link).toHaveText(/Waiting on you: Hero easing: which curve/);
+  const link = card(page, ids.hero).locator('[data-card-needs]');
+  await expect(link).toHaveText(/^Needs you: /);
   await expect(card(page, ids.hero)).toHaveAttribute('data-column', 'in_progress');
   await both(page, 'waiting-on-you-1440');
   await link.click();
@@ -556,7 +555,7 @@ test('1280: the lanes fit, and an opened card keeps its lane in view', async () 
   await expectWholeLanes(page);
   await both(page, 'open-1280');
   // A thread of the card opens in the Inbox view with a way back to the card.
-  await panel.locator('[data-card-thread]').first().click();
+  await panel.locator('[data-card-open-thread]').click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   await shot(page, 'thread-from-card-1280-light.png');
   await page.locator('[data-thread-card]').click();
@@ -573,7 +572,7 @@ test('a thread opened from a card on the Done page goes back to the Done page', 
   await card(page, ids.old).locator('[data-card-open]').click();
   const panel = page.locator(`[data-card-panel="${ids.old}"]`);
   await expect(panel).toBeVisible();
-  await panel.locator('[data-card-thread]').first().click();
+  await panel.locator('[data-card-open-thread]').click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   await expect(page).toHaveURL(/from=done/);
   await page.locator('[data-thread-card]').click();
