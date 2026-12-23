@@ -41,7 +41,7 @@ cpSync(manifest.dataDir, dataDir, { recursive: true });
 refuseRealDataDir(dataDir, "scripts/inbox-perf/news.ts");
 for (const dir of ["home", "bin", "gh", "xdg", "codex"]) mkdirSync(join(scratch, dir), { recursive: true });
 symlinkSync(process.execPath, join(scratch, "bin", "bun"));
-writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...E2E_LAUNCH_OFF, ...(has("--launch") ? { inboxLaunch: { enabled: true, fullPermissions: false } } : {}), inboxScheduledThreads: false }));
+writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...E2E_LAUNCH_OFF, ...(has("--launch") ? { inboxLaunch: { enabled: true, fullPermissions: false } } : {}), ...(has("--status") ? { inboxAgentStatus: true } : {}), inboxScheduledThreads: false }));
 markTourDecided(dataDir);
 const own = InboxStore.open(manifest.dataDir).listRows().filter((row) => !inboxRowArchived(row));
 const why = join(scratch, "why.jsonl");
@@ -120,6 +120,7 @@ const { tool, person } = here;
 const farAgents = Number(flag("--far") ?? 0);
 
 interface Worker { at: Place; session: string; host: string; folder: string; thread: string; busy: boolean; context: number; started: number; stop: AbortController }
+const startedRows = own.filter((row) => row.launch !== undefined || row.thread_name?.startsWith("task-")).filter((row) => row.addressee?.host === "claude-code" && !row.addressee.session.startsWith("launch:"));
 const startWorker = async (n: number, at: Place = here, name = "news"): Promise<Worker> => {
   const { tool, bridge } = at;
   const session = `${name}-agent-${n}`;
@@ -138,7 +139,8 @@ const startWorker = async (n: number, at: Place = here, name = "news"): Promise<
     }
   })();
   await Bun.sleep(50);
-  w.thread = /msg_[0-9A-Z]{26}/.exec(await tool("send_message", { subject: `Retry queue ${n}`, project_path: w.folder, body: "The retry queue drains.", agent_session: session, agent_host: w.host }))![0];
+  if (started) await tool("send_message", { reply_to: started.thread_id, body: "The retry queue drains.", agent_session: session, agent_host: w.host });
+  w.thread = started?.thread_id ?? /msg_[0-9A-Z]{26}/.exec(await tool("send_message", { subject: `Retry queue ${n}`, project_path: w.folder, body: "The retry queue drains.", agent_session: session, agent_host: w.host }))![0];
   await tool("steps", { thread_id: w.thread, steps: [{ step: "Read the queue", status: "doing" }, { step: "Fix the drain", status: "todo" }], agent_session: session, agent_host: w.host });
   return w;
 };
@@ -178,7 +180,7 @@ const open = async (view: string, thread: string) => {
   say(`at ${JSON.stringify(at)}, asked for ${origin}`);
   if (at.href !== origin) throw new Error("the window is not at the address it was sent to");
   if (has("--agents-in-view")) {
-    await win("wait", { code: `(() => { const s = document.querySelector("[data-agents-section]"); if (!s || !s.innerText.trim()) return false; s.scrollIntoView({ block: "start" }); const b = s.getBoundingClientRect(); return b.top >= 0 && b.top < innerHeight - 300; })()`, ms: 20_000 });
+await win("wait", { code: `(() => { const row = [...document.querySelectorAll("[data-agents-section] [data-agent-state]")].find((el) => el.innerText.includes(${JSON.stringify(has("--started") ? "task-" : "Retry queue")})); if (!row) return false; row.scrollIntoView({ block: "start" }); const b = row.getBoundingClientRect(); return b.height > 0 && b.top >= 0 && b.bottom < innerHeight - 60; })()`, ms: 20_000 });
     // At a list this long the section is held still under a pointer: none is there.
     await Bun.sleep(1_000);
   }
@@ -238,7 +240,7 @@ try {
       const from = Date.now();
       await Bun.sleep(seconds * 1000);
       const heard = await win<Record<string, unknown>>("take");
-      const shows = await win("eval", { code: `(() => { const s = document.querySelector("[data-agents-section]"); const r = s?.getBoundingClientRect(); const inView = (el) => { const b = el.getBoundingClientRect(); return b.height > 0 && b.top < innerHeight && b.bottom > 0; }; return { section: !!s, closed: s?.hasAttribute("data-closed") ?? null, top: Math.round(r?.top ?? -1), height: Math.round(r?.height ?? -1), agentsInView: s ? [...s.querySelectorAll("button")].filter(inView).length : 0, sideText: (s?.innerText ?? "").slice(0, 300), listed: document.querySelectorAll(".ib-lbody [data-thread-id]").length }; })()` });
+      const shows = await win("eval", { code: `(() => { const s = document.querySelector("[data-agents-section]"); const r = s?.getBoundingClientRect(); const inView = (el) => { const b = el.getBoundingClientRect(); return b.height > 0 && b.top < innerHeight && b.bottom > 0; }; return { section: !!s, closed: s?.hasAttribute("data-closed") ?? null, top: Math.round(r?.top ?? -1), height: Math.round(r?.height ?? -1), agentsInView: s ? [...s.querySelectorAll("button")].filter(inView).length : 0, sideText: (s?.innerText ?? "").slice(0, 300), agents: s ? [...s.querySelectorAll("[data-agent-state]")].map((el) => el.dataset.agentState + (inView(el) ? " seen" : "")) : [], working: [...document.querySelectorAll(".ib-lbody [data-thread-id]")].filter(inView).map((el) => el.innerText.replace(/\\s+/g, " ").slice(0, 90)).slice(0, 8), listed: document.querySelectorAll(".ib-lbody [data-thread-id]").length }; })()` });
       writeFileSync(resolve(flag("--out")!).replace(/json$/, `${n}-${view}.png`), Buffer.from(await win<string>("shot"), "base64"));
       const rows = (await listNow()).sections.flatMap((section) => section.threads);
       mixes.push({ agents: n, view, seconds, from, thread: workers[0]!.thread, rows: rows.length, runs: rows.filter((row) => row.run !== undefined).length, moving: rows.filter((row) => row.delivery && row.delivery.state !== "delivered").length, workers: workers.slice(0, n).map((w) => ({ session: w.session, thread: w.thread })), shows, why: whySince(at), farWhy: existsSync(whyFar) ? readFileSync(whyFar, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((one) => one.at >= from).length : 0, heard });

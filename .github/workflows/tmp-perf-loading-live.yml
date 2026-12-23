@@ -12,8 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tls-h2, args: "--agents 0,5,20 --seconds 90 --tls .local/tls --rtt 6" }
-          - { name: tls-h1, args: "--agents 0,5,20 --seconds 90 --tls .local/tls --rtt 6 --h1" }
+          - { name: fair, args: "--agents 5,20 --views list --kinds 10 --agents-in-view", preset: small }
+          - { name: fair-status, args: "--agents 5,20 --views list --kinds 10 --agents-in-view --status", preset: small }
+          - { name: fair-started, args: "--agents 5 --kinds 10 --agents-in-view --status --launch --started", preset: medium }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -33,6 +34,8 @@ jobs:
           cp "$RUNNER_TEMP/count/"* scripts/inbox-perf/
       - run: bun install --frozen-lockfile
       - name: Count
+        env:
+          E2E_NEWS_PRESET: ${{ matrix.preset || 'steady' }}
         run: bash scripts/ci-e2e-in-image.sh . bash scripts/inbox-perf/news.sh "${{ matrix.name }} ${{ matrix.args }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

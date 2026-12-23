@@ -8,7 +8,7 @@ mkdir -p .local/tls
 [ -f .local/tls/key.pem ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=127.0.0.1 -keyout .local/tls/key.pem -out .local/tls/cert.pem 2> /dev/null
 seed="$(mktemp -d "${TMPDIR:-/tmp}/inbox-news-seed-XXXX")"
 trap 'rm -rf "$seed"' EXIT
-bun scripts/inbox-perf/seed.ts --preset steady --out "$seed" > /dev/null
+bun scripts/inbox-perf/seed.ts --preset "${E2E_NEWS_PRESET:-steady}" --out "$seed" > /dev/null
 for line in "$@"; do
   name="${line%% *}"
   # shellcheck disable=SC2086
