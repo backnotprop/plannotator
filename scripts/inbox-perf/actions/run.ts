@@ -62,8 +62,21 @@ async function serve(label: string, checkout: string, round: number) {
     await Bun.sleep(50);
   }
   await Bun.sleep(100);
-  const origin = `http://127.0.0.1:${JSON.parse(readFileSync(join(home, "server.ready"), "utf8")).port}`;
-  return { label, origin, stop: async () => { proc.kill("SIGTERM"); await Promise.race([proc.exited, Bun.sleep(5_000)]); if (proc.exitCode === null) proc.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); } };
+  const { port, token } = JSON.parse(readFileSync(join(home, "server.ready"), "utf8")) as { port: number; token: string };
+  const origin = `http://127.0.0.1:${port}`;
+  const agents = new AbortController();
+  // The threads' own agents and a dozen more listen; every fourth is in the middle of a turn, as its mark shows.
+  const listening = [...Object.keys(job.threads).map((kind) => ({ host: "claude-code", session: `ses_sweep_${kind}`, folder: job.project })), ...manifest.sessions.filter((s) => s.live && s.exists && s.host !== "codex").slice(0, 12)];
+  const post = async (path: string, body: object) => (await (await fetch(`${origin}/api/inbox/bridge/${path}`, { method: "POST", signal: agents.signal, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })).json()) as { commands?: { id?: string }[] };
+  listening.forEach(({ host, session, folder }, i) => void (async () => {
+    while (!agents.signal.aborted) {
+      const busy = i % 4 === 3;
+      const { commands } = await post("poll", { session, host, waitMs: 25_000, tags: true, project_path: folder, session_folder: folder, started_at: Date.now() - 3_600_000, busy, ...(busy ? {} : { idle_since: Date.now() }) });
+      for (const command of commands ?? []) if (command.id) await post("event", { session, host, type: "delivered", id: command.id });
+    }
+  })().catch((error) => { if (!agents.signal.aborted) console.error(`${label}: an agent stopped listening: ${error}`); }));
+  await Bun.sleep(1_500);
+  return { label, origin, stop: async () => { agents.abort(); proc.kill("SIGTERM"); await Promise.race([proc.exited, Bun.sleep(5_000)]); if (proc.exitCode === null) proc.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); } };
 }
 
 try {

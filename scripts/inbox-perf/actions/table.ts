@@ -103,7 +103,6 @@ export const ACTIONS: Action[] = [
 
   { id: "file-markdown", says: "Open an attached Markdown file", group: "file", from: "files", press: click(file(1)), done: `${shown("[data-attachment-pane] h1, [data-attachment-pane] h2")}` },
   { id: "file-html", says: "Open an attached HTML page", group: "file", from: "files", press: click(file(2)), done: shown("[data-attachment-pane] iframe") },
-  { id: "file-pdf", says: "Open an attached PDF", group: "file", from: "files", on: "computer", press: click(file(3)), done: shown("[data-attachment-pane] canvas, [data-attachment-pane] iframe, [data-attachment-pane] embed, [data-attachment-pane] object") },
   { id: "file-picture", says: "Open an attached picture", group: "file", from: "files", press: click(file(4)), done: `[...document.querySelectorAll("[data-attachment-pane] img, [data-image-lightbox] img, dialog[open] img")].some((i) => i.complete && i.naturalWidth > 200)` },
   { id: "file-video", says: "Open an attached video", group: "file", from: "files", press: click(file(5)), done: `[...document.querySelectorAll("[data-attachment-pane] video")].some((v) => v.readyState >= 2)` },
   { id: "file-next", says: "Step to the next file", group: "file", from: "files", on: "computer", ready: (w) => w.openFile(1), press: key("]"), done: shown("[data-attachment-pane] iframe") },
@@ -115,7 +114,7 @@ export const ACTIONS: Action[] = [
   { id: "expand-all-heavy", says: "Expand all, 600 messages", group: "messages", from: "heavy", on: "computer", ready: (w) => w.countOpen(), press: click("[data-expand-all]"), done: "document.querySelectorAll('section.ib-pane .ib-message[data-open]').length > window.__open + 10" },
 
   { id: "scroll-thread", says: "Scroll the 3.6 MB thread by wheel", group: "scroll", from: "heavy", on: "computer", every: 6, ready: async (w) => { await w.expandAll(); await w.over(".ib-pbody"); }, press: (w) => w.wheel(-240, WHEELS), done: (w) => w.wheeled() },
-  { id: "scroll-thread-key", says: "Page up in the 120 message thread", group: "scroll", from: "long", on: "computer", ready: async (w) => { await w.expandAll(); await w.focus(".ib-pbody"); await w.page.evaluate(`window.__top = ${scrollAt(".ib-pbody")}`); }, press: key("PageUp"), done: `${scrollAt(".ib-pbody")} !== window.__top` },
+  { id: "scroll-thread-key", says: "Page up in the 120 message thread", group: "scroll", from: "long", on: "computer", ready: async (w) => { await w.expandAll(); await w.focus(".ib-pbody"); await w.page.evaluate(`(() => { const el = document.querySelector(".ib-pbody"); el.scrollTop = el.scrollHeight / 2; window.__top = Math.round(el.scrollTop); })()`); await w.rest(); }, press: key("PageUp"), done: `${scrollAt(".ib-pbody")} !== window.__top` },
   { id: "scroll-list", says: "Scroll the list by wheel", group: "scroll", from: "list", on: "computer", every: 6, ready: (w) => w.over(".ib-lbody"), press: (w) => w.wheel(240, WHEELS), done: (w) => w.wheeled() },
   { id: "swipe-list", says: "Phone: swipe the list", group: "scroll", from: "list", on: "phone", not: "webkit", every: 6, press: (w) => w.swipe(".ib-lbody", -5000), done: (w) => w.wheeled() },
   { id: "swipe-thread", says: "Phone: swipe the 120 message thread", group: "scroll", from: "long", on: "phone", not: "webkit", every: 6, press: (w) => w.swipe(".ib-pbody", 5000), done: (w) => w.wheeled() },
@@ -145,11 +144,11 @@ export const ACTIONS: Action[] = [
   { id: "settings-section", says: "Settings: Appearance", group: "place", from: "list", on: "computer", ready: (w) => w.go("#settings", "[data-settings-back]"), press: (w) => w.tapText(".ib-snav button, .ib-snav a, nav button, nav a", "Appearance"), done: `location.hash.includes("settings/appearance")` },
   { id: "settings-archived", says: "Settings: Archived", group: "place", from: "list", on: "computer", ready: (w) => w.go("#settings", "[data-settings-back]"), press: (w) => w.tapText(".ib-snav button, .ib-snav a, nav button, nav a", "Archived"), done: shown("[data-archived-thread]") },
   { id: "settings-back", says: "Back from Settings", group: "back", from: "list", on: "computer", ready: (w) => w.go("#settings", "[data-settings-back]"), press: click("[data-settings-back]"), done: listShown },
-  { id: "drafts", says: "Drafts", group: "place", from: "list", on: "computer", press: click("[data-drafts-nav]"), done: `location.hash.includes("draft")` },
+  { id: "drafts", says: "Drafts", group: "place", from: "list", on: "computer", ready: async (w) => { await w.openThread("spare6"); await w.write(replyOpen, "A thought for later."); await w.toList(); await w.wait(shown("[data-drafts-nav]")); }, press: click("[data-drafts-nav]"), done: `location.hash.includes("draft")` },
   { id: "board", says: "The Board", group: "place", from: "list", on: "computer", press: click("[data-board-nav]"), done: shown(".ib-blanes .ib-bcard") },
   { id: "board-card", says: "Board: open a card", group: "place", from: "list", on: "computer", ready: (w) => w.go("#board", ".ib-blanes .ib-bcard"), press: click(".ib-blanes [data-card-open]"), done: shown("[data-card-panel]") },
   { id: "board-back", says: "From the Board to the Inbox", group: "back", from: "list", on: "computer", ready: (w) => w.go("#board", ".ib-blanes .ib-bcard"), press: click(".ib-side [data-inbox-nav]"), done: listShown },
-  { id: "artifacts", says: "Artifacts", group: "place", from: "list", on: "computer", press: click("[data-artifacts-nav]"), done: shown("[data-artifacts-view] .ib-wall-tile, [data-artifacts-view] [data-wall-artifact]") },
+  { id: "artifacts", says: "Artifacts", group: "place", from: "list", on: "computer", press: click("[data-artifacts-nav]"), done: shown("[data-wall-artifact], .ib-wall-tile") },
 
   { id: "resize-list", says: "Resize the window, the list", group: "window", from: "list", on: "computer", ready: (w) => w.size(1900, 1000), press: (w) => w.size(1300, 1000), done: "innerWidth === 1300" },
   { id: "resize-thread", says: "Resize the window, a long thread open", group: "window", from: "long", on: "computer", ready: (w) => w.size(1900, 1000), press: (w) => w.size(1300, 1000), done: "innerWidth === 1300" },

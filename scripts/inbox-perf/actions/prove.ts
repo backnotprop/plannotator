@@ -6,7 +6,7 @@ import { ACTIONS } from "./table.ts";
 const job = JSON.parse(readFileSync(0, "utf8"));
 const w = new World(job.builds[0], job);
 await w.start();
-const TIMES = 14;
+const TIMES = job.engine === "webkit" ? 24 : 14;
 const quick = ACTIONS.find((a) => a.id === "filter-menu")!;
 const thread = ACTIONS.find((a) => a.id === "open-short-again")!;
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;

@@ -30,12 +30,13 @@ export interface Recorded {
 
 export function recorder() {
   if (window.top !== window) return;
-  type Box = { x: number; y: number; w: number; h: number; text: string; scroller: Element | null; parent: Element | null; order: number };
+  type Box = { x: number; y: number; w: number; h: number; text: string; scroller: Element | null; parent: Element | null; region: string; loading: boolean };
   const REGIONS = { sidebar: ".ib-side", list: ".ib-listcol", thread: "section.ib-pane", view: "section.ib-view, dialog[open], [data-attachment-pane]" };
-  const LOADING = '[aria-busy="true"], [class*="skeleton"], [class*="shimmer"], [data-loading]';
+  const regionOf = (el: Element) => { for (const region in REGIONS) if (el.matches(REGIONS[region as keyof typeof REGIONS])) return region; return ""; };
+  const waiting = (el: Element) => el.getAttribute("aria-busy") === "true" || el.hasAttribute("data-loading") || /skeleton|shimmer/.test(el.getAttribute("class") ?? "");
   const LEAF = new Set(["P", "PRE", "CODE", "SVG", "svg", "H1", "H2", "H3", "H4", "IFRAME", "CANVAS", "VIDEO", "TABLE", "KBD"]);
   const name = (el: Element | null): string => {
-    if (!el) return "?";
+    if (!(el instanceof Element)) return "the window";
     const one = (e: Element) => {
       const cls = [...e.classList].filter((c) => /^(ib|pc|pn|question|annotation)-/.test(c)).slice(0, 2).join(".");
       const data = [...e.attributes].find((a) => /^data-/.test(a.name) && !/state|keys|theme|slot/.test(a.name))?.name;
@@ -44,23 +45,26 @@ export function recorder() {
     const up = el.parentElement?.closest("[class*='ib-'], [data-attachment-pane], dialog");
     return `${up && up !== document.body ? `${one(up)} > ` : ""}${one(el)}`;
   };
+  const shownPart = (from: number, size: number, most: number) => Math.min(from + size, most) - Math.max(from, 0);
   const visible = (el: Element) => el.checkVisibility({ contentVisibilityAuto: true, opacityProperty: true, visibilityProperty: true } as CheckVisibilityOptions);
 
   /** Every box on screen, parents first. A long list is entered at its first row in view. */
-  function look(): Map<Element, Box> {
+  function look(endless: Set<Element>): Map<Element, Box> {
     const seen = new Map<Element, Box>();
-    const visit = (el: Element, parent: Element | null, scroller: Element | null, depth: number) => {
-      if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || seen.size > 2500) return;
+    const visit = (el: Element, parent: Element | null, scroller: Element | null, depth: number, inside: string) => {
+      // What turns for ever (a mark, a spinner) is not looked into.
+      if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || endless.has(el) || seen.size > 2500) return;
       const r = el.getBoundingClientRect();
       const flat = r.width === 0 || r.height === 0;
       if (flat && !el.firstElementChild) return;
       if (!flat && (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth)) return;
       if (!visible(el)) return;
+      const region = (el.className || el.tagName === "DIALOG" || el.tagName === "SECTION" ? regionOf(el) : "") || inside;
       const first = el.firstChild;
       const words = first?.nodeType === 3 ? (first as Text).data.trim() : LEAF.has(el.tagName) ? (el.textContent ?? "").slice(0, 60) : "";
       const image = el as HTMLImageElement;
       const text = el.tagName === "IMG" ? (image.complete && image.naturalWidth > 0 ? "picture drawn" : "") : words.slice(0, 60);
-      if (!flat) seen.set(el, { x: r.x, y: r.y, w: r.width, h: r.height, text, scroller, parent, order: seen.size });
+      if (!flat) seen.set(el, { x: r.x, y: r.y, w: r.width, h: r.height, text, scroller, parent, region, loading: waiting(el) });
       if (LEAF.has(el.tagName) || depth > 40) return;
       const inner = el.scrollHeight > el.clientHeight + 1 && el.clientHeight > 0 && el !== document.body ? el : scroller;
       const kids = el.children;
@@ -75,17 +79,17 @@ export function recorder() {
       }
       let past = 0;
       for (let i = from; i < kids.length && past < 4; i++) {
-        visit(kids[i]!, flat ? parent : el, inner, depth + 1);
+        visit(kids[i]!, flat ? parent : el, inner, depth + 1, region);
         if (kids.length > 60) past = kids[i]!.getBoundingClientRect().top >= innerHeight ? past + 1 : 0;
       }
     };
-    visit(document.body, null, null, 0);
+    visit(document.body, null, null, 0, "");
     return seen;
   }
 
   const moving = () => document.getAnimations().flatMap((a) => {
     const target = (a.effect as KeyframeEffect | null)?.target;
-    return a.playState === "running" && target ? [{ target, endless: a.effect!.getComputedTiming().iterations === Infinity, what: `${(a as CSSTransition).transitionProperty ?? (a as CSSAnimation).animationName ?? "script"} on ${name(target)}` }] : [];
+    return a.playState === "running" && target ? [{ target, endless: a.effect!.getTiming().iterations === Infinity, what: () => `${(a as CSSTransition).transitionProperty ?? (a as CSSAnimation).animationName ?? "script"} on ${name(target)}` }] : [];
   });
 
   type Run = {
@@ -170,9 +174,8 @@ export function recorder() {
   }
 
   function compare(r: Run, t: number): string {
-    const now = look();
     const running = moving();
-    for (const one of running) if (one.endless) for (const el of now.keys()) if (one.target.contains(el)) r.noise.add(el);
+    const now = look(new Set(running.filter((one) => one.endless).map((one) => one.target)));
     const scrolled: Jump["scrolled"] = [];
     const by = new Map<Element, number>();
     for (const box of now.values()) {
@@ -199,8 +202,9 @@ export function recorder() {
       if (was.text !== box.text) what ||= `words: ${name(el)}`;
       const dx = Math.round(box.x - was.x);
       const dy = Math.round(box.y - was.y);
-      const dw = Math.round(box.w - was.w);
-      const dh = Math.round(box.h - was.h);
+      // Only what of a box is in the window: a list growing far below is not seen.
+      const dw = Math.round(shownPart(box.x, box.w, innerWidth) - shownPart(was.x, was.w, innerWidth));
+      const dh = Math.round(shownPart(box.y, box.h, innerHeight) - shownPart(was.y, was.h, innerHeight));
       if (dw || dh) {
         grew.push({ name: name(el), dw, dh });
         what ||= `grew: ${name(el)}`;
@@ -228,20 +232,17 @@ export function recorder() {
       // A row under a scroll that moved by just that much is the scroll, not a move of its own.
       const own = [...moved.values()].filter((m) => m.dx !== 0 || !scrolled.some((s) => Math.abs(m.dy + s.by) <= 1)).map(({ size: _, ...move }) => move);
       const big = <T extends { h: number }>(list: T[]) => list.sort((a, b) => b.h - a.h).slice(0, 5);
-      if (r.jumps.length < 400) r.jumps.push({ at: t, moved: own.sort((a, b) => b.also - a.also).slice(0, 5), grew: grew.sort((a, b) => Math.abs(b.dh) + Math.abs(b.dw) - Math.abs(a.dh) - Math.abs(a.dw)).slice(0, 5), came: big(came), went: big(went), scrolled, running: running.filter((a) => !a.endless).map((a) => a.what).slice(0, 5) });
+      if (r.jumps.length < 400) r.jumps.push({ at: t, moved: own.sort((a, b) => b.also - a.also).slice(0, 5), grew: grew.sort((a, b) => Math.abs(b.dh) + Math.abs(b.dw) - Math.abs(a.dh) - Math.abs(a.dw)).slice(0, 5), came: big(came), went: big(went), scrolled, running: running.filter((a) => !a.endless).slice(0, 5).map((a) => a.what()) });
     }
     if (r.start) {
       const texts: Record<string, number> = {};
-      for (const [region, selector] of Object.entries(REGIONS)) {
-        const roots = [...document.querySelectorAll(selector)].filter((el) => now.has(el));
-        if (roots.length) texts[region] = [...now].filter(([el, box]) => box.text && roots.some((root) => root.contains(el))).length;
+      for (const [el, box] of now) {
+        if (box.region) texts[box.region] = (texts[box.region] ?? 0) + (box.text ? 1 : 0);
+        if (!box.loading) continue;
+        const key = name(el);
+        r.loading.set(key, [r.loading.get(key)?.[0] ?? t, t]);
       }
       r.texts.push([t, texts]);
-      for (const el of document.querySelectorAll(LOADING)) if (now.has(el)) {
-        const key = name(el);
-        const held = r.loading.get(key);
-        r.loading.set(key, [held?.[0] ?? t, t]);
-      }
     }
     return what;
   }
@@ -295,7 +296,7 @@ export function recorder() {
       if (options.done()) throw new Error("what the action should show is there before it");
       const { finish, fail, result } = ready();
       run = blank(options, finish, fail);
-      run.prev = look();
+      run.prev = look(new Set());
       // What moves with nobody touching it (a spinner, a clock) is not the action.
       const mine = run;
       for (let i = 0; i < 12 && run === mine; i++) {
@@ -312,11 +313,7 @@ export function recorder() {
     /** Nothing on screen has changed for `ms`. */
     async rest(ms = 400, most = 15_000) {
       const start = performance.now();
-      const calm = () => {
-        const now = look();
-        for (const one of moving()) if (one.endless) for (const el of now.keys()) if (one.target.contains(el)) now.delete(el);
-        return now;
-      };
+      const calm = () => look(new Set(moving().filter((one) => one.endless).map((one) => one.target)));
       let held = calm();
       let since = start;
       while (performance.now() - since < ms && performance.now() - start < most) {

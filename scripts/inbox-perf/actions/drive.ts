@@ -92,7 +92,7 @@ export class World {
     }
     if (!this.phone && this.page.viewportSize()!.width !== 1900) await this.page.setViewportSize({ width: 1900, height: 1000 });
     await this.wait(`!document.querySelector("section.ib-pane, dialog[open]") && __look.drawn(".ib-lbody [data-thread-id]")`, 8_000);
-    await this.page.evaluate(`document.querySelectorAll(".ib-lbody, .ib-listcol *").forEach((el) => { if (el.scrollTop > 0) el.scrollTop = 0; })`);
+    await this.page.evaluate(`void document.activeElement?.blur?.(); document.querySelectorAll(".ib-listcol, .ib-listcol *, .ib-side, .ib-side *").forEach((el) => { if (el.scrollTop > 0) el.scrollTop = 0; })`);
     await this.rest();
   }
 
@@ -110,12 +110,18 @@ export class World {
       const all = [...document.querySelectorAll<HTMLElement>(sel)].filter((e) => e.getBoundingClientRect().width > 0 && e.checkVisibility());
       const el = n ? all[n - 1] : (all.find((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }) ?? all[0]);
       if (!el) throw new Error(`nothing to press: ${sel}`);
-      const box = el.getBoundingClientRect();
-      if (box.top < 0 || box.bottom > innerHeight) el.scrollIntoView({ block: "center" });
-      const r = el.getBoundingClientRect();
-      const x = r.x + Math.min(r.width / 2, 200), y = r.y + Math.min(r.height / 2, 200);
-      const hit = document.elementFromPoint(x, y);
-      if (!hit || !(el.contains(hit) || hit.contains(el))) throw new Error(`covered: ${sel} by ${hit?.className}`);
+      const under = () => {
+        const r = el.getBoundingClientRect();
+        const y = r.y + Math.min(r.height / 2, 200);
+        const tried = [Math.min(r.width / 2, 200), r.width / 4, r.width / 10].map((dx) => {
+          const hit = document.elementFromPoint(r.x + dx, y);
+          return { x: r.x + dx, y, hit, ok: !!hit && el.contains(hit) };
+        });
+        return tried.find((one) => one.ok) ?? tried[0]!;
+      };
+      if (!under().ok) el.scrollIntoView({ block: "center" });
+      const { x, y, hit, ok } = under();
+      if (!ok) throw new Error(`covered: ${sel} by ${hit?.className}`);
       return { x, y };
     })})(${JSON.stringify(nth ? nth[1] : selector)}, ${nth ? nth[2] : 0})`;
     // A long list may keep only the rows in view in the page: walk down to the one meant.
@@ -232,7 +238,7 @@ export class World {
     const paths = new Set<string>();
     for (const { request } of this.asked) {
       const url = new URL(request.url());
-      if (url.origin !== this.origin || url.pathname.endsWith("/events")) continue;
+      if (url.origin !== new URL(this.page.url()).origin || url.pathname.endsWith("/events")) continue;
       const response = await Promise.race([request.response().catch(() => null), sleep(3_000).then(() => null)]);
       const body = response ? await Promise.race([response.body().catch(() => null), sleep(3_000).then(() => null)]) : null;
       const timing = request.timing();
@@ -255,6 +261,7 @@ export async function measure(w: World, action: Action, arrange?: string): Promi
   await action.ready?.(w);
   await w.point(action);
   await w.rest(300, 3_000);
+  await w.page.evaluate("window.__wheeled = false");
   if (arrange) await w.page.evaluate(arrange);
   const done = typeof action.done === "string" ? action.done : action.done(w);
   await w.page.evaluate(`__look.arm({ done: () => !!(${done}), every: ${action.every ?? 1} })`);
