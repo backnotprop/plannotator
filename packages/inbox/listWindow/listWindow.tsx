@@ -8,6 +8,7 @@
 import { createContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { Range } from '../coordinator/VisibleRows';
+import { modalOpen } from '../shortcuts/guards';
 import { both, covers, LEAST, nextRange, span, wanted } from './range';
 import { kindOf } from './kind';
 import { holdOf, sharedShift, type Hold, type RowTops } from './hold';
@@ -16,7 +17,7 @@ const FIRST = 60;
 const AROUND = 30;
 const GUESS = 50;
 const LATE_KEY_MS = 50;
-/** Screens drawn ahead for page keys, at most: held, the browser's scroll is four behind. */
+/** Screens drawn ahead for page keys, at most, wherever the keys go: held, the browser's scroll is four behind. */
 const MOST_AHEAD = 6;
 const SCROLLING_MS = 150;
 const END_PX = 1;
@@ -362,7 +363,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     return span(tops, S(root) + Math.min(0, by) - top, S(root) + Math.max(0, by) - top + root.clientHeight, 0);
   };
   const wants = (root: HTMLElement) =>
-    !whole() && placed.some((one) => both(wanted(one.tops, S(root) - one.top, S(root) - one.top + root.clientHeight, one.group.range), onTheWay(root, one)) !== one.group.range);
+    !whole() && placed.some((one) => wanted(one.tops, S(root) - one.top, S(root) - one.top + root.clientHeight, one.group.range, onTheWay(root, one)) !== one.group.range);
   /** Asks each group for the rows this view needs. True: a group draws again, and settles after. `least`: only if less than this share of a screen is drawn past the view. */
   const draw = (root: HTMLElement, least?: number): boolean => {
     if (whole()) return false;
@@ -374,7 +375,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const to = from + root.clientHeight;
       const had = group.range;
       const way = onTheWay(root, one);
-      const next = both(wanted(tops, from, to, had), way);
+      const next = wanted(tops, from, to, had, way);
       if (next === had || (least !== undefined && covers(had, both(span(tops, from, to, least), way)))) continue;
       const some = both(nextRange(tops, from, to, had, next), way);
       if (some !== next && change) change.fresh = true;
@@ -514,6 +515,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         if (!(end || top || down || e.key === 'PageUp' || e.key === ' ') || e.defaultPrevented || e.ctrlKey || e.altKey || (e.metaKey && !end && !top) || !root.clientHeight) return;
         // With nothing focused the browser scrolls what was pressed last.
         if (!(root.contains(on) || (on === document.body && pressed)) || on.closest(e.key === ' ' ? 'button, a, input, select, textarea, [contenteditable], [role="menu"]' : 'input, select, textarea, [contenteditable], [role="menu"]')) return;
+        if (modalOpen()) return;
         // At once, as End on a focused row goes: the browser would glide past every row there is.
         if (end || top) return e.preventDefault(), this.goTo(end ? lastTop(root) : 0);
         // A held key repeats faster than a slow machine draws: late repeats are dropped, or the list would go on after the key is up.
@@ -521,16 +523,13 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         // Held, it is drawn one page earlier still, so the browser has painted it by then.
         const pages = e.repeat && !held ? 2 : 1;
         held = e.repeat;
-        const far = MOST_AHEAD * root.clientHeight;
-        const to = (aim ?? S(root)) + (down ? pages : -pages) * root.clientHeight;
-        // The browser's own page is a little shorter: kept near the view, the two do not drift apart.
-        aim = Math.max(0, S(root) - far, Math.min(lastTop(root) + owed, S(root) + far, to));
+        aim = Math.max(0, Math.min(lastTop(root) + owed, (aim ?? S(root)) + (down ? pages : -pages) * root.clientHeight));
         if (phase !== 'finger') glide();
         drawNow(root, 'scroll', 0);
       };
       // Let go, the browser would still glide through every page it is behind: a scroll of our own ends that.
       const onKeyUp = () => {
-        if (held && aim !== null && Math.abs(aim - S(root)) > 2 * root.clientHeight) root.scrollTo({ top: root.scrollTop + Math.sign(aim - S(root)), behavior: 'instant' });
+        if (held && aim !== null) root.scrollTo({ top: root.scrollTop + Math.sign(aim - S(root)), behavior: 'instant' });
         held = false;
       };
       const onFocus = (e: Event) => {

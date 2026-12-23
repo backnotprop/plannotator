@@ -15,7 +15,8 @@
  *  - rows leaving above a finger, or above the bounce at the top, move no row and leave no hole; a finger whose end is
  *    never heard holds nothing back once the page was hidden; a scroll made as a thread opens wins over the opened row;
  *  - a thread opened at the very end keeps its place; another view starts at its top;
- *  - 60 random steps (scroll, news, Show, open, open at the end, Back, a finger, a bounce, a wider or narrower window)
+ *  - 60 to 100 random steps (scroll, news, Show, open, open at the end, Back, a finger, a bounce, a wider or narrower
+ *    window, page keys with Home and End, and rushes of keys, wheel, jumps, news and widths that wait for nothing)
  *    never show a blank, never draw more than a few screens, and keep the reader's row where it was. The seed is
  *    printed, and `LIST_SEED` replays it.
  *
@@ -67,6 +68,8 @@ const held = (off: number, at?: string) => {
 
 /** Far more than the view (22 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
+/** With page keys: six screens ahead, the view, three behind. */
+const MOST_AHEAD_DRAWN = 240;
 
 let world: { url: string; waiting: string[]; env: Record<string, string>; root: string };
 let context: BrowserContext;
@@ -293,6 +296,25 @@ test('every press of a page key counts, five quick ones too; Space and Shift+Spa
   }
 });
 
+test('twenty quick presses of a page key show rows in every frame, and never draw more than a few screens', async () => {
+  await open();
+  for (const [key, from] of [['PageDown', 0], ['PageUp', 1]] as const) {
+    await body().evaluate((el, from) => void (el.scrollTop = from * el.scrollHeight), from);
+    await focusList();
+    await rested();
+    await page.evaluate(() => void ((window as unknown as { __frames: unknown[] }).__frames.length = 0));
+    const start = await scrolled();
+    for (let i = 0; i < 20; i++) await page.keyboard.press(key);
+    await page.waitForTimeout(1_500);
+    expect(Math.abs((await scrolled()) - start)).toBeGreaterThan(10_000);
+    const seen = await frames();
+    console.log(`QUICK ${key} frames ${seen.length} blank ${seen.filter((f) => f.blank).length} most rows ${Math.max(...seen.map((f) => f.rows))}`);
+    expect(seen.length).toBeGreaterThan(5);
+    expect(seen.filter((f) => f.blank)).toEqual([]);
+    expect(Math.max(...seen.map((f) => f.rows))).toBeLessThan(MOST_AHEAD_DRAWN);
+  }
+});
+
 test('a page key held on a slow machine stops when it is let go', async ({ browserName }) => {
   await open();
   await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 4));
@@ -311,8 +333,8 @@ test('a page key held on a slow machine stops when it is let go', async ({ brows
     expect(up - from).toBeGreaterThan(2_000);
     await page.waitForTimeout(500);
     const stopped = await scrolled();
-    // The browser ends the glide of the last page.
-    expect(stopped - up).toBeLessThan(2 * (await body().evaluate((el) => el.clientHeight)));
+    expect(Math.abs(stopped - up), 'went on after the key was let go').toBeLessThan(await body().evaluate((el) => el.clientHeight));
+    expect(Math.max(...(await frames()).map((f) => f.rows))).toBeLessThan(MOST_AHEAD_DRAWN);
     await page.waitForTimeout(1_000);
     expect(await scrolled()).toBe(stopped);
   } finally {
@@ -321,8 +343,6 @@ test('a page key held on a slow machine stops when it is let go', async ({ brows
   }
 });
 
-/** A page key draws up to six screens ahead and a screen past each end. */
-const MOST_AHEAD_DRAWN = 220;
 for (const [what, go] of [
   ['End', () => page.keyboard.press('End')],
   ['Home', () => page.keyboard.press('Home')],
@@ -333,6 +353,12 @@ for (const [what, go] of [
       await page.waitForTimeout(16);
     }
   }],
+  ['a long scroll without a pause', () => body().evaluate(async (el) => {
+    for (let i = 0; i < 60; i++) {
+      el.scrollTop += el.clientHeight / 2;
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+  })],
 ] as const) {
   test(`${what} right after a page key draws no more than a few screens of rows`, async () => {
     await open();
@@ -366,22 +392,30 @@ test('only late repeats of a held page key are dropped, and only the list’s ow
   await page.locator('.ib-lhead [data-list-filter]').click();
   await page.locator('[data-list-filter-menu] [data-list-filter-title]').click();
   /** A key said 500 ms ago: whether the list took it from the browser, and whether it drew for it. */
-  const late = (where: string, key: string, repeat: boolean) =>
-    page.evaluate(({ where, key, repeat }) => {
+  const late = (where: string, key: string, repeat: boolean, mods: KeyboardEventInit = {}) =>
+    page.evaluate(({ where, key, repeat, mods }) => {
       const target = where === 'body' ? document.body : document.querySelector(where)!;
       const gaps = () => [...document.querySelectorAll('.ib-listcol .ib-gap')].map((gap) => (gap as HTMLElement).dataset.gap).join();
       const had = gaps();
-      const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+      const event = new KeyboardEvent('keydown', { ...mods, key, repeat, bubbles: true, cancelable: true });
       Object.defineProperty(event, 'timeStamp', { value: performance.now() - 500 });
       target.dispatchEvent(event);
       return { dropped: event.defaultPrevented, drew: gaps() !== had };
-    }, { where, key, repeat });
+    }, { where, key, repeat, mods });
   const nothing = { dropped: false, drew: false };
   expect(await late('[data-title-filter-input]', 'PageDown', true)).toEqual(nothing);
   await page.locator('[data-title-filter-input]').press('Escape');
   await rested();
   const row = '.ib-listcol .ib-group [data-thread-id]';
   expect(await late(row, 'PageDown', true)).toEqual({ dropped: true, drew: false });
+  for (const mod of ['ctrlKey', 'altKey', 'metaKey', 'shiftKey']) expect(await late(row, 'PageDown', true, { [mod]: true }), mod).toEqual(nothing);
+  // With nothing focused the list pressed last has the keys, but not under a dialog.
+  await page.locator(row).first().dispatchEvent('pointerdown');
+  expect(await late('body', 'PageDown', true)).toEqual({ dropped: true, drew: false });
+  await page.evaluate(() => void document.body.append(Object.assign(document.createElement('dialog'), { id: 'over', open: true })));
+  expect(await late('body', 'PageDown', true)).toEqual(nothing);
+  expect(await late('body', 'End', false)).toEqual(nothing);
+  await page.evaluate(() => document.querySelector('#over')!.remove());
   // The first page is drawn already, as always; the second is not.
   expect(await late(row, 'PageDown', false)).toEqual(nothing);
   expect(await late(row, 'PageDown', false)).toEqual({ dropped: false, drew: true });
@@ -632,6 +666,7 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
     const errors: string[] = [];
     on.on('pageerror', (error) => errors.push(error.message));
     const top = await firstTop(on);
+    const phoneAt = () => on.evaluate(() => document.querySelector('.ib-lbody')!.scrollTop);
     const settled = async (hold: () => Promise<void>) => {
       await on.evaluate(() => void (document.querySelector('.ib-lbody')!.scrollTop = 6_000));
       await rest(on);
@@ -640,9 +675,12 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
       await finger(on, 'touchstart');
       await leave(on, above);
       held((await topIn(on, id)) - y);
+      const at = await phoneAt();
       await hold();
       await rest(on);
       held((await topIn(on, id)) - y);
+      // Written once the touch is over, and it was heard.
+      expect(await phoneAt()).toBeLessThan(at - 50);
       expect(await firstTop(on)).toBeCloseTo(top, 0);
     };
     await settled(() => finger(on, 'touchend'));
@@ -663,7 +701,6 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
       const rows = [...document.querySelectorAll('.ib-lbody .ib-group [data-item]')];
       return rows[rows.findIndex((row) => row.getAttribute('data-item') === id) + 1]!.getAttribute('data-item')!;
     }, id);
-    const phoneAt = () => on.evaluate(() => document.querySelector('.ib-lbody')!.scrollTop);
     await finger(on, 'touchstart');
     await leave(on, [...above, id]);
     await rest(on);
@@ -677,11 +714,45 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
     await finger(on, 'touchend');
     await rest(on);
     held((await topIn(on, next)) - y);
+    expect(await phoneAt()).toBeLessThan(at - 50);
     expect(await firstTop(on)).toBeCloseTo(top, 0);
     expect(errors).toEqual([]);
   } finally {
     await phone.close();
   }
+});
+
+test('threads leaving above a moving list write no scroll position until it rests', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  const { above } = await around(page);
+  const moved = body().evaluate(async (el) => {
+    const w = window as unknown as { __still?: boolean };
+    w.__still = false;
+    const written: number[] = [];
+    let steps = 0;
+    let last = el.scrollTop;
+    let when = performance.now();
+    while (!w.__still) {
+      // A frame that comes late is a rest to the list, and it may write.
+      if (Math.abs(el.scrollTop - last) > 0.01 && performance.now() - when < 100) written.push(el.scrollTop - last);
+      el.scrollTop += 3;
+      last = el.scrollTop;
+      when = performance.now();
+      steps++;
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+    return { written, steps, end: last };
+  });
+  await leave(page, above);
+  await page.waitForTimeout(100);
+  await page.evaluate(() => void ((window as unknown as { __still: boolean }).__still = true));
+  const { written, steps, end } = await moved;
+  expect(steps).toBeGreaterThan(5);
+  expect(written).toEqual([]);
+  await rested();
+  expect(await scrolled()).toBeLessThan(end - 50);
 });
 
 test('a change while the list bounces past its top leaves it at its top', async () => {
@@ -740,7 +811,12 @@ test('random steps: never a blank, never more than a few screens, and the row be
       return row ? { id: row.getAttribute('data-row')!, top: row.getBoundingClientRect().top - box.top } : null;
     });
   const topOf = (id: string) => body().evaluate((el, id) => (el.querySelector(`[data-row="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top, id);
-  const ALL = ['scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end'];
+  const ALL = ['scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end', 'keys', 'rush'];
+  const keys = async (much: number) => {
+    const key = ['PageDown', 'PageUp', 'Space', 'Shift+Space', 'PageDown', 'PageUp', 'End', 'Home'][Math.floor(random() * 8)]!;
+    for (let i = Math.ceil(random() * much); i > 0; i--) await page.keyboard.press(key);
+    return key;
+  };
   const done: Record<string, number> = {};
   const trail: string[] = [];
   try {
@@ -748,7 +824,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
     await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
     await rested();
     for (let step = 0; step < 100; step++) {
-      let does = ['scroll', 'scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end'][Math.floor(random() * 10)]!;
+      let does = ['scroll', 'scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end', 'keys', 'keys', 'rush', 'rush'][Math.floor(random() * 14)]!;
       // After 60, only what chance left out.
       if (step >= 60) {
         const left = ALL.find((one) => !done[one]);
@@ -758,7 +834,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
       const share = random();
       await page.evaluate(() => void ((window as unknown as { __frames: unknown[] }).__frames.length = 0));
       let from = await reading();
-      const at = `${step} ${does}, seed ${seed}, after ${trail.slice(-5).join(', ')}`;
+      const at = `${step} ${does}, seed ${seed}, after ${trail.slice(-12).join(', ')}`;
       let holds = false;
       if (does === 'scroll') await body().evaluate((el, share) => void (el.scrollTop = el.clientHeight + share * (el.scrollHeight - 3 * el.clientHeight)), share);
       else if (does === 'news') {
@@ -825,14 +901,39 @@ test('random steps: never a blank, never more than a few screens, and the row be
         await rested();
         // One-line rows make the list shorter: at an end of it the row cannot stay.
         holds = inView && (await body().evaluate((el) => el.scrollTop > 0 && el.scrollTop < el.scrollHeight - el.clientHeight - 1));
-      } else await page.setViewportSize({ width: 1300 + Math.round(share * 600), height: 1000 });
+      } else if (does === 'keys') {
+        await focusList();
+        trail.push(await keys(20));
+      } else if (does === 'rush') {
+        // Nothing waits for the one before.
+        await focusList();
+        const box = (await body().boundingBox())!;
+        await page.mouse.move(box.x + 80, box.y + box.height / 2);
+        const sent: Promise<unknown>[] = [];
+        for (let i = 0; i < 8; i++) {
+          const next = ['key', 'key', 'key', 'wheel', 'jump', 'news', 'wide'][Math.floor(random() * 7)]!;
+          const by = random();
+          if (next === 'key') trail.push(await keys(4));
+          else trail.push(next);
+          if (next === 'wheel') await page.mouse.wheel(0, Math.round((by - 0.5) * 6_000));
+          else if (next === 'jump') await body().evaluate((el, by) => void (el.scrollTop = by * el.scrollHeight), by);
+          else if (next === 'news') sent.push(agent.send({ project_path: project, subject: `Fresh update ${step}.${i}`, body: 'Finished. Nothing to answer.' }));
+          else if (next === 'wide') await page.setViewportSize({ width: 1300 + Math.round(by * 600), height: 1000 });
+          await page.waitForTimeout(Math.floor(random() * 60));
+        }
+        await Promise.all(sent);
+        await page.waitForTimeout(600);
+      } else {
+        await page.setViewportSize({ width: 1300 + Math.round(share * 600), height: 1000 });
+        holds = await body().evaluate((el) => el.scrollTop > 0 && el.scrollTop < el.scrollHeight - 2 * el.clientHeight);
+      }
       done[does] = (done[does] ?? 0) + 1;
       trail.push(does);
       await rested();
       const seen = await frames();
       expect(seen.length, at).toBeGreaterThan(0);
       expect(seen.filter((f) => f.blank), at).toEqual([]);
-      expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(MOST_DRAWN);
+      expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(done.keys || done.rush ? MOST_AHEAD_DRAWN : MOST_DRAWN);
       const tops = seen.map((f) => Math.round(f.top)).filter((top, i, all) => top !== all[i - 1]);
       let off = holds && from ? (await topOf(from.id)) - from.top : 0;
       // At the very top the 50 px bar goes and 44 px of new row come in: the list cannot scroll past its top for the rest.
