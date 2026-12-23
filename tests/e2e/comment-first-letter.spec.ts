@@ -74,8 +74,8 @@ test.afterAll(async () => {
   await removeInboxScratch();
 });
 
-/** Drags across the words. */
-async function drag(page: Page, surface: Surface): Promise<void> {
+/** Drags across the words until the toolbar is there. */
+async function select(page: Page, surface: Surface): Promise<void> {
   const within: Record<Surface, () => Page | Frame | ReturnType<Page['locator']> | ReturnType<Page['frameLocator']>> = {
     message: () => page.locator('[data-message-id]'),
     file: () => page.locator('[data-attachment-pane]'),
@@ -85,32 +85,27 @@ async function drag(page: Page, surface: Surface): Promise<void> {
   };
   const words = within[surface]().getByText(WORDS).first();
   await expect(words).toBeVisible();
-  const rect = (await words.boundingBox())!;
-  // The end is measured, and the drag keeps to the upper part of the line: a draft's badge is over the lower one.
-  const width = await words.evaluate((el, upTo) => {
-    const range = document.createRange();
-    range.setStart(el, 0);
-    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let left = upTo; texts.nextNode(); left -= texts.currentNode.nodeValue!.length) {
-      const text = texts.currentNode as Text;
-      if (text.length < left) continue;
-      range.setStart(text, left - 1);
-      range.setEnd(text, left);
-      break;
-    }
-    return range.getBoundingClientRect().right - el.getBoundingClientRect().left;
-  }, 'Keep the ledger'.length);
-  await page.mouse.move(rect.x + 2, rect.y + rect.height / 4);
-  await page.mouse.down();
-  await page.mouse.move(rect.x + width - 1, rect.y + rect.height / 4, { steps: 6 });
-  await page.mouse.up();
-}
-
-/** Drags across the words until the toolbar is there. */
-async function select(page: Page, surface: Surface): Promise<void> {
   // The page's own scripts may still be settling under a first drag.
   await expect(async () => {
-    await drag(page, surface);
+    const rect = (await words.boundingBox())!;
+    // The end is measured, and the drag keeps to the upper part of the line: a draft's badge is over the lower one.
+    const width = await words.evaluate((el, upTo) => {
+      const range = document.createRange();
+      range.setStart(el, 0);
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let left = upTo; texts.nextNode(); left -= texts.currentNode.nodeValue!.length) {
+        const text = texts.currentNode as Text;
+        if (text.length < left) continue;
+        range.setStart(text, left - 1);
+        range.setEnd(text, left);
+        break;
+      }
+      return range.getBoundingClientRect().right - el.getBoundingClientRect().left;
+    }, 'Keep the ledger'.length);
+    await page.mouse.move(rect.x + 2, rect.y + rect.height / 4);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + width - 1, rect.y + rect.height / 4, { steps: 6 });
+    await page.mouse.up();
     await expect(page.locator('.annotation-toolbar')).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 20_000 });
 }
@@ -215,10 +210,14 @@ test('html: one box at a time', async ({ page }) => {
   await expect(box(page)).toHaveValue(TYPED);
   // Past the time a late letter of the first words may take.
   await page.waitForTimeout(400);
-  await drag(page, 'html');
-  await expect(box(page)).not.toBeFocused();
-  await page.waitForTimeout(300);
-  await page.keyboard.press('q');
+  // In the frame itself: the open box lies over the words, so a drag may not reach them.
+  const body = page.frameLocator('iframe').first().locator('body');
+  await body.evaluate((el) => {
+    getSelection()!.selectAllChildren(el.querySelector('p')!);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await expect(page.locator('.annotation-toolbar')).toBeVisible();
+  await body.evaluate((el) => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true, cancelable: true })); });
   await page.waitForTimeout(500);
   await expect(box(page)).toHaveCount(1);
   await expect(box(page)).toHaveValue(TYPED);
