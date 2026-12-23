@@ -86,9 +86,9 @@ export class TagConnection {
     }
   }
 
-  /** `slash`: what became of the message's slash command, as the Claude Code mod says it. */
-  async deliver(id: string, slash?: { name: string; ran: boolean }): Promise<number> {
-    return (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(slash ? { slash } : {}) })).status;
+  /** `slash`: what became of the message's slash command, as the Claude Code mod says it. `old`: a Plannotator from before commands. */
+  async deliver(id: string, slash?: { name: string; ran: boolean }, old = false): Promise<number> {
+    return (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(old ? {} : { commands: true }), ...(slash ? { slash } : {}) })).status;
   }
 
   async stop(): Promise<void> {

@@ -1053,8 +1053,7 @@ export function GeneralUpdateRow({
  * Settings → About (design of record `.product/approved/inbox-settings-tabs/`):
  * the version with its status, Check now, Update now when a release is
  * available, the update switches (with whether Claude Code and Pi sessions
- * reload an update by themselves, config.json `autoReload`, and whether slash
- * commands run from the Inbox, `inboxCommands`), and where things
+ * reload an update by themselves, config.json `autoReload`), and where things
  * are on this computer.
  */
 export function AboutBlock({
@@ -1088,7 +1087,7 @@ export function AboutBlock({
   checking: boolean;
   error: string | null;
   onCheckNow: () => void;
-  onToggle: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean; inbox_commands?: boolean }) => void;
+  onToggle: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean }) => void;
   /** The sidebar's update state: Update now while a release is available, ready or failed. */
   update?: InboxHealth['update'];
   onUpdate?: () => void;
@@ -1108,7 +1107,6 @@ export function AboutBlock({
   const checks = switches?.update_check;
   const auto = switches?.auto_update;
   const reload = switches?.auto_reload;
-  const commands = switches?.inbox_commands;
   const autoSupported = details?.auto_update.supported ?? false;
   const available = update?.version ?? (latest && newerThan(latest.version, version) ? latest.version : null);
   const updateLabel = update?.state === 'ready' ? 'Restart to update' : update?.state === 'failed' ? 'Update failed…' : 'Update now';
@@ -1245,25 +1243,6 @@ export function AboutBlock({
                 aria-labelledby="ib-upd-reload"
                 disabled={!reload}
                 onClick={() => onToggle({ auto_reload: !(reload?.on ?? true) })}
-              />
-            </span>
-          </div>
-          <div className="ib-prow">
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-upd-commands">
-                Run slash commands from the Inbox
-              </span>
-              <span className="ib-desc">A message that starts with /name runs that skill or command in a Claude Code session on this computer. Reaches sessions you start after you turn it on.</span>
-            </span>
-            <span className="ib-ctl">
-              <button
-                type="button"
-                role="switch"
-                className="ib-sw"
-                aria-checked={commands?.on ?? false}
-                aria-labelledby="ib-upd-commands"
-                disabled={!commands}
-                onClick={() => onToggle({ inbox_commands: !(commands?.on ?? false) })}
               />
             </span>
           </div>

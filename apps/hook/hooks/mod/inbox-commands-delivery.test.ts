@@ -50,7 +50,7 @@ async function world(options: { runs?: boolean } = {}) {
   mkdirSync(project, { recursive: true })
   mkdirSync(home, { recursive: true })
   const dataDir = join(root, 'data')
-  const server = await startInboxServer({ dataDir, binaryPath: null })
+  const server = await startInboxServer({ dataDir, binaryPath: null, slashCommands: true })
   servers.push(server)
   const client = new Client({ name: 'mod-commands-test', version: '1.0.0' })
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)))
@@ -108,7 +108,7 @@ const wakeOf = async (session: ClaudeSession, id: string) => {
 async function linkedTo(server: InboxServer) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-mod-commands-far-')))
   roots.push(root)
-  const far = await startInboxServer({ dataDir: join(root, 'data'), binaryPath: null })
+  const far = await startInboxServer({ dataDir: join(root, 'data'), binaryPath: null, slashCommands: true })
   servers.push(far)
   const base = `http://127.0.0.1:${server.port}`
   const origin = `http://127.0.0.1:${far.port}`

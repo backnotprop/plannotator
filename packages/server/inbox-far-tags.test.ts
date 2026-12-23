@@ -259,6 +259,25 @@ describe("the wake, on the agent's own computer", () => {
     expect(JSON.stringify(held.at(-1)!.body).length).toBeLessThan(OUTBOX_MAX_BODY_BYTES);
   });
 
+  // Catches: a linked computer on an older Plannotator, or a command too long to go with its words, saying nothing: the
+  // person reads "Delivered" and waits for a skill that never ran.
+  test("the thread says a command did not run there", async () => {
+    const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
+    const { far, store, asked } = studio([laptop.link]);
+    await far.rows(asked.thread_id, null, new Set());
+    const tag = far.targets([{ session: FAR, machine: LAPTOP }], () => [])[0]!;
+    const after = (key: string, words: string, body: object) => {
+      const { reply } = store.sendReply(asked.id, { idempotency_key: key, words, tags: [tag], pressed: true });
+      far.onPersonMessage(reply);
+      far.delivered(LAPTOP, { reply_id: reply.id, session: FAR, ...body });
+      return store.message(reply.id)!.tags![0]!.delivery!.slash;
+    };
+    expect(after("k1", "/grill-me the plan", {})).toEqual({ name: "grill-me", ran: false });
+    expect(after("k2", "/grill-me the plan", { commands: true })).toBeUndefined();
+    expect(after("k3", `/grill-me ${"a long log ".repeat(14_000)}`, { commands: true })).toEqual({ name: "grill-me", ran: false });
+    expect(after("k4", "The plan is fine.", {})).toBeUndefined();
+  });
+
   test("a restart keeps what waits", () => {
     const dir = temp("laptop-restart");
     const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };

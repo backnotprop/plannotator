@@ -26,7 +26,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_SESSION_ID_PATTERN, inboxHostName, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { OUTBOX_MAX_BODY_BYTES, type OutboxEntry } from "./inbox-outbox";
-import { slashOutcome } from "./inbox-person-words";
+import { slashOutcomeOf } from "./inbox-person-words";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
 
@@ -360,7 +360,12 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     const { host } = asSession(machine, message, body.session);
     // A hand-off's notice to the former owner is delivered by its own id (`<reply>-stop`).
     const id = body.id === `${message.id}-stop` ? body.id : message.id;
-    const reply = store.recordDelivery(id, { host: host ?? "agent", session: body.session as string, slash: slashOutcome(body.slash) });
+    // Its command, when the wake went without it: too big to hold with it.
+    const session = body.session as string;
+    const command = id === message.id ? deps.commandFor(message, session, false) : null;
+    const left = !!command?.slash && !commandFor(message, session, false).slash;
+    const slash = command ? slashOutcomeOf(left ? { ...body, commands: false } : body, host, command) : undefined;
+    const reply = store.recordDelivery(id, { host: host ?? "agent", session, slash });
     return { ok: true, delivered: true, reply_id: reply.id };
   };
 

@@ -136,7 +136,7 @@ import {
   type InboxToolInfo,
 } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
-import { commandStartsWake, InboxSlashCommands, withoutEscape } from './inbox-commands'
+import { commandStartsWake, InboxSlashCommands } from './inbox-commands'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
@@ -2707,7 +2707,7 @@ export class InboxLink {
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
     const owed = this.options.owedSentence?.() ?? null
-    const text = inboxWakeTogetherText(slash ? [commandStartsWake(command, slash)] : this.host.runCommand ? group.map(withoutEscape) : group)
+    const text = inboxWakeTogetherText(slash ? [commandStartsWake(command, slash)] : group)
     const words = reminder ? `${text}\n\n${reminder.text}` : text
     const wake = owed ? `${owed.text}\n\n${words}` : words
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
@@ -2993,7 +2993,7 @@ export class InboxLink {
     // With the ids this conversation continues: an item taken for one of them is recorded for it even when the Inbox no
     // longer has this session standing in for it (it restarted, or another session stands in now). An older Inbox ignores it.
     const continues = this.lastContinues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...this.lastContinues] } : {}
-    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...(slash ? { slash } : {}), ...continues })
+    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...(slash ? { slash } : {}), ...(this.host.runCommand ? { commands: true } : {}), ...continues })
     if (!response) return
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {

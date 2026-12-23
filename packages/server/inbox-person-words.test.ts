@@ -32,14 +32,15 @@ const OTHER = "cc-other";
 const ASK = "Which page first?\n\n:::question\nWhich?\n- [ ] Red\n- [ ] Blue\n:::";
 const WORDS = "/grill-me the plan for the pricing page";
 
-async function world({ ask = "Which page first?", ...options }: { ask?: string; setAsideDelayMs?: number; phones?: boolean } = {}) {
+async function world({ ask = "Which page first?", ...options }: { ask?: string; setAsideDelayMs?: number; phones?: boolean; slashCommands?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-person-words-")));
   roots.push(root);
   const project = join(root, "harbor");
   const other = join(root, "docs");
   mkdirSync(project, { recursive: true });
   mkdirSync(other, { recursive: true });
-  let server = await startInboxServer({ dataDir: join(root, "data"), ...options });
+  const start = { slashCommands: true, ...options };
+  let server = await startInboxServer({ dataDir: join(root, "data"), ...start });
   servers.push(server);
   const client = new Client({ name: "inbox-person-words-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
@@ -74,7 +75,7 @@ async function world({ ask = "Which page first?", ...options }: { ask?: string; 
   const blue = () => ({ key: asked.questions[0]!.key, revision: 0, answer: { v: 1, key: asked.questions[0]!.key, kind: "single", prompt: "Which?", selected: ["Blue"] } });
   const restart = async () => {
     server.stop();
-    server = await startInboxServer({ dataDir: join(root, "data"), ...options });
+    server = await startInboxServer({ dataDir: join(root, "data"), ...start });
     servers.push(server);
     base = `http://127.0.0.1:${server.port}`;
   };
@@ -99,6 +100,25 @@ test("a plain local call that starts with a command runs nothing: it is words, o
     expect(command.body).toContain(WORDS);
     expect(command.slash).toBeUndefined();
   }
+});
+
+// Catches: a message running a command for someone who never turned it on.
+test("switched off, a command is words, and `//name` keeps both slashes", async () => {
+  const w = await world({ slashCommands: false });
+  const ids = [await w.reply(WORDS), await w.reply(`/${WORDS}`)];
+  const [one, two] = (await w.poll(OWNER)).filter((c) => ids.some(({ id }) => id === c.id));
+  expect([one!.slash, two!.slash]).toEqual([undefined, undefined]);
+  expect([one!.body.includes(WORDS), two!.body.includes(`/${WORDS}`)]).toEqual([true, true]);
+});
+
+// Catches: `//name` running the command, or reaching Claude with both slashes.
+test("`//name` is the words `/name`, never a command", async () => {
+  const w = await world();
+  const sent = await w.reply(`/${WORDS}`);
+  const command = (await w.poll(OWNER)).find((c) => c.id === sent.id)!;
+  expect(command.slash).toBeUndefined();
+  expect(command.body).toContain(WORDS);
+  expect(command.body).not.toContain(`/${WORDS}`);
 });
 
 // Catches: the person's phone or their other computer unable to run a command, or a program there that calls the same

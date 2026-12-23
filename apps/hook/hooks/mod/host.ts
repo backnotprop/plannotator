@@ -148,8 +148,7 @@ export interface Host {
    * through the Inbox (inbox-commands.ts): run once the session is idle, as if
    * typed. Rejects when the engine refused it. Called at the end of the turn
    * that announced it, never inside `prompt.submit` (the engine refuses it
-   * there). Optional: without it (or with `inboxCommands` off) the words go in
-   * as words.
+   * there). Optional: without it the words go in as words.
    */
   runCommand?(command: string, args: string): Promise<unknown>
   /** Claude Code's own version (`$.session.version()`'s `base`); null when unknown. Optional. */

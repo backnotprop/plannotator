@@ -538,6 +538,24 @@ test.skipIf(!hasDom)('Capabilities has no Bro mode row; Prompts has how agents w
   }
 });
 
+// Catches: `/name` running for someone who never turned it on, or the switch not saving.
+test.skipIf(!hasDom)('Capabilities: Run /commands from the Inbox is off by default; its switch saves config.json inboxCommands both ways', async () => {
+  const el = await renderApp('#settings/capabilities');
+  const row = () => switchNamed(el, 'Run /commands from the Inbox');
+  await until(() => row() !== null, 'the switch');
+  expect(row()!.getAttribute('aria-checked')).toBe('false');
+  try {
+    for (const on of [true, false]) {
+      act(() => row()!.click());
+      await until(() => readConfig(current!).inboxCommands === on, `config.json inboxCommands ${on}`);
+      await until(() => row()!.getAttribute('aria-checked') === String(on), `the switch ${on}`);
+    }
+  } finally {
+    const { inboxCommands: _commands, ...rest } = readConfig(current!);
+    writeFileSync(join(current!.dataDir, 'config.json'), JSON.stringify(rest));
+  }
+});
+
 test.skipIf(!hasDom)('Capabilities → Experimental: Float reply drafts is off by default; its switch saves config.json inboxFloatDrafts both ways', async () => {
   const el = await renderApp('#settings/capabilities');
   await until(() => switchNamed(el, 'Float reply drafts') !== null, 'the Float reply drafts switch');

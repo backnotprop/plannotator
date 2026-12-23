@@ -9,7 +9,7 @@
  */
 
 import type { Host } from './host'
-import { inboxWakeCommand, type InboxReplyCommand, type InboxSlash } from './inbox-contract'
+import type { InboxReplyCommand, InboxSlash } from './inbox-contract'
 
 /** Command sources an Inbox message may run: skills, plugin commands, the person's own commands. Never built-ins or MCP prompts. */
 const ALLOWED_SOURCES: readonly string[] = ['plugin', 'user']
@@ -112,15 +112,6 @@ export class InboxSlashCommands {
 function isRunnable(name: string, listed: readonly ListedCommand[]): boolean {
   const named = listed.filter((command) => command.name === name)
   return !named.some(isBuiltin) && named.some((command) => ALLOWED_SOURCES.includes(command.source))
-}
-
-/** `//name` at the head of the words, after the message they quote. */
-const ESCAPED_RE = /^((?:>[^\n]*\n)*\n?)\/(?=\/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s|$))/
-
-/** `//name …`, the person's way to write `/name …` to the agent as words where commands run: one slash of it goes. */
-export function withoutEscape(command: InboxReplyCommand): InboxReplyCommand {
-  const wake = inboxWakeCommand(command)
-  return ESCAPED_RE.test(wake.body) ? { ...wake, body: wake.body.replace(ESCAPED_RE, '$1') } : command
 }
 
 /** The command's wake: a one-line note in place of the person's words, then whatever else came with them. */

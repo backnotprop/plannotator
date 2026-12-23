@@ -99,6 +99,7 @@ test('the thread says a command started, and that one did not run, on the newest
     return ((await sent.json()) as { reply: { id: string } }).reply.id;
   };
 
+  expect((await fetch(`${url}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify({ serverSession: world.serverSession, slash_commands: { on: true } }) })).status).toBe(200);
   const first = await reply('r1', '/grill-me the release plan');
   expect(await main!.deliver(first)).toBe(200);
   await page.goto(`${url}#thread=${asked.thread_id}`);

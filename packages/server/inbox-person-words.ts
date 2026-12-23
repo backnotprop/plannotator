@@ -1,20 +1,26 @@
 import { splitPullThreadDetails, type InboxMessage, type InboxSlashOutcome } from "@plannotator/core/inbox-types";
+import { inboxSlashOf } from "@plannotator/core/inbox-slash";
 import { splitInboxSkillsBlock, withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { listsInboxSkill } from "./inbox-routine-grants";
-
-/** `/name args`: the name, then everything after it (later lines included). */
-const SLASH_RE = /^\/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?:\s+([\s\S]*))?$/;
 
 /** What a session says became of the command (`InboxDelivery.slash`), in a `delivered` report; undefined when it says none. */
 export function slashOutcome(value: unknown): InboxSlashOutcome | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { name, ran } = value as Record<string, unknown>;
-  return typeof name === "string" && name.length <= 200 && SLASH_RE.test(`/${name}`) && !/\s/.test(name) && typeof ran === "boolean" ? { name, ran } : undefined;
+  return typeof name === "string" && name.length <= 200 && inboxSlashOf(`/${name}`)?.name === name && typeof ran === "boolean" ? { name, ran } : undefined;
 }
 
-/** The Inbox's own commands (thread/shipCommand.ts, ask/sideCommand.tsx), read in any case as the window reads them. */
-const INBOX_COMMANDS = ["ship", "side", "btw"];
+/**
+ * What became of a message's command, from a session's `delivered` report. A Claude Code session on a Plannotator from
+ * before commands (it does not say `commands`) got the words: its command did not run.
+ */
+export function slashOutcomeOf(body: Record<string, unknown>, host: string | null, command: InboxReplyCommand): InboxSlashOutcome | undefined {
+  return slashOutcome(body.slash) ?? (command.slash && body.commands !== true && host === "claude-code" ? { name: command.slash.name, ran: false } : undefined);
+}
+
+/** `//name …`: the person's way to write `/name …` to the agent as words. */
+const ESCAPED_RE = /^\/\/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s|$)/;
 
 /** The person's own words, apart from everything the Send and the Inbox add; "" when they did not send them by a press of their own. */
 function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
@@ -35,10 +41,14 @@ function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
  */
 export function withSlash(reply: InboxMessage, command: InboxReplyCommand): InboxReplyCommand {
   const words = personWords(reply, command);
-  const [, name, args = ""] = SLASH_RE.exec(words) ?? [];
-  if (!name) return command;
-  // The Inbox's own names win over a skill that shares them.
-  if (INBOX_COMMANDS.includes(name.toLowerCase()) || listsInboxSkill(splitInboxSkillsBlock(reply.body)?.block ?? "", name)) return command;
+  if (ESCAPED_RE.test(words)) {
+    const body = `\n\n${command.body}\n\n`.replace(`\n\n${words}\n\n`, () => `\n\n${words.slice(1)}\n\n`);
+    return { ...command, body: body.slice(2, -2) };
+  }
+  const slash = inboxSlashOf(words);
+  // An Inbox skill the message lists wins over a command that shares its name.
+  if (!slash || listsInboxSkill(splitInboxSkillsBlock(reply.body)?.block ?? "", slash.name)) return command;
+  const { name, args } = slash;
   // Without the still-open sentence, as the wake leaves it out. The words are paragraphs of their own there.
   const wake = `\n\n${inboxWakeCommand(command).body}\n\n`;
   const at = wake.indexOf(`\n\n${words}\n\n`);
