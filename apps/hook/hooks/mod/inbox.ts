@@ -2342,7 +2342,9 @@ export class InboxLink {
     }
     if (!group.some((one) => one.command.id === command.id)) return false
     const now = await this.host.now()
-    for (const { command: { id } } of group) {
+    for (const { command: { id, slash } } of group) {
+      // The process that held its slash command is gone: a late turn runs nothing after it.
+      if (slash) this.slashOutcomes.set(id, { name: slash.name, ran: false })
       await this.host.writeFile(`${this.claimDir(id)}/by`, this.options.instanceId)
       this.pending.delete(id)
       this.settled.add(id)
@@ -2792,7 +2794,11 @@ export class InboxLink {
         if (wake.submitting) continue
         const kept = wake.group.filter(({ command: { id } }) => handedOut.has(id) && (this.settled.has(id) || !wake.claimed))
         for (const one of wake.group) if (!kept.includes(one) && !this.settled.has(one.command.id)) this.held.delete(one.command.id)
-        for (const one of wake.group) if (!kept.includes(one)) this.slashCommands.forget(one.command.id)
+        for (const one of wake.group) {
+          if (kept.includes(one)) continue
+          this.slashCommands.forget(one.command.id)
+          this.slashOutcomes.delete(one.command.id)
+        }
         this.keepTaken(wake, kept)
       }
       for (const command of commands) {
@@ -2933,6 +2939,8 @@ export class InboxLink {
       for (const id of ids) await this.release(id)
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
+    // What an earlier hand-over of it said (it never ran) is not this one's outcome.
+    if (slash) this.slashOutcomes.delete(command.id)
     if (slash) this.slashCommands.hold(command.id, slash)
     // Not a command this session may run: words, and the thread says it did not run.
     else if (this.host.runCommand) for (const one of group) if (one.slash) this.slashOutcomes.set(one.id, { name: one.slash.name, ran: false })
