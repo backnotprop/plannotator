@@ -500,6 +500,8 @@ export class PlannotatorMod {
       ...(session.inboxWake === false ? { wake: false } : {}),
       ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
       turns: this.turns,
+      // onTurnStart tells every main turn's words and whether it is the mod's own: a wake is delivered once its turn starts.
+      turnStarts: true,
       ...(this.autoReload ? { reload: this.autoReload } : {}),
       ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
       ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
@@ -2112,10 +2114,11 @@ export class PlannotatorMod {
     // Auto reload does not wait for subagents either.
     if (agentId) return
     this.host.debug(`turn.start ${turnId}: ${JSON.stringify(text.slice(0, 160))}`)
-    this.inbox?.onMainTurnStart(turnId, text)
+    const drop = this.turns.onTurnStart(turnId, text)
+    // A taken Inbox wake is delivered by its turn: one of the mod's own (inbox-taken-wake.ts).
+    this.inbox?.onMainTurnStart({ turnId, text, ours: this.turns.isOwnPlainTurn(turnId) })
     this.autoReload?.onInputMoved()
     this.inputMoved()
-    const drop = this.turns.onTurnStart(turnId, text)
     if (drop) await this.host.abortTurn(drop).catch(() => undefined)
     this.pushBridgeStatus()
   }

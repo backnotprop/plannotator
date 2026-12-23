@@ -283,8 +283,7 @@ const FACE = '.ib-mrow[data-thread-id], .ib-rw[data-row]';
 
 function faceOf(target: EventTarget | null, body: HTMLElement): HTMLElement | null {
   const face = target instanceof Element ? target.closest<HTMLElement>(FACE) : null;
-  const group = face?.parentElement;
-  return face && group?.classList.contains('ib-group') && group.parentElement === body ? face : null;
+  return face?.closest('.ib-group')?.parentElement === body ? face : null;
 }
 
 const idOf = (face: HTMLElement) => face.getAttribute('data-thread-id') ?? face.getAttribute('data-row') ?? '';

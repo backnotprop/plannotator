@@ -6,7 +6,8 @@
  * person can no longer approve after a Mark read; a gated file over 8 MB that changed can never be approved (the
  * listing named it by its stat); a verdict on a version a newer one replaced reads as a store error; a file the agent
  * named in two spellings is attached twice; a file in the trash, or one the agent took back, keeps the thread waiting;
- * a file that waits opens folded away in a long thread.
+ * a file that waits opens folded away in a long thread; an open window keeps saying a message waits, or that it does
+ * not, after a record of another message changed it.
  *
  * A real store in a temp data dir, driven through sendAgentMessage and the store's reply; no Inbox server, no network.
  */
@@ -20,6 +21,8 @@ import { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks"
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAttachmentState, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { applyRecord, type HeldThread } from "../inbox/data/apply/record";
+import { InboxByteChunks, inboxEventPayload, inboxEventPayloadParts } from "./inbox-event-payload";
 import { sendAgentMessage, type InboxMcpContext } from "./inbox-mcp";
 import { approvalReadLines, approvalSendLine, checkedAttachmentVerdict, listingHash, withApprovalStates } from "./inbox-attachment-approval";
 
@@ -183,4 +186,73 @@ test("a read message whose file waits stays open in a long thread, and folds onc
   expect(folds()).toBe(false);
   await w.send({ reply_to: first.id, supersedes: [asked.id] });
   expect(folds()).toBe(true);
+});
+
+test("an open window hears each change of which messages wait, also when another message's record made it", async () => {
+  const w = world();
+  const first = await w.send({ approval: "docs/spec.md" });
+  const thread = first.threadId;
+  const waitsOf = (messages: readonly { id: string; approval_waits?: true }[]) => messages.filter((m) => m.approval_waits).map((m) => m.id);
+  const read = () => w.store.windowThread(thread)!;
+  const now = () => ({ serverSession: "s", cursor: w.store.cursor(), thread: read() }) as HeldThread;
+  // One window open from the start, and one opened just before each step.
+  const windows = { open: now(), opened: now() };
+  w.store.subscribe((line) => {
+    for (const name of ["open", "opened"] as const) {
+      const out = applyRecord(windows[name], JSON.parse(JSON.stringify(inboxEventPayload(w.store, line))));
+      if (out.kind === "applied") windows[name] = out.model;
+      else if (out.kind === "reread") windows[name] = now();
+    }
+  });
+  const seen: Record<string, string[]> = {};
+  const wrong: string[] = [];
+  const after = (what: string) => {
+    seen[what] = waitsOf(read().messages);
+    for (const name of ["open", "opened"] as const) if (JSON.stringify(waitsOf(windows[name].thread.messages)) !== JSON.stringify(seen[what])) wrong.push(`${name}: ${what}`);
+    windows.opened = now();
+  };
+  const book = new InboxArtifactMarkBook(w.store);
+
+  book.set(thread, first.file.id, { trashed: true }, { kind: "person" });
+  after("trashed");
+  book.set(thread, first.file.id, { trashed: false }, { kind: "person" });
+  after("restored");
+  w.store.markRead(thread, true);
+  after("marked read");
+  w.store.markRead(thread, false);
+  after("marked unread");
+  const second = await w.send({ approval: "docs/spec.md", reply_to: first.id });
+  after("a newer version");
+  w.verdict(second.id, second.file.id, sha(SPEC));
+  after("approved");
+  const third = await w.send({ approval: "docs/spec.md", reply_to: first.id });
+  after("a version after the approval");
+  await w.send({ reply_to: first.id, supersedes: [third.id] });
+  after("taken back by the agent");
+  const fourth = await w.send({ approval: "docs/spec.md", reply_to: first.id });
+  w.store.sendReply(fourth.id, { words: "Please change it.", questions: [], idempotency_key: "back", attachment_verdict: { attachment_id: fourth.file.id, sha256: sha(SPEC), verdict: "changes_requested" } } as never);
+  after("sent back");
+  const fifth = await w.send({ approval: "docs/spec.md", reply_to: first.id });
+  after("a version after that");
+
+  expect(wrong).toEqual([]);
+  expect(seen).toEqual({
+    trashed: [],
+    restored: [first.id],
+    "marked read": [],
+    "marked unread": [first.id],
+    "a newer version": [second.id],
+    approved: [],
+    "a version after the approval": [third.id],
+    "taken back by the agent": [],
+    "sent back": [],
+    "a version after that": [fifth.id],
+  });
+  // A catch-up sends the lines as stored: the same text.
+  for (const line of w.store.eachChangeSince(0, true)) {
+    const chunks = new InboxByteChunks();
+    for (const piece of inboxEventPayloadParts(w.store, line)) chunks.add(piece);
+    const payload = JSON.parse(new TextDecoder().decode(chunks.take()));
+    if (payload.kind === "message") expect(payload.approval_waits).toEqual([fifth.id]);
+  }
 });

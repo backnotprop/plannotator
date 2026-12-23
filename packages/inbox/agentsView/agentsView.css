@@ -32,10 +32,8 @@
 .pn-inbox .ib-ag[data-agent-ended] .ib-agh > .am-btn { top: 8px; }
 
 /* A thread under its agent: one line, under the name. The wrapper keeps the row's hover action and its swipe. */
-.pn-inbox .ib-ag > .ib-rw, .pn-inbox .ib-agband > .ib-rw { margin-left: 56px; }
-.pn-inbox .ib-agband > .ib-rw { margin-left: 0; }
-/* A row off screen is skipped (inbox.css): its estimate is a line's. */
-.pn-inbox .ib-lbody > .ib-group > .ib-rw:has(> .ib-lrow) { contain-intrinsic-size: auto none auto 34px; }
+.pn-inbox .ib-ag .ib-rw, .pn-inbox .ib-agband .ib-rw { margin-left: 56px; }
+.pn-inbox .ib-agband .ib-rw { margin-left: 0; }
 .pn-inbox .ib-lrow { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 34px; padding: 0 8px; border-radius: 8px; text-align: left; font-size: var(--ib-fs-14, 14px); color: var(--foreground); }
 .pn-inbox .ib-lrow-t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in oklch, var(--foreground) 82%, transparent); }
 .pn-inbox .ib-lrow .ib-key { flex: 1 1 auto; min-width: 0; }
@@ -77,10 +75,9 @@
   .pn-inbox .ib-ag[data-agent-ended] .ib-agh-b { min-height: 62px; padding-top: 10px; padding-bottom: 4px; }
   .pn-inbox .ib-ag[data-agent-ended] .ib-agh > .am-btn { top: 9px; }
   .pn-inbox .ib-agh-b:active { background: color-mix(in oklch, var(--muted) 50%, transparent); }
-  .pn-inbox .ib-ag > .ib-rw { margin-left: 72px; margin-right: 8px; }
-  .pn-inbox .ib-agband > .ib-rw { margin: 0 8px; }
+  .pn-inbox .ib-ag .ib-rw { margin-left: 72px; margin-right: 8px; }
+  .pn-inbox .ib-agband .ib-rw { margin: 0 8px; }
   .pn-inbox .ib-lrow { height: 44px; }
-  .pn-inbox .ib-lbody > .ib-group > .ib-rw:has(> .ib-lrow) { contain-intrinsic-size: auto none auto 44px; }
   .pn-inbox .ib-lrow:active { background: color-mix(in oklch, var(--muted) 50%, transparent); }
   .pn-inbox .ib-lrow.ib-u .ib-t { color: var(--primary); font-weight: 550; }
   .pn-inbox .ib-agmore { width: calc(100% - 80px); height: 44px; margin-left: 72px; }

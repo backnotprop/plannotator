@@ -87,7 +87,7 @@ describe('Inbox off in one Claude Code session', () => {
     link.start()
     await ticks(host, 3)
     link.onForeignPrompt({ originKind: 'composer' })
-    link.onMainTurnStart('turn-1', '')
+    link.onMainTurnStart()
     await ticks(host, 6)
     expect(delivered(host)).toEqual([])
     link.dispose()

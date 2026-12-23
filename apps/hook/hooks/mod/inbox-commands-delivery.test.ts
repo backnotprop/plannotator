@@ -377,7 +377,7 @@ describe('next to replies for a subagent', () => {
     await ticks(12)
     const submits = host.submits.map(String)
     submits.forEach((text, n) => {
-      link.onMainTurnStart(`turn-${n}`, text)
+      link.onMainTurnStart({ turnId: `turn-${n}`, text, ours: true })
       link.onMainTurnComplete(`turn-${n}`, false)
     })
     await ticks(1)

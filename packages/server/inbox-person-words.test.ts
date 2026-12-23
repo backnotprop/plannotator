@@ -5,7 +5,7 @@
  * command's arguments.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -16,6 +16,7 @@ import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
 import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { inboxThreadMentionWords } from "@plannotator/core/inbox-thread-mention";
+import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { walkthroughMessage } from "../inbox/compose/reviewBox";
 import { startInboxServer, type InboxServer } from "./inbox";
 
@@ -191,6 +192,22 @@ test("a message the Inbox sends again runs no command: its words go in as words"
   const again = (await w.poll(OWNER)).find((c) => c.id === id)!;
   expect(again.body).toContain(WORDS);
   expect(again.slash).toBeUndefined();
+});
+
+// Catches: Try again on a command Claude Code took and never ran sending it as words, or on one that ran running it again.
+test("Try again sends a command that never ran as a command, and one that ran not at all", async () => {
+  const w = await world();
+  const { id } = await w.reply(WORDS);
+  const claim = inboxClaimDirs(w.server.store.dir, id, OWNER)[0]!;
+  mkdirSync(claim, { recursive: true });
+  writeFileSync(join(claim, "by"), "process-1");
+  writeFileSync(join(claim, "no_turn"), "1 0");
+  await w.post(`/api/inbox/messages/${id}/send-now`, {});
+  expect(existsSync(claim)).toBe(false);
+  expect((await w.poll(OWNER)).find((c) => c.id === id)!.slash).toEqual(SLASH);
+  w.server.store.recordDelivery(id, { host: "claude-code", session: OWNER, slash: { name: "grill-me", ran: true } });
+  await w.post(`/api/inbox/messages/${id}/send-now`, {});
+  expect((await w.poll(OWNER)).map((c) => c.id)).not.toContain(id);
 });
 
 // Catches: a program moving the person's waiting command to a session of its choice, which then runs it.

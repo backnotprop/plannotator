@@ -2796,6 +2796,12 @@ export interface InboxMessageWire extends InboxMessage {
   /** A file of it waits for the person's approval, on `GET /api/inbox/threads/:id` only: it never opens folded. Absent from an older Inbox. */
   approval_waits?: true;
   /**
+   * On a person's message, on `GET /api/inbox/threads/:id` only: the sessions whose Claude Code took it and never ran
+   * it (not delivered, with Try again). Not while the thread's last message still waits for that session: that one's
+   * line speaks for both. It never opens folded. Absent when none, and from an older Inbox.
+   */
+  no_turn?: string[];
+  /**
    * On a person's reply, on `GET /api/inbox/threads/:id` only: how many of
    * the person's annotations (on attached files or a guided review's diffs)
    * that reply carried. Absent from an older Inbox.
