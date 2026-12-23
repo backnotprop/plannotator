@@ -60,6 +60,10 @@ function seedWorld(dataDir: string): string[] {
 
 /** What a held row may be off by: WebKit scrolls in whole pixels, a row's height has fractions. */
 const HELD_PX = 1.5;
+const held = (off: number, at?: string) => {
+  if (Math.abs(off) > 1) console.log(`HELD ${off.toFixed(3)} px at ${at ?? test.info().title}`);
+  expect(Math.abs(off), at).toBeLessThanOrEqual(HELD_PX);
+};
 
 /** Far more than the view (22 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
@@ -389,7 +393,7 @@ for (const by of ['click', 'Enter'] as const) {
     }
     await expect(page.locator(`section.ib-pane[data-thread-id="${id}"]`)).toHaveCount(1);
     await rested();
-    expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(HELD_PX);
+    held((await topIn(page, id)) - top);
   });
 }
 
@@ -445,10 +449,10 @@ test('at the very end, threads leaving above a resting finger move no row, thoug
   await expect(line).toHaveCount(1);
   await rested();
   expect(await body().evaluate((el) => el.scrollTop)).toBe(at);
-  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(HELD_PX);
+  held((await topIn(page, id)) - top);
   await finger(page, 'touchend');
   await rested();
-  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(HELD_PX);
+  held((await topIn(page, id)) - top);
 });
 
 test('on a phone, threads leaving above a finger move no row and leave no hole at the top', async ({ browser }) => {
@@ -468,10 +472,10 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
       expect(above).toHaveLength(3);
       await finger(on, 'touchstart');
       await leave(on, above);
-      expect(Math.abs((await topIn(on, id)) - y)).toBeLessThanOrEqual(HELD_PX);
+      held((await topIn(on, id)) - y);
       await hold();
       await rest(on);
-      expect(Math.abs((await topIn(on, id)) - y)).toBeLessThanOrEqual(HELD_PX);
+      held((await topIn(on, id)) - y);
       expect(await firstTop(on)).toBeCloseTo(top, 0);
     };
     await settled(() => finger(on, 'touchend'));
@@ -502,10 +506,10 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
     await leave(on, (await around(on)).above);
     await rest(on);
     expect(await scrolled()).toBe(at);
-    expect(Math.abs((await topIn(on, next)) - y)).toBeLessThanOrEqual(HELD_PX);
+    held((await topIn(on, next)) - y);
     await finger(on, 'touchend');
     await rest(on);
-    expect(Math.abs((await topIn(on, next)) - y)).toBeLessThanOrEqual(HELD_PX);
+    held((await topIn(on, next)) - y);
     expect(await firstTop(on)).toBeCloseTo(top, 0);
     expect(errors).toEqual([]);
   } finally {
@@ -666,7 +670,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
       let off = holds && from ? (await topOf(from.id)) - from.top : 0;
       // At the very top the 50 px bar goes and 44 px of new row come in: the list cannot scroll past its top for the rest.
       if (does === 'show' && tops.at(-1) === 0 && off < 0 && off > -7) off = 0;
-      expect(Math.abs(off), `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`).toBeLessThanOrEqual(HELD_PX);
+      held(off, `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`);
     }
     for (const does of ALL) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
   } finally {
