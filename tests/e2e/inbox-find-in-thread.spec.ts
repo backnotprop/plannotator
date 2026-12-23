@@ -1,6 +1,6 @@
 /**
  * Search in the open thread, against the compiled binary: the count over the whole thread, a hit inside a folded message
- * opened and marked, back to the same place when closed, a thread on a linked computer in both directions, an older
+ * opened and marked, back to the same place when closed, a thread on a linked computer, an older
  * computer that ignores the thread (what is loaded is searched), a phone, and what typing costs in 1,000 messages.
  *
  * Pictures and numbers.json land in .local/proof/find-in-thread. Build the binary first (see inbox.spec.ts).
@@ -267,7 +267,19 @@ test('1,000 messages: typing never waits for the search', async () => {
       tasks.observe({ type: 'longtask' });
       w.watch = [keys, tasks];
     });
+    const plainScrollMs: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      plainScrollMs.push(await page.evaluate(async () => {
+        const start = performance.now();
+        document.querySelector('.ib-pbody')!.scrollTop += 2500;
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return Math.round(performance.now() - start);
+      }));
+      await page.waitForTimeout(150);
+    }
     await page.getByRole('button', { name: 'Search this thread' }).click();
+    await page.waitForTimeout(400);
+    const opened = await page.evaluate(() => performance.now());
     await page.keyboard.type('harbour', { delay: 90 });
     const typed = await page.evaluate(() => performance.now());
     await expect(count(page)).toHaveText(/ of 100$/);
@@ -299,8 +311,8 @@ test('1,000 messages: typing never waits for the search', async () => {
       return { keys: w.keys, tasks: w.tasks };
     });
     numbers[name] = {
-      keysOver16ms: seen.keys, longTasksWhileTyping: seen.tasks.filter(({ at }) => at < typed), longTasksAfter: seen.tasks.filter(({ at }) => at >= typed),
-      wordToCountMs, stepMs: steps, drawn: await page.locator('[data-message-article]').count(),
+      keysOver16ms: seen.keys, longTasksOpening: seen.tasks.filter(({ at }) => at < opened), longTasksWhileTyping: seen.tasks.filter(({ at }) => at >= opened && at < typed), longTasksAfter: seen.tasks.filter(({ at }) => at >= typed),
+      wordToCountMs, plainScrollMs, stepMs: steps, drawn: await page.locator('[data-message-article]').count(),
     };
     await field(page).press('Escape');
   };
@@ -317,7 +329,7 @@ test('1,000 messages: typing never waits for the search', async () => {
   }
   numbers.serverMs = took;
   const keys = (numbers.allOpen as { longTasksWhileTyping: { ms: number }[] }).longTasksWhileTyping;
-  expect(Math.max(0, ...keys.map(({ ms }) => ms))).toBeLessThan(100);
+  expect(Math.max(0, ...keys.map(({ ms }) => ms))).toBeLessThan(60);
 });
 
 test('a recording', async ({ browser }) => {

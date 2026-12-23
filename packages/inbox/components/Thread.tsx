@@ -4275,7 +4275,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
 
   const worker = useContext(WorkerHeader), titleFace = !phone /* a phone's bar draws none: its buttons keep their room */, bare = titleFace && !coordinatorChat && !worker;
   const find = useThreadFind({ thread, bodyRef, launchOn: promptsOn, unfold, stopHold, loadHistory, folds: [foldRef, setFoldState], earlier: [hiddenEarlier, earlierShownIn, setEarlierShownIn] }, { offered: !one && !artifactsOn && !questionsOnly.on, phone, tab: !!worker });
-  const headSig = [phone, find.open, artifactsOn, artifactsButton, artifactCount, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|'), headRef = useThreadHeadFit(headSig, phone, !!worker);
+  const headSig = [phone, artifactsOn, artifactsButton, artifactCount, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|'), headRef = useThreadHeadFit(headSig, phone, !!worker);
 
   /** What a message's body draws from (parts/MessageBodyView.tsx); `only`: one question's card (the questions view). */
   const bodyData = (message: InboxMessageWire, name: string, only?: string): MessageBodyData => {
