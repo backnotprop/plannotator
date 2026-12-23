@@ -441,6 +441,18 @@ test.skipIf(!hasDom)('the window losing the front rests the icons but not a mark
     // One that arrives meanwhile rests too, and coming back plays the same loops on.
     const [arrived] = handSidebar(['pi']) as [HTMLElement];
     expect(running(arrived)).toEqual([]);
+    motion.setAgentFaceArt(Object.fromEntries(motion.AGENT_FACES.filter((f) => f !== 'agent').map((f) => [f, '<img class="am-art" alt="">'])) as Parameters<typeof motion.setAgentFaceArt>[0]);
+    // A face changed meanwhile shows at once: a paused swap would leave the old one up until the person is back.
+    const shown = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.am-card > .am-face')].filter((f) => !f.hidden).length;
+    motion.showAgentFace(arrived, 'glass');
+    expect(arrived.dataset.face).toBe('glass');
+    expect(shown(arrived)).toBe(1);
+    front('focus', true);
+    // One under way as the window loses the front plays to its end, never stopped half turned.
+    motion.showAgentFace(arrived, 'agent');
+    expect(shown(arrived)).toBe(2);
+    front('blur', false);
+    expect(running(arrived).some((an) => an.options.iterations !== Infinity)).toBe(true);
     front('focus', true);
     expect(loops(icon)[0]).toBe(initial[0]);
     expect(running(icon).length).toBeGreaterThan(0);

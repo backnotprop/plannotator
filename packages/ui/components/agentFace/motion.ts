@@ -842,6 +842,8 @@ function syncMotion(icon: Icon, off: boolean): void {
   icon.off = off;
   icon.el.toggleAttribute('data-off', off);
   for (const an of icon.anims) {
+    // A resting icon may be in view: a swap of faces under way ends, so it never stops half turned.
+    if (off && icon.swap.includes(an)) continue;
     if (off) an.pause();
     else an.play();
   }
@@ -1305,7 +1307,8 @@ function showFace(icon: Icon, to: AgentFace, withMotion: boolean): void {
     icon.swap.push(an);
     return an;
   };
-  if (!withMotion || typeof Element.prototype.animate !== 'function') {
+  // At rest the swap would wait on its first frame, the old face still showing.
+  if (!withMotion || icon.off || typeof Element.prototype.animate !== 'function') {
     done();
     return;
   }
