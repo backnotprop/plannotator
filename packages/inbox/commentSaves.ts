@@ -20,15 +20,15 @@ export function annotationBody(annotation: object) {
 
 /**
  * How one write ended: the record the server answered with, or a refusal or no answer (`on`: the message, file,
- * thread or comment it was for; `id`: the comment's, when the request names it).
+ * thread or comment it was for; `id`: the comment's, when the request names it; `kept`: unsavedComments.ts made it).
  */
-export type CommentWrite = { kind: 'answered'; record: InboxAnnotationRecord } | { kind: 'failed'; remove: boolean; on: string; id: string | null };
+export type CommentWrite = { kind: 'answered'; record: InboxAnnotationRecord } | { kind: 'failed'; remove: boolean; on: string; id: string | null; kept?: true };
 
 const inFlight = new Set<Promise<CommentWrite>>();
 const watchers = new Set<CommentWrite[]>();
 
 /** Track one write; it resolves (or rejects) as `write` does. */
-export function trackCommentWrite<T extends { annotation: InboxAnnotationRecord }>(write: Promise<T>, how: { on: string; id?: unknown; remove?: boolean; annotation?: { diagramAnchor?: unknown; text?: unknown } }): Promise<T> {
+export function trackCommentWrite<T extends { annotation: InboxAnnotationRecord }>(write: Promise<T>, how: { on: string; id?: unknown; remove?: boolean; kept?: boolean; annotation?: { diagramAnchor?: unknown; text?: unknown } }): Promise<T> {
   const anchor = parseDiagramAnchor(how.annotation?.diagramAnchor);
   if (anchor?.family === 'plannotator-diagram') {
     // Confirm the exact part and edit before showing the pin as saved.
@@ -52,7 +52,7 @@ export function trackCommentWrite<T extends { annotation: InboxAnnotationRecord 
   const ended: Promise<CommentWrite> = write
     .then(
       (answer): CommentWrite => ({ kind: 'answered', record: answer.annotation }),
-      (): CommentWrite => ({ kind: 'failed', remove: how.remove === true, on: how.on, id: typeof how.id === 'string' ? how.id : null }),
+      (): CommentWrite => ({ kind: 'failed', remove: how.remove === true, on: how.on, id: typeof how.id === 'string' ? how.id : null, ...(how.kept ? { kept: true as const } : {}) }),
     )
     .then((outcome) => {
       inFlight.delete(ended);

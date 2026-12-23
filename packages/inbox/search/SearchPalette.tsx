@@ -681,7 +681,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
     return first ? [group, ...found] : [...found, group];
   }, [answered, expanded, actions]);
   const options = useMemo(() => groups.flatMap((g) => g.options), [groups]);
-  const optionsKey = answered?.key ?? '';
+  // The answer that ends the wait for the index has the same key as the one that said so, and is new rows all the same.
+  const optionsKey = answered ? `${answered.key}${answered.model.indexing ? ' indexing' : ''}` : '';
   optionsRef.current = options;
   hlRef.current = hl;
   // The highlight snaps to the first row when the rows change (a new answer), never while arrowing.

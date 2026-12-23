@@ -1,16 +1,16 @@
 /**
- * A code fence's highlighted markup, made away from the page: the core of the Inbox's highlight worker
- * (`codeHighlight.worker.ts`), kept free of worker globals so a test runs it as it is.
+ * A code fence's highlighted markup, made away from the page: the core of the highlight worker
+ * (`fence.worker.ts`), kept free of worker globals so a test runs it as it is.
  *
  * It must give the page's own characters (`highlightToHtml` in @plannotator/ui/utils/codeHighlight), so it
  * runs what the page runs: Shiki's core with its JavaScript regex engine (the page's Pierre highlighter is a
  * Shiki highlighter on that engine), `shiki` pinned in package.json to the version @pierre/diffs resolves
- * (codeHighlightWorker.test.ts fails when they part), the grammars and themes the page already resolved (sent
+ * (fenceWorker.test.ts fails when they part), the grammars and themes the page already resolved (sent
  * with the requests), and ui's markup builder (`themedLinesToHtml`) over the tokens.
  */
-import { createHighlighterCore, type LanguageRegistration, type ThemeRegistrationResolved } from 'shiki/core';
+import { createHighlighterCore, type HighlighterCore, type LanguageRegistration, type ThemeRegistrationResolved } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
-import { themedLinesToHtml } from '@plannotator/ui/utils/codeHighlightHtml';
+import { themedLinesToHtml, tokenizeInFull } from '@plannotator/ui/utils/codeHighlightHtml';
 
 /** A grammar as Pierre resolves it: its name and the registrations it needs (itself and what it embeds). */
 export interface FenceLanguage {
@@ -34,6 +34,9 @@ export interface FenceMarkupReply {
   html: string | null;
 }
 
+const tokens = (shiki: HighlighterCore, { code, lang, theme }: FenceMarkupRequest) =>
+  tokenizeInFull((tokenizeTimeLimit) => shiki.codeToTokens(code, { lang, theme, tokenizeTimeLimit }).tokens);
+
 export function createFenceMarkup(): (request: FenceMarkupRequest) => Promise<FenceMarkupReply> {
   const highlighter = createHighlighterCore({ themes: [], langs: [], engine: createJavaScriptRegexEngine() });
   const langs = new Set<string>();
@@ -56,11 +59,10 @@ export function createFenceMarkup(): (request: FenceMarkupRequest) => Promise<Fe
       // differently from every later one (Chromium does not). The page has drawn fences before; this realm
       // has not, so its first fence in each grammar is made twice and the second is kept.
       if (!warm.has(request.lang)) {
-        shiki.codeToTokens(request.code, { lang: request.lang, theme: request.theme });
+        tokens(shiki, request);
         warm.add(request.lang);
       }
-      const { tokens } = shiki.codeToTokens(request.code, { lang: request.lang, theme: request.theme });
-      return { id: request.id, html: themedLinesToHtml(tokens, request.code) };
+      return { id: request.id, html: themedLinesToHtml(tokens(shiki, request), request.code) };
     } catch {
       return { id: request.id, html: null };
     }
