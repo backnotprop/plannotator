@@ -66,7 +66,7 @@ test("a question on this computer, and one on a linked computer, each reach the 
     expect((await post(`${at(studio.port)}/api/inbox/machines/link`, { link: offered.link, address: at(laptop.port), back: at(studio.port) })).status).toBe(201);
 
     const phone = `${at(studio.port)}/api/inbox/web-push`;
-    expect((await post(phone, { subscription: { endpoint: `${at(laptop.port)}/api/inbox/restart`, keys } })).status).toBe(400);
+    expect((await post(phone, { subscription: { endpoint: `${at(laptop.port)}/api/inbox/restart`, keys } })).status).toBe(422);
     const { key } = (await (await post(phone, {})).json()) as Json;
     expect(Buffer.from(key, "base64url").length).toBe(65);
     expect(((await (await post(phone, { subscription: { endpoint: "https://web.push.apple.com/phone", keys } })).json()) as Json).notify_reach.phones).toBe(1);
