@@ -373,6 +373,67 @@ describe("decision mode on a linked computer's thread", () => {
     }
   }, 180_000);
 
+  test("a file's verdict held with its comment: the comment lands first and goes with it; a comment refused there keeps its verdict from going", async () => {
+    const dataStudio = dataDir("studio-verdict");
+    const dataLaptop = dataDir("laptop-verdict");
+    const studio = await start(dataStudio);
+    let laptop = await start(dataLaptop);
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const state = async () => ((await get(studio.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === laptopId)?.state;
+      await waitFor("Laptop on Studio", async () => (await state()) === "online", 15_000);
+
+      const client = new Client({ name: "inbox-decisions-linked-test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${at(laptop.port)}/mcp`)));
+      clients.push(client);
+      const project = join(root, "harbor-verdict");
+      mkdirSync(project, { recursive: true });
+      const gated = async (name: string) => {
+        writeFileSync(join(project, name), "# Billing retry\n\nFour tries.\n");
+        const sent = await client.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_verdict", agent_host: "claude-code", body: "The spec is ready.", approval: name } });
+        expect(sent.isError).toBeFalsy();
+        const { message_id, attachments } = sent.structuredContent as { message_id: string; attachments: { id: string }[] };
+        return { message: message_id, file: attachments[0]!.id, sha256: laptop.store.message(message_id)!.attachments![0]!.sent_sha256 };
+      };
+      const [good, bad] = [await gated("spec.md"), await gated("plan.md")];
+      const comment = (file: string, id: string, text: string) => ({ attachment_id: file, version: "current", annotation: { id, type: "COMMENT", originalText: "Four tries", text, blockId: "b1", startOffset: 0, endOffset: 10, createdA: 0 } });
+      // The second file's comment is sent from Laptop's own window; Studio still has it as waiting.
+      expect((await press(laptop.port, "/api/inbox/annotations", comment(bad.file, "ann_bad", "Make it five"))).status).toBe(200);
+      expect((await press(laptop.port, `/api/inbox/messages/${bad.message}/reply`, { words: "One note.", questions: [], annotation_ids: ["ann_bad"] })).status).toBe(200);
+      const people = (of: { message: string }) => laptop.store.threadMessageIds(laptop.store.message(of.message)!.thread_id).map((id) => laptop.store.message(id)!).filter((m) => m.author.kind === "person");
+      expect(people(bad)).toHaveLength(1);
+
+      const seen = async (of: typeof good) => (await get(studio.port, `/api/inbox/m/${laptopId}/threads/${laptop.store.message(of.message)!.thread_id}`)).cursor as number;
+      const [goodSeen, badSeen] = [await seen(good), await seen(bad)];
+      laptop.stop();
+      await waitFor("Laptop offline on Studio", async () => (await state()) === "offline", 30_000);
+      const far = `/api/inbox/m/${laptopId}`;
+      const hold = async (path: string, body: Json) => {
+        const answered = await press(studio.port, `${far}${path}`, body);
+        expect(answered.status).toBe(202);
+        return ((await answered.json()) as Json).outbox.key as string;
+      };
+      const verdict = (of: typeof good, id: string, seen_through_seq: number) => hold(`/messages/${of.message}/reply`, { words: "I am asking for changes.", questions: [], seen_through_seq, feedback: "Make it six", annotation_ids: [id], attachment_verdict: { attachment_id: of.file, sha256: of.sha256, verdict: "changes_requested" } });
+      const refused = [await hold("/annotations", comment(bad.file, "ann_bad", "Make it six")), await verdict(bad, "ann_bad", badSeen)];
+      await hold("/annotations", comment(good.file, "ann_good", "Make it six"));
+      await verdict(good, "ann_good", goodSeen);
+
+      laptop = await start(dataLaptop);
+      await waitFor("Studio's outbox settled", async () => ((await get(studio.port, "/api/inbox/outbox")).waiting as Json[]).length === 0, 45_000);
+      const notices = (await get(studio.port, "/api/inbox/outbox")).notices as Json[];
+      expect(notices.map((n) => [n.key, n.notice.kind, n.answer?.code]).sort()).toEqual(refused.map((key) => [key, "refused", "annotation_closed"]).sort());
+      expect(people(bad)).toHaveLength(1);
+      expect(people(good)).toHaveLength(1);
+      expect(laptop.store.message(good.message)!.attachments).toHaveLength(1);
+      expect(JSON.stringify(people(good)[0])).toContain("Make it six");
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 180_000);
+
   test("a phone never reaches the routes a linked computer's window uses for decision mode", async () => {
     const { doorRouteOf } = await import("./inbox-devices");
     expect(doorRouteOf("GET", "decisions", false)).toBeNull();
