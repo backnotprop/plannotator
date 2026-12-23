@@ -119,7 +119,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const linked = await fetch(`${here.url}/api/inbox/machines/link`, { method: 'POST', body: JSON.stringify({ link: offer.link, address: other.url, back: here.url }) });
   expect(linked.status).toBe(201);
   await expect.poll(async () => JSON.stringify(await json(`${here.url}/api/inbox/threads?machines=1`)).includes(far.thread), { timeout: 20_000 }).toBe(true);
-  context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark' });
+  context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', permissions: ['notifications'] });
   await dress(context);
   page = await context.newPage();
 });
@@ -133,11 +133,11 @@ test.afterAll(async () => {
 
 test('today: the open thread', async () => {
   await open(page, checkout.thread);
-  await shot(page, process.env.FIND_TODAY ? '1-today' : '1b-closed');
+  await shot(page, process.env.PLANNOTATOR_E2E_TODAY ? '1-today' : '1b-closed');
 });
 
 test('counts the whole thread, opens the folded message, marks the word, and goes back when closed', async () => {
-  test.skip(!!process.env.FIND_TODAY);
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
   await open(page, checkout.thread);
   const before = await scrollTop(page);
   const folded = await page.locator('[data-message-article][data-folded]').count();
@@ -182,7 +182,7 @@ test('counts the whole thread, opens the folded message, marks the word, and goe
 });
 
 test('a click in the message found keeps the person there; the agent’s name is no match; nothing found says so', async () => {
-  test.skip(!!process.env.FIND_TODAY);
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
   await open(page, checkout.thread);
   await page.getByRole('button', { name: 'Search this thread' }).click();
   await field(page).fill('checkout_v2');
@@ -204,7 +204,7 @@ test('a click in the message found keeps the person there; the agent’s name is
 });
 
 test('a thread on a linked computer reads the same, and an older one is searched in what is loaded', async () => {
-  test.skip(!!process.env.FIND_TODAY);
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
   await page.goto(here.url);
   await page.locator(`.ib-lbody [data-thread-id="${far.thread}"]`).click();
   await expect(page.locator('.ib-pbody [data-message-article]').first()).toBeVisible();
@@ -234,8 +234,8 @@ test('a thread on a linked computer reads the same, and an older one is searched
 });
 
 test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ browser }) => {
-  test.skip(!!process.env.FIND_TODAY);
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'dark', permissions: ['notifications'] });
   await dress(phone);
   const p = await phone.newPage();
   await open(p, checkout.thread);
@@ -257,7 +257,7 @@ test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ bro
 });
 
 test('1,000 messages: typing never waits for the search', async () => {
-  test.skip(!!process.env.FIND_TODAY);
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
   test.setTimeout(240_000);
   const measure = async (name: string) => {
     await page.evaluate(() => {
@@ -314,8 +314,8 @@ test('1,000 messages: typing never waits for the search', async () => {
 });
 
 test('a recording', async ({ browser }) => {
-  test.skip(!!process.env.FIND_TODAY);
-  const film = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', recordVideo: { dir: join(proof, 'film'), size: WIDE } });
+  test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
+  const film = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', permissions: ['notifications'], recordVideo: { dir: join(proof, 'film'), size: WIDE } });
   await dress(film);
   const p = await film.newPage();
   await open(p, checkout.thread);

@@ -592,7 +592,7 @@
 
 **Search in the open thread** (issue #5827, server half from PR #6054; `packages/inbox/find/`, proof `tests/e2e/inbox-find-in-thread.spec.ts`). The browser's own Cmd+F misses what a long thread folds or has not loaded. The magnifier before ⋯ becomes a field in its place, so nothing below the bar moves; a bar under 760 px gives the field its whole width; a phone and a coordinator's tab open it from ⋯, and the tab's field floats over its messages.
 - `GET /api/inbox/search?thread=` on the Inbox that owns the thread answers `hits`, every matching message oldest first (its text and its questions, not its author's name). An answer without `thread` (an older linked Inbox searched everything), or none, falls back to the messages loaded, read in 6 ms slices.
-- It counts messages, not words. It starts at the first hit from where the person reads, else the last above it; the count shows at once, the thread moves once typing rests (260 ms). Enter and Shift+Enter step, round the ends.
+- It counts messages, not words. It starts at a hit in the view, else the first below it, else the last above; the count shows at once, the thread moves once typing rests (260 ms). Enter and Shift+Enter step, round the ends.
 - A folded hit opens. Closing (✕, Escape in the field) folds it again and puts the scroll back, unless the person clicked or typed in the thread since the last step: then it stays.
 - The words are marked with the CSS Custom Highlight API, only in messages near the view. The field's keys are its own state: the pane does not draw again while someone types.
 - No shortcut opens it (the owner's yes is needed for one).

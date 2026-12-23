@@ -21,10 +21,11 @@ test('the owner’s hits are taken as they are; an older Inbox’s answer for ev
   expect((await findInThread('t', '"rollout starts"', loaded, signal())).ids).toEqual(['a']);
 });
 
-test('a search starts at the first hit from where the person reads, else at the last above', () => {
-  const order = new Map(['a', 'b', 'c', 'd'].map((id, i) => [id, i]));
-  expect(nearestHit(['a', 'c'], order, 'b')).toBe('c');
-  expect(nearestHit(['a', 'b'], order, 'd')).toBe('b');
-  expect(nearestHit(['unread', 'a'], order, 'a')).toBe('a');
-  expect(nearestHit([], order, 'a')).toBeNull();
+test('a search starts at a hit in the view, else the first below it, else the last above', () => {
+  const order = new Map(['a', 'b', 'c', 'd', 'e'].map((id, i) => [id, i]));
+  expect(nearestHit(['b', 'e'], order, ['a', 'd', 'e'])).toBe('e');
+  expect(nearestHit(['a', 'd'], order, ['b', 'c'])).toBe('d');
+  expect(nearestHit(['a', 'b'], order, ['c', 'd'])).toBe('b');
+  expect(nearestHit(['unread', 'b'], order, ['a'])).toBe('b');
+  expect(nearestHit([], order, ['a'])).toBeNull();
 });

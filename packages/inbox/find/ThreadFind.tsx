@@ -7,7 +7,7 @@ import { shownFeed } from '../coordinator/floatingFoot';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
 import { isComposingKey } from '../shortcuts/guards';
-import { topVisibleMessage } from '../thread/helpers';
+import { inView } from '../thread/helpers';
 import { capturePlace, landingBlock, restorePlace, type ThreadPlace } from '../threadPlace';
 import { findInThread, type Found } from './findInThread';
 import { markFinds, type FindMarks } from './findMarks';
@@ -37,10 +37,16 @@ const WHOLE_BELOW = 760;
 /** Kept clear of the view's edges, for the bar that floats there. */
 const EDGE = 56;
 
-/** The hit to start on: the first from where the person was reading, else the last above it. */
-export function nearestHit(ids: readonly string[], order: ReadonlyMap<string, number>, from: string | null): string | null {
-  const at = from === null ? 0 : (order.get(from) ?? 0);
-  return ids.find((id) => (order.get(id) ?? -1) >= at) ?? ids[ids.length - 1] ?? null;
+/** The messages in the view, first to last. */
+function inTheView(body: HTMLElement | null): string[] {
+  if (!body) return [];
+  return [...body.querySelectorAll<HTMLElement>('[data-message-article]')].filter((article) => inView(body, article)).map((article) => article.dataset.messageArticle!);
+}
+
+/** The hit to start on: one in the view already, else the first below it, else the last above. */
+export function nearestHit(ids: readonly string[], order: ReadonlyMap<string, number>, seen: readonly string[]): string | null {
+  const below = order.get(seen[seen.length - 1] ?? '') ?? 0;
+  return ids.find((id) => seen.includes(id)) ?? ids.find((id) => (order.get(id) ?? -1) >= below) ?? ids[ids.length - 1] ?? null;
 }
 
 export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane; floating?: boolean; onClose: () => void }) {
@@ -56,7 +62,8 @@ export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane
   const origin = useRef<{ place: ThreadPlace | null; refold: () => void } | null>(null);
   /** They clicked or typed in the thread since the last jump: closing leaves them there. */
   const stayed = useRef(false);
-  const from = useRef<string | null>(null);
+  /** The messages in view as the search opened, then the hit stepped to. */
+  const from = useRef<readonly string[]>([]);
   const waiting = useRef<string | null>(null);
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const q = words.trim();
@@ -76,7 +83,7 @@ export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane
 
   useLayoutEffect(() => {
     fieldRef.current?.focus({ preventScroll: true });
-    from.current = topVisibleMessage(live.current.bodyRef.current);
+    from.current = inTheView(live.current.bodyRef.current);
     const head = barRef.current?.parentElement;
     if (!head || floating) return;
     const fit = () => head.toggleAttribute('data-find-whole', head.clientWidth < WHOLE_BELOW);
@@ -174,7 +181,7 @@ export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane
     if (ids.length === 0) return;
     // Enter before the thread has moved goes to the hit the count already names.
     const id = soon.current && at ? at : ids[(Math.max(n, 0) + by + ids.length) % ids.length]!;
-    from.current = id;
+    from.current = [id];
     go(id);
   };
   const close = () => {
