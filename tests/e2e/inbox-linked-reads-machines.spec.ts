@@ -437,7 +437,7 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
       await expect(pane.getByText(news)).toHaveCount(0);
     } finally {
       release();
-      await page.unroute(threadRead);
+      await page.unrouteAll({ behavior: 'wait' });
     }
     await expect(pane.getByText(news)).toBeVisible();
     await expect(noon.locator('input')).toBeChecked();
