@@ -95,14 +95,25 @@ interface SignInWait {
 
 /**
  * The turn its login's limit refused, kept in the launch's folder until a turn answers it (`limit-refused.json`): its
- * messages, and the line that gave them. No line: they are in the conversation.
+ * messages, and the line that gave them (`ids`: those it has the words of). No line: they are in the conversation.
  */
 interface Refused {
   items: string[];
-  line?: { uuid: string; text: string };
+  line?: { uuid: string; text: string; ids: string[] };
+  /** The session had no turn before it: there may be no conversation to resume. */
+  first?: true;
+  /** It was begun anew for that; the next start resumes it, so neither can fail for good. */
+  begun?: true;
 }
 /** Longer than any window of a plan: a time further off is not one. */
 const LIMIT_MAX_MS = 32 * 24 * 60 * 60_000;
+/** Refused this soon after the time it was to have room again: the clocks differ, and it is that time, not the next day's. */
+const LIMIT_JUST_PAST_MS = 10 * 60_000;
+/** When the limit ends: as the stream said it (`end`, ms), else its words with a time zone in them; null: not said. */
+export function limitEndOf(end: number | null, text: string, at: number): string | null {
+  if (end === null) return claudeLimitClock(text, at - LIMIT_JUST_PAST_MS, true);
+  return end > at - LIMIT_JUST_PAST_MS && end - at < LIMIT_MAX_MS ? new Date(end).toISOString() : null;
+}
 /**
  * Whether a session's conversation has a message, by its line's uuid or the messages' ids in it: `in`, `out`, or `none`
  * (no such conversation). Only messages count: Claude Code notes what is queued there too.
@@ -142,6 +153,7 @@ interface Left {
   items: string[];
   signInTries?: number;
   said?: Refused["line"];
+  begins?: true;
 }
 
 /** A turn's line on its way to Claude Code, until it says it has it. It takes a `uuid` once, so the line can go again. */
@@ -201,10 +213,12 @@ interface ClaudeProcess {
   unanswered?: string[];
   /** The line its turn began with, when it was the messages' own words. */
   said?: Refused["line"];
+  /** Its session has had no answered turn yet. */
+  begins?: true;
   /** When the limit its login is on ends (ms), as the stream said it; null: not said, or on none. */
   limitEnd: number | null;
   /** A message its login's limit refused that the conversation doesn't have: it goes in with the next line. */
-  lost?: Required<Refused>;
+  lost?: NonNullable<Refused["line"]>;
   stderr: string;
   ended: Promise<number>;
 }
@@ -361,7 +375,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
 
   /** It outlives this Inbox: the next one hears its output again from here (`takeUp`), its cards and steps the same ones. */
   const keepTurn = (p: ClaudeProcess) =>
-    p.child.keep?.(p.lines, { since: p.turn!.since, queued: p.queued, run: p.run, mode: p.mode, taken: p.taken, tookId: p.tookId, tookAt: p.tookAt, sending: p.sending, items: p.items, ...(p.signInTries ? { signInTries: p.signInTries } : {}), ...(p.said ? { said: p.said } : {}) } satisfies Left);
+    p.child.keep?.(p.lines, { since: p.turn!.since, queued: p.queued, run: p.run, mode: p.mode, taken: p.taken, tookId: p.tookId, tookAt: p.tookAt, sending: p.sending, items: p.items, ...(p.signInTries ? { signInTries: p.signInTries } : {}), ...(p.said ? { said: p.said } : {}), ...(p.begins ? { begins: p.begins } : {}) } satisfies Left);
   const turnBegins = (p: ClaudeProcess) => {
     if (p.turn) return;
     p.turn = { since: Date.now() };
@@ -515,14 +529,14 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
         if (limit && p.items.length > 0) {
           const kept = refusedOf(p.launchId);
           // Refused again as it went on: what the conversation lacks is still the first line.
-          if (p.said || !kept || !p.items.every((id) => kept.items.includes(id))) writeAgentFileAtomic(refusedFile(p.launchId), JSON.stringify({ items: p.items, ...(p.said ? { line: p.said } : {}) } satisfies Refused), 0o600);
+          if (p.said || !kept || !p.items.every((id) => kept.items.includes(id))) writeAgentFileAtomic(refusedFile(p.launchId), JSON.stringify({ items: p.items, ...(p.said ? { line: p.said } : {}), ...(p.begins ? { first: true } : {}) } satisfies Refused), 0o600);
         }
         turnEnds(p);
-        const end = p.limitEnd !== null && p.limitEnd > at && p.limitEnd - at < LIMIT_MAX_MS ? new Date(p.limitEnd).toISOString() : null;
-        p.failed = { key, text, at, ...(limit ? { limit: true, item: p.items.length > 0 ? p.tookId : null, resets_at: end ?? claudeLimitClock(text, at, true) } : {}) };
+        p.failed = { key, text, at, ...(limit ? { limit: true, item: p.items.length > 0 ? p.tookId : null, resets_at: limitEndOf(p.limitEnd, text, at) } : {}) };
       } else {
         delete p.signInTries;
         delete p.unanswered;
+        delete p.begins;
         if (p.items.length > 0) rmSync(refusedFile(p.launchId), { force: true });
         turnEnds(p);
       }
@@ -653,16 +667,18 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const spawnClaude = async (launch: InboxLaunchRecord, session: string, resume: boolean, check = false): Promise<{ ok: true; p: ClaudeProcess } | { ok: false; text: string; later?: true }> => {
     if (!ctx.boat) return { ok: false, text: "boat is not linked. Link it in Settings → Cloud agents, then try again." };
     let child: LaunchChild;
-    let lost: Required<Refused> | null = null;
+    let lost: ClaudeProcess["lost"];
     try {
       const seat = await ctx.boat.open(launch);
       const refused = resume ? refusedOf(launch.id) : null;
       if (refused?.line) {
-        const { items, line } = refused;
-        const has = (await asks(seat, ["sh", "-c", HAS_MESSAGE, "sh", session, line.uuid, ...items]))?.trim();
-        if (has === "out" || has === "none") lost = { items, line };
-        // Its first message was refused before there was a conversation: it begins with that one.
-        if (has === "none") resume = false;
+        const { line, first, begun, ...rest } = refused;
+        const has = (await asks(seat, ["sh", "-c", HAS_MESSAGE, "sh", session, line.uuid, ...line.ids]))?.trim();
+        // Its first message was refused before there was a conversation: it begins with that one. Any other session has
+        // one, wherever it is.
+        if (has === "none" && first && !begun) resume = false;
+        if (has === "out" || !resume) lost = line;
+        if (has === "none" && first) writeAgentFileAtomic(refusedFile(launch.id), JSON.stringify({ ...rest, line, first, ...(begun ? {} : { begun: true }) } satisfies Refused), 0o600);
       }
       if (check && (await stillRefused(seat))) return { ok: false, text: SIGN_IN_STILL_REFUSED, later: true };
       child = await seat.spawn(claudeBoatArgv(launch, session, resume, seat, ctx.config().model ?? null));
@@ -670,7 +686,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       return { ok: false, text: error instanceof Error ? error.message : String(error), later: true };
     }
     const was = procs.get(session);
-    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(was?.unanswered ? { unanswered: was.unanswered } : {}), ...(lost ? { lost } : {}) };
+    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(was?.unanswered ? { unanswered: was.unanswered } : {}), ...(lost ? { lost } : {}), ...(resume ? {} : { begins: true as const }) };
     procs.set(session, p);
     follow(p);
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
@@ -901,7 +917,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       const session = launch.session_ref;
       if (!session) return { failed: "the session has not started" };
       const aborted = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      let turn: { text: string; item?: string | null; items?: string[] } | null = null;
+      let turn: { text: string; item?: string | null; items?: string[]; without?: (had: readonly string[]) => string } | null = null;
       let note: string | null = null;
       /** Its words are to go again: the launch goes on working, with no turn on a process meanwhile. */
       let between = false;
@@ -938,11 +954,13 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
           // Again after a turn its sign-in or its login's limit refused: the agent has the message already, unless `lost`.
           const items = turn.items ?? (turn.item ? [turn.item] : []);
-          const again = items.length > 0 && [p.unanswered, refusedOf(launch.id)?.items].some((had) => had && items.every((id) => had.includes(id)));
-          const own = again ? null : turn.text;
-          const words = [p.lost?.line.text, own].filter(Boolean).join("\n\n") || RESTART_WORDS;
+          const had = [...(p.unanswered ?? []), ...(refusedOf(launch.id)?.items ?? [])];
+          const fresh = items.filter((id) => !had.includes(id));
+          const again = fresh.length < items.length;
+          const own = !again ? turn.text : fresh.length > 0 ? (turn.without?.(had) ?? turn.text) : null;
+          const words = [p.lost?.text ?? (again ? RESTART_WORDS : null), own].filter(Boolean).join("\n\n");
           const line = userLine(session, note ? `${note}\n\n${words}` : words);
-          const said = words === RESTART_WORDS ? undefined : { uuid: line.uuid, text: line.message.content[0].text as string };
+          const said = words === RESTART_WORDS ? undefined : { uuid: line.uuid, text: line.message.content[0].text as string, ids: [...(p.lost?.ids ?? []), ...fresh] };
           const sending: Sending = { uuid: line.uuid, line };
           const has = new Promise<void>((resolve) => (p.has = resolve));
           p.sending = sending;

@@ -7,6 +7,7 @@ import type { PlanReading } from "./inbox-plan-limits";
 import type { LaunchTurnError } from "./inbox-launch-host";
 
 type Host = InboxLimitPause["host"];
+const BOAT_SLACK_MS = 30_000;
 export interface LimitReading {
   at: number;
   login?: string;
@@ -215,7 +216,8 @@ export function createLimitWaits(deps: {
         cancel(root, true);
         continue;
       }
-      const elapsed = Number.isFinite(back) && now() >= back;
+      // On boat a little after it: the clocks there differ, and nothing read here would say that there is room.
+      const elapsed = Number.isFinite(back) && now() >= (launch.boat ? Math.max(back, Date.parse(wait.since)) + BOAT_SLACK_MS : back);
       if (launch.boat && !force && !elapsed) continue;
       if (back > now() && back < (due.get(host) ?? 0)) due.set(host, back);
       if (!force && !launch.boat) refresh(host, back);

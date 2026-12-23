@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { limitEndOf } from "./inbox-launch-claude-boat";
 import { claudeLimitClock } from "./inbox-limit-clock";
 import { createLimitWaits } from "./inbox-limit-waits";
 
@@ -46,7 +47,7 @@ test("room on this computer's login says nothing of the one on boat: an agent th
   const there = world(true);
   there.refuse("a", new Date(START + 3_600_000).toISOString());
   expect(await there.at(60_000)).toEqual({ sent: 0, reads: 0 });
-  expect((await there.at(3_600_000)).sent).toBe(1);
+  expect((await there.at(3_640_000)).sent).toBe(1);
 });
 
 test("Try again pressed twice before the login on boat has room: it still goes on by itself at the reset", async () => {
@@ -61,10 +62,19 @@ test("Try again pressed twice before the login on boat has room: it still goes o
     w.deliverAgain();
     w.pass(1_000);
   }
-  expect((await w.at(3_600_000)).sent).toBe(3);
+  expect((await w.at(3_640_000)).sent).toBe(3);
 });
 
 test("a time with no zone is another machine's clock: none is read from it", () => {
   expect(claudeLimitClock("You've hit your session limit · resets 3pm", START, true)).toBeNull();
   expect(claudeLimitClock("You've hit your session limit · resets 3pm (America/New_York)", START, true)).toBe("2026-12-01T20:00:00.000Z");
+});
+
+test("refused just after the time it was to have room again: that time, never the next day's", () => {
+  const words = "You've hit your session limit · resets 12pm (UTC)";
+  const today = "2026-12-01T12:00:00.000Z";
+  expect(limitEndOf(START, words, START + 5_000)).toBe(today);
+  expect(limitEndOf(null, words, START + 5_000)).toBe(today);
+  // The stream gave a time that is over: its words are not read for another.
+  expect(limitEndOf(START - 3_600_000, words, START + 5_000)).toBeNull();
 });

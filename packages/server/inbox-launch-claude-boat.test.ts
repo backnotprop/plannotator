@@ -5,7 +5,7 @@
  * conversation's comparison is in inbox-launch-boat.test.ts.
  */
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
@@ -493,7 +493,7 @@ for (const keeps of [true, false]) {
     w.set({ limit: { text: LIMIT, resetsAt, keeps } });
     const first = w.begin("Fix the build.");
     const run = await refusedByLimit(w, first.id);
-    expect(run).toMatchObject({ usage_limit: "claude-code", usage_limit_boat: true, limit_wait: { resets_at: new Date(resetsAt * 1000).toISOString() } });
+    expect(run).toMatchObject({ usage_limit_boat: true, limit_wait: { resets_at: new Date(resetsAt * 1000).toISOString() } });
     await until("left to sleep", () => [...w.boat.machines.values()][0]!.ttlSeconds === 600);
     w.set({});
     ahead = 50 * 60_000;
@@ -547,6 +547,71 @@ test("the Inbox stops while its login's limit is waited for: the next one waits 
   await idle(w, first.id);
   expect(timesTold(w, "Fix the build.")).toBe(1);
   expect(threadOf(w, first.id).filter((m) => m.body.startsWith("Done:"))).toHaveLength(1);
+}, 60_000);
+
+test("a message written while Try again starts the process after a limit: both in one turn, the refused one not told again", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ limit: { text: LIMIT, keeps: true } });
+  const first = w.begin("Fix the build.");
+  await refusedByLimit(w, first.id);
+  w.set({});
+  await pressTryAgain(w, first.launch!.id);
+  reply(w, first.id, "And the lint.");
+  await until("both taken", () => (w.look(), timesTold(w, "And the lint.") === 1));
+  await idle(w, first.id);
+  expect(w.stream.turns()).toHaveLength(2);
+  expect(inConversation(w, first.id, "Fix the build.")).toBe(1);
+  expect(inConversation(w, first.id, "And the lint.")).toBe(1);
+}, 60_000);
+
+for (const answers of [1, 0]) {
+  test(`the conversation is not where it is looked for after a limit (${answers} answers in it): the agent goes on in it all the same`, async () => {
+    const w = await claudeWorld({ onBoat: true, cleanup: push });
+    if (answers === 0) w.set({ limit: { text: LIMIT, keeps: true } });
+    const first = w.begin("Fix the build.");
+    if (answers === 1) {
+      await answered(w, first.id, 1);
+      await idle(w, first.id);
+      w.set({ limit: { text: LIMIT, keeps: true } });
+      reply(w, first.id, "And the lint.");
+    }
+    await refusedByLimit(w, first.id);
+    const kept = join([...w.boat.machines.values()][0]!.home, ".claude/projects");
+    renameSync(kept, `${kept}-elsewhere`);
+    w.set({});
+    // A session with no answer is first begun anew, which it refuses; pressed again, or by itself later, it is resumed.
+    await until("answered", async () => {
+      w.look();
+      if ((await runOf(w, first.id))?.state !== "working") await pressTryAgain(w, first.launch!.id).catch(() => {});
+      await Bun.sleep(500);
+      return threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).length > answers;
+    }, 60_000);
+    await idle(w, first.id);
+    expect(timesTold(w, answers ? "And the lint." : "Fix the build.")).toBe(1);
+  }, 90_000);
+}
+
+test("refused again after an Inbox restart, and its process ends: it goes on at the second reset too", async () => {
+  let ahead = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+  const inHours = (hours: number) => Math.ceil(Date.now() / 1000) + hours * 3_600;
+  w.set({ limit: { text: LIMIT, resetsAt: inHours(1), keeps: true } });
+  const first = w.begin("Fix the build.");
+  await refusedByLimit(w, first.id);
+  w.stopInbox().start();
+  const second = inHours(2);
+  w.set({ limit: { text: LIMIT, resetsAt: second, keeps: true } });
+  ahead = 61 * 60_000;
+  await until("refused again", async () => (w.look(), (await runOf(w, first.id))?.limit_wait?.resets_at === new Date(second * 1000).toISOString()));
+  process.kill(w.stream.starts().at(-1)!.pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
+  await until("its process ended", () => !w.stream.alive(w.stream.starts().at(-1)!.pid));
+  for (let i = 0; i < 10; i++) (w.look(), await Bun.sleep(50));
+  expect((await runOf(w, first.id))?.state).toBe("waiting_limit");
+  w.set({});
+  ahead = 122 * 60_000;
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
 }, 60_000);
 
 test("Try again on a login's limit with background work open: its process is left alone", async () => {

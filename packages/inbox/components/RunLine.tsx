@@ -497,7 +497,7 @@ function AgentRunLine({
 
   return (
     <div className="ib-run" data-work-in-foot={inFoot ? '' : undefined} data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
-      {!((paused || run.turn_error) && run.usage_limit) && <span className="ib-run-main">
+      {!((paused || run.turn_error) && (run.usage_limit || run.usage_limit_boat)) && <span className="ib-run-main">
         {icon === 'spin' ? (run.state !== 'working' && !coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}

@@ -1440,6 +1440,7 @@ export function createInboxLaunch(options: {
       memo.waitingSince = null;
       memo.waitedFromBefore = false;
     }
+    const limitStalled = !!launch.boat && launch.limit_pause?.phase === "sending" && !live && !!memo.respawn && !respawning.has(launch.id);
     const project = store.project(root.project_id)?.name ?? launch.folder;
     const last = state.lastAvailable;
     // A start the Inbox closed during (no session, no error, and none runs now): the host's own words, with Try again.
@@ -1471,7 +1472,8 @@ export function createInboxLaunch(options: {
       seenLive: heard ?? !!root.delivery,
       host: hostState,
       waitingSince: memo.waitingSince,
-      respawnFailed: respawnFailedOf(memo),
+      respawnFailed: limitStalled ? (memo.respawn!.failed ?? "It started again but did not stay running.") : respawnFailedOf(memo),
+      limitStalled,
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       turnErrorNoRetry: memo.turnError?.item === null,
@@ -1631,6 +1633,8 @@ export function createInboxLaunch(options: {
     }
     if (found?.limit && !isAppOwned(launch) && !stopping.has(launch.id) && !deleting.has(launch.id) && limits.pause(root, session, found)) {
       memo.turnError = null;
+      // The same message starts it again after this wait.
+      memo.respawn = null;
       return;
     }
     memo.turnError = found ? { key: found.key, at: found.at, ...(found.limit ? { limit: true } : {}), ...(found.line ? { line: found.line } : {}), ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
@@ -3208,6 +3212,8 @@ ${result.text}`);
     const pause = launch.limit_pause;
     if (pause && pause.phase !== "cancelled") {
       const live = liveOf(host, root, memoOf(launch));
+      const waits = launch.boat && !live && pause.phase === "sending" ? personPending(pause.session).at(-1) : undefined;
+      if (waits) respawn(root, host, waits.id);
       if ((live ? !live.busy : launch.boat) && pause.phase === "waiting" && !personPending(pause.session).some(m => supersedesWait(root, m))) limits.retry(root);
       return runOfRoot(store.message(root.id)!);
     }
