@@ -127,6 +127,32 @@ test('a card goes to an agent on another computer, both ways, and to nobody else
   }
 });
 
+test('a second agent is pointed to the thread of the one before, and can read it from its own computer, both ways', async ({ browser }) => {
+  test.setTimeout(400_000);
+  const TITLE = 'Berths by arrival';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [TITLE]));
+  const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' });
+  await ready(studio, laptop);
+  await link(studio, laptop);
+  const page = await wide(browser, studio);
+  let before: { thread: string; name: string } | null = null;
+  for (const [on, one, name] of [[studio, IMPORT, 'Claude Code'], [laptop, TIDES, 'Codex'], [studio, IMPORT, 'Claude Code']] as const) {
+    const agent = await live(on, one);
+    await open(page, studio, TITLE);
+    await choosing(page, one, on, studio);
+    await row(page, one).click();
+    await expect.poll(async () => (await only(on, TITLE)).sent?.to.session, { timeout: 30_000 }).toBe(one.session);
+    const { thread_id } = (await only(on, TITLE)).sent!;
+    await expect.poll(() => agent.got.get(thread_id) ?? '', { timeout: 30_000 }).toContain(TITLE);
+    const line = agent.got.get(thread_id)!.split('\n').find((text) => text.includes('had this card before you'));
+    expect(line).toBe(before ? `${before.name} had this card before you. Read its thread first (${before.thread}) and go on from what it did.` : undefined);
+    if (before) expect(cli(on, 'call', 'read_thread', JSON.stringify({ thread_id: before.thread }))).toContain(`Please start on “${TITLE}”`);
+    expect(await agent.deliver(thread_id)).toBe(200);
+    await agent.stop();
+    before = { thread: thread_id, name };
+  }
+});
+
 test('taken back it is in its column and the agent has nothing; a take back that races the pickup leaves one of the two', async ({ browser }) => {
   test.setTimeout(400_000);
   const BACK = 'Payouts by week';
