@@ -36,6 +36,16 @@ test('given and not picked up, picked up, asking, ended', () => {
   expect(state(card({ said: 'Halfway' }), [group([])])).toBe('ended');
 });
 
+/** The person pressed Stop on the session the Inbox runs for it: listed idle, since a reply starts it again. */
+const STOPPED = agent({ state: 'idle', launch: { id: 'lch_1', thread_id: 'msg_1', started: true, run: 'stopped', scratch: null } });
+
+test('its session stopped: nobody works on it, until a reply starts it again', () => {
+  const taken = card({ picked_up: true });
+  expect(state(taken, [group([STOPPED])])).toBe('ended');
+  expect(state(card({ picked_up: false }), [group([STOPPED])])).toBe('waiting');
+  expect(state(taken, [group([{ ...STOPPED, state: 'working', launch: { ...STOPPED.launch!, run: 'working' } }])])).toBe('working');
+});
+
 test('never ended on a guess: the list not read, cut short, or its computer asleep', () => {
   const said = card({ said: 'Halfway' });
   expect(state(said, null)).toBe('working');
@@ -94,16 +104,19 @@ describe('given on to one that ended before taking it: the failed give shows unt
 
 /**
  * One table for a card that A has and the person gives on to B, whose session then ends. `before`, `since`: what A did
- * before that give, and between it and B's end; `after`: once the card was back. A question since the give
+ * before that give, and between it and B's end; `after`: once the card was back; `stopped`: then the person stops A. A question since the give
  * waits on the person and shows; a word does not hide that the give failed.
  */
 type Did = '-' | 'word' | 'asks';
-type Row = { before: Did | 'nobody'; since?: Did; b?: Did | 'moves, older Inbox' | 'word, older Inbox'; c?: Did; after?: Did; has: 'A' | 'B' | null; shows: string };
+type Row = { before: Did | 'nobody'; since?: Did; b?: Did | 'moves, older Inbox' | 'word, older Inbox'; c?: Did; after?: Did; stopped?: true; has: 'A' | 'B' | null; shows: string };
 const TABLE: Row[] = [
   { before: 'nobody', has: null, shows: 'unsent' },
   { before: 'word', has: 'A', shows: 'unsent' },
   { before: 'asks', has: 'A', shows: 'unsent' },
   { before: 'word', after: 'word', has: 'A', shows: 'working' },
+  { before: 'word', after: 'word', stopped: true, has: 'A', shows: 'ended' },
+  { before: 'word', after: 'asks', stopped: true, has: 'A', shows: 'needs' },
+  { before: 'word', stopped: true, has: 'A', shows: 'unsent' },
   { before: 'word', after: 'asks', has: 'A', shows: 'needs' },
   { before: 'asks', after: 'word', has: 'A', shows: 'needs' },
   { before: 'word', since: 'word', has: 'A', shows: 'unsent' },
@@ -121,7 +134,7 @@ const TABLE: Row[] = [
   { before: 'word', b: 'word, older Inbox', has: 'B', shows: 'ended' },
   { before: 'word', b: 'moves, older Inbox', has: 'B', shows: 'ended' },
 ];
-const rowName = (row: Row) => `A before: ${row.before} | A since: ${row.since ?? '-'} | B: ${row.b ?? '-'} | another: ${row.c ?? '-'} | A after: ${row.after ?? '-'}`;
+const rowName = (row: Row) => `A before: ${row.before} | A since: ${row.since ?? '-'} | B: ${row.b ?? '-'} | another: ${row.c ?? '-'} | A after: ${row.after ?? '-'}${row.stopped ? ', stopped' : ''}`;
 
 test('a card given on to an agent that ends: who has it and what the Board shows, row by row', () => {
   const dir = mkdtempSync(join(tmpdir(), 'plannotator-card-table-'));
@@ -161,7 +174,7 @@ test('a card given on to an agent that ends: who has it and what the Board shows
       does('ses_a', row.after, 'after');
       const card = store.cardWire(store.card(id)!);
       const has = card.sent ? { ses_a: 'A', ses_b: 'B' }[card.sent.to.kind === 'agent' ? card.sent.to.session! : ''] : null;
-      const shows = state(card, [group([agent(), agent({ id: 'b', session: 'ses_b', state: 'ended' })])]);
+      const shows = state(card, [group([row.stopped ? STOPPED : agent(), agent({ id: 'b', session: 'ses_b', state: 'ended' })])]);
       return has === row.has && shows === row.shows ? [] : [`${rowName(row)}: ${row.has ?? 'nobody'} has it, "${row.shows}"; was ${has ?? 'nobody'}, "${shows}"`];
     });
     expect(wrong).toEqual([]);

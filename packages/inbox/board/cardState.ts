@@ -30,7 +30,7 @@ export function nextLostGive(cards: readonly InboxCardWire[], now: number): numb
 }
 
 export interface CardAgents {
-  /** Its agent as the agents list has it, `ended` when it is gone from it, or null while that is not known. */
+  /** Its agent as the agents list has it, `ended` when it is gone from it or its session is stopped, or null while that is not known. */
   of: (card: InboxCardWire) => InboxAgent | 'ended' | null;
   /** When an ended one was last seen, when the list still has it. */
   endedAt: (card: InboxCardWire) => string | null;
@@ -57,7 +57,7 @@ export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: str
       const list = machines.get(card.machine ?? '');
       if (!list || card.agent?.kind !== 'agent') return null;
       const found = find(card);
-      return found ? (found.state === 'ended' ? 'ended' : found) : list.whole ? 'ended' : null;
+      return found ? (found.state === 'ended' || found.launch?.run === 'stopped' ? 'ended' : found) : list.whole ? 'ended' : null;
     },
   };
 }
