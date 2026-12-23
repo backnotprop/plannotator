@@ -327,7 +327,12 @@ for (const [what, go] of [
   ['End', () => page.keyboard.press('End')],
   ['Home', () => page.keyboard.press('Home')],
   ['a far jump', () => body().evaluate((el) => void (el.scrollTop = el.scrollHeight * 0.95))],
-  ['a long wheel', () => page.mouse.wheel(0, 30_000)],
+  ['a long wheel', async () => {
+    for (let i = 0; i < 40; i++) {
+      await page.mouse.wheel(0, 800);
+      await page.waitForTimeout(16);
+    }
+  }],
 ] as const) {
   test(`${what} right after a page key draws no more than a few screens of rows`, async () => {
     await open();
