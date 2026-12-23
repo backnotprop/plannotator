@@ -106,8 +106,19 @@ function tell(ev: 'row_mended' | 'row_dropped', thread: string | null, fields: s
   debugNote(ev, { ...(thread === null ? {} : { thread }), fields });
 }
 
+/** What each row read as: a row a later list brings unchanged is the same object, so only new and changed rows are checked. */
+const readBefore = new WeakMap<object, InboxListRow | null>();
+
 /** The row with every field the whole list reads; null for one without a thread id, which nothing could open. */
 export function readableRow(row: InboxListRow): InboxListRow | null {
+  const said = object(row);
+  if (!said) return checkedRow(row);
+  let read = readBefore.get(said);
+  if (read === undefined) readBefore.set(said, (read = checkedRow(row)));
+  return read;
+}
+
+function checkedRow(row: InboxListRow): InboxListRow | null {
   const said = object(row);
   if (!said || !text(said.thread_id)) {
     tell('row_dropped', null, ['thread_id']);

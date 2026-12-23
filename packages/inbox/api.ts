@@ -23,7 +23,7 @@ import { earlyLoad, listPath, readResponse } from './earlyList';
 import { readableRow, readableRows } from './listReadable';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
-import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
+import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rowsToLearn, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
@@ -918,9 +918,11 @@ const remoteThreadCursor = new Map<string, number>();
 function learnMachines(model: ListModel): void {
   setSelfMachine(model.self, model.machines);
   // Archived stars and coordinator workers can be outside the ordinary sections.
-  const rows = [...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])];
+  // Only the rows this list brought new or changed: 10,000 unchanged ones took 55 ms on every agent's write.
+  const rows = rowsToLearn([...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])]);
   // Restore each agent's machine before claiming local ids: in agents_more only the map key says whose first thread and project these are. The ranking names no machine; the rows do.
-  rememberLocal(localIdsIn({ ...model, ranking: undefined, ...(model.agents_more ? { agents_more: undefined, agents: inboxAgentsTogether(model) } : {}) }));
+  const besides = { ...model, sections: undefined, snoozed: undefined, pins: undefined, coordinator_rows: undefined, ranking: undefined };
+  rememberLocal(localIdsIn({ rows, ...besides, ...(model.agents_more ? { agents_more: undefined, agents: inboxAgentsTogether(model) } : {}) }));
   for (const row of rows) rememberMachine([row.thread_id], row.machine);
   for (const project of model.projects) rememberMachine([project.id], project.machine);
   // Letter marks (letterMarks.tsx): the projects' names, their pictures' keys, and each agent session's project.

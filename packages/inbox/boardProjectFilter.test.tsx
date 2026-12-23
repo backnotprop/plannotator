@@ -233,7 +233,7 @@ test.if(hasDom)('a Board whose cards are all in one project: the filter offers i
   expect($('[data-board-filter-token]')).toBeNull();
   expect($('.ib-bfbar')).toBeNull();
   expect(shownCards()).toEqual(['web_backlog', 'web_design', 'web_look']);
-  expect($$('[data-card-project]')).toEqual([]);
+  expect($$('[data-card-project]')).toHaveLength(0);
   await press($('[data-board-filter-button]')!);
   expect(rows('data-board-project-option')).toEqual([]);
   expect(rows('data-board-initiative-option').map((r) => r.name)).toEqual(['All tags', 'Shape', 'Memory', 'No tag']);
@@ -262,7 +262,7 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   // One project picked: no names, and the card is the title row it always was.
   drawn.rerender({ view: 'lanes', project: API });
   await settle();
-  expect($$('[data-card-project]')).toEqual([]);
+  expect($$('[data-card-project]')).toHaveLength(0);
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).not.toBeNull();
   expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. No agent. In progress');
 });
@@ -768,7 +768,7 @@ test.if(hasDom)('Done and Cancelled list only the filtered project', async () =>
   drawn.rerender({ view: 'cancelled', project: API });
   await settle();
   expect(shownCards()).toEqual([]);
-  expect($$('[data-dropped-row]')).toEqual([]);
+  expect($$('[data-dropped-row]')).toHaveLength(0);
   // The empty line is the filtered one: it names the project.
   expect($('.ib-blist .ib-lane-empty')!.textContent).toContain('api');
 });

@@ -19,7 +19,7 @@ import { PickTidy } from './PickTidy';
 import { CombineDialog } from './CombineDialog';
 import { GroupDialog, type GroupSelection } from './GroupDialog';
 import { listNudgeRule, type NudgeItem } from '../nudgeWrites';
-import { drawListRows, listRowOrder } from './phoneRowMount';
+import { bringRow, inList, listRowOrder } from '../listRows';
 
 const NONE: readonly InboxListRow[] = [];
 
@@ -81,9 +81,9 @@ export function useListPicks(input: ListPicksInput) {
     setTimeout(() => {
       const now = document.activeElement;
       if (now && now !== document.body && !now.closest('[data-pick-bar], [data-pick-sheet], [role="menu"]')) return;
-      if (order[0]) drawListRows(body.current, [order[0]]);
-      const target = order.map((id) => body.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`)).find(Boolean);
-      (target ?? body.current?.querySelector<HTMLElement>('[data-thread-id]'))?.focus();
+      const list = body.current;
+      const target = order.find((id) => inList(list, id)) ?? listRowOrder(list)[0];
+      if (list && target) bringRow(list, target)?.focus();
     });
   }, [body, leavePicks]);
   const scope = useRef(input.scope);

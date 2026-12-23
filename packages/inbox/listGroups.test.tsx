@@ -24,7 +24,8 @@ const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { LIST_GROUPS_COOKIE } = await import('./listGroups');
-const { listKeyTarget } = await import('./listKeys');
+const { listKeyTarget, LIST_STOPS } = await import('./listKeys');
+const { listStops, stopElement } = await import('./listRows');
 const { loadCascade } = await import('./cssCascade.testing');
 const CSS = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
@@ -311,6 +312,20 @@ test.skipIf(!hasDom)('↓ ↑ stop on the headers; Home and End go to the first 
     expectFocusOn(rowEl(ids[2]!));
     press('Home');
     expectFocusOn(rowEl(ids[0]!));
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('the order as data is the order drawn, bands closed and open', () => {
+  const restore = drawnRects();
+  try {
+    draw(sections({ shipping: [row('t_second', 'quiet')] }));
+    const body = host!.querySelector<HTMLElement>('.ib-lbody')!;
+    for (const open of [null, 'snoozed', 'shipping'] as const) {
+      if (open) click(header(open));
+      expect(listStops(body).map((stop) => stopElement(body, stop))).toEqual([...body.querySelectorAll<HTMLElement>(LIST_STOPS)]);
+    }
   } finally {
     restore();
   }
