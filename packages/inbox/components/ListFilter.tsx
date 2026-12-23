@@ -55,6 +55,14 @@ import { LIST_VIEWS, PRIORITY_LABEL, anyViewOn, switchListView, useViewsOn, type
 import { ViewPeekMenu } from './ViewPeekMenu';
 import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
+
+const titleFieldNear = (el: Element | null) => el?.closest('.ib-listcol')?.querySelector<HTMLInputElement>('[data-title-filter-input]') ?? null;
+/** Shows Filter by typing's field in the list `el` is in, and gives it the focus. */
+export function openTitleField(el: Element | null, place: string) {
+  const list = el?.closest('.ib-listcol')?.querySelector<HTMLElement>('.ib-lbody');
+  flushSync(() => openTitleFilter(list?.scrollTop ?? 0, place));
+  titleFieldNear(el)?.focus({ preventScroll: true });
+}
 export { ListViewSaid } from './ListViewSaid';
 export { ViewSwitchBar } from './ViewSwitchBar';
 import {
@@ -161,7 +169,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // Filter by typing's row: the menu closes and the field takes focus. Drawn and focused inside the click, so a phone
   // raises its keyboard; the menu's close then gives focus to the field, not back to the funnel.
   const toField = useRef(false);
-  const fieldOf = () => trigger.current?.closest('.ib-listcol')?.querySelector<HTMLInputElement>('[data-title-filter-input]') ?? null;
+  const fieldOf = () => titleFieldNear(trigger.current);
   const openField = () => {
     toField.current = true;
     // The row flies to the field's place (titleFilterMotion.ts), from the menu or from a phone's sheet.
@@ -169,9 +177,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     noteTravelFrom(row);
     if (row) row.style.visibility = 'hidden';
     setOpen(false);
-    const list = trigger.current?.closest('.ib-listcol')?.querySelector<HTMLElement>('.ib-lbody');
-    flushSync(() => openTitleFilter(list?.scrollTop ?? 0, source.place ?? ''));
-    fieldOf()?.focus({ preventScroll: true });
+    openTitleField(trigger.current, source.place ?? '');
   };
   const finalFocus = useCallback(() => {
     if (!toField.current) return true;

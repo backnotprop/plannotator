@@ -329,3 +329,52 @@ test('a phone, 390 wide: the row in the sheet, the field under the header, typin
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });
+
+test("Cmd/Ctrl+F opens and focuses the field; pressed again in it, or with a thread open, the key is the browser's; Escape goes back to the same place", async () => {
+  const { page, ids } = world;
+  const list = page.locator('.ib-listcol .ib-lbody');
+  const at = () => list.evaluate((el) => el.scrollTop);
+  /** Presses it: whether the page took it from the browser. */
+  const press = async () => {
+    const taken = page.evaluate(() => new Promise<boolean>((done) => window.addEventListener('keydown', function on(event) {
+      if (event.key.toLowerCase() !== 'f') return;
+      window.removeEventListener('keydown', on, true);
+      setTimeout(() => done(event.defaultPrevented), 0);
+    }, true)));
+    await page.keyboard.press('ControlOrMeta+f');
+    return taken;
+  };
+  await page.setViewportSize({ width: 1440, height: 320 });
+  await expect(field(page)).toHaveCount(0);
+  await list.evaluate((el) => void (el.scrollTop = 60));
+  await page.waitForTimeout(400);
+  const was = await at();
+  expect(was).toBeGreaterThan(20);
+
+  expect(await press()).toBe(true);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type('page');
+  await expect.poll(() => listOrder(page)).toHaveLength(3);
+  expect(await press()).toBe(false);
+  await expect(field(page)).toHaveValue('page');
+
+  // From elsewhere in the list it goes back into the field, the words kept.
+  await funnel(page).focus();
+  expect(await press()).toBe(true);
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue('page');
+  await page.keyboard.press('Escape');
+  await expect(field(page)).toHaveCount(0);
+  await expect.poll(() => listOrder(page)).toHaveLength(6);
+  await page.waitForTimeout(400);
+  expect(Math.abs((await at()) - was)).toBeLessThanOrEqual(1);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await list.locator(`[data-thread-id="${ids.webhook}"]`).click();
+  await expect(page.locator('section.ib-pane[data-thread-id]')).toHaveCount(1);
+  expect(await press()).toBe(false);
+  await expect(field(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('section.ib-pane[data-thread-id]')).toHaveCount(0);
+  expect(world.errors).toEqual([]);
+});

@@ -4547,7 +4547,6 @@ function Inbox() {
     const from = slideFrom.current;
     slideFrom.current = null;
     const order = from?.order ?? listOrder.current;
-    landing.settle(body);
     if (body && from) playSettle(body, from);
     const showBefore = showFrom.current;
     showFrom.current = null;
