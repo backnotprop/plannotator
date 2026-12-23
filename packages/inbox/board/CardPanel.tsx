@@ -234,7 +234,7 @@ export function CardPanel(props: CardPanelProps) {
         <CardTitle card={card} id={headingId} heading={heading} onSave={props.onTitle} />
         {offers && state?.kind !== 'none' && statusLine}
         <div className="ib-give-at">
-          {offers && <GiveButton words={state?.kind === 'ended' ? 'Give to another agent' : 'Give to an agent'} open={props.give.open} onToggle={props.give.onToggle} />}
+          {offers && <GiveButton words={state?.kind === 'ended' ? 'Give to another agent' : 'Give to an agent'} className="ib-pri" open={props.give.open} onToggle={props.give.onToggle} />}
           <div className="ib-crdp-who">
             {!offers && <CardHolderName card={card} name={props.holderName} gives={props.givable} open={props.give.open} onToggle={props.give.onToggle} />}
             <span className="ib-crdp-wg" dir="auto">

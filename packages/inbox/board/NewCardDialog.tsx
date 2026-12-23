@@ -249,7 +249,7 @@ export function NewCardDialog({
               Cancel
             </button>
           )}
-          <GiveButton words="Give to an agent" className="ib-btn ib-soft" open={picker} onToggle={() => (picker ? setPicker(false) : untitled() || setPicker(true))} />
+          <GiveButton words="Give to an agent" open={picker} onToggle={() => (picker ? setPicker(false) : untitled() || setPicker(true))} />
           {!phone && (
             <button type="submit" className="ib-btn ib-pri" disabled={busy} data-new-card-add="">
               Add to {column.name}

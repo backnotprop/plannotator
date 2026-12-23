@@ -8,7 +8,7 @@ import { cardHolder, type CardState } from './cardState';
 /** "Give to an agent", where the agent's name goes; the name, once one has the card. Both open the same list. */
 export function GiveButton({ words, open, onToggle, className = '' }: { words: string; open: boolean; onToggle: () => void; className?: string }) {
   return (
-    <button type="button" className={`ib-give-b ${className}`} aria-haspopup="listbox" aria-expanded={open} data-card-give="" data-compose-to="" onClick={onToggle}>
+    <button type="button" className={`ib-btn ib-give-b ${className}`} aria-haspopup="listbox" aria-expanded={open} data-card-give="" data-compose-to="" onClick={onToggle}>
       {words}
       <Icon name="chevD" size={14} />
     </button>
