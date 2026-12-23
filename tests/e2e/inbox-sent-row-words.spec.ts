@@ -22,7 +22,10 @@ test.afterAll(stopComputers);
 
 async function asked(on: Computer, subject: string): Promise<string> {
   const agent = await SimAgent.connect({ binary: binary, env: on.env, name: 'Claude Code', host: 'claude-code' });
-  await agent.send({ project_path: scratchProject(join(on.root, 'code'), 'orders'), subject, body: 'Which day suits you for the move?' });
+  const project_path = scratchProject(join(on.root, 'code'), 'orders');
+  // Two messages, so the row has its preview line before Send too.
+  const first = (await agent.send({ project_path, subject, body: 'The move is ready.' })) as { thread_id: string };
+  await agent.send({ project_path, reply_to: first.thread_id, body: 'Which day suits you for the move?' });
   await agent.close();
   let id: string | undefined;
   await expect.poll(async () => {
