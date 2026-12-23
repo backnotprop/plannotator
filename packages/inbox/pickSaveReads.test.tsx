@@ -406,7 +406,8 @@ test.skipIf(!hasDom)('no stream at all: the list still follows a saved answer', 
 test.skipIf(!hasDom)('a record the list held already has reads no list; a newer one does, and so does a linked computer whose own count is behind', async () => {
   await open();
   const { cursor } = JSON.parse((await loopback('/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1')).text) as { cursor: number };
-  const message = (at: number) => ({ seq: at, kind: 'message', id: 'msg_any', thread_id: world.waiting, message: { id: 'msg_any', thread_id: world.waiting, author: { kind: 'person' } } });
+  const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
+  const message = (at: number) => ({ seq: at, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
   frame('record', message(cursor));
   await until(() => count(threadRoute()) > 0, "the open thread's read");
   await wait(200);
