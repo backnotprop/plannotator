@@ -45,9 +45,10 @@ writeFileSync(join(dataDir, "config.json"), JSON.stringify({ ...E2E_LAUNCH_OFF, 
 markTourDecided(dataDir);
 const own = InboxStore.open(manifest.dataDir).listRows().filter((row) => !inboxRowArchived(row));
 const why = join(scratch, "why.jsonl");
-const ready = join(scratch, "loop.json");
+const serve = async (dataDir: string, name: string, why: string) => {
+const ready = join(scratch, `${name}.json`);
 const proc = Bun.spawn([join(scratch, "bin", "bun"), join(import.meta.dir, "loop-server.ts"), repo, dataDir, ready], {
-  cwd: repo, stdin: "ignore", stdout: Bun.file(join(scratch, "out.log")), stderr: Bun.file(join(scratch, "err.log")),
+  cwd: repo, stdin: "ignore", stdout: Bun.file(join(scratch, `${name}.out.log`)), stderr: Bun.file(join(scratch, `${name}.err.log`)),
   env: {
     NEWS_WHY: why, HOME: join(scratch, "home"), PATH: `${scratch}/bin:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: tmpdir(), PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: "1",
     PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0", PLANNOTATOR_UPDATE_CHECK: "0", PLANNOTATOR_INBOX_NOTES: "0", NO_ANON_PING: "1",
@@ -55,11 +56,13 @@ const proc = Bun.spawn([join(scratch, "bin", "bun"), join(import.meta.dir, "loop
   },
 });
 for (let i = 0; !existsSync(`${ready}.ready`); i++) {
-  if (proc.exitCode !== null || i > 1200) throw new Error(`the Inbox did not start\n${readFileSync(join(scratch, "err.log"), "utf8").slice(-3000)}`);
+  if (proc.exitCode !== null || i > 1200) throw new Error(`the Inbox did not start\n${readFileSync(join(scratch, `${name}.err.log`), "utf8").slice(-3000)}`);
   await Bun.sleep(50);
 }
 await Bun.sleep(100);
-const { port, token } = JSON.parse(readFileSync(`${ready}.ready`, "utf8")) as { port: number; token: string };
+return { proc, ...(JSON.parse(readFileSync(`${ready}.ready`, "utf8")) as { port: number; token: string }) };
+};
+const { proc, port, token } = await serve(dataDir, "loop", why);
 const base = `http://127.0.0.1:${port}`;
 const node = Bun.which("node")!;
 let origin = base;
@@ -90,6 +93,7 @@ const win = async <T = unknown>(op: string, more: Record<string, unknown> = {}):
 };
 
 let calls = 0;
+const placeAt = (base: string, token: string) => {
 const tool = async (name: string, args: Record<string, unknown>): Promise<string> => {
   const response = await fetch(`${base}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++calls, method: "tools/call", params: { name, arguments: args } }) });
   const text = await response.text();
@@ -101,20 +105,29 @@ const bridge = async (path: string, body: Record<string, unknown>, signal?: Abor
   if (!response.ok) throw new Error(`bridge ${path}: ${response.status} ${(await response.text()).slice(0, 200)}`);
   return (await response.json()) as { commands?: { id?: string }[] };
 };
-const { serverSession } = (await (await fetch(`${base}/api/inbox/health`)).json()) as { serverSession: string };
 const person = async (path: string, body: Record<string, unknown>, method = "POST") => {
+  const { serverSession } = (await (await fetch(`${base}/api/inbox/health`)).json()) as { serverSession: string };
   const response = await fetch(`${base}/api/inbox/${path}`, { method, headers: { "Content-Type": "application/json", Origin: base, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession, ...body }) });
   if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${(await response.text()).slice(0, 300)}`);
+  return (await response.json().catch(() => ({}))) as Record<string, any>;
 };
+return { tool, bridge, person, base };
+};
+type Place = ReturnType<typeof placeAt>;
+const here = placeAt(base, token);
+const { tool, person } = here;
+/** `--far <n>`: a second real Inbox, linked, whose n agents work the same mix. It lists more than 40 agents, two of them a coordinator's, so the window reads its sessions too. */
+const farAgents = Number(flag("--far") ?? 0);
 
-interface Worker { session: string; host: string; folder: string; thread: string; busy: boolean; context: number; stop: AbortController }
-const startWorker = async (n: number): Promise<Worker> => {
-  const session = `news-agent-${n}`;
+interface Worker { at: Place; session: string; host: string; folder: string; thread: string; busy: boolean; context: number; started: number; stop: AbortController }
+const startWorker = async (n: number, at: Place = here, name = "news"): Promise<Worker> => {
+  const { tool, bridge } = at;
+  const session = `${name}-agent-${n}`;
   const real = manifest.projects.filter((p) => p.exists);
   const project = real[n % real.length]!;
-  const w: Worker = { session, host: "claude-code", folder: project.root, thread: "", busy: false, context: 20, stop: new AbortController() };
+  const w: Worker = { at, session, host: "claude-code", folder: project.root, thread: "", busy: false, context: 20, started: Date.now(), stop: new AbortController() };
   void (async () => {
-    const started = Date.now();
+    const started = w.started;
     while (!w.stop.signal.aborted) {
       try {
         const answer = await bridge("poll", { session, host: w.host, waitMs: 25_000, tags: true, project_path: w.folder, session_folder: w.folder, started_at: started, model: "claude-opus-5-6", context: w.context, busy: w.busy, ...(w.busy ? {} : { idle_since: Date.now() }) }, w.stop.signal);
@@ -129,7 +142,9 @@ const startWorker = async (n: number): Promise<Worker> => {
   await tool("steps", { thread_id: w.thread, steps: [{ step: "Read the queue", status: "doing" }, { step: "Fix the drain", status: "todo" }], agent_session: session, agent_host: w.host });
   return w;
 };
-const turn = async (w: Worker, busy: boolean) => { w.busy = busy; await bridge("event", { session: w.session, host: w.host, type: "state", busy, ...(busy ? {} : { idle_since: Date.now() }) }); };
+/** One poll that says only what the session's own poll says, with its new context. */
+const bridgePoll = (w: Worker) => w.at.bridge("poll", { session: w.session, host: w.host, waitMs: 0, tags: true, project_path: w.folder, session_folder: w.folder, started_at: w.started, model: "claude-opus-5-6", context: w.context, busy: w.busy, ...(w.busy ? {} : { idle_since: w.started }) });
+const turn = async (w: Worker, busy: boolean) => { w.busy = busy; await w.at.bridge("event", { session: w.session, host: w.host, type: "state", busy, ...(busy ? {} : { idle_since: Date.now() }) }); };
 
 /** A turn of 30 s every 45: starts, three step changes, one message, ends. Said in the report as a made-up mix. */
 const agentErrors: string[] = [];
@@ -143,11 +158,11 @@ const work = (w: Worker, i: number, of: number, signal: AbortSignal) => void (as
         await wait(8_000);
         if (signal.aborted) break;
         w.context = 20 + ((n * 3 + s) * 3) % 70;
-        await tool("steps", { thread_id: w.thread, steps: [{ step: `Pass ${n}.${s}`, status: "doing" }, { step: "Fix the drain", status: "todo" }], agent_session: w.session, agent_host: w.host });
+        await w.at.tool("steps", { thread_id: w.thread, steps: [{ step: `Pass ${n}.${s}`, status: "doing" }, { step: "Fix the drain", status: "todo" }], agent_session: w.session, agent_host: w.host });
       }
       await wait(6_000);
       if (signal.aborted) break;
-      await tool("send_message", { reply_to: w.thread, body: `Pass ${n}: the queue drains.`, agent_session: w.session, agent_host: w.host });
+      await w.at.tool("send_message", { reply_to: w.thread, body: `Pass ${n}: the queue drains.`, agent_session: w.session, agent_host: w.host });
       await turn(w, false);
       await wait(15_000);
     } catch (error) { agentErrors.push(String(error)); await wait(1_000); }
@@ -166,6 +181,32 @@ const whySince = (n: number) => (existsSync(why) ? readFileSync(why, "utf8").spl
 
 const out: Record<string, unknown> = { args: process.argv.slice(2), launch: has("--launch"), origin: origin.split(":")[0], mixes: [], kinds: [] };
 const workers: Worker[] = [];
+const far: Worker[] = [];
+let farProc: Awaited<ReturnType<typeof serve>>["proc"] | null = null;
+const whyFar = join(scratch, "why-far.jsonl");
+if (farAgents > 0) {
+  const farDir = join(scratch, "far-data");
+  mkdirSync(farDir);
+  writeFileSync(join(farDir, "config.json"), readFileSync(join(dataDir, "config.json")));
+  markTourDecided(farDir);
+  const peer = await serve(farDir, "far", whyFar);
+  farProc = peer.proc;
+  const there = placeAt(`http://127.0.0.1:${peer.port}`, peer.token);
+  for (let i = 0; i < 45; i++) far.push(await startWorker(100 + i, there, "far"));
+  // The agents at work first: the list's 40 are the newest.
+  far.unshift(...(await Promise.all(Array.from({ length: farAgents + 2 }, (_, i) => startWorker(i, there, "far")))));
+  const [chat, held] = [far[farAgents]!, far[farAgents + 1]!];
+  await there.person("coordinators", { thread_id: chat.thread, name: "Far desk" });
+  await there.person("coordinator", { by: { host: "claude-code", session: chat.session }, verb: "adopt", thread: held.thread });
+  const offered = await here.person("machines/offer", {});
+  await there.person("machines/link", { link: offered.link, address: base, back: there.base });
+  await Bun.sleep(8_000);
+  const groups = ((await (await fetch(`${base}/api/inbox/threads?machines=1`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { agents: { machine?: string; agents: unknown[]; total: number; past_cap?: unknown[] }[] }).agents;
+  const said = groups.map((g) => ({ machine: !!g.machine, listed: g.agents.length, total: g.total, past: g.past_cap?.length ?? 0 }));
+  out.farGroups = said;
+  say(`linked: ${JSON.stringify(said)}`);
+  if (said.length < 2) throw new Error("the linked Inbox's agents never came");
+}
 const mixes = out.mixes as unknown[];
 const listNow = async () => (await (await fetch(`${base}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { sections: { threads: { thread_id: string; run?: unknown; delivery?: { state: string } | null }[] }[] };
 try {
@@ -176,17 +217,20 @@ try {
       const at = whyFrom();
       await open(view, workers[0]!.thread);
       workers.slice(0, n).forEach((w, i) => work(w, i, n, control.signal));
+      far.slice(0, farAgents).forEach((w, i) => work(w, i, farAgents, control.signal));
       await Bun.sleep(20_000);
       await win("take");
       const from = Date.now();
       await Bun.sleep(seconds * 1000);
       const heard = await win<Record<string, unknown>>("take");
+      const shows = await win("eval", { code: `(() => { const s = document.querySelector("[data-agents-section]"); const r = s?.getBoundingClientRect(); const inView = (el) => { const b = el.getBoundingClientRect(); return b.height > 0 && b.top < innerHeight && b.bottom > 0; }; return { section: !!s, closed: s?.hasAttribute("data-closed") ?? null, top: Math.round(r?.top ?? -1), height: Math.round(r?.height ?? -1), agentsInView: s ? [...s.querySelectorAll("button")].filter(inView).length : 0, sideText: (s?.innerText ?? "").slice(0, 300), listed: document.querySelectorAll(".ib-lbody [data-thread-id]").length }; })()` });
+      writeFileSync(resolve(flag("--out")!).replace(/json$/, `${n}-${view}.png`), Buffer.from(await win<string>("shot"), "base64"));
       const rows = (await listNow()).sections.flatMap((section) => section.threads);
-      mixes.push({ agents: n, view, seconds, from, thread: workers[0]!.thread, rows: rows.length, runs: rows.filter((row) => row.run !== undefined).length, moving: rows.filter((row) => row.delivery && row.delivery.state !== "delivered").length, workers: workers.slice(0, n).map((w) => ({ session: w.session, thread: w.thread })), why: whySince(at), heard });
+      mixes.push({ agents: n, view, seconds, from, thread: workers[0]!.thread, rows: rows.length, runs: rows.filter((row) => row.run !== undefined).length, moving: rows.filter((row) => row.delivery && row.delivery.state !== "delivered").length, workers: workers.slice(0, n).map((w) => ({ session: w.session, thread: w.thread })), shows, why: whySince(at), farWhy: existsSync(whyFar) ? readFileSync(whyFar, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((one) => one.at >= from).length : 0, heard });
       say(`${n} agents, ${view}: ${(heard.reqs as unknown[]).length} requests, ${(heard.frames as unknown[]).length} frames, ${(heard.opens as number)} streams`);
       control.abort();
       await Bun.sleep(1_500);
-      for (const w of workers) if (w.busy) await turn(w, false);
+      for (const w of [...workers, ...far]) if (w.busy) await turn(w, false);
       await Bun.sleep(3_000);
     }
   }
@@ -203,10 +247,11 @@ try {
       "message, row far down": async (i, _, far) => void (await tool("send_message", { reply_to: far, body: `News ${i}.`, ...by })),
       "turn starts": async () => turn(w, true),
       "turn ends": async () => turn(w, false),
+      "context use +5%, nothing else": async (i) => { w.context = 20 + ((i * 5) % 70) + 5; await bridgePoll(w); },
       "steps, this thread": async (i) => void (await tool("steps", { thread_id: w.thread, steps: [{ step: `Look ${i}`, status: "doing" }], ...by })),
       "steps, another thread": async (i, first) => void (await tool("steps", { thread_id: first, steps: [{ step: `Look ${i}`, status: "doing" }], ...by })),
-      "agent reads a thread": async (_, first) => void (await tool("read_thread", { thread_id: first, ...by })),
-      "seen elsewhere": async (i, first) => person(`threads/${first}/seen`, { through_seq: 1_000_000 + i }),
+      "agent reads a thread": async (_, first) => void (await tool("read_thread", { thread_id: first, agent_session: w.session })),
+      "seen elsewhere": async (_, first) => person(`threads/${first}/seen`, {}),
       "pinned elsewhere": async (i, first) => person(`threads/${first}/pin`, { pinned: i % 2 === 0 }),
       "priority elsewhere": async (i, first) => person(`threads/${first}/priority`, { priority: i % 2 === 0 }),
       "renamed by its agent": async (i) => void (await tool("rename_thread", { thread_id: w.thread, name: `Queue ${i}`, ...by })),
@@ -220,6 +265,8 @@ try {
           if (kind === "turn ends" && !w.busy) { await turn(w, true); await Bun.sleep(2_500); }
           const ids = await win<string[]>("eval", { code: `[...document.querySelectorAll(".ib-lbody [data-thread-id]")].map((el) => el.dataset.threadId)` });
           const first = ids.filter((id) => id !== w.thread)[3 + (v++ % 4)] ?? visible[0]!.thread_id;
+          // Something to see: an unread message, landed and drawn before the count starts.
+          if (kind === "seen elsewhere") { await tool("send_message", { reply_to: first, body: `Unseen ${i}.`, ...by }); await Bun.sleep(2_000); }
           await Bun.sleep(1_000);
           await win("take");
           const before = await win<string>("shot");
@@ -241,7 +288,8 @@ try {
   writeFileSync(resolve(flag("--out")!), JSON.stringify(out));
   child.stdin.write(`{"op":"close"}\n`);
   child.stdin.end();
-  for (const w of workers) w.stop.abort();
+  for (const w of [...workers, ...far]) w.stop.abort();
+  farProc?.kill("SIGKILL");
   proxy?.kill("SIGKILL");
   proc.kill("SIGTERM");
   await Promise.race([Promise.all([proc.exited, child.exited]), Bun.sleep(5_000)]);

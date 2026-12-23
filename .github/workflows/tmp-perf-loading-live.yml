@@ -13,9 +13,12 @@ jobs:
       matrix:
         include:
           - { name: mix, args: "--agents 0,5,20" }
-          - { name: mix-launch, args: "--agents 0,5,20 --launch" }
-          - { name: kinds, args: "--agents 0 --seconds 5 --kinds 10" }
-          - { name: kinds-launch, args: "--agents 0 --seconds 5 --kinds 10 --launch" }
+          - { name: mix-launch, args: "--agents 5,20 --launch" }
+          - { name: far-list, args: "--agents 0,5,20 --views list --far 5" }
+          - { name: far-list-release, args: "--agents 0,5,20 --views list --far 5", ref: v0.29.52 }
+          - { name: mix-release, args: "--agents 5,20", ref: v0.29.52 }
+          - { name: kinds-list, args: "--agents 0 --seconds 5 --views list --kinds 10" }
+          - { name: kinds-thread, args: "--agents 0 --seconds 5 --views thread --kinds 10" }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -26,6 +29,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
+      - name: The release's code under the same count
+        if: matrix.ref
+        run: |
+          mkdir -p "$RUNNER_TEMP/count" && cp scripts/inbox-perf/news* scripts/inbox-perf/loop-server.ts "$RUNNER_TEMP/count/"
+          git fetch --quiet --depth 1 origin "refs/tags/${{ matrix.ref }}:refs/tags/${{ matrix.ref }}"
+          git checkout --quiet --force "${{ matrix.ref }}"
+          cp "$RUNNER_TEMP/count/"* scripts/inbox-perf/
       - run: bun install --frozen-lockfile
       - name: Count
         run: bash scripts/ci-e2e-in-image.sh . bash scripts/inbox-perf/news.sh "${{ matrix.name }} ${{ matrix.args }}"
@@ -33,5 +43,9 @@ jobs:
         if: always()
         with:
           name: news-${{ matrix.name }}
-          path: .local/news-*.json
+          path: |
+            .local/news-*.json
+            .local/news-*.png
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 3
