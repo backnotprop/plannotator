@@ -91,11 +91,12 @@ async function pin(page: Page, x: number, y: number): Promise<void> {
   await expect(lightbox(page).locator('[data-region-pending][data-region-pin]')).toBeVisible();
 }
 /** The pixel the agent is told, within the one the screen's rounding allows. */
-function near(body: string, words: string, x: number, y: number): void {
-  const found = [...body.matchAll(/Image: .*checkout\.png\nPoint: x=(\d+) y=(\d+) \(of 1600×1000\)\n> ([^\n]*)/g)].find((m) => m[3] === words);
+function near(body: string, name: string, words: string, x: number, y: number): void {
+  const found = [...body.matchAll(/(Pin \d+)\nImage: .*checkout\.png\nPoint: x=(\d+) y=(\d+) \(of 1600×1000\)\n> ([^\n]*)/g)].find((m) => m[4] === words);
   expect(found, `${words}\n${body}`).toBeTruthy();
-  expect(Math.abs(Number(found![1]) - x)).toBeLessThanOrEqual(2);
-  expect(Math.abs(Number(found![2]) - y)).toBeLessThanOrEqual(2);
+  expect(found![1]).toBe(name);
+  expect(Math.abs(Number(found![2]) - x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(Number(found![3]) - y)).toBeLessThanOrEqual(2);
 }
 
 for (const where of ['its own computer', 'a linked computer'] as const) {
@@ -121,7 +122,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await expect(lightbox(page).locator('[data-region-count]')).toHaveText('2');
     if (own) await shot(page, '2-two-pins');
 
-    // A drag marks an area; its card takes it out again.
+    // A drag marks an area.
     const [from, to] = [await at(lightbox(page), 60, 100), await at(lightbox(page), 260, 300)];
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
@@ -130,12 +131,6 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await words(page).fill('Too dark.');
     await words(page).press('ControlOrMeta+Enter');
     await expect(lightbox(page).locator('[data-region-box]')).toHaveCount(3);
-    await lightbox(page).locator('[data-region-count]').click();
-    const card = lightbox(page).locator('[data-region-drawer] [data-annotation-id]').filter({ hasText: 'Too dark.' });
-    await card.hover();
-    await card.getByRole('button', { name: /delete/i }).click();
-    await expect(lightbox(page).locator('[data-region-box]')).toHaveCount(2);
-    await lightbox(page).locator('[data-region-drawer-close]').click();
 
     // Escape leaves the comment, the tool, then the lightbox; the words wait for the next pin.
     await pin(page, 700, 200);
@@ -151,12 +146,31 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     for (let i = 0; i < 3; i++) await page.keyboard.press('Escape');
     await expect(lightbox(page)).toHaveCount(0);
 
+    // The list names each comment as the picture does.
     await page.reload();
+    const pane = page.locator('section.ib-pane');
+    const link = pane.locator('[data-draft-comments]').first();
+    const names = page.locator('[data-comments-list] [data-picture-mark]');
+    await expect(link).toHaveText(/3 comments/);
+    await link.click();
+    await expect(names).toHaveText(['Pin 1', 'Pin 2', /^Region 3 · \d+ × \d+ px$/]);
+    if (own) await shot(page, '3-reply-with-held-comments');
+    await page.keyboard.press('Escape');
+
+    // The first pin deleted on the picture: the others take its place there, in the list and in the agent's text.
     await openLightbox(page);
-    await expect(pins(lightbox(page))).toHaveCount(2);
+    await lightbox(page).locator('[data-region-count]').click();
+    const card = lightbox(page).locator('[data-region-drawer] [data-annotation-id]').filter({ hasText: 'Say what the button does' });
+    await card.hover();
+    await card.getByRole('button', { name: /delete/i }).click();
+    await expect(lightbox(page).locator('[data-region-box]')).toHaveCount(2);
+    await lightbox(page).locator('[data-region-drawer-close]').click();
+
+    await expect(lightbox(page).locator('[data-region-box]')).toHaveText(['1', '2']);
     await lightbox(page).locator('[data-lightbox-open-viewer]').click();
     const viewer = page.locator('[data-attachment-pane].ib-full');
-    await expect(pins(viewer)).toHaveCount(2);
+    await expect(viewer.locator('[data-region-box]')).toHaveText(['1', '2']);
+    await expect(pins(viewer)).toHaveCount(1);
     for (let i = 0; i < 3 && (await viewer.isVisible()); i++) await page.keyboard.press('Escape');
     await expect(viewer).toHaveCount(0);
 
@@ -165,18 +179,14 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await expect(tool(page)).toBeVisible();
     await page.keyboard.press('Escape');
 
-    const pane = page.locator('section.ib-pane');
-    const link = pane.locator('[data-draft-comments]').first();
-    await expect(link).toHaveText(/2 comments/);
     await link.click();
-    await expect(page.locator('[data-comments-list]')).toBeVisible();
-    if (own) await shot(page, '3-reply-with-held-comments');
+    await expect(names).toHaveText(['Pin 1', /^Region 2 · \d+ × \d+ px$/]);
     await page.keyboard.press('Escape');
     await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).first().click();
     const body = (await claude.nextReply(sent.thread_id, 30)).body as string;
-    near(body, 'Say what the button does: “Pay for two tickets”.', 765, 462);
-    near(body, 'Show the fee before the total.', 1260, 296);
-    expect(body).not.toContain('Too dark.');
+    near(body, 'Pin 1', 'Show the fee before the total.', 1260, 296);
+    expect(body).toMatch(/Region 2 · \d+ × \d+ px\nImage: .*checkout\.png\nRegion: x=\d+ y=\d+ w=\d+ h=\d+ \(of 1600×1000\)\n> Too dark\./);
+    expect(body).not.toContain('Say what the button does');
     expect(errors).toEqual([]);
     await page.context().close();
   });

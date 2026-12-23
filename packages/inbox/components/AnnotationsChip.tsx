@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { annotationOf, recordQuote, recordTag } from '../attachments';
+import { annotationOf, pictureMarks, recordQuote, recordTag } from '../attachments';
 import { plural } from '../format';
 import { Icon } from '../icons';
 import { useConfigValue } from '@plannotator/ui/config';
@@ -23,6 +23,8 @@ export interface CommentEdit {
 
 export interface AnnotationsListProps {
   records: readonly InboxAnnotationRecord[];
+  /** All of the thread's waiting comments, where `records` are some of them (attachments.ts `pictureMarks`). */
+  all?: readonly InboxAnnotationRecord[];
   attachments: readonly InboxAttachmentState[];
   onEdit: (record: InboxAnnotationRecord, text: string) => Promise<void>;
   onRemove: (record: InboxAnnotationRecord) => Promise<void>;
@@ -56,6 +58,7 @@ const focusNoScroll = (element: HTMLElement | null | undefined) => element?.focu
  */
 export function AnnotationsList({
   records,
+  all = records,
   attachments,
   onEdit,
   onRemove,
@@ -179,6 +182,8 @@ export function AnnotationsList({
             : record.path
         : (attachments.find((a) => a.id === record.attachment_id) ?? attachments.find((a) => a.path === record.path))?.name ?? record.path;
 
+  const marks = useMemo(() => pictureMarks(all), [all]);
+
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -210,7 +215,10 @@ export function AnnotationsList({
       {records.map((record) => {
         const annotation = annotationOf(record);
         const tag = recordTag(record);
-        const quote = recordQuote(record);
+        const mark = marks.get(record.id);
+        const words = recordQuote(record);
+        // A comment on a whole picture quotes the picture's name, which the row already says.
+        const quote = words === name(record) ? '' : words;
         const isEditing = editing?.id === record.id;
         return (
           <div className={`ib-arow${isEditing ? ' ib-ed' : ''}${at === record.id ? ' ib-at' : ''}`} key={record.id} data-annotation-row={record.id} aria-current={at === record.id || undefined}>
@@ -244,7 +252,7 @@ export function AnnotationsList({
                 </>
               )}
             </div>
-            {quote && <p className="ib-aq">"{quote}"</p>}
+            {mark ? <p className="ib-aq" data-picture-mark="">{mark}</p> : quote && <p className="ib-aq">"{quote}"</p>}
             {isEditing ? (
               <>
                 <textarea

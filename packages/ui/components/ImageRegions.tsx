@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { imageRegionFileName, imageRegionSize, isImagePin, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
+import { imageRegionFileName, imageRegionNumbers, imageRegionSize, isImagePin, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
 import type { Annotation } from '../types';
 import type { NaturalBox, StageRect, ZoomSize, ZoomViewport } from './imageZoom';
 import { aroundPin, naturalBoxToStage } from './imageZoom';
@@ -28,25 +28,7 @@ export function regionOf(annotation: Pick<Annotation, 'imageRegion'>): ImageRegi
   return annotation.imageRegion == null ? null : parseImageRegion(annotation.imageRegion);
 }
 
-/**
- * Each region comment's number on its image: 1, 2, … in the order they were
- * made, counted per image (the src as written). Replies are not regions.
- */
-export function imageRegionNumbers(annotations: readonly Annotation[]): Map<string, number> {
-  const bySrc = new Map<string, Annotation[]>();
-  for (const ann of annotations) {
-    const region = regionOf(ann);
-    if (!region) continue;
-    const list = bySrc.get(region.src) ?? [];
-    list.push(ann);
-    bySrc.set(region.src, list);
-  }
-  const out = new Map<string, number>();
-  for (const list of bySrc.values()) {
-    [...list].sort((a, b) => a.createdA - b.createdA).forEach((ann, i) => out.set(ann.id, i + 1));
-  }
-  return out;
-}
+export { imageRegionNumbers };
 
 const ICON = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
 
@@ -285,13 +267,15 @@ export const ImageCommentTools: React.FC<{
   /** False on a read-only document: only the count shows. */
   canDraw: boolean;
   count: number;
+  /** Another image of the viewer has comments: the count stays, as the way to all of them. */
+  elsewhere: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   drawerId: string;
   phone: boolean;
   countRef?: React.Ref<HTMLButtonElement>;
-}> = ({ on, onToggle, canDraw, count, drawerOpen, onToggleDrawer, drawerId, phone, countRef }) => {
-  const showCount = count > 0 || drawerOpen;
+}> = ({ on, onToggle, canDraw, count, elsewhere, drawerOpen, onToggleDrawer, drawerId, phone, countRef }) => {
+  const showCount = count > 0 || elsewhere || drawerOpen;
   if (!canDraw && !showCount) return null;
   const button = `inline-flex flex-none items-center justify-center gap-1.5 whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
     phone ? 'h-11 min-w-11 rounded-[10px] px-3.5 text-[14px]' : 'h-9 rounded-md border px-3 text-[13.5px]'

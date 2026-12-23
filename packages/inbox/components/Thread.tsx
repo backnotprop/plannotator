@@ -1569,6 +1569,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       tagNames: (ids) => ids.map((id) => tagOpts.find((o) => o.id === id)?.label ?? 'an agent'),
       // A comment on a question's prototype is filed under the option it shows (approval "inbox-question-tradeoffs").
       prototypeNames: prototypeNames(thread.messages, thread.project.root),
+      all: records,
     });
   };
 

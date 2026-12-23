@@ -388,7 +388,7 @@ const imageRegionExportLines = (region: ImageRegion): string =>
  *  a malformed anchor (an older or foreign writer) is skipped, never thrown. */
 const diagramLocationExportLine = (ann: any): string => {
   const region = imageRegionOf(ann);
-  if (region) return imageRegionExportLines(region);
+  if (region) return `${hostLocationExportLine(ann)}${imageRegionExportLines(region)}`;
   const anchor = ann?.diagramAnchor === undefined ? null : parseDiagramAnchor(ann.diagramAnchor);
   if (anchor !== null) return `${safeInline(diagramAnchorLocationLine(anchor), 600)}\n`;
   return hostLocationExportLine(ann);

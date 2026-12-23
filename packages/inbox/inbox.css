@@ -3124,6 +3124,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-mini { font-size: var(--ib-fs-9, 9px); padding: 2px 6px; border-radius: 4px; background: var(--muted); color: var(--muted-foreground); font-weight: 500; }
 .pn-inbox .ib-arow .ib-aa { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 2px 6px; }
 .ib-arow .ib-aq { margin: 0 0 4px; font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); line-height: 1.55; color: var(--muted-foreground); }
+.ib-arow .ib-aq[data-picture-mark] { font-family: inherit; }
 .ib-arow .ib-ac { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.55; }
 .ib-aed { display: block; width: 100%; border: 1px solid color-mix(in oklch, var(--primary) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 14%, transparent); border-radius: 7px; padding: 8px 10px; font: inherit; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; background: var(--card); color: var(--foreground); resize: vertical; outline: none; field-sizing: content; }
 .ib-abt { display: flex; align-items: center; gap: 6px; margin-top: 8px; }

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { imageRegionFileName, imageRegionLocationLines, isImagePin, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
+import { imageRegionFileName, imageRegionLocationLines, imageRegionTitle, isImagePin, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
 import { AnnotationType, type Annotation, type ImageAttachment } from '../types';
 import type { MentionSource } from '../utils/mentions';
 import { getIdentity } from '../utils/identity';
@@ -54,12 +54,6 @@ function imageRegionDraftScope(writtenSrc: string): string {
 /** The unsent words' key: a box keeps its own; the pins of an image share one, so they come back at the next pin wherever it lands. */
 function regionDraftKey(scope: string, box: NaturalBox): string {
   return `image-region:${scope}:${isImagePin(box) ? 'pin' : `${box.x},${box.y},${box.w},${box.h}`}`;
-}
-
-/** `Region 3 · 356 × 486 px` (a pin: `Pin 3`), the comment box's header. */
-function regionHeader(n: number, box: NaturalBox): string {
-  if (isImagePin(box)) return `Pin ${n}`;
-  return `Region ${n} · ${box.w} × ${box.h} px`;
 }
 
 function newRegionAnnotationId(): string {
@@ -319,6 +313,7 @@ export const ImageLightbox: React.FC<{
   }, [list, current]);
   const wholeImage = regions?.wholeImage;
   const wholeHere = regionsOn && wholeImage ? wholeImage(current.writtenSrc!) : NO_ANNOTATIONS;
+  const elsewhere = regionsOn && [...writtenToLoaded.keys()].some((written) => written !== current.writtenSrc && (allRegions.some((r) => r.region.src === written) || (wholeImage?.(written).length ?? 0) > 0));
   const drawerAnnotations = useMemo(() => {
     const parts = (scope === 'image' ? here : allRegions.filter((r) => writtenToLoaded.has(r.region.src))).map((r) => r.ann);
     const wholes = !wholeImage ? [] : scope === 'image' ? wholeHere : [...writtenToLoaded.keys()].flatMap((written) => wholeImage(written));
@@ -824,6 +819,7 @@ export const ImageLightbox: React.FC<{
       }}
       canDraw={canDraw}
       count={here.length + wholeHere.length}
+      elsewhere={elsewhere}
       drawerOpen={drawerOpen}
       onToggleDrawer={() => setDrawerOpen((v) => !v)}
       drawerId={drawerId}
@@ -1094,7 +1090,7 @@ export const ImageLightbox: React.FC<{
           key={`${pending.x},${pending.y},${pending.w},${pending.h}`}
           anchorEl={pendingEl}
           contextText={current.writtenSrc!}
-          headerText={regionHeader(pendingNumber, pending)}
+          headerText={imageRegionTitle(pendingNumber, pending)}
           isGlobal={false}
           placement="side"
           zIndex={210}

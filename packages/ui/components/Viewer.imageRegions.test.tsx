@@ -431,3 +431,19 @@ test.skipIf(!hasDom)('a single image: a tap beside the image closes the viewer (
   // The overlay takes the click with it, so nothing beneath receives it.
   expect(click.defaultPrevented).toBe(true);
 });
+
+test.skipIf(!hasDom)('an image with no comments keeps the way to the comments on the other images', async () => {
+  const saved = {
+    id: 'other', blockId: 'b', startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT, text: 'On the second', originalText: 'two.png', createdA: 1,
+    imageRegion: { v: 1, src: 'two.png', sourceLine: 5, box: { x: 0, y: 0, w: 4, h: 4 }, naturalWidth: 10, naturalHeight: 10 },
+  } as Annotation;
+  await mountHost('# Doc\n\n![one](one.png)\n\n![two](two.png)\n', [saved]);
+  await act(async () => document.querySelector<HTMLImageElement>('article img.cursor-zoom-in')!.click());
+  await settle();
+  const count = document.querySelector<HTMLButtonElement>('[data-image-lightbox] [data-region-count]')!;
+  expect(count.textContent).toBe('0');
+  await act(async () => count.click());
+  await settle();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-scope="all"]')!.click());
+  expect(document.querySelector('[data-region-drawer]')!.textContent).toContain('On the second');
+});

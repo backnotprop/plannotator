@@ -113,6 +113,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
     },
     chip: {
       records: going,
+      all: records,
       attachments: files,
       onEdit: edit,
       onRemove: async (record) => void (await remove(record.id)),

@@ -83,6 +83,7 @@ export async function carriedComments(thread: InboxThread | null, messageId: str
     personMessageIds: new Set(thread.messages.filter((m) => isPersonAuthor(m.author)).map((m) => m.id)),
     messageBodies: new Map(thread.messages.map((m) => [m.id, m.body])),
     prototypeNames: prototypeNames(thread.messages, thread.project.root),
+    all,
   });
   const feedback = withSkillsBlock(written, await inboxSkillsBlock(annotationSkillTexts(records), INBOX_REPLY_SKILL_AUDIENCE, undefined, undefined, thread.thread_id));
   const uploads = withPictures([], records);

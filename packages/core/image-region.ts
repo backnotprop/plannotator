@@ -120,6 +120,31 @@ export function imageRegionSize(region: Pick<ImageRegion, 'box'>): string {
   return `${region.box.w} × ${region.box.h} px`;
 }
 
+/** `Region 3 · 356 × 486 px`, a pin's `Pin 3`: what a comment on part of an image is called. */
+export function imageRegionTitle(n: number, box: ImageRegionBox): string {
+  return isImagePin(box) ? `Pin ${n}` : `Region ${n} · ${imageRegionSize({ box })}`;
+}
+
+/**
+ * Each region comment's number on its image: 1, 2, … in the order they were
+ * made, counted per image (the src as written). Replies are not regions.
+ */
+export function imageRegionNumbers(annotations: readonly { id: string; createdA: number; imageRegion?: unknown }[]): Map<string, number> {
+  const bySrc = new Map<string, { id: string; createdA: number }[]>();
+  for (const ann of annotations) {
+    const region = ann.imageRegion == null ? null : parseImageRegion(ann.imageRegion);
+    if (!region) continue;
+    const list = bySrc.get(region.src) ?? [];
+    list.push(ann);
+    bySrc.set(region.src, list);
+  }
+  const out = new Map<string, number>();
+  for (const list of bySrc.values()) {
+    [...list].sort((a, b) => a.createdA - b.createdA).forEach((ann, i) => out.set(ann.id, i + 1));
+  }
+  return out;
+}
+
 /** `Region: x=1820 y=380 w=420 h=160 (of 3664×1453)`; a pin's `Point: x=812 y=344 (of 3664×1453)`. */
 export function imageRegionBoxLine(region: ImageRegion): string {
   const { x, y, w, h } = region.box;
