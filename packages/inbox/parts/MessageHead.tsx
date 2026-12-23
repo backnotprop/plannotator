@@ -1,3 +1,4 @@
+import type { PointerEvent } from 'react';
 import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { AttachmentsCount } from '../components/AttachmentTiles';
 import { MessageMenu, type CopyMenuHost } from '../components/CopyMenus';
@@ -89,6 +90,10 @@ export function drawMessageHead(d: MessageHeadData) {
   const countLeads = quietIn && quietTo;
   const countRepeats = countLeads && d.filesNear === true && !d.filesOpen && d.changed === 0;
   const toggle = () => acts.current.toggleMessage(message.id);
+  // A phone's Reply is in ⋯: words selected in the message are read at the press, before the tap clears them.
+  const quoteAtMore = (event: PointerEvent) => {
+    if ((event.target as Element).closest('[data-message-more]')) acts.current.quoteAtPress(message.id);
+  };
   const count =
     d.fileCount > 0 ? (
       <AttachmentsCount
@@ -109,7 +114,7 @@ export function drawMessageHead(d: MessageHeadData) {
       takeBackOf={() => acts.current.takeBackOf(message)}
       live={d.live}
       head={(more) => (
-        <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined}>
+        <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined} onPointerDown={d.phone ? quoteAtMore : undefined}>
           {!d.coordinatorReply && (
             <>
               {!one && (

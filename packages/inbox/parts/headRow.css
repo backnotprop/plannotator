@@ -11,7 +11,7 @@
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open { display: flex; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > :is(.ib-fl-tm, .ib-a11y-skip) > * { flex: none; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 1; margin-inline-start: auto; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: 0 1 auto; min-width: 0; max-width: 118px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: none; max-width: 118px; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody[data-session-labels] .ib-fline.ib-is-open > .ib-fl-nm { max-width: min(34cqi, 288px); }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { flex: 0 1 auto; }
   /* Its words all left to a screen reader ("to you", the thread's own folder): no room of its own, Reply follows the name. */
@@ -32,4 +32,28 @@
      focus that Escape brought back to it keeps it. */
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fl-files[data-count-leads] > .ib-to-sep,
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fl-files[data-count-repeats] > .ib-hcount:not(:focus-visible) { display: none; }
+}
+/*
+ * A phone: the name on the left, ⋯ and the time on the right, the head's words under the name. Reply is in ⋯ (and the
+ * bar at the foot): beside the name it took the name's room, and its 44 px reached over the words. The name gives way
+ * first; when even 6em of it does not fit (large text, a narrow phone), the time takes the next line. ⋯ is 28 px tall
+ * as laid out and 44 px to a finger, the rest of it above the line, clear of the words under it.
+ */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; height: auto; min-height: 44px; padding-block: 6px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: 1 1 6em; min-width: 0; max-width: none; margin-inline-start: 10px; line-height: 24px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody[data-session-labels] .ib-fline.ib-is-open > .ib-fl-nm { max-width: none; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm:has(> .ib-who-field) { flex-basis: 200px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-message-reply] { display: none; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore { flex: none; width: 44px; height: 28px; margin: 0; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore::after { content: ''; position: absolute; inset: -14px 0 -2px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 0; flex: none; margin-inline-start: auto; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { order: 1; flex: 0 0 calc(100% - var(--ib-mark-24) - 10px); margin-inline: calc(var(--ib-mark-24) + 10px) 0; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta:not(:has(> :not([data-quiet]))) { position: absolute; }
+  /* A name written right to left is cut at its own end, and still starts beside the mark. */
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm > bdi, .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-who-btn > bdi { display: block; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  /* The name as its agent's menu: 44 px to a finger, the same way as ⋯. */
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm[data-author-named] { overflow: visible; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-who-btn { margin-block: -14px -2px; padding-block: 14px 2px; background: none; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm:not([data-session-label]) > .ib-who-btn { min-width: 44px; }
 }
