@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -32,7 +32,7 @@ function scriptedTailscale(): TailscaleRunner {
   };
 }
 
-describe("a session turned off on a linked computer", () => {
+describe("a session on a linked computer: turned off, and a reply its Claude Code never ran", () => {
   const clients: Client[] = [];
   const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };
   let root = "";
@@ -115,6 +115,52 @@ describe("a session turned off on a linked computer", () => {
       await waitFor("sending on Studio's row", async () => (await row())?.delivery?.state === "sending", 20_000);
       await waitFor("Agents card back on", async () => (await agent())?.inbox_off === undefined, 20_000);
       expect((await connection())?.inbox_off).toBeUndefined();
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
+  test("a reply Claude Code never ran there reads Not delivered in this computer's window, and Try again here sends it there once", async () => {
+    const dataStudio = dataDir("studio-ran");
+    const dataLaptop = dataDir("laptop-ran");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataLaptop);
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const project = join(root, "birch-api");
+      mkdirSync(project, { recursive: true });
+      const client = new Client({ name: "inbox-no-turn-linked-test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${at(laptop.port)}/mcp`)));
+      clients.push(client);
+      const sent = (
+        await client.callTool({
+          name: "send_message",
+          arguments: { body: "Run the migration tonight?", project_path: project, agent_session: "ses_cc", agent_host: "claude-code" },
+          _meta: { [INBOX_WAKES_META_KEY]: true },
+        })
+      ).structuredContent as { message_id: string; thread_id: string };
+      const poll = () => bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_cc", host: "claude-code", project_path: project, waitMs: 0, busy: false, idle_since: Date.now() });
+      await poll();
+      const far = `/api/inbox/m/${laptopId}`;
+      await waitFor("Laptop's thread on Studio", async () => (await get(studio.port, `${far}/threads/${sent.thread_id}`)).thread !== undefined, 15_000);
+      const seen = (await get(studio.port, `${far}/threads/${sent.thread_id}`)).cursor as number;
+      expect((await press(studio.port, `${far}/messages/${sent.message_id}/reply`, { words: "Yes.", seen_through_seq: seen })).status).toBe(200);
+      const reply = () => laptop.store.threadMessageIds(sent.thread_id).map((id) => laptop.store.message(id)!).find((m) => m.author.kind === "person");
+      await waitFor("the reply on Laptop", async () => reply() !== undefined, 15_000);
+      const claim = join(dataLaptop, "claude-code-mod", "ses_cc", "inbox", "claims", reply()!.id);
+      mkdirSync(claim, { recursive: true });
+      for (const [file, text] of [["by", "instance-1"], ["alive", String(Date.now())], ["no_turn", String(Date.now())]] as const) writeFileSync(join(claim, file), text);
+      const row = async () =>
+        ((await get(studio.port, "/api/inbox/threads?archived=exclude&machines=1")).sections as Json[]).flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === sent.thread_id);
+      await waitFor("Not delivered on Studio's row", async () => (await poll(), (await row())?.delivery?.reason === "no_turn"), 20_000);
+      expect((await get(studio.port, `${far}/threads/${sent.thread_id}/sessions?asker=ses_cc`)).asker.no_turn).toEqual([reply()!.id]);
+      expect((await press(studio.port, `${far}/messages/${reply()!.id}/send-now`, {})).status).toBe(200);
+      expect(existsSync(claim)).toBe(false);
+      const commands = ((await (await poll()).json()) as Json).commands as Json[];
+      expect(commands.map((one) => one.id)).toEqual([reply()!.id]);
     } finally {
       studio.stop();
       laptop.stop();
