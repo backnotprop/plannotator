@@ -23,7 +23,8 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test'
 import { PlannotatorMod } from './controller'
-import { HELD_AT_RUN_TEXT, isServedAtRun } from './early-run'
+import { GUARD_PROBE_TAG, HELD_AT_RUN_TEXT, isServedAtRun } from './early-run'
+import { inboxRegistryPathOf } from './inbox'
 import { register as registerCompanion } from '../../../hook-run/hooks/register'
 
 type Hook = ($: unknown, e: unknown, next: unknown) => unknown
@@ -47,6 +48,10 @@ const DATA = '/data'
 /** The mod's tool as the fake engine registers it (`$.tool.register` answers `mcp__plugin_plannotator__<name>`). */
 const MOD_TOOL = 'mcp__plugin_plannotator__plannotator'
 const TERMINAL_START = { isInteractive: true, surface: 'terminal', cwd: '/w' }
+/** The Inbox tool as the fake engine registers it. */
+const INBOX_TOOL = 'mcp__plugin_plannotator__plannotator_inbox'
+/** A running Inbox's registry (`engine(…, { inbox: true })` answers its health and /mcp). */
+const INBOX_REGISTRY = JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' })
 
 /** The module's hooks as an engine registers them. */
 async function freshHooks(name: string) {
@@ -78,13 +83,23 @@ type RunChain = {
 function atRun(setup: { hook: (event: string) => Hook }, chain: RunChain = {}): Hook {
   const { companion = true, noAction = false } = chain
   return async ($, e, core) => {
-    const engine$ = noAction ? $ : await setup.hook('engine.create')($, {}, async () => $)
+    const engine$ = noAction ? $ : await built$(setup, $, { companion })
     const hearers: Hook[] = []
     if (companion) hearers.push(companionHooks().hook('tool.run')!)
     const step = (index: number): ((e: unknown) => unknown) =>
       Object.assign((call: unknown) => (index < hearers.length ? hearers[index]!(engine$, call, step(index + 1)) : (core as (e: unknown) => unknown)(call)), { event: 'tool.run' })
     return step(0)(e)
   }
+}
+
+/**
+ * `$` as the engine builds it in `engine.create`: the mod's named action, and with the companion installed its own
+ * (`$.plannotatorRunCompanion`, which tells the mod what it serves at tool.run). Every hook of one load sees this `$`.
+ */
+async function built$(setup: { hook: (event: string) => Hook }, $: unknown, chain: { companion?: boolean } = {}): Promise<any> {
+  const withMod = await setup.hook('engine.create')($, {}, async () => $)
+  if (chain.companion === false) return withMod
+  return companionHooks().hook('engine.create')!(withMod, {}, async () => withMod)
 }
 
 async function settle() {
@@ -95,9 +110,14 @@ async function settle() {
  * The engine beneath the mod, with the guard's early-run rule on when `guarded`. One engine is one Claude Code
  * process: its environment is its own; `store` is `$.store`, which processes share (pass one Map to two engines).
  */
-function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?: Record<string, string> } = {}) {
+function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?: Record<string, string>; inbox?: boolean; asks?: boolean } = {}) {
   const files = new Map<string, string>([['/bin/sh', '']])
-  const env = new Map<string, string>(Object.entries({ HOME: '/home/me', PLANNOTATOR_DATA_DIR: DATA, PLANNOTATOR_INBOX_TOOL: '0', ...options.env }))
+  if (options.inbox) {
+    files.set(inboxRegistryPathOf(DATA), INBOX_REGISTRY)
+    // The person turned the Inbox on here (inbox-turned-on.ts).
+    files.set(`${DATA}/inbox/turned-on`, '{"on":true,"by":"command"}')
+  }
+  const env = new Map<string, string>(Object.entries({ HOME: '/home/me', PLANNOTATOR_DATA_DIR: DATA, ...(options.inbox ? {} : { PLANNOTATOR_INBOX_TOOL: '0' }), ...options.env }))
   const store = options.store ?? new Map<string, unknown>()
   const world = {
     /** The session the process is in now: `/clear` and an in-process `/resume` change it without a session.start. */
@@ -114,6 +134,10 @@ function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?:
     refused: 0,
     /** The CLI argv of every start that went ahead. */
     launched: [] as string[][],
+    /** Every Inbox tool the session's calls reached (`tools/call` on the Inbox's /mcp), with its arguments. */
+    inboxCalls: [] as { name: string; arguments: Record<string, unknown> }[],
+    /** Guard probes run (GUARD_PROBE_TAG), refused or not. */
+    probes: 0,
     $: {
       env: {
         get: async (name: string) => {
@@ -160,6 +184,10 @@ function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?:
       process: {
         run: async (argv: string[]) => {
           const [, , , tag, dir] = argv
+          if (tag === GUARD_PROBE_TAG) {
+            world.probes += 1
+            if (guarded && world.held.size > 0) throw new Error(REFUSAL)
+          }
           if (tag === 'plannotator-launch') {
             if (guarded && world.held.size > 0) {
               world.refused += 1
@@ -173,8 +201,24 @@ function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?:
           return { exitCode: 0, stdout: '', stderr: '' }
         },
       },
-      http: { fetch: async () => ({ status: 404, ok: false, headers: {}, text: '' }) },
-      tool: { register: async (spec: { name: string }) => ({ tool: `mcp__plugin_plannotator__${spec.name}` }) },
+      http: {
+        // The Inbox (with `inbox`): its health, and its /mcp answering every tool.
+        fetch: async (url: string, init: { body?: string } = {}) => {
+          if (!options.inbox) return { status: 404, ok: false, headers: {}, text: '' }
+          if (url.endsWith('/api/inbox/health')) return { status: 200, ok: true, headers: {}, text: JSON.stringify({ serverSession: 'srv' }) }
+          const body = JSON.parse(init.body ?? '{}') as { method?: string; params?: { name: string; arguments: Record<string, unknown> } }
+          if (url.endsWith('/mcp') && body.method === 'tools/call' && body.params) {
+            world.inboxCalls.push(body.params)
+            return { status: 200, ok: true, headers: {}, text: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: `${body.params.name}: done` }] } }) }
+          }
+          return { status: 200, ok: true, headers: {}, text: JSON.stringify({ commands: [] }) }
+        },
+      },
+      tool: {
+        register: async (spec: { name: string }) => ({ tool: `mcp__plugin_plannotator__${spec.name}` }),
+        // The session's own rules (`asks`: none of them covers the call).
+        check: async () => ({ decision: options.asks ? 'ask' : 'allow' }),
+      },
       command: { list: async () => [], register: async () => undefined },
       ui: { log: () => undefined, status: () => undefined, toast: () => undefined },
       prompt: { submit: async () => undefined, suggest: async () => undefined, read: async () => ({ text: '', cursor: 0 }) },
@@ -217,7 +261,7 @@ async function modelCall(setup: Awaited<ReturnType<typeof started>>, call: Recor
     world.held.delete(String(e.tool_use_id))
     return atRun(setup, chain)(world.$, e, core)
   }
-  const answer = await hook('tool.call')(world.$, call, beneath)
+  const answer = await hook('tool.call')(chain.noAction ? world.$ : await built$(setup, world.$, chain), call, beneath)
   return { answer: answer as any, reached }
 }
 
@@ -298,6 +342,84 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
       }
     }
     expect(world.launched).toEqual([])
+  })
+})
+
+// The Inbox tool behind the guard. The mod answered `plannotator_inbox` itself at tool.call, and the guard keeps a
+// call a hook answered until the person's next prompt, which an Inbox reply's turn is not. So after an Inbox call
+// every review whose start shared its words (the folder `project_path` names) was refused at tool.call and again at
+// tool.run, for as long as the person only answered in the Inbox. Behind the guard, with a companion that hears the
+// Inbox tool, an Inbox call the session's rules allow is answered at tool.run, where the guard has forgotten it. One
+// they would ask about is answered at tool.call: an Inbox call never costs the person a question.
+describe('the Inbox tool behind the guard', () => {
+  const READ = { tool: INBOX_TOOL, tool_use_id: 'toolu_inbox_read', action: 'read_thread' }
+  const SEND = { tool: INBOX_TOOL, tool_use_id: 'toolu_inbox_send', action: 'send_message', body: 'Found it.' }
+
+  test('an Inbox call is answered at tool.run after the session\'s check, so a review after it still opens', async () => {
+    const setup = await started('inbox-then-review', true, { inbox: true })
+    const inbox = await modelCall(setup, READ)
+
+    expect(inbox.answer).toEqual({ result: expect.stringContaining('read_thread: done') })
+    expect([inbox.reached.permission, inbox.reached.core.length, setup.world.inboxCalls.length]).toEqual([1, 0, 1])
+
+    const review = await modelCall(setup, TOOL_CALL)
+    expect(review.answer.result).toContain('Opened notes.md in Plannotator: http://localhost:4321')
+    expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+
+  test('an Inbox call the session would ask about is answered at tool.call, so nobody is asked', async () => {
+    const setup = await started('inbox-would-ask', true, { inbox: true, asks: true })
+    const { answer, reached } = await modelCall(setup, SEND)
+
+    expect(answer).toEqual({ result: expect.stringContaining('send_message: done') })
+    expect([reached.permission, setup.world.inboxCalls.length]).toEqual([0, 1])
+  })
+
+  test('the guard is probed once per process, not on every Inbox call', async () => {
+    const setup = await started('inbox-probe-once', true, { inbox: true })
+    await modelCall(setup, READ)
+    await modelCall(setup, { ...READ, tool_use_id: 'toolu_inbox_read_2' })
+
+    expect(setup.world.probes).toBe(1)
+    expect(setup.world.inboxCalls).toHaveLength(2)
+  })
+
+  test('an Inbox call the person refuses reaches no Inbox tool, and the refusal is what Claude reads', async () => {
+    const setup = await started('inbox-refused', true, { inbox: true })
+    const { answer } = await modelCall(setup, SEND, 'deny')
+
+    expect(answer).toEqual({ deny: 'The user doesn\'t want to proceed with this tool use.' })
+    expect(setup.world.inboxCalls).toEqual([])
+  })
+
+  test('one Inbox send handed over twice at tool.run is sent once, and both get the same answer', async () => {
+    const setup = await started('inbox-sent-once', true, { inbox: true })
+    await setup.hook('tool.call')(setup.world.$, { tool: 'Read', tool_use_id: 'toolu_read' }, async () => ({ result: 'read' }))
+    const engine$ = await built$(setup, setup.world.$)
+    const companionRun = companionHooks().hook('tool.run')!
+    const beneath = Object.assign(async () => ({ deny: 'no hook answered this call' }), { event: 'tool.run' })
+
+    const [a, b] = await Promise.all([companionRun(engine$, SEND, beneath), companionRun(engine$, SEND, beneath)])
+
+    expect(setup.world.inboxCalls.map((call) => call.name)).toEqual(['send_message'])
+    expect(b).toEqual(a)
+    expect(a).toEqual({ result: expect.stringContaining('send_message: done') })
+  })
+
+  test('with no companion, or one that does not hear the Inbox tool, an Inbox call is answered at tool.call, never left to "no hook answered"', async () => {
+    const setup = await started('inbox-no-companion', true, { inbox: true })
+    const { answer, reached } = await modelCall(setup, READ, 'allow', { companion: false })
+
+    expect(answer).toEqual({ result: expect.stringContaining('read_thread: done') })
+    expect([reached.permission, reached.core.length]).toEqual([0, 0])
+  })
+
+  test('where no guard refuses, an Inbox call is answered at tool.call as before: no permission step', async () => {
+    const setup = await started('inbox-unguarded', false, { inbox: true })
+    const { answer, reached } = await modelCall(setup, READ)
+
+    expect(answer).toEqual({ result: expect.stringContaining('read_thread: done') })
+    expect([reached.permission, reached.core.length, setup.world.inboxCalls.length]).toEqual([0, 0, 1])
   })
 })
 
@@ -591,12 +713,12 @@ describe('registration', () => {
     expect(source).not.toMatch(/\bon\(\s*['"`]tool\.run['"`]/)
 
     const companion = companionHooks()
-    expect(companion.events).toEqual(['tool.run'])
+    expect(companion.events).toEqual(['engine.create', 'tool.run'])
     // Matched like the engine matches: a name, or a pattern, in the `tool` list.
     const list = (companion.matchers.get('tool.run') as { tool: (string | RegExp)[] }).tool
     const hears = (name: string) => list.some((entry) => (typeof entry === 'string' ? entry === name : entry.test(name)))
-    const names = ['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', 'Read', 'Edit', 'mcp__plannotator__plannotator_inbox', 'mcp__github__create_issue']
-    expect(names.filter(hears)).toEqual(['Bash', MOD_TOOL, 'mcp__plannotator__plannotator'])
+    const names = ['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', 'Read', 'Edit', INBOX_TOOL, 'mcp__plannotator__plannotator_inbox', 'mcp__github__create_issue']
+    expect(names.filter(hears)).toEqual(['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', INBOX_TOOL, 'mcp__plannotator__plannotator_inbox'])
     // A call tool.call passes on is one this hook hears, or nothing would serve it.
     expect(names.map(isServedAtRun)).toEqual(names.map(hears))
   })

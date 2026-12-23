@@ -13,6 +13,7 @@
 // own backend once `configurePlannotatorUI` installs one. Its look is
 // Tailwind classes on its own elements only.
 import React, { createContext, forwardRef, memo, useContext, useEffect, useId, useRef, useState } from 'react';
+import { isImagePin } from '@plannotator/core/image-region';
 import { AnnotationType, type Annotation } from '../types';
 import type { MentionSource } from '../utils/mentions';
 import { useMentionAutocomplete } from '../hooks/useMentionAutocomplete';
@@ -351,7 +352,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
         {region && regionNumber !== undefined && <RegionNumber n={regionNumber} selected={isSelected} />}
         {region && (
           <span data-annotation-region="true" className="text-[9px] px-1.5 py-0.5 rounded font-medium bg-muted text-muted-foreground">
-            Region
+            {isImagePin(region.box) ? 'Pin' : 'Region'}
           </span>
         )}
         {annotation.diffContext && (

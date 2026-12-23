@@ -5,8 +5,8 @@
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { join } from 'node:path';
 import { InboxStore } from '../../packages/shared/inbox/store';
-import { scratchProject } from '../../scripts/inbox-sim';
-import { base, cli, computer, link, poll, press, read, starting, stopComputers, type Computer, type Session } from './linked-computers';
+import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { base, binary, cli, computer, link, poll, press, read, starting, stopComputers, type Computer, type Session } from './linked-computers';
 
 const IMPORT: Session = { session: 'ses-studio-import', host: 'claude-code', project: 'ledger', label: 'Import page' };
 const TOTALS: Session = { session: 'ses-studio-totals', host: 'codex', project: 'ledger', label: 'Statement totals' };
@@ -124,6 +124,34 @@ test('a card goes to an agent on another computer, both ways, and to nobody else
       await page.goto(`${base(from)}/#board&card=${was.id}`);
       await expect(panel(page)).toContainText(title);
     }
+  }
+});
+
+test('a second agent is pointed to the thread of the one before, and can read it from its own computer, both ways', async ({ browser }) => {
+  test.setTimeout(400_000);
+  const TITLE = 'Berths by arrival';
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' }, board('ledger', [TITLE]));
+  const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' });
+  await ready(studio, laptop);
+  await link(studio, laptop);
+  const pages = new Map([[studio, await wide(browser, studio)], [laptop, await wide(browser, laptop)]]);
+  const [here, there] = [await live(studio, IMPORT), await live(laptop, TIDES)];
+  let before: { thread: string; name: string } | null = null;
+  let from = studio;
+  for (const [on, one, agent, name] of [[studio, IMPORT, here, 'Claude Code'], [laptop, TIDES, there, 'Codex'], [studio, IMPORT, here, 'Claude Code']] as const) {
+    const page = pages.get(from)!;
+    await open(page, from, TITLE);
+    await choosing(page, one, on, from);
+    await row(page, one).click();
+    await expect.poll(async () => (await only(on, TITLE)).sent?.to.session, { timeout: 30_000 }).toBe(one.session);
+    const { thread_id } = (await only(on, TITLE)).sent!;
+    await expect.poll(() => agent.got.get(thread_id) ?? '', { timeout: 30_000 }).toContain(TITLE);
+    const line = agent.got.get(thread_id)!.split('\n').find((text) => text.includes('had this card before you'));
+    expect(line).toBe(before ? `${before.name} had this card before you. Read its thread first (${before.thread}) and go on from what it did.` : undefined);
+    if (before) expect(cli(on, 'call', 'read_thread', JSON.stringify({ thread_id: before.thread }))).toContain(`Please start on “${TITLE}”`);
+    expect(await agent.deliver(thread_id)).toBe(200);
+    before = { thread: thread_id, name };
+    from = on;
   }
 });
 
@@ -508,4 +536,67 @@ test('a copy left on a computer that went away never hides the card its own agen
     expect([one.id, one.sent?.to.session]).toEqual([id, IMPORT.session]);
   }
   expect([await holds(studio, TITLE, [here]), await holds(laptop, TITLE, [there])]).toEqual([[1], [0]]);
+});
+
+test('a card held by an agent of the other computer says and offers what it does in that computer’s own window', async ({ browser }) => {
+  test.setTimeout(600_000);
+  const [HELD, STARTED, ENDS] = ['Cap the retries at three', 'Name the slow endpoint', 'Log each refusal'];
+  const studio = await computer('Studio', { project: 'ledger', subject: 'Import page', body: 'Done.' });
+  const laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Done.' }, board('fern-api', [HELD, STARTED, ENDS]));
+  await ready(studio, laptop);
+  await starting(laptop, true);
+  await link(studio, laptop);
+  const agent = await live(laptop, RETRY);
+  const [far, own] = [await wide(browser, studio), await wide(browser, laptop)];
+  /** What the opened card and its small card say of its agent, and every button the opened card has. */
+  const look = async (page: Page, title: string) => ({
+    says: await panel(page).locator('[data-card-state], [data-card-needs-you]').allInnerTexts(),
+    small: await small(page, title).locator('[data-card-state]').allInnerTexts(),
+    buttons: await panel(page).getByRole('button').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label') ?? (one as HTMLElement).innerText)),
+    givable: (await panel(page).locator('[data-card-give]').count()) > 0,
+  });
+  const same = async (title: string, kind: string, givable: boolean) => {
+    for (const page of [own, far]) await expect(small(page, title).locator(`[data-card-state="${kind}"]`), kind).toBeVisible({ timeout: 240_000 });
+    await expect.poll(async () => (await look(own, title)).givable, { message: `${kind}, its own window`, timeout: 30_000 }).toBe(givable);
+    await expect.poll(async () => JSON.stringify(await look(far, title)), { message: `${kind}, the other window`, timeout: 30_000 }).toBe(JSON.stringify(await look(own, title)));
+  };
+
+  await open(own, laptop, HELD);
+  await choosing(own, RETRY);
+  await row(own, RETRY).click();
+  await expect(state(own, 'waiting')).toBeVisible({ timeout: 30_000 });
+  await open(far, studio, HELD);
+  await same(HELD, 'waiting', true);
+  const { thread_id } = (await only(laptop, HELD)).sent!;
+  expect(await agent.deliver(thread_id)).toBe(200);
+  await same(HELD, 'working', true);
+  agent.now.busy = true;
+  await same(HELD, 'working', false);
+  agent.now.busy = false;
+  const asks = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code' });
+  await asks.send({ project_path: scratchProject(join(laptop.root, 'code'), RETRY.project), reply_to: thread_id, body: 'Three or five?\n\n:::question\nHow many retries?\n- Three\n- Five\n:::', ...{ agent_session: RETRY.session } });
+  await asks.close();
+  await same(HELD, 'needs', true);
+
+  await open(own, laptop, STARTED);
+  await panel(own).locator('[data-card-give]').click();
+  await own.locator('[data-compose-start="claude-code"]').first().click();
+  const trust = own.locator('[data-give-trust-go]');
+  if (await trust.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await trust.dblclick();
+  const launched = async () => (await read<{ agents: { agents: { launch?: { id: string; started?: boolean } }[] }[] }>(laptop, '/api/inbox/threads')).agents.flatMap((group) => group.agents).find((one) => one.launch?.started)?.launch;
+  await expect.poll(launched, { timeout: 60_000 }).toBeTruthy();
+  await open(far, studio, STARTED);
+  await press(laptop, `/api/inbox/launch/${(await launched())!.id}/stop`, {});
+  await same(STARTED, 'stopped', true);
+
+  const LEAVES: Session = { session: 'ses-laptop-refusals', host: 'claude-code', project: 'fern-api', label: 'Refusal log' };
+  const leaves = await live(laptop, LEAVES);
+  await open(own, laptop, ENDS);
+  await choosing(own, LEAVES);
+  await row(own, LEAVES).click();
+  await expect(state(own, 'waiting')).toBeVisible({ timeout: 30_000 });
+  expect(await leaves.deliver((await only(laptop, ENDS)).sent!.thread_id)).toBe(200);
+  await leaves.stop();
+  await open(far, studio, ENDS);
+  await same(ENDS, 'ended', true);
 });

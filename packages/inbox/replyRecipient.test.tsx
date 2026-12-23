@@ -571,7 +571,7 @@ test.skipIf(!hasDom)('Send to an agent that ended opens the list once; pressed a
   expect(pill(el)?.hasAttribute('data-ended')).toBe(true);
   await send(el);
   expect(replies()).toEqual([]);
-  expect(el.querySelector('[data-recipient-list]')).not.toBeNull();
+  expect(el.querySelector('[data-recipient-list] [data-recipient-held]')?.textContent).toContain('Codex');
   await send(el);
   expect(replies().map((r) => r.path)).toEqual([`/api/inbox/messages/${M2}/reply`]);
   expect(replies()[0]!.body.to).toBeUndefined();

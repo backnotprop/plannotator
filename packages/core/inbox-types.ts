@@ -1438,6 +1438,8 @@ export interface InboxTag {
    * the thread.
    */
   wakes: boolean;
+  /** Its session had ended when the reply went (`wakes` false): it is handed the reply only if it comes back. */
+  ended?: boolean;
   /** It reached the session (its connection delivered it). */
   delivery?: InboxDelivery | null;
   /** The person pressed Send now for this session (or the Inbox did, after the wait: `deliver_now_by`). */
@@ -2159,6 +2161,8 @@ export interface InboxRun {
   turn_error?: true;
   /** With `turn_error`: the turn stopped on a usage limit of this agent's plan, on the thread's machine, so a banked reset helps. Additive. */
   usage_limit?: "codex" | "claude-code";
+  /** In place of `usage_limit`: the limit is the login's on boat. A window from before it never names an account of its computer's. */
+  usage_limit_boat?: true;
   /** `failed` with nothing the Inbox can start again (an agent T3 Code runs, that never reached the Inbox): no Try again. */
   no_retry?: true;
   /** `stopped` in the background: a reply waits, as the Inbox just started and its old process may still run. Rex's is `rex.held`. Additive. */
@@ -2774,6 +2778,14 @@ export interface InboxMessageWire extends InboxMessage {
    * the window records the next look. Absent from an older Inbox.
    */
   seq?: number;
+  /** A file of it waits for the person's approval, on `GET /api/inbox/threads/:id` only: it never opens folded. Absent from an older Inbox. */
+  approval_waits?: true;
+  /**
+   * On a person's message, on `GET /api/inbox/threads/:id` only: the sessions whose Claude Code took it and never ran
+   * it (not delivered, with Try again). Not while the thread's last message still waits for that session: that one's
+   * line speaks for both. It never opens folded. Absent when none, and from an older Inbox.
+   */
+  no_turn?: string[];
   /**
    * On a person's reply, on `GET /api/inbox/threads/:id` only: how many of
    * the person's annotations (on attached files or a guided review's diffs)
@@ -2883,6 +2895,8 @@ export interface InboxPlanLimit {
   plan: "codex" | "claude";
   /** `InboxAccount.login`. Null: not known. */
   login: string | null;
+  /** The login's on boat, not one of this computer's. */
+  boat?: true;
   window: "five_hour" | "week" | "other" | null;
   /** It limits one model family alone. Absent: every model. */
   model?: string;
@@ -3046,7 +3060,7 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   hide_pulls?: string[];
   /**
-   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done or dropped;
+   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done;
    * how and when, and `back` once someone wrote after. The window draws it in the Done band (`inboxRowInDone`). Only on
    * the list model the window and the phone read; absent otherwise, and from an older Inbox.
    */

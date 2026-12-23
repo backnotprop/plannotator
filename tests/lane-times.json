@@ -685,7 +685,6 @@
   "packages/inbox/phoneComposer.test.tsx": 2,
   "packages/inbox/phoneFootOneRow.test.tsx": 1,
   "packages/inbox/phoneMenuSheet.test.tsx": 1,
-  "packages/inbox/phoneRowMount.test.tsx": 107,
   "packages/inbox/phoneStepping.test.tsx": 8,
   "packages/inbox/pickQueue.test.tsx": 27,
   "packages/inbox/pickSaveReads.test.tsx": 20,

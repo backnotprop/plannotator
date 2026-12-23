@@ -165,7 +165,7 @@ export function createInboxBoardColumns(store: BoardColumnsStore): InboxBoardCol
       for (const id of cards as string[]) {
         const card = store.card(id);
         if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
-        if (card.column !== lane.counts_as) throw new InboxError("validation_error", `Card ${id} is not in the state ${lane.name} counts as: move it first.`, { field: "lane" });
+        if (card.column !== lane.counts_as) throw new InboxError("validation_error", `A card is not in the state ${lane.name} counts as: move it first.`, { field: "lane" });
         // Newest last, so the cap keeps it.
         delete placed[id];
         placed[id] = { lane: lane.id, at: card.moved_at };

@@ -159,7 +159,7 @@ async function sampleFrames(page: Page, ms: number): Promise<void> {
     (window as unknown as { __frames: Frame[] }).__frames = frames;
     const start = performance.now();
     const tick = () => {
-      const rows = [...document.querySelectorAll<HTMLElement>('.ib-listcol .ib-lbody > .ib-group > .ib-rw[data-row]')];
+      const rows = [...document.querySelectorAll<HTMLElement>('.ib-listcol .ib-lbody > .ib-group .ib-rw[data-row]')];
       frames.push({
         t: performance.now() - start,
         order: rows.map((r) => r.dataset.row!),

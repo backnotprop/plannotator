@@ -23,7 +23,7 @@ const STATUS_ONLY = /\banswered \d+|\bHTTP \d{3}\b/i;
 /** The line for a refusal with no words fit to show, when the caller gave none of its own. */
 export const NOT_SAVED = "That didn't save.";
 
-/** `gone`: the words for an artifact no longer there. `plain` (pin and Trash toasts): words carrying an id or a path give way to the fallback; off, a path the person needs (where a damaged chat was set aside) shows. */
+/** `gone`: the words for an artifact no longer there. `plain` (pin and Trash toasts): words carrying an id or a path give way to the fallback. */
 export type ErrorWords = { gone?: string; plain?: boolean };
 
 /** The words for `cause`, or `fallback` (else `NOT_SAVED`) when it has none fit to show. */
@@ -32,7 +32,7 @@ export function errorText(cause: unknown, fallback: string, { gone = fallback, p
   if (cause instanceof Error && NETWORK.test(cause.message)) return INBOX_UNREACHABLE;
   // A program's own error (a TypeError, a SyntaxError from a garbled answer): its words mean nothing to the person.
   const words = cause instanceof InboxApiError || (cause instanceof Error && cause.name === 'Error') ? cause.message.trim() : '';
-  return words && !(plain && RAW_WORDS.test(words)) && !STATUS_ONLY.test(words) ? words : fallback || NOT_SAVED;
+  return words && !(plain && RAW_WORDS.test((cause as Partial<InboxApiError>).raw ?? words)) && !STATUS_ONLY.test(words) ? words : fallback || NOT_SAVED;
 }
 
 /** The window's error toast for `cause` (a held write's clock toast too): what to do, its last sentence, always shows whole. */

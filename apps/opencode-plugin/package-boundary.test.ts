@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import packageJson from "./package.json";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -12,6 +12,18 @@ describe("OpenCode package entrypoints", () => {
     expect(packageJson.exports).toEqual({
       ".": "./dist/server.js",
     });
+  });
+
+  test("ships third-party notices for the libraries bundled into dist", () => {
+    // #5994: dist/index.js bundles Zod and dist/embedded.js bundles jsdiff;
+    // their MIT / BSD notices must ship in the npm tarball too.
+    expect(packageJson.files).toContain("THIRD_PARTY_NOTICES.md");
+    const notices = readFileSync(path.join(__dirname, "THIRD_PARTY_NOTICES.md"), "utf8");
+    expect(notices).toContain("Zod 4.1.8");
+    expect(notices).toContain("Colin McDonnell");
+    expect(notices).toContain("jsdiff (diff) 8.0.4");
+    expect(notices).toContain("Kevin Decker");
+    expect(notices).toContain("BSD 3-Clause License");
   });
 
   test("ships the plannotator knowledge skill and installs it where OpenCode scans", () => {

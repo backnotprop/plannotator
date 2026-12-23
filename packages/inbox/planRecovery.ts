@@ -14,7 +14,7 @@ export function recoveryGroups(rows: Iterable<InboxListRow>, self: string | null
   const seen = new Set<string>();
   for (const row of rows) {
     const limit = row.plan_limit;
-    if (!limit || limit.state === 'near') continue;
+    if (!limit || limit.state === 'near' || limit.boat) continue;
     const key = limit.plan + ':' + (!row.machine || row.machine === self ? 'self' : row.machine);
     // Only a launch's original thread carries the wait. Pins and snoozed copies repeat it.
     const id = key + ':' + row.thread_id;
