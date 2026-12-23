@@ -2,8 +2,12 @@
  * What a card says about its agent. What regresses: a card that says an agent has it when none does, one that calls an
  * agent ended because a list was cut short or its computer sleeps, or a give that failed and shows nothing.
  */
-import { expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { InboxAgent, InboxAgentsGroup, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
+import { InboxStore } from '../../shared/inbox/store';
 import { cardAgents, cardHolder, cardState } from './cardState';
 
 const NOW = Date.parse('2026-12-20T12:00:00.000Z');
@@ -47,6 +51,45 @@ test('no agent has it: said only in In progress, and a send that failed or was n
   expect(state(route(ago(2_000)), [])).toBe('giving');
   expect(state(route(ago(60_000)), [])).toBe('unsent');
   expect(state(mine, [], { why: 'The connection dropped.' })).toBe('unsent');
+});
+
+describe('given on to one that ended before taking it: the failed give shows until the first agent writes on the card again', () => {
+  const roots: string[] = [];
+  afterEach(() => roots.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+  const AGENTS = { idle: agent({ state: 'idle' }), working: agent(), ended: agent({ state: 'ended' }) };
+  type Column = 'todo' | 'in_progress' | 'in_review';
+  function stateAfter(column: Column, as: keyof typeof AGENTS, wrote: 'before' | 'after') {
+    const dir = mkdtempSync(join(tmpdir(), 'plannotator-card-state-'));
+    roots.push(dir);
+    const store = InboxStore.open(dir);
+    const live = new Set(['ses_a', 'ses_b']);
+    store.setDeliveryPresence({ connection: () => null, askerLive: (session) => live.has(session) });
+    const project_id = store.ensureProject({ name: 'app', root: '/work/app' }).id;
+    const { id } = store.createCard({ project_id, by: PERSON, title: 'x', column: 'todo' }).card;
+    const start = (session: string, key: string) => store.startPersonThread({ project_id, body: 'Do it.', to: { host: 'claude-code', session }, idempotency_key: key }).message;
+    const first = store.sendCard(id, { thread_id: start('ses_a', 'k1').id }).sent!;
+    store.recordDelivery(first.thread_id, { host: 'claude-code', session: 'ses_a' });
+    store.updateCard(id, { by: CLAUDE, say: 'Halfway' });
+    if (column === 'in_review') store.updateCard(id, { by: CLAUDE, column, you: 'Merge it' });
+    if (column === 'todo') store.updateCard(id, { by: PERSON, column });
+    const { key } = store.setCardRoute(id, { to: { session: 'ses_b', host: 'claude-code', name: null }, sent: first.at, picked_up: true }, PERSON).route!;
+    store.cardGiven({ id, key }, start('ses_b', `card-start:${key}`));
+    live.delete('ses_b');
+    expect(store.returnUnsentCards(() => null)).toBe(1);
+    // The person's own edit is not the agent's word.
+    store.updateCard(id, { by: PERSON, title: 'y' });
+    if (wrote === 'after') store.updateCard(id, { by: CLAUDE, say: 'Tests next' });
+    const now = store.cardWire(store.card(id)!);
+    expect(now).toMatchObject({ column, agent: { session: 'ses_a' } });
+    return state(now, [group([AGENTS[as]])], { idle: as === 'idle' });
+  }
+  const AFTER = { todo: { idle: 'working', working: 'working', ended: undefined }, in_progress: { idle: 'working', working: 'working', ended: 'ended' }, in_review: { idle: 'needs', working: 'needs', ended: 'needs' } } as const;
+  for (const column of ['todo', 'in_progress', 'in_review'] as const) {
+    for (const as of ['idle', 'working', 'ended'] as const) {
+      test(`${column}, ${as}, wrote before`, () => expect(stateAfter(column, as, 'before')).toBe('unsent'));
+      test(`${column}, ${as}, wrote after`, () => expect(stateAfter(column, as, 'after')).toBe(AFTER[column][as]));
+    }
+  }
 });
 
 test('what the card’s own Inbox says of the pickup stands, over its thread’s row and in Todo as in In progress', () => {

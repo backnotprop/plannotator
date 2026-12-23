@@ -112,18 +112,40 @@ done
 [ -e "$1/in" ] || mkdir "$1/off" 2>/dev/null; true`;
 
 /**
- * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. boat says a
- * command started before it did anything, so the first write may be here before its folder is. `in` is there before
- * anything else of the runner's: without it beside them, it is gone, and nothing written would be read (exit 3).
+ * `f`: the input as the reader of process `$1` holds it open, nothing while (or once) nobody reads. Through it a write
+ * reaches the reader whatever became of the name `in` (Linux only: a Mac, which only tests use, has the name alone).
+ * Only `tail`: another write, or an end, has the file open for a moment too.
  */
-const WRITE = `n=0; until [ -f "${DIR}/$1/in" ]; do
+const READER = `reader() { f=; r=0; read -r r 2>/dev/null < "${DIR}/$1/reader"
+  for at in "/proc/$r/fd" "/proc/[0-9]*/fd"; do
+    for f in $(find $at '(' -lname "*/$1/in" -o -lname "*/$1/in (deleted)" ')' 2>/dev/null); do
+      r=\${f#/proc/}; r=\${r%%/*}; c=; read -r c 2>/dev/null < "/proc/$r/comm"; [ "$c" = tail ] && return
+    done
+  done; f=; }`;
+
+/**
+ * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input, which is
+ * open by then. boat says a command started before it did anything, so the first write may be here before its folder or
+ * its reader is. Five seconds after it was seen to have begun with nobody reading, nothing written would be read
+ * (exit 3); an agent that is over tells its own end.
+ */
+const WRITE = `${READER}
+n=0; s=0; while :; do
   [ -e "${DIR}/$1/w.$2" ] && exit 0
-  for f in go pid born chan reader; do [ -e "${DIR}/$1/$f" ] && exit 3; done
-  [ $n -ge 100 ] && exit 1; sleep 0.1; n=$((n+1))
+  if [ -d /proc/self ]; then reader "$1"; [ -n "$f" ] && break
+    p=; read -r p run 2>/dev/null < "${DIR}/$1/pid"
+    [ -z "$p" ] || kill -0 "$p" 2>/dev/null || exit 0
+    if [ -n "$p" ] || [ -e "${DIR}/$1/go" ]; then n=0; s=$((s+1)); [ $s -gt 50 ] && exit 3; fi
+  else f=in; [ -f "${DIR}/$1/in" ] && break
+    for x in go pid born chan reader; do [ -e "${DIR}/$1/$x" ] && exit 3; done
+  fi
+  [ $n -ge 100 ] && exit 1
+  sleep 0.1; n=$((n+1))
 done
-cd "${DIR}/$1" || exit 1
-cat > "t.$$"
-if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in; fi
+cd "${DIR}/$1" 2>/dev/null && exec 5>>"$f" || exit 3
+cat > "t.$$" || exit 1
+if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >&5 || { rm -f "w.$2" "t.$$"; exit 1; }
+elif [ ! -e "w.$2" ]; then exit 1; fi
 rm -f "t.$$"
 find . -name 'w.*' -mmin +60 -delete`;
 
@@ -131,11 +153,15 @@ find . -name 'w.*' -mmin +60 -delete`;
  * The end of its input, as a local child's stdin closes: what was written goes through first. Linux says how far the
  * reader is in the file (/proc); elsewhere (a test's machine) it has a moment.
  */
-const END = `cd "${DIR}/$1" || exit 0
-n=0; until [ -f reader ]; do [ $n -ge 100 ] && exit 0; sleep 0.1; n=$((n+1)); done
-r=$(cat reader); size=$(wc -c < in | tr -d ' ')
+const END = `${READER}
+cd "${DIR}/$1" || exit 0
+n=0; while :; do
+  if [ -d /proc/self ]; then reader "$1"; [ -n "$f" ] && break; elif [ -f reader ]; then r=$(cat reader); break; fi
+  [ $n -ge 100 ] && exit 0; sleep 0.1; n=$((n+1))
+done
+[ -n "$f" ] && size=$(wc -c < "$f" | tr -d ' ')
 n=0; while [ $n -lt 100 ] && kill -0 "$r" 2>/dev/null; do
-  if [ -d "/proc/$r/fdinfo" ]; then cat /proc/$r/fdinfo/* 2>/dev/null | grep -q "^pos:[[:space:]]*$size$" && break
+  if [ -n "$f" ]; then grep -q "^pos:[[:space:]]*$size$" "/proc/$r/fdinfo/\${f##*/}" 2>/dev/null && break
   elif [ $n -ge 6 ]; then break; fi
   sleep 0.05; n=$((n+1))
 done

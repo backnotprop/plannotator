@@ -73,7 +73,7 @@ async function given(input: GiveInput): Promise<InboxCardWire> {
   const across = agent.machine !== from;
   const route = {
     to: routeTo(agent),
-    ...(card.sent ? { sent: card.sent.at } : {}),
+    ...(card.sent ? { sent: card.sent.at, picked_up: card.picked_up } : {}),
     ...(card.route ? { instead: card.route.key } : {}),
     ...(across ? { machine: agent.machine ?? input.self!, machine_name: input.machineName(agent.machine) } : {}),
   };
