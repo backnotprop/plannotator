@@ -76,9 +76,9 @@
   .ib-crdp-phone .ib-crdp-you { flex-direction: column; gap: 8px; }
   .pn-inbox .ib-crdp-phone .ib-crdp-ans { min-height: 44px; margin: 0; align-self: flex-start; }
   .ib-crdp-phone .ib-crdp-foot > .ib-ghost > svg { display: none; }
-  .ib-crdp-phone .ib-crdp-foot { flex-wrap: wrap; gap: 0 4px; padding-inline: 12px; }
+  .ib-crdp-phone .ib-crdp-foot { flex-wrap: wrap; gap: 0 4px; padding-inline: 14px; }
   .ib-crdp-phone .ib-crdp-foot > .ib-bsp { display: none; }
-  .ib-crdp-phone .ib-crdp-foot > .ib-ghost { padding: 0 8px; font-size: var(--ib-fs-14, 14px); }
+  .ib-crdp-phone .ib-crdp-foot > .ib-ghost { padding: 0 6px; font-size: var(--ib-fs-14, 14px); }
   .pn-inbox .ib-crdp-pen { width: 44px; height: 44px; margin: -10px 0; }
   .ib-bstack .ib-bc-bot:has(.ib-cst-do, .ib-cst-ask) { align-items: center; margin: -4px 0 -10px; }
   .ib-bstack :is(.ib-cst-do, .ib-cst-ask) { min-height: 44px; }
