@@ -16,7 +16,7 @@ const FIRST = 60;
 const AROUND = 30;
 const GUESS = 50;
 const LATE_KEY_MS = 50;
-/** Screens a held key may be ahead of the browser's scroll: Chromium runs four behind at full speed. */
+/** Screens drawn ahead for page keys, at most: held, the browser's scroll is four behind. */
 const MOST_AHEAD = 6;
 const SCROLLING_MS = 150;
 const END_PX = 1;
@@ -516,13 +516,15 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         if (!(root.contains(on) || (on === document.body && pressed)) || on.closest(e.key === ' ' ? 'button, a, input, select, textarea, [contenteditable], [role="menu"]' : 'input, select, textarea, [contenteditable], [role="menu"]')) return;
         // At once, as End on a focused row goes: the browser would glide past every row there is.
         if (end || top) return e.preventDefault(), this.goTo(end ? lastTop(root) : 0);
-        // A held key repeats faster than a slow machine draws or scrolls: repeats it cannot follow are dropped, or the list would go on after the key is up.
-        const behind = performance.now() - e.timeStamp > LATE_KEY_MS || (aim !== null && Math.abs(aim - S(root)) > MOST_AHEAD * root.clientHeight);
-        if (e.repeat && behind) return e.preventDefault();
+        // A held key repeats faster than a slow machine draws: late repeats are dropped, or the list would go on after the key is up.
+        if (e.repeat && performance.now() - e.timeStamp > LATE_KEY_MS) return e.preventDefault();
         // Held, it is drawn one page earlier still, so the browser has painted it by then.
         const pages = e.repeat && !held ? 2 : 1;
         held = e.repeat;
-        aim = Math.max(0, Math.min(lastTop(root) + owed, (aim ?? S(root)) + (down ? pages : -pages) * root.clientHeight));
+        const far = MOST_AHEAD * root.clientHeight;
+        const to = (aim ?? S(root)) + (down ? pages : -pages) * root.clientHeight;
+        // The browser's own page is a little shorter: kept near the view, the two do not drift apart.
+        aim = Math.max(0, S(root) - far, Math.min(lastTop(root) + owed, S(root) + far, to));
         if (phase !== 'finger') glide();
         drawNow(root, 'scroll', 0);
       };
