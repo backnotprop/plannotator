@@ -2362,7 +2362,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         next.delete(pick.id);
         return next;
       });
-      onToastNow.current?.({ icon: 'warn', lead: heldPickLostWords(entry, machineNow.current), wrap: true });
+      onToastNow.current?.({ icon: 'warn', lead: heldPickLostWords(entry, machineNow.current, threadRef.current.messages), wrap: true });
     }
   }, [heldPicks]);
   useEffect(() => settleHeldPicks(outbox), [outbox, settleHeldPicks]);
@@ -4322,7 +4322,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
   const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
     sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
-  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} threadId={thread.thread_id} />;
+  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} messages={thread.messages} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} threadId={thread.thread_id} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} projectFolder={thread.project.root_shown ?? thread.project.root} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { launch: launched!.id, rex: inboxLaunchInRex(launched!), opens: thread.agent_opens === true, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
