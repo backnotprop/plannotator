@@ -153,6 +153,7 @@ const WINDOW_EVENTS = new Set([
   "voice_miss",
   "slow_ui",
   "stall",
+  "shift",
   "mem",
   "renderer_gone",
 ]);
@@ -160,12 +161,35 @@ const WINDOW_EVENTS = new Set([
 const PERF_WHATS = new Set(["first-list", "thread-open", "list-back", "refresh", "refresh-read", "record-refresh", "theme", "theme-settled", "expand-all", "keystroke", "send"]);
 /** The window's pages (packages/inbox/app/route.ts), for a slow moment's `pg`. */
 const PAGES = new Set(["inbox", "settings", "whats-new", "drafts", "tour", "board", "reviews", "prs", "artifacts", "scheduled", "grid"]);
+/** What the person did before a layout shift (packages/inbox/perfShifts.ts). */
+const ACTIONS = new Set(["load", "route", "thread-open", "list-back", "refresh", "send", "theme", "expand-all", "keystroke"]);
+/** The tags a layout shift may name; any other is `other` (a page an agent wrote can make up its own). */
+export const DEBUG_TAGS: ReadonlySet<string> = new Set(
+  (
+    "a article aside b blockquote button code details dialog div em fieldset figure footer form h1 h2 h3 h4 h5 h6 header hr i iframe img input " +
+    "label legend li main mark nav ol p picture pre section select small span strong summary svg table tbody td textarea th thead tr ul video"
+  ).split(" "),
+);
+/**
+ * The window's own places a layout shift may name: classes and data attributes from our code, never read off an
+ * element, whose class can be an agent's. A shift outside them has its tag alone.
+ */
+export const DEBUG_PLACES: readonly string[] = (
+  "ib-row ib-nrow ib-mrow ib-rw ib-band ib-group ib-lnew ib-lhead ib-lbody ib-listcol ib-npill ib-projrow ib-projs ib-pins ib-nav ib-side-foot ib-side-item " +
+  "ib-side-sec ib-sidescroll ib-side data-question-key ib-att ib-atts ib-art ib-gallery ib-htmlframe ib-run ib-steps ib-earlier ib-react ib-badge " +
+  "ib-delivered ib-mh ib-body ib-message ib-newdiv ib-readline ib-mfold ib-fold ib-notice ib-linkband ib-draft-pill ib-rbox ib-field-box ib-pfoot " +
+  "ib-phead ib-subj data-co-chat ib-pbody ib-codebody ib-docscroll ib-imgview ib-prreview ib-pr-body ib-prd ib-bcard ib-lane ib-wall ib-activity " +
+  "ib-setrow ib-spage ib-apanel ib-cpanel ib-menu ib-sheet ib-dlg ib-toast ib-skel ib-empty ib-error ib-pane ib-main ib-shell"
+).split(" ");
+const PLACES = new Set(DEBUG_PLACES);
 /** What ran a long frame's script, as Chrome's long-animation-frame timing says (`invokerType`). */
 const INVOKER_KINDS = new Set(["classic-script", "module-script", "event-listener", "user-callback", "resolve-promise", "reject-promise"]);
 /** A function's name from the Inbox's own bundle: one identifier, nothing else. */
 const FUNCTION_NAME = /^[A-Za-z_$][\w$]{0,47}$/;
 /** The most entries a slow moment's `reads` or `fns` keeps: a line stays short. */
 export const INBOX_DEBUG_TOP = 5;
+/** A script of the Inbox's own build, as its server names it under `/assets/`. */
+export const DEBUG_SCRIPT = /^[A-Za-z][\w.-]{0,79}\.js$/;
 /** The timing fields of a slow moment and a `stall` (packages/inbox/perfBreakdown.ts): whole ms or counts each. */
 const MOMENT_COUNTS = [
   "land",
@@ -177,6 +201,10 @@ const MOMENT_COUNTS = [
   "net",
   "parse",
   "nreads",
+  "kb",
+  "shifts",
+  "after_ms",
+  "skipped",
   "lf",
   "lf_max",
   "lf_block",
@@ -206,7 +234,17 @@ function cleanReads(value: unknown): Record<string, unknown>[] | undefined {
     return [Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))];
   });
 }
-/** A long frame's scripts from the Inbox's own bundle: the function's name, what ran it, how long. */
+/** What moved in a layout shift: its tag, the place of ours it is or sits in, and how far. */
+function cleanMoved(value: unknown): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, INBOX_DEBUG_TOP).flatMap((raw) => {
+    if (!raw || typeof raw !== "object") return [];
+    const moved = raw as Record<string, unknown>;
+    const at = listed(moved.at, PLACES);
+    return [{ tag: listed(moved.tag, DEBUG_TAGS) ?? "other", ...(at ? { at } : {}), px: count(moved.px) ?? 0 }];
+  });
+}
+/** A long frame's scripts from the Inbox's own bundle: the function's name and file, what ran it, how long. */
 function cleanFunctions(value: unknown): Record<string, unknown>[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value.slice(0, INBOX_DEBUG_TOP).flatMap((raw) => {
@@ -214,7 +252,7 @@ function cleanFunctions(value: unknown): Record<string, unknown>[] | undefined {
     const fn = raw as Record<string, unknown>;
     const f = shaped(fn.f, FUNCTION_NAME);
     if (f === undefined) return [];
-    const fields = { f, k: listed(fn.k, INVOKER_KINDS), ms: count(fn.ms), pos: count(fn.pos) };
+    const fields = { f, k: listed(fn.k, INVOKER_KINDS), file: shaped(fn.file, DEBUG_SCRIPT), ms: count(fn.ms), pos: count(fn.pos) };
     return [Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))];
   });
 }
@@ -239,7 +277,9 @@ const PROTOCOLS = new Set(["http/0.9", "http/1.0", "http/1.1", "h2", "h2c", "h3"
 const count = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined);
 /** A press's offset from the mic's centre: whole px, either sign, and never past a screen's reach. */
 const offset = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 10_000 ? Math.round(value) : undefined);
-const listed = (value: unknown, list: Set<string>): string | undefined => (typeof value === "string" && list.has(value) ? value : undefined);
+/** A layout shift's score: a fraction, which `count` would round away. */
+const score = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value * 10_000) / 10_000 : undefined);
+const listed = (value: unknown, list: ReadonlySet<string>): string | undefined => (typeof value === "string" && list.has(value) ? value : undefined);
 const shaped = (value: unknown, shape: RegExp): string | undefined => (typeof value === "string" && shape.test(value) ? value : undefined);
 
 /** A window's record, rebuilt from the fields the log allows; null when it is not a record. */
@@ -298,6 +338,11 @@ export function cleanWindowRecord(raw: unknown): Record<string, unknown> | null 
     ...Object.fromEntries(MOMENT_COUNTS.map((key) => [key, count(record[key])])),
     reads: cleanReads(record.reads),
     fns: cleanFunctions(record.fns),
+    // A layout shift (packages/inbox/perfShifts.ts), and the shifts inside a slow moment.
+    score: score(record.score),
+    score_input: score(record.score_input),
+    els: cleanMoved(record.els),
+    after: listed(record.after, ACTIONS),
     pg: listed(record.pg, PAGES),
     vis: typeof record.vis === "boolean" ? record.vis : undefined,
   };
