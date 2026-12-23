@@ -253,6 +253,19 @@ export function naturalBoxFromPoints(
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/** The pixel of the image under a stage point, as a 1 × 1 box (a pin), kept inside the image. */
+export function naturalPinAt(view: ZoomViewport, px: number, py: number, image: ZoomSize): NaturalBox {
+  const p = stageToNatural(view, px, py);
+  return { x: clampNumber(Math.floor(p.x), 0, image.width - 1), y: clampNumber(Math.floor(p.y), 0, image.height - 1), w: 1, h: 1 };
+}
+
+/** What shows a pin in its surroundings (a zoom to it, its crop): a quarter of the image each way around it, inside the image. */
+export function aroundPin(pin: NaturalBox, image: ZoomSize): NaturalBox {
+  const w = Math.max(1, Math.round(image.width / 4));
+  const h = Math.max(1, Math.round(image.height / 4));
+  return { x: clampNumber(Math.round(pin.x - w / 2), 0, image.width - w), y: clampNumber(Math.round(pin.y - h / 2), 0, image.height - h), w, h };
+}
+
 /** Where a natural-pixel box is on the stage at a viewport. */
 export function naturalBoxToStage(view: ZoomViewport, box: NaturalBox): StageRect {
   return { left: view.x + box.x * view.scale, top: view.y + box.y * view.scale, width: box.w * view.scale, height: box.h * view.scale };
@@ -260,7 +273,7 @@ export function naturalBoxToStage(view: ZoomViewport, box: NaturalBox): StageRec
 
 /**
  * The part of the image the stage shows now, in the image's own pixels:
- * what Enter comments on in Region mode (the keyboard's way to a box: frame
+ * what Enter comments on with the Comment tool on (the keyboard's way to a box: frame
  * the spot with Actual size and the scroll keys, then press Enter). Null when
  * nothing of the image is on the stage.
  */

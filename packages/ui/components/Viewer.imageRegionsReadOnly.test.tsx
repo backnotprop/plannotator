@@ -4,12 +4,12 @@
  * the comment boxes and the list of comments, with no Region tool and nothing else that makes a comment.
  *
  * Failures to catch:
- * - such a reader gets the Move | Region switch, or a drag on the picture opens a comment box;
+ * - such a reader gets the Comment tool, or a drag on the picture opens a comment box;
  * - the boxes or the list disappear for them (a host would have to withhold the whole prop);
  * - the list's cards cannot be picked, or a control a reader can reach with Tab does nothing;
  * - `imageRegionCreate={false}` takes anything else off the page: the marks on commented words, the selection
  *   toolbar, Copy;
- * - by default the Region tool is gone.
+ * - by default the Comment tool is gone.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act, useState } from 'react';
@@ -136,7 +136,6 @@ async function expectSeeOnly(added: Annotation[], before: number): Promise<void>
   const viewer = document.querySelector<HTMLElement>('[data-image-lightbox]')!;
 
   expect(viewer.querySelector('[data-region-tool]')).toBeNull();
-  expect(viewer.querySelector('[role="radiogroup"]')).toBeNull();
   expect(viewer.querySelector('[data-region-box="r1"]')).not.toBeNull();
   expect(viewer.querySelector('[data-region-box="r2"]')).not.toBeNull();
 
@@ -202,16 +201,16 @@ describe.if(hasDom)('picture comments a reader may see but not make', () => {
     await expectSeeOnly(added, 0);
   });
 
-  test('answerOnly: the same, the boxes and the list without a Region tool', async () => {
+  test('answerOnly: the same, the boxes and the list without a Comment tool', async () => {
     const added = await mount({ answerOnly: true });
     await expectSeeOnly(added, 0);
   });
 
-  test('default: the Region tool is there, beside the boxes and the list', async () => {
+  test('default: the Comment tool is there, beside the boxes and the list', async () => {
     await mount();
     await openViewer();
     const viewer = document.querySelector<HTMLElement>('[data-image-lightbox]')!;
-    expect(viewer.querySelector('[data-region-tool="region"]')).not.toBeNull();
+    expect(viewer.querySelector('[data-region-tool]')).not.toBeNull();
     expect(viewer.querySelector('[data-region-box="r1"]')).not.toBeNull();
     expect(viewer.querySelector('[data-region-count]')).not.toBeNull();
   });

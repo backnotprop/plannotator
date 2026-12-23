@@ -13,7 +13,6 @@
 import type { PrototypeQuestion } from '../prototypes';
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
-import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxMessageWire, InboxProjectRepo, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
@@ -127,7 +126,7 @@ export interface DecisionCardProps {
   /** A captured picture of the thread: its full screen viewer, with its comments and the pen. */
   onPicture: (fileId: string, focus?: string | null, set?: string | null) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
-  onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
+  onOptionSet: (key: string, choice: number) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
   onTryPrototype: (key: string, question: PrototypeQuestion) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */
@@ -219,6 +218,7 @@ export function DecisionCard(props: DecisionCardProps) {
         onOpenInlineImage={first((image: { id: string }) => props.onPicture(image.id))}
         // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
         onOpenUncapturedImage={first((src: string, alt: string) => props.onImage([{ name: alt || 'image', src }], 0))}
+        pictureComments
         onOpenPictures={first((set: { pictures: LightboxPicture[]; index: number }) => props.onImage(set.pictures, set.index))}
         onOpenOptionSet={first(props.onOptionSet)}
         onTryPrototype={author.kind === 'agent' ? first(props.onTryPrototype) : undefined}
@@ -312,6 +312,7 @@ export function DecisionCard(props: DecisionCardProps) {
                       onOpenFileRef={props.onOpenFileRef}
                       onOpenInlineImage={(image) => props.onPicture(image.id)}
                       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
+                      pictureComments
                       onOpenPictures={(set) => props.onImage(set.pictures, set.index)}
                     />
                   </Part>

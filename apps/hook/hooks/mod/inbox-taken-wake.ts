@@ -22,7 +22,7 @@ export interface TakenReply {
   readonly command: InboxReplyCommand
   /**
    * Rows of the conversation that named it before it went in: one sent again after a turn that failed has some. Null:
-   * the conversation could not be read then; the first read that works counts them.
+   * one sent again, and the conversation could not be read then; the first read that works counts them.
    */
   before: number | null
 }
