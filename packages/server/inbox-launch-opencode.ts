@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, constants as fsConstants } from "node:fs";
 import { spawn as spawnChild } from "node:child_process";
 import { createServer } from "node:net";
@@ -1465,7 +1466,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const source = await listSource();
       listFrom = source.env;
       const listKey = [key, source.from, openCodeListStamp(createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env: source.env }))].join(LIST_KEY_CUT);
-      const own = typeof options.defaultIn === "string" ? openCodeProjectModel(options.defaultIn, ctx.homeDir, { configContent: !!source.env.OPENCODE_CONFIG_CONTENT?.trim() }) : null;
+      const own: OpenCodeProjectModel | null = typeof options.defaultIn === "string" ? ((await askFolders([options.defaultIn])) ? { kind: "unsure" } : openCodeProjectModel(options.defaultIn, ctx.homeDir, { configContent: !!source.env.OPENCODE_CONFIG_CONTENT?.trim() })) : null;
       const fromHome = options.defaultIn === null || own?.kind === "none";
       // The list's read is asked first and brings the default with it; a default read of its own goes after it.
       listKeyAsked = listKey;
