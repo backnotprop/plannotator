@@ -1,10 +1,9 @@
 /**
- * An attachment and a review's diff draw once their code and math can draw
- * finished (threadDrawReady.ts, #2593), as a thread does. The grammars and
- * KaTeX are chunks the Inbox serves on first use. What regresses without the
- * gate: a Markdown file paints its fence plain (or its math as TeX) for a frame
- * or two before ui swaps the finished markup in, a code file paints its lines
- * plain in Pierre's view, and a review's diff paints its lines plain. And a
+ * An attachment and a review's diff draw once their math and Pierre's lines can
+ * draw finished (threadDrawReady.ts, #2593); a Markdown file's fences do not
+ * hold it. The grammars and KaTeX are chunks the Inbox serves on first use.
+ * What regresses without the gate: a file's math paints as TeX first, a code
+ * file or a review's diff paints its lines plain in Pierre's view. And a
  * grammar chunk the Inbox no longer has (a tab older than its build) fetched
  * again on every open.
  *
@@ -16,7 +15,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState, InboxThread } from '@plannotator/core/inbox-types';
-import { __resetCodeHighlightCacheForTests, __setCodeHighlightModuleForTests, onCodeHighlightSwap } from '@plannotator/ui/utils/codeHighlight';
+import { __resetCodeHighlightCacheForTests, __setCodeHighlightModuleForTests } from '@plannotator/ui/utils/codeHighlight';
 import { resetMathRenderer, setMathRendererLoader, type MathRenderer } from '@plannotator/ui/utils/math';
 import { resolveFenceTheme } from '@plannotator/ui/utils/syntaxTheme';
 
@@ -132,25 +131,17 @@ async function openPane(shown: InboxAttachmentState, text: string | Promise<stri
   await ticks();
 }
 
-test.skipIf(!hasDom)('a Markdown file with a fence draws once its grammar is in: the fence paints highlighted on its first write', async () => {
+test.skipIf(!hasDom)('a Markdown file with a fence draws at once: the code plain, then in its colours', async () => {
   const pierre = heldPierre();
-  // Every write ui makes to a fence's <code>: the first must already be highlighted (no plain frame).
-  const writes: string[] = [];
-  const off = onCodeHighlightSwap((el) => writes.push(el.innerHTML));
-  try {
-    await openPane(file('notes.md', 'markdown', '# Notes\n\n```lua\nlocal x = 1\n```\n'), '# Notes\n\n```lua\nlocal x = 1\n```\n');
-    expect(pierre.asked).toContain(`lua ${FENCE}`);
-    // Held: the file is not drawn yet, so nothing paints plain.
-    expect(host!.querySelector('.ib-docscroll') !== null).toBe(false);
-    expect(writes).toEqual([]);
-    await act(async () => pierre.release());
-    await ticks();
-    expect(host!.querySelector('.ib-docscroll pre code') !== null).toBe(true);
-    expect(writes.length).toBeGreaterThan(0);
-    expect(writes[0]).toContain('<span style="color:#d73a49">');
-  } finally {
-    off();
-  }
+  const text = '# Notes\n\n```lua\nlocal x = 1\n```\n';
+  await openPane(file('notes.md', 'markdown', text), text);
+  expect(pierre.asked).toContain(`lua ${FENCE}`);
+  const code = () => host!.querySelector('.ib-docscroll pre code')!;
+  expect(code().innerHTML).toBe('local x = 1');
+  await act(async () => pierre.release());
+  await ticks();
+  expect(code().innerHTML).toContain('<span style="color:#d73a49">');
+  expect(code().textContent).toBe('local x = 1');
 });
 
 test.skipIf(!hasDom)('a Markdown file with math draws once KaTeX is in, never as TeX first', async () => {
