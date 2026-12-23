@@ -760,6 +760,34 @@ test('threads leaving above a moving list write no scroll position until it rest
   expect(await scrolled()).toBeLessThan(end - 50);
 });
 
+test('a row above the view that grows by itself moves no row they see', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  const { id, top, above } = await around(page);
+  const grown = await page.evaluate(async (above) => {
+    const row = document.querySelector<HTMLElement>(`.ib-listcol .ib-group [data-item="${above}"]`)!;
+    const was = row.getBoundingClientRect().height;
+    row.style.paddingBottom = '20px';
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return row.getBoundingClientRect().height - was;
+  }, above.at(-1)!);
+  expect(grown).toBeGreaterThan(10);
+  held((await topIn(page, id)) - top);
+});
+
+test('threads leaving one by one above a reader do not add up to a move', async () => {
+  await open(`#thread=${world.waiting[5]}`);
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  const { id, top } = await around(page);
+  for (let n = 0; n < 12; n++) {
+    await leave(page, [(await around(page)).above.at(-1)!]);
+    await rested();
+  }
+  held((await topIn(page, id)) - top);
+});
+
 test('a change while the list bounces past its top leaves it at its top', async () => {
   await open();
   await rested();
