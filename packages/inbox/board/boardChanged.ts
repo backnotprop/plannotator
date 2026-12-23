@@ -24,3 +24,7 @@ export function takeBoardChanged(changed: InboxCardWire | readonly InboxCardWire
   parts.refreshBoard();
   if (!changed) void parts.refreshList(false);
 }
+
+/** The card an address names: by its id, or the id it had before it went to another computer. */
+export const cardById = <T extends InboxCardWire>(cards: readonly T[] | undefined, id: string | null | undefined): T | null =>
+  id ? (cards?.find((c) => c.id === id) ?? cards?.find((c) => inboxCardOldIds(c).includes(id)) ?? null) : null;

@@ -1,0 +1,116 @@
+import { INBOX_CARD_LIVE_COLUMNS, inboxAgentName, inboxLaunchStops, isInboxCardPersonColumn, isInboxCardSentWaiting, type InboxAgent, type InboxAgentsGroup, type InboxAuthor, type InboxCardColumn, type InboxCardRouteTo, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import type { Give } from './gives';
+import { waitingThread } from './model';
+
+type RowOf = (threadId: string) => InboxListRow | null | undefined;
+
+/**
+ * How a card stands with its agent: the one line under a small card's title and at the top of the opened card.
+ *
+ * - `giving`: on its way to one. `unsent`: it never got there, so the card is in its column again.
+ * - `waiting`: given, not picked up. `needs`: the person's turn. `ended`: its agent went before it was done.
+ * - `working`: an agent has it; `resting` while its turn is over (or its computer sleeps). `none`: In progress, no agent.
+ */
+export type CardState =
+  | { kind: 'giving' }
+  | { kind: 'unsent'; why: string | null }
+  | { kind: 'waiting' }
+  | { kind: 'needs'; text: string; thread: string | null }
+  | { kind: 'working'; resting: boolean }
+  | { kind: 'ended' }
+  | { kind: 'none' };
+
+/** A give another window started and never finished shows as not sent after this long. */
+const GIVE_LOST_MS = 30_000;
+
+export interface CardAgents {
+  /** Its agent as the agents list has it, `ended` when it is gone from it, or null while that is not known. */
+  of: (card: InboxCardWire) => InboxAgent | 'ended' | null;
+}
+
+/** `self`: this computer's id in the merged list. A session past a list's cap is not known to have ended. */
+export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: string | null): CardAgents {
+  const machines = new Map<string, { by: Map<string, InboxAgent>; whole: boolean }>();
+  for (const group of groups ?? []) {
+    const by = new Map<string, InboxAgent>();
+    for (const agent of [...group.agents, ...(group.past_cap ?? [])]) {
+      for (const id of [...(agent.continues ?? []), ...(agent.launch ? [`launch:${agent.launch.id}`, agent.launch.thread_id] : []), agent.session]) if (!by.has(id) || id === agent.session) by.set(id, agent);
+    }
+    machines.set(group.machine && group.machine !== self ? group.machine : '', { by, whole: group.agents.length >= group.total || group.agents.some((agent) => agent.state === 'ended') });
+  }
+  return {
+    of: (card) => {
+      const list = machines.get(card.machine ?? '');
+      const session = card.agent?.kind === 'agent' ? card.agent.session : null;
+      if (!list || !session) return null;
+      const found = list.by.get(session) ?? (card.sent ? list.by.get(card.sent.thread_id) : undefined);
+      return found ? (found.state === 'ended' ? 'ended' : found) : list.whole ? 'ended' : null;
+    },
+  };
+}
+
+/** Whose card it is while it is worked on: given to it, or an agent's own once that agent moved or spoke for it. */
+export function cardHolder(card: InboxCardWire): Extract<InboxAuthor, { kind: 'agent' }> | null {
+  if ((card.column !== 'in_progress' && card.column !== 'in_review' && card.column !== 'done') || card.agent?.kind !== 'agent') return null;
+  return card.sent || card.said || card.you || card.moved_by?.kind === 'agent' ? card.agent : null;
+}
+
+/** An agent said something, moved it or got its message since it was given. */
+function pickedUp(card: InboxCardWire, row: InboxListRow | null | undefined): boolean {
+  if (!isInboxCardSentWaiting(card)) return true;
+  const spoke = !!card.said || !!card.you || (card.heard_by?.kind === 'agent' && card.heard_at > card.sent!.at);
+  return spoke || row?.delivery?.state === 'delivered' || !!row?.delivery?.may_have_gone || row?.run === 'working' || row?.run === 'waiting_terminal';
+}
+
+export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: CardAgents; give: Give | undefined; now: number; asleep: boolean; resting: (session: string) => boolean }): CardState | null {
+  const { give, rowOf } = facts;
+  if (give) return give.why === null ? { kind: 'giving' } : { kind: 'unsent', why: give.why };
+  if (card.route) return facts.now - Date.parse(card.route.at) < GIVE_LOST_MS ? { kind: 'giving' } : { kind: 'unsent', why: null };
+  if (card.unsent) return { kind: 'unsent', why: card.unsent.why };
+  if (!INBOX_CARD_LIVE_COLUMNS.includes(card.column)) return null;
+  if (isInboxCardPersonColumn(card.column)) return card.you ? { kind: 'needs', text: card.you, thread: null } : null;
+  const asks = waitingThread(card, rowOf);
+  if (asks) return { kind: 'needs', text: rowOf(asks)?.latest_preview || rowOf(asks)?.subject || 'a question', thread: asks };
+  if (card.column !== 'in_progress') return null;
+  if (!cardHolder(card)) return { kind: 'none' };
+  if (!pickedUp(card, card.sent ? rowOf(card.sent.thread_id) : null)) return { kind: 'waiting' };
+  const agent = facts.agents.of(card);
+  if (agent === 'ended' && !facts.asleep) return { kind: 'ended' };
+  const session = card.agent?.kind === 'agent' ? card.agent.session : null;
+  return { kind: 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
+}
+
+/** In progress puts first the cards that wait on the person: no agent has them, then an agent asks. */
+export const stateRank = (state: CardState | null): number => (state?.kind === 'ended' ? 0 : state?.kind === 'none' ? 1 : state?.kind === 'needs' ? 2 : 3);
+
+export const agentHasIt = (state: CardState | null, column: InboxCardColumn): boolean =>
+  column === 'in_review' || column === 'done' || state?.kind === 'waiting' || state?.kind === 'needs' || state?.kind === 'working';
+
+/** Its launch, when the Inbox can stop it. */
+export function stoppable(agent: InboxAgent | 'ended' | null): string | null {
+  const launch = agent && agent !== 'ended' ? agent.launch : null;
+  return launch && inboxLaunchStops(launch.started === true, launch.run ?? null, !!launch.rex, launch.t3 === true || launch.orca === true, launch.turn_error === true) ? launch.id : null;
+}
+
+/** Who a give goes to, in words. */
+export const routeName = (to: InboxCardRouteTo): string => ('launch' in to ? to.launch.name : inboxAgentName({ kind: 'agent', host: to.host, session: to.session, name: null }));
+
+/** The state in words, for a card's spoken name and its line. */
+export function stateWords(state: CardState, said: string | null): string {
+  switch (state.kind) {
+    case 'giving':
+      return 'Sending…';
+    case 'unsent':
+      return 'Could not be sent';
+    case 'waiting':
+      return 'Not picked up yet';
+    case 'needs':
+      return `Needs you: ${state.text}`;
+    case 'working':
+      return said ?? 'Picked up';
+    case 'ended':
+      return 'Its agent ended';
+    case 'none':
+      return 'No agent';
+  }
+}

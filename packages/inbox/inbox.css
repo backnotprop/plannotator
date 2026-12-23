@@ -8649,9 +8649,6 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-pm-pos[data-phone] .ib-pm-glabel { padding: 8px 12px 4px; font-size: var(--ib-fs-13, 13px); }
   .pn-inbox .ib-inid-in { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
   .pn-inbox .ib-crdp-ini { height: 36px; }
-  .pn-inbox .ib-crdp-ini.ib-crdp-agent { height: auto; min-height: 36px; text-align: start; }
-  .pn-inbox .ib-crdp-aw { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .pn-inbox .ib-crdp-aw > * { overflow: visible; }
 }
 /* The Board off (a #board link): what it is, and Turn it on. */
 .ib-boff { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px 24px 15vh; text-align: center; }
@@ -8673,38 +8670,12 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-crdp-x:hover { color: var(--foreground); background: var(--ib-hover); }
 .ib-crdp-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 14px; }
 .ib-crdp-h { margin: 0; font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; line-height: 1.3; overflow-wrap: anywhere; outline: none; }
-/* A group's dot stands before it, in the gap: one that starts a row has its dot past the edge, cut off. */
-.ib-crdp-who { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-left: -8px; padding-left: 2px; overflow-x: clip; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
+.ib-crdp-who { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
 .ib-crdp-who b { color: var(--foreground); font-weight: 600; }
 .ib-crdp-state { display: inline-flex; align-items: center; gap: 5px; }
 .ib-crdp-sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); }
 .ib-crdp-state[data-agent-state="working"] .ib-crdp-sdot { background: var(--success, oklch(0.6 0.15 150)); }
 .ib-crdp-state[data-agent-state="ended"] .ib-crdp-sdot { background: none; box-shadow: inset 0 0 0 1.5px var(--muted-foreground); }
-.ib-crdp-wg { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
-.ib-crdp-wg > .ib-tdot { position: absolute; left: -9px; top: calc(50% - 1.5px); margin: 0; }
-.ib-crdp-prj { padding: 0 6px; }
-.ib-crdp-who > .ib-crdp-has { padding-left: 6px; }
-.ib-crdp-br { flex: 1 0 100%; height: 0; margin-top: -6px; }
-.pn-inbox .ib-crdp-who .ib-crdp-ini { margin-left: 0; }
-.pn-inbox .ib-crdp-ini.ib-crdp-agent { max-width: 100%; color: var(--foreground); }
-.pn-inbox .ib-crdp-ini.ib-crdp-agent:disabled { color: var(--muted-foreground); background: none; cursor: default; }
-.ib-crdp-has { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; max-width: 100%; }
-.ib-crdp-who .ib-tipwrap:has(> .ib-crdp-aw) { min-width: 0; }
-.ib-crdp-aw { display: flex; min-width: 0; overflow: hidden; white-space: pre; }
-.ib-crdp-aw > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-crdp-aw > .ib-crdp-aa { flex: none; max-width: 65%; }
-.pn-inbox .ib-crdp-agent ~ [data-compose-choice] { margin-left: -8px; }
-.pn-inbox .ib-crdp-has .ib-lnk { height: auto; margin-top: 0; padding: 0; font-size: inherit; line-height: inherit; }
-.ib-crdp-aa { color: var(--muted-foreground); }
-/* The agent line's lists open under it, over the card; New message's own size and look. */
-.ib-crdp-pick { position: relative; height: 0; margin: 0; }
-.ib-crdp-pick:empty { display: none; }
-.ib-crdp-pick > .ib-cp-picker:not([data-phone]) { top: 4px; left: 0; right: auto; width: 100%; max-width: 560px; }
-.ib-crdp-sent { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
-.ib-crdp-foot { position: relative; }
-.ib-crdp-foot > .ib-crdp-err { flex: 1 0 100%; margin: 0; }
-.ib-crdp-foot:has(> .ib-crdp-err) { flex-wrap: wrap; }
-.ib-crdp-foot > .ib-cp-trustask { left: 12px; right: 12px; width: auto; }
 .ib-crdp-you { margin: 0; padding: 12px 16px; border-radius: var(--ib-lr-md, 9px); background: color-mix(in oklab, var(--warning, oklch(0.75 0.15 85)) 15%, var(--card)); font-size: var(--ib-fs-15, 15px); overflow-wrap: anywhere; }
 .ib-crdp-you b { color: var(--ib-onyou-fg); }
 /* The top: Open thread, or Create thread with no thread (approved 2026-10-27), right of the Move menu. */

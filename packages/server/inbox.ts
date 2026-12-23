@@ -11919,7 +11919,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ card: store.cardWire(card), replayed });
         }
         const column = body.column === "icebox" ? "backlog" : body.column;
-        let projectId: unknown = body.project;
+        let projectId: unknown = body.session === undefined ? body.project : await cardProjectFor(body);
         if (body.thread_id !== undefined && body.thread_id !== null) {
           const message = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
           if (!message) throw new InboxError("thread_not_found", `No thread ${String(body.thread_id)}.`);
