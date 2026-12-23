@@ -295,6 +295,12 @@ test('plan review: a region comment reaches the agent when feedback is sent', as
     await composer.locator('textarea').fill('Grey, not orange.');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
     await expect(viewer.locator('[data-region-box]')).toHaveCount(1);
+    const { at } = await stageGeometry(page);
+    const spot = at(2600, 700);
+    await page.mouse.click(spot.x, spot.y);
+    await composer.locator('textarea').fill('Which state is this?');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+    await expect(viewer.locator('[data-region-box][data-region-pin]')).toHaveCount(1);
     await viewer.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Send Feedback' }).first().click();
     await expect.poll(() => session.stdout(), { timeout: 15_000 }).toContain('Region: x=');
@@ -303,6 +309,8 @@ test('plan review: a region comment reaches the agent when feedback is sent', as
     expect(out).toContain('status-colors.png (line 8)');
     expect(out).toContain('(of 3664×1452)');
     expect(out).toContain('Grey, not orange.');
+    expect(out).toContain('Feedback on a point in the image');
+    expect(out).toMatch(/Point: x=\d+ y=\d+ \(of 3664×1452\)/);
     await context.close();
   } finally {
     await session.close();
@@ -327,8 +335,15 @@ test('phone: the tool sits at the bottom, one finger draws, the composer and the
       await page.touchscreen.tap(stageBox.x + stageBox.width / 2, stageBox.y + 90);
       await page.waitForTimeout(400);
       await expect(viewer).toBeVisible();
-      // One finger, through the DevTools protocol (a real touch, pointerType "touch").
+      // A tap pins the spot.
       const { at } = await stageGeometry(page);
+      const spot = at(700, 400);
+      await page.touchscreen.tap(spot.x, spot.y);
+      await expect(viewer.locator('[data-region-pending][data-region-pin]')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('[data-comment-popover]')).toHaveCount(0);
+      await expect(viewer.getByRole('button', { name: 'Comment', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      // One finger, through the DevTools protocol (a real touch, pointerType "touch").
       const a = at(scheme === 'light' ? 1240 : 2400, 300);
       const b = at(scheme === 'light' ? 1700 : 3000, 900);
       const cdp = await context.newCDPSession(page);

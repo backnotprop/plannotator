@@ -135,6 +135,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     createDecisionSaves({
       // Skip closes the question at once and wakes no one, as on any card (an older Inbox keeps it picked for the Send).
       pick: (save) => live.current.pickSave.mutateAsync({ ...save, card: closes(`${save.messageId}/${save.key}`, save.answer) ? 'skip' : reopening.current.has(`${save.messageId}/${save.key}`) ? 'reopen' : undefined }),
+      threadOf: (id) => live.current.items.find((i) => i.id === id)?.thread_id ?? id.slice(0, id.indexOf('/')),
       known: (id) => Math.max(known.current.get(id) ?? 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0),
       onPending: setPending,
       onSaved: (id, questions) => {

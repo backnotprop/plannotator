@@ -17,6 +17,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -902,7 +903,7 @@ test.skipIf(!hasDom)("Rename thread… from the row of the open thread turns its
     await new Promise((r) => setTimeout(r, 100));
   });
   expect(field()).toBe(input);
-  expect(document.activeElement).toBe(input);
+  expectFocusOn(input);
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Rollback drill');
     input.dispatchEvent(new Event('input', { bubbles: true }));

@@ -211,6 +211,20 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   return null;
 }
 
+/**
+ * The session a command run in an agent's shell belongs to: `inboxHostSessionFromEnv`, else the Antigravity
+ * conversation agy names in every command its agent runs (`ANTIGRAVITY_CONVERSATION_ID`), unless another agent's
+ * marker is there: one started from that shell inherits the id. Only for commands, never for the MCP shim: agy gives
+ * its MCP servers no such variable, so one there was inherited by another agent.
+ */
+export function inboxShellSessionFromEnv(env: Record<string, string | undefined>): InboxHostSession | null {
+  const named = inboxHostSessionFromEnv(env);
+  if (named) return named;
+  const conversation = env.ANTIGRAVITY_CONVERSATION_ID;
+  if (!isAntigravityConversationId(conversation) || [...INBOX_NON_DSH_MARKERS, "DSH_SHELL", "VIBE_SESSION", "VIBE_CLI"].some((key) => !!env[key])) return null;
+  return { host: INBOX_ANTIGRAVITY_HOST, session: conversation, name: INBOX_ANTIGRAVITY_NAME };
+}
+
 export const INBOX_DSH_HOST = "dsh";
 
 /** Set by Plannotator's DSH plugin in each model shell (DSH's `shellEnv`): the top-level session the shell works for. */

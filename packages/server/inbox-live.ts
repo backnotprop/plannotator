@@ -15,7 +15,7 @@
  * started on the first open, kept alive by the open pane's ping, stopped
  * after `idleMs` with no open or ping (10 minutes) and always when the Inbox
  * stops. Each proxy has its own bridge token (16 random bytes) and its
- * `frame-ancestors` names exactly this Inbox's two loopback origins; a proxy
+ * `frame-ancestors` names exactly this Inbox's own origins on this computer; a proxy
  * never outlives the Inbox process, so that port cannot go stale. Reopening
  * after an idle stop starts a new proxy with a new port and token; comments
  * are kept by site and page, not by proxy, so nothing is lost.
@@ -226,6 +226,8 @@ export interface InboxLiveSitesOptions {
   localOnly: () => Response;
   /** This Inbox's window port: frame-ancestors, and never a target. */
   port: () => number;
+  /** The window's own address on this computer (`inboxCanonicalBaseUrl`): `plannotator.localhost` when that is on. */
+  windowUrl: () => string;
   /** Null: the Inbox was started without the bridge (a source run without the CLI); sites are listed but do not open. */
   bridge: InboxLiveBridgeSources | null;
   idleMs?: number;
@@ -295,7 +297,7 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
       return known;
     }
     const token = randomBytes(16).toString("hex");
-    const editorOrigins = buildLiveEditorOrigins(options.port());
+    const editorOrigins = [...new Set([...buildLiveEditorOrigins(options.port()), new URL(options.windowUrl()).origin])];
     let proxy: LiveAppProxy;
     try {
       proxy = startLiveAppProxy({

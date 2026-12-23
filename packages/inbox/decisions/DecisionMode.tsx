@@ -41,7 +41,7 @@ import { outboxLine, outboxReadAskedAt } from '../machines';
 import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
-import { cardPictures, choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
+import { choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
 import { decidePicture, type DecidePicture } from '../app/decideViewer';
 import { choiceSetOfPicture } from '../optionSets';
 import { plainLabel } from '../folding';
@@ -295,6 +295,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const [saves] = useState(() =>
     createDecisionSaves({
       pick: (save) => pickSaveRef.current.mutateAsync(save),
+      threadOf: (id) => queueRef.current.cache.get(id)?.thread.id ?? threadIdRef.current ?? id.slice(0, id.indexOf('/')),
       known: (id) => {
         const slash = id.indexOf('/');
         const onThread = heldRef.current?.thread.messages.find((m) => m.id === id.slice(0, slash))?.questions?.find((q) => q.key === id.slice(slash + 1));
@@ -1299,7 +1300,7 @@ export function DecisionMode(props: DecisionModeProps) {
               }}
               onImage={(pictures, index) => setLightbox({ pictures, index })}
               onPicture={(fileId, focus, set) => openPicture(current, fileId, set, focus ?? null)}
-              onOptionSet={(key, choice, card) => (card ? setLightbox(cardPictures(card)) : openOptionSet(current, key, choice))}
+              onOptionSet={(key, choice) => openOptionSet(current, key, choice)}
               onTryPrototype={(key, question) => {
                 flushTyped();
                 setProto({ messageId: current.message.id, key, question });

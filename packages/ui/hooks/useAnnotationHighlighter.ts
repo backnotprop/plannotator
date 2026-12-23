@@ -23,8 +23,8 @@ import { getIdentity } from '../utils/identity';
 import { annotationOwnsHighlight } from '../utils/annotationOwnsHighlight';
 import { transformPlainText } from '../utils/inlineTransforms';
 import { quoteVariantsAsRendered } from '../utils/footnotes';
-import type { RichCopySource } from '../utils/richClipboard';
-import { markdownCopy, markdownCopySourceFromRange, rangeOverMarks, useSelectionMarkdownCopy } from '../utils/selectionMarkdown';
+import { richCopySourceFromRange, type RichCopySource } from '../utils/richClipboard';
+import { marksCopy, useSelectionCopy } from '../utils/selectionCopy';
 import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, touchHighlightDueAt } from '../utils/touchSelection';
 import { restoreSelection, sameSelection, saveSelection, type SavedSelection } from '../utils/selectionTextOffsets';
@@ -1128,7 +1128,7 @@ export function useAnnotationHighlighter({
   // Ctrl+C / Cmd+C while the highlight stands in for the selection: the
   // toolbar is up (web-highlighter cleared the selection on mouseup), or that
   // selection's composer is open (its textarea has the focus). The words go
-  // into the copy event as plain text (`utils/highlightCopy`); the person's
+  // into the copy event (`utils/highlightCopy`); the person's
   // own selection, in a field or in the page, copies natively. Every host of
   // this hook gets it (the Viewer, code review's markdown preview, PR
   // description and PR artifacts). A host that composes elsewhere
@@ -1142,9 +1142,9 @@ export function useAnnotationHighlighter({
       || (commentPopover && onHostDraft === undefined ? commentPopover.selectedText : null),
     // The pending highlight's marks: the copy shimmer plays over them.
     pendingMarks,
-    () => { const range = rangeOverMarks(pendingMarks()); return range ? markdownCopy(range) : null; },
+    () => marksCopy(pendingMarks()),
   );
-  useSelectionMarkdownCopy(containerRef);
+  useSelectionCopy(containerRef);
 
   // Keep refs in sync
   useEffect(() => { modeRef.current = mode; }, [mode]);
@@ -2058,7 +2058,7 @@ export function useAnnotationHighlighter({
                 const range = document.createRange();
                 range.setStartBefore(first);
                 range.setEndAfter(last);
-                return markdownCopySourceFromRange(range, selectionText);
+                return richCopySourceFromRange(range, selectionText);
               },
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.

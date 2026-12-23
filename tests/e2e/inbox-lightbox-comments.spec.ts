@@ -108,12 +108,12 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
 
     await tool(page).click();
     await expect(tool(page)).toHaveAttribute('aria-pressed', 'true');
-    await pin(page, 760, 640);
+    await pin(page, 765, 462);
     await words(page).fill('Say what the button does: “Pay for two tickets”.');
     if (own) await shot(page, '1-pin-and-comment-box');
     await words(page).press('ControlOrMeta+Enter');
     await expect(pins(lightbox(page))).toHaveCount(1);
-    await pin(page, 1330, 330);
+    await pin(page, 1260, 296);
     await words(page).fill('Show the fee before the total.');
     await words(page).press('ControlOrMeta+Enter');
     await expect(pins(lightbox(page))).toHaveCount(2);
@@ -174,13 +174,28 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.keyboard.press('Escape');
     await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).first().click();
     const body = (await claude.nextReply(sent.thread_id, 30)).body as string;
-    near(body, 'Say what the button does: “Pay for two tickets”.', 760, 640);
-    near(body, 'Show the fee before the total.', 1330, 330);
+    near(body, 'Say what the button does: “Pay for two tickets”.', 765, 462);
+    near(body, 'Show the fee before the total.', 1260, 296);
     expect(body).not.toContain('Too dark.');
     expect(errors).toEqual([]);
     await page.context().close();
   });
 }
+
+test('a picture the Inbox did not keep has no Comment tool', async ({ browser }) => {
+  const remote = 'https://pictures.example.invalid/checkout.png';
+  const sent = (await claude.send({ project_path: project, subject: 'From the web', thread: 'remote', body: `![Checkout](${remote})\n\n![Ours](checkout.png)` })) as { thread_id: string };
+  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  await page.route(remote, (route) => route.fulfill({ path: join(project, 'checkout.png'), contentType: 'image/png' }));
+  await page.goto(`${laptop.url.split('#')[0]}#thread=${sent.thread_id}`);
+  await picture(page).click();
+  await expect(lightbox(page).locator('[data-lightbox-image]').first()).toBeVisible();
+  await expect(tool(page)).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(tool(page)).toBeVisible();
+  await context.close();
+});
 
 test('a phone: a tap pins the spot in the file viewer', async ({ browser }) => {
   const sent = await send('phone');
@@ -193,7 +208,7 @@ test('a phone: a tap pins the spot in the file viewer', async ({ browser }) => {
   await spot.tap();
   await expect(spot).toHaveAttribute('aria-pressed', 'true');
   await page.waitForTimeout(400);
-  const place = await at(viewer, 1330, 330);
+  const place = await at(viewer, 1260, 296);
   await page.touchscreen.tap(place.x, place.y);
   await expect(viewer.locator('[data-region-pending][data-region-pin]')).toBeVisible();
   await viewer.getByRole('textbox', { name: /^Comment on / }).first().fill('Show the fee before the total.');
