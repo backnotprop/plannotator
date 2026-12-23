@@ -1,0 +1,156 @@
+/**
+ * Type-to-comment: with words selected, typing opens the comment box, and every letter is in it once and in order.
+ *
+ *  - The first letter doubled ("HHold this") where the box's code loads apart from the page (the share portal, the
+ *    Inbox): a hidden field took the focus inside the key press, so the browser typed the letter there too.
+ *  - The next letters were lost ("Hld this"): the box took the focus a task or two after the first key, and a key
+ *    pressed before that landed on the page.
+ *
+ * Runs the compiled binary: the Inbox (a message, with the box's code in, and held back until the typing is done; and
+ * an attached file), annotate (Markdown, and an HTML page, whose keys reach the page from its frame) and plan review.
+ * Build the binary first (see inbox.spec.ts).
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { expect, test, type Frame, type Page } from './inbox-test';
+
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(__dirname, '../../.local/plannotator'));
+const WORDS = 'Keep the ledger flag on';
+const DOC = `# Cutover\n\nThe cutover is on Thursday.\n\n${WORDS} until then.\n`;
+const TYPED = 'Hold this';
+const BOX_CHUNK = /\/CommentPopover-[^/]*\.js$/;
+
+type Surface = 'message' | 'file' | 'annotate' | 'html' | 'plan';
+const urls = {} as Record<Surface, string>;
+const ends: (() => Promise<unknown>)[] = [];
+
+/** A one-off `plannotator` session in a scratch folder: its address. */
+async function session(root: string, name: string, args: string[], stdin?: string): Promise<string> {
+  const ready = join(root, `${name}.jsonl`);
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, `data-${name}`), PLANNOTATOR_READY_FILE: ready, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_SKIP_BROWSER_OPEN: '1', PLANNOTATOR_REMOTE: '0', PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
+  const child = spawn(binary, args, { cwd: root, env, stdio: ['pipe', 'ignore', 'ignore'] });
+  const exited = new Promise((done) => child.once('exit', done));
+  ends.push(() => {
+    // inbox-guard: own child (the CLI this test spawned, never an Inbox)
+    child.kill('SIGTERM');
+    return exited;
+  });
+  child.stdin.end(stdin ?? '');
+  await expect.poll(() => (existsSync(ready) ? readFileSync(ready, 'utf8') : ''), { timeout: 30_000 }).toContain('"url"');
+  return (JSON.parse(readFileSync(ready, 'utf8').trim().split('\n')[0]!) as { url: string }).url;
+}
+
+test.beforeAll(async () => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  const root = inboxScratch('plannotator-first-letter-e2e-');
+  const docs = join(root, 'docs');
+  mkdirSync(docs);
+  writeFileSync(join(docs, 'cutover.md'), DOC);
+  writeFileSync(join(docs, 'cutover.html'), `<!doctype html><title>Cutover</title><h1>Cutover</h1><p>${WORDS} until then.</p>`);
+  urls.annotate = await session(root, 'annotate', ['annotate', join(docs, 'cutover.md')]);
+  urls.html = await session(root, 'html', ['annotate', join(docs, 'cutover.html')]);
+  urls.plan = await session(root, 'plan', [], JSON.stringify({ session_id: 'e2e', transcript_path: join(root, 't.jsonl'), cwd: root, permission_mode: 'plan', hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: { plan: DOC } }));
+
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  const claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
+  ends.push(() => claude.close());
+  const project = scratchProject(join(root, 'src'), 'billing');
+  writeFileSync(join(project, 'cutover.md'), DOC);
+  const message = await claude.send({ project_path: project, subject: 'Cutover', thread: 'message', body: DOC });
+  const file = await claude.send({ project_path: project, subject: 'The file', thread: 'file', body: 'It is attached.', attachments: ['cutover.md'] });
+  urls.message = `${started.stdout.trim()}#thread=${message.thread_id}`;
+  urls.file = `${started.stdout.trim()}#thread=${file.thread_id}`;
+});
+
+test.afterAll(async () => {
+  for (const end of ends) await end().catch(() => {});
+  await removeInboxScratch();
+});
+
+const box = (page: Page) => page.locator('[data-comment-popover] textarea');
+
+/** Opens the surface and drags across the words. `held`: the comment box's code waits for the returned function. */
+async function selectWords(page: Page, surface: Surface, held: boolean): Promise<() => void> {
+  let arrive = () => {};
+  const arrived = new Promise<void>((done) => { arrive = done; });
+  const inbox = surface === 'message' || surface === 'file';
+  let asked = 0;
+  if (inbox) {
+    await page.route(BOX_CHUNK, async (route) => {
+      asked += 1;
+      if (held) await arrived;
+      await route.continue();
+    });
+  }
+  const seen = ['announce-tui-herdr-seen', 'announce-inbox-seen', 'announce-ask-session-seen', 'announce-agent-tool-seen'].map((name) => [name, '1']);
+  await page.context().addCookies([...seen, ['plan-look-choice-resolved', 'true'], ['permission-mode-configured', 'true']].map(([name, value]) => ({ name: `plannotator-${name}`, value: value!, url: new URL(urls[surface]).origin })));
+  await page.goto(urls[surface]);
+  if (surface === 'file') await page.locator('.ib-att-t').first().click();
+  const within: Record<Surface, () => Page | Frame | ReturnType<Page['locator']> | ReturnType<Page['frameLocator']>> = {
+    message: () => page.locator('[data-message-id]'),
+    file: () => page.locator('[data-attachment-pane]'),
+    annotate: () => page.locator('article'),
+    plan: () => page.locator('article'),
+    html: () => page.frameLocator('iframe').first(),
+  };
+  const words = within[surface]().getByText(WORDS).first();
+  await expect(words).toBeVisible();
+  if (inbox) await expect.poll(() => asked, { message: "the comment box's code is asked for" }).toBeGreaterThan(0);
+  if (inbox && !held) await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => /\/CommentPopover-/.test(e.name) && (e as PerformanceResourceTiming).responseEnd > 0));
+  await page.waitForTimeout(500);
+  const toolbar = page.locator('.annotation-toolbar');
+  // The page's own scripts may still be settling under a first drag.
+  await expect(async () => {
+    const rect = (await words.boundingBox())!;
+    await page.mouse.move(rect.x + 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 120, rect.y + rect.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(toolbar).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  return arrive;
+}
+
+const SPEEDS = {
+  '45 ms a key': (page: Page, text: string) => page.keyboard.type(text, { delay: 45 }),
+  // Every press sent before the first has been answered.
+  'no gap': async (page: Page, text: string) => { await Promise.all([...text].map((key) => page.keyboard.press(key === ' ' ? 'Space' : key))); },
+};
+
+const CASES: [Surface, boolean][] = [['message', false], ['message', true], ['file', false], ['annotate', false], ['html', false], ['plan', false]];
+
+for (const [surface, held] of CASES) {
+  for (const [speed, type] of Object.entries(SPEEDS)) {
+    test(`${surface}${held ? ', the box\'s code still loading' : ''}: typed with ${speed}, every letter once and in order`, async ({ page }) => {
+      const arrive = await selectWords(page, surface, held);
+      await type(page, TYPED);
+      if (held) await expect(page.locator('[data-comment-popover]')).toHaveCount(0);
+      arrive();
+      await expect(box(page)).toBeFocused();
+      await page.keyboard.type(' too');
+      await expect(box(page)).toHaveValue(`${TYPED} too`);
+    });
+  }
+}
+
+for (const held of [false, true]) {
+  test(`letters from an input method${held ? ", the box's code arriving in the middle of one" : ''}: each once and in order`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'only Chromium lets a test drive an input method');
+    const arrive = await selectWords(page, 'message', held);
+    const cdp = await page.context().newCDPSession(page);
+    await page.keyboard.press('H');
+    await cdp.send('Input.insertText', { text: 'é' });
+    await cdp.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+    arrive();
+    await page.waitForTimeout(500);
+    await cdp.send('Input.insertText', { text: '日本' });
+    await expect(box(page)).toHaveValue('Hé日本');
+    await expect(box(page)).toBeFocused();
+  });
+}

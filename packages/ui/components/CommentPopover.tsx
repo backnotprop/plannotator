@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { portalHost } from '../utils/portalHost';
 import type { ImageAttachment } from '../types';
@@ -535,7 +535,8 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const cardPhone = card && prefersExpandedComposer;
   const cardAim = useRef<number | null | undefined>(undefined);
   if (cardAim.current === undefined) cardAim.current = card ? commentCardAimX() : null;
-  useEffect(() => {
+  // A layout effect, as the popover's position below: the textarea is there (and focused) before the next key.
+  useLayoutEffect(() => {
     if (!card) return;
     const { pane: paneSel, foot: footSel, bounds: boundsSel } = getCommentCardLayout();
     const update = () => {
@@ -590,7 +591,16 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   }, [card, cardDocked, cardExpanded, anchorEl, anchorRect]);
 
 
+  const seededRef = useRef({ draftKey, initialText });
   useEffect(() => {
+    const was = seededRef.current;
+    seededRef.current = { draftKey, initialText };
+    // More of the first keys arrived for this same comment (an HTML page's frame sends them one by one): they go
+    // before what was typed here since.
+    if (draftKey && was.draftKey === draftKey && was.initialText && initialText && was.initialText !== initialText) {
+      setText((now) => (now.startsWith(was.initialText) ? initialText + now.slice(was.initialText.length) : now));
+      return;
+    }
     const nextDraft = draftKey ? draftStore.get(draftKey) : undefined;
     setText(nextDraft?.text ?? initialText);
     setImages(allowImages ? nextDraft?.images ?? [] : []);
@@ -619,7 +629,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   // Track anchor position on scroll and observed viewport changes (popover
   // mode only, not after user drag).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (mode !== 'popover' || wasDragged || card) return;
 
     const update = () => {
@@ -668,18 +678,20 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   // Focus the textarea when it mounts (initial open and popover/dialog switches).
   // A ref callback rather than a mount effect: in popover mode the textarea only
-  // renders after `position` is measured, and WebKit fires 0ms timers ahead of
-  // that commit, so an effect keyed on mode alone can run before the textarea
-  // exists and never focus it (e.g. in WKWebView hosts like Glimpse).
+  // renders after `position` is measured. A box opened with words (type-to-comment)
+  // takes the focus at once: a key pressed before it does lands on the page and is
+  // lost. The others wait for the press that opened them to finish.
   const shouldAutoFocus = autoFocus && (!coarsePointer || initialText.length > 0 || isGlobal);
   const focusOnMountRef = useCallback((el: HTMLTextAreaElement | null) => {
     textareaRef.current = el;
     if (!el || !shouldAutoFocus) return;
-    setTimeout(() => {
+    const focus = () => {
       if (!el.isConnected) return;
       el.focus();
       el.selectionStart = el.selectionEnd = el.value.length;
-    }, 0);
+    };
+    if (initialTextRef.current) focus();
+    else setTimeout(focus, 0);
   }, [shouldAutoFocus]);
 
   // A touch-opened composer deliberately does not focus the textarea (and

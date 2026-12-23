@@ -418,7 +418,11 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       if (e.key === "Tab" || e.key === "Enter") return;
       if (e.key.length !== 1) return;
 
-      onRequestComment?.(e.key);
+      if (!onRequestComment) return;
+      // The comment starts with this letter, and its box takes the focus inside this key press: the key must not type
+      // the letter there again.
+      e.preventDefault();
+      onRequestComment(e.key);
     };
 
     window.addEventListener("keydown", handleKeyDown);

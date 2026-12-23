@@ -42,6 +42,15 @@ interface HeldKeys {
   sink: HTMLTextAreaElement | null;
 }
 
+/** Settled when no letter is being composed in the holder (é, Japanese): the box waits for it, as a composition ends with its field. */
+let composed: Promise<void> | null = null;
+let endComposition: (() => void) | null = null;
+const composing = (on: boolean) => {
+  endComposition?.();
+  composed = on ? new Promise((resolve) => { endComposition = resolve; }) : null;
+  if (!on) endComposition = null;
+};
+
 function KeyHolder({ held, draftKey }: { held: HeldKeys; draftKey: string | undefined }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -53,6 +62,7 @@ function KeyHolder({ held, draftKey }: { held: HeldKeys; draftKey: string | unde
     held.sink = sink;
     sink.focus({ preventScroll: true });
     return () => {
+      composing(false);
       // The box records the focused element as the one to give focus back
       // to when it closes: hand it the element the person was on.
       const now = document.activeElement;
@@ -64,6 +74,9 @@ function KeyHolder({ held, draftKey }: { held: HeldKeys; draftKey: string | unde
       ref={ref}
       data-pn-portal=""
       aria-label="Comment"
+      onCompositionStart={() => composing(true)}
+      onCompositionEnd={() => composing(false)}
+      onBlur={() => composing(false)}
       tabIndex={-1}
       className="fixed left-0 top-0 h-px w-px resize-none opacity-0"
     />,
@@ -75,6 +88,7 @@ function KeyHolder({ held, draftKey }: { held: HeldKeys; draftKey: string | unde
 export function lazyCommentPopover(load: () => Promise<Pick<CommentPopoverModule, 'CommentPopover'>>): React.FC<CommentPopoverProps> {
   const Chunk = lazy(async () => {
     const { CommentPopover: Box } = await load();
+    while (composed) await composed;
     function Loaded({ held, ...props }: CommentPopoverProps & { held: HeldKeys }) {
       // Open the box one synchronous render after the holder has given the
       // focus back, so the box sees the element the person was on.
