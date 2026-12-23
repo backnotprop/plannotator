@@ -6,7 +6,7 @@ import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
 import { CommentCardToolsContext } from './CommentCardTools';
 import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
-import { useTypedLength } from '../utils/typedOpening';
+import { useTypedOpening, type TypedOpening } from '../utils/typedOpening';
 import { useDraggable } from '../hooks/useDraggable';
 import { SparklesIcon } from './SparklesIcon';
 import { PlanIcon } from './inbox-thread/planIcons';
@@ -83,8 +83,8 @@ interface CommentPopoverProps {
   isGlobal: boolean;
   /** Pre-filled text (for type-to-comment) */
   initialText?: string;
-  /** How many of `initialText`'s last letters were typed while the box loaded or to open it (`lazyCommentPopover` counts them; a caller leaves it out). */
-  typedLength?: number;
+  /** The letters at `initialText`'s end that were typed, set by `lazyCommentPopover`; a caller leaves it out. */
+  typedOpening?: TypedOpening | null;
   /**
    * Called on submit with comment text and optional images. The third
    * argument carries the mention ids the body still tags, and is passed ONLY
@@ -221,10 +221,15 @@ export function hasCommentDraft(draftKey: string): boolean {
   return draftStore.has(draftKey);
 }
 
+const NO_IMAGES: ImageAttachment[] = [];
+
 /** Mirrors the latest text + images into `draftStore[draftKey]` so they outlive popover unmount. No-op without a key. */
-function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number) {
+function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, unsaved: React.RefObject<string | null>) {
+  const first = useRef(images);
   useEffect(() => {
     if (!draftKey) return;
+    if (unsaved.current === text && first.current === images) return;
+    unsaved.current = null;
     if (hasUnsavedCommentContent(text, images)) {
       draftStore.set(draftKey, { text, images }, openedAt);
     } else {
@@ -447,7 +452,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   contextText,
   isGlobal,
   initialText = '',
-  typedLength,
+  typedOpening,
   onSubmit,
   onQuickLookGood,
   onDraftChange,
@@ -503,14 +508,15 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const forcedDialog = dialogIsForced && !prefersExpandedComposer;
   const [openedAt, setOpenedAt] = useState(commentDraftEpoch);
   const [initialDraft] = useState(() => (draftKey ? draftStore.get(draftKey) : undefined));
-  const typedToOpen = useTypedLength(draftKey, initialText);
-  const typed = typedLength ?? typedToOpen;
+  const ownOpening = useTypedOpening(anchorEl, initialText);
+  const typed = typedOpening === undefined ? ownOpening : typedOpening;
+  const letters = typed?.letters ?? '';
   // A draft stays whole, and what was typed to open the box goes after it.
-  const opening = (draft: { text: string } | undefined) => {
-    const before = draft?.text ?? initialText.slice(0, initialText.length - typed);
-    return { typedAt: before.length, text: before + initialText.slice(initialText.length - typed) };
-  };
-  const [text, setText] = useState(() => opening(initialDraft).text);
+  const [text, setText] = useState(() => (initialDraft?.text ?? initialText.slice(0, initialText.length - letters.length)) + letters);
+  /** Where the letters that opened the box are. */
+  const lettersRef = useRef({ at: text.length - letters.length, letters });
+  /** The words shown and not saved: a draft is saved when you type in the box. Null once saving. */
+  const unsavedRef = useRef(typed?.inFrame && initialDraft ? text : null);
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
   const [picturesPending, setPicturesPending] = useState(false);
   const hostDraft = useHostCommentDraft(isGlobal ? draftKey : undefined, text, allowImages ? images : [], (draft) => {
@@ -602,31 +608,39 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   }, [card, cardDocked, cardExpanded, anchorEl, anchorRect]);
 
 
-  const openedRef = useRef<{ draftKey?: string; initialText: string; allowImages: boolean; typed: number; typedAt: number } | null>(null);
+  const openedRef = useRef({ draftKey, initialText, allowImages, typed });
   useEffect(() => {
     const was = openedRef.current;
-    if (!was) {
-      openedRef.current = { draftKey, initialText, allowImages, typed, typedAt: opening(initialDraft).typedAt };
-      return;
-    }
+    openedRef.current = { draftKey, initialText, allowImages, typed };
     const same = was.draftKey === draftKey;
-    const nextDraft = draftKey ? draftStore.get(draftKey) : undefined;
-    // More of the first letters arrived for this same comment (an HTML page's frame sends them one by one): they go
-    // before what was typed here since.
-    if (same && was.typed > 0 && typed > 0 && was.initialText !== initialText) {
-      setText((now) => now.slice(0, was.typedAt) + initialText.slice(initialText.length - typed) + now.slice(was.typedAt + was.typed));
-      openedRef.current = { ...was, initialText, allowImages, typed };
+    if (same && typed && (was.typed?.id !== typed.id || was.typed.letters !== typed.letters)) {
+      const { at, letters: before } = lettersRef.current;
+      let next = text + letters;
+      if (was.typed?.id === typed.id) {
+        // More letters of this opening (an HTML page's frame sends them one by one) go before what was typed here since.
+        if (text.slice(at, at + before.length) !== before) return;
+        next = text.slice(0, at) + letters + text.slice(at + before.length);
+        if (unsavedRef.current !== null) unsavedRef.current = next;
+        lettersRef.current = { at, letters };
+      } else {
+        lettersRef.current = { at: text.length, letters };
+        textareaRef.current?.focus();
+      }
+      setText(next);
       return;
     }
+    if (same && was.initialText === initialText && was.allowImages === allowImages) return;
+    const nextDraft = draftKey ? draftStore.get(draftKey) : undefined;
     if (!same || was.initialText !== initialText) {
-      const next = opening(nextDraft);
-      setText(next.text);
-      openedRef.current = { draftKey, initialText, allowImages, typed, typedAt: next.typedAt };
-    } else openedRef.current = { ...was, allowImages };
+      const before = nextDraft?.text ?? initialText.slice(0, initialText.length - letters.length);
+      setText(before + letters);
+      lettersRef.current = { at: before.length, letters };
+      unsavedRef.current = null;
+    }
     setImages(allowImages ? nextDraft?.images ?? [] : []);
-  }, [draftKey, initialText, allowImages]);
+  }, [draftKey, initialText, allowImages, typed?.id]);
 
-  useCommentDraftSync(draftKey, text, allowImages ? images : [], openedAt);
+  useCommentDraftSync(draftKey, text, allowImages ? images : NO_IMAGES, openedAt, unsavedRef);
   // `resetCommentDrafts()` (a host's change of person) while this box is open: the last person's words go from the
   // screen, and what is typed next is kept as the new session's.
   const initialTextRef = useRef(initialText);
@@ -736,7 +750,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   const handleClose = useCallback(
     (focusDisposition: 'restore-opener' | 'preserve-pointer-target' = 'restore-opener') => {
-      if (draftKey) {
+      if (draftKey && unsavedRef.current === null) {
         if (hasUnsavedCommentContent(text, allowImages ? images : [])) {
           draftStore.set(draftKey, { text, images: allowImages ? images : [] }, openedAt);
         } else {

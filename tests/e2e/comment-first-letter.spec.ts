@@ -21,7 +21,7 @@ import { expect, test, type Frame, type Page } from './inbox-test';
 
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(__dirname, '../../.local/plannotator'));
 const WORDS = 'Keep the ledger flag on';
-const DOC = `# Cutover\n\nThe cutover is on Thursday.\n\n${WORDS} until then.\n`;
+const DOC = `# Cutover\n\nThe cutover is on Thursday.\n\n${WORDS} until then.\n\n\`\`\`sh\nledger set on\n\`\`\`\n`;
 const TYPED = 'Hold this';
 const BOX_CHUNK = /\/CommentPopover-[^/]*\.js$/;
 
@@ -88,7 +88,7 @@ async function select(page: Page, surface: Surface): Promise<void> {
   // The page's own scripts may still be settling under a first drag.
   await expect(async () => {
     const rect = (await words.boundingBox())!;
-    // Measured each time: a draft's mark moves the letters, and a fixed distance would select other words.
+    // The end is measured, and the drag keeps to the upper part of the line: a draft's badge is over the lower one.
     const width = await words.evaluate((el, upTo) => {
       const range = document.createRange();
       range.setStart(el, 0);
@@ -102,9 +102,9 @@ async function select(page: Page, surface: Surface): Promise<void> {
       }
       return range.getBoundingClientRect().right - el.getBoundingClientRect().left;
     }, 'Keep the ledger'.length);
-    await page.mouse.move(rect.x + 2, rect.y + rect.height / 2);
+    await page.mouse.move(rect.x + 2, rect.y + rect.height / 4);
     await page.mouse.down();
-    await page.mouse.move(rect.x + width - 1, rect.y + rect.height / 2, { steps: 6 });
+    await page.mouse.move(rect.x + width - 1, rect.y + rect.height / 4, { steps: 6 });
     await page.mouse.up();
     await expect(page.locator('.annotation-toolbar')).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 20_000 });
@@ -163,12 +163,7 @@ const DRAFT = 'Hold it';
 for (const surface of ['message', 'file', 'annotate', 'html', 'plan'] as const) {
   for (const [speed, type] of Object.entries(SPEEDS)) {
     test(`${surface}, a comment not sent yet on the same words: typed with ${speed}, every letter goes after it`, async ({ page }) => {
-      await selectWords(page, surface, false);
-      await page.keyboard.press('x');
-      await box(page).fill(DRAFT);
-      await page.keyboard.press('Escape');
-      await expect(box(page)).toHaveCount(0);
-      await select(page, surface);
+      await leaveDraft(page, surface, DRAFT);
       await type(page, TYPED);
       await expect(box(page)).toBeFocused();
       await expect(box(page)).toHaveValue(`${DRAFT}${TYPED}`);
@@ -176,24 +171,81 @@ for (const surface of ['message', 'file', 'annotate', 'html', 'plan'] as const) 
   }
 }
 
-test('html, a comment not sent yet: a letter the frame sends after the next one goes before it, after the draft', async ({ page }) => {
-  await selectWords(page, 'html', false);
+/** Leaves `text` as the comment not sent yet on the words, and selects them again. */
+async function leaveDraft(page: Page, surface: Surface, text: string): Promise<void> {
+  await selectWords(page, surface, false);
   await page.keyboard.press('x');
-  await box(page).fill('it breaks');
+  await box(page).fill(text);
+  await closeAndSelect(page, surface);
+}
+
+async function closeAndSelect(page: Page, surface: Surface): Promise<void> {
   await page.keyboard.press('Escape');
   await expect(box(page)).toHaveCount(0);
-  await select(page, 'html');
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await Promise.all([
-    page.keyboard.press('i'),
-    page.frameLocator('iframe').first().locator('body').evaluate((body) => new Promise<void>((done) => {
-      setTimeout(() => {
-        body.dispatchEvent(new KeyboardEvent('keydown', { key: 'H', bubbles: true, cancelable: true }));
-        done();
-      }, 60);
-    })),
-  ]);
+  await select(page, surface);
+}
+
+test('html, a comment not sent yet: a letter the frame sends after the next one goes before it, after the draft', async ({ page }) => {
+  await leaveDraft(page, 'html', 'it breaks');
+  await page.evaluate(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true, cancelable: true })); });
+  await page.frameLocator('iframe').first().locator('body').evaluate((body) => { body.dispatchEvent(new KeyboardEvent('keydown', { key: 'H', bubbles: true, cancelable: true })); });
   await expect(box(page)).toHaveValue('it breaksHi');
+});
+
+test('html: a draft is saved when you type in its box', async ({ page }) => {
+  await leaveDraft(page, 'html', 'it breaks');
+  await page.keyboard.press('q');
+  await expect(box(page)).toHaveValue('it breaksq');
+  await closeAndSelect(page, 'html');
+  await page.keyboard.type('Hi', { delay: 45 });
+  await expect(box(page)).toHaveValue('it breaksHi');
+  await closeAndSelect(page, 'html');
+  await page.keyboard.press('s');
+  await expect(box(page)).toHaveValue('it breaksHis');
+});
+
+test('html: one box at a time', async ({ page }) => {
+  await selectWords(page, 'html', false);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /global comment/i }).first().click();
+  await box(page).fill('For all of it');
+  await select(page, 'html');
+  await page.keyboard.press('q');
+  await page.waitForTimeout(500);
+  await expect(box(page)).toHaveCount(1);
+  await expect(box(page)).toHaveValue('For all of it');
+});
+
+test('annotate, the box on a code block still open: typing on the block again goes after what is there', async ({ page }) => {
+  await selectWords(page, 'annotate', false);
+  await page.keyboard.press('Escape');
+  const code = page.locator('article pre').first();
+  const hover = async () => {
+    await page.locator('article h1').hover();
+    await expect(page.locator('.annotation-toolbar')).toHaveCount(0);
+    await code.hover();
+    await expect(page.locator('.annotation-toolbar')).toBeVisible();
+  };
+  await hover();
+  await page.keyboard.type(TYPED, { delay: 45 });
+  await expect(box(page)).toHaveValue(TYPED);
+  await page.locator('article h1').click();
+  await expect(box(page)).toHaveValue(TYPED);
+  await hover();
+  await page.keyboard.type(' x', { delay: 45 });
+  await expect(box(page)).toHaveValue(`${TYPED} x`);
+  await expect(box(page)).toBeFocused();
+});
+
+test('letters from an input method, a comment not sent yet on the same words: each once, after it', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium lets a test drive an input method');
+  await leaveDraft(page, 'message', DRAFT);
+  const cdp = await page.context().newCDPSession(page);
+  await page.keyboard.press('H');
+  await cdp.send('Input.insertText', { text: 'é' });
+  await cdp.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: '日本' });
+  await expect(box(page)).toHaveValue(`${DRAFT}Hé日本`);
 });
 
 for (const held of [false, true]) {

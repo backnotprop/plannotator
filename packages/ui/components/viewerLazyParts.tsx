@@ -17,7 +17,7 @@ import { createPortal } from 'react-dom';
 import { floatingNotice, lazyPart, type Misfits, type StandsIn } from './lazyPart';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { commentBoxDrafts } from '../utils/commentDraftStore';
-import { useTypedLength } from '../utils/typedOpening';
+import { useTypedOpening, type TypedOpening } from '../utils/typedOpening';
 
 // What the Viewer takes from ./ImageLightbox and ./CommentPopover besides the parts.
 export { collectDocumentImages } from './lightboxImages';
@@ -38,6 +38,7 @@ type CommentPopoverProps = React.ComponentProps<CommentPopoverModule['CommentPop
 interface HeldKeys {
   /** The opening the keys belong to (its draft key). */
   draftKey: string | undefined;
+  openingId: number | undefined;
   /** The element that had focus when the box was asked for, given back before the box opens. */
   opener: HTMLElement | null;
   sink: HTMLTextAreaElement | null;
@@ -52,13 +53,14 @@ const composing = (on: boolean) => {
   if (!on) endComposition = null;
 };
 
-function KeyHolder({ held, draftKey }: { held: HeldKeys; draftKey: string | undefined }) {
+function KeyHolder({ held, draftKey, openingId }: { held: HeldKeys; draftKey: string | undefined; openingId: number | undefined }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const sink = ref.current;
     if (!sink) return;
     const active = document.activeElement;
     held.draftKey = draftKey;
+    held.openingId = openingId;
     held.opener = active instanceof HTMLElement && active !== document.body ? active : null;
     held.sink = sink;
     sink.focus({ preventScroll: true });
@@ -90,7 +92,7 @@ export function lazyCommentPopover(load: () => Promise<Pick<CommentPopoverModule
   const Chunk = lazy(async () => {
     const { CommentPopover: Box } = await load();
     while (composed) await composed;
-    function Loaded({ held, typedToOpen, ...props }: CommentPopoverProps & { held: HeldKeys; typedToOpen: number }) {
+    function Loaded({ held, opening, ...props }: CommentPopoverProps & { held: HeldKeys; opening: TypedOpening | null }) {
       // Open the box one synchronous render after the holder has given the
       // focus back, so the box sees the element the person was on.
       const [ready, setReady] = useState(held.sink === null);
@@ -98,21 +100,21 @@ export function lazyCommentPopover(load: () => Promise<Pick<CommentPopoverModule
         if (!ready) setReady(true);
       }, [ready]);
       if (!ready) return null;
-      const typed = held.sink && held.draftKey === props.draftKey ? held.sink.value : '';
-      return <Box {...props} initialText={typed ? (props.initialText ?? '') + typed : props.initialText} typedLength={typedToOpen + typed.length} />;
+      const typed = held.sink && held.draftKey === props.draftKey && held.openingId === opening?.id ? held.sink.value : '';
+      return <Box {...props} initialText={typed ? (props.initialText ?? '') + typed : props.initialText} typedOpening={typed ? { id: opening?.id ?? 0, letters: (opening?.letters ?? '') + typed, inFrame: false } : opening} />;
     }
     return { default: Loaded };
   });
   return function CommentPopover(props: CommentPopoverProps) {
-    const held = useRef<HeldKeys>({ draftKey: undefined, opener: null, sink: null }).current;
-    const typedToOpen = useTypedLength(props.draftKey, props.initialText);
+    const held = useRef<HeldKeys>({ draftKey: undefined, openingId: undefined, opener: null, sink: null }).current;
+    const opening = useTypedOpening(props.anchorEl, props.initialText);
     // Only an opening that takes the keyboard (type-to-comment, a global
     // comment) holds keys; a touch opening leaves the focus where it is.
     const holds = props.autoFocus !== false && ((props.initialText ?? '').length > 0 || !!props.isGlobal);
     return (
       <LazyBlockBoundary fallback={floatingNotice}>
-        <React.Suspense fallback={holds ? <KeyHolder held={held} draftKey={props.draftKey} /> : null}>
-          <Chunk {...props} held={held} typedToOpen={typedToOpen} />
+        <React.Suspense fallback={holds ? <KeyHolder held={held} draftKey={props.draftKey} openingId={opening?.id} /> : null}>
+          <Chunk {...props} held={held} opening={opening} />
         </React.Suspense>
       </LazyBlockBoundary>
     );

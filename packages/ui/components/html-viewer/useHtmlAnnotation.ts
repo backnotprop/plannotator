@@ -2,7 +2,7 @@ import { guestPortOf, isGuestFrame, listenBridgeMessages } from "./guestFrame";
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type RefObject } from "react";
 import { AnnotationType, type Annotation, type EditorMode, type HostDraft, type HtmlAnnotationTarget, type HtmlElementAnchor, type HtmlElementContext, type ImageAttachment } from "../../types";
 import { THUMBS_UP_LABEL, type QuickLabel } from "../../utils/quickLabels";
-import { openTyped } from "../../utils/typedOpening";
+import { openingId, openTyped } from "../../utils/typedOpening";
 import { getIdentity } from "../../utils/identity";
 import type {
   ToolbarState,
@@ -790,7 +790,7 @@ export function useHtmlAnnotation({
   const commentPopoverRef = useRef(commentPopover);
   commentPopoverRef.current = commentPopover;
   // The letters that opened the comment box: the frame's, then the ones that reached this page.
-  const typedRef = useRef<{ frame: string; page: string; late: number; at: number } | null>(null);
+  const typedRef = useRef<{ id: number; frame: string; page: string; late: number; at: number } | null>(null);
   const quickLabelPickerRef = useRef(quickLabelPicker);
   quickLabelPickerRef.current = quickLabelPicker;
 
@@ -1319,16 +1319,18 @@ export function useHtmlAnnotation({
           typed.late += 1;
           typed.frame += key;
           const initialText = typed.frame + typed.page;
-          openTyped(initialText, () => setCommentPopover((open) => (open ? { ...open, initialText } : open)));
+          openTyped(initialText, commentPopoverRef.current.anchorEl, () => setCommentPopover((open) => (open ? { ...open, initialText } : open)), { inFrame: true, more: typed.id });
           return;
         }
+        // One box at a time.
+        if (commentPopoverRef.current || document.querySelector("[data-comment-popover]") || document.activeElement?.matches("textarea, input, [contenteditable]")) return;
         const anchor = anchorRef.current ?? getOrCreateAnchor();
         // Release iframe focus so the popover textarea can take it (and the rest of
         // the typing) — otherwise the iframe keeps focus and the bridge eats keys.
         iframeRef.current?.blur();
-        typedRef.current = { frame: key, page: "", late: 0, at: Date.now() };
         // At once: a message's state waits for a later task, and the keys until then would land on the page.
-        openTyped(key, () => {
+        openTyped(key, anchor, () => {
+          typedRef.current = { id: openingId(), frame: key, page: "", late: 0, at: Date.now() };
           setToolbarState(null);
           setCommentPopover({
             anchorEl: anchor,
@@ -1337,8 +1339,8 @@ export function useHtmlAnnotation({
             initialText: key,
             draftKey: htmlCommentDraftKey(text, pendingAnchorRef.current),
           });
-        });
-        typedRef.current.at = Date.now();
+        }, { inFrame: true });
+        if (typedRef.current) typedRef.current.at = Date.now();
       }
 
       if (type === `${PREFIX}mark-click`) {
@@ -1461,7 +1463,7 @@ export function useHtmlAnnotation({
       if (!enabledRef.current) return;
       const text = pendingTextRef.current;
       if (!text) return;
-      typedRef.current = initialChar ? { frame: "", page: initialChar, late: 0, at: Date.now() } : null;
+      typedRef.current = initialChar ? { id: openingId(), frame: "", page: initialChar, late: 0, at: Date.now() } : null;
       const anchor = anchorRef.current ?? getOrCreateAnchor();
       setToolbarState(null);
       setCommentPopover({

@@ -423,7 +423,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       // The comment starts with this letter, and its box takes the focus inside this key press: the key must not type
       // the letter there again.
       e.preventDefault();
-      openTyped(e.key, () => onRequestComment(e.key));
+      openTyped(e.key, element, () => onRequestComment(e.key));
     };
 
     window.addEventListener("keydown", handleKeyDown);
