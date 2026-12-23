@@ -1741,11 +1741,11 @@ describe('register', () => {
     for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
 
     expect(w.submits).toHaveLength(1)
-    expect(delivered).toBe(true)
     const wake = w.submits[0]!
     expect(wake).toContain('Plannotator Inbox: Ship it? (msg_reply)')
     expect(wake).not.toContain('the release plan')
     await $.turn.start({ turnId: 'turn-1', text: `The plannotator plugin sent a message: ${wake}` })
+    expect(delivered).toBe(true)
     expect(ran).toEqual([])
     await $.turn.complete({ turnId: 'turn-1', answer: 'It starts.', isAborted: false })
     for (let tick = 0; tick < 5 && ran.length === 0; tick++) await w.clock.advance(100)
