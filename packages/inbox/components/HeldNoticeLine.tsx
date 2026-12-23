@@ -2,6 +2,7 @@ import { Component, useEffect, useRef, useState, type ReactNode, type RefObject 
 import { Icon } from '../icons';
 import { holdView, restoreView, type ViewHold } from '../holdView';
 import { countLine, type NewsLine } from '../newsWords';
+import { markHeldBar, markHeldBarTwo } from '../pageMarks';
 import { isTextCut, Tip } from './Tip';
 import { HeldTip, type HeldTipHost } from '../app/heldTip';
 
@@ -81,7 +82,7 @@ export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inb
   const lines = (here ? 1 : 0) + (elsewhere && onShowAll ? 1 : 0);
   if (lines === 0) return null;
   return (
-    <div className="ib-notice-stick" data-held-bar="" data-lines={lines}>
+    <div ref={lines === 2 ? markHeldBarTwo : markHeldBar} className="ib-notice-stick" data-held-bar="" data-lines={lines}>
       {here && <NewsButton line={here} onPress={onShow} elsewhere={false} icon={icon} />}
       {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere icon={icon} />}
       {/* The one-time "straight into the list" tip (app/heldTip.tsx), hanging from this line's Show. */}

@@ -32,6 +32,13 @@ export const PAGE_MARKS: readonly PageMark[] = [
   { has: '.pn-inbox:has(.ib-dm-pill)', mark: '.pn-inbox[data-ib-dm-pill]' },
   { has: '.pn-inbox:has(.ib-imgcompose)', mark: '.pn-inbox[data-ib-imgcompose]' },
   { has: '.pn-inbox:has(.ib-rpick)', mark: '.pn-inbox[data-ib-rpick]' },
+  // The list's own holders. An element Chromium has once asked such a rule on marks every row again when anything in
+  // the list is added: 1,162 elements for 12 rows on a list of 900, 17 ms. Holders: packages/inbox/pageMarks.ts.
+  { has: '.ib-listcol:has(.ib-notice-stick[data-lines="2"])', mark: '.ib-listcol[data-ib-held-bar][data-ib-held-two]' },
+  { has: '.ib-listcol:has(.ib-notice-stick)', mark: '.ib-listcol[data-ib-held-bar]' },
+  { has: '.ib-lbody:has(> .ib-notice-stick)', mark: '.ib-lbody[data-ib-held-bar]' },
+  { has: '.ib-lbody:has(.ib-notice-stick)', mark: '.ib-lbody[data-ib-held-bar]' },
+  { has: '.ib-listcol:has(> .ib-relink)', mark: '.ib-listcol[data-ib-relink]' },
   // ui's theme.css and review-editor's comments.css. Holders: ui's `pageMarks` option (utils/pageMarks.ts).
   { has: 'body:has([data-popout=true])', mark: 'body[data-pn-popout]' },
   { has: 'html:has([data-selection-chooser])', mark: 'html[data-pn-selection-chooser]' },
@@ -46,11 +53,12 @@ export const PAGE_MARKS: readonly PageMark[] = [
  */
 export const NEVER_IN_THE_INBOX: readonly string[] = ['data-pn-browser-canvas', 'data-pn-document-scroll', 'data-pn-compact-touch-layout'];
 
-/** `[a="b"]` and `[a='b']` read `[a=b]` when b is a name (the same selector), and runs of space one space. */
+/** `[a="b"]` and `[a='b']` read `[a=b]` when b is a name (the same selector), runs of space one space, and `:has(>.a)` (as the build's CSS prints it) `:has(> .a)`. */
 export function normalizeSelector(selector: string): string {
   return selector
     .trim()
     .replace(/\s+/g, ' ')
+    .replace(/:has\( ?([>+~]) ?/g, ':has($1 ')
     .replace(/=\s*(["'])(-?[A-Za-z_][\w-]*)\1\s*\]/g, '=$2]');
 }
 
