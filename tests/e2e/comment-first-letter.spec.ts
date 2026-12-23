@@ -322,6 +322,8 @@ for (const [speed, type] of Object.entries(SPEEDS)) {
     await expect(box(page)).toHaveCount(1);
     await expect(box(page)).toBeFocused();
     await expect(box(page)).toHaveValue(NEXT);
+    await page.keyboard.press('Escape');
+    await expect(box(page)).toHaveCount(0);
     await block('Lower').click();
     await expect(box(page)).toHaveValue(TYPED);
   });
