@@ -51,7 +51,7 @@ import type { InboxSessionReopen } from "@plannotator/core/inbox-session-reopen"
 import { createReloadHold } from "./inbox-reload-hold";
 import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
-import { inboxClaimAbandoned, inboxClaimNoTurn } from "./inbox-stuck-delivery";
+import { inboxClaimAbandoned, inboxModClaimState } from "./inbox-stuck-delivery";
 import type { InboxTurnWaits } from "./inbox-vibe-wake";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
 
@@ -955,8 +955,14 @@ export function createInboxLiveSessions(options: {
    * for (taken over while it still polls) is handed none of its own: they are that one's.
    */
   const pendingOf = (session: string, options: { tags?: boolean } = {}, precomputed?: ReadonlyMap<string, InboxMessage[]>): { message: InboxMessage; as: string }[] => {
+    // A reply another session of this conversation took and never ran: never resent by the hand-over itself. It goes on
+    // once the person acts: Try again removes that claim, or a newer reply waits in its thread.
+    const heldBack = (list: readonly InboxMessage[], at: number, as: string): boolean => {
+      const { id, thread_id } = list[at]!;
+      return noTurn(as, id) && inboxModClaimState(store.dir, id, session) === null && !list.slice(at + 1).some((later) => later.thread_id === thread_id && !noTurn(as, later.id));
+    };
     const ownList = continuations.heirOf(session) === null ? (precomputed ? (precomputed.get(session) ?? []) : store.pendingReplies(session, options)) : [];
-    const own = ownList.map((message) => ({ message, as: session }));
+    const own = ownList.filter((_, at) => !heldBack(ownList, at, session)).map((message) => ({ message, as: session }));
     const inherited = continuations.inheritedBy(session);
     if (inherited.length === 0) return own;
     const seen = new Set(own.map((item) => item.message.id));
@@ -972,8 +978,8 @@ export function createInboxLiveSessions(options: {
         inboxClaimAbandoned(store.dir, itemId, session, { there: false, startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
       const claimedThere = (message: InboxMessage) =>
         sessions.get(as) !== undefined && isLive(sessions.get(as)!) && inboxClaimDirs(store.dir, store.deliveryIdOf(message, as), as).some((dir) => existsSync(dir)) && !claimGone(as, message.id);
-      for (const message of list) {
-        if (seen.has(message.id) || claimedThere(message)) continue;
+      for (const [at, message] of list.entries()) {
+        if (seen.has(message.id) || (noTurn(as, message.id) ? heldBack(list, at, as) : claimedThere(message))) continue;
         seen.add(message.id);
         out.push({ message, as });
       }
@@ -1146,10 +1152,18 @@ export function createInboxLiveSessions(options: {
    */
   const stuck = (session: string, itemId: string): boolean =>
     inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
-  /** The session that claims `session`'s items: itself, or the one its conversation goes on under. */
-  const claimants = (session: string): string[] => [session, continuations.heirOf(session)].filter((one): one is string => one !== null);
-  /** Whether Claude Code took item `itemId` for `session` and never ran it: Try again sends it there again. */
-  const noTurn = (session: string, itemId: string): boolean => claimants(session).some((one) => inboxClaimNoTurn(store.dir, itemId, one));
+  /**
+   * Whether Claude Code took item `itemId` for `session` and never ran it: Try again sends it there again. Its
+   * conversation may have gone on under other ids: the claim of the session that answers for it now decides, else the
+   * nearest one's.
+   */
+  const noTurn = (session: string, itemId: string): boolean => {
+    for (const one of continuations.familyOf(session)) {
+      const state = inboxModClaimState(store.dir, itemId, one);
+      if (state !== null) return state === "no_turn";
+    }
+    return false;
+  };
   /** The thread's items for `session` that never ran, oldest first. */
   const noTurnIn = (threadId: string, session: string): string[] =>
     store.pendingReplies(session, { tags: true }).filter((m) => m.thread_id === threadId && noTurn(session, m.id)).map((m) => m.id);
@@ -1865,7 +1879,7 @@ export function createInboxLiveSessions(options: {
     // Try again on one Claude Code never ran: every one of the thread's goes to that session once more, the pressed one last.
     if (noTurn(recipient.session, message.id)) {
       const others = noTurnIn(message.thread_id, recipient.session).filter((id) => id !== message.id);
-      for (const id of [...others, message.id]) store.sendNotRun(id, recipient.session, claimants(recipient.session));
+      for (const id of [...others, message.id]) store.sendNotRun(id, recipient.session, continuations.familyOf(recipient.session));
       return store.message(message.id)!;
     }
     const connection = connectionOf(recipient.session);

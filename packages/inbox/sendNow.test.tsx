@@ -251,6 +251,30 @@ test.skipIf(!hasDom)('taken with no turn started: "Not delivered", and Try again
   expect(posted.filter((p) => p.path.endsWith('/send-now')).map((p) => p.path)).toEqual([`/api/inbox/messages/${REPLY}/send-now`]);
 });
 
+test.skipIf(!hasDom)('a reply that never ran, with a later one past it that went: its own line says so, with Try again for it', async () => {
+  askerMore = { no_turn: [REPLY] };
+  const value = thread();
+  const later: InboxMessageWire = { ...value.messages[1]!, id: 'msg_01M4XXVG0ZCPSD10B1KPG7DPMD', body: 'Any news?', created_at: '2026-10-16T17:09:00.000Z', idempotency_key: 'k2', delivery: { at: '2026-10-16T17:09:05.000Z', host: 'claude-code', session: 'ses_a', name: null } as never };
+  const el = await render({ ...value, messages: [...value.messages, later] }, { at: later.created_at, checked_at: later.delivery!.at });
+  expect([...el.querySelectorAll('[data-delivery]')].map((one) => one.getAttribute('data-delivery'))).toEqual(['undelivered', 'delivered']);
+  const buttons = [...el.querySelectorAll('[data-try-again]')] as HTMLButtonElement[];
+  expect(buttons).toHaveLength(1);
+  await act(async () => buttons[0]!.click());
+  await settle();
+  expect(posted.filter((p) => p.path.endsWith('/send-now')).map((p) => p.path)).toEqual([`/api/inbox/messages/${REPLY}/send-now`]);
+});
+
+test.skipIf(!hasDom)('a reply that also tags an agent and never ran: the owner\'s line has Try again', async () => {
+  connection = { busy: false, idle_since: '2026-10-16T17:04:00.000Z', send_now: false };
+  askerMore = { no_turn: [REPLY] };
+  const el = await render(thread({ reply: { tags: [{ host: 'pi', session: 'ses_b', name: null, wakes: true }] as never } }));
+  const owner = el.querySelector('[data-tag-lines] [data-owner]') as HTMLElement;
+  expect(owner.getAttribute('data-delivery')).toBe('undelivered');
+  await act(async () => (owner.querySelector('[data-try-again]') as HTMLButtonElement).click());
+  await settle();
+  expect(posted.filter((p) => p.path.endsWith('/send-now')).map((p) => p.path)).toEqual([`/api/inbox/messages/${REPLY}/send-now`]);
+});
+
 // After the refusal that says it was delivered, the thread is read again so the line settles to Delivered.
 test.skipIf(!hasDom)('Send now refused because it was already delivered: the thread is read again', async () => {
   connection = { busy: true, idle_since: null, send_now: true };

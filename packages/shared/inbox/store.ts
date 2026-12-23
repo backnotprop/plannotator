@@ -5206,6 +5206,13 @@ export class InboxStore {
     return last.to ?? (startedTo && last.reply_to && !otherSessionThan(askedBy, startedTo) ? startedTo : null);
   }
 
+  private lostBefore(last: InboxRowMessage, session: string, noTurn: (session: string, itemId: string) => boolean): InboxMessage | null {
+    for (const message of this.deliveryCandidates.values()) {
+      if (message.thread_id === last.thread_id && message.id !== last.id && this.pendingFor(message, session, { tags: false }) && noTurn(session, message.id)) return message;
+    }
+    return null;
+  }
+
   /**
    * Where the person's latest sent item in the thread is, for its list row:
    * the same inputs, gathered the same way, as the thread's delivery line
@@ -5266,6 +5273,9 @@ export class InboxStore {
       const replyWaiting = !!replySession && !last.delivery && !(lastTo === null && sent?.checked_at);
       const connection = replyWaiting ? connectionOf(replySession!) : undefined;
       const kind = last.reply_to ? "reply" : "message";
+      // One before it that Claude Code never ran still waits: the row says so, not that the last one went.
+      const lost = last.delivery && replySession ? this.lostBefore(last, replySession, noTurn) : null;
+      if (lost) return { kind: lost.reply_to ? "reply" : "message", state: "undelivered", reason: "no_turn", send_now: false, message_id: lost.id, at: null, host: last.delivery!.host ?? null, name: null };
       // The T3 wake says why it cannot go in now: the row waits on T3, as the thread's line does.
       const t3Wait = !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) ? last.t3_wait : null;
       if (lastTo) {
@@ -12846,7 +12856,7 @@ export class InboxStore {
 
   /**
    * Try again on an item `session` waits for that Claude Code took and never ran (`no_turn` in its claim): its claims
-   * are removed (`claimants`: that session and the one it goes on under), so it goes in there as a new one.
+   * are removed (`claimants`: every session its conversation went on under), so it goes in there as a new one.
    */
   sendNotRun(messageId: string, session: string, claimants: readonly string[]): void {
     const message = this.messages.get(messageId);

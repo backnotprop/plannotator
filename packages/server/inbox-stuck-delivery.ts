@@ -63,10 +63,11 @@ function processGone(pid: number): boolean {
   }
 }
 
-/** Whether Claude Code took reply `replyId` for `session` and never ran it (`no_turn`). A new claim has no such file. */
-export function inboxClaimNoTurn(inboxDir: string, replyId: string, session: string): boolean {
+/** What `session`'s Claude Code claim on reply `replyId` says: `no_turn` (taken, never run), `open` (anything else), or null (no claim). */
+export function inboxModClaimState(inboxDir: string, replyId: string, session: string): "no_turn" | "open" | null {
   const dir = inboxModClaimDir(inboxDir, replyId, session);
-  return !!dir && existsSync(join(dir, "no_turn")) && !existsSync(join(dir, "delivered"));
+  if (!dir || !existsSync(dir)) return null;
+  return existsSync(join(dir, "no_turn")) && !existsSync(join(dir, "delivered")) ? "no_turn" : "open";
 }
 
 /** Whether `session`'s connection claimed reply `replyId` and will never deliver it. `inboxDir`: the store's folder. */

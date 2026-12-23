@@ -273,6 +273,56 @@ describe("a reply its session's wake took and never delivered", () => {
     expect(w.live.noTurn("ses-cc", elsewhere.id)).toBe(false);
   });
 
+  test("a conversation that goes on under a new id never sends a reply that never ran by itself: Try again, or a newer reply, does, once", async () => {
+    const w = world();
+    const goesOnAs = async (session: string, before: string) => (await w.live.pollStarted(session, "claude-code", { continues: [before], handed_over: [before] }))();
+    const handed = (session: string) => w.live.pendingOf(session).map((item) => item.message.id);
+    const pressed = async (id: string) => {
+      const path = `/api/inbox/messages/${id}/send-now`;
+      await w.live.route(new Request(`http://127.0.0.1${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: SERVER }) }), path);
+    };
+    const lostIn = (id: string, session: string) => w.modClaim(id, session, { by: "i", alive: String(Date.now()), no_turn: `${Date.now()} 0` });
+    await w.poll("ses-cc", "claude-code", Date.now());
+    const asked = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses-cc", name: null }, body: "CSV or Parquet?", wakes: true }).message;
+    const first = w.store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "r1" }).reply!;
+    lostIn(first.id, "ses-cc");
+    await goesOnAs("ses-2", "ses-cc");
+    expect(handed("ses-2")).toEqual([]);
+    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toEqual([first.id]);
+    await pressed(first.id);
+    expect(handed("ses-2")).toEqual([first.id]);
+    // Taken there now: that claim decides, and a second press leaves it alone.
+    const taken = w.modClaim(first.id, "ses-2", { by: "i", alive: String(Date.now()) });
+    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toBeUndefined();
+    await pressed(first.id).catch(() => undefined);
+    expect(existsSync(taken)).toBe(true);
+    // Lost there too, and the conversation goes on once more.
+    writeFileSync(join(taken, "no_turn"), `${Date.now()} 0`);
+    await goesOnAs("ses-3", "ses-2");
+    expect(handed("ses-3")).toEqual([]);
+    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toEqual([first.id]);
+    const newer = w.store.sendReply(asked.id, { words: "Any news?", idempotency_key: "r2" }).reply!;
+    expect(handed("ses-3")).toEqual([first.id, newer.id]);
+    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toEqual([first.id]);
+    // Both taken: still handed to the session that has them, which settles them.
+    for (const id of [first.id, newer.id]) w.modClaim(id, "ses-3", { by: "i", alive: String(Date.now()) });
+    expect(handed("ses-3")).toEqual([first.id, newer.id]);
+    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toBeUndefined();
+  });
+
+  test("a later reply that went does not hide the one before it that never ran: the row says Not delivered", async () => {
+    const w = world();
+    await w.poll("ses-cc", "claude-code", Date.now());
+    const root = w.sendTo(CC, "root");
+    const first = w.store.sendNewMessage(root.thread_id, { body: "First.", to: CC, idempotency_key: "m1" } as never).message;
+    const later = w.store.sendNewMessage(root.thread_id, { body: "Second.", to: CC, idempotency_key: "m2" } as never).message;
+    w.modClaim(first.id, "ses-cc", { by: "i", no_turn: `${Date.now()} 0` });
+    for (const id of [root.id, later.id]) w.store.recordDelivery(id, CC);
+    expect(w.store.listRow(root.thread_id)!.delivery).toMatchObject({ reason: "no_turn", message_id: first.id });
+    w.store.recordDelivery(first.id, CC);
+    expect(w.store.listRow(root.thread_id)!.delivery).toMatchObject({ reason: "delivered", message_id: later.id });
+  });
+
   test("a delivery heard after \"busy\" still ties the turn to its reply when the connection says it began with it", async () => {
     const w = world();
     await w.poll("ses-cc", "claude-code", Date.now());

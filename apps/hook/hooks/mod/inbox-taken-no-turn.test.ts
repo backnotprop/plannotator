@@ -394,4 +394,99 @@ describe('a wake is delivered when its turn starts', () => {
     expect(w.said()).toEqual(expect.objectContaining({ id: other.id, reason: 'taken_no_turn' }))
     w.link.dispose()
   })
+
+  const LATER = { ...REPLY, id: 'msg_later', body: 'And pin the image.' } as InboxReplyCommand
+  const row = (text: string) => ({ role: 'user' as const, text: framed(text) })
+
+  test('a reply written within the minute of one that never ran takes it along: both in one turn, first the older one, once', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 20)
+    w.waiting.set(LATER.id, LATER)
+    await ticks(w.host, 60)
+    expect(w.host.submits).toHaveLength(2)
+    const together = w.host.submits[1]!
+    expect(together.indexOf(REPLY.body)).toBeGreaterThan(0)
+    expect(together.indexOf(LATER.body)).toBeGreaterThan(together.indexOf(REPLY.body))
+    await (await w.start(framed(together))).end()
+    await ticks(w.host, 70)
+    expect(w.host.submits).toHaveLength(2)
+    expect(w.delivered).toEqual([REPLY.id, LATER.id])
+    w.link.dispose()
+  })
+
+  test('a turn delivers only the replies it names: a late start of the first leaves the second not run', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    const alone = w.host.submits[0]!
+    w.waiting.set(LATER.id, LATER)
+    await ticks(w.host, 6)
+    expect(w.host.submits).toHaveLength(2)
+    await (await w.start(framed(alone))).end()
+    await ticks(w.host, 2)
+    expect(w.delivered).toEqual([REPLY.id])
+    await ticks(w.host, 70)
+    expect(w.delivered).toEqual([REPLY.id])
+    expect(w.noTurn(LATER.id)).toBe(true)
+    w.link.dispose()
+  })
+
+  test('the conversation shows one of two replies ran: that one is delivered, the other is not run', async () => {
+    const w = world([REPLY, LATER])
+    w.link.start()
+    await ticks(w.host, 3)
+    w.host.transcript = [row(`Plannotator Inbox: Runner (${REPLY.id})`)]
+    await ticks(w.host, 70)
+    expect(w.delivered).toEqual([REPLY.id])
+    expect([w.noTurn(REPLY.id), w.noTurn(LATER.id)]).toEqual([false, true])
+    w.link.dispose()
+  })
+
+  test('a conversation that never answers holds no reply back, and never calls one not run', async () => {
+    const w = world()
+    w.host.messages = () => new Promise(() => undefined)
+    w.link.start()
+    await ticks(w.host, 5)
+    expect(w.wakes()).toHaveLength(1)
+    await ticks(w.host, 70)
+    expect(w.delivered).toEqual([REPLY.id])
+    expect(w.noTurn(REPLY.id)).toBe(false)
+    w.link.dispose()
+  })
+
+  test('sent again after a turn that failed, and the session ends within the minute: not run, not delivered', async () => {
+    const w = world()
+    w.host.transcript = [row(`Plannotator Inbox: Runner (${REPLY.id})`)]
+    w.link.start()
+    await ticks(w.host, 3)
+    expect(w.wakes()).toHaveLength(1)
+    w.link.dispose()
+    await ticks(w.host, 3)
+    expect(w.delivered).toEqual([])
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    // The next process knows that old row too: it is no proof that this one ran.
+    const next = world([REPLY], w.host)
+    next.host.transcript = w.host.transcript
+    next.link.start()
+    await ticks(next.host, 5)
+    expect(next.delivered).toEqual([])
+    expect(next.wakes()).toEqual([])
+    next.link.dispose()
+  })
+
+  test('the next process finds that a reply said not run did run: delivered, and not sent again', async () => {
+    const first = world()
+    first.link.start()
+    await ticks(first.host, 73)
+    expect(first.noTurn(REPLY.id)).toBe(true)
+    first.link.dispose()
+    const next = world([REPLY], first.host)
+    next.host.transcript = [row(first.wakes()[0]!)]
+    next.link.start()
+    await ticks(next.host, 5)
+    expect(next.delivered).toEqual([REPLY.id])
+    expect(next.wakes()).toEqual([])
+    next.link.dispose()
+  })
 })

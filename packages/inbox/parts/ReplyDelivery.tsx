@@ -2,7 +2,8 @@ import type { LiveSessionsModel } from '../api';
 import type { DeliveryLine, RestartNote } from '../deliveryLine';
 import { DeliveryLineText } from '../components/DeliveryLineText';
 import { RestartLine } from '../components/RestartNote';
-import { TakeBackButton, UndeliveredBand } from '../components/Undelivered';
+import { TakeBackButton, UndeliveredBand, UndeliveredText } from '../components/Undelivered';
+import { HostMark } from '../icons';
 import { Tip } from '../components/Tip';
 
 interface DeliveryProps {
@@ -47,11 +48,7 @@ export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendi
       <DeliveryLineText line={delivered} icon>
         {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
         {/* Claude Code took it and started no turn: the same press sends it to that session again (store.sendNotRun). */}
-        {delivered.noTurn && (
-          <button type="button" className="ib-sendnow" data-try-again="" disabled={sendingNow} onClick={() => void sendNow()}>
-            Try again
-          </button>
-        )}
+        {delivered.noTurn && <TryAgain busy={sendingNow} press={sendNow} />}
         {delivered.sendNow && (
           <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
             <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
@@ -62,5 +59,25 @@ export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendi
       </DeliveryLineText>
       {restart && <RestartLine note={restart} name={restartName} />}
     </div>
+  );
+}
+
+const TryAgain = ({ busy, press }: { busy: boolean; press: () => void }) => (
+  <button type="button" className="ib-sendnow" data-try-again="" disabled={busy} onClick={() => void press()}>
+    Try again
+  </button>
+);
+
+/** The owner's line over those of the agents the reply tags. */
+export function OwnerLine({ host, session, name, delivered, takeBackLast, takingBack, sendingNow, sendNow }: Pick<DeliveryProps, 'name' | 'delivered' | 'takeBackLast' | 'takingBack' | 'sendingNow' | 'sendNow'> & { host: string | null; session: string | null }) {
+  return (
+    <li data-tag-line={session ?? ''} data-delivery={delivered.state} data-owner="">
+      <HostMark host={host} agent={session} noStatus />
+      <DeliveryLineText line={delivered} words={delivered.wait && <UndeliveredText wait={delivered.wait} name={name} />}>
+        {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
+        {delivered.sendNow && <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>Send now</button>}
+        {delivered.noTurn && <TryAgain busy={sendingNow} press={sendNow} />}
+      </DeliveryLineText>
+    </li>
   );
 }

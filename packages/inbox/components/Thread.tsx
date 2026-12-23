@@ -120,7 +120,8 @@ import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, unsentWords } from './Dr
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
-import { askerMarks, ReplyDelivery } from '../parts/ReplyDelivery';
+import { askerMarks, OwnerLine, ReplyDelivery } from '../parts/ReplyDelivery';
+import { LostReply, useLostReplies } from '../parts/LostReply';
 import { shownFeed, useFloatingFoot } from '../coordinator/floatingFoot';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
@@ -3480,6 +3481,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const undelivered = !!lastTo && !last.delivery && ((pendingLive?.asker?.session === lastTo.session && pendingLive.asker.live === false) || lastTo.host === INBOX_ASSISTANT_WAITING_HOST); // the Inbox assistant's could-not-place: no session will ever take it
   // Taken by that session's connection, which stopped while delivering it (it may move), or taken with no turn started (Try again).
   const { stuck, noTurn } = askerMarks(pendingLive, replySession, last);
+  const lostReplies = useLostReplies(thread.thread_id, thread.messages, last, replyWaiting, parked);
   const recipientConnection = pendingLive?.asker?.session === recipientSession ? pendingLive?.asker?.connection : undefined;
   const ackConnection = ackWaiting && !replySession && pendingLive?.asker?.session === ackSession ? pendingLive.asker.connection : undefined;
   // A reply that tags agents (approval "inbox-tag-agents", Lines): one line per tagged session, each with
@@ -5065,13 +5067,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
-                    {delivered && (<li data-tag-line={replySession ?? ''} data-delivery={delivered.state} data-owner="">
-                      <HostMark host={ownerHost} agent={replySession} noStatus />
-                      <DeliveryLineText line={delivered} words={delivered.wait && <UndeliveredText wait={delivered.wait} name={ownerLineName} />}>
-                        {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
-                        {delivered.sendNow && <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>Send now</button>}
-                      </DeliveryLineText>
-                    </li>)}
+                    {delivered && <OwnerLine host={ownerHost} session={replySession} name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow} sendNow={sendNow} />}
                     {tagLines.map(({ tag, name, line }) => (
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
                         <HostMark host={tag.host} agent={tag.session} noStatus />
@@ -5094,6 +5090,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
+                {lostReplies.ids.has(message.id) && <LostReply id={message.id} name={message.to ? toName(message, message.to) : recipientName(askedBy(message))} time={whenTime} changed={onChanged} reload={lostReplies.load} />}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
