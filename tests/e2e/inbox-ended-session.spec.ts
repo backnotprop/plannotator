@@ -151,7 +151,7 @@ async function wideShot(name: string, words: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.goto(`${world.url}#thread=${world.threadId}`);
   const foot = page.locator('section.ib-pane .ib-pfoot');
-  await foot.getByRole('button', { name: 'Edit draft' }).click();
+  // The box opens by itself with the saved words.
   await expect(page.locator('section.ib-pane').getByRole('textbox', { name: 'Reply to Pi' })).toHaveValue(words);
   await foot.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('[data-recipient-list]')).toBeVisible();
