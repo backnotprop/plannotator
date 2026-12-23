@@ -78,7 +78,7 @@ import { inboxSectionsAsOf } from '@plannotator/core/inbox-snooze';
 import { NO_FILE_OPS, type ReplyDraftFileOps, type ReplyDraftNotLanded } from '@plannotator/core/inbox-reply-draft';
 import { FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
-import { learnDebugLog, resumeDebugLog } from './debugLog';
+import { learnDebugLog, resumeDebugLog } from './debugLog'; import { listReadSent } from './readCauses';
 import type { RecipientConnection } from './deliveryLine';
 export { dispatchInboxFrame, INBOX_EVENT_FRAMES, openInboxEventFrames, subscribeInboxEvents, type InboxEventFrame, type InboxEventFrameName, type InboxEventHandlers, type InboxEventWindow, type MachineRecordFrame } from './eventFrames';
 import type { PatchBlobIds } from '@plannotator/core/diff-files';
@@ -1106,7 +1106,7 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
 }
 
 const listReader = createListReader<ListModel>((since) =>
-  getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS),
+  listReadSent(getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS)),
 );
 
 /** Tests only: the next list read is a whole one. */

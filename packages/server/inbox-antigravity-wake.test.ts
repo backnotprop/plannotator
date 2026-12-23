@@ -105,6 +105,20 @@ describe("an App conversation, through the App's hub file", () => {
     expect(w.fake.sends()).toHaveLength(1);
   });
 
+  test("a command its shell runs wakes it, and a reply to its message that names no host goes in", async () => {
+    const w = world();
+    w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
+    w.fake.hub("app", 57930, APP_TOKEN);
+    const wake = w.start();
+    // `plannotator inbox call`: its `_meta` names a folder and no conversation.
+    expect(await wake.wakes("antigravity", CONVERSATION, { "ai.plannotator/working-folder": "/work/ledger" })).toBe(true);
+    const asked = w.store.sendMessage({ project_id: w.asked.project_id, author: { kind: "agent", host: null, session: CONVERSATION, name: null }, body: "And the docs?" }).message;
+    const reply = w.store.sendReply(asked.id, { words: "Those too.", idempotency_key: "no-host" }).reply!;
+    await wake.sweep();
+    expect(w.fake.sends()).toHaveLength(1);
+    expect(w.store.message(reply.id)!.delivery).toMatchObject({ host: "antigravity", session: CONVERSATION });
+  });
+
   test("two replies in a row: two sends, each once", async () => {
     const w = world();
     w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });

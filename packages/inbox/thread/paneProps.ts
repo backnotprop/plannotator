@@ -72,7 +72,7 @@ export interface ThreadPaneProps {
   onMarkRead?: (read: boolean) => void;
   onMarkUnread?: () => void;
   onAck?: (messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => void;
-  onAction?: (messageId: string, key: string, mark: ActionMark | null) => Promise<InboxQuestion[] | null>;
+  onAction?: (messageId: string, key: string, mark: ActionMark | null, threadId: string) => Promise<InboxQuestion[] | null>;
   onArchive?: (archived: boolean) => void;
   pinned?: boolean;
   onPin?: (pinned: boolean) => void | Promise<unknown>;

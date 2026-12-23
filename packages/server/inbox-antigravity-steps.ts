@@ -4,11 +4,11 @@
  *
  * Antigravity never polls, so it cannot be told `steps_wanted` as a Claude Code session is. The Inbox says it with a
  * file instead: `inbox/antigravity/steps/<conversation>`, there only while some window shows a thread whose agent the
- * conversation is (`want`). A hook finds none and exits at once; finding it, it sends its step
+ * conversation is, or a question it asked waits to alert until its turn ends (inbox-alert-hold.ts) (`want`). A hook finds none and exits at once; finding it, it sends its step
  * (`InboxAntigravityHookFact`), and one that arrives once the file is gone is dropped here.
  *
  * Its turn is what its hooks say: the first one heard opens it, a Stop with nothing left running ends it. Nothing is
- * heard while no window wants it, so its turn is forgotten then, and a window opened in the middle of one has it from
+ * heard while nothing wants it, so its turn is forgotten then, and a window opened in the middle of one has it from
  * the next hook on. inbox-outside-steps.ts turns that into the line, as for Claude Code.
  */
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -28,6 +28,8 @@ export interface AntigravityStepsDeps {
   moved(): void;
   /** Its steps, in the Claude Code plugin's shape (`InboxBridgeStep`). */
   take(conversation: string, events: unknown[]): void;
+  /** Its turn ended. */
+  ended(conversation: string): void;
 }
 
 export function createAntigravitySteps(deps: AntigravityStepsDeps) {
@@ -48,7 +50,7 @@ export function createAntigravitySteps(deps: AntigravityStepsDeps) {
   } catch {}
 
   return {
-    /** The Antigravity conversations some shown thread wants steps from now: their files, and only theirs. */
+    /** The Antigravity conversations whose hooks are wanted now: their files, and only theirs. */
     want(conversations: Iterable<string>): void {
       const next = new Set(conversations);
       for (const conversation of [...wanted.keys()]) {
@@ -78,9 +80,13 @@ export function createAntigravitySteps(deps: AntigravityStepsDeps) {
       if (!turn) return;
       if (fact.pid) turn.pid = fact.pid;
       if (fact.event === "Stop") {
-        if (!fact.idle || turn.busySince === null) return;
-        Object.assign(turn, { busySince: null, idleSince: deps.now() });
-        return deps.moved();
+        if (!fact.idle) return;
+        if (turn.busySince !== null) {
+          Object.assign(turn, { busySince: null, idleSince: deps.now() });
+          deps.moved();
+        }
+        // Said even when no earlier hook was heard: it may be wanted only since the turn's last call.
+        return deps.ended(fact.conversation);
       }
       if (turn.busySince === null) {
         Object.assign(turn, { busySince: deps.now(), idleSince: null });

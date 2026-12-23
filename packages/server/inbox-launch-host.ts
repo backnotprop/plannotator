@@ -54,9 +54,10 @@ export interface LaunchHostResult {
 /**
  * A turn's words, asked for at the moment the turn begins (a host that holds a hand-off until the running turn ends):
  * everything waiting by then goes in as one turn (approval "inbox-send-all"). `item` is the last item's id, `items` all of them. Null:
- * nothing is left to send (the person took it back meanwhile), so no turn starts.
+ * nothing is left to send (the person took it back meanwhile), so no turn starts. `without`: the words of the others, for
+ * an agent that has these already.
  */
-export type LaunchTurnText = () => { text: string; item: string; items?: string[] } | null;
+export type LaunchTurnText = () => { text: string; item: string; items?: string[]; without?: (had: readonly string[]) => string } | null;
 
 /**
  * What a host did with the Inbox's wake text for one of its sessions (`deliver`): it went in as a turn
@@ -135,6 +136,8 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** With `limit`: when it ends, as the host heard it (ISO); null: not said. Absent: read from `text`. */
+  resets_at?: string | null;
   /** The run line's words in place of "couldn't answer" (an agent signed out at its first turn), with no note. */
   line?: string;
   /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */

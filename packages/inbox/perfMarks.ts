@@ -15,8 +15,9 @@
  *   pn:keystroke       a key in the reply box → the next frame; only noted when ≥ 50 ms
  *   pn:send            a Send pressed → its box cleared → its reply drawn → the main thread free again
  *
- * A slow refresh, refresh-read, record-refresh, thread-open or send writes its `slow_ui` line with a breakdown of where the time went
- * (perfBreakdown.ts); a long frame of 200 ms or more writes a `stall` line.
+ * A slow first-list, list-back, refresh, refresh-read, record-refresh, thread-open or send writes its `slow_ui` line with a breakdown of where the time went
+ * (perfBreakdown.ts); a long frame of 200 ms or more writes a `stall` line, and what moved
+ * on screen a `shift` line (perfShifts.ts).
  * Debug off, every entry point returns after one boolean check: no clock read, no frame callback, no measure,
  * no observer.
  * - An interaction slower than SLOW_UI_MS is also written to the debug log (`slow_ui`), with the page's memory then
@@ -26,12 +27,13 @@
  *
  * Entries are cleared as they are made, so a window open for weeks keeps none: an observer hears each one first.
  */
-import { debugLogOn, debugMemory, debugNote, whenDebugLogStops } from './debugLog';
+import { debugLogOn, debugMemory, debugNote, whenDebugLogStarts, whenDebugLogStops } from './debugLog';
 import { breakdownSpent, noteRecordHeard, startBreakdown, writeSlowMoment } from './perfBreakdown';
+import { noteAction, type DebugAction } from './perfShifts';
 
 export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'refresh' | 'refresh-read' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke' | 'send';
 /** The moments whose slow line perfBreakdown.ts writes, with its breakdown, instead of the measure observer. */
-const BROKEN_DOWN = new Set<string>(['refresh', 'refresh-read', 'record-refresh', 'thread-open', 'send']);
+const BROKEN_DOWN = new Set<string>(['first-list', 'list-back', 'refresh', 'refresh-read', 'record-refresh', 'thread-open', 'send']);
 
 /** An interaction at least this slow is written to the debug log (when it is on). */
 export const SLOW_UI_MS = 100;
@@ -63,6 +65,12 @@ export interface PerfStart {
 export function perfStart(at?: number): PerfStart | null {
   if (!perfOn() || !visible()) return null;
   return { at: at ?? performance.now(), hides: hiddenTimes, spent: breakdownSpent() };
+}
+/** `perfStart` for something the person did: a layout shift after it names it. */
+function perfAction(what: DebugAction, at?: number): PerfStart | null {
+  const start = perfStart(at);
+  if (start) noteAction(what, start.at);
+  return start;
 }
 /** A record was heard (App.tsx): the start of its refresh, and one more for the next slow line's `recs2s`. */
 export function perfRecordHeard(): PerfStart | null {
@@ -129,6 +137,9 @@ export function perfUntilNextFrame(what: PerfWhat, start: PerfStart | null, deta
   });
 }
 
+// With the page's first read, so first-list's breakdown has the reads it waited for.
+whenDebugLogStarts(() => void perfOn());
+
 // ───────── a Send: pressed → cleared → its reply drawn → idle ─────────
 /** How long a cleared Send waits for its reply to be drawn before it is timed without one. */
 const REPLY_WAIT_MS = 4000;
@@ -145,7 +156,7 @@ let sending: Sending | null = null;
 export function perfSendPress(thread: string): void {
   debugNote('send_press', { thread });
   if (!perfOn()) return;
-  const start = perfStart();
+  const start = perfAction('send');
   sending = start ? { start } : null;
 }
 /** Its `sending` turned off, the box cleared: `send_clear` as before, then its next frame, its reply, and idle. */
@@ -188,7 +199,7 @@ function sendSettled(send: Sending): void {
 
 /** An interaction that starts now: to the next frame, then (theme only) to the first idle moment after it. */
 export function perfInteraction(what: 'theme' | 'expand-all', messages?: number): void {
-  const start = perfStart();
+  const start = perfAction(what);
   if (!start) return;
   const detail = messages === undefined ? undefined : { messages };
   afterNextFrame(what, start, () => {
@@ -203,7 +214,7 @@ export function perfInteraction(what: 'theme' | 'expand-all', messages?: number)
 /** A key in the reply box, timed from the key's event. Only a slow one leaves a measure. */
 export function perfKeystroke(): void {
   if (!perfOn()) return;
-  const start = perfStart((window.event as Event | undefined)?.timeStamp || performance.now());
+  const start = perfAction('keystroke', (window.event as Event | undefined)?.timeStamp || performance.now());
   if (!start) return;
   afterNextFrame('keystroke', start, (now) => {
     if (now - start.at >= KEYSTROKE_NOTE_MS) perfMeasure('keystroke', start.at);
@@ -214,7 +225,7 @@ export function perfKeystroke(): void {
 export function perfRefreshPress(): PerfStart | null {
   if (!perfOn()) return null;
   const event = window.event as Event | undefined;
-  return perfStart(event && OPEN_INPUTS.has(event.type) ? event.timeStamp : undefined);
+  return perfAction('refresh', event && OPEN_INPUTS.has(event.type) ? event.timeStamp : undefined);
 }
 
 /**
@@ -228,7 +239,7 @@ const OPEN_INPUT_FRESH_MS = 1000;
 const OPEN_INPUTS = new Set(['click', 'pointerup', 'keydown', 'hashchange', 'popstate']);
 export function perfThreadOpenStart(threadId: string): void {
   if (opening?.threadId === threadId || !perfOn()) return;
-  const start = perfStart();
+  const start = perfAction('thread-open');
   // `input`: from the click (or key, or the route's change) that opened it to this read's start, when known.
   const event = window.event as Event | undefined;
   const from = event && OPEN_INPUTS.has(event.type) ? event.timeStamp : routeChangedAt;
@@ -267,7 +278,7 @@ export function perfListBack(): void {
   routeChangedAt = null;
   // A route change from long ago (none heard for this close) lends no start: timed from now instead.
   const now = performance.now();
-  perfUntilNextFrame('list-back', perfStart(at !== null && at <= now && now - at < ROUTE_CHANGE_FRESH_MS ? at : now));
+  perfUntilNextFrame('list-back', perfAction('list-back', at !== null && at <= now && now - at < ROUTE_CHANGE_FRESH_MS ? at : now));
 }
 
 let firstListDone = false;
@@ -282,7 +293,8 @@ export function perfFirstList(sections: readonly { threads: readonly unknown[] }
   firstListDone = true;
   listDrawn();
   const start = perfStart(0);
-  if (start) perfUntilNextFrame('first-list', start, { rows: sections.reduce((n, section) => n + section.threads.length, 0) });
+  // Its own time from the page's start: the breakdown's whole time so far.
+  if (start) perfUntilNextFrame('first-list', { ...start, spent: 0 }, { rows: sections.reduce((n, section) => n + section.threads.length, 0) });
 }
 
 // ───────── listeners: the debug log and the overlay ─────────
@@ -355,10 +367,12 @@ function startListening(): void {
   // The start of a close (perfListBack): capture, so it is heard before the route is read and drawn.
   const onRoute = (event: Event) => {
     routeChangedAt = event.timeStamp;
+    noteAction('route', event.timeStamp);
   };
   window.addEventListener('hashchange', onRoute, true);
   teardown.push(() => window.removeEventListener('hashchange', onRoute, true));
   teardown.push(startBreakdown());
+  noteAction('load', 0);
   if (typeof PerformanceObserver === 'undefined') return;
   try {
     const measures = new PerformanceObserver((list) => {

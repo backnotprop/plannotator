@@ -39,7 +39,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
 import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, realPathInside, type AcpClientInfo } from "@plannotator/acp-client/client";
-import { claudeJobAdmitsPlainCommand } from "./claude-review";
+import { CLAUDE_JOB_SHELL_GUIDANCE, claudeJobAdmitsPlainCommand } from "./claude-review";
 import type { AcpReviewEvent } from "./marker-review";
 
 const CLIENT_INFO: AcpClientInfo = { name: "plannotator-review", title: "Plannotator", version: "1" };
@@ -50,6 +50,9 @@ export const ACP_REVIEW_INITIALIZE_MS = 60_000;
 export const ACP_REVIEW_SESSION_MS = 60_000;
 /** How long Stop waits for the cancel to be written before it stops the process group anyway. */
 export const ACP_REVIEW_CANCEL_GRACE_MS = 1_000;
+
+/** How many times one run is told to go on after a refusal ended its turn: only a guard against an agent that never stops asking. */
+export const ACP_REVIEW_CONTINUES_MAX = 20;
 
 /** The run line's error when agy has no sign-in (the review job's words). */
 export const ACP_REVIEW_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
@@ -87,7 +90,7 @@ const ARGS_FIELDS = ["args", "argv", "arguments"] as const;
 /** Where a command runs. `path` is one only in a run request. */
 const CWD_FIELDS = ["cwd", "Cwd", "workingDirectory", "WorkingDirectory", "working_directory", "workdir", "dir", "directory", "path"] as const;
 /** The path a read or search names. */
-const PATH_FIELDS = ["path", "file", "filePath", "file_path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath", "SearchDirectory", "uri"] as const;
+const PATH_FIELDS = ["path", "Path", "file", "filePath", "file_path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath", "SearchDirectory", "uri"] as const;
 
 /**
  * Fields of a run request that cannot change what runs or where: words for
@@ -95,8 +98,8 @@ const PATH_FIELDS = ["path", "file", "filePath", "file_path", "AbsolutePath", "T
  * other field the review does not read refuses the request.
  */
 export const ACP_IGNORED_REQUEST_FIELDS: readonly string[] = [
-  "description", "Description", "explanation", "Explanation", "reason", "title", "Title",
-  "timeout", "timeoutMs", "timeout_ms", "Timeout", "Blocking", "WaitMsBeforeAsync", "SafeToAutoRun",
+  "description", "Description", "explanation", "Explanation", "reason", "title", "Title", "toolSummary",
+  "timeout", "timeoutMs", "timeout_ms", "Timeout", "Blocking", "WaitMsBeforeAsync", "NotificationTimeoutSeconds", "SafeToAutoRun",
 ];
 
 const has = (list: readonly string[], key: string) => list.includes(key);
@@ -125,7 +128,8 @@ export function acpRunRequestOf(rawInput: unknown): RunRequest {
   if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return { command: null, unknownKeys: [] };
   const input = rawInput as Record<string, unknown>;
   const refuse = (unknownKeys: string[] = []): RunRequest => ({ command: null, unknownKeys });
-  const unknownKeys = Object.keys(input).filter((k) => !has(COMMAND_FIELDS, k) && !has(ARGS_FIELDS, k) && !has(CWD_FIELDS, k) && !has(ACP_IGNORED_REQUEST_FIELDS, k));
+  if ("IsDaemon" in input && input.IsDaemon !== false && input.IsDaemon !== undefined) return refuse();
+  const unknownKeys = Object.keys(input).filter((k) => k !== "IsDaemon" && !has(COMMAND_FIELDS, k) && !has(ARGS_FIELDS, k) && !has(CWD_FIELDS, k) && !has(ACP_IGNORED_REQUEST_FIELDS, k));
   if (unknownKeys.length) return refuse(unknownKeys);
   const commands = new Set<string>();
   for (const key of COMMAND_FIELDS) {
@@ -329,6 +333,49 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   });
 }
 
+/** Real Apple git directories (bypass the `/usr/bin/git` xcrun shim blocked by macOS Seatbelt `--sandbox`). */
+const MACOS_CLT_GIT_BINS = [
+  "/Library/Developer/CommandLineTools/usr/bin",
+  "/Applications/Xcode.app/Contents/Developer/usr/bin",
+] as const;
+
+/**
+ * On macOS, `/usr/bin/git` is an `xcrun` shim that reads `/var/db/xcode_select_link`
+ * and writes a temp cache under `/var/folders/.../xcrun_db-*`. Under `agy acp --sandbox`
+ * (macOS Seatbelt), both are blocked and every `git` command fails with exit 1.
+ * When `git` would resolve to `/usr/bin/git` (not a Homebrew/custom `git` earlier on PATH),
+ * insert the real Xcode/CommandLineTools `usr/bin` directory immediately before `/usr/bin`
+ * so `git` runs directly while preserving all earlier PATH entries.
+ */
+export function withMacosSandboxGitPath(
+  env: Record<string, string | undefined>,
+  opts: { platform?: NodeJS.Platform; exists?: (p: string) => boolean } = {},
+): Record<string, string | undefined> {
+  if ((opts.platform ?? process.platform) !== "darwin") return env;
+  const pathVal = env.PATH;
+  if (!pathVal) return env;
+  const exists = opts.exists ?? existsSync;
+  const parts = pathVal.split(":");
+  const usrBin = parts.indexOf("/usr/bin");
+  if (usrBin === -1) return env;
+  for (let i = 0; i < usrBin; i++) {
+    if (parts[i] && exists(join(parts[i]!, "git"))) return env;
+  }
+  const candidates = [
+    ...(env.DEVELOPER_DIR ? [join(env.DEVELOPER_DIR, "usr", "bin")] : []),
+    ...MACOS_CLT_GIT_BINS,
+  ];
+  const realBin = candidates.find((dir) => exists(join(dir, "git")));
+  if (!realBin || parts.includes(realBin)) return env;
+  const next = [...parts];
+  next.splice(usrBin, 0, realBin);
+  return { ...env, PATH: next.join(":") };
+}
+
+function continueAfterRefusal(refused: readonly string[]): string {
+  return `Refused, not run: ${refused.join("; ")}. Do not ask for that again. ${CLAUDE_JOB_SHELL_GUIDANCE} Read files with your file reading tool. Go on without the refused calls and finish with your whole answer in the output format you were given.`;
+}
+
 /**
  * One ACP review turn that reads as a child process: `stdout` carries the
  * NDJSON events, `stderr` the agent's own stderr and the failure's words,
@@ -352,6 +399,8 @@ export class AcpReviewProcess extends EventEmitter {
   /** Tool call ids this gate allowed through a permission request. */
   private readonly allowedCalls = new Set<string>();
   private toldRanUnasked = false;
+  /** What this gate refused since the agent last wrote anything. */
+  private refusedSinceText: string[] = [];
   private textCarry = "";
 
   constructor(private readonly options: AcpReviewOptions) {
@@ -383,6 +432,7 @@ export class AcpReviewProcess extends EventEmitter {
     if (update.sessionUpdate === "agent_message_chunk") {
       const content = update.content as { type?: string; text?: string } | undefined;
       if (content?.type === "text" && typeof content.text === "string") {
+        if (content.text.trim()) this.refusedSinceText = [];
         this.textCarry += content.text;
         this.flushText(false);
       }
@@ -418,9 +468,11 @@ export class AcpReviewProcess extends EventEmitter {
       log: (note) => this.emitEvent({ type: "session", note }),
     });
     if (decision.allowed && request.toolCall.toolCallId) this.allowedCalls.add(request.toolCall.toolCallId);
+    const title = decision.call.title ?? acpCommandOf(decision.call.rawInput) ?? "";
+    if (!decision.allowed) this.refusedSinceText.push(title || decision.call.kind || "a tool call");
     this.emitEvent({
       type: "permission",
-      title: decision.call.title ?? acpCommandOf(decision.call.rawInput) ?? "",
+      title,
       ...(decision.call.kind ? { kind: decision.call.kind } : {}),
       answer: decision.allowed ? "allowed" : "refused",
     });
@@ -489,6 +541,7 @@ export class AcpReviewProcess extends EventEmitter {
   /** Run the turn; called once, by `startAcpReview`. */
   async run(): Promise<void> {
     const { command, cwd, env, prompt } = this.options;
+    const spawnEnv = withMacosSandboxGitPath(env);
     let exitCode = 1;
     try {
       const client = await AcpClient.start(
@@ -500,7 +553,7 @@ export class AcpReviewProcess extends EventEmitter {
         },
         CLIENT_INFO,
         // Files it asks this client for are served from the review's folder only.
-        { env, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal, readRoot: cwd },
+        { env: spawnEnv, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal, readRoot: cwd },
       );
       this.client = client;
       this.pid = client.pid;
@@ -512,7 +565,14 @@ export class AcpReviewProcess extends EventEmitter {
       const configOptions = await withTimeout(this.enterReadOnlyMode(client, session.sessionId, session.modes, session.configOptions), sessionMs, `Antigravity did not take the mode choice within ${Math.round(sessionMs / 1000)} s.`);
       if (this.killed) throw new Error("stopped");
       await withTimeout(this.applyChoices(client, session.sessionId, configOptions), sessionMs, `Antigravity did not take the model choice within ${Math.round(sessionMs / 1000)} s.`);
-      const result = await client.prompt(session.sessionId, prompt);
+      let result = await client.prompt(session.sessionId, prompt);
+      // agy ends its turn with no answer when a request is refused, so it is told to go on without it.
+      for (let n = 0; n < ACP_REVIEW_CONTINUES_MAX && result.stopReason === "end_turn" && this.refusedSinceText.length > 0 && !this.killed; n++) {
+        const refused = this.refusedSinceText;
+        this.refusedSinceText = [];
+        this.emitEvent({ type: "session", note: "Antigravity stopped at a refusal; asked it to go on without that call" });
+        result = await client.prompt(session.sessionId, continueAfterRefusal(refused));
+      }
       this.emitEvent({ type: "end", stopReason: String(result.stopReason) });
       exitCode = this.killed || result.stopReason === "cancelled" ? 1 : 0;
     } catch (err) {

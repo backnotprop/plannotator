@@ -54,14 +54,14 @@ import {
 } from "./generated/inbox/agent-link.ts";
 import { runPiInboxAsk } from "./inbox-ask.ts";
 import { getAssistantMessageText } from "./assistant-message.ts";
-import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
+import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, INBOX_WAKE_CLOSING_LINE, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
 import { isInboxSessionOff, setInboxSessionOff } from "./generated/inbox/session-off.ts";
 import { inboxStartedOff, onInboxStartOffChange, readInboxStartOff } from "./generated/inbox/session-start-off.ts";
 import { isInboxTurnedOn } from "./generated/inbox/turned-on.ts";
 import { releasePiSessionClaim, writePiSessionClaim } from "./generated/inbox/pi-session-claim.ts";
 import { isCtxAlive, resolveIdleDeliveryOptions } from "./current-pi-session.ts";
 import { loadedPackageVersion, packageUpdatedMessage, readPackageVersion } from "./package-version.ts";
-import { detectPiHost, type PiAgentToolHost } from "./pi-host.ts";
+import { detectPiHost, inboxHelpForHost, type PiAgentToolHost } from "./pi-host.ts";
 
 /** How long a read of package.json on disk is reused: every poll asks. */
 const ON_DISK_FRESH_MS = 2_000;
@@ -229,7 +229,7 @@ export function piInboxReminder(
 	const { host = "pi", env = process.env, place, toolOn = resolvePiInboxTool(config, env, host) } = options;
 	if (!resolveInboxReminder(config, env, "pi", toolOn)) return null;
 	// No note for Oh My Pi: the person's rules (shared, or Pi's own) go in the reminder.
-	if (host === "oh-my-pi") return resolveInboxReminderText(config, "pi");
+	if (host === "oh-my-pi") return inboxHelpForHost(resolveInboxReminderText(config, "pi"), host);
 	return resolveInboxReminderText(config, "pi", { rules: inboxReminderRulesFor(config, "pi", place) });
 }
 
@@ -608,8 +608,12 @@ export function registerPiInbox(
 	};
 
 	/** Put the wake text into the session and wait until Pi starts it as a user message. */
-	const send = (text: string, command: InboxReplyCommand, deliverAs: "followUp" | "steer") =>
+	/** The wake's closing line names this host's help; the words above it are the person's, left as written. */
+	const wakeForHost = (text: string) =>
+		text.endsWith(INBOX_WAKE_CLOSING_LINE) ? text.slice(0, -INBOX_WAKE_CLOSING_LINE.length) + inboxHelpForHost(INBOX_WAKE_CLOSING_LINE, ohMyPi ? "oh-my-pi" : "pi") : text;
+	const send = (wakeText: string, command: InboxReplyCommand, deliverAs: "followUp" | "steer") =>
 		new Promise<void>((resolve, reject) => {
+			const text = wakeForHost(wakeText);
 			const current = ctx;
 			const watchdog = () => {
 				if (waiting?.id !== command.id) return;
