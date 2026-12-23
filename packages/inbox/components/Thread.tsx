@@ -2444,7 +2444,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         return true;
       } catch (cause) {
         const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
-        if (!newer) void typedBack(cause, { threadId, messageId }, [answer?.other, answer?.note]);
+        if (!newer) void typedBack(cause, { threadId, messageId }, [answer?.other, answer?.text, answer?.note]);
         if (cause instanceof InboxHeldError) {
           kept = true;
           // Queued picks on one question apply there in order: the next one goes with the revision this one makes.

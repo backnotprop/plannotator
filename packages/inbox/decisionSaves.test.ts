@@ -202,3 +202,24 @@ test('a held pick delivered there: the card draws it from the thread again, so a
   h.saves.settleHeld([outboxEntry('k1', 'delivered')]);
   expect([h.pending().has(ID), h.saves.heldPicks(), h.failed.slice(1)]).toEqual([false, [], []]);
 });
+
+test('everything typed on a question replaced meanwhile goes in its thread\'s reply draft: Other, a free-text answer and the note', async () => {
+  const realFetch = globalThis.fetch;
+  const posts: { path: string; body: string }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.method === 'POST' ? (JSON.parse(String(init.body)) as { body: string }).body : null;
+    if (body !== null) posts.push({ path: new URL(String(input), 'http://localhost').pathname, body });
+    return Response.json({ draft: body === null ? null : { v: 1, thread_id: 'msg_thread', body, created_at: 't', updated_at: 't' } });
+  }) as typeof fetch;
+  try {
+    const h = harness(async () => {
+      throw new InboxApiError(422, 'question_superseded', 'Question q1 was replaced.');
+    });
+    h.saves.change(ID, { selected: [], other: 'Friday', text: 'After the demo', note: 'Ask Dana' } as unknown as QuestionAnswer, null);
+    await h.saves.settled();
+    for (let i = 0; i < 40 && posts.length === 0; i += 1) await Bun.sleep(10);
+    expect(posts).toEqual([{ path: '/api/inbox/threads/msg_thread/draft', body: 'Friday\n\nAfter the demo\n\nAsk Dana' }]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

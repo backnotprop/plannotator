@@ -152,7 +152,7 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
         deps.onSaved(id, outcome.saved.questions);
         return true;
       } catch (cause) {
-        if (!newer(id)) void typedBack(cause, { threadId: deps.threadOf(id), messageId }, [answer?.other, answer?.note]);
+        if (!newer(id)) void typedBack(cause, { threadId: deps.threadOf(id), messageId }, [answer?.other, answer?.text, answer?.note]);
         if (cause instanceof InboxHeldError) {
           // Held for the computer the thread lives on: it applies there, and the next answer goes on top of it.
           kept = true;
