@@ -91,3 +91,16 @@ test('a newer version waits again: its send names the earlier approval and the o
   await expect(tile(newer).locator('[data-approval="waiting"]')).toHaveText('Needs your approval');
   await expect(row().locator('[data-open-count="1"]')).toContainText('1 file to approve');
 });
+
+test('another thread sends the approved file changed: the open tile stops reading Approved', async () => {
+  const newer = page.locator('.ib-tiles [data-approval="waiting"]');
+  await newer.click();
+  await head().locator('[data-approval-decision] [data-decision-primary]').click();
+  await expect(head().locator('[data-approval-done]')).toHaveText('Approved');
+  await head().getByRole('button', { name: 'Close billing-retry-spec.md' }).click();
+  await expect(page.locator('.ib-tiles [data-approval="approved"]')).toHaveCount(1);
+  writeFileSync(join(harbor, 'billing-retry-spec.md'), `${SPEC}- Retries stop on Sundays.\n`);
+  await claude.send({ project_path: harbor, subject: 'Sunday retries', body: 'The spec now has the Sunday rule.', attachments: ['billing-retry-spec.md'] });
+  await expect(page.locator('.ib-tiles [data-approval="approved"]')).toHaveCount(0);
+  await expect(page.locator('.ib-tiles [data-approval="approved_earlier"]')).toHaveCount(2);
+});
