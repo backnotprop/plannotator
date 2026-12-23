@@ -249,6 +249,28 @@ test('thrown to the middle, then walked down, the view shows rows in every frame
   expect(Math.max(...down.map((f) => f.rows))).toBeLessThan(MOST_DRAWN);
 });
 
+test('a page key has the rows it goes to drawn before the browser starts to scroll, pressed again and again too', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  for (const key of ['PageDown', 'PageUp']) {
+    const bare = await body().evaluate((el, key) => {
+      const row = el.querySelector<HTMLElement>('.ib-group [data-thread-id]')!;
+      const view = el.getBoundingClientRect();
+      const way = key === 'PageDown' ? 1 : -1;
+      return [1, 2, 3, 4].map((n) => {
+        row.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, repeat: n > 1 }));
+        return [...el.querySelectorAll('.ib-gap')].some((gap) => {
+          const box = gap.getBoundingClientRect();
+          return Math.min(box.bottom, view.bottom + Math.max(0, way * n) * view.height) - Math.max(box.top, view.top + Math.min(0, way * n) * view.height) > 1;
+        });
+      });
+    }, key);
+    expect(bare, key).toEqual([false, false, false, false]);
+    await rested();
+  }
+});
+
 test('a thread link to a row far down draws that row in the first frame', async () => {
   const far = world.waiting[900]!;
   await open(`#thread=${far}`);

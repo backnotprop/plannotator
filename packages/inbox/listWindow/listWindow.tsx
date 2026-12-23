@@ -8,7 +8,7 @@
 import { createContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { Range } from '../coordinator/VisibleRows';
-import { covers, LEAST, nextRange, span, wanted } from './range';
+import { both, covers, LEAST, nextRange, span, wanted } from './range';
 import { kindOf } from './kind';
 import { holdOf, sharedShift, type Hold, type RowTops } from './hold';
 
@@ -77,6 +77,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   /** Writing the scroll position is safe at rest only. */
   let phase: 'rest' | 'finger' | 'moving' = 'rest';
   let owed = 0;
+  /** Where the page keys pressed so far take the view. */
+  let aim: number | null = null;
   /** The next change keeps the rows in view in place at the very top too. */
   let keepsRows = false;
   let focused: string | null = null;
@@ -216,6 +218,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const root = body.current;
     clearTimeout(idle);
     phase = 'rest';
+    aim = null;
     if (!root?.clientHeight || !owed) return;
     const to = S(root);
     owed = 0;
@@ -343,19 +346,25 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     later = requestAnimationFrame(inFrame ? run : () => void (later = requestAnimationFrame(run)));
   };
   const whole = () => now.total <= DRAW_ALL;
-  const wants = (root: HTMLElement) => !whole() && placed.some(({ group, tops, top }) => wanted(tops, S(root) - top, S(root) - top + root.clientHeight, group.range) !== group.range);
+  /** From the view to where a page key takes it. */
+  const onTheWay = (root: HTMLElement, { tops, top }: Placed): Range | null =>
+    aim === null ? null : span(tops, Math.min(S(root), aim) - top, Math.max(S(root), aim) - top + root.clientHeight, 0);
+  const wants = (root: HTMLElement) =>
+    !whole() && placed.some((one) => both(wanted(one.tops, S(root) - one.top, S(root) - one.top + root.clientHeight, one.group.range), onTheWay(root, one)) !== one.group.range);
   /** Asks each group for the rows this view needs. True: a group draws again, and settles after. `least`: only if less than this share of a screen is drawn past the view. */
   const draw = (root: HTMLElement, least?: number): boolean => {
     if (whole()) return false;
     const s = S(root);
     let more = false;
-    for (const { group, tops, top } of placed) {
+    for (const one of placed) {
+      const { group, tops, top } = one;
       const from = s - top;
       const to = from + root.clientHeight;
       const had = group.range;
-      const next = wanted(tops, from, to, had);
-      if (next === had || (least !== undefined && covers(had, span(tops, from, to, least)))) continue;
-      const some = nextRange(tops, from, to, had, next);
+      const way = onTheWay(root, one);
+      const next = both(wanted(tops, from, to, had), way);
+      if (next === had || (least !== undefined && covers(had, both(span(tops, from, to, least), way)))) continue;
+      const some = both(nextRange(tops, from, to, had, next), way);
       if (some !== next && change) change.fresh = true;
       group.range = some;
       group.set(some);
@@ -471,6 +480,16 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         clearTimeout(idle);
         for (const type of ['touchend', 'touchcancel']) e.target!.addEventListener(type, lift, { passive: true });
       };
+      // The browser scrolls by itself while the page draws: a page key's rows are drawn before it starts.
+      const onKey = (e: KeyboardEvent) => {
+        const on = e.target as Element;
+        const down = e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey);
+        if (!(down || e.key === 'PageUp' || e.key === ' ') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !root.clientHeight) return;
+        if (!(root.contains(on) || on === document.body) || on.closest(e.key === ' ' ? 'button, a, input, textarea, [contenteditable]' : 'input, textarea, [contenteditable]')) return;
+        aim = Math.max(0, Math.min(lastTop(root) + owed, (aim ?? S(root)) + (down ? 1 : -1) * root.clientHeight));
+        if (phase !== 'finger') glide();
+        drawNow(root, 'scroll', 0);
+      };
       const onFocus = (e: Event) => {
         const row = (e.target as Element).closest('[data-item]');
         const id = row && idOfEl(row);
@@ -485,6 +504,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       root.addEventListener('scroll', onScroll, { passive: true });
       root.addEventListener('touchstart', touch, { passive: true });
       root.addEventListener('focusin', onFocus);
+      document.addEventListener('keydown', onKey);
       const hid = () => void (document.hidden && rest());
       document.addEventListener('visibilitychange', hid);
       const size = new ResizeObserver(changed);
@@ -510,6 +530,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         root.removeEventListener('scroll', onScroll);
         root.removeEventListener('touchstart', touch);
         root.removeEventListener('focusin', onFocus);
+        document.removeEventListener('keydown', onKey);
         document.removeEventListener('visibilitychange', hid);
         size.disconnect();
         lines.disconnect();

@@ -14,6 +14,9 @@ export const span = (tops: Float64Array, from: number, to: number, past: number)
   return to + more <= 0 || from - more >= tops[tops.length - 1]! ? { start: 0, end: 0 } : { start: rowAt(tops, from - more), end: rowAt(tops, to + more) + 1 };
 };
 export const covers = (had: Range, need: Range) => need.start === need.end || (had.start <= need.start && had.end >= need.end);
+/** `range` and the rows of `also`, which touch it. */
+export const both = (range: Range, also: Range | null): Range =>
+  !also || covers(range, also) ? range : range.start === range.end ? also : { start: Math.min(range.start, also.start), end: Math.max(range.end, also.end) };
 /** The same object while what is drawn is enough. */
 export const wanted = (tops: Float64Array, from: number, to: number, had: Range): Range => {
   const all = span(tops, from, to, 1);
