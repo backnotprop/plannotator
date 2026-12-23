@@ -112,10 +112,10 @@ export function createInboxFolderGate(options: {
       entry.told = true;
       return basename(root) === "Mobile Documents" ? "iCloud Drive" : basename(root);
     },
-    held(path) {
+    held(path, quiet) {
       const root = at(path);
       if (!root || answered.has(root)) return false;
-      start(root).told = true;
+      if (!quiet) start(root).told = true;
       return true;
     },
     async answered(path, off) {

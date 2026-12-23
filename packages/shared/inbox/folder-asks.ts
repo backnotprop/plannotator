@@ -5,7 +5,8 @@
  */
 export interface FolderGate {
   ask(path: string): Promise<string | null>;
-  held(path: string): boolean;
+  /** `quiet`: only says whether it is waiting, and asks for nothing. */
+  held(path: string, quiet?: boolean): boolean;
 }
 
 const gates = new Set<FolderGate>();
@@ -24,9 +25,9 @@ export async function askFolders(paths: readonly (string | null | undefined)[]):
 }
 
 /** Whether a real path is in a folder still unanswered, at once. One nobody asked for yet is asked for now. */
-export function folderHeld(path: string | null | undefined): boolean {
+export function folderHeld(path: string | null | undefined, quiet = false): boolean {
   if (!path) return false;
-  for (const gate of gates) if (gate.held(path)) return true;
+  for (const gate of gates) if (gate.held(path, quiet)) return true;
   return false;
 }
 

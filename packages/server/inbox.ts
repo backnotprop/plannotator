@@ -325,7 +325,7 @@ import { computerName as thisComputerName } from "./computer-name";
 import { resolveBrowserIntent } from "@plannotator/shared/browser-intent";
 import { isRemoteSessionEnv } from "@plannotator/shared/remote-session";
 import { approveHeadNow, mergePull } from "@plannotator/shared/inbox-pull-merge";
-import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, type InboxGitRunner } from "./inbox-project-root";
+import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, projectUnresolved, type InboxGitRunner } from "./inbox-project-root";
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
 import { isRegisteredThemeId, pageWithCustomThemes } from "@plannotator/shared/theme-files";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
@@ -2567,7 +2567,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const imageCapture = createInboxImageCapture(store);
   const projectLocks = new Map<string, Promise<InboxProject>>();
   const resolveProject = async (path: string): Promise<InboxProject> => {
-    const { root, name, folder, settled } = await projectRoots.resolve(path);
+    const { root, name, folder, settled, waits } = await projectRoots.resolve(path);
     const existing = store.projectByRoot(root);
     if (existing) return existing;
     if (!settled) {
@@ -2577,13 +2577,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // from disk, no git), else the agent is told to try again. A folder
       // project (`~`, a notes folder) never takes a guess: a new worktree or
       // repository under it would be filed there for good.
-      const holder = nearestProjectHolding(repositoryProjects(), folder);
+      const holder = waits ? null : nearestProjectHolding(repositoryProjects(), folder);
       if (holder) return holder;
-      throw new InboxError(
-        "project_unresolved",
-        `Could not tell which project ${folder} belongs to: git did not answer in time. Nothing was sent or saved; try the same call again.`,
-        { field: "project_path" },
-      );
+      throw projectUnresolved(folder);
     }
     void repos.refresh(root).then(learnGitlabRemote);
     // One creation per root even when two calls race through the await above.
@@ -2602,11 +2598,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * an Inbox from before worktrees folded kept for the worktree itself.
    */
   const findProjects = async (path: string): Promise<{ projects: InboxProject[]; unresolved: boolean }> => {
-    const { root, folder, settled, worktree } = await projectRoots.resolve(path);
+    const { root, folder, settled, waits, worktree } = await projectRoots.resolve(path);
     const projects: InboxProject[] = [];
     const existing = store.projectByRoot(root);
     if (existing) projects.push(existing);
-    else if (!settled) {
+    else if (!settled && !waits) {
       const holder = nearestProjectHolding(repositoryProjects(), folder);
       if (holder) projects.push(holder);
     }

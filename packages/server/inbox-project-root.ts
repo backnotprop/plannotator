@@ -125,6 +125,8 @@ export interface InboxProjectRoot {
    * cached, and the Inbox does not make a new project from it.
    */
   settled: boolean;
+  /** Not settled because the repository is in a folder that hasn't answered (inbox-folder-gate.ts): never guessed. */
+  waits?: true;
 }
 
 /**
@@ -295,6 +297,25 @@ export function nearestProjectHolding<T extends { root: string }>(projects: read
   return best;
 }
 
+/** `git`, answering nothing (as when it ran out of time) when it names a folder that hasn't answered: a worktree elsewhere whose repository is there. */
+function askingAhead(git: InboxGitRunner, waits?: () => void): InboxGitRunner {
+  return async (args, cwd) => {
+    const result = await git(args, cwd);
+    if (!result || result.exitCode !== 0 || !(await askFolders(result.stdout.split(/\r?\n/).filter(Boolean).map((line) => resolve(cwd, line))))) return result;
+    waits?.();
+    return null;
+  };
+}
+
+/** What an agent reads when its project could not be told. */
+export function projectUnresolved(folder: string): InboxError {
+  return new InboxError(
+    "project_unresolved",
+    `Could not tell which project ${folder} belongs to: git did not answer in time. Nothing was sent or saved; try the same call again.`,
+    { field: "project_path" },
+  );
+}
+
 type GitAnswer = { kind: "answer"; lines: string[] } | { kind: "refused" } | { kind: "unavailable" };
 
 async function ask(git: InboxGitRunner, args: readonly string[], cwd: string): Promise<GitAnswer> {
@@ -304,8 +325,6 @@ async function ask(git: InboxGitRunner, args: readonly string[], cwd: string): P
   // One path per line; a path may hold spaces, so only the line ends go.
   const lines = result.stdout.split("\n").map((line) => line.replace(/\r$/, ""));
   if (lines[lines.length - 1] === "") lines.pop();
-  // A worktree elsewhere may name its repository in a folder that hasn't answered: as when git itself did not.
-  if (await askFolders(lines.map((line) => resolve(cwd, line)))) return { kind: "unavailable" };
   return { kind: "answer", lines };
 }
 
@@ -640,7 +659,7 @@ async function resolveWorkTree(folder: string, git: InboxGitRunner, home: string
  * root itself. `settled` false: a git did not answer, so nothing can be said this time.
  */
 export async function resolveCheckoutsFolder(path: string, options: { git?: InboxGitRunner; home?: string | null } = {}): Promise<{ root: string | null; settled: boolean }> {
-  const git = options.git ?? inboxGitRunner();
+  const git = askingAhead(options.git ?? inboxGitRunner());
   let folder: string;
   try {
     folder = await realpath(path);
@@ -728,9 +747,10 @@ export function createInboxProjectRoots(
   const run = (folder: string): Promise<InboxProjectRoot> => {
     const inFlight = pending.get(folder);
     if (inFlight) return inFlight;
-    const job = resolveFolder(folder, rule4)
+    let waits = false;
+    const job = resolveFolder(folder, { ...rule4, git: askingAhead(git, () => (waits = true)) })
       .then((resolved) => {
-        const value = rootFor(folder, resolved);
+        const value = { ...rootFor(folder, resolved), ...(waits && !resolved.settled ? { waits: true as const } : {}) };
         // Unsettled (git could not answer): used this once; a stale entry stays.
         if (resolved.settled) remember(folder, value);
         return value;

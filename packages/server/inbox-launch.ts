@@ -2764,7 +2764,8 @@ ${result.text}`);
     } else {
       const slow = await askFolders([pathInHome(typed)]);
       if (slow) return slowAnswer(slow);
-      listed = listHomeFolders(options.homeDir, typed, places);
+      // One macOS still asks about is listed without looking whether it opens.
+      listed = listHomeFolders(options.homeDir, typed, places, (folder) => folderHeld(folder, true));
     }
     if ("refused" in listed) return refusedListing(listed.refused);
     return json(listed);

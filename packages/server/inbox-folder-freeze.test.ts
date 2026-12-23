@@ -1,7 +1,7 @@
 /** A folder that asks (macOS's Documents dialog) or hangs never holds the Inbox: only the call that named it waits. */
 import "../../tests/setup/sandbox-data-dir";
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
@@ -23,6 +23,10 @@ afterAll(async () => {
 const home = join(root, "home");
 const hold = join(root, "hold");
 const data = join(root, "data");
+// The folder browser's home is the one the gate watches.
+mkdirSync(home);
+mkdirSync(data);
+symlinkSync(home, join(data, "agents-home"));
 const start = () =>
   Bun.spawn([process.execPath, join(import.meta.dir, "../../tests/helpers/folder-hold-inbox.ts"), home, hold], {
     cwd: root,
@@ -103,10 +107,12 @@ test("a folder that turns up inside a call is asked for before it is read, and n
   git("init", "-q");
   git("commit", "-q", "--allow-empty", "-m", "first");
   git("worktree", "add", "-q", worktree);
+  writeFileSync(join(repo, "a.css"), "p { color: red }");
   for (const name of ["page.html", "next.html"]) writeFileSync(join(repo, name), `<p>${name}</p>`);
   url = await started();
   const threadOf = async (id: string) => (JSON.parse(await quick(`/api/inbox/threads/${id}`)) as { thread: { messages: { project_id: string; base_path?: string | null; attachments?: { id: string; sent_sha256: string }[] }[] } }).thread.messages[0]!;
   const first = idIn(await send(repo, ["page.html"], { approval: "page.html" }));
+  const elsewhere = idIn(await send(open, []));
   const { project_id, attachments } = await threadOf(first);
   const [page] = attachments!;
   const { serverSession } = JSON.parse(await quick("/api/inbox/health")) as { serverSession: string };
@@ -127,15 +133,24 @@ test("a folder that turns up inside a call is asked for before it is read, and n
     send(open, [], { body: `![shot](${join(repo, "shot.png")})` }),
     send(open, [], { agent_session: "ses_a", archive: [join(repo, "page.html")] }),
     call("read_thread", { thread_id: first, project_path: open }),
+    send(worktree, [], { reply_to: first, body: "From the worktree." }),
+    send(worktree, [], { reply_to: elsewhere, body: "From the worktree." }),
   ];
+  const sentPage = await quick(`/api/inbox/attachments/${page!.id}/page?version=sent`);
+  const style = fetch(`${url}${/\/api\/html-assets\/\w+\//.exec(sentPage)![0]}a.css`);
+  const folders = fetch(`${url}/api/inbox/launch/folders?path=~`, { headers: { "Sec-Fetch-Site": "same-origin" } });
   const linked = fetch(`${url}/api/inbox/attachments/${page!.id}/linked-page?path=next.html`);
   for (let n = 0; n < 4; n++) {
     await Bun.sleep(150);
     await quick("/api/inbox/health");
   }
-  const [fromWorktree, picture, archive, read] = await Promise.all(meanwhile);
+  const [fromWorktree, picture, archive, read, ...replies] = await Promise.all(meanwhile);
   expect([fromWorktree!.isError, picture!.isError, archive!.isError, !!read!.isError]).toEqual([true, true, true, false]);
+  expect(replies.map((reply) => reply.isError)).toEqual([true, true]);
+  for (const thread of [first, elsewhere]) expect(await quick(`/api/inbox/threads/${thread}`)).not.toContain("From the worktree.");
   expect((await linked).ok).toBe(false);
+  expect((await style).status).toBe(504);
+  expect(await (await folders).json()).toMatchObject({ folders: expect.arrayContaining(["Documents"]) });
   expect(await projects()).toBe(before);
 
   rmSync(hold);
@@ -143,6 +158,9 @@ test("a folder that turns up inside a call is asked for before it is read, and n
   const sent = await threadOf(idIn(await send(worktree, [])));
   expect(sent).toMatchObject({ project_id, base_path: worktree });
   expect(await projects()).toBe(before);
+  expect((await send(worktree, [], { reply_to: elsewhere, body: "From the worktree." })).isError).toBeFalsy();
+  const reply = (JSON.parse(await quick(`/api/inbox/threads/${elsewhere}`)) as { thread: { messages: object[] } }).thread.messages.at(-1);
+  expect(reply).toMatchObject({ base_path: worktree, from_project: expect.anything() });
 }, 60_000);
 
 test("a reply to a stopped session whose folder waits: the Inbox answers, the reply stays, and goes in once when the folder does", async () => {
