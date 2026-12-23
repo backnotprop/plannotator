@@ -14,6 +14,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { pacedLook } from "../../tests/helpers/paced-look";
 import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
 import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { installFakeMuseLaunch } from "../../tests/helpers/fake-muse-launch";
@@ -139,10 +140,9 @@ function setup(which: (typeof AGENTS)[number]) {
     /** The person's reply, driven in as the Inbox's sweeps would (past a start's first minute). */
     const reply = async (rootId: string, words: string) => {
       const id = store.sendReply(rootId, { words, idempotency_key: words }).reply!.id;
+      const look = pacedLook(clock, () => (launch.sweep(true), void wake.sweep()));
       await until(`"${words}" went in`, () => {
-        clock.ahead += 31_000;
-        launch.sweep(true);
-        void wake.sweep();
+        look();
         return !!store.message(id)!.delivery && sent(words) > 0;
       });
     };

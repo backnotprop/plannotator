@@ -8,6 +8,7 @@
  *
  * It fails when, on the 1,500 rows:
  *  - a row is not in the document, so find in page misses it (the text of a row 1,400 down, far out of view);
+ *  - an element added beside the list or under it, as a thread's pane is, restyles its rows;
  *  - J and K on the list do not walk past the first screen to a row far down and back, or J and K with a thread
  *    open do not step the open thread there and back;
  *  - End does not focus the last row, or Home the first;
@@ -227,6 +228,37 @@ test('every one of the 1,500 rows is in the document in the list’s order, so f
 // Before any thread opens. Home and End go to the first and last row that has a box (listKeys.ts `listStops`
 // keeps rows with client rects), and a button under content-visibility can have none until laid out.
 // End with the thread open is also recorded in the J and K test.
+test('what opens beside the list or under it restyles none of its 1,500 rows', async () => {
+  // Elements, not time. A pane added beside the list restyled three for every row while Tailwind's `space-y-*` rules
+  // asked each element whether it is a last child (build/inbox-page-marks.ts `askParentFirst`).
+  const cdp = await context.newCDPSession(page);
+  const restyled = async (host: string): Promise<number> => {
+    const events: { name: string; args?: { elementCount?: number } }[] = [];
+    const collect = (e: { value: unknown[] }) => events.push(...(e.value as typeof events));
+    cdp.on('Tracing.dataCollected', collect);
+    await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline'] } });
+    await page.evaluate(async (host) => {
+      const added = document.createElement('div');
+      document.querySelector(host)!.append(added);
+      void document.body.offsetHeight;
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      added.remove();
+      void document.body.offsetHeight;
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    }, host);
+    const over = new Promise((done) => cdp.once('Tracing.tracingComplete', done));
+    await cdp.send('Tracing.end');
+    await over;
+    cdp.off('Tracing.dataCollected', collect);
+    return events.reduce((n, e) => n + (e.name === 'UpdateLayoutTree' ? (e.args?.elementCount ?? 0) : 0), 0);
+  };
+  const counts: Record<string, number> = {};
+  for (const host of ['.ib-main', '.ib-listcol', '.pn-inbox']) counts[host] = await restyled(host);
+  console.log(`beside the list, restyled: ${JSON.stringify(counts)}`);
+  for (const [host, n] of Object.entries(counts)) expect(n, `elements restyled by one empty element added to ${host} and taken out`).toBeLessThan(ROWS / 5);
+  await cdp.detach();
+});
+
 test('End focuses the last row; Home the first', async () => {
   await row(0).focus();
   await page.keyboard.press('End');

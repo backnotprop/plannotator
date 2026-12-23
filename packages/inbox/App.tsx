@@ -12,7 +12,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { perfFirstList, perfListBack, perfRecordHeard, perfUntilNextFrame } from './perfMarks';
+import { perfFirstList, perfListBack, perfRecordHeard, perfRefreshPress, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -44,7 +44,7 @@ import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, decideSent, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
-import { takeBoardChanged } from './board/boardChanged';
+import { cardById, takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
 import { useAskAgain } from './askAgain';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
@@ -202,7 +202,7 @@ import { StalePageNotice } from './components/StalePageNotice';
 import { ReconnectingLine, useReconnectLineShown } from './components/ReconnectingLine';
 import { InboxToast, type InboxToastModel, toastSpeech } from './components/Toast';
 import { saveTour as saveTourChange, TOUR_DECIDED_COOKIE } from './tour/saveTour';
-import { focusFirst, focusWhenDrawn, landFocusAfterTour } from './focusLanding';
+import { focusFirst, focusWhenDrawn, landFocusAfterTour, type FocusTarget } from './focusLanding';
 import { projectWrites } from './projectWrites';
 import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
@@ -294,6 +294,7 @@ import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPa
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
 import { askArrivalFocus, listStep, threadStep } from './threadStep';
+import { focusRow, inList, listGroupName, listRowOrder } from './listRows';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
 import { useAskThread, useInboxAsk } from './ask/useInboxAsk';
@@ -303,7 +304,7 @@ import { emitFloaterEvent } from './floaters/model';
 import { setSessionLabels } from './sessionLabels';
 import { setSessionTitles } from './sessionTitles';
 import { setReviewSkillsDiagrams } from './skills';
-import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
+import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, RECORD_QUIET_MS, RECORD_GATHER_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
 import { guideRoute, layerClosed, pictureRoute, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
 import { useCombinedHead } from './app/useCombinedHead';
@@ -311,7 +312,7 @@ import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
 import { useBareMessageLink } from './app/useBareMessageLink';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripClickSignal, settleReviewsAlias } from './app/boot';
-import { closeByPerson, closeInPlace, closeLayer, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
+import { closeByPerson, closeInPlace, closeLayer, closeTo, covering, listCovered, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
 // The document UI's settings for the window, before the first render.
 import './configureUI';
@@ -967,6 +968,8 @@ function Inbox() {
     },
     [armSlide],
   );
+  /** A snooze or a Priority change made while the page was not listening: its event is never sent again. */
+  const settleMissed = useCallback((next: ListModel) => settleChanged(next, (shown, latest) => [...new Set([...snoozeChangedRows(shown, latest), ...priorityChangedRows(shown, latest)])]), [settleChanged]);
   const refreshSnoozes = useCallback(async () => {
     const next = await refreshList(false);
     if (next) flushNotifications(next);
@@ -1352,6 +1355,7 @@ function Inbox() {
     // Pins, deliveries and legacy draft frames share a trailing read. A record's later read covers it.
     let eventListTimer: ReturnType<typeof setTimeout> | null = null;
     let pinsHeard = false;
+    let away = false;
     const listAfterEvents = (delay: number, failed = 0) => {
       if (eventListTimer) clearTimeout(eventListTimer);
       eventListTimer = setTimeout(() => {
@@ -1359,9 +1363,15 @@ function Inbox() {
         // The stream stayed up, so nothing else would read again.
         const pins = pinsHeard;
         pinsHeard = false;
+        const missed = away;
+        away = false;
         void refreshList(false).then((next) => {
-          if (next !== null) return void (pins && shownReads.afterDeletion(next));
+          if (next !== null) {
+            if (missed) settleMissed(next);
+            return void (pins && shownReads.afterDeletion(next));
+          }
           pinsHeard ||= pins;
+          away ||= missed;
           if (!eventListTimer) listAfterEvents(Math.min(30_000, 2_000 * 2 ** failed), failed + 1);
         });
       }, delay);
@@ -1380,7 +1390,7 @@ function Inbox() {
       machinesAdopt = false;
       const list = await refreshList(adopt, false, adopt ? { keepOpen: true } : undefined);
       if (list) flushNotifications(list);
-    }, 60);
+    }, 60, { quietMs: RECORD_QUIET_MS, gatherMs: RECORD_GATHER_MS });
     let cancelled = false;
     /** The records since the last read: the open thread is read again only when they can change it (openThreadReads.ts). */
     let batch = newRecordBatch();
@@ -1425,7 +1435,8 @@ function Inbox() {
             if (!next || draftsReadOwed(records, unsentThreads(next)) || replyDraftsDiffer(heldReplyDrafts(queryClient), next)) void refreshDrafts();
           });
         return listRead;
-    }, RECORD_PAUSE_MS);
+    // A look on its way has a record of its own, which it waits to join: the pause holds for it.
+    }, RECORD_PAUSE_MS, { quietMs: RECORD_QUIET_MS, gatherMs: RECORD_GATHER_MS, held: () => looksInFlight.current.size > 0 });
     recordRead.current = pause.afterLook;
     /** The question record's thread, when this window's own save explains it (ownSaves.ts); null: news. */
     const ownEcho = (event: InboxEvent): string | null =>
@@ -1677,6 +1688,7 @@ function Inbox() {
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
           if (connected) draftsAfterGap();
           connected = true;
+          away = true;
           listAfterEvents(80);
           reportWindow();
           emitAskChange(null);
@@ -1690,7 +1702,11 @@ function Inbox() {
         onCatchUp: () => {
           staleThreads(queryClient);
           emitAskChange(null);
-          void refreshList(false).then((next) => next && flushNotifications(next));
+          void refreshList(false).then((next) => {
+            if (!next) return;
+            flushNotifications(next);
+            settleMissed(next);
+          });
           void refreshDecisions();
           void shownReads.all();
           draftsAfterGap();
@@ -1773,7 +1789,7 @@ function Inbox() {
       machinesPause.stop();
       shownReads.stop();
     };
-  }, [refreshList, refreshSnoozes, refreshPriority, refreshSettings, refreshThread, refreshDrafts, refreshCards, refreshDecisions, observeEvent, flushNotifications, setNotifyReach, windowReport, reportWindow, queryClient, takeRecordList]);
+  }, [refreshList, refreshSnoozes, settleMissed, refreshPriority, refreshSettings, refreshThread, refreshDrafts, refreshCards, refreshDecisions, observeEvent, flushNotifications, setNotifyReach, windowReport, reportWindow, queryClient, takeRecordList]);
 
   // The active pane opened a thread (panes/usePaneOpens.ts, scope.ts): record the look (the page's own thread waits, loadLook.ts), and update its row in place.
   // While any thread is open the list holds still (settle.ts): the look
@@ -1848,10 +1864,8 @@ function Inbox() {
       const active = document.activeElement;
       if (!body || lastInput() !== 'keyboard' || (active && active !== document.body && active.isConnected && active.getClientRects().length > 0)) return;
       if (routeRef.current.thread || routeRef.current.page !== 'inbox') return;
-      // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
-      const shown = (selector: string) => [...body.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length > 0);
-      const row = (id: string | null) => (id ? shown(`[data-thread-id="${CSS.escape(id)}"]`) : undefined);
-      (row(closedFocusRow(closed, openSlot.current?.thread === closed ? openSlot.current.order : null, (id) => !!row(id))) ?? shown('[data-thread-id]'))?.focus({ preventScroll: true });
+      const to = closedFocusRow(closed, openSlot.current?.thread === closed ? openSlot.current.order : null, (id) => inList(body, id)) ?? listRowOrder(body)[0];
+      if (to) focusRow(body, to);
     };
     keepFocus();
     requestAnimationFrame(() => requestAnimationFrame(keepFocus));
@@ -1923,8 +1937,8 @@ function Inbox() {
     focusSoon([
       // A file was open (beside the thread or full screen): its pane, which may cover the row.
       ...(to.file ? ['[data-attachment-pane]'] : []),
-      ...(to.thread ? [`.ib-main .ib-lbody [data-thread-id="${CSS.escape(to.thread)}"]`, 'section.ib-pane h2.ib-subject'] : []),
-      '.ib-main .ib-lbody [data-thread-id]',
+      ...(to.thread ? [{ row: to.thread }, 'section.ib-pane h2.ib-subject'] : []),
+      { row: null },
       '.ib-bpage h1',
       '.ib-main h1',
     ]);
@@ -2441,26 +2455,37 @@ function Inbox() {
     closing.current = null;
     // After a key, focus stays where it is (the row or title pressed); Show's own focus move is not wanted here.
     focusAfterShow.current = false;
-    listOrder.current = [...(listBody(rootRef.current)?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!);
+    listOrder.current = listRowOrder(listBody(rootRef.current));
     landing.pressed(held !== null);
     if (!held) return;
     // Closing: the rows take their wide shape in this same draw, so there is no slide to play.
     adoptGroups(listGroups(held), closeThread ? null : open, { slide: !closeThread, light: true });
     if (closed) lateLook.settled(closed, listGroups(held));
   };
+  /** The last press, for its timings (perfMarks.ts). A read belongs to the press that started it. */
+  const refreshPressed = useRef<ReturnType<typeof perfRefreshPress>>(null);
   const refreshRead = async (scope: string | null) => {
+    const pressed = refreshPressed.current;
     const label = scope ? (projects.find((p) => p.id === scope)?.name ?? 'Project') : 'Inbox';
     const next = await refreshList(true, true, { light: true, keepOpen: true, pressed: landing.drew() });
     if (!next) {
       say(`${label} could not refresh`);
       return;
     }
+    perfUntilNextFrame('refresh-read', pressed, { rows: next.sections.reduce((n, section) => n + section.threads.length, 0) });
     void refreshDrafts();
     void refreshSettings();
     void shownReads.all();
     say(`${label} refreshed`);
   };
-  const { refreshInbox, refreshSpin } = useRefreshInbox({ press: refreshPress, read: refreshRead });
+  const { refreshInbox, refreshSpin } = useRefreshInbox({
+    press: (scope, closeThread) => {
+      refreshPressed.current = perfRefreshPress();
+      refreshPress(scope, closeThread);
+      perfUntilNextFrame('refresh', refreshPressed.current);
+    },
+    read: refreshRead,
+  });
   const dismissToast = useCallback(() => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = null;
@@ -3165,16 +3190,15 @@ function Inbox() {
       if ('end' in step) return say(step.end === 'last' ? 'Last thread' : 'First thread');
       const fromList = !!keyTarget(event)?.closest('.ib-main .ib-lbody');
       // Into another section: its name, as the eye sees the band.
-      const section = (id: string) => (body && rowElement(body, id)?.closest('[role="group"]')?.getAttribute('aria-label')) ?? null;
-      const into = section(step.to);
-      const from = section(now.thread);
+      const into = listGroupName(body, step.to);
+      const from = listGroupName(body, now.thread);
       if (into && from && into !== from) say(into);
       askArrivalFocus(fromList ? null : step.to);
       writeRoute({ page: 'inbox', reviews: now.reviews, project: now.project, machine: now.machine, agent: now.agent, tag: now.tag, thread: step.to }, { replace: true });
       if (fromList) {
         requestAnimationFrame(() => requestAnimationFrame(() => {
           const list = listBody(rootRef.current);
-          if (list) rowElement(list, step.to)?.focus({ preventScroll: true });
+          if (list) focusRow(list, step.to);
         }));
       }
     },
@@ -3209,9 +3233,9 @@ function Inbox() {
   /** What Shift+R runs: the refresh of the page on screen, set as the page is drawn; null where it has none. */
   const refreshRef = useRef<(() => void) | null>(null);
   const appKeyAllowed = (event: KeyboardEvent, onTouchPhone = false) => appKeyAllowedOn(event, routeRef.current.page, onTouchPhone);
-  /** Focus the first of `selectors` on screen once the page it is on has drawn (two frames: the route, then its layout). */
+  /** Focus the first of `targets` on screen once the page it is on has drawn (two frames: the route, then its layout). */
   // A page a key opens may still be arriving (its own chunk): focus waits for it (focusWhenDrawn).
-  const focusSoon = (selectors: readonly string[]) => requestAnimationFrame(() => requestAnimationFrame(() => focusWhenDrawn(selectors)));
+  const focusSoon = (targets: readonly FocusTarget[]) => requestAnimationFrame(() => requestAnimationFrame(() => focusWhenDrawn(targets)));
   /**
    * Focus on the list: the open thread's row, else the first row (G I, and the "Skip to the list" link). The list is
    * hidden under a thread in full screen: it comes back first, so its row can take focus.
@@ -3220,7 +3244,7 @@ function Inbox() {
     const now = routeRef.current;
     if (threadFullRef.current) leaveFullRef.current();
     const open = now.page === 'inbox' ? now.thread : null;
-    focusSoon([...(open ? [`.ib-main .ib-lbody [data-thread-id="${CSS.escape(open)}"]`] : []), '.ib-main .ib-lbody [data-thread-id]', '.ib-main .ib-lbody button.ib-band', '.ib-main .ib-empty h2', '.ib-main h1']);
+    focusSoon([...(open ? [{ row: open }] : []), { row: null }, '.ib-main .ib-lbody button.ib-band', '.ib-main .ib-empty h2', '.ib-main h1']);
   };
   useShortcutScope({
     scope: inboxAppShortcuts,
@@ -4456,7 +4480,7 @@ function Inbox() {
       requestAnimationFrame(() => {
         const covered = rootRef.current?.dataset.stack?.split(' ').includes('thread') ?? false;
         if (!covered) {
-          focusFirst([`.ib-listcol .ib-lbody [data-thread-id="${CSS.escape(fromFile.thread)}"]`, 'section.ib-pane h2.ib-subject']);
+          focusFirst([{ row: fromFile.thread }, 'section.ib-pane h2.ib-subject']);
           say(`${fromFile.label} list shown.${fromFile.name ? ` ${fromFile.name} closed.` : ''}`);
         } else {
           // No room for the list beside the thread even without the sidebar: the thread covers it, as when stacked.
@@ -4472,7 +4496,7 @@ function Inbox() {
       // The row that had focus when the window stacked (below), else the thread's own row.
       const row = returnRow.current ?? before.thread;
       returnRow.current = null;
-      focusFirst([`.ib-listcol .ib-lbody [data-thread-id="${CSS.escape(row)}"]`, `.ib-listcol .ib-lbody [data-thread-id="${CSS.escape(before.thread)}"]`]);
+      focusFirst([{ row }, { row: before.thread }]);
     }
   }, [view, route.thread, stack.thread, phone]);
   // A PR's pane on the Reviews page (its launchpad, or a stack's page) covers the list the same way, and focus follows
@@ -4499,19 +4523,19 @@ function Inbox() {
   // and, after a key, never leave focus on the page. A row that had focus and
   // left the rows on screen (for folded Quiet) hands it to the row now in its
   // slot; Show (whose line goes away) hands it to the first row it brought in.
-  const listOrder = useRef<string[]>([]);
+  const listOrder = useRef<readonly string[]>([]);
   // A compose send's thread, lit once (the Show light, no new motion) when its row is on screen in this commit. A row
   // that is not (another project or filter, a covered list) gets nothing, now or later.
   useLayoutEffect(() => {
     if (!sentLight) return;
     setSentLight(null);
     const body = listBody(rootRef.current);
-    if (!body || !rowElement(body, sentLight.thread)) return;
+    if (!body?.getClientRects().length || !inList(body, sentLight.thread)) return;
     // A slide armed for this commit (below) plays first, as for Show.
     light(new Set([sentLight.thread]), slideFrom.current ? SHOW_LIT_AFTER_SLIDE_MS : 0);
   }, [sentLight, light]);
   // The last order that drew the open thread's row, kept when that row leaves the rows on screen: J / K step from its slot.
-  const openSlot = useRef<{ thread: string; order: string[] } | null>(null);
+  const openSlot = useRef<{ thread: string; order: readonly string[] } | null>(null);
   const focusAfterShow = useRef(false);
   /** The row Back over a covered list focused (a key, or a stacked window's mouse Back), which its settle redraws in another group. */
   const refocusRow = useRef<string | null>(null);
@@ -4524,11 +4548,11 @@ function Inbox() {
     if (body && from) playSettle(body, from);
     const showBefore = showFrom.current;
     showFrom.current = null;
-    // The rows Show (or a refresh) brought in, in the order they are drawn, their groups opened with the press.
-    let brought: HTMLElement[] = [];
+    // The first row Show (or a refresh) brought in, in the list's order, its group opened with the press.
+    let brought: string | undefined;
     if (showBefore && shown) {
       const ids = showBroughtIn(showBefore, shown);
-      if (body) brought = [...body.querySelectorAll<HTMLElement>('[data-thread-id]')].filter((el) => ids.has(el.getAttribute('data-thread-id')!) && el.getClientRects().length > 0);
+      if (body) brought = listRowOrder(body).find((id) => ids.has(id));
       // A read that brings nothing in (Show again, a second refresh) leaves the light already on as it is.
       // Each lights when it is in view in the list (showLight.ts): Show never scrolls, and the rows out of view
       // wait for the reader, counted by the list's pill. Only that pill's press goes to them.
@@ -4541,22 +4565,23 @@ function Inbox() {
     refocusRow.current = null;
     const active = document.activeElement;
     const lost = !active || active === document.body;
-    const moved = body && refocus ? rowElement(body, refocus) : null;
-    if (moved && lost) {
-      moved.focus({ preventScroll: true });
+    if (body && lost && refocus && inList(body, refocus)) {
+      focusRow(body, refocus);
     } else if (body && lost && shownAll) {
       // The first row Show brought in; else the first row that was not drawn before (a group it opened), else the top.
-      const rows = [...body.querySelectorAll<HTMLElement>('[data-thread-id]')];
-      (brought[0] ?? rows.find((row) => !order.includes(row.getAttribute('data-thread-id')!)) ?? rows[0])?.focus({ preventScroll: true });
-    } else if (body && lastInput() === 'keyboard' && gone && lost && rowElement(body, gone)) {
+      const rows = listRowOrder(body);
+      const was = new Set(order);
+      const to = brought ?? rows.find((id) => !was.has(id)) ?? rows[0];
+      if (to) focusRow(body, to);
+    } else if (body && lastInput() === 'keyboard' && gone && lost && inList(body, gone)) {
       // The row is still on screen but was drawn again (its section changed under a held list): focus follows it.
-      rowElement(body, gone)?.focus({ preventScroll: true });
-    } else if (body && lastInput() === 'keyboard' && gone && lost && !rowElement(body, gone)) {
-      const next = rowInSlot(order, gone, (id) => rowElement(body, id) !== null);
-      const target = next ? rowElement(body, next) : ([...body.querySelectorAll<HTMLElement>('button.ib-band')].find((el) => el.getClientRects().length > 0) ?? null);
-      target?.focus({ preventScroll: true });
+      focusRow(body, gone);
+    } else if (body && lastInput() === 'keyboard' && gone && lost) {
+      const next = rowInSlot(order, gone, (id) => inList(body, id));
+      if (next) focusRow(body, next);
+      else [...body.querySelectorAll<HTMLElement>('button.ib-band')].find((el) => el.getClientRects().length > 0)?.focus({ preventScroll: true });
     }
-    if (body) listOrder.current = [...body.querySelectorAll('[data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
+    if (body) listOrder.current = listRowOrder(body);
     const open = routeRef.current.thread;
     if (open && order.includes(open) && !listOrder.current.includes(open)) openSlot.current = { thread: open, order };
   }, [shown]);
@@ -4576,7 +4601,7 @@ function Inbox() {
       } else if (lost) {
         const row = returnRow.current ?? route.thread;
         returnRow.current = null;
-        if (row) focusFirst([`.ib-listcol .ib-lbody [data-thread-id="${CSS.escape(row)}"]`]);
+        if (row) focusFirst([{ row }]);
       }
     }
   }, [stack.thread, view, route.thread, phone]);
@@ -4953,7 +4978,7 @@ function Inbox() {
         // The filter is a place, like the list's project: each pick is a history entry, and Back undoes it.
         onProject={(project) => {
           // An opened card stays open while the Board still shows it.
-          const open = route.card ? cards?.cards.find((c) => c.id === route.card) : undefined;
+          const open = route.card ? cardById(cards?.cards, route.card) : undefined;
           go({
             page: 'board',
             project,
@@ -4967,7 +4992,7 @@ function Inbox() {
         onClearFilter={() => go({ page: 'board', project: null, initiative: null, thread: null, board: route.board ?? 'lanes', card: route.card ?? null })}
         // The other half of the one filter: a pick is a history entry too, and Back undoes it.
         onInitiative={(initiative) => {
-          const open = route.card ? cards?.cards.find((c) => c.id === route.card) : undefined;
+          const open = route.card ? cardById(cards?.cards, route.card) : undefined;
           const shows = open && cardsInInitiative([open], initiative, liveInitiatives(cards?.initiatives), projects).length > 0;
           go({ page: 'board', project: route.project, initiative, thread: null, board: route.board ?? 'lanes', card: shows ? open.id : null });
         }}
@@ -4982,7 +5007,6 @@ function Inbox() {
         onOpenThread={(card, threadId) =>
           go({ page: 'inbox', project: null, thread: threadId, card: card.id, board: route.board ?? 'lanes', boardProject: boardFilter, boardInitiative })
         }
-        onCreateThread={(card, session, opener) => openCompose({ session, card: { id: card.id, title: card.title } }, opener)}
         // The lane marks run this computer's gh / glab: asked once the settings are read.
         marks={settings !== null}
       />
@@ -5184,7 +5208,7 @@ function Inbox() {
           onShowNew={() => {
             // Show's line goes away with the press: after a key, focus goes to the first row it brought in.
             focusAfterShow.current = lastInput() === 'keyboard';
-            listOrder.current = [...(listBody(rootRef.current)?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!);
+            listOrder.current = listRowOrder(listBody(rootRef.current));
             if (latestRef.current) showFrom.current = shown;
             settleList('all', true);
           }}

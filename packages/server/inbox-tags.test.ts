@@ -31,6 +31,7 @@ import {
 } from "@plannotator/shared/inbox/connection";
 import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent-link";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -263,7 +264,9 @@ describe("tags in a reply", () => {
   });
 
   test("a plain tag of an agent whose session ended never stops the reply: it is kept as not woken, the others are woken once; Add and Hand off are refused, naming it", async () => {
-    const { server, client, project, infra } = await setup();
+    let now = Date.now();
+    const { server, client, project, infra } = await setup({ sessionsNow: () => now });
+    now += INBOX_ASKER_RESTART_GRACE_MS + 1_000;
     const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);
     await poll(server, "ses-pi", "pi", infra);
     const gone = { host: "opencode", session: "ses-gone", label: "OpenCode" };
@@ -280,6 +283,17 @@ describe("tags in a reply", () => {
     expect(await poll(server, "ses-pi", "pi", infra)).toHaveLength(1);
     // It comes back: it gets the reply then.
     expect(await poll(server, "ses-gone", "opencode", infra)).toHaveLength(1);
+  });
+
+  test("an Inbox that just started has not heard its agents yet: one tagged then is woken as usual, once, and is not called ended", async () => {
+    const { server, client, project, infra } = await setup();
+    const asked = await agentSends(client, project, "ses-owner", "Ship it?", CLAUDE);
+    const tags = [{ host: "opencode", session: "ses-quiet", label: "OpenCode" }, { host: "codex", session: "ses-codex", label: "Codex" }];
+    for (let again = 0; again < 2; again += 1) expect((await reply(server, asked.message_id, { idempotency_key: "k1", words: "@OpenCode and @Codex look.", tags })).status).toBe(200);
+    const after = await thread(server, asked.thread_id);
+    expect(after.messages).toHaveLength(2);
+    expect(after.messages[1]!.tags).toEqual(tags.map((tag) => ({ ...tag, wakes: true })));
+    expect(await poll(server, "ses-quiet", "opencode", infra)).toHaveLength(1);
   });
 
   test("an agent that wrote through MCP and then lost its connection has ended too, not one that only reads", async () => {

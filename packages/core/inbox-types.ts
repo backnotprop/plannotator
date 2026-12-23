@@ -1036,7 +1036,8 @@ export interface InboxMessage {
   /**
    * The person's reply in a coordinator's chat that only answers questions standing for its workers' (`InboxStandIn`):
    * the answers went to those agents, so it wakes nobody. The coordinator reads it in its chat and hears of the answers
-   * with its next batch. Additive.
+   * with its next batch. Also the message that gave a Board card to an agent that never took it, once the card went to
+   * another and the message can't leave its thread. Additive.
    */
   passed_on?: true;
   /**
@@ -4962,6 +4963,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `subject` with or without `name`). An agent's rename of a thread on a machine without it is refused, nothing sent.
  * `card-create`: its door takes `POST cards`, a New card for one of its agents. A window offers that machine's agents
  * in New card only with it.
+ * `card-take`: a card goes from a machine to one of another's agents and back (`route`, `POST cards` with `moved_from`,
+ * `cards/:id/moved`). A window offers another machine's agents for a card only when both have it.
  * `cards-move`: its door takes `cards/move`, select mode's bulk move (every one or none). To a machine without it the
  * Board sends each card's own `cards/:id` move, which its outbox holds while it sleeps (packages/inbox/board/bulkMove.ts).
  * `plan-decisions`: its reply route takes a plan card's switched key decisions (`plan.decisions`). A press carrying a
@@ -5004,7 +5007,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create", "card-take"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -5132,6 +5135,8 @@ export interface InboxComposeSession {
   /** The linked git worktree of its project's repository it works in, by its folder's name ("fix-a"). Absent in the main checkout. Additive. */
   worktree?: string;
   inbox_off?: true;
+  /** A message goes into the turn it is in now (a Codex the Inbox runs), not after it. Additive. */
+  reads_now?: true;
 }
 
 /**
@@ -5236,9 +5241,11 @@ export interface InboxAgent {
    * run line's state (`run`, null: no line) and the name of the scratch folder its Delete removes (`scratch`, null in
    * a project), absent from an older Inbox. `adopted`: the Inbox only resumed it (the saved line's Resume), a session
    * it did not start: no Delete for it, as for an agent it did not launch. `turn_error`: its `failed` line is a turn
-   * that ended in an error, not a failed start (its session runs on: Stop as at rest). Additive.
+   * that ended in an error, not a failed start (its session runs on: Stop as at rest).
+   * `stopped`: who stopped its session; absent for one whose `run` only reads stopped (idle since an Inbox restart, or
+   * maybe still running). Additive.
    */
-  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; turn_error?: true; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
+  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; turn_error?: true; stopped?: 'you' | 'other'; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
   /** `claude-code`, `codex`, `pi`, ... (`InboxAuthor.host`); null when nothing said. */
   host: string | null;
   /** The app it runs in when not its host's own (`INBOX_OH_MY_PI_RUNTIME`): its name is that app's (`inboxHostName`). Additive. */
@@ -5416,6 +5423,8 @@ export interface InboxAgentsGroup {
   total: number;
   /** How many of `total` ended today (each `ended`). */
   ended_today: number;
+  /** A linked machine's, on the merged view: another number once its live sessions may have moved. Additive. */
+  sessions_rev?: number;
   /**
    * A linked machine's faces and given names for its agents, as kept there (`inbox/agent-faces.json`; approval
    * "inbox-linked-marks"): in that machine's group on the merged view, and in its own group when a linked machine reads
@@ -5449,6 +5458,16 @@ export interface InboxAgentsGroup {
   boats?: string[];
   /** Other place badges past the cap, keyed by badge. Boat retains its original field for older readers. */
   places?: { "conductor-app"?: string[]; conductor?: string[] };
+  /**
+   * The sessions of its unfinished Board cards' agents that this machine knows ended. A card's agent that is in neither
+   * this nor `agents` may still work (heard only through tool calls): nothing is said of it. Absent when none. Additive.
+   */
+  cards_ended?: string[];
+}
+
+export function inboxCardsEndedChecked({ cards_ended: raw }: { cards_ended?: unknown }): Pick<InboxAgentsGroup, "cards_ended"> {
+  const ids = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string" && id !== "" && id.length <= 200) : [];
+  return ids.length ? { cards_ended: ids } : {};
 }
 
 /** Only session and launch ids, including those from an older linked machine that only sends boat ids. */

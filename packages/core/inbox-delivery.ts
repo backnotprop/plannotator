@@ -433,4 +433,6 @@ export interface InboxRowDelivery {
   turn_ended?: boolean;
   /** It waits on T3 (`waitsOnT3`): why, as the thread's line words it (`inboxT3WaitLine`). Absent otherwise. Additive. */
   t3_wait?: InboxT3WaitReason;
+  /** Its session is gone, and it has this message or may have it (its queue, an unsure send), so Take back is refused. Additive. */
+  may_have_gone?: boolean;
 }

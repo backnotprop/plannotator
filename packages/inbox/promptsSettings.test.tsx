@@ -251,7 +251,7 @@ test.skipIf(!hasDom)('the plan, review and annotate prompts: one folded row, ope
   expect([approved.querySelector('b')?.textContent, approved.querySelector('.ib-chip')?.textContent, approved.querySelector('code')?.textContent]).toEqual(['Approved', 'Default', 'prompts.plan.approved']);
   expect(approved.querySelector('.pm-onote')?.textContent).toBe('OpenCode has a shorter default.');
   const denied = q(el, '[data-prompt-key="prompts.review.denied"]')!;
-  expect([denied.querySelector('.ib-chip')?.textContent, denied.querySelector('pre')?.textContent, denied.querySelector('.pm-onote')]).toEqual(['Custom', 'Check each finding.', null]);
+  expect([denied.querySelector('.ib-chip')?.textContent, denied.querySelector('pre')?.textContent, !!denied.querySelector('.pm-onote')]).toEqual(['Custom', 'Check each finding.', false]);
   expect(el.querySelectorAll('[data-prompts-list] textarea, [data-prompts-list] button')).toHaveLength(0);
 });
 

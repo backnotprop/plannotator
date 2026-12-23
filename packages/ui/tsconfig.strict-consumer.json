@@ -82,6 +82,7 @@
     "utils/annotationHelpers.ts",
     "config/index.ts",
     "components/inbox-thread/icons.tsx",
+    "components/inbox-thread/planIcons.tsx",
     "components/inbox-thread/Tip.tsx",
     "components/inbox-thread/FileName.tsx",
     "components/inbox-thread/GuideCard.tsx",

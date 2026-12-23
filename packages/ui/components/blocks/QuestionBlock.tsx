@@ -23,10 +23,11 @@ import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
 import { QuestionSeen, questionSeen, seenContext } from './QuestionSeen';
-import { Icon } from '../inbox-thread/icons';
+import { PlanIcon } from '../inbox-thread/planIcons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
+import { StepIcon } from '../space/icons';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
 import { getImageSrc } from '../ImageThumbnail';
 import type { Block } from '../../types';
@@ -400,10 +401,24 @@ const PICTURE_BADGE_STYLE: React.CSSProperties = {
   letterSpacing: '0.02em',
 };
 
+/** The states the ledger layout draws as an icon: nothing said yet, a pick not sent, answered, skipped. */
+export type QuestionStatusMark = 'open' | 'picked' | 'answered' | 'skipped';
+
+export const QuestionStatusIcon: React.FC<{ mark: QuestionStatusMark; label: string }> = ({ mark, label }) => (
+  <HostTitle title={label}>
+    <span className="annotation-exclude select-none relative inline-flex" data-pinpoint-ignore="" data-question-tag={mark === 'answered' ? 'ok' : mark === 'skipped' ? 'skip' : 'open'} data-question-mark={mark}>
+      {mark === 'skipped' ? <PlanIcon name="forward" size={16} /> : <StepIcon status={mark === 'answered' ? 'done' : mark === 'picked' ? 'doing' : 'todo'} />}
+      <span className="sr-only">{label}</span>
+    </span>
+  </HostTitle>
+);
+
 /** A host's status tag (`statusLabel`): its words, and the tone of one of the card's own tags (default `open`). */
 export interface QuestionStatusLabel {
   label: string;
   tone?: 'ok' | 'open' | 'skip';
+  /** In the ledger layout, this state's icon stands for the words. Absent: the words. */
+  mark?: QuestionStatusMark;
   /** The card ended without an answer and takes none: why, in the host's words, under the prompt; the rest draws quiet. */
   ended?: string;
 }
@@ -575,6 +590,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // The host's own foot parts (QuestionFoot.tsx); none without a provider.
   const footTools = useContext(QuestionFootContext);
   const drawn = (node: React.ReactNode) => (node === null || node === undefined || node === false ? null : node);
+  const headingEnd = drawn(footTools?.heading?.(indexed, answer));
   const footStart = drawn(footTools?.start?.(indexed, answer));
   const footAbove = drawn(footTools?.above?.(indexed, answer));
   const footBelow = drawn(footTools?.below?.(indexed, answer));
@@ -1078,7 +1094,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       <span className="inline-flex" data-question-irreversible="">
         {ledger && question.stakes
           ? <span className="annotation-exclude inline-flex select-none items-center gap-1 whitespace-nowrap text-[12px] font-medium" data-pinpoint-ignore="">
-              <Icon name="lock" size={12} />Can&rsquo;t be undone
+              <PlanIcon name="lock" size={12} />Can&rsquo;t be undone
             </span>
           : <Tag tone="warn">Can&rsquo;t be undone</Tag>}
         {question.reversible.why && <span className="sr-only">: {question.reversible.why}</span>}
@@ -1142,7 +1158,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     );
   }
 
-  const statusNode = statusTag !== 'none' && (hostStatus
+  // A settled choice keeps its word: a check alone would read as the person's answer.
+  const statusMark = !ledger ? undefined : hostStatus ? hostStatus.mark : status === 'settled' ? undefined : status;
+  const statusNode = statusTag !== 'none' && (statusMark
+    ? <QuestionStatusIcon mark={statusMark} label={hostStatus?.label ?? statusMark[0]!.toUpperCase() + statusMark.slice(1)} />
+    : hostStatus
     ? <Tag tone={hostStatus.tone ?? 'open'}>{hostStatus.label}</Tag>
     : <>
         {status === 'answered' && <Tag tone="ok"><CheckGlyph />Answered</Tag>}
@@ -1258,6 +1278,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         <div className="flex items-start justify-between gap-2" data-question-heading="">
           {promptNode}
           {statusNode}
+          {headingEnd}
         </div>
       ) : promptNode}
       {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
