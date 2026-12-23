@@ -2,6 +2,8 @@
  * The Inbox window's page marks (build/inbox-page-marks.ts) over the window's real sheets. What regresses if these fail:
  * - a sheet gains (or changes) a `:has()` anchored on html, body, :root or .pn-inbox and the window ships it, so every
  *   DOM change on a long thread costs a pass over the whole page again (about 40 ms on 440,000 elements);
+ * - a sheet gains a `:has()` asked on what holds the list's rows, so a row that comes or is pointed at restyles every
+ *   other one (1,162 elements for 12 rows on a list of 900);
  * - a mark weighs more or less than the `:has()` it stands for, so a rule wins or loses against one it tied with;
  * - the build drops a rule that can match in the Inbox (only the plan and code review apps' attributes may go), or
  *   one of those apps' attributes starts being set somewhere the Inbox draws;
@@ -41,6 +43,9 @@ function selectors(css: string): string[] {
 /** `:has()` whose subject is the page or the window's root: html, body, :root, .pn-inbox (with any classes or attributes). */
 const ANCHORED = /(?:^|[\s>+~(,])(?:html|body|:root|\.pn-inbox)(?:\[[^\]]*\]|\.[\w-]+|:root)*:has\(/;
 
+/** `:has()` asked on what holds every row, in any part of the compound (`.ib-listcol:not(.a):has(…)`, `.ib-group:is(:has(…))`). */
+const ON_THE_LIST = /(?:\.ib-listcol|\.ib-lbody|\.ib-group|#ib-list)(?![\w-])(?:\([^()]*\)|[^\s>+~,()])*(?:\([^()]*)?:has\(/;
+
 /** A simple selector's specificity as [ids, classes/attributes/pseudo-classes, types]; `:has(x)` weighs x. */
 function specificity(selector: string): [number, number, number] {
   const flat = selector.replace(/:has\(/g, ' (').replace(/[()]/g, ' ');
@@ -56,6 +61,13 @@ describe('the window\'s sheets, rewritten', () => {
 
   test('no :has() anchored on the page or the window\'s root is left', () => {
     const left = results.flatMap(({ file, css }) => selectors(css).filter((s) => ANCHORED.test(s)).map((s) => `${file.slice(repoRoot.length + 1)}: ${s}`));
+    expect(left).toEqual([]);
+  });
+
+  test('no :has() asked on what holds the list\'s rows is left', () => {
+    for (const s of ['.ib-listcol:has(> .a) > .b', '.x .ib-lbody.y:not(.a, .b):has(.c)', '#ib-list:is(.a, :has(.b))', '.ib-group:not(:has(.a))']) expect([s, ON_THE_LIST.test(s)]).toEqual([s, true]);
+    for (const s of ['.ib-listcol .ib-rw:has(.a)', '.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow)', '.ib-listcol:not(.ib-noproj) .ib-row:not(:has(.a))', '.ib-group-x:has(.a)']) expect([s, ON_THE_LIST.test(s)]).toEqual([s, false]);
+    const left = results.flatMap(({ file, css }) => selectors(css).filter((s) => ON_THE_LIST.test(s)).map((s) => `${file.slice(repoRoot.length + 1)}: ${s}`));
     expect(left).toEqual([]);
   });
 
@@ -96,6 +108,8 @@ describe('the window\'s sheets, rewritten', () => {
       'ib-dm-pill': ['packages/inbox/decisions/entry.tsx'],
       'ib-imgcompose': ['packages/inbox/components/ImageAttachmentView.tsx', 'packages/inbox/components/VideoAttachmentView.tsx', 'packages/inbox/thread/filePending.tsx'],
       'ib-fcomp': ['packages/inbox/components/FullScreenComposer.tsx'],
+      'ib-notice-stick': ['packages/inbox/components/HeldNoticeLine.tsx'],
+      'ib-relink': ['packages/inbox/components/ReconnectingLine.tsx'],
       'ib-rpick': ['packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx'],
       // The canvas's layer is a portal on document.body, so it carries the window's mark itself.
       'pn-inbox': ['packages/inbox/App.tsx', 'packages/inbox/canvas/CanvasParts.tsx', 'packages/inbox/tour/Tour.tsx'],

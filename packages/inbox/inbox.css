@@ -1201,7 +1201,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    Keep the one-project grid below, which also has to fit beside a wide sidebar at 496px. */
 .ib-row { display: grid; align-items: center; gap: 0 10px; height: var(--ib-row-h, 50px); padding: 0 12px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; }
 .ib-listcol:not(.ib-noproj) .ib-row {
-  grid-template-columns: 220px minmax(0, 1fr) fit-content(124px);
+  grid-template-columns: 220px minmax(0, 1fr) var(--ib-words-track, fit-content(124px));
   grid-auto-flow: column;
   grid-auto-columns: max-content;
   column-gap: 0;
@@ -1215,7 +1215,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-listcol:not(.ib-noproj) .ib-bcol:not(:empty) + :is(.ib-cpin, .ib-cq) { margin-left: 10px; }
 /* Only rows carrying a pin need the shared counts width. All visible counts end at the same edge. */
 .ib-listcol:not(.ib-noproj) .ib-cpin:not(:empty) + .ib-cq { margin-left: 8px; min-width: var(--ib-cq-w, 84px); }
-.ib-listcol:not(.ib-noproj) :is(.ib-cpin, .ib-cq):not(:empty) ~ .ib-t { margin-left: 10px; width: 76px; }
+.ib-listcol:not(.ib-noproj) :is(.ib-cpin, .ib-cq):not(:empty) ~ .ib-t { margin-left: 10px; min-width: 76px; }
 /* One project's list: the first column holds the agents' tiles alone (InboxList's WideRow), as wide as this row's
    tiles and no wider (the owner, 2026-10-31: no blank before the title), so the title follows its own tiles. The
    list keeps the wide row down to 496px (`ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH`, past the default sidebar at the
@@ -1231,7 +1231,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    (below) rather than shrink to a letter. Its empty cell then fills the column, so its tooltip stays under a resting
    pointer: a hovered row with Mark read or Send now hides the clock, and the clock's tooltip with it. Under 496px,
    which only a wide sidebar reaches, the list draws three-line rows, where nothing is cut. */
-.ib-noproj .ib-row { --ib-title-min: 96px; --ib-words-track: minmax(0, 124px); grid-template-columns: max-content minmax(var(--ib-title-min), 1fr) var(--ib-words-track) 52px 84px 76px; }
+.ib-noproj .ib-row { --ib-title-min: 96px; --ib-words-track: minmax(0, 124px); grid-template-columns: max-content minmax(var(--ib-title-min), 1fr) var(--ib-words-track) 52px 84px max-content; }
 .ib-noproj .ib-row .ib-cw { container-type: inline-size; }
 .ib-noproj .ib-row:has(.ib-cw :is(.ib-cst, .ib-draft-l)) { --ib-title-min: 56px; --ib-words-track: fit-content(124px); }
 .ib-noproj .ib-row:has(.ib-cw :is(.ib-cst, .ib-draft-l)) .ib-cw { container-type: normal; min-width: 4.4em; }
@@ -1239,10 +1239,11 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-noproj .ib-row .ib-cs > .ib-badge.ib-b-wait { display: none; }
   .ib-noproj .ib-row .ib-c.ib-cwords:has(.ib-b-wait) { flex: 1 1 100%; min-height: 20px; }
 }
-.ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 84px 76px; }
+.ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 84px max-content; }
+.ib-noproj .ib-row > .ib-t { min-width: 76px; }
 /* In one project's list, the 13px pin reaches 2px into the 10px gap, leaving 8px to the counts. */
-.ib-pincol.ib-noproj .ib-row { grid-template-columns: max-content minmax(var(--ib-title-min), 1fr) var(--ib-words-track) 52px 11px var(--ib-cq-w, 84px) 76px; }
-.ib-pincol.ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 11px var(--ib-cq-w, 84px) 76px; }
+.ib-pincol.ib-noproj .ib-row { grid-template-columns: max-content minmax(var(--ib-title-min), 1fr) var(--ib-words-track) 52px 11px var(--ib-cq-w, 84px) max-content; }
+.ib-pincol.ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 11px var(--ib-cq-w, 84px) max-content; }
 .ib-row .ib-cpin { display: flex; align-items: center; min-width: 0; overflow: visible; }
 .ib-row :is(.ib-cw, .ib-bcol, .ib-cq) { display: inline-flex; justify-content: flex-end; align-items: center; min-width: 0; }
 .ib-row .ib-cq { gap: 8px; }
@@ -1368,7 +1369,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-waiton > :nth-child(2) { flex: none; white-space: pre; }
 /* A wide row's full words fill its words column; past it they end in "…" (the draft's words too). So do the short
    words in one project's list, whose words column gives way to the title short of room. */
-.ib-row .ib-c.ib-cwords.ib-cfull, .ib-noproj .ib-row .ib-c.ib-cwords { flex: 0 1 auto; max-width: 100%; }
+.ib-row .ib-c.ib-cwords.ib-cfull, .ib-noproj .ib-row .ib-c.ib-cwords { flex: 0 1000000 auto; max-width: 100%; }
 .ib-row .ib-cwords > .ib-cs > .ib-draft-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The Undelivered pill never spills from its slot (review D1): its age is in minutes, hours or days, and words
    past the slot end in "…" inside the pill. */
@@ -6286,7 +6287,14 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox { --ib-qc-pad: 16px min(clamp(15px, 1.3vw, 19px), max(14px, 10% - 19px)) 12px; }
 .pn-inbox fieldset[data-question-layout="ledger"] { padding: var(--ib-qc-pad); }
 .pn-inbox [data-question-heading] > [data-question-part="prompt"] { flex: 1; min-width: 0; font-size: var(--ib-fs-17, 17px); font-weight: 640; letter-spacing: -0.02em; }
-.pn-inbox [data-question-heading] > [data-question-tag] {
+/* The state's icon, in the colours the goals list gives the same ones. */
+.pn-inbox .question-block [data-question-mark] { flex: none; }
+.pn-inbox .question-block [data-question-mark] > :is(.pn-space-icon, .ib-ic) { width: 15px; height: 15px; color: var(--muted-foreground); }
+.pn-inbox .question-block [data-question-mark="picked"] > .pn-space-icon { color: var(--primary); }
+.pn-inbox .question-block [data-question-mark="answered"] > .pn-space-icon { color: var(--success); }
+.pn-inbox .question-block .ib-qx-open > .ib-ic { color: inherit; }
+.pn-inbox [data-question-heading] > [data-question-mark] { margin-top: 5px; }
+.pn-inbox [data-question-heading] > [data-question-tag]:not([data-question-mark]) {
   margin-top: 3px; padding: 0; border: none; background: none; color: var(--muted-foreground);
   font-size: var(--ib-fs-11-5, 11.5px); font-weight: 500; letter-spacing: normal;
 }
@@ -9880,11 +9888,11 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
    project's list the agents were the whole first cell: it goes, and a wide row's title takes its column. */
 .ib-listcol.ib-lk-noagents :is(.ib-atiles, .ib-ags) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ib-noproj.ib-lk-noagents .ib-from { display: contents; }
-.ib-noproj.ib-lk-noagents .ib-row { grid-template-columns: minmax(0, 1fr) 124px 52px 84px 76px; }
-.ib-noproj.ib-lk-noagents.ib-fullw .ib-row { grid-template-columns: minmax(0, 1fr) clamp(148px, 14%, 160px) 110px 84px 76px; }
+.ib-noproj.ib-lk-noagents .ib-row { grid-template-columns: minmax(0, 1fr) 124px 52px 84px max-content; }
+.ib-noproj.ib-lk-noagents.ib-fullw .ib-row { grid-template-columns: minmax(0, 1fr) clamp(148px, 14%, 160px) 110px 84px max-content; }
 /* The same with the pin's column (`.ib-pincol`, by the wide row's grid): the first cell gone, the pin's track kept. */
-.ib-pincol.ib-noproj.ib-lk-noagents .ib-row { grid-template-columns: minmax(0, 1fr) 124px 52px 11px var(--ib-cq-w, 84px) 76px; }
-.ib-pincol.ib-noproj.ib-lk-noagents.ib-fullw .ib-row { grid-template-columns: minmax(0, 1fr) clamp(148px, 14%, 160px) 110px 11px var(--ib-cq-w, 84px) 76px; }
+.ib-pincol.ib-noproj.ib-lk-noagents .ib-row { grid-template-columns: minmax(0, 1fr) 124px 52px 11px var(--ib-cq-w, 84px) max-content; }
+.ib-pincol.ib-noproj.ib-lk-noagents.ib-fullw .ib-row { grid-template-columns: minmax(0, 1fr) clamp(148px, 14%, 160px) 110px 11px var(--ib-cq-w, 84px) max-content; }
 /* Compact rows: line 1 is the agents, the project, the title and the time; line 2 the preview. The project (with its
    agents) gives way first, down to a floor of min(its width, --ib-lk-floor), then the title, cut with "…"; the time
    never. flex-basis: content with the floor as its width is that floor (min-width: auto takes the smaller of the
@@ -11828,8 +11836,10 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 
 /* "Session ended" on a row: quiet, beside the row's own words. */
 .ib-rended { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; flex: none; }
-.ib-row .ib-cw:has(.ib-rended) { gap: 10px; }
-.ib-noproj .ib-row:has(.ib-rended) { --ib-words-track: max-content; }
+.ib-row .ib-cw:has(.ib-rended) { gap: 10px; container-type: normal; }
+.ib-noproj .ib-row:has(.ib-rended), .ib-listcol .ib-row:has(> .ib-cw > .ib-rended ~ .ib-prmark) { --ib-title-min: 56px; --ib-words-track: fit-content(160px); }
+.ib-row .ib-cw > .ib-rended { position: relative; display: block; flex: 0 1 auto; min-width: 0; padding-left: 11px; overflow: hidden; text-overflow: ellipsis; }
+.ib-row .ib-cw > .ib-rended::before { position: absolute; left: 0; top: calc(50% - 3px); }
 .ib-rended + .ib-c { margin-left: 8px; }
 
 /* Send to another session and Archive beside Reply when the session ended. A phone keeps them on the row's one line

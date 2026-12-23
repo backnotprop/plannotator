@@ -3,8 +3,9 @@
  * `--repo` over a copy of a seeded world, three stand-in linked machines, every seeded session polling, three coordinators,
  * two windows reading the list once a second each (half a second apart; `--together`: at the same moment, as an event makes them), agents writing. Prints one JSON line.
  * `--window`: then, under the same load, a real window (loop-window.ts) on the checkout's built page (apps/inbox/dist).
+ * `--updates`: instead, the agents of the load stop and one window (loop-updates.ts) is timed on updates that come alone, in bursts and steadily.
  *
- *   bun scripts/inbox-perf/loop.ts --repo <checkout> --root <seed.ts folder> --far <another, smaller one> [--seconds 60] [--label main] [--together] [--window] [--prof <dir>]
+ *   bun scripts/inbox-perf/loop.ts --repo <checkout> --root <seed.ts folder> --far <another, smaller one> [--seconds 60] [--label main] [--together] [--window | --updates] [--prof <dir>]
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -115,13 +116,15 @@ const sessions = manifest.sessions.filter((s) => s.host !== "codex");
 const startedAt = Date.now() - 3_600_000;
 sessions.forEach((s, i) => void every(0, i * 10, async (n) => {
   // One in eight goes in and out of a turn, as agents at work do.
-  const busy = i % 8 === 0 && n % 2 === 1;
+  const busy = !still && i % 8 === 0 && n % 2 === 1;
   const answer = (await (await fetch(`${base}/api/inbox/bridge/poll`, { method: "POST", signal, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ session: s.session, host: s.host, waitMs: i % 8 === 0 ? 6_000 : 25_000, tags: true, project_path: s.folder, session_folder: s.folder, started_at: startedAt, busy, ...(busy ? {} : { idle_since: Date.now() }) }) })).json()) as { commands?: { id?: string }[] };
   for (const command of answer.commands ?? []) if (command.id) await fetch(`${base}/api/inbox/bridge/event`, { method: "POST", signal, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ session: s.session, host: s.host, type: "delivered", id: command.id }) });
 }));
 
 const windowHeaders = { "Sec-Fetch-Site": "same-origin" };
 let recording = false;
+/** `--updates`: the load's own agents and machines stop writing; the polls and the two reading windows go on. */
+let still = false;
 const lists: number[] = [];
 const clicks: number[] = [];
 let listed = 0;
@@ -148,6 +151,7 @@ void every(100, 0, async () => {
 
 let sent = 0;
 void every(1_500, 0, async (n) => {
+  if (still) return;
   const row = own[(n * 37) % own.length]!;
   const s = sessions[n % sessions.length]!;
   const response = await fetch(`${base}/mcp`, { method: "POST", signal, headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: n, method: "tools/call", params: { name: "send_message", arguments: { reply_to: row.thread_id, body: `Pass ${n}: the retry queue drains.`, agent_session: s.session, agent_host: s.host } } }) });
@@ -156,6 +160,7 @@ void every(1_500, 0, async (n) => {
   else sent += 1;
 });
 void every(4_000, 1_000, (n) => {
+  if (still) return;
   const m = n % MACHINES;
   const rows = machineRows[m]!;
   rows[n % rows.length] = { ...rows[n % rows.length]!, last_at: new Date().toISOString() };
@@ -188,6 +193,18 @@ if (process.argv.includes("--window")) {
   });
   const said = await new Response(child.stdout).text();
   if ((await child.exited) !== 0) fail("the window run failed");
+  windowed = JSON.parse(said) as typeof windowed;
+}
+if (process.argv.includes("--updates")) {
+  still = true;
+  // A turn's end reaches the windows up to one poll later.
+  await Bun.sleep(8_000);
+  const child = Bun.spawn([Bun.which("node")!, "--no-warnings", join(import.meta.dir, "loop-updates.ts")], {
+    stdin: new TextEncoder().encode(JSON.stringify({ origin: base, threads: own.slice(0, 200).map((row) => row.thread_id), sessions: sessions.slice(0, 20).map(({ session, host }) => ({ session, host })) })),
+    stderr: "inherit",
+  });
+  const said = await new Response(child.stdout).text();
+  if ((await child.exited) !== 0) fail("the updates run failed");
   windowed = JSON.parse(said) as typeof windowed;
 }
 control.abort();
