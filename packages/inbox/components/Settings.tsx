@@ -24,7 +24,7 @@ import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
 import type { TestResult, TurnOnResult } from '../notify';
 import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
-import { blockedSteps, browserName, isMac, notifyStatusKind, notifyStatusText, reachText, testMissHint } from '../notifyStatus';
+import { blockedSteps, browserName, closedReachText, isMac, notifyStatusKind, notifyStatusText, reachText, testMissHint } from '../notifyStatus';
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
 import { CloudAccountsSection } from '../cloud/CloudAccounts';
@@ -392,7 +392,7 @@ function GeneralSection({
             <div className="ib-prow" data-notify-reach={reachLine.yes ? 'yes' : 'no'}>
               <span className="ib-txt">
                 <span className="ib-l">Notifications reach you</span>
-                <span className="ib-desc">{reachLine.text} With no Inbox tab open, nothing can notify you.</span>
+                <span className="ib-desc">{reachLine.text} {closedReachText(settings.notifications.enabled ? (reach?.phones ?? 0) : 0)}</span>
               </span>
             </div>
           )}

@@ -867,6 +867,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     /** What the worker was asked to show. */
     let shown: { title: string; options: NotificationOptions }[] = [];
     let worker: EventTarget;
+    let push: unknown;
     const savedNav: Record<string, PropertyDescriptor | undefined> = {};
 
     /** Mount again with a worker: `installed` is a home-screen app under it; `throws` is Chrome on Android's constructor. */
@@ -878,9 +879,10 @@ describe.if(hasDom)('useInboxNotifications', () => {
       worker = new EventTarget();
       const registration = {
         active: {},
+        pushManager: push,
         showNotification: async (title: string, options: NotificationOptions) => void shown.push({ title, options }),
       };
-      const container = Object.assign(worker, { controller: {}, getRegistration: async () => registration, startMessages: () => {} });
+      const container = Object.assign(worker, { controller: {}, ready: Promise.resolve(registration), getRegistration: async () => registration, startMessages: () => {} });
       for (const name of ['serviceWorker', 'standalone']) savedNav[name] = Object.getOwnPropertyDescriptor(navigator, name);
       Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container });
       Object.defineProperty(navigator, 'standalone', { configurable: true, value: opts.installed });
@@ -922,6 +924,30 @@ describe.if(hasDom)('useInboxNotifications', () => {
       expect(shown[0]!.title.startsWith('billing-svc: Claude Code')).toBe(true);
       expect(shown[0]!.options.data).toEqual({ thread: 't1' });
       expect(shown[0]!.options.tag).toBe('plannotator-inbox');
+    });
+
+    test('a phone this Inbox pushes to raises no notice of its own: each comes once', async () => {
+      const posts: unknown[] = [];
+      const fetchWas = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).includes('/api/inbox/web-push')) return fetchWas(input, init);
+        posts.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ key: 'BKEY', notify_reach: { enabled: true, windows: 1, allowed: 1, allowed_origins: [], phones: 1 } }), { headers: { 'Content-Type': 'application/json' } });
+      }) as typeof fetch;
+      try {
+        const subscription = { options: {}, toJSON: () => ({ endpoint: 'https://web.push.apple.com/one' }) };
+        push = { getSubscription: async () => null, subscribe: async () => subscription };
+        await remount({ installed: true, throws: false });
+        await settle();
+        expect(posts.at(-1)).toMatchObject({ subscription: { endpoint: 'https://web.push.apple.com/one' } });
+        await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+        await settle();
+        expect(shown).toHaveLength(0);
+        expect(raised).toHaveLength(0);
+      } finally {
+        push = undefined;
+        globalThis.fetch = fetchWas;
+      }
     });
 
     test("a burst's notice names no thread (a tap opens the list)", async () => {

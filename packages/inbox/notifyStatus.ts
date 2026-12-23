@@ -9,7 +9,7 @@
  * - the browser blocked this address (`denied`);
  * - the switch is off;
  * - no Inbox tab is open, or none the browser lets notify (the server's
- *   `notify_reach`: notifications come only from an open tab);
+ *   `notify_reach`: a computer's notifications come only from an open tab);
  * - the browser says yes but the system does not show them (macOS
  *   Notifications for the browser off, Focus): only a test shows that.
  */
@@ -92,6 +92,12 @@ export function testMissHint(browser: string, mac: boolean): string {
     : `Didn't see it? Check your system's notification settings for ${app}, and Do Not Disturb.`;
 }
 
+/** Under "Notifications reach you": what happens with every Inbox tab closed. */
+export function closedReachText(phones: number): string {
+  if (phones === 0) return 'With no Inbox tab open, nothing can notify you.';
+  return phones === 1 ? 'With no Inbox tab open, your phone still notifies you.' : `With no Inbox tab open, your ${phones} phones still notify you.`;
+}
+
 /**
  * "Notifications reach you": whether any open Inbox tab can show one now.
  * `here`: this tab may notify (switch on, browser allows). `reach`: the
@@ -113,6 +119,7 @@ export function reachText(input: { here: boolean; enabled: boolean; reach: Inbox
     const elsewhere = reach.allowed_origins.filter((o) => o !== origin).map(addressOf);
     return { yes: true, text: `Yes, through another Inbox tab${elsewhere.length > 0 ? ` (${elsewhere.join(', ')})` : ''}.` };
   }
+  if (reach.phones) return { yes: true, text: reach.phones === 1 ? 'Yes, on your phone.' : `Yes, on your ${reach.phones} phones.` };
   if (reach.windows === 0) return { yes: false, text: 'No: no Inbox tab is open.' };
   return {
     yes: false,

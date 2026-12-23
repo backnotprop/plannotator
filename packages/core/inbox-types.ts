@@ -3564,6 +3564,8 @@ export interface InboxNotifyReach {
   windows: number;
   allowed: number;
   allowed_origins: string[];
+  /** Phones told while their Inbox is closed (inbox-web-push.ts). Absent with none. */
+  phones?: number;
 }
 
 /** The Inbox's update control: what the button says and does. */

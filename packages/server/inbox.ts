@@ -662,6 +662,9 @@ const INBOX_WHATS_NEW_RELEASES_PATH = "/api/inbox/whats-new/releases";
 import { inboxCanonicalBaseUrl, inboxCanonicalRedirect } from "./inbox-canonical";
 import { createInboxLookCarry } from "./inbox-look-carry";
 import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
+import { coordinatorThreadIds } from "@plannotator/shared/inbox/coordinator-goal-links";
+import { createInboxWebPush } from "./inbox-web-push";
+import { parseWebPushSubscription } from "./web-push";
 import { createInboxWindows, parseThreadTab, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
 import { inboxAppIconResponse } from "./inbox-app-icons";
 import { inboxServiceWorkerResponse } from "./inbox-service-worker";
@@ -1014,6 +1017,8 @@ export interface InboxServerOptions {
   readProjectRepo?: (root: string) => Promise<InboxProjectRepoRead | null>;
   /** Tests: run the hover cards' `gh` / `glab` through this instead of the real ones (ref-cards.ts). */
   refRunner?: RefRunner;
+  /** Tests: a phone's push goes here instead of to the browser maker's service, after this wait. */
+  webPush?: { fetch: typeof fetch; graceMs?: number };
   gitlabHosts?: GitlabHosts;
   /** Tests: Bitbucket Cloud PRs' cards and states (default: the real API, unless `refRunner` is given). */
   bitbucketRefReader?: BitbucketRefReader;
@@ -1929,6 +1934,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   windows.subscribe(() => machines?.windowsChanged());
   /** Event streams open now (health's `event_streams`): Inbox tabs of one origin share one. */
   let openEventStreams = 0;
+  /** The notifications on a phone whose Inbox is closed; set once the linked machines are. */
+  let webPush: ReturnType<typeof createInboxWebPush> | null = null;
+  const notifyReach = () => ({ ...windows.reach(notificationsState().enabled), ...(webPush?.phones() ? { phones: webPush.phones() } : {}) });
+  const webPushTells = (messageId: string) =>
+    !!webPush?.phones() && notificationsState().enabled && (store.questionsOf(messageId).length > 0 || store.message(messageId)?.thread_id === messageId);
   const binaryPath = options.binaryPath !== undefined ? options.binaryPath : version !== "dev" ? process.execPath : null;
   // The sidebar's Update button (packages/server/inbox-updates.ts): the release
   // check, the binary on disk, Update now, Remind me tomorrow.
@@ -2663,7 +2673,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     sessionOff: (session) => live.inboxOff(session) || offHold(session),
     t3WakeReaches: (session) => t3Wake.wakes(INBOX_T3_HOST, session),
     // A send nothing wakes, with no window open and no push to a paired phone for it, asks the agent to send the person the link.
-    noticeReaches: (messageId) => inboxNoticeReaches(windows.reach(notificationsState().enabled), messageId, relay),
+    noticeReaches: (messageId) => inboxNoticeReaches(notifyReach(), messageId, { pushes: (id) => relay?.pushes(id) === true || webPushTells(id) }),
     // The Board: the card tool is listed and served only while the person has it on (never while code review only).
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
@@ -2788,7 +2798,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(follows.length > 0 ? { follows } : {}),
     pid: process.pid,
     update: updates.current(),
-    notify_reach: windows.reach(notificationsState().enabled),
+    notify_reach: notifyReach(),
     // Additive: event streams open now (windows' and the phone door's). Inbox tabs of one origin share one.
     event_streams: openEventStreams,
     // Additive: read_thread honours the peek mark (the session's thread list after a compaction or resume).
@@ -5593,7 +5603,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     inbox_tool: inboxToolState(),
     notifications: notificationsState(),
     /** Whether a notification can reach the person now: the windows open and how many may notify. */
-    notify_reach: windows.reach(notificationsState().enabled),
+    notify_reach: notifyReach(),
     /** The Inbox's sound: the Settings row, and whether the one-time dialog was shown. */
     sound: soundState(),
     /** The one-time list options dialog: whether it waits to be claimed (POST /api/inbox/list-intro). */
@@ -5835,7 +5845,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           : () => {};
         // Whether a notification can reach the person: every window's Settings shows it live.
         // Windows only: the phone's door (contract 7.9) gets hello, record, status and the heartbeat.
-        const sendReach = () => send(`event: reach\ndata: ${JSON.stringify(windows.reach(notificationsState().enabled))}\n\n`);
+        const sendReach = () => send(`event: reach\ndata: ${JSON.stringify(notifyReach())}\n\n`);
         const stopReach = windowId ? windows.subscribe(sendReach) : () => {};
         // A window opens its stream after its first list read, whose restart verdicts may be the ones last published
         // (inbox-restart-verdicts.ts): a read that lands in between was pushed before this stream listened. So a
@@ -9323,6 +9333,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let phones: ReturnType<typeof createInboxDevices> | null = null;
   // Linked machines (inbox-machines.ts): made with the door, once the port is known.
   let machines: InboxMachines;
+  const holdsMessage = (id: string) => store.hasMessage(id);
+  /** Of every decision here and on the linked computers, the person's: a coordinator's own workers' stay with it. */
+  const coordinatedQueue = (all: Parameters<typeof personDecisions>[0], others: Parameters<typeof mergeCoordinators>[1]) =>
+    personDecisions(all, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holdsMessage,
+      (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator)));
+  /** Decide's queue as its index and a phone's push read it: no card in full. */
+  const personQueue = async ({ linked, projectId }: { linked: boolean; projectId: string | null }) => {
+    const snoozed = store.snoozedThreads();
+    const own = store.openDecisions({ projectId, bare: true }).filter((decision) => !snoozed.has(decision.thread.id));
+    const [far, others] = linked ? await Promise.all([machines.farDecisions.readWorkers(new Set(), true), machines.farCoordinators.read(true)]) : [{ lists: [] }, []];
+    return coordinatedQueue(mergeDecisions(own, far.lists, holdsMessage, projectId), others);
+  };
   let relay: ReturnType<typeof createInboxRelay> | null = null;
   let cfAccess: InboxCfAccess | null = null;
   let cfRoutes: ReturnType<typeof createCfAccessRoutes> | null = null;
@@ -10153,11 +10175,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const only = counted ? new Set(url.searchParams.getAll("thread")) : undefined;
         const counts = counted ? new Map<string, number>() : undefined;
         // Decide's queue index (`summary=1`) answers ids and threads alone: no card is built in full, nor its repos read.
-        const bare = queue && url.searchParams.get("summary") === "1";
-        const open = store.openDecisions({ projectId: projectFilterOf(url), only, counts, bare }).filter((decision) => !snoozedNow.has(decision.thread.id));
+        if (queue && url.searchParams.get("summary") === "1") {
+          const cards = await personQueue({ linked: url.searchParams.get("machines") === "1", projectId: projectFilterOf(url) });
+          return json({ serverSession, cursor: store.cursor(), decisions: cards.map(decisionQueueItem) });
+        }
+        const open = store.openDecisions({ projectId: projectFilterOf(url), only, counts }).filter((decision) => !snoozedNow.has(decision.thread.id));
         for (const id of snoozedNow) counts?.delete(id);
-        if (!bare) await writerReposRead(open.map((decision) => store.askFromProject(decision.thread.id, decision.message.id)));
-        const decisions = bare ? open : open.map((decision) => {
+        await writerReposRead(open.map((decision) => store.askFromProject(decision.thread.id, decision.message.id)));
+        const decisions = open.map((decision) => {
           // The thread's own folder: `thread.project` is the head of a combined project.
           const root = store.threadProject(decision.thread.id)?.root;
           const repo = root ? repos.get(root) : null;
@@ -10175,16 +10200,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           linked && queue ? machines.farCoordinators.read(true) : [],
         ]);
         snoozedWorkers.push(...far.snoozed);
-        const holds = (id: string) => store.hasMessage(id);
-        const all = mergeDecisions(decisions, far.lists, holds, projectFilterOf(url));
+        const all = mergeDecisions(decisions, far.lists, holdsMessage, projectFilterOf(url));
         // A linked computer's decisions come whole (its door answers every one): counted here, kept for the threads asked.
         const merged = counts && only ? all.filter((d) => !d.machine || (counts.set(d.thread.id, (counts.get(d.thread.id) ?? 0) + 1), only.has(d.thread.id))) : all;
         // A snoozed worker listed for its coordinator's disclosure is not counted, as the window's own count left it out.
         for (const id of snoozedWorkers) counts?.delete(id);
-        const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
-          (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
-        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
-          bare ? cards.map(decisionQueueItem) : cards });
+        const cards = queue ? coordinatedQueue(merged, others) : merged;
+        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions: cards });
 
       }
       // What agents settled without asking, and the rules they saved (inbox-decided.ts). Read only.
@@ -11032,7 +11054,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The tab closed (its pagehide beacon, or the tab that holds the shared stream saw it go): it stops counting.
         if (body.gone === true) {
           windows.leave(windowId, at);
-          return json({ notify_reach: windows.reach(notificationsState().enabled) });
+          return json({ notify_reach: notifyReach() });
         }
         const permission = parseWindowPermission(body.permission);
         if (!permission) throw new InboxError("validation_error", "permission: granted, default, denied or unsupported.", { field: "permission" });
@@ -11044,7 +11066,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
         // `thread_tab` (additive): the thread this tab shows alone ("Open in its own tab"); `--open` never moves it to another.
         windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, threadTab: parseThreadTab(body.thread_tab), at });
-        return json({ notify_reach: windows.reach(notificationsState().enabled) });
+        return json({ notify_reach: notifyReach() });
+      }
+      // A page asks for this Inbox's push key, then hands over its browser's subscription (inbox-web-push.ts).
+      if (path === "/api/inbox/web-push") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (body.subscription !== undefined) {
+          const subscription = parseWebPushSubscription(body.subscription);
+          if (!subscription) throw new InboxError("validation_error", "subscription: a browser's push subscription.", { field: "subscription" });
+          await webPush!.add(subscription);
+        }
+        return json({ key: webPush!.publicKey, notify_reach: notifyReach() });
       }
       if (path === "/api/inbox/restart") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -13408,6 +13442,23 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       sentFrom: sentFromOf,
       timings: options.machineLinkTimings,
     });
+    webPush = createInboxWebPush({
+      file: join(inboxDir(dataDir), "web-push.json"),
+      enabled: () => notificationsState().enabled,
+      queue: async () => (await personQueue({ linked: true, projectId: null })).map(decisionQueueItem),
+      snoozed: () => new Set([...store.snoozedThreads(), ...machines.rows().filter((row) => row.snoozed).map((row) => row.thread_id)]),
+      rows: () => [...store.listRows().map(launch.rowDecorator()), ...machines.rows().filter((row) => !store.message(row.thread_id))],
+      held: () => new Set([...coordinators.list().filter((c) => !c.ended_at).flatMap(coordinatorThreadIds), ...machines.farCoordinators.held().keys()]),
+      onPhonesChange: () => windows.tell(),
+      ...options.webPush,
+    });
+    store.subscribe((line) => {
+      if (webPush!.phones() > 0 && (line.kind === "message" || line.kind === "question")) webPush!.observe(eventPayload(line));
+    });
+    machines.subscribe((frame) => {
+      if (frame.event === "machine" && frame.data.live) webPush!.observe(frame.data.record);
+    });
+    webPush.start();
     relay = createInboxRelay({
       dataDir,
       store,
@@ -13519,6 +13570,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     clearInterval(threadSweep);
     indexSaves.stop();
     windows.stop();
+    webPush?.stop();
     liveSites.stop();
     for (const timer of setAsideTimers) clearTimeout(timer);
     setAsideTimers.clear();

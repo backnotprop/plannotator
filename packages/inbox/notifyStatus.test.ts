@@ -4,7 +4,7 @@
  * server's count of open windows.
  */
 import { describe, expect, test } from 'bun:test';
-import { blockedSteps, browserAppName, browserName, notifyStatusKind, notifyStatusText, reachText, testMissHint } from './notifyStatus';
+import { blockedSteps, browserAppName, browserName, closedReachText, notifyStatusKind, notifyStatusText, reachText, testMissHint } from './notifyStatus';
 
 const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
 const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15';
@@ -64,6 +64,11 @@ describe('notifications reach you', () => {
     expect(reachText({ here: false, enabled: true, reach: reach(3, 0), origin: here }).text).toBe('No: none of the 3 open Inbox tabs may notify.');
     expect(reachText({ here: false, enabled: true, reach: reach(0, 0), origin: here }).text).toBe('No: no Inbox tab is open.');
     expect(reachText({ here: false, enabled: false, reach: reach(1, 1), origin: here }).yes).toBe(false);
+  });
+  test('a phone told with the Inbox closed: yes, though no tab here may notify', () => {
+    expect(reachText({ here: false, enabled: true, reach: { ...reach(1, 0), phones: 1 }, origin: here })).toEqual({ yes: true, text: 'Yes, on your phone.' });
+    expect(closedReachText(0)).toContain('nothing can notify you');
+    expect(closedReachText(2)).toContain('your 2 phones still notify you');
   });
   test('an older Inbox that does not count windows: only this tab is known', () => {
     expect(reachText({ here: true, enabled: true, reach: null, origin: here }).yes).toBe(true);

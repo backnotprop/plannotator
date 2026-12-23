@@ -7403,6 +7403,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "phones": {
+          "type": "number"
         }
       },
       "required": [

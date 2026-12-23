@@ -14,7 +14,8 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxRowUnread } from '@plannotator/core/inbox-notice';
+import type { InboxListSection } from '@plannotator/core/inbox-types';
 import type { HeldThread } from './data/apply/record';
 import { inboxKeys } from './data/keys';
 
@@ -23,15 +24,10 @@ export function inboxTabCount(sections: readonly InboxListSection[]): number {
   const counted = new Set<string>();
   for (const section of sections) {
     for (const row of section.threads) {
-      if (rowCounts(row)) counted.add(row.thread_id);
+      if (inboxRowUnread(row)) counted.add(row.thread_id);
     }
   }
   return counted.size;
-}
-
-function rowCounts(row: Pick<InboxListRow, 'unseen' | 'resolved_at' | 'back_from_archive'>): boolean {
-  if (row.unseen <= 0) return false;
-  return row.resolved_at === null || row.back_from_archive === true;
 }
 
 /** What the badge says: nothing at zero, the number up to nine, "9+" above. */

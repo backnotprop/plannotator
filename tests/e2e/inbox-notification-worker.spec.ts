@@ -10,6 +10,9 @@
  * What regresses: the worker not registering or not active, a notice that throws and shows nothing, a notice without
  * its thread, or a tap that leaves the window on the list.
  *
+ * Then the phone's Inbox is closed: a push (the browser's own `push` event, delivered over its debugging protocol; no
+ * push service is reached) shows its notice with no page open. And what Settings says of a phone that is told.
+ *
  * Build the binary first (see inbox.spec.ts).
  */
 import { expect, test, type Browser, type BrowserContext, type Page, type Worker } from './inbox-test';
@@ -130,4 +133,58 @@ test("a tap on the worker's notice opens its thread in the open window", async (
   });
   await expect.poll(() => new URL(page.url()).hash).toContain(`thread=${threadId}`);
   await expect.poll(shown).toEqual([]);
+});
+
+test('with every Inbox page closed, a push shows its notice with its thread', async () => {
+  // A blank page to speak to the browser through: no page of the Inbox stays open.
+  const other = await context.newPage();
+  const cdp = await context.newCDPSession(other);
+  const registered = new Promise<string>((found) =>
+    cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
+      const own = registrations.find((r) => !r.isDeleted && r.scopeURL.startsWith(new URL(url).origin));
+      if (own) found(own.registrationId);
+    }),
+  );
+  await cdp.send('ServiceWorker.enable');
+  const registrationId = await registered;
+  await page.close();
+  await cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: new URL(url).origin,
+    registrationId,
+    data: JSON.stringify({ title: '2 waiting on you', body: 'Open the thread in Plannotator Inbox.', tag: 'plannotator-inbox-decisions', thread: threadId, badge: 2 }),
+  });
+  page = await context.newPage();
+  await page.goto(url);
+  await expect.poll(shown).toEqual([{ title: '2 waiting on you', tag: 'plannotator-inbox-decisions', data: { thread: threadId } }]);
+  await other.close();
+});
+
+test('Settings says a phone is told with every Inbox tab closed', async ({ browser }) => {
+  // A made-up phone at an address that does not exist; nothing is written after it, so nothing is sent to it.
+  const added = await page.request.post(new URL('/api/inbox/web-push', url).href, {
+    data: { subscription: { endpoint: 'https://nowhere.push.apple.com/phone', keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } } },
+  });
+  expect(added.ok()).toBe(true);
+  const shots = join(process.env.PLANNOTATOR_E2E_SHOTS_DIR ?? join(repo, '.local/proof'), 'phone-push');
+  mkdirSync(shots, { recursive: true });
+  for (const [name, viewport] of [['1-computer', { width: 1900, height: 1100 }], ['2-phone', { width: 390, height: 844 }]] as const) {
+    const look = await browser.newContext({ viewport, colorScheme: 'dark', deviceScaleFactor: 2 });
+    await look.grantPermissions(['notifications'], { origin: new URL(url).origin });
+    // The sidebar closed, as the person keeps it.
+    await look.addInitScript(() => {
+      document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
+      try {
+        localStorage.setItem('plannotator-inbox-sidebar-open', 'false');
+      } catch {}
+    });
+    const at = await look.newPage();
+    await at.goto(`${url}#settings/general`);
+    const row = at.locator('[data-notify-reach="yes"]');
+    await expect(row).toContainText('With no Inbox tab open, your phone still notifies you.');
+    await row.scrollIntoViewIfNeeded();
+    await at.mouse.move(viewport.width / 2, 4);
+    await at.waitForTimeout(400);
+    await at.screenshot({ path: join(shots, `${name}.png`) });
+    await look.close();
+  }
 });

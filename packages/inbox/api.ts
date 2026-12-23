@@ -1452,6 +1452,8 @@ export const inboxApi = {
         body: JSON.stringify(report),
       }),
     ),
+  /** This Inbox's push key; with `subscription`, this browser is told while its Inbox is closed (inbox-web-push.ts). */
+  webPush: (subscription?: PushSubscriptionJSON) => post<{ key: string; notify_reach: InboxNotifyReach }>(inboxUrl('/web-push'), { ...(subscription ? { subscription } : {}) }),
   saveSound: (change: { enabled?: boolean; volume?: number; when?: InboxSoundSettings['when'] }) => post<{ sound: InboxSoundSettings; sound_rev?: number }>(inboxUrl('/settings'), { sound: change }),
   /** Ask to show the one-time sound dialog: `show` is true for the first page that ever asks after an update, and only that one. */
   claimSoundDialog: () => post<{ show: boolean; sound: InboxSoundSettings }>(inboxUrl('/sound/dialog'), {}),

@@ -123,6 +123,8 @@ export interface InboxWindows {
   leave(id: string, at?: number): void;
   /** What Settings shows: open windows and how many can notify. */
   reach(enabled: boolean): InboxNotifyReach;
+  /** Something else `reach` says changed (a phone subscribed, inbox-web-push.ts). */
+  tell(): void;
   /** Called when `reach` may have changed. */
   subscribe(listener: () => void): () => void;
   stop(): void;
@@ -256,6 +258,9 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
       // Kept for the grace, so followers it served still count until they report their new leader.
       if (record.streams === 0) scheduleDrop(id, record);
       changed();
+    },
+    tell() {
+      for (const listener of listeners) listener();
     },
     reach(enabled) {
       return { enabled, ...summary() };
