@@ -27,7 +27,7 @@
  *   the menu's type-ahead, are as they always were. The menu keeps one width while a section has a field.
  * - Nothing matches: `ListFilterEmpty` in the list's body, "No threads match" and Clear filters.
  *
- * No shortcut of its own.
+ * ⌘F / Ctrl+F in the list opens Filter by typing's field without the menu (shortcuts/findKey.ts).
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
@@ -50,6 +50,9 @@ import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
 import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore';
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
+import { useShortcutScope } from '@plannotator/ui/shortcuts';
+import { findKeyIs, useFindKeyPanes } from '../shortcuts/findKey';
+import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
 import { LIST_VIEWS, PRIORITY_LABEL, anyViewOn, switchListView, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
@@ -58,7 +61,7 @@ export { useTitleFilterList } from './TitleFilter';
 
 const titleFieldNear = (el: Element | null) => el?.closest('.ib-listcol')?.querySelector<HTMLInputElement>('[data-title-filter-input]') ?? null;
 /** Shows Filter by typing's field in the list `el` is in, and gives it the focus. */
-export function openTitleField(el: Element | null, place: string) {
+function openTitleField(el: Element | null, place: string) {
   const list = el?.closest('.ib-listcol')?.querySelector<HTMLElement>('.ib-lbody');
   flushSync(() => openTitleFilter(list?.scrollTop ?? 0, place));
   titleFieldNear(el)?.focus({ preventScroll: true });
@@ -179,6 +182,16 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     setOpen(false);
     openTitleField(trigger.current, source.place ?? '');
   };
+  useFindKeyPanes();
+  useShortcutScope({
+    scope: inboxListShortcuts,
+    handlers: {
+      filter: {
+        when: (event) => findKeyIs(event, trigger.current?.closest('.ib-listcol')),
+        handle: () => openTitleField(trigger.current, source.place ?? ''),
+      },
+    },
+  });
   const finalFocus = useCallback(() => {
     if (!toField.current) return true;
     toField.current = false;
