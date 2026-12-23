@@ -12290,10 +12290,11 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 /* The column against the window's left edge clears the width: the first one, while the sidebar is not docked open. */
 .ib-main { --ib-controls-left: var(--pn-window-controls-width, 0px); }
 .ib-sb[data-state="expanded"] ~ .ib-main, .ib-main > :where(:not(:first-child)) { --ib-controls-left: 0px; }
-/* A column hidden under a stacked window or full screen hands the edge to the next one. */
-.pn-inbox[data-stack~="thread"][data-view="thread"] .ib-listcol + *, .pn-inbox[data-thread-full] .ib-listcol + * { --ib-controls-left: inherit; --ib-phead-lead: 22px; }
+/* A column hidden under a stacked window or full screen hands the edge to the next one. The next one is named: with `*`, a thread
+   landing (`data-view`) restyles every element of the page, the whole list included. */
+.pn-inbox[data-stack~="thread"][data-view="thread"] .ib-listcol + :where(.ib-pane, .ib-panehost, .ib-layout), .pn-inbox[data-thread-full] .ib-listcol + :where(.ib-pane, .ib-panehost, .ib-layout) { --ib-controls-left: inherit; --ib-phead-lead: 22px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox[data-view="thread"] .ib-listcol + * { --ib-controls-left: inherit; }
+  .pn-inbox[data-view="thread"] .ib-listcol + :where(.ib-pane, .ib-panehost, .ib-layout) { --ib-controls-left: inherit; }
 }
 /* A full-window layer (its root has `ib-wlayer`) clears the height, with a border so that its sticky and absolute
    children start below it too. Settings is a page in the column with the same room. */
