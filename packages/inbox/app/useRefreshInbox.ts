@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { noteRefreshByPerson } from '../components/RefreshTipCard';
 import { hasRows, showBroughtIn, shownAfter } from '../held';
-import { nextCause } from '../listWindow/cause';
+import { listWindowOf } from '../listWindow/listWindow';
 import { actedSince, inputMark } from '../lastInput';
 import { sameSections } from '../listSame';
 import { nudgeInboxEvents } from '../sharedEvents';
@@ -63,14 +63,13 @@ export function useRefreshLanding(shown: { readonly current: InboxListSection[] 
       /** `drew`: the window held a list and the press drew it. Without one, the read is taken whole. */
       pressed: (drew: boolean) => {
         press = drew ? inputMark() : null;
-        if (drew) nextCause('refresh');
       },
       drew: () => press !== null,
       brings(groups: InboxListSection[]): boolean {
         if (press === null) return true;
         if (!refreshBrings(shown.current, groups, route.current.thread, press)) return false;
         const body = listBody();
-        nextCause(body && mouseOnRow(body) ? 'refresh-hover' : 'refresh');
+        if (body && mouseOnRow(body)) listWindowOf(body)?.keepRows();
         return true;
       },
     };

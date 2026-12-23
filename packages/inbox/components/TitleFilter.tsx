@@ -29,6 +29,7 @@ import { TITLE_FILTER_NONE, TITLE_FILTER_PLACEHOLDER, filterRowsByTitle, filterS
 import { closeTitleFilter, freshTitleFilter, setTitleFilterText, settleTitleFilter, useTitleFilter } from '../listTitleFilterStore';
 import { foldField, reducedMotion, travelToField } from './titleFilterMotion';
 import { LEAVE_MS, RETURN_MS, playListChange, shootList } from './titleFilterRows';
+import { listWindowOf } from '../listWindow/listWindow';
 import { matchCount, useSaidAfterPause } from './saidAfterPause';
 
 /** The ×'s name. */
@@ -95,8 +96,8 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
     // A copy folds away with the words in it; the field itself goes now, and the whole list with it comes back.
     if (box.current) foldField(box.current, text);
     const scroll = flushSync(() => closeTitleFilter(place));
-    // Drawn whole now: its scroll goes back (this list's own, if it opened here) before the next paint.
-    if (list && scroll !== null) list.scrollTop = scroll;
+    // Its scroll goes back (this list's own, if it opened here) before the next paint.
+    if (scroll !== null) listWindowOf(list)?.goTo(scroll);
     playListChange(shot, RETURN_MS);
   };
   return (
@@ -112,8 +113,6 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
               const list = column()?.querySelector<HTMLElement>('.ib-lbody');
               const shot = shootList(list);
               flushSync(() => setTitleFilterText(event.currentTarget.value));
-              // The matches start at the list's top.
-              if (list) list.scrollTop = 0;
               playListChange(shot, LEAVE_MS);
             }}
             onKeyDown={(event) => {

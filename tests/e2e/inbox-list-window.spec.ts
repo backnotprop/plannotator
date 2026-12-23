@@ -12,8 +12,12 @@
  *  - at rest nothing in the list changes, frame after frame;
  *  - at the very top a new row comes into view, press after press of Refresh; further down Refresh moves no row they see;
  *  - news coming straight in above a reader moves no row they see;
- *  - 60 random steps (scroll, news, Show, open, Back, a wider or narrower window) never show a blank, never draw more
- *    than a few screens, and keep the reader's row where it was. The seed is printed, and `LIST_SEED` replays it.
+ *  - rows leaving above a finger, or above the bounce at the top, move no row and leave no hole; a finger whose end is
+ *    never heard holds nothing back once the page was hidden; a scroll made as a thread opens wins over the opened row;
+ *  - a thread opened at the very end keeps its place; another view starts at its top;
+ *  - 60 random steps (scroll, news, Show, open, open at the end, Back, a finger, a bounce, a wider or narrower window)
+ *    never show a blank, never draw more than a few screens, and keep the reader's row where it was. The seed is
+ *    printed, and `LIST_SEED` replays it.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -53,6 +57,9 @@ function seedWorld(dataDir: string): string[] {
   }
   return waiting;
 }
+
+/** What a held row may be off by: WebKit scrolls in whole pixels, a row's height has fractions. */
+const HELD_PX = 1.5;
 
 /** Far more than the view (22 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
@@ -125,6 +132,61 @@ async function open(hash = '') {
   await page.goto(world.url + '/' + hash);
   await expect(body().locator('.ib-group [data-row]').first()).toBeVisible({ timeout: 30_000 });
 }
+
+const snooze = (on: Page, ids: string[]) =>
+  on.evaluate(async (ids) => {
+    const { serverSession } = await (await fetch('/api/inbox/threads')).json();
+    for (const id of ids) {
+      const res = await fetch(`/api/inbox/threads/${id}/snooze`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, until: new Date(Date.now() + 86_400_000).toISOString(), idempotency_key: crypto.randomUUID() }) });
+      if (!res.ok) throw new Error(`snooze ${res.status}`);
+    }
+  }, ids);
+const listed = (on: Page) => on.evaluate(() => Number(document.querySelector('.ib-lbody [role="listitem"]')!.getAttribute('aria-setsize')));
+/** The threads leave the list from elsewhere, and the list has drawn it. */
+async function leave(on: Page, ids: string[]) {
+  const had = await listed(on);
+  await snooze(on, ids);
+  await expect.poll(() => listed(on), { timeout: 20_000 }).toBeLessThanOrEqual(had - ids.length);
+}
+/** The row in the middle of the list, its top there, and the last rows drawn above the view, nearest last. */
+const around = (on: Page) =>
+  on.evaluate(() => {
+    const el = document.querySelector('.ib-listcol .ib-lbody')!;
+    const box = el.getBoundingClientRect();
+    const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('.ib-group [data-row]')!;
+    const above = [...el.querySelectorAll('.ib-group [data-row]')].filter((r) => r.getBoundingClientRect().bottom < box.top).map((r) => r.getAttribute('data-row')!);
+    return { id: row.getAttribute('data-row')!, top: row.getBoundingClientRect().top - box.top, above: above.slice(1).slice(-3) };
+  });
+const topIn = (on: Page, id: string) => on.evaluate((id) => {
+  const el = document.querySelector('.ib-listcol .ib-lbody')!;
+  return (el.querySelector(`.ib-group [data-row="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top;
+}, id);
+/** Where the first row sits with the list at its top. */
+const firstTop = (on: Page) => on.evaluate(async () => {
+  const el = document.querySelector('.ib-listcol .ib-lbody')!;
+  el.scrollTop = 0;
+  await new Promise((done) => setTimeout(done, 500));
+  return el.querySelector('.ib-group [data-row]')!.getBoundingClientRect().top - el.getBoundingClientRect().top;
+});
+/** A finger's event on the middle row, sent by script: both engines, and on that row even once it left the page. */
+const finger = (on: Page, type: 'touchstart' | 'touchend') =>
+  on.evaluate((type) => {
+    const w = window as unknown as { __touched?: Element };
+    const box = document.querySelector('.ib-listcol .ib-lbody')!.getBoundingClientRect();
+    const target = type === 'touchstart' ? document.elementFromPoint(box.left + 80, box.top + box.height / 2)! : w.__touched!;
+    w.__touched = target;
+    const touch = { identifier: 1, target, clientX: box.left + 80, clientY: box.top + box.height / 2, pageX: box.left + 80, pageY: box.top + box.height / 2 };
+    const down = type === 'touchstart' ? [touch] : [];
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: down, targetTouches: down, changedTouches: [touch] }));
+  }, type);
+/** Safari's bounce past the top: the page reads a scroll position under 0 until it ends. */
+const bounce = (on: Page, past: number) =>
+  on.evaluate((past) => {
+    const el = document.querySelector('.ib-listcol .ib-lbody') as HTMLElement;
+    if (past) Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => -past, set: () => {} });
+    else delete (el as { scrollTop?: number }).scrollTop;
+    el.dispatchEvent(new Event('scroll'));
+  }, past);
 
 test('the list is as tall in its first frame as it stays, and holds a few screens of rows', async () => {
   await open();
@@ -214,15 +276,15 @@ test('a screen reader hears each row\'s place in the whole list, and the focused
   await expect(body().locator(`[data-row="${next}"]`)).toBeInViewport();
 });
 
-test('Filter by typing, closed, puts the list back where it was', async () => {
+test('Filter by typing, closed, puts the list back where it was, to the pixel, after a reload too', async () => {
   await open();
-  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await body().evaluate((el) => void (el.scrollTop = 20_000));
   await rested();
   const place = () =>
     body().evaluate((el) => {
       const box = el.getBoundingClientRect();
       const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('.ib-group [data-row]')!;
-      return { id: row.getAttribute('data-row'), top: Math.round(row.getBoundingClientRect().top) };
+      return { id: row.getAttribute('data-row'), top: Math.round(row.getBoundingClientRect().top), scrolled: el.scrollTop };
     });
   const before = await place();
   const tall = await body().evaluate((el) => el.scrollHeight);
@@ -231,9 +293,170 @@ test('Filter by typing, closed, puts the list back where it was', async () => {
   const field = page.locator('[data-title-filter-input]');
   await field.fill('0042');
   await expect.poll(() => body().evaluate((el) => el.scrollHeight)).toBeLessThan(tall / 4);
+  // It reaches every thread, and the matches start at the top.
+  await expect(body().locator('.ib-group [data-row]')).toHaveCount(1);
+  expect(await body().evaluate((el) => el.scrollTop)).toBe(0);
   await field.press('Escape');
   await expect(field).toHaveCount(0);
   await expect.poll(place).toEqual(before);
+
+  await page.locator('.ib-lhead [data-list-filter]').click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-title]').click();
+  await field.fill('0042');
+  await expect(body().locator('.ib-group [data-row]')).toHaveCount(1);
+  await page.reload();
+  await expect(field).toHaveValue('0042', { timeout: 30_000 });
+  await field.press('Escape');
+  await expect(field).toHaveCount(0);
+  await expect.poll(place).toEqual(before);
+});
+
+test('a row the typed words match keeps its element from key to key, so it can glide', async () => {
+  await open();
+  const id = world.waiting[2]!;
+  const row = body().locator(`[data-row="${id}"]`);
+  await row.evaluate((el) => void ((el as { kept?: boolean }).kept = true));
+  const kept = () => row.evaluate((el) => (el as { kept?: boolean }).kept === true);
+  await page.locator('.ib-lhead [data-list-filter]').click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-title]').click();
+  const field = page.locator('[data-title-filter-input]');
+  for (const words of ['1197', '', '1197']) {
+    await field.fill(words);
+    await expect.poll(() => listed(page)).toBe(words ? 1 : WAITING + NEW);
+    expect(await kept()).toBe(true);
+  }
+  await field.press('Escape');
+  await expect(field).toHaveCount(0);
+  expect(await kept()).toBe(true);
+});
+
+test('leaving a selection that ends at the last row drawn focuses the row after it, drawn first', async () => {
+  await open();
+  await rested();
+  const rows = await body().evaluate((el) => {
+    const gap = el.querySelector('.ib-gap')!;
+    const before = gap.previousElementSibling!.getAttribute('data-item')!;
+    return { first: el.querySelector('[data-item]')!.getAttribute('data-item')!, last: before };
+  });
+  const click = (id: string, keys: MouseEventInit) => body().locator(`[data-thread-id="${id}"]`).evaluate((el, keys) => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys })), keys);
+  await click(rows.first, { ctrlKey: true, metaKey: true });
+  await click(rows.last, { shiftKey: true });
+  const next = world.waiting[world.waiting.indexOf(rows.last) + 1]!;
+  await expect(body().locator(`[data-row="${next}"]`)).toHaveCount(0);
+  await page.locator('[data-pick-done]').click();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-thread-id') ?? null)).toBe(next);
+});
+
+for (const by of ['click', 'Enter'] as const) {
+  test(`a thread opened by ${by} at the very end of the list keeps its place`, async () => {
+    await open();
+    await body().evaluate((el) => void (el.scrollTop = el.scrollHeight));
+    await rested();
+    await body().evaluate((el) => void (el.scrollTop = el.scrollHeight));
+    await rested();
+    const { id, top } = await around(page);
+    const row = body().locator(`[data-thread-id="${id}"]`);
+    if (by === 'click') await row.click();
+    else {
+      await row.focus();
+      await page.keyboard.press('Enter');
+    }
+    await expect(page.locator(`section.ib-pane[data-thread-id="${id}"]`)).toHaveCount(1);
+    await rested();
+    expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(HELD_PX);
+  });
+}
+
+test('a scroll made as a thread opens wins over the opened row', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = 20_000));
+  await rested();
+  const { id } = await around(page);
+  const went = await body().evaluate(async (el, id) => {
+    el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!.click();
+    for (let i = 0; i < 200 && !document.querySelector('section.ib-pane[data-thread-id]'); i++) await Promise.resolve();
+    const opened = !!document.querySelector('section.ib-pane[data-thread-id]');
+    const to = el.scrollTop + 8_000;
+    el.scrollTop = to;
+    await new Promise((done) => setTimeout(done, 600));
+    return { opened, by: el.scrollTop - to };
+  }, id);
+  expect(went.opened).toBe(true);
+  expect(Math.abs(went.by)).toBeLessThan(400);
+});
+
+test('another view starts at its top', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = 20_000));
+  await rested();
+  await page.locator('.ib-listcol').getByText('Priority', { exact: true }).first().click();
+  await expect.poll(() => body().evaluate((el) => el.scrollTop)).toBe(0);
+  await rested();
+  expect(await body().evaluate((el) => el.scrollTop)).toBe(0);
+  await page.locator('.ib-listcol').getByText('New', { exact: true }).first().click();
+  await rested();
+});
+
+test('on a phone, threads leaving above a finger move no row and leave no hole at the top', async ({ browser }) => {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 3, reducedMotion: 'reduce' });
+  try {
+    const on = await phone.newPage();
+    await on.goto(world.url + '/');
+    await expect(on.locator('.ib-lbody .ib-group [data-row]').first()).toBeVisible({ timeout: 30_000 });
+    await on.waitForTimeout(400);
+    const errors: string[] = [];
+    on.on('pageerror', (error) => errors.push(error.message));
+    const top = await firstTop(on);
+    const settled = async (hold: () => Promise<void>) => {
+      await on.evaluate(() => void (document.querySelector('.ib-lbody')!.scrollTop = 6_000));
+      await on.waitForTimeout(500);
+      const { id, top: y, above } = await around(on);
+      expect(above).toHaveLength(3);
+      await finger(on, 'touchstart');
+      await leave(on, above);
+      expect(Math.abs((await topIn(on, id)) - y)).toBeLessThanOrEqual(HELD_PX);
+      await hold();
+      await on.waitForTimeout(500);
+      expect(Math.abs((await topIn(on, id)) - y)).toBeLessThanOrEqual(HELD_PX);
+      expect(await firstTop(on)).toBeCloseTo(top, 0);
+    };
+    await settled(() => finger(on, 'touchend'));
+    // The end of the touch never comes: the page was hidden under the finger.
+    await settled(async () => {
+      await on.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete (document as { hidden?: boolean }).hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    });
+    // The row under the finger leaves too: its touch ends on a row no longer in the page.
+    await on.evaluate(() => void (document.querySelector('.ib-lbody')!.scrollTop = 6_000));
+    await on.waitForTimeout(500);
+    const { id, above } = await around(on);
+    await finger(on, 'touchstart');
+    await leave(on, [...above, id]);
+    await finger(on, 'touchend');
+    await on.waitForTimeout(500);
+    expect(await firstTop(on)).toBeCloseTo(top, 0);
+    expect(errors).toEqual([]);
+  } finally {
+    await phone.close();
+  }
+});
+
+test('a change while the list bounces past its top leaves it at its top', async () => {
+  await open();
+  await rested();
+  const top = await firstTop(page);
+  const far = (await body().evaluate((el) => [...el.querySelectorAll('.ib-group [data-row]')].at(-3)!.getAttribute('data-row')))!;
+  await bounce(page, 60);
+  await leave(page, [far]);
+  await bounce(page, 0);
+  await rested();
+  expect(await body().evaluate((el) => el.scrollTop)).toBe(0);
+  const first = await body().evaluate((el) => el.querySelector('.ib-group [data-row]')!.getBoundingClientRect().top - el.getBoundingClientRect().top);
+  expect(first).toBeCloseTo(top, 0);
 });
 
 test('at rest nothing in the list changes', async () => {
@@ -260,7 +483,7 @@ test('at rest nothing in the list changes', async () => {
 });
 
 test('random steps: never a blank, never more than a few screens, and the row being read stays where it is', async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const seed = Number(process.env.LIST_SEED ?? Math.floor(Math.random() * 1e9));
   console.log(`LIST_SEED=${seed}`);
   let n = seed;
@@ -284,10 +507,10 @@ test('random steps: never a blank, never more than a few screens, and the row be
     await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
     await rested();
     for (let step = 0; step < 60; step++) {
-      const does = ['scroll', 'scroll', 'news', 'show', 'open', 'back', 'resize'][Math.floor(random() * 7)]!;
+      const does = ['scroll', 'scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end'][Math.floor(random() * 10)]!;
       const share = random();
       await page.evaluate(() => void ((window as unknown as { __frames: unknown[] }).__frames.length = 0));
-      const from = await reading();
+      let from = await reading();
       const at = `${step} ${does}, seed ${seed}, after ${trail.slice(-5).join(', ')}`;
       let holds = false;
       if (does === 'scroll') await body().evaluate((el, share) => void (el.scrollTop = el.clientHeight + share * (el.scrollHeight - 3 * el.clientHeight)), share);
@@ -306,8 +529,40 @@ test('random steps: never a blank, never more than a few screens, and the row be
         await body().locator(`[data-thread-id="${from.id}"]`).click();
         await expect(pane, at).toHaveCount(1);
         holds = true;
+      } else if (does === 'end') {
+        if ((await pane.count()) > 0) continue;
+        for (let i = 0; i < 2; i++) {
+          await body().evaluate((el) => void (el.scrollTop = el.scrollHeight));
+          await rested();
+        }
+        from = (await reading())!;
+        await body().locator(`[data-thread-id="${from.id}"]`).click();
+        await expect(pane, at).toHaveCount(1);
+        holds = true;
+      } else if (does === 'finger') {
+        const { above } = await around(page);
+        if (!above.length) continue;
+        await finger(page, 'touchstart');
+        await leave(page, above);
+        await finger(page, 'touchend');
+        holds = true;
+      } else if (does === 'bounce') {
+        await body().evaluate((el) => void (el.scrollTop = 0));
+        await rested();
+        from = (await reading())!;
+        const far = (await body().evaluate((el) => [...el.querySelectorAll('.ib-group [data-row]')].at(-3)!.getAttribute('data-row')))!;
+        await bounce(page, 60);
+        await leave(page, [far]);
+        await bounce(page, 0);
+        holds = true;
       } else if (does === 'back') {
         if ((await pane.count()) === 0) continue;
+        // The row that was open is the one to hold.
+        const opened = (await pane.first().getAttribute('data-thread-id'))!;
+        const y = await topIn(page, opened);
+        const inView = y >= 0 && y < 860;
+        from = inView ? { id: opened, top: y } : null;
+        holds = inView;
         await page.keyboard.press('Escape');
         await expect(pane, at).toHaveCount(0);
       } else await page.setViewportSize({ width: 1300 + Math.round(share * 600), height: 1000 });
@@ -319,9 +574,9 @@ test('random steps: never a blank, never more than a few screens, and the row be
       expect(seen.filter((f) => f.blank), at).toEqual([]);
       expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(MOST_DRAWN);
       const tops = seen.map((f) => Math.round(f.top)).filter((top, i, all) => top !== all[i - 1]);
-      if (holds && from) expect(Math.abs((await topOf(from.id)) - from.top), `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`).toBeLessThanOrEqual(8);
+      if (holds && from) expect(Math.abs((await topOf(from.id)) - from.top), `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`).toBeLessThanOrEqual(HELD_PX);
     }
-    for (const does of ['scroll', 'news', 'show', 'open', 'back', 'resize']) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
+    for (const does of ['scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end']) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
   } finally {
     await agent.close().catch(() => {});
     await page.setViewportSize({ width: 1900, height: 1000 });

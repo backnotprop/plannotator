@@ -69,7 +69,6 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
 import { useShowArchived } from '../showArchived';
-import { nextCause, peekCause } from '../listWindow/cause';
 import { ListWindowContext, useListWindow } from '../listWindow/listWindow';
 import { watchListMinute } from '../listMinute';
 import { holdListRows, ListRowsStoreContext, makeListRows, SayListRows, type ListRowsGroup } from '../listRows';
@@ -693,13 +692,6 @@ export function InboxList(props: InboxListProps) {
     scope: inboxListShortcuts,
     handlers: { next: listKey('next'), previous: listKey('previous'), first: listKey('first'), last: listKey('last') },
   });
-  const shownScope = useRef(props.scope ?? null);
-  useLayoutEffect(() => {
-    const scope = props.scope ?? null;
-    if (scope === shownScope.current) return;
-    shownScope.current = scope;
-    if (props.phone && bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [props.scope, props.phone]);
   // Pull down to refresh: a phone's list, while it is the screen on top (no thread over it).
   const pullRef = useRef<HTMLDivElement>(null);
   const pulls = props.phone === true && props.onPullRefresh !== undefined;
@@ -839,14 +831,9 @@ export function InboxList(props: InboxListProps) {
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
   mount.look(`${twoLine}|${fullWords}|${pinColumn}|${bar.lines}`, rowsHeld);
-  const barLines = useRef(bar.lines);
-  if (barLines.current !== bar.lines) {
-    barLines.current = bar.lines;
-    if (peekCause() === 'data') nextCause('bar');
-  }
-  useStraightInShow(() => (nextCause('straight-in'), asAgents && setShows((n) => n + 1)));
+  useStraightInShow(() => (mount.keepRows(), asAgents && setShows((n) => n + 1)));
   const showNew = () => {
-    nextCause('show');
+    mount.keepRows();
     if (asAgents) setShows((n) => n + 1);
     props.onShowNew();
   };

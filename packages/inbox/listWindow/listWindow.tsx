@@ -1,23 +1,24 @@
 /**
  * The list draws the rows on screen and a little past them, over every group of one scroller; blanks as tall as the
  * rest stand in for them, in normal flow. Heights are measured, never listed: a row not drawn yet takes its kind's.
- * One hold keeps the reader's row in place through every change (`settle`), and it alone writes the scroll position.
- * Positions are the data's: `S` is scrollTop plus what is still owed to it. During a touch or a running scroll the
- * shift is taken out above every group, and written once the scroll ends: a write would cut the fling short.
+ * `reader` is where the person is; only their scroll or a settled change moves it. A `Change` holds one thing in
+ * place, chosen once, and `settle` alone writes the scroll position. Under a finger or a running scroll a write would
+ * cut the fling short: the shift is `owed`, taken out above every group, and written once the scroll ends.
  */
 import { createContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { Range } from '../coordinator/VisibleRows';
 import { covers, LEAST, nextRange, span, wanted } from './range';
-import { holdsAt, peekCause, takeCause } from './cause';
 import { kindOf } from './kind';
-import { sharedShift } from './hold';
+import { holdOf, sharedShift, type Hold, type RowTops } from './hold';
 
 const FIRST = 60;
 const AROUND = 30;
 const GUESS = 50;
 const SCROLLING_MS = 150;
 const END_PX = 1;
+/** Heights kept past the rows the list has, for rows a filter hides for a while. */
+const SPARE_HEIGHTS = 5000;
 
 /** Measure, hold, draw: this often before the paint, the rest in the next frame. */
 const PASSES = 2;
@@ -32,17 +33,34 @@ const indexOf = (ids: readonly string[]) => {
   return index;
 };
 
-interface ListGroup {
-  key: string;
+interface GroupRows {
   ids: readonly string[];
   kinds: readonly string[];
   range: Range;
   set(range: Range): void;
   /** The element of its rows. */
-  readonly mark: HTMLElement | null;
+  el: { readonly now: HTMLElement | null };
 }
-interface Placed { group: ListGroup; tops: Float64Array; top: number }
-interface Note { rows: { id: string; y: number }[]; S: number; view: number; atTop: boolean; atEnd: boolean }
+/** One object for as long as the list has a group of this key; a render changes what is in it. */
+interface ListGroup extends GroupRows { readonly key: string }
+/** A group as last measured: its order then, each row's top in it, and its own in the scrolled content. */
+interface Placed { group: ListGroup; ids: readonly string[]; tops: Float64Array; top: number }
+/** `top` is the scroll position as the browser has it, `S` where the rows are: a bounce past an end counts as at that end. */
+interface Reader { top: number; S: number; view: number; atTop: boolean; atEnd: boolean }
+interface Change {
+  /** What asked for it: a scroll or a later frame draws rows, it changes none. */
+  from: 'change' | 'scroll' | 'frame';
+  at: Reader | null;
+  rows: RowTops;
+  hold: Hold | null;
+  passes: number;
+  /** Something new since the last draw. Without it nothing is drawn again. */
+  fresh: boolean;
+  /** Another page covered the list. */
+  covered: boolean;
+  /** A thread opened or closed beside the list: the rows can take their other shape a commit later. */
+  turning: boolean;
+}
 /** `look`: what else can move or resize rows (their shape, the bar's lines). */
 export interface WindowNow { look: string; /** Every row of every open group. */ total: number; open: string | null; beside: boolean; scope: string; epoch: string; firsts: ReadonlySet<string> }
 
@@ -50,44 +68,33 @@ const idOfEl = (el: Element) => el.getAttribute('data-item');
 
 function makeWindow(body: RefObject<HTMLElement | null>) {
   const groups = new Map<string, ListGroup>();
-  const heights = new Map<string, number>();
-  const kinds = new Map<string, { sum: number; n: number }>();
   let now: WindowNow = { look: '', total: Infinity, open: null, beside: false, scope: '', epoch: '', firsts: new Set() };
+  /** `now` as of the last settled change. */
   let was = now;
   let placed: Placed[] = [];
-  let note: Note | null = null;
-  let passes = 0;
-  let settling = false;
+  let reader: Reader | null = null;
+  let change: Change | null = null;
+  let phase: 'rest' | 'finger' | 'moving' = 'rest';
   let owed = 0;
-  let lastScroll = -Infinity;
-  let running = false;
-  let ownTop = -1;
-  let touching = false;
-  let stayEnd = false;
+  /** The next change keeps the rows in view in place at the very top too. */
+  let keepsRows = false;
   let focused: string | null = null;
+  let lastOpen: string | null = null;
   let idle: ReturnType<typeof setTimeout> | undefined;
+  let later = 0;
+  let committing = false;
+  let asked = false;
+  let rows: ResizeObserver | null = null;
+  let watched = new Set<Element>();
+
+  const heights = new Map<string, number>();
+  const kinds = new Map<string, { sum: number; n: number }>();
+  let version = 0;
   let width = 0;
-  /** Where the view was when last read: a list another page covers has no size to read. */
-  let seen: { S: number; view: number } | null = null;
-  /** Set while another page covers the list: the rows it will be put back to. */
-  let away: Note | null = null;
   let shape = '';
   /** Each shape of the rows: how tall they were, and which the list had for an epoch. */
   const tall = new Map<string, number>();
   const shapeOf = new Map<string, string>();
-  let lastOpen: string | null = null;
-  let rows: ResizeObserver | null = null;
-  let watched = new Set<Element>();
-  let later = 0;
-  let inFrame = false;
-  /** This draw follows a scroll, not a change. */
-  let drawsOnly = false;
-  /** Where the rows were when the list's width began to change: its rows can take their other shape a commit later, and the last one decides. */
-  let turning: Note | null = null;
-  let committing = false;
-  let asked = false;
-  /** Something new since the last draw: data, a scroll, the width, a height not known before. Without it nothing is drawn again. */
-  let fresh = true;
 
   const learned = (kind: string) => {
     const k = kinds.get(kind);
@@ -99,7 +106,6 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   };
   /** By the order's own array: the same order at the same heights is added up once. */
   const added = new WeakMap<readonly string[], { version: number; tops: Float64Array }>();
-  let version = 0;
   const topsOf = (group: Pick<ListGroup, 'ids' | 'kinds'>) => {
     const kept = added.get(group.ids);
     if (kept?.version === version) return kept.tops;
@@ -117,13 +123,22 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     added.set(group.ids, { version, tops });
     return tops;
   };
-  const ordered = () => [...groups.values()].filter((g) => g.mark?.isConnected).sort((a, b) => (a.mark!.compareDocumentPosition(b.mark!) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-  /** Each group's rows' top in the scrolled content, read from the page after its blanks are set; what is owed is above the view, so it is added back. */
-  const place = (root: HTMLElement, tops: Map<ListGroup, Float64Array>): Placed[] => {
-    const origin = root.getBoundingClientRect().top - root.scrollTop;
-    return ordered().map((group) => ({ group, tops: tops.get(group)!, top: group.mark!.getBoundingClientRect().top - origin }));
+  const ordered = () => [...groups.values()].filter((g) => g.el.now?.isConnected).sort((a, b) => (a.el.now!.compareDocumentPosition(b.el.now!) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  /** Where each group is, read from the page after its blanks are set; what is owed is above the view, so it is added back. */
+  const place = (root: HTMLElement): Placed[] => {
+    const origin = root.getBoundingClientRect().top - root.scrollTop - owed;
+    return ordered().map((group) => ({ group, ids: group.ids, tops: topsOf(group), top: group.el.now!.getBoundingClientRect().top - origin }));
   };
-  const S = (root: HTMLElement) => root.scrollTop + owed;
+  const rowTop = (id: string): { top: number; height: number } | undefined => {
+    for (const { ids, tops, top } of placed) {
+      const i = indexOf(ids).get(id);
+      if (i !== undefined) return { top: top + tops[i]!, height: tops[i + 1]! - tops[i]! };
+    }
+    return undefined;
+  };
+  const lastTop = (root: HTMLElement) => Math.max(0, root.scrollHeight - root.clientHeight);
+  const topOf = (root: HTMLElement) => Math.max(0, Math.min(root.scrollTop, lastTop(root)));
+  const S = (root: HTMLElement) => topOf(root) + owed;
   const at = (tops: Float64Array, y: number) => {
     let low = 0;
     let high = tops.length - 2;
@@ -134,94 +149,105 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     }
     return Math.max(0, low);
   };
-  const rowsAt = (s: number, view: number): Note['rows'] => {
-    const out: Note['rows'] = [];
-    for (const { group, tops, top } of placed) {
-      const n = tops.length - 1;
+  const rowsAt = (s: number, view: number): RowTops => {
+    const out: { id: string; y: number }[] = [];
+    for (const { ids, tops, top } of placed) {
+      const n = ids.length;
       if (!n || top + tops[n]! <= s || top >= s + view) continue;
-      for (let i = at(tops, s - top); i < n && top + tops[i]! < s + view; i++) out.push({ id: group.ids[i]!, y: top + tops[i]! - s });
+      for (let i = at(tops, s - top); i < n && top + tops[i]! < s + view; i++) out.push({ id: ids[i]!, y: top + tops[i]! - s });
     }
     return out;
   };
-  const read = (root: HTMLElement): Note => {
-    const s = S(root);
-    const view = root.clientHeight;
-    seen = { S: s, view };
-    return { rows: rowsAt(s, view), S: s, view, atTop: root.scrollTop <= 0 && !owed, atEnd: root.scrollTop > 0 && root.scrollTop >= root.scrollHeight - view - END_PX };
+  const read = (root: HTMLElement): Reader => {
+    const top = root.scrollTop;
+    return { top, S: S(root), view: root.clientHeight, atTop: top <= 0 && !owed, atEnd: top > 0 && top >= lastTop(root) - END_PX };
+  };
+  /** The person scrolled. */
+  const moved = (root: HTMLElement) => {
+    if (phase !== 'finger') phase = 'moving';
+    clearTimeout(idle);
+    idle = setTimeout(rest, SCROLLING_MS);
+    // The top was reached with rows gone above it: the space still held for them goes as it comes into view.
+    if (owed < 0 && root.scrollTop + owed < 0) {
+      owed = -Math.max(0, root.scrollTop);
+      blanks(root);
+    }
+    reader = read(root);
+  };
+  /** By the person, since `reader`: not our own write, nor the browser cutting the position to a list that got shorter. */
+  const scrolled = (root: HTMLElement) => {
+    const by = root.scrollTop - (reader?.top ?? 0);
+    return root.clientHeight > 0 && Math.abs(by) > 0.01 && !(by < 0 && root.scrollTop >= lastTop(root) - END_PX);
+  };
+  const begin = (from: Change['from']): Change => {
+    const root = body.current;
+    // A scroll just made is not heard yet.
+    if (root && reader && scrolled(root)) moved(root);
+    return { from, at: reader, rows: reader ? rowsAt(reader.S, reader.view) : [], hold: null, passes: 0, fresh: from !== 'frame', covered: false, turning: false };
   };
   const write = (root: HTMLElement, top: number) => {
     // To the nearest pixel the screen has: WebKit cuts a fraction off, always the same way.
     const to = Math.max(0, Math.round(top * devicePixelRatio) / devicePixelRatio);
-    if (Math.abs(root.scrollTop - to) < 0.01) return;
-    root.scrollTop = to;
-    ownTop = root.scrollTop;
+    if (Math.abs(root.scrollTop - to) >= 0.01) root.scrollTop = to;
   };
-  /** Blanks as tall as the rows they stand for; what is owed is taken out above every group, by one element's margin (it can be more or less than any blank). */
-  const blanks = (root: HTMLElement, tops: Map<ListGroup, Float64Array>) => {
+  /** Blanks as tall as the rows they stand for; what is owed is taken out above every group, by one element (it can be more or less than any blank). */
+  const blanks = (root: HTMLElement) => {
     for (const group of ordered()) {
-      const t = tops.get(group)!;
-      for (const el of group.mark!.querySelectorAll<HTMLElement>(':scope > [data-gap]')) {
+      const t = topsOf(group);
+      for (const el of group.el.now!.querySelectorAll<HTMLElement>(':scope > [data-gap]')) {
         const [from, to] = el.dataset.gap!.split(',').map(Number) as [number, number];
         const height = `${t[to]! - t[from]!}px`;
         if (el.style.height !== height) el.style.height = height;
       }
     }
     const lead = root.querySelector<HTMLElement>(':scope > [data-list-lead]');
-    if (lead) lead.style.marginBottom = owed ? `${-owed}px` : '';
+    if (!lead) return;
+    // Space is a height: a margin would merge with the next group's own.
+    lead.style.height = owed < 0 ? `${-owed}px` : '';
+    lead.style.marginBottom = owed > 0 ? `${-owed}px` : '';
   };
-  const pay = () => {
+  /** `moving` ends here only: no scroll event for a while, or the page hidden, which can swallow the end of a touch too. */
+  const rest = () => {
     const root = body.current;
-    if (!root || !owed) return;
-    const total = S(root);
+    if (phase === 'finger' && !document.hidden) return;
+    clearTimeout(idle);
+    phase = 'rest';
+    if (!root?.clientHeight || !owed) return;
+    const to = S(root);
     owed = 0;
-    blanks(root, new Map(placed.map((p) => [p.group, p.tops])));
-    write(root, total);
-  };
-  const busy = () => touching || (running && performance.now() - lastScroll < SCROLLING_MS);
-
-  /** The top was reached with rows gone above it: the space still held for them goes as it comes into view. */
-  const useUp = (root: HTMLElement) => {
-    if (owed >= 0 || S(root) >= 0) return;
-    owed = -Math.max(0, root.scrollTop);
-    blanks(root, new Map(placed.map((p) => [p.group, p.tops])));
+    blanks(root);
+    write(root, to);
+    reader = read(root);
   };
 
-  const settle = () => {
-    const root = body.current;
-    if (!root?.clientHeight || groups.size === 0) return;
-    const returned = away !== null;
-    if (away) {
-      note = away;
-      away = null;
-      lastScroll = -Infinity;
-    }
-    // The rows can take their other shape a commit after the thread opens (narrower.ts), still before the paint.
-    const drawnShape = /ib-(row|nrow|mrow)\b/.exec(ordered()[0]?.mark?.querySelector('[data-thread-id]')?.className ?? '')?.[1] ?? shape;
+  /** Every row drawn is measured; true when their shape changed. */
+  const measure = (root: HTMLElement, { from }: Change): { reshaped: boolean; learnt: boolean } => {
+    const drawnShape = /ib-(row|nrow|mrow)\b/.exec(ordered()[0]?.el.now?.querySelector('[data-thread-id]')?.className ?? '')?.[1] ?? shape;
     const reshaped = shape !== '' && drawnShape !== shape;
     if (kinds.size) tall.set(shape, learned(''));
     shapeOf.set(now.epoch, drawnShape);
     shape = drawnShape;
-    if (now.open) lastOpen = now.open;
     if (reshaped || now.epoch !== was.epoch || Math.abs(root.clientWidth - width) > 0.5) {
       heights.clear();
       kinds.clear();
       version++;
       width = root.clientWidth;
     }
+    let learnt = false;
     const drawn = new Set<Element>();
     for (const group of ordered()) {
       const index = indexOf(group.ids);
-      for (const el of group.mark!.children) {
+      for (const el of group.el.now!.children) {
         const id = idOfEl(el);
         if (!id) continue;
         drawn.add(el);
         // A scroll changes no row's height: only the rows it put in are measured. Any other change of one is the ResizeObserver's.
-        if (drawsOnly && watched.has(el)) continue;
+        if (from !== 'change' && watched.has(el)) continue;
         const h = el.getBoundingClientRect().height;
         if (!h || heights.get(id) === h) continue;
         heights.set(id, h);
         version++;
-        fresh = true;
+        learnt = true;
         const i = index.get(id);
         if (i === undefined) continue;
         const kind = group.kinds[i]!;
@@ -235,91 +261,79 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       for (const el of drawn) if (!watched.has(el)) rows.observe(el);
       watched = drawn;
     }
+    let listed = SPARE_HEIGHTS;
+    for (const group of groups.values()) listed += group.ids.length;
+    if (heights.size > listed) for (const id of heights.keys()) if (![...groups.values()].some((group) => indexOf(group.ids).has(id))) heights.delete(id);
+    return { reshaped, learnt };
+  };
 
-    const tops = new Map([...groups.values()].map((group) => [group, topsOf(group)] as const));
-    if (note && !settling && now.beside !== was.beside) {
-      turning = { ...note };
-      requestAnimationFrame(() => void (turning = null));
-    } else if (reshaped && turning) note = { ...turning };
-    const before = note;
-    let s = before?.S ?? S(root);
-    blanks(root, tops);
-    placed = place(root, tops);
-    if (owed) for (const p of placed) p.top += owed;
+  const choose = ({ rows, turning, covered, hold: had }: Change, at: Reader, reshaped: boolean): Hold => {
+    const turned = turning || reshaped;
+    const row = turned ? rows.find((r) => r.id === (now.open ?? lastOpen)) : undefined;
+    const lands = row && rowTop(row.id);
+    return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { ...row, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, atEnd: at.atEnd, keepsRows });
+  };
+  /** Where the view goes so that what is held is where it was. */
+  const target = (root: HTMLElement, hold: Hold, rows: RowTops, at: Reader): number => {
+    if (hold === 'top') return 0;
+    if (hold === 'end') return lastTop(root) + owed;
+    const row = typeof hold === 'object' ? rowTop(hold.id) : undefined;
+    if (row) return row.top - Math.max(0, Math.min((hold as { y: number }).y, at.view - row.height));
+    return at.S + sharedShift(rows, (id) => {
+      const next = rowTop(id);
+      return next && next.top - at.S;
+    });
+  };
 
-    if (before) {
-      const said = settling ? 'data' : peekCause();
-      const beside = reshaped || (!settling && now.beside !== was.beside);
-      const why = beside ? (now.beside ? ('open' as const) : ('back' as const)) : now.scope !== was.scope ? ('start' as const) : returned ? ('back' as const) : said;
-      if (!settling) takeCause();
-      const yOf = (id: string): number | undefined => {
-        for (let k = placed.length - 1; k >= 0; k--) {
-          const { group, tops: t, top } = placed[k]!;
-          const i = indexOf(group.ids).get(id);
-          if (i !== undefined) return top + t[i]!;
-        }
-        return undefined;
-      };
-      const opened = beside ? (now.open ?? lastOpen) : null;
-      const row = opened ? before.rows.find((r) => r.id === opened) : undefined;
-      const lands = row ? yOf(row.id) : undefined;
-      // At the very top the list stays there, unless the opened row would leave the view.
-      const leaves = before.atTop && lands !== undefined && lands + (heights.get(row!.id) ?? 0) > before.view;
-      if (leaves || holdsAt(why, before.atTop)) {
-        if (row && lands !== undefined) {
-          s = yOf(row.id)! - Math.max(0, Math.min(row.y, before.view - (heights.get(row.id) ?? 0)));
-          before.rows = [{ id: row.id, y: yOf(row.id)! - s }];
-        } else {
-          s = before.S + sharedShift(before.rows, (id) => {
-            const next = yOf(id);
-            return next === undefined ? undefined : next - before.S;
-          });
-        }
-        if ((before.atEnd || stayEnd) && why === 'data') {
-          stayEnd = true;
-          owed = 0;
-          blanks(root, tops);
-          s = root.scrollHeight - root.clientHeight;
-        }
-      } else s = why === 'start' ? before.S : 0;
-      s = Math.max(0, s);
-      const due = s - root.scrollTop;
-      if (Math.abs(due) > 0.01) {
-        if (busy() && !stayEnd) {
-          owed = due;
-          blanks(root, tops);
-        } else {
-          owed = 0;
-          blanks(root, tops);
-          write(root, s);
-        }
-      }
+  const settle = () => {
+    const root = body.current;
+    if (!root?.clientHeight || groups.size === 0) return;
+    // The person scrolled since this change began: they win, it lets go of what it held.
+    if (change && !change.covered && scrolled(root)) change = null;
+    // A change still waiting for its rows' final shape takes the next one in, and what it holds stays.
+    const one = (change ??= begin('change'));
+    if (now.open) lastOpen = now.open;
+    const { reshaped, learnt } = measure(root, one);
+    one.fresh ||= learnt;
+    if (now.beside !== was.beside && !one.turning) {
+      one.turning = true;
+      requestAnimationFrame(() => void (change === one && (change = null)));
+    }
+    blanks(root);
+    placed = place(root);
+    if (one.at) {
+      const hold = (one.hold = choose(one, one.at, reshaped));
+      if (one.from === 'change') keepsRows = false;
+      const to = Math.max(0, target(root, hold, one.rows, one.at));
+      const had = owed;
+      const writes = phase === 'rest' || hold === 'top' || hold === 'end';
+      owed = writes ? 0 : to - topOf(root);
+      if (Math.abs(owed) < 0.01) owed = 0;
+      if (owed !== had) blanks(root);
+      // Past an end the browser is bouncing, and comes back to it by itself.
+      if (writes && !(hold === 'top' && root.scrollTop <= 0)) write(root, hold === 'end' ? lastTop(root) : to);
     }
     was = now;
-    note = read(root);
-    if (passes < PASSES - 1 && draw(root, 0)) {
-      passes++;
-      settling = true;
-      return;
-    }
-    if (wants(root) && fresh) soon();
-    fresh = false;
-    settling = false;
-    passes = 0;
-    note = null;
+    reader = read(root);
+    if (one.passes < PASSES - 1 && draw(root, 0)) return void one.passes++;
+    if (wants(root) && one.fresh) soon(one.from === 'frame');
+    one.passes = 0;
+    one.fresh = false;
+    if (!one.turning) change = null;
+  };
+  /** Draws for a scroll or a later frame: rows come in, none changes. */
+  const drawNow = (root: HTMLElement, from: 'scroll' | 'frame', least?: number) => {
+    change = begin(from);
+    flushSync(() => void draw(root, least));
+    change = null;
   };
   /** The rest after the next paint: what a press or a scroll changed is painted first. A frame's own callback is followed by its paint. */
-  const soon = () => {
+  const soon = (inFrame = false) => {
     if (later) return;
     const run = () => {
       later = 0;
       const root = body.current;
-      if (!root?.clientHeight) return;
-      note = read(root);
-      inFrame = drawsOnly = true;
-      flushSync(() => void draw(root));
-      inFrame = drawsOnly = false;
-      note = null;
+      if (root?.clientHeight) drawNow(root, 'frame');
     };
     later = requestAnimationFrame(inFrame ? run : () => void (later = requestAnimationFrame(run)));
   };
@@ -336,79 +350,74 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const had = group.range;
       const next = wanted(tops, from, to, had);
       if (next === had || (least !== undefined && covers(had, span(tops, from, to, least)))) continue;
-      const now = nextRange(tops, from, to, had, next);
-      if (now !== next) fresh = true;
-      group.range = now;
-      group.set(now);
+      const some = nextRange(tops, from, to, had, next);
+      if (some !== next && change) change.fresh = true;
+      group.range = some;
+      group.set(some);
       more = true;
     }
     return more;
+  };
+  const drawAgain = (id: string) => {
+    for (const g of groups.values()) if (indexOf(g.ids).has(id)) g.set({ ...g.range });
   };
 
   return {
     tops: (ids: readonly string[], kinds: readonly string[]) => topsOf({ ids, kinds }),
     get focused() { return focused; },
     get now() { return now; },
-    join: (group: ListGroup) => void groups.set(group.key, group),
+    join(key: string, next: GroupRows) {
+      const group = groups.get(key);
+      if (group) Object.assign(group, next);
+      else groups.set(key, { key, ...next });
+    },
     /** A group goes only with a render of the whole list, which settles after. */
-    leave(group: ListGroup) {
-      if (groups.get(group.key) === group) groups.delete(group.key);
+    leave(key: string, set: GroupRows['set']) {
+      if (groups.get(key)?.set === set) groups.delete(key);
       asked = true;
     },
     set: (next: WindowNow) => void (now = next),
     /** While React renders, before the page changes: where the rows in view are. */
-    before() {
-      const root = body.current;
-      if (!settling && root?.clientHeight && placed.length) note = read(root);
-    },
+    before: () => void (placed.length && (change ??= begin('change'))),
+    /** Said just before news the person asked for or did not (Show, straight in, Refresh under the mouse): at the very top the rows in view stay too. */
+    keepRows: () => void (keepsRows = true),
     /** The rows of an order that will be in view once every row has the shape of `now`: as tall as that shape last was, the opened row where it is. */
     inView(ids: readonly string[]): Range | null {
       const index = indexOf(ids);
-      const seen = note?.rows.filter(({ id }) => index.has(id)) ?? [];
-      if (!note || !seen.length) return null;
+      const seen = change?.rows.filter(({ id }) => index.has(id)) ?? [];
+      if (!change?.at || !seen.length) return null;
       const h = tall.get(shapeOf.get(now.epoch) ?? '');
       const last = index.get(seen[seen.length - 1]!.id)! + 1;
       if (!h) return { start: index.get(seen[0]!.id)!, end: last };
       const stays = seen.find(({ id }) => id === (now.open ?? lastOpen)) ?? seen[0]!;
-      const start = note.atTop ? 0 : Math.max(0, index.get(stays.id)! - Math.ceil(stays.y / h));
-      return { start, end: start + Math.ceil(note.view / h) + 1 };
+      const start = change.at.atTop ? 0 : Math.max(0, index.get(stays.id)! - Math.ceil(stays.y / h));
+      return { start, end: start + Math.ceil(change.at.view / h) + 1 };
     },
-    settle,
     /** One settle for a commit of the whole list, once every group's rows are in the page: a group alone would hold against half a list. */
     commit: () => void (committing = true),
     /** Another page covers the list: its rows can change unseen, and it comes back with these in place. */
     cover() {
-      const root = body.current;
-      // A scroll just made is not heard yet.
-      if (root?.clientHeight) seen = { S: S(root), view: root.clientHeight };
-      if (seen && placed.length) away ??= { rows: rowsAt(seen.S, seen.view), S: seen.S, view: seen.view, atTop: seen.S <= 0, atEnd: false };
+      if (!placed.length) return;
+      change = { ...begin('change'), covered: true };
       owed = 0;
-      stayEnd = false;
+      phase = 'rest';
     },
     ask: () => (committing ? void (asked = true) : settle()),
     committed() {
       committing = false;
-      if (asked) (fresh = true), settle();
+      if (asked) settle();
       asked = false;
     },
-    /** The row's place, scrolled to the middle and drawn at once. */
-    reveal(id: string, y?: number): boolean {
+    /** To a scroll position the person had before (the title filter closed), its rows drawn at once. */
+    goTo(top: number) {
       const root = body.current;
-      const hit = placed.find((p) => p.group.ids.includes(id));
-      if (!root || !hit) return false;
-      for (let i = 0; i < 6; i++) {
-        // A group is a new object after each render: found again by its row.
-        const now = placed.find((p) => p.group.key === hit.group.key);
-        const at = now ? now.group.ids.indexOf(id) : -1;
-        if (!now || at < 0) return false;
-        owed = 0;
-        stayEnd = false;
-        write(root, now.top + now.tops[at]! - (y ?? root.clientHeight / 2));
-        note = null;
-        flushSync(() => void draw(root, 0));
-      }
+      if (!root?.clientHeight) return;
+      owed = 0;
+      blanks(root);
+      write(root, top);
+      reader = read(root);
+      drawNow(root, 'frame', 0);
       soon();
-      return true;
     },
     /** Where every row is now, in the list's view, to be asked once the list has changed. */
     places(): (id: string) => { top: number; height: number } | null {
@@ -416,8 +425,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const was = placed;
       const s = root ? S(root) : 0;
       return (id) => {
-        for (const { group, tops, top } of was) {
-          const i = indexOf(group.ids).get(id);
+        for (const { ids, tops, top } of was) {
+          const i = indexOf(ids).get(id);
           if (i !== undefined) return { top: top + tops[i]! - s, height: tops[i + 1]! - tops[i]! };
         }
         return null;
@@ -425,67 +434,49 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     },
     /** Where a row is in the list's view, drawn or not; null when no open group has it. */
     placeOf(id: string): { top: number; height: number } | null {
-      const root = body.current;
-      if (!root) return null;
-      for (const { group, tops, top } of placed) {
-        const i = indexOf(group.ids).get(id);
-        if (i !== undefined) return { top: top + tops[i]! - S(root), height: tops[i + 1]! - tops[i]! };
-      }
-      return null;
+      return this.places()(id);
     },
     /** Draws a row wherever the view is, as the focused one is, and moves nothing. */
     bring(id: string) {
       focused = id;
-      flushSync(() => {
-        for (const g of groups.values()) if (g.ids.includes(id)) g.set({ ...g.range });
-      });
+      flushSync(() => drawAgain(id));
     },
     attach(root: HTMLElement) {
       windows.set(root, this);
       const onScroll = () => {
-        if (root.scrollTop === ownTop) return void (ownTop = -1);
-        const t = performance.now();
-        running = t - lastScroll < SCROLLING_MS;
-        lastScroll = t;
-        seen = { S: S(root), view: root.clientHeight };
-        if (root.scrollTop < root.scrollHeight - root.clientHeight - END_PX) stayEnd = false;
-        clearTimeout(idle);
-        idle = setTimeout(() => !touching && pay(), SCROLLING_MS);
-        note = null;
-        fresh = true;
-        useUp(root);
-        drawsOnly = true;
-        flushSync(() => void draw(root, LEAST));
+        if (!scrolled(root)) return;
+        moved(root);
+        drawNow(root, 'scroll', LEAST);
         if (wants(root)) soon();
-        drawsOnly = false;
+      };
+      // Heard on the row itself: one that leaves the page still gets the end of its touch, the list does not.
+      const lift = (e: Event) => {
+        if ((e as TouchEvent).touches?.length) return;
+        for (const type of ['touchend', 'touchcancel']) e.currentTarget!.removeEventListener(type, lift);
+        phase = 'moving';
+        clearTimeout(idle);
+        idle = setTimeout(rest, SCROLLING_MS);
       };
       const touch = (e: Event) => {
-        touching = e.type === 'touchstart' || e.type === 'touchmove';
-        stayEnd = false;
-        if (!touching) {
-          clearTimeout(idle);
-          idle = setTimeout(pay, SCROLLING_MS);
-        }
+        phase = 'finger';
+        for (const type of ['touchend', 'touchcancel']) e.target!.addEventListener(type, lift, { passive: true });
       };
-      const wheel = () => void (stayEnd = false);
       const onFocus = (e: Event) => {
         const row = (e.target as Element).closest('[data-item]');
         const id = row && idOfEl(row);
         if (!id || id === focused) return;
         focused = id;
-        for (const g of groups.values()) if (g.ids.includes(id)) g.set({ ...g.range });
+        drawAgain(id);
       };
       const changed = () => {
-        if (settling || !root.clientHeight) return;
-        note = read(root);
-        fresh = true;
-        settle();
+        if (!change?.passes) settle();
       };
       root.style.overflowAnchor = 'none';
       root.addEventListener('scroll', onScroll, { passive: true });
-      for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) root.addEventListener(type, touch, { passive: true });
-      root.addEventListener('wheel', wheel, { passive: true });
+      root.addEventListener('touchstart', touch, { passive: true });
       root.addEventListener('focusin', onFocus);
+      const hid = () => void (document.hidden && rest());
+      document.addEventListener('visibilitychange', hid);
       const size = new ResizeObserver(changed);
       size.observe(root);
       rows = new ResizeObserver((entries) => {
@@ -493,9 +484,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       });
       // A line above the rows that comes, goes or grows by itself (the notifications ask) commits no list: it is held here.
       const pushed = () => {
-        if (settling || committing || !placed.length || !root.clientHeight) return;
+        if (committing || !placed.length || !root.clientHeight) return;
         const { group, top } = placed[0]!;
-        if (group.mark?.isConnected && Math.abs(group.mark.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop + owed - top) > 0.5) changed();
+        if (group.el.now?.isConnected && Math.abs(group.el.now.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop + owed - top) > 0.5) changed();
       };
       const lines = new ResizeObserver(pushed);
       const watchLines = () => {
@@ -507,9 +498,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       watchLines();
       return () => {
         root.removeEventListener('scroll', onScroll);
-        for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) root.removeEventListener(type, touch);
-        root.removeEventListener('wheel', wheel);
+        root.removeEventListener('touchstart', touch);
         root.removeEventListener('focusin', onFocus);
+        document.removeEventListener('visibilitychange', hid);
         size.disconnect();
         lines.disconnect();
         lineCame.disconnect();
@@ -544,7 +535,7 @@ function Rows({ win, name, label, items, idOf, draw }: { win: ListWindow; name: 
     return [...first.values()];
   }, [rowKinds]);
   const [mark] = useState(() => {
-    const held = { el: null as HTMLElement | null, set: (el: HTMLElement | null) => void (held.el = el) };
+    const held = { now: null as HTMLElement | null, set: (el: HTMLElement | null) => void (held.now = el) };
     return held;
   });
   win.before();
@@ -555,17 +546,17 @@ function Rows({ win, name, label, items, idOf, draw }: { win: ListWindow; name: 
     const seen = win.inView(ids);
     if (seen) setRange(seen);
   }
-  const joined = useRef<ListGroup | null>(null);
+  const joined = useRef<GroupRows | null>(null);
   useInsertionEffect(() => {
-    win.join((joined.current = { key: name, ids, kinds: rowKinds, range, set: setRange, get mark() { return mark.el; } }));
+    win.join(name, (joined.current = { ids, kinds: rowKinds, range, set: setRange, el: mark }));
   });
   // A render that moves and resizes no row (a menu, a hover, a word elsewhere) measures nothing.
   const { look, epoch, scope, open: opened, beside } = win.now;
   useLayoutEffect(() => win.ask(), [win, items, range, look, epoch, scope, opened, beside]);
   // A list another page covered has its effects run again without a render: its groups come back here.
   useLayoutEffect(() => {
-    win.join(joined.current!);
-    return () => win.leave(joined.current!);
+    win.join(name, joined.current!);
+    return () => win.leave(name, setRange);
   }, [win, name]);
 
   /** This order's rows as last drawn by the same `draw`: the same element again, so React passes over it. */
@@ -633,6 +624,7 @@ export function useListWindow(body: RefObject<HTMLElement | null>, next: Omit<Wi
   return {
     /** Said while the list renders, before its groups do. */
     look: (look: string, total: number) => win.set({ ...win.now, look, total }),
+    keepRows: win.keepRows,
     first: (ids: Iterable<string>) => {
       firsts.ids = new Set(ids);
       win.set({ ...win.now, firsts: firsts.ids });
