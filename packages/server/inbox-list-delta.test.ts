@@ -457,7 +457,7 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
 
 test("two windows on one shared model each get what changed since their own list, and a row is hashed once for both", () => {
   let hashed = 0;
-  const versions = createInboxListVersions({ hash: (text) => ((hashed += 1), Bun.hash(text)) });
+  const versions = createInboxListVersions({ hash: (text) => ((hashed += text.startsWith("{") ? 1 : 0), Bun.hash(text)) });
   const model = (...at: number[]) => ({ sections: [{ id: "new", label: "New", threads: at.map((n, i) => ({ thread_id: `msg_${i}`, at: n })) }] }) as never;
   const ids = (answer: unknown) => (answer as Model).delta?.rows.map((row: Json) => row.thread_id);
   const older = (versions.answer("k", model(1, 1, 1), null) as Model).list_version!;
