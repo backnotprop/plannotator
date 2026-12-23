@@ -1584,7 +1584,9 @@ export function createInboxLaunch(options: {
     const wait = root.launch?.limit_pause;
     if (wait?.phase !== "waiting" || !message || !isPersonAuthor(message.author) || isInboxNote(message) ||
         message.thread_id !== root.thread_id || wait.items.some(i => i.id === message.id)) return false;
-    limits.cancel(root);
+    // On boat what waited goes in with them: what the refused turn left in the conversation is known only there.
+    if (root.launch!.boat) limits.retry(root);
+    else limits.cancel(root);
     return true;
   };
 

@@ -93,18 +93,6 @@ interface SignInWait {
   tookId: string | null;
 }
 
-/**
- * The turn its login's limit refused, kept in the launch's folder until a turn answers it (`limit-refused.json`): its
- * messages, and the line that gave them (`ids`: those it has the words of). No line: they are in the conversation.
- */
-interface Refused {
-  items: string[];
-  line?: { uuid: string; text: string; ids: string[] };
-  /** The session had no turn before it: there may be no conversation to resume. */
-  first?: true;
-  /** It was begun anew for that; the next start resumes it, so neither can fail for good. */
-  begun?: true;
-}
 /** Longer than any window of a plan: a time further off is not one. */
 const LIMIT_MAX_MS = 32 * 24 * 60 * 60_000;
 /** Refused this soon after the time it was to have room again: the clocks differ, and it is that time, not the next day's. */
@@ -115,15 +103,16 @@ export function limitEndOf(end: number | null, text: string, at: number): string
   return end > at - LIMIT_JUST_PAST_MS && end - at < LIMIT_MAX_MS ? new Date(end).toISOString() : null;
 }
 /**
- * Whether a session's conversation has a message, by its line's uuid or the messages' ids in it: `in`, `out`, or `none`
- * (no such conversation). Only messages count: Claude Code notes what is queued there too.
+ * Which of these messages a session's conversation has, by their ids in it, then `ok`; or `none` (not found). Only
+ * messages count: Claude Code notes what is queued there too.
  */
-const HAS_MESSAGE = [
-  'set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$@"; dir=$1/projects; id=$2; shift 2',
+const HAS_MESSAGES = [
+  'dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects; id=$1; shift',
   'file=; for one in "$dir"/*/"$id.jsonl"; do [ -f "$one" ] && file=$one; done',
   '[ -n "$file" ] || { echo none; exit; }; [ -r "$file" ] || exit 1',
-  'for one; do grep -F \'"type":"user"\' "$file" | grep -qF -e "$one" && { echo in; exit; }; done; echo out',
+  'for one; do grep -F \'"type":"user"\' "$file" | grep -qF -e "$one" && echo "$one"; done; echo ok',
 ].join("\n");
+const NO_CONVERSATION = /No conversation found/i;
 
 /** Why the Inbox ended a process (null: it ended on its own). */
 type Ending = "stop" | "restart" | "close";
@@ -152,8 +141,6 @@ interface Left {
   /** The messages in this turn, by delivery id. */
   items: string[];
   signInTries?: number;
-  said?: Refused["line"];
-  begins?: true;
 }
 
 /** A turn's line on its way to Claude Code, until it says it has it. It takes a `uuid` once, so the line can go again. */
@@ -209,16 +196,12 @@ interface ClaudeProcess {
   background: number;
   /** The tries for a renewed sign-in behind the turn it has: refused again, they are counted on. */
   signInTries?: number;
-  /** The messages of the turn given up for its sign-in: in the conversation, not answered. */
+  /** The messages of the turn its sign-in or its login's limit refused: not answered. */
   unanswered?: string[];
-  /** The line its turn began with, when it was the messages' own words. */
-  said?: Refused["line"];
-  /** Its session has had no answered turn yet. */
-  begins?: true;
   /** When the limit its login is on ends (ms), as the stream said it; null: not said, or on none. */
   limitEnd: number | null;
-  /** A message its login's limit refused that the conversation doesn't have: it goes in with the next line. */
-  lost?: NonNullable<Refused["line"]>;
+  /** The refused messages its conversation doesn't have, as looked for when it started: told again. */
+  missing?: string[];
   stderr: string;
   ended: Promise<number>;
 }
@@ -348,14 +331,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     const p = waits.get(session) ?? procs.get(session);
     return p && !p.exited ? p : null;
   };
-  const refusedFile = (launchId: string) => join(ctx.launchDir(launchId), "limit-refused.json");
-  const refusedOf = (launchId: string): Refused | null => {
-    try {
-      return existsSync(refusedFile(launchId)) ? (JSON.parse(readFileSync(refusedFile(launchId), "utf8")) as Refused) : null;
-    } catch {
-      return null;
-    }
-  };
+  /** The messages of turns its sign-in or its login's limit refused, not answered since (the engine's `limit_pause` holds the limit's). */
+  const refusedItems = (launchId: string, p: ClaudeProcess | undefined): string[] => [
+    ...new Set([...(p?.unanswered ?? []), ...(threads?.rootOf(launchId)?.launch?.limit_pause?.items ?? []).map((item) => item.id)]),
+  ];
   /** Its login has no room and nothing runs on it: a process started now has the login boat has now. */
   const spent = (p: ClaudeProcess): boolean => p.failed?.limit === true && !p.turn && p.pending.size === 0 && p.background === 0;
   const write = (p: ClaudeProcess, message: Json): boolean => writeToChild(p.child.stdin, `${JSON.stringify(message)}\n`);
@@ -375,7 +354,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
 
   /** It outlives this Inbox: the next one hears its output again from here (`takeUp`), its cards and steps the same ones. */
   const keepTurn = (p: ClaudeProcess) =>
-    p.child.keep?.(p.lines, { since: p.turn!.since, queued: p.queued, run: p.run, mode: p.mode, taken: p.taken, tookId: p.tookId, tookAt: p.tookAt, sending: p.sending, items: p.items, ...(p.signInTries ? { signInTries: p.signInTries } : {}), ...(p.said ? { said: p.said } : {}), ...(p.begins ? { begins: p.begins } : {}) } satisfies Left);
+    p.child.keep?.(p.lines, { since: p.turn!.since, queued: p.queued, run: p.run, mode: p.mode, taken: p.taken, tookId: p.tookId, tookAt: p.tookAt, sending: p.sending, items: p.items, ...(p.signInTries ? { signInTries: p.signInTries } : {}) } satisfies Left);
   const turnBegins = (p: ClaudeProcess) => {
     if (p.turn) return;
     p.turn = { since: Date.now() };
@@ -526,18 +505,12 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
         }
         const at = Date.now();
         const limit = CLAUDE_PLAN_LIMIT.test(text);
-        if (limit && p.items.length > 0) {
-          const kept = refusedOf(p.launchId);
-          // Refused again as it went on: what the conversation lacks is still the first line.
-          if (p.said || !kept || !p.items.every((id) => kept.items.includes(id))) writeAgentFileAtomic(refusedFile(p.launchId), JSON.stringify({ items: p.items, ...(p.said ? { line: p.said } : {}), ...(p.begins ? { first: true } : {}) } satisfies Refused), 0o600);
-        }
+        if (limit && p.items.length > 0) p.unanswered = p.items;
         turnEnds(p);
         p.failed = { key, text, at, ...(limit ? { limit: true, item: p.items.length > 0 ? p.tookId : null, resets_at: limitEndOf(p.limitEnd, text, at) } : {}) };
       } else {
         delete p.signInTries;
         delete p.unanswered;
-        delete p.begins;
-        if (p.items.length > 0) rmSync(refusedFile(p.launchId), { force: true });
         turnEnds(p);
       }
       p.interrupting = false;
@@ -667,31 +640,29 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const spawnClaude = async (launch: InboxLaunchRecord, session: string, resume: boolean, check = false): Promise<{ ok: true; p: ClaudeProcess } | { ok: false; text: string; later?: true }> => {
     if (!ctx.boat) return { ok: false, text: "boat is not linked. Link it in Settings → Cloud agents, then try again." };
     let child: LaunchChild;
-    let lost: ClaudeProcess["lost"];
+    let missing: string[] | undefined;
+    const was = procs.get(session);
     try {
       const seat = await ctx.boat.open(launch);
-      const refused = resume ? refusedOf(launch.id) : null;
-      if (refused?.line) {
-        const { line, first, begun, ...rest } = refused;
-        const has = (await asks(seat, ["sh", "-c", HAS_MESSAGE, "sh", session, line.uuid, ...line.ids]))?.trim();
-        // Its first message was refused before there was a conversation: it begins with that one. Any other session has
-        // one, wherever it is.
-        if (has === "none" && first && !begun) resume = false;
-        if (has === "out" || !resume) lost = line;
-        if (has === "none" && first) writeAgentFileAtomic(refusedFile(launch.id), JSON.stringify({ ...rest, line, first, ...(begun ? {} : { begun: true }) } satisfies Refused), 0o600);
+      const refused = resume ? refusedItems(launch.id, was) : [];
+      if (refused.length > 0) {
+        // Claude Code itself said there is none: its first message was refused before one was kept.
+        if (NO_CONVERSATION.test(was?.stderr ?? "")) resume = false;
+        const has = resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "").trim().split("\n") : ["ok"];
+        if (has.at(-1) === "ok") missing = refused.filter((id) => !has.includes(id));
       }
       if (check && (await stillRefused(seat))) return { ok: false, text: SIGN_IN_STILL_REFUSED, later: true };
       child = await seat.spawn(claudeBoatArgv(launch, session, resume, seat, ctx.config().model ?? null));
     } catch (error) {
       return { ok: false, text: error instanceof Error ? error.message : String(error), later: true };
     }
-    const was = procs.get(session);
-    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(was?.unanswered ? { unanswered: was.unanswered } : {}), ...(lost ? { lost } : {}), ...(resume ? {} : { begins: true as const }) };
+    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(was?.unanswered ? { unanswered: was.unanswered } : {}), ...(missing?.length ? { missing } : {}) };
     procs.set(session, p);
     follow(p);
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
     const code = await Promise.race([p.ended, Bun.sleep(START_SETTLE_MS).then(() => null)]);
     if (code !== null) {
+      if (resume && NO_CONVERSATION.test(p.stderr) && refusedItems(launch.id, p).length > 0) return spawnClaude(launch, session, true, check);
       const said = p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
       return { ok: false, text: said || `claude exited with code ${code}.` };
     }
@@ -952,20 +923,15 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           note = [note, ctx.boat && (await ctx.boat.beforeTurn(launch))].filter(Boolean).join("\n\n") || null;
           if (p.asleep) continue;
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
-          // Again after a turn its sign-in or its login's limit refused: the agent has the message already, unless `lost`.
+          // After a turn its sign-in or its login's limit refused, the agent has its messages already, unless `missing`: only the others are told.
           const items = turn.items ?? (turn.item ? [turn.item] : []);
-          const had = [...(p.unanswered ?? []), ...(refusedOf(launch.id)?.items ?? [])];
-          const fresh = items.filter((id) => !had.includes(id));
-          const again = fresh.length < items.length;
-          const own = !again ? turn.text : fresh.length > 0 ? (turn.without?.(had) ?? turn.text) : null;
-          const words = [p.lost?.text ?? (again ? RESTART_WORDS : null), own].filter(Boolean).join("\n\n");
+          const had = refusedItems(launch.id, p).filter((id) => items.includes(id) && !p.missing?.includes(id));
+          const words = had.length === 0 ? turn.text : had.length === items.length ? RESTART_WORDS : (turn.without?.(had) ?? turn.text);
           const line = userLine(session, note ? `${note}\n\n${words}` : words);
-          const said = words === RESTART_WORDS ? undefined : { uuid: line.uuid, text: line.message.content[0].text as string, ids: [...(p.lost?.ids ?? []), ...fresh] };
           const sending: Sending = { uuid: line.uuid, line };
           const has = new Promise<void>((resolve) => (p.has = resolve));
           p.sending = sending;
           p.items = items;
-          p.said = said;
           p.queued += 1;
           p.taken += 1;
           p.tookId = turn.item ?? null;
@@ -982,7 +948,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           // What follows an end is heard by then (`follow`).
           await Bun.sleep(0);
           if (p.sending !== sending) {
-            delete p.lost;
+            delete p.missing;
             return "delivered";
           }
           // The next Inbox gives them to it again, and it takes them once (`takeUp`).

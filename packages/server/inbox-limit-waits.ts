@@ -122,7 +122,7 @@ export function createLimitWaits(deps: {
     const pending = launch.limit_pause;
     // A host can take the retry and hit a second limit before the next sweep.
     // Replace the wait only when the entire batch has actually been taken again.
-    if (pending?.phase === "sending" && (!pending.items.some(item => item.id === error.item) || pending.items.some(item => {
+    if (pending?.phase === "sending" && ((!launch.boat && !pending.items.some(item => item.id === error.item)) || pending.items.some(item => {
       const delivery = store.message(item.id)?.delivery;
       return delivery?.session !== session || delivery.at === item.at;
     }))) return false;

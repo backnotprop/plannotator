@@ -565,7 +565,7 @@ test("a message written while Try again starts the process after a limit: both i
 }, 60_000);
 
 for (const answers of [1, 0]) {
-  test(`the conversation is not where it is looked for after a limit (${answers} answers in it): the agent goes on in it all the same`, async () => {
+  test(`the conversation is not where it is looked for after a limit (${answers} answered): the agent goes on in it all the same`, async () => {
     const w = await claudeWorld({ onBoat: true, cleanup: push });
     if (answers === 0) w.set({ limit: { text: LIMIT, keeps: true } });
     const first = w.begin("Fix the build.");
@@ -579,17 +579,58 @@ for (const answers of [1, 0]) {
     const kept = join([...w.boat.machines.values()][0]!.home, ".claude/projects");
     renameSync(kept, `${kept}-elsewhere`);
     w.set({});
-    // A session with no answer is first begun anew, which it refuses; pressed again, or by itself later, it is resumed.
-    await until("answered", async () => {
-      w.look();
-      if ((await runOf(w, first.id))?.state !== "working") await pressTryAgain(w, first.launch!.id).catch(() => {});
-      await Bun.sleep(500);
-      return threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).length > answers;
-    }, 60_000);
+    await pressTryAgain(w, first.launch!.id);
+    await answered(w, first.id, answers + 1);
     await idle(w, first.id);
     expect(timesTold(w, answers ? "And the lint." : "Fix the build.")).toBe(1);
-  }, 90_000);
+    // Resumed, never begun as a new one.
+    expect(startsOn(w, "--session-id")).toHaveLength(1);
+  }, 60_000);
 }
+
+test("a new message while its login's limit is waited for goes in at once, on a new process, and a refused one that was not kept with it", async () => {
+  for (const keeps of [true, false]) {
+    const w = await claudeWorld({ onBoat: true, cleanup: push });
+    w.set({ limit: { text: LIMIT, resetsAt: Math.ceil(Date.now() / 1000) + 3_600, keeps, startedBefore: Date.now() + 60_000 } });
+    const first = w.begin("Fix the build.");
+    await refusedByLimit(w, first.id);
+    w.set({});
+    reply(w, first.id, "And the lint.");
+    await until("taken", () => (w.look(), timesTold(w, "And the lint.") === 1));
+    await idle(w, first.id);
+    expect(inConversation(w, first.id, "Fix the build.")).toBe(1);
+    expect(inConversation(w, first.id, "And the lint.")).toBe(1);
+  }
+}, 60_000);
+
+test("its process ends while its login's limit is waited for: it waits on, and Try again starts it", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ limit: { text: LIMIT, keeps: true } });
+  const first = w.begin("Fix the build.");
+  await refusedByLimit(w, first.id);
+  process.kill(w.stream.starts()[0]!.pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
+  await until("its process ended", () => !w.stream.alive(w.stream.starts()[0]!.pid));
+  for (let i = 0; i < 20; i++) (w.look(), await Bun.sleep(50));
+  expect((await runOf(w, first.id))?.state).toBe("waiting_limit");
+  w.set({});
+  await pressTryAgain(w, first.launch!.id);
+  await answered(w, first.id, 1);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
+
+test("refused seconds after its login's own reset time: that time stays, and it goes on moments later, not the next day", async () => {
+  let ahead = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+  const hour = new Date().getUTCHours();
+  const resetsAt = Math.floor(Date.now() / 1000) - 5;
+  w.set({ limit: { text: `You've hit your session limit · resets ${hour % 12 || 12}${hour < 12 ? "am" : "pm"} (UTC)`, resetsAt, keeps: true } });
+  const first = w.begin("Fix the build.");
+  expect((await refusedByLimit(w, first.id)).limit_wait!.resets_at).toBe(new Date(resetsAt * 1000).toISOString());
+  w.set({});
+  ahead = 40_000;
+  await answered(w, first.id, 1);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
 
 test("refused again after an Inbox restart, and its process ends: it goes on at the second reset too", async () => {
   let ahead = 0;
