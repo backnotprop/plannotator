@@ -268,8 +268,9 @@ test.skipIf(!hasDom)('the grip\'s menu moves an item: Move to bottom, Move up, a
   await click(panel()!.querySelector('[data-sidebar-grip="search"]'));
   expect(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="up"]')!.hasAttribute('data-disabled')).toBe(true);
   await click(document.querySelector('[data-sbc-move-menu="search"] [data-sbc-move="down"]'));
-  const top = [...document.querySelectorAll('.ib-side > .ib-side-item')].map((el) => el.getAttribute('data-sidebar-item'));
-  expect(top).toEqual(['new-message', 'search', 'inbox', 'drafts']);
+  // On a computer both are icons on the heading row, so the panel's order is where the move shows.
+  const order = [...panel()!.querySelectorAll('[data-sidebar-grip]')].map((el) => el.getAttribute('data-sidebar-grip'));
+  expect(order.indexOf('new-message')).toBe(order.indexOf('search') - 1);
 });
 
 test.skipIf(!hasDom)('Start from: a preset applies, says it is pressed, and a change reads Custom; Reset is off at the default; Escape closes and focus goes back', async () => {
@@ -389,7 +390,7 @@ test.skipIf(!hasDom)('Agents is listed in the menu and the panel only while the 
 
 test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and a reload keeps it; showing puts it back', async () => {
   await act(async () => setInboxAgents([]));
-  draw();
+  draw({ projects: PROJECTS as never });
   expect(agentsHeading()).not.toBeNull();
   expect(document.querySelector('[data-agents-add="agent"]')).not.toBeNull();
   await act(async () => openSidebarCustomizer(null));
@@ -404,7 +405,7 @@ test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and 
   // The panel still lists it, switched off: the way back.
   expect(panel()!.querySelector('[data-sidebar-switch="agents"]')!.getAttribute('aria-checked')).toBe('false');
 
-  reload();
+  reload({ projects: PROJECTS as never });
   expect(agentsSection()).toBeNull();
   expect(document.querySelector('.ib-side [data-sidebar-section="projects"]')).not.toBeNull();
 
@@ -457,11 +458,15 @@ const PROJECTS = [{ id: 'prj_a', key: 'alpha-abc123', name: 'alpha', root: '/tmp
 const WITH_BOTH: Partial<SidebarProps> = { pins: STARRED, projects: PROJECTS as never };
 
 test.skipIf(!hasDom)('the panel lists Starred and Projects between Top and Bottom, both on by default, nothing starred included', async () => {
-  draw({ projects: PROJECTS as never });
-  expect(projectsHeading()).not.toBeNull();
+  // Before the first project there is no Projects section, but the panel still lists it.
+  draw();
+  expect(projectsHeading()).toBeNull();
+  expect(projectsBody()).toBeNull();
   await act(async () => openSidebarCustomizer(null));
   const rows = [...panel()!.querySelectorAll('[data-sbc-fixed]')].map((row) => row.getAttribute('data-sbc-fixed'));
   expect(rows).toEqual(['logo', 'starred', 'projects', 'help', 'theme']);
+  draw({ projects: PROJECTS as never });
+  expect(projectsHeading()).not.toBeNull();
   for (const id of ['starred', 'projects']) {
     const row = panel()!.querySelector(`[data-sbc-fixed="${id}"]`)!;
     expect(row.textContent).toBe(id === 'starred' ? 'Starred' : 'Projects');
@@ -480,6 +485,8 @@ function headingNamed(name: string): HTMLButtonElement {
 
 test.skipIf(!hasDom)('with the coordinator switch on, Folders and Projects are two names, and each heading folds its own section only', async () => {
   setCoordinatorsForTest(true, []);
+  draw();
+  expect(projectsHeading()).toBeNull();
   draw({ projects: PROJECTS as never });
   const open = () => ['Folders', 'Coordinators'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
   const bodyOf = (name: string) => document.getElementById(headingNamed(name).getAttribute('aria-controls')!)!;

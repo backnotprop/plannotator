@@ -20,24 +20,22 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { resetComposerState } = (hasDom ? await import('./fullScreenComposer') : {}) as typeof import('./fullScreenComposer');
 const { getShortcutPlatform } = (hasDom ? await import('@plannotator/ui/shortcuts') : {}) as typeof import('@plannotator/ui/shortcuts');
 
-setDefaultTimeout(30_000);
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const VIEW_COOKIE = 'plannotator-inbox-file-view';
 
 type World = { project: string; openIn: { thread: string; ids: Record<string, string> } };
@@ -68,12 +66,13 @@ function loopback(path: string, method = 'GET', body?: string | Buffer, headers:
   });
 }
 
-const TESTS = 15;
+const TESTS = 16;
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000020000000308060000009d74c6e10000000d49444154789c636060000000040001f61738550000000049454e44ae426082', 'hex');
 const image = (name: string) => new File([PNG], name, { type: 'image/png' });
 
 /** The window's upload (api.ts uploadFile): an XMLHttpRequest, carried over loopback with the file's bytes. */
+let uploadsHeld: Promise<void> | null = null;
 class LoopbackXhr {
   status = 0;
   responseText = '';
@@ -94,6 +93,7 @@ class LoopbackXhr {
   send(file: Blob) {
     void (async () => {
       const bytes = Buffer.from(await file.arrayBuffer());
+      await uploadsHeld;
       const answer = await loopback(this.path, 'POST', bytes, { 'Content-Type': 'application/octet-stream' });
       if (this.aborted) return;
       this.upload.onprogress?.({ loaded: bytes.length, total: bytes.length, lengthComputable: true });
@@ -569,6 +569,29 @@ test.skipIf(!hasDom)('the reply’s paperclip: not on the Comment tab, first in 
   expect(host!.querySelector('[data-attachment-pane][data-full-view]')).not.toBeNull();
   const model = JSON.parse((await loopback(`/api/inbox/threads/${world.openIn.thread}`)).text) as { thread: { messages: { attachments?: { name: string }[] }[] } };
   expect(model.thread.messages.at(-1)!.attachments?.map((a) => a.name)).toEqual(['footer-375.png']);
+});
+
+test.skipIf(!hasDom)('a file still uploading is something to send from the card: card and box are empty in the press, and the reply leaves with the file', async () => {
+  let release!: () => void;
+  uploadsHeld = new Promise((done) => (release = done));
+  try {
+    await renderFull('shot.png');
+    await click(radio('reply'));
+    choose(clip()!, [image('footer-375.png')]);
+    await until(() => tiles(cardFiles()).length === 1, 'the chosen file in the card');
+    await click(card()!.querySelector<HTMLButtonElement>('[data-fcomp-send]')!);
+    expect(tiles(cardFiles())).toHaveLength(0);
+    // The thread's box behind is off the screen while its Send is out.
+    expect(threadBox()?.closest('[hidden]') == null).toBe(false);
+    expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(0);
+    release();
+    await until(() => card()?.querySelector('[data-fcomp-sent]') != null, 'the Sent line');
+    const replies = posted.filter((p) => p.path.endsWith('/reply'));
+    expect(replies.map((r) => (r.body.uploads as string[]).length)).toEqual([1]);
+  } finally {
+    release();
+    uploadsHeld = null;
+  }
 });
 
 test.skipIf(!hasDom)('a paste and a drop on the card attach to the reply as on the reply box; a file in the box shows in the card; × takes it from both; files alone make the pill a draft', async () => {

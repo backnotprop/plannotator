@@ -23,5 +23,5 @@ export interface ThreadReaskAllView {
 }
 
 export function postReaskAll(threadId: string, batchId: string): Promise<ThreadReaskAllView> {
-  return apiPost<ThreadReaskAllView>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/reask`), { batch_id: batchId });
+  return apiPost<ThreadReaskAllView>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/reask`), { batch_id: batchId }, { resend: true });
 }

@@ -1,3 +1,4 @@
+import { MANAGED_SETTING_WORDS } from '@plannotator/core/managed-settings';
 import type { UpdateCheckSetting } from '../hooks/useUpdateCheckSetting';
 import { cookieHostDescription, type CookieHostSetting } from '../hooks/useCookieHostSetting';
 import type { PackageChangesSetting } from '../hooks/usePackageChangesSetting';
@@ -99,6 +100,7 @@ import { CLASSIC_REVIEW_SETTINGS_CONTROLS } from './settings/reviewSettingsContr
 import { SEM_DIFF_OPINION_SETTINGS_ROUTE } from './settings/PowerUpSettings';
 import { REVIEW_SETTINGS_TAB_LABEL } from './settings/reviewSettingsWords';
 import { isImeCompositionKey } from '../utils/commentSubmitKey';
+import { getCopyShimmerOffered } from '../utils/copyShimmer';
 
 // Kept for hosts that imported them from here; Settings → Reviews owns them now.
 export { TOKEN_HOVER_TRIGGER_OPTIONS, TOKEN_HOVER_DELAY_OPTIONS, type TokenHoverDelayOption } from './settings/reviewSettingsWords';
@@ -712,6 +714,9 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
   const vimModeEnabled = useConfigValue('vimModeEnabled');
   const enterSavesComment = useConfigValue('enterSavesComment');
   const hideRepoOwner = useConfigValue('hideRepoOwner');
+  const copyShimmer = useConfigValue('copyShimmer');
+  // The switch only where the host plays the shimmer (not the share portal): elsewhere it would do nothing.
+  const copyShimmerOffered = getCopyShimmerOffered();
   const vimHudEnabled = useConfigValue('vimHudEnabled');
   const vimHudKeyPanelEnabled = useConfigValue('vimHudKeyPanelEnabled');
   const [identity, setIdentity] = useState('');
@@ -1197,6 +1202,23 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                       </>
                     )}
 
+                    {/* Copy shimmer (utils/copyShimmer): code review has no
+                        Display tab, so the switch plan review keeps in Display
+                        is here. One cookie for every surface. */}
+                    {mode === 'review' && copyShimmerOffered && (
+                      <>
+                        <div className="border-t border-border" />
+                        <div data-copy-shimmer-setting="true">
+                          <ToggleSwitch
+                            checked={copyShimmer}
+                            onChange={(v) => configStore.set('copyShimmer', v)}
+                            label="Copy shimmer"
+                            description="A band of light crosses the highlight when you copy."
+                          />
+                        </div>
+                      </>
+                    )}
+
                     {/* Update notices: on by default. Writes updateCheck to
                         ~/.plannotator/config.json; off makes no request to GitHub. */}
                     {updateCheckSetting && (
@@ -1209,7 +1231,7 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                           label="Tell me when a new version is out"
                           description={
                             updateCheckSetting.env !== undefined
-                              ? 'Set by PLANNOTATOR_UPDATE_CHECK in your environment.'
+                              ? configStore.peek('managedOffline') === true ? MANAGED_SETTING_WORDS.locked : 'Set by PLANNOTATOR_UPDATE_CHECK in your environment.'
                               : 'This computer asks GitHub every few minutes, never your browser. Off makes no request at all.'
                           }
                         />
@@ -1229,7 +1251,7 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                           label="Keep Plannotator up to date"
                           description={
                             autoUpdateSetting.env !== undefined
-                              ? 'Set by PLANNOTATOR_AUTO_UPDATE in your environment.'
+                              ? configStore.peek('managedOffline') === true ? MANAGED_SETTING_WORDS.locked : 'Set by PLANNOTATOR_AUTO_UPDATE in your environment.'
                               : !updateChecksOn
                                 ? 'Needs update checks (above).'
                                 : 'Installs new releases in the background, at most once a day, never while another review is open.'
@@ -1753,6 +1775,38 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                     </div>
 
                     <div className="border-t border-border" />
+
+                    {/* Copy shimmer (utils/copyShimmer): on by default, cookie-only; not where the host has no shimmer (the share portal) */}
+                    {copyShimmerOffered && (
+                      <>
+                        <div className="flex items-center justify-between" data-copy-shimmer-setting>
+                          <div>
+                            <div className="text-sm font-medium">Copy shimmer</div>
+                            <div className="text-xs text-muted-foreground">
+                              A band of light crosses the highlight when you copy
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-label="Copy shimmer"
+                            aria-checked={copyShimmer}
+                            onClick={() => configStore.set('copyShimmer', !copyShimmer)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                              copyShimmer ? 'bg-primary' : 'bg-muted'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                                copyShimmer ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="border-t border-border" />
+                      </>
+                    )}
 
                     {/* Tater Mode */}
                     <div className="flex items-center justify-between">

@@ -33,6 +33,7 @@ afterEach(async () => {
   root = null;
   host?.remove();
   host = null;
+  catalog.resetSkillCatalogDeferFetch();
   catalog.resetSkillCatalogTransport();
   catalog.resetSkillCatalogCache();
 });
@@ -58,5 +59,41 @@ describe.if(hasDom)('reloadSkillCatalog', () => {
     await act(async () => catalog.reloadSkillCatalog());
     await act(async () => {});
     expect(painted).toEqual(['review-curate']);
+  });
+
+  test('with deferSkillCatalogFetch on, mount and thread-switch reloads do not fetch until / or $ is typed', async () => {
+    let fetches = 0;
+    let served = [skill('review-curate')];
+    catalog.setSkillCatalogDeferFetch(true);
+    catalog.setSkillCatalogTransport(async () => {
+      fetches++;
+      return served;
+    });
+    catalog.resetSkillCatalogCache();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    // Mounting with plain text and switching thread scopes triggers zero fetches.
+    await act(async () => root!.render(<Composer text="" />));
+    await act(async () => {});
+    expect(fetches).toBe(0);
+
+    await act(async () => catalog.reloadSkillCatalog());
+    await act(async () => {});
+    expect(fetches).toBe(0);
+
+    // Typing `/` fetches on demand and paints the referenced skill.
+    await act(async () => root!.render(<Composer text="/review-curate please" />));
+    await act(async () => {});
+    expect(fetches).toBe(1);
+    expect(painted).toEqual(['review-curate']);
+
+    // Reloading while `/` is in the field refreshes immediately.
+    served = [];
+    await act(async () => catalog.reloadSkillCatalog());
+    await act(async () => {});
+    expect(fetches).toBe(2);
+    expect(painted).toEqual([]);
   });
 });

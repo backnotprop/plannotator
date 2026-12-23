@@ -60,6 +60,7 @@ export const ImageAnnotator: React.FC<ImageAnnotatorProps> = ({
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState(initialName);
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const loadWait = useRef<((img: HTMLImageElement | null) => void) | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   // Reset state when dialog opens
@@ -125,14 +126,26 @@ export const ImageAnnotator: React.FC<ImageAnnotatorProps> = ({
 
   const handleImageLoad = useCallback((img: HTMLImageElement) => {
     imageRef.current = img;
+    loadWait.current?.(img);
+    loadWait.current = null;
   }, []);
+
+  /** The picture once it is drawn; null when it cannot load. */
+  const whenLoaded = () =>
+    new Promise<HTMLImageElement | null>((resolve) => {
+      loadWait.current = resolve;
+      const probe = new Image();
+      probe.onerror = () => resolve(null);
+      probe.src = imageSrc;
+    });
 
   const handleAccept = async () => {
     if (saving) return;
     setSaving(true);
 
     try {
-      const img = imageRef.current;
+      // Drawn on before the picture came (a linked computer's, a slow line): wait for it, never drop the drawing.
+      const img = imageRef.current ?? (state.strokes.length > 0 ? await whenLoaded() : null);
       if (!img) {
         onClose();
         return;

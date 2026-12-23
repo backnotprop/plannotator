@@ -3,11 +3,11 @@
  * I skip a message but add a note, that note needs to go to the reply"). The
  * person writes the note and presses Send right away, before the window's
  * copy of the thread has caught up with the saved picks: the reply must still
- * carry the note under "Answers to your questions". Skip on a card closes it
- * at once (a Stopped question goes as a reply of its own; another is told with
- * the next Send), so the note is written before Skip and goes with it; the
- * closed card takes no more words. Cases: a note plus Skip, on a Stopped card
- * and on another; a note alone with the default (Keep open, approval "inbox-explicit-skip");
+ * carry the note under "Answers to your questions". Skip on a card closes the
+ * question at once and wakes no one; a note, before or after, makes it a draft
+ * the Send carries. A Stopped question goes as a reply of its own, note and
+ * all. Cases: a note with Skip, on a Stopped card and on another; a note alone
+ * with the default (Keep open, approval "inbox-explicit-skip");
  * a note alone with Skip them. The window
  * over a REAL Inbox (tests/helpers/inbox-dom-server.ts).
  *
@@ -19,13 +19,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string; stopped: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -57,7 +56,7 @@ type ThreadModel = {
 };
 const readThread = async (id: string) => JSON.parse((await loopback(`/api/inbox/threads/${id}`)).text) as ThreadModel;
 
-const TESTS = 7;
+const TESTS = 9;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -246,45 +245,61 @@ test.skipIf(!hasDom)('a note, then Skip on a Stopped card while the note is stil
   await closedWithNote(() => cards(el())[0]!, 'Ask me after the design review');
 }, 20_000);
 
-test.skipIf(!hasDom)('a note, then Skip on a card: no one is woken, and the next Send to that session carries the skip and the note', async () => {
+const asked = async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!;
+const mine = async () => (await readThread(world.waiting)).thread.messages.filter((m) => m.author.kind === 'person');
+async function openWaiting() {
   current = await renderApp(`#thread=${world.waiting}`);
   await until(() => cards(el()).length === 1, 'the question');
+}
+
+test.skipIf(!hasDom)('a note, then Skip on a card while the note is still saving: both wait for the Send, and go with it', async () => {
+  await openWaiting();
   note(cards(el())[0]!, 'Ask me next week');
   act(() => button(cards(el())[0]!, 'Skip').click());
-  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the skip saved');
-  await closedWithNote(() => cards(el())[0]!, 'Ask me next week');
-  const mine = async () => (await readThread(world.waiting)).thread.messages.filter((m) => m.author.kind === 'person');
+  await until(async () => (await asked()).answer?.skipped === true, 'the skip saved');
+  expect(await asked()).toMatchObject({ state: 'picked', answer: { skipped: true, note: 'Ask me next week' } });
   expect(await mine()).toHaveLength(0);
-  act(() => button(el(), 'Reply').click());
-  await settle();
-  const box = [...el().querySelectorAll('textarea')].find((t) => !t.closest('fieldset[data-question-key]')) as HTMLTextAreaElement;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Back on Monday.');
-    box.dispatchEvent(new Event('input', { bubbles: true }));
-  });
   act(() => sendButton(el()).click());
   await until(async () => (await mine()).length === 1, 'the reply');
-  const body = (await mine())[0]!.body;
-  expect(body).toContain('Back on Monday.');
-  expect(body).toContain('Skipped\nNote: Ask me next week');
+  expect((await mine())[0]!.body).toContain('Skipped\nNote: Ask me next week');
 }, 20_000);
 
-test.skipIf(!hasDom)('a note, Skip on the card, then its Undo: the question is open to answer again and the note is still there', async () => {
-  current = await renderApp(`#thread=${world.waiting}`);
-  await until(() => cards(el()).length === 1, 'the question');
+test.skipIf(!hasDom)('Skip, then Add note on the same card: no one is woken by the Skip, and the Send carries the skip and the note', async () => {
+  await openWaiting();
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await asked()).state === 'sent', 'the skip saved');
+  expect(await mine()).toHaveLength(0);
+  note(cards(el())[0]!, 'Ask me next week');
+  await until(async () => (await asked()).answer?.note === 'Ask me next week', 'the note saved');
+  expect(await asked()).toMatchObject({ state: 'picked', answer: { skipped: true } });
+  // Until its Send it reads as skipped, never as a pick: on its card and in the draft's line.
+  await until(() => /^Skipped .* · in your draft$/.test(el().querySelector('[data-question-host-footer]')?.textContent ?? ''), 'the card says Skipped');
+  await until(() => el().querySelector('[data-draft-words]')?.textContent === '1 skipped', 'the draft says 1 skipped');
+  act(() => sendButton(el()).click());
+  await until(async () => (await mine()).length === 1, 'the reply');
+  expect((await mine())[0]!.body).toContain('Skipped\nNote: Ask me next week');
+  expect(await asked()).toMatchObject({ state: 'sent', answer: { skipped: true, note: 'Ask me next week' } });
+}, 20_000);
+
+test.skipIf(!hasDom)('Skip, then a choice on the same card: the pick takes its place', async () => {
+  await openWaiting();
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await asked()).state === 'sent', 'the skip saved');
+  act(() => (cards(el())[0]!.querySelector('[data-question-option] input') as HTMLInputElement).click());
+  await until(async () => (await asked()).state === 'picked', 'the pick saved');
+  expect((await asked()).answer?.skipped).toBeUndefined();
+}, 20_000);
+
+test.skipIf(!hasDom)('Skip and Unskip: the question is open again, with the note written before', async () => {
+  await openWaiting();
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await asked()).state === 'sent', 'the skip saved');
+  act(() => button(cards(el())[0]!, 'Unskip').click());
+  await until(async () => (await asked()).state === 'open', 'the skip taken back');
   note(cards(el())[0]!, 'Ask me next week');
   act(() => button(cards(el())[0]!, 'Skip').click());
-  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the skip saved');
-  await closedWithNote(() => cards(el())[0]!, 'Ask me next week');
-  act(() => button(cards(el())[0]!, 'Undo').click());
-  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state !== 'sent', 'the skip taken back');
-  const q = (await readThread(world.waiting)).thread.messages[0]!.questions![0]!;
-  expect(q.answer?.skipped).toBeUndefined();
-  expect(q.answer?.note).toBe('Ask me next week');
-  await until(() => [...cards(el())[0]!.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Skip'), 'the card open again');
-  const text = cards(el())[0]!.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
-  expect(text.value).toBe('Ask me next week');
-  expect(text.disabled).toBe(false);
+  act(() => button(cards(el())[0]!, 'Unskip').click());
+  await until(async () => { const q = await asked(); return !q.answer?.skipped && q.answer?.note === 'Ask me next week'; }, 'the note kept');
 }, 20_000);
 
 test.skipIf(!hasDom)('a note alone in the reply box flow, the default (Keep open): the note goes with the Send, the other question stays open', async () => {

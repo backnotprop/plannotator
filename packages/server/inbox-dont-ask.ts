@@ -44,6 +44,8 @@ import {
   inboxDontAskLine,
   inboxRuleLine,
 } from "@plannotator/shared/inbox/dont-ask";
+import { inboxRuleSavedNote, type InboxRuleNoteKind } from "@plannotator/shared/inbox/dont-ask";
+import { rulesOfConfig, ruleUnits } from "./inbox-rules-shared";
 import { inboxRuleAsKind, inboxRuleForCoordinators } from "@plannotator/shared/inbox/connection";
 import { inboxRulesModel } from "./inbox-rules";
 import { inboxMcpTierOf, type InboxMcpClient } from "./inbox-mcp-instructions";
@@ -255,7 +257,19 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
    * The agent's `add_rule`: a new line, a changed one (`replaces`) or one taken out (`replaces` with an empty `rule`).
    * `question`: the card whose request it answered, if any.
    */
-  async function addByAgent(input: { rule: string; for?: "everyone" | "coordinators"; reply_to?: string; replaces?: string; agent_session?: string; agent_host?: string }): Promise<{ text: string; question: string | null }> {
+  /** The notes each session already had (inboxRuleSavedNote): each at most once a session. */
+  const notesTold = new Map<string, Set<InboxRuleNoteKind>>();
+  /** Its nudge to keep rules short, read from the list that holds it now (inboxRuleSavedNote). Nothing is ever dropped. */
+  const savedNote = (text: string, session: string): string | null => {
+    const slots = rulesOfConfig(deps.loadConfig());
+    const list = [slots.shared, ...Object.values(slots.runtimes)].map(ruleUnits).find((units) => units.includes(text)) ?? [text];
+    const told = notesTold.get(session) ?? new Set<InboxRuleNoteKind>();
+    const note = inboxRuleSavedNote(text, list, told);
+    if (note) notesTold.set(session, told.add(note.kind));
+    return note?.text ?? null;
+  };
+
+  async function addByAgent(input: { rule: string; for?: "everyone" | "coordinators"; reply_to?: string; replaces?: string; agent_session?: string; agent_host?: string }): Promise<{ text: string; question: string | null; note?: string | null }> {
     const said = inboxRuleLine(input.rule ?? "");
     const replaces = typeof input.replaces === "string" && input.replaces.trim() !== "" ? inboxRuleLine(input.replaces) : null;
     if (said === "" && replaces === null) throw new InboxError("validation_error", NO_RULE, { field: "rule" });
@@ -283,7 +297,8 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
         // The record as it is now (a press may have landed meanwhile): the line is in, so the card says so.
         const latest = store.questionRecord(open.record.id)?.dont_ask ?? open.record.dont_ask!;
         store.setDontAsk(open.record.message_id, open.record.key, { ...latest, rule: { text, by: "agent", at, slots } });
-        return { text, question: open.record.id };
+        const note = savedNote(text, session);
+        return { text, question: open.record.id, ...(note ? { note } : {}) };
       });
     }
     if (isInboxCloudHost(input.agent_host?.trim())) throw new InboxError("not_allowed", INBOX_ADD_RULE_REFUSED);
@@ -294,10 +309,11 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       if (text === replaces) throw new InboxError("validation_error", INBOX_ADD_RULE_ALREADY, { field: "rule" });
       if ((await editRule(replaces, text, saver)).length === 0) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SUCH_RULE, { field: "replaces" });
     }
-    return { text, question: null };
+    const note = text === "" ? null : savedNote(text, session);
+    return { text, question: null, ...(note ? { note } : {}) };
   }
 
-  return { route, press, addByAgent };
+  return { route, press, addByAgent, addRule: (text: string) => addRule(text, null) };
 }
 
 export type InboxDontAskSetup = ReturnType<typeof createInboxDontAsk>;
@@ -349,7 +365,7 @@ export function registerInboxAddRuleTool(server: McpServer, context: InboxAddRul
         if (!context.dontAsk) throw new InboxError("not_allowed", INBOX_ADD_RULE_REFUSED);
         const added = await context.dontAsk.addByAgent(input);
         if (added.text === "") return okComplete(`Removed from the person's rules: ${inboxRuleLine(input.replaces ?? "")}`, { rule: null, question: null });
-        return okComplete(`Saved to the person's rules: ${added.text}`, { rule: added.text, question: added.question });
+        return okComplete(`Saved to the person's rules: ${added.text}${added.note ? `\n${added.note}` : ""}`, { rule: added.text, question: added.question });
       }),
   );
 }

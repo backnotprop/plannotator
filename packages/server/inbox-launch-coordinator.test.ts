@@ -28,6 +28,8 @@ import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createInboxLaunch } from "./inbox-launch";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -173,6 +175,13 @@ test("closing a finished agent whose host could not stop it says so, and the lau
   expect(launch.threadRun(thread.id)).toEqual({ run: null });
   delete fake.faults.stopFails;
   expect(await launch.stopSession("session-f1")).toMatchObject({ state: "stopped", stopped_by_person: false });
+});
+
+test("closing an agent its host ended answers with the agent's own exit code (143 on SIGTERM): closed, never close_failed", async () => {
+  const { fake, launch, thread } = await started({ reportsEnd: true });
+  fake.faults.stopExit = 143;
+  expect(await launch.stopSession("session-f1")).toMatchObject({ state: "stopped", stopped_by_person: false });
+  expect(launch.threadRun(thread.id)!.run).toMatchObject({ state: "stopped" });
 });
 
 test("the person's own Stop still reads as theirs, a coordinator's stop after it too; Try again refuses a launch that did not fail", async () => {

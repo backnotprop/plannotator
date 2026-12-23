@@ -42,10 +42,13 @@ import {
   inboxAskBridgeBase,
   parseInboxAskWaits,
   INBOX_BRIDGE_EVENT_PATH,
+  INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_POLL_PATH,
+  INBOX_BRIDGE_STEPS_EVENT,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
   INBOX_RULES_CHANGED_POLL_FIELD,
+  INBOX_CONTEXT_SINCE_POLL_FIELD,
   INBOX_RUNS_ON_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
@@ -67,6 +70,7 @@ import {
   inboxWakeTogetherText,
   mcpAnswerOfResponse,
   parseInboxBridgeCommands,
+  parseInboxStepsWanted,
   parseInboxRegistry,
   parseInboxToolList,
   type InboxRegistryView,
@@ -482,6 +486,8 @@ export function inboxOpenedText(url: string, note?: string): string {
 export interface InboxWakeTarget {
   /** A turn runs, a prompt waits, or the session cannot take a turn now. */
   isBusy(): boolean | Promise<boolean>;
+  /** When its context last started fresh (INBOX_CONTEXT_SINCE_POLL_FIELD); absent: the host cannot say. */
+  contextSince?(): string | null;
   /** Put the wake text into the session as a turn; resolves once it entered, rejects when it could not. */
   deliver(text: string, command: InboxReplyCommand): Promise<void>;
   /**
@@ -581,6 +587,15 @@ export interface InboxLoadedPluginReport {
  * the claim back instead of reporting the reply lost, so it waits and a later
  * wake of the session delivers it.
  */
+/** A tool call's input as a step needs it: its text fields, cut short (the command whole). */
+export function inboxStepInput(input: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (input && typeof input === "object") for (const [key, value] of Object.entries(input)) if (typeof value === "string") out[key] = value.slice(0, key === "command" ? 65_536 : 500);
+  return out;
+}
+
+type InboxQueuedStep = { event: object } | { kind: string; text: string; as: (text: string) => object };
+
 export class InboxDeliverLater extends Error {
   readonly deliverLater = true;
 }
@@ -639,6 +654,10 @@ export class InboxWake {
   /** When `blocked` last changed (INBOX_BLOCKED_AT_FIELD): this link's start until the first change. */
   private blockedAt = Date.now();
   private off = false;
+  /** A window shows a thread this session is the agent of, as the last poll answer said (`steps_wanted`). */
+  private stepsWanted = false;
+  private stepQueue: InboxQueuedStep[] = [];
+  private stepSending = false;
 
   constructor(
     private readonly connection: InboxAgentConnection,
@@ -714,6 +733,7 @@ export class InboxWake {
 
   private async tick(): Promise<void> {
     if (this.disposed) return;
+    void this.sendSteps();
     // While a reply waits the session is asked every tick (idle for two ticks
     // in a row, then it goes in); otherwise every few seconds, for the
     // Inbox's live sessions ("idle" or "working").
@@ -774,6 +794,12 @@ export class InboxWake {
         .bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "state", busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: steerable, ...inboxBlockedField(this.blocked, this.blockedAt) })
         .catch(() => null);
     }
+  }
+
+  /** The turn's last words (never a stopped turn's): the Inbox posts them in the thread whose item began the turn, if nothing was said there. */
+  turnWords(text: string): void {
+    if (!this.leader || this.disposed || !text.trim()) return;
+    void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: INBOX_BRIDGE_WORDS_EVENT, text }).catch(() => null);
   }
 
   /**
@@ -909,6 +935,8 @@ export class InboxWake {
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
         // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
         [INBOX_RULES_CHANGED_POLL_FIELD]: true,
+        // When its context last started fresh: a coordinator is given its rules again after it (inbox-rules-told.ts).
+        ...(this.target.contextSince?.() ? { [INBOX_CONTEXT_SINCE_POLL_FIELD]: this.target.contextSince() } : {}),
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,
@@ -919,9 +947,48 @@ export class InboxWake {
       },
       signal,
     );
+    this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text);
     if (!response || response.status !== 200) return null;
     if (this.target.ask && parseInboxAskWaits(response.text)) this.startAsk();
     return parseInboxBridgeCommands(response.text);
+  }
+
+  get wantsSteps(): boolean {
+    return this.stepsWanted && this.leader && !this.disposed;
+  }
+
+  /** One of its own events, in the shape the Inbox's feed for its host reads (inbox-run-steps-feed.ts): sent at once. */
+  step(event: object): void {
+    if (!this.wantsSteps) return void (this.stepQueue = []);
+    this.stepQueue.push({ event });
+    void this.sendSteps();
+  }
+
+  /** Thinking or writing: deltas of one `kind` in a row go as one event, `as(text)`, at the next tick. */
+  words(kind: string, text: string, as: (text: string) => object): void {
+    if (!this.wantsSteps) return void (this.stepQueue = []);
+    const last = this.stepQueue[this.stepQueue.length - 1];
+    if (last && "kind" in last && last.kind === kind) last.text += text;
+    else this.stepQueue.push({ kind, text, as });
+  }
+
+  private async sendSteps(): Promise<void> {
+    if (!this.wantsSteps) this.stepQueue = [];
+    if (this.stepSending || this.stepQueue.length === 0) return;
+    this.stepSending = true;
+    const queued = this.stepQueue;
+    this.stepQueue = [];
+    let taken = false;
+    try {
+      const events = queued.map((one) => ("event" in one ? one.event : one.as(one.text)));
+      const sent = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: INBOX_BRIDGE_STEPS_EVENT, events });
+      taken = !!sent && sent.status === 200;
+    } finally {
+      this.stepSending = false;
+      // Kept in order for the next tick: a restarting Inbox must not lose a turn's end.
+      if (!taken) this.stepQueue = [...queued, ...this.stepQueue];
+    }
+    if (taken && this.stepQueue.some((one) => "event" in one)) void this.sendSteps();
   }
 
   private async poll(): Promise<void> {

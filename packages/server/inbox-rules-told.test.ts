@@ -15,6 +15,8 @@ import { loadConfig } from "@plannotator/shared/config";
 import { inboxCloudWakeText, INBOX_CLOUD_TEXT_MAX } from "@plannotator/core/inbox-cloud";
 import { createRulesTold } from "./inbox-rules-told";
 import { withRulesChanged } from "./inbox-dont-ask";
+import { COORDINATOR_RULES_AGAIN_MS } from "./inbox-rules-told";
+import { COORDINATOR_RULES_OVER_LINE } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { inboxNoteRules } from "./inbox-agent-notes";
 import { resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 
@@ -227,18 +229,134 @@ describe("rules only for coordinators", () => {
   const ONLY = "Only for coordinators: Never code yourself.";
   const coordinators = (w: ReturnType<typeof world>, now: Set<string>) => createRulesTold(() => w.config, { file: w.file, coordinating: (session) => now.has(session) });
 
-  test("only a session that coordinates now is told them; one that stops is told its rules without them, the same item handed out again too", () => {
-    const w = world({ shared: `Be brief.\n${ONLY}` });
+  const HEAD = "[The person's rules for you as their coordinator. Follow them while you coordinate.]";
+  /** A world whose clock the test moves, with who coordinates now. */
+  const setup = (rules: string) => {
+    const w = world({ shared: rules });
     const now = new Set<string>();
-    const told = coordinators(w, now);
+    let clock = Date.parse("2026-12-16T09:00:00Z");
+    const open = () => createRulesTold(() => w.config, { file: w.file, now: () => new Date(clock).toISOString(), coordinating: (session) => now.has(session) });
+    return { w, now, open, told: open(), later: (ms: number) => (clock += ms) };
+  };
+
+  test("given once as it becomes one, without the marking words; never again under each wake; one that stops hears they no longer apply", () => {
+    const { now, told } = setup(`Be brief.\n${ONLY}\nOnly for coordinators: Use boat.`);
     for (const session of ["ses-a", "ses-b"]) told.seen(session, "codex");
     expect([told.paragraph("ses-a", null, null), told.paragraph("ses-b", null, null)]).toEqual(["", ""]);
     now.add("ses-a");
-    expect(told.paragraph("ses-a", null, "msg_1")).toBe(changed(`Be brief.\n${ONLY}`));
+    const given = `${HEAD}\nNever code yourself.\nUse boat.`;
+    expect(told.paragraph("ses-a", null, "msg_1")).toBe(given);
+    // The same item handed out again carries it again; the next ones nothing.
+    expect(told.paragraph("ses-a", null, "msg_1")).toBe(given);
+    for (const item of ["msg_2", "msg_3", null]) expect(told.paragraph("ses-a", null, item)).toBe("");
     expect(told.paragraph("ses-b", null, null)).toBe("");
     now.delete("ses-a");
-    expect(told.paragraph("ses-a", null, "msg_1")).toBe(changed("Be brief."));
+    expect(told.paragraph("ses-a", null, "msg_4")).toBe(COORDINATOR_RULES_OVER_LINE);
     expect(told.paragraph("ses-a", null, null)).toBe("");
+  });
+
+  test("a change brings only what changed; a restart of the Inbox gives nothing again", () => {
+    const { w, now, told, open } = setup(`Be brief.\n${ONLY}\nOnly for coordinators: Use boat.`);
+    now.add("ses-a");
+    told.seen("ses-a", "claude-code");
+    expect(told.paragraph("ses-a", null, null)).toStartWith(HEAD);
+    w.set(`Be brief.\n${ONLY}\nOnly for coordinators: Use boat for drawing.\nOnly for coordinators: Two agents at most.`);
+    expect(told.paragraph("ses-a", null, null)).toBe("[The person's rules for you as their coordinator changed.]\nNew: Use boat for drawing.\nNew: Two agents at most.\nNo longer: Use boat.");
+    expect(open().paragraph("ses-a", null, null)).toBe("");
+  });
+
+  test("given again once its context starts fresh (a compaction, a restart, a resume), not before", () => {
+    const { now, told } = setup(ONLY);
+    now.add("ses-a");
+    told.seen("ses-a", "claude-code", true, "2026-12-16T08:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe(`${HEAD}\nNever code yourself.`);
+    told.seen("ses-a", "claude-code", true, "2026-12-16T08:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    told.seen("ses-a", "claude-code", true, "2026-12-16T10:00:00.000Z");
+    expect(told.paragraph("ses-a", null, "msg_9")).toBe(`${HEAD}\nNever code yourself.`);
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    // A restart whose clock went back says an earlier start: still a fresh context.
+    told.seen("ses-a", "claude-code", true, "2026-12-16T07:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe(`${HEAD}\nNever code yourself.`);
+  });
+
+  test("a clock that went back since they were given: given again", () => {
+    const { now, told, later } = setup(ONLY);
+    now.add("ses-codex");
+    told.seen("ses-codex", "codex");
+    expect(told.paragraph("ses-codex", "codex", null)).toStartWith(HEAD);
+    later(-3_600_000);
+    expect(told.paragraph("ses-codex", "codex", null)).toStartWith(HEAD);
+    expect(told.paragraph("ses-codex", "codex", null)).toBe("");
+  });
+
+  test("one moved to everyone's rules is not said to be gone", () => {
+    const { w, now, told } = setup(`Be brief.\n${ONLY}\nOnly for coordinators: Use boat.`);
+    now.add("ses-a");
+    told.seen("ses-a", "claude-code");
+    expect(told.paragraph("ses-a", null, null)).toStartWith(HEAD);
+    w.set(`Be brief.\nUse boat.\n${ONLY}`);
+    const next = told.paragraph("ses-a", null, null);
+    expect(next).toContain("Use boat.");
+    expect(next).not.toContain("No longer");
+    // Moved back: new for coordinators again.
+    w.set(`Be brief.\n${ONLY}\nOnly for coordinators: Use boat.`);
+    expect(told.paragraph("ses-a", null, null)).toContain("New: Use boat.");
+  });
+
+  test("an agent that never says when its context started fresh is given them again only after hours; a cloud run each time", () => {
+    const { now, told, later } = setup(ONLY);
+    now.add("ses-codex");
+    told.seen("ses-codex", "codex");
+    expect(told.paragraph("ses-codex", "codex", null)).toStartWith(HEAD);
+    later(COORDINATOR_RULES_AGAIN_MS - 60_000);
+    expect(told.paragraph("ses-codex", "codex", null)).toBe("");
+    later(60_000);
+    expect(told.paragraph("ses-codex", "codex", null)).toStartWith(HEAD);
+    now.add("cloud_1");
+    expect(told.wake("cloud_1")).toBe(`${HEAD}\nNever code yourself.`);
+    expect(told.wake("cloud_1")).toBe(`${HEAD}\nNever code yourself.`);
+  });
+
+  test("its setup page goes with them: once, again when it changed or its context started fresh, never under every wake", () => {
+    const w = world({ shared: ONLY });
+    const now = new Set(["ses-a"]);
+    let setup = "[You look after these projects only: ledger.]";
+    const told = createRulesTold(() => w.config, { file: w.file, coordinating: (session) => now.has(session), coordinatorSetup: () => setup });
+    told.seen("ses-a", "claude-code", true, "2026-12-16T08:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe(`${setup}\n\n${HEAD}\nNever code yourself.`);
+    for (const item of ["msg_1", "msg_2", null]) expect(told.paragraph("ses-a", null, item)).toBe("");
+    setup = "[You look after these projects only: ledger, harbor.]";
+    // A setup change's own note holds the new words: nothing more after it.
+    told.setupCarried("ses-a", `The person changed your projects.\n\n${setup}`);
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    setup = "[You look after every project on this computer.]";
+    expect(told.paragraph("ses-a", null, null)).toBe(setup);
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    told.seen("ses-a", "claude-code", true, "2026-12-16T10:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe(`${setup}\n\n${HEAD}\nNever code yourself.`);
+  });
+
+  test("given before the session first said when its context started: again only if that start came after", () => {
+    const { now, told, later } = setup(ONLY);
+    now.add("ses-a");
+    expect(told.paragraph("ses-a", "claude-code", null)).toStartWith(HEAD);
+    told.seen("ses-a", "claude-code", true, "2026-12-16T08:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    later(60_000);
+    told.seen("ses-a", "claude-code", true, new Date(Date.parse("2026-12-16T09:00:30.000Z")).toISOString());
+    expect(told.paragraph("ses-a", null, null)).toStartWith(HEAD);
+  });
+
+  test("a coordinator that saves one is not given it back as new", () => {
+    const { w, now, told } = setup(ONLY);
+    now.add("ses-a");
+    told.seen("ses-a", "claude-code");
+    expect(told.paragraph("ses-a", "claude-code", null)).toStartWith(HEAD);
+    const saved = told.saving("ses-a", "claude-code");
+    w.set(`${ONLY}\nOnly for coordinators: Two agents at most.`);
+    saved();
+    expect(told.paragraph("ses-a", "claude-code", null)).toBe("");
   });
 
   test("a change of them alone is no change for another session, one met first after it too; a cloud wake has none", () => {

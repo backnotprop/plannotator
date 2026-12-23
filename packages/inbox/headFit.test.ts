@@ -21,12 +21,10 @@ describe("a phone's thread header", () => {
     expect(phoneHeadFits({ overflow: 0, label: null })).toBe(true);
   });
 
-  test("the count goes before the way back's label, which goes last", () => {
+  test("the way back's label goes last", () => {
     const first = (step: string) => PHONE_HEAD_FITS.findIndex((fit) => fit.includes(step as never));
-    expect(first('count')).toBeGreaterThan(-1);
-    expect(first('count')).toBeLessThan(first('back'));
-    // The thread pane's button leaves the bar after the count and before "Inbox" does: at 320 px "‹ Inbox" stays whole.
-    expect(first('pane')).toBeGreaterThan(first('count'));
+    // The thread pane's button leaves the bar before "Inbox" does: at 320 px "‹ Inbox" stays whole.
+    expect(first('pane')).toBeGreaterThan(-1);
     expect(first('pane')).toBeLessThan(first('back'));
     // The questions switch leaves after the experimental pane's button and before "Inbox": a bar with both (six
     // 44 px controls) keeps "‹ Inbox" whole and the subject its floor at 320 px.
@@ -38,14 +36,14 @@ describe("a phone's thread header", () => {
   });
 
   test('a bar with no Work and decisions button (its switch off) tries the ways it tried before the button came, so its data-fit is the same', () => {
-    expect(headFitsFor(false)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'back']]);
-    expect(headFitsFor(true)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'pane'], ['tight', 'count', 'pane', 'back']]);
+    expect(headFitsFor(false)).toEqual([[], ['tight'], ['tight', 'back']]);
+    expect(headFitsFor(true)).toEqual([[], ['tight'], ['tight', 'pane'], ['tight', 'pane', 'back']]);
   });
 
   test('a bar with the questions switch gives it to the ⋯ sheet before "Inbox"; with both buttons every step is tried', () => {
-    expect(headFitsFor(false, true)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'questions'], ['tight', 'count', 'questions', 'back']]);
+    expect(headFitsFor(false, true)).toEqual([[], ['tight'], ['tight', 'questions'], ['tight', 'questions', 'back']]);
     expect(headFitsFor(true, true)).toBe(PHONE_HEAD_FITS);
-    expect(PHONE_HEAD_FITS.at(-2)).toEqual(['tight', 'count', 'pane', 'questions']);
+    expect(PHONE_HEAD_FITS.at(-2)).toEqual(['tight', 'pane', 'questions']);
     // Each way is tried once: no way repeats the one before it, whichever buttons the bar has.
     for (const fits of [headFitsFor(false), headFitsFor(true), headFitsFor(false, true), headFitsFor(true, true)]) {
       expect(new Set(fits.map((fit) => fit.join(' '))).size).toBe(fits.length);

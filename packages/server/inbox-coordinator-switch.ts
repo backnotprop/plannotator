@@ -107,10 +107,13 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
     coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "switch" as const },
   });
 
-  const toRunning = (c: InboxCoordinator, session: string, key: string | undefined) => {
+  const toRunning = (c: InboxCoordinator, asked: string, key: string | undefined) => {
+    const running = deps.sessions().flatMap((group) => group.sessions);
+    // `<host>:<id>` too, as `--session` takes it. Matched, not split: a T3 thread's own id has `:` in it.
+    const session = (running.find((s) => s.session === asked) ?? running.find((s) => `${s.host}:${s.session}` === asked))?.session ?? asked;
     const refused = refusalFor(c, session);
     if (refused) throw refused;
-    const found = deps.sessions().flatMap((group) => group.sessions).find((s) => s.session === session && !s.inbox_off && !isInboxCloudHost(s.host));
+    const found = running.find((s) => s.session === session && !s.inbox_off && !isInboxCloudHost(s.host));
     if (!found) throw new InboxError("session_not_live", "That agent isn't running here now. Pick another, or start a new one.");
     const waiting = waitingOf(c);
     if (waiting) cancelNote(waiting.note);
@@ -132,7 +135,7 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
       },
     });
     if (!target) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
-    const { launch: made, ...prepared } = await deps.launch.prepare(target, { name: null, body: "", resolveProject: deps.resolveProject });
+    const { launch: made, ...prepared } = await deps.launch.prepare(target, { name: null, body: "", resolveProject: deps.resolveProject, notOnBoat: true });
     const also = ((await deps.opens?.(c).catch(() => [])) ?? []).filter((folder) => folder !== made.folder);
     const launch: InboxLaunchRecord = also.length > 0 ? { ...made, also_folders: also } : made;
     let note: InboxMessage;
@@ -150,7 +153,7 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
   };
 
   /**
-   * The route's body: `{ session }` (an agent already running), `{ launch: { agent, model?, effort?, primary_agent? } }`
+   * The route's body: `{ session }` (an agent already running: its id, or `<host>:<id>`), `{ launch: { agent, model?, effort?, primary_agent? } }`
    * (a new one, in the chat's project), or `{ cancel: true }` (the start under way, or one that failed: the chat stays
    * with its agent). `idempotency_key`: a press sent twice is one switch. A pick while another agent is starting
    * replaces that one.

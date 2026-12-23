@@ -10,14 +10,39 @@ import { selectionToolbarShowing, STRANGERS_MARKUP } from '../selectionToolbar';
 import { shortcutPrefs } from './prefs';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
+// Send hides the reply box while the person may still be typing. Count every
+// printable key, even one with no binding, until the first pause in typing.
+// `/` as the first key is no rest of a sentence: it still opens search.
+let resumeTimer: number | undefined;
+let typedOn = false;
+
+function keepSingleKeysPaused(event?: KeyboardEvent) {
+  if (event && (hasCommandModifier(event) || (event.key.length !== 1 && !isComposingKey(event)))) return;
+  if (event && !typedOn) {
+    if (event.key === '/') return;
+    typedOn = true;
+  }
+  window.clearTimeout(resumeTimer);
+  resumeTimer = window.setTimeout(() => {
+    window.removeEventListener('keydown', keepSingleKeysPaused, true);
+    resumeTimer = undefined;
+  }, 600);
+}
+
+export function pauseSingleKeysAfterSend() {
+  typedOn = false;
+  window.addEventListener('keydown', keepSingleKeysPaused, true);
+  keepSingleKeysPaused();
+}
+
 /**
  * Whether single keys (letters, J / K and Shift+J / Shift+K, `[` `]`, `/`, G) act at all: Single-key shortcuts on,
  * and not a real touch phone (`isTouchPhone`: the phone layout with a coarse pointer and no hover). A desktop window
  * narrower than 768 px draws the phone layout (no keycaps, no map button) but keeps every key, as on main; `?`
  * works on a touch phone too, for a hardware keyboard (design §5.4; `bareKeyAllowed`'s `onTouchPhone`).
  */
-export function singleKeysLive(prefs: { singleKeys: boolean } = shortcutPrefs(), { onTouchPhone = false } = {}): boolean {
-  return prefs.singleKeys && (onTouchPhone || !isTouchPhone());
+export function singleKeysLive(prefs: { singleKeys: boolean } = shortcutPrefs(), { onTouchPhone = false, rightAfterSend = false } = {}): boolean {
+  return (resumeTimer === undefined || (rightAfterSend && !typedOn)) && prefs.singleKeys && (onTouchPhone || !isTouchPhone());
 }
 
 /**
@@ -117,11 +142,12 @@ export function isBareBinding(binding: string): boolean {
  * file's frame, under a modal, while words selected in a message show their
  * toolbar (a printable key starts a comment there), after something else used
  * the key, when Single-key shortcuts is off, or on a touch phone (unless
- * `onTouchPhone`: `?`). A scope adds its own rules
+ * `onTouchPhone`: `?`). Nor while typing goes on after a Send, except a first
+ * key with `rightAfterSend`: `/`. A scope adds its own rules
  * (the tour's replay, a guided review) on top.
  */
-export function bareKeyAllowed(event: KeyboardEvent, prefs: { singleKeys: boolean } = shortcutPrefs(), { onTouchPhone = false } = {}): boolean {
-  if (!singleKeysLive(prefs, { onTouchPhone })) return false;
+export function bareKeyAllowed(event: KeyboardEvent, prefs: { singleKeys: boolean } = shortcutPrefs(), { onTouchPhone = false, rightAfterSend = false } = {}): boolean {
+  if (!singleKeysLive(prefs, { onTouchPhone, rightAfterSend })) return false;
   if (event.defaultPrevented || isRepeatKey(event) || isComposingKey(event) || hasCommandModifier(event)) return false;
   const target = keyTarget(event);
   if (target) {

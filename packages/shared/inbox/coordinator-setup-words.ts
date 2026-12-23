@@ -1,12 +1,13 @@
 /**
  * What a coordinator is told of its setup page (experimental switch `coordinator`,
- * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. Under the
- * recap of every wake with the person's words, so it holds after a restart, a new session or a compacted context with
- * nothing to remember; in the made note; and in a note of its own when the person changes the instructions. Read by
+ * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. In the made note,
+ * in a note of its own when the person changes the setup, and otherwise given as its rules are (inbox-rules-told.ts):
+ * once, again when its context started fresh or the words changed, never under every wake. Read by
  * the coordinator only. Pure: no runtime APIs.
  */
 
-import type { InboxCoordinatorSettings } from "./coordinator-types";
+import type { InboxCoordinatorFile, InboxCoordinatorSettings } from "./coordinator-types";
+import { inboxRuleAsKind, inboxRuleForCoordinators } from "./connection";
 
 /** Characters of the instructions a wake carries: past it the rest is one command away (`instructions`). */
 export const COORDINATOR_SETUP_INSTRUCTIONS_MAX = 1200;
@@ -22,9 +23,12 @@ export const COORDINATOR_PROJECTS_CHANGED = "The person changed your projects on
 /** The welcome answers or several setup fields changed together. */
 export const COORDINATOR_SETUP_CHANGED = "The person changed your setup page in their Plannotator Inbox. This holds from now on; there is nothing to answer.";
 
+/** Files added to or removed from its Context tab. */
+export const COORDINATOR_FILES_CHANGED = "The person changed the files in your Context tab in their Plannotator Inbox. There is nothing to answer.";
+
 /** Whether a note's body is about the setup page, not a thread: its wake takes the Inbox's plain notice line. */
 export const isCoordinatorSetupNote = (body: string) =>
-  [COORDINATOR_INSTRUCTIONS_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED].some((words) => body.startsWith(words)) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
+  [COORDINATOR_INSTRUCTIONS_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED, COORDINATOR_FILES_CHANGED].some((words) => body.startsWith(words)) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
 
 /** A project's name as one line of the Inbox's own words holds it: no brackets or line breaks. */
 const named = (name: string) => name.replace(/[[\]\p{Cc}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -65,14 +69,57 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
   ].join("\n");
 }
 
-/**
- * The person's rules only for coordinators, in their words, under each wake its chat's agent gets as their coordinator
- * (their words, the watch's notes, the switch that gave it the chat): no session start carries them, so this is what
- * keeps them after a compacted context, a resume or a change. Added as the wake is worded, never stored in a message.
- */
-export function coordinatorRulesLines(rules: string | null): string {
-  return rules ? `[The person's rules for you as their coordinator. Follow them while you coordinate from this chat.]\n${rules}` : "";
+/** The files the person gave it in its Context tab, each by its path on the computer it runs on; "" when there are none. */
+export function coordinatorFilesLines(files: readonly Pick<InboxCoordinatorFile, "name" | "path">[] | undefined): string {
+  if (!files?.length) return "";
+  return [
+    "[Files the person gave you in your Context tab. They hold in every thread and project; read one whenever it bears on the work.]",
+    ...files.map((file) => `- ${named(file.name)}: ${file.path}`),
+  ].join("\n");
 }
+
+export interface CoordinatorFilesChange {
+  added: readonly Pick<InboxCoordinatorFile, "id" | "name" | "path">[];
+  removed: readonly Pick<InboxCoordinatorFile, "id" | "name">[];
+}
+
+/** Only what changed, so the agent knows which file is new; "" when nothing did. */
+export function coordinatorFilesChangedLines(change: CoordinatorFilesChange | undefined): string {
+  if (!change) return "";
+  return [
+    ...(change.added.length ? ["[Added to your Context tab. They hold in every thread and project; read one whenever it bears on the work.]", ...change.added.map((file) => `- ${named(file.name)}: ${file.path}`)] : []),
+    ...(change.removed.length ? ["[Removed from your Context tab. They no longer hold.]", ...change.removed.map((file) => `- ${named(file.name)}`)] : []),
+  ].join("\n");
+}
+
+/** The rules only for coordinators, one entry a rule, without the words that mark them: the heading says it once. */
+export function coordinatorRuleUnits(rules: string | null): string[] {
+  const units: string[] = [];
+  for (const line of (rules ?? "").split("\n")) {
+    if (line.trim() === "") continue;
+    if (/^\S/.test(line) || inboxRuleForCoordinators(line) || units.length === 0) units.push(inboxRuleAsKind(line.trim(), "everyone"));
+    else units[units.length - 1] += `\n${line}`;
+  }
+  return units.filter((unit) => unit.trim() !== "");
+}
+
+/**
+ * The person's rules only for coordinators, given to a coordinator once: as it becomes one, again only after its context
+ * started fresh (a compaction, a restart or a resume), or after hours for an agent that cannot say so. No session start
+ * carries them. Added to its next wake or Inbox tool result, never stored in a message (inbox-rules-told.ts).
+ */
+export function coordinatorRulesLines(rules: readonly string[]): string {
+  return rules.length ? `[The person's rules for you as their coordinator. Follow them while you coordinate.]\n${rules.join("\n")}` : "";
+}
+
+/** Only what changed in them since it was last given them. */
+export function coordinatorRulesChangedLines(added: readonly string[], removed: readonly string[]): string {
+  if (!added.length && !removed.length) return "";
+  return ["[The person's rules for you as their coordinator changed.]", ...added.map((rule) => `New: ${rule}`), ...removed.map((rule) => `No longer: ${rule}`)].join("\n");
+}
+
+/** A session that was given them and coordinates no more. */
+export const COORDINATOR_RULES_OVER_LINE = "[You no longer coordinate: the person's rules for coordinators no longer apply to you.]";
 
 interface CoordinatorSetup {
   projects: readonly string[] | null;
@@ -84,6 +131,7 @@ interface CoordinatorSetup {
   workers?: "all" | readonly { agent: string; computer: string }[];
   /** Only the providers that are still linked. Omitted with cloud agents off. */
   cloud?: InboxCoordinatorSettings["cloud"];
+  files?: readonly Pick<InboxCoordinatorFile, "name" | "path">[];
 }
 
 /** Don't shorten the list: a worker omitted here would be indistinguishable from one the person unticked. */
@@ -93,12 +141,19 @@ function workerLines({ workers, cloud }: CoordinatorSetup): string {
   else if (workers?.length) {
     const names = workers.map(({ agent, computer }) => `${named(agent)} on ${named(computer)}`);
     lines.push(`Use only these workers unless the person says otherwise. ${names.join(", ")}.`);
-  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected. Work in this chat.");
+  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected, so do the work yourself in this chat. Run anything longer than a minute in the background: the person can't reach you while it runs.");
   if (workers?.length || cloud?.providers.includes("conductor")) lines.push("Give each worker its own thread and keep the person posted here.");
   if (workers && !workers.length && !cloud?.providers.includes("conductor")) return lines.join("\n");
   if (cloud?.providers.length) {
+    // Linked or ticked says which, never when: that is the person's to say (the owner, 2026-12-17: "it's up to users to
+    // decide and dictate when and how coordinators should ever use boat or any cloud agent"). Their rule is that say.
     const providers = cloud.providers.map((one) => one === "boat" ? "boat" : "Conductor");
-    lines.push(`Use ${providers.join(" and ")} for cloud work.${cloud.rule ? " " + cloud.rule : ""}`);
+    const are = `${providers.join(" and ")} ${providers.length === 1 ? "is" : "are"} linked`;
+    const them = providers.length === 1 ? "it" : "them";
+    if (cloud.rule) lines.push(`${are}. The person's rule for ${them}: ${cloud.rule}`);
+    // No worker on their computers and Conductor ticked: the person's own setup says where workers go.
+    else if (workers && !workers.length && cloud.providers.includes("conductor")) lines.push(`${are}. The person picked no workers on their computers, so workers start in Conductor.`);
+    else lines.push(`${are}; use ${them} only when the person has said when and how.`);
   } else if (cloud) lines.push("Keep work off the cloud.");
   return lines.join("\n");
 }
@@ -110,6 +165,7 @@ export function coordinatorSetupLines(setup: CoordinatorSetup): string {
     coordinatorScopeLine(setup.projects, setup.opens, setup.given, setup.linked, canStart),
     workerLines(setup),
     coordinatorInstructionsLines(setup.instructions),
+    coordinatorFilesLines(setup.files),
   ].filter(Boolean).join("\n\n");
 }
 

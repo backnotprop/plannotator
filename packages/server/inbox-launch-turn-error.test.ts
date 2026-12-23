@@ -21,6 +21,8 @@ import { claudeLimitClock } from "./inbox-limit-clock";
 import { createInboxLaunch } from "./inbox-launch";
 import { CLAUDE_FOLDER_REAL_KEEP_MS, CLAUDE_TRANSCRIPT_TAIL_BYTES, claudeCallOpenOf, claudeFolderReals, claudeTranscriptOutput, claudeTranscriptPath, claudeTranscriptTurnError, claudeTurnErrorOf } from "./inbox-launch-claude";
 import { launchTurnErrorNote, type LaunchTurnError } from "./inbox-launch-host";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

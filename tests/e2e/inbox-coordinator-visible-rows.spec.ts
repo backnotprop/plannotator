@@ -230,6 +230,11 @@ async function tabsThrough(page: Page): Promise<void> {
   await page.locator(`[data-co-row="${from.id}"]`).focus();
   const start = await focusAt(page);
   for (let i = 1; i <= 80; i++) {
+    // A row, then its Open thread arrow and its Hide, then the next row.
+    for (const stop of ['the arrow', 'Hide']) {
+      await page.keyboard.press('Tab');
+      expect((await focusAt(page)).at, `Tab ${i}, ${stop}`).toBe(start.at + i - 1);
+    }
     await page.keyboard.press('Tab');
     expect(await focusAt(page), `Tab ${i}`).toEqual({ at: start.at + i, list: start.list, inView: true });
   }

@@ -128,6 +128,8 @@ function noReadingReason(account: InboxAccount): string {
       return 'Signed in to another account';
     case 'no_credentials':
       return 'No saved login';
+    case 'no_plan':
+      return 'No plan limits';
   }
   const reason = usageErrorText(account.usageError);
   const retry = account.usageRetryAt ? new Date(account.usageRetryAt) : null;
@@ -660,9 +662,8 @@ function AccountRow({
 }
 
 /** The page's Refresh, beside its title: it reads every machine again. */
-export function AccountsRefresh({ claude }: { claude: boolean }) {
-  const { reading, read, machines } = useAccounts();
-  if (!claude && !machines.some((machine) => machine.read?.state === 'accounts')) return null;
+export function AccountsRefresh() {
+  const { reading, read } = useAccounts();
   return (
     <button type="button" className="ib-btn ib-ghost ib-sm ib-acct-refresh" disabled={reading} onClick={() => void read({ fresh: true })} data-accounts-refresh="">
       {reading ? <span className="ib-spin" aria-hidden="true" /> : <Icon name="refresh" size={13} />}
@@ -676,10 +677,9 @@ export function AccountsRefresh({ claude }: { claude: boolean }) {
  * block per machine, this one first, and in each one list per tool. A read
  * runs Claude Code once per account, which asks Anthropic, so it takes seconds.
  * This page reads when it opens and on Refresh, through the window's one read
- * (useAccounts). While Several accounts is off here (`claude` false), nothing is read here, so this computer has no
- * block, and a linked machine has one only for the accounts it lists.
+ * (useAccounts). A linked machine on an older Plannotator whose Claude read is off has no block.
  */
-export function AccountsSection({ machine, claude }: { claude: boolean; /** This machine's name, when this Inbox knows it. */ machine?: string }) {
+export function AccountsSection({ machine }: { /** This machine's name, when this Inbox knows it. */ machine?: string }) {
   const { view, refreshFailed, reading, machines: linked, read } = useAccounts();
   const phone = usePhone();
   const [confirming, setConfirming] = useState<Confirming | null>(null);
@@ -688,8 +688,8 @@ export function AccountsSection({ machine, claude }: { claude: boolean; /** This
   }, [read]);
 
   const machines: PageMachine[] = [
-    ...(claude && view?.state !== 'off' ? [{ key: SELF, name: machine ?? THIS_MACHINE, read: view }] : []),
-    ...linked.filter(({ read: answer }) => (claude ? answer?.state !== 'off' : answer?.state === 'accounts')).map(({ id, name, read: answer }) => ({ key: id, name, read: answer })),
+    { key: SELF, name: machine ?? THIS_MACHINE, read: view },
+    ...linked.filter(({ read: answer }) => answer?.state !== 'off').map(({ id, name, read: answer }) => ({ key: id, name, read: answer })),
   ];
   // Up while this computer's first read is out, so a list that lands under it moves nothing.
   const listed = machines.some(({ key, read: answer }) => (answer === null ? key === SELF : answer.state === 'accounts' && answer.accounts.length > 0));
@@ -697,8 +697,7 @@ export function AccountsSection({ machine, claude }: { claude: boolean; /** This
     <>
       {listed && (
         <p className="ib-accts-usage" data-settings-usage-link="">
-          Each account’s usage is on the <a href="#accounts">Usage page</a>
-          {claude ? ', where you can also add accounts' : ''}.
+          Each account’s usage is on the <a href="#accounts">Usage page</a>, where you can also add accounts.
         </p>
       )}
       <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>

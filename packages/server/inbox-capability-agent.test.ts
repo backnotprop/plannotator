@@ -44,24 +44,35 @@ function world() {
 
 const SHELL_NOW = "Agents get the routine action in their next session (a session's tools are listed once, at its start); from a shell it works now: `plannotator routine --help`.";
 
+test("agents in the cloud are named while they are on, with what is linked; off, nothing says they exist", async () => {
+  const w = world();
+  const list = async (cloud: ("boat" | "conductor")[] | null) => {
+    w.context.cloud = () => cloud;
+    const { content, structuredContent } = await w.call({});
+    return { text: content[0]!.text, cloud: structuredContent!.cloud_agents };
+  };
+  expect(await list(["boat"])).toMatchObject({ text: expect.stringContaining("boat linked"), cloud: { on: true, linked: ["boat"] } });
+  expect((await list([])).text).toContain("Settings → Cloud agents");
+  const off = await list(null);
+  expect(off.text).not.toMatch(/boat|cloud/i);
+  expect(off.cloud).toBeUndefined();
+});
+
 describe("Swarm in plannotator inbox capability", () => {
-  // Swarm ships hidden (INBOX_SWARM_AGENT_SWITCH_SHOWN): an agent never learns of it here, off or on.
-  for (const on of [false, true]) {
-    test(`hidden from agents while it is ${on ? "on" : "off"}: never listed or turned, and no line for the person`, async () => {
-      const w = world();
-      // As this Inbox's own settings say it: `experimental.swarm`, not a key of its own.
-      Object.assign(w.here, inboxCapabilitySwitchesOf({ board: { on: false }, experimental: { decision_mode: { on: false, env: null }, swarm: { on, env: null } } }));
-      expect(w.here.swarm).toEqual({ on });
-      const listed = await w.call({});
-      expect(listed.content[0]!.text).not.toContain("swarm");
-      expect(Object.keys(listed.structuredContent!.capabilities as object)).not.toContain("swarm");
-      const refused = await w.call({ capability: "swarm", on: !on, thread_id: "msg_work" });
-      expect(refused.isError).toBe(true);
-      expect(refused.content[0]!.text).toContain("capability: one of");
-      expect(refused.content[0]!.text).not.toContain("swarm");
-      expect([w.here.swarm, w.turns, w.lines]).toEqual([{ on }, [], []]);
-    });
-  }
+  // A regular capability (the owner, 2026-12-17): listed and turned like any other, saved by the host as `experimental: { swarm }`.
+  test("listed off by default, turned on and off again, with the person's line each time", async () => {
+    const w = world();
+    // As this Inbox's own settings say it: `experimental.swarm`, not a key of its own.
+    Object.assign(w.here, inboxCapabilitySwitchesOf({ board: { on: false }, experimental: { decision_mode: { on: false, env: null }, swarm: { on: false, env: null } } }));
+    const listed = await w.call({});
+    expect(listed.content[0]!.text).toContain("swarm off");
+    expect((listed.structuredContent!.capabilities as Record<string, unknown>).swarm).toEqual({ on: false });
+    for (const on of [true, false]) {
+      const turned = await w.call({ capability: "swarm", on, thread_id: "msg_work" });
+      expect([turned.isError, (turned.structuredContent!.capabilities as Record<string, unknown>).swarm]).toEqual([undefined, { on }]);
+    }
+    expect([w.turns, w.lines.map((line) => line.body)]).toEqual([["here swarm true", "here swarm false"], ["Turned on Swarm.", "Turned off Swarm."]]);
+  });
 });
 
 describe("plannotator inbox capability, on the Inbox's side", () => {

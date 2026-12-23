@@ -1,0 +1,54 @@
+/* Lean headers (owner's pick "A · Lean", 2026-12-17). On a computer every pane head is one height (the Mac app's 46 px,
+   `--ib-host-head-h`), under one hairline, with one title size, one icon size and stroke, even gaps, the agent's face a
+   20 px mark, and no separators: air does it. A phone keeps its own bars. `html:root` lifts these over the base heads'
+   own rules (coordinator.css's `.pn-inbox [data-co-chat] .ib-phead`, for one). */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-co-sidehead, .ib-pr-bar, .ib-co-tabs) {
+    height: var(--ib-host-head-h, 46px); min-height: 0; box-sizing: border-box; border-bottom: 1px solid var(--ib-hair);
+  }
+  /* The coordinator panel's toggle sits centred on the same line (coordinator.css `.ib-co-paneltoggle`). */
+  html:root .pn-inbox .ib-co-paneltoggle { height: var(--ib-host-head-h, 46px); }
+  html:root .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
+  html:root .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: var(--ib-hair); }
+  html:root .pn-inbox .ib-vhead { box-sizing: border-box; background: var(--card); }
+  html:root .pn-inbox .ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: var(--ib-host-head-h, 46px); }
+  html:root .ib-wn { --ib-wn-bar-h: var(--ib-host-head-h, 46px); }
+  /* A page's head (Drafts, Usage, Artifacts, the grid) at the pane's top as in the Mac app; a page has no pane beside
+     it to share a line with, and its padded column would cut one short, so it has none. */
+  html:root .pn-inbox .ib-dpage { padding-top: 0; }
+  html:root .pn-inbox .ib-dh { border-bottom: 0; }
+  /* Decide's head: the same height and title. */
+  html:root .pn-inbox .ib-dm-head { height: var(--ib-host-head-h, 46px); box-sizing: border-box; padding-block: 0; }
+
+  /* One title: 14 px, semibold, no tracking. */
+  html:root .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-dm-head h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn, .ib-co-head-name) {
+    font-size: var(--ib-fs-14, 14px); font-weight: 600; letter-spacing: normal;
+  }
+  /* The coordinator's face and name centred in the bar, as the Threads tab beside it. */
+  html:root .pn-inbox .ib-co-head { gap: 10px; align-items: center; }
+  /* The list's title is its refresh button: still a 28 px target in 14 px type. */
+  html:root .pn-inbox :is(.ib-lhead-title, .ib-phead button.ib-phsubj-t) { min-height: 28px; }
+  html:root .pn-inbox .ib-phead button.ib-phsubj-t { line-height: 28px; }
+  html:root .pn-inbox .ib-co-head-name { line-height: 20px; }
+
+  /* One icon: 16 px, a 1.5 stroke, in 30 px targets with 4 px between them. */
+  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-vhead, .ib-co-sidehead, .ib-co-tabs, .ib-pr-bar, .ib-dm-head) svg.ib-ic {
+    width: 16px !important; height: 16px !important; stroke-width: 1.5;
+  }
+  html:root .pn-inbox :is(.ib-phead, .ib-vhead.ib-file-head) { gap: 4px; }
+  html:root .pn-inbox :is(.ib-phead, .ib-vhead) .ib-vsep { display: none; }
+
+  /* The agent's face: a 20 px mark (agent-mark-scale), 10 px before the title. */
+  html:root .pn-inbox .ib-tface .ib-mk.ib-big { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); }
+  html:root .pn-inbox .ib-tface .ib-mk.ib-big > :is(svg, img) { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
+  html:root .pn-inbox .ib-phead > .ib-tface { margin-left: 6px; }
+  html:root .pn-inbox .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
+
+  /* Air under the head's line: the list's first section row (or first row) starts as far below it as its box is in
+     from the column's sides, so its rounded box sits framed, not on the line. The coordinator's Threads the same.
+     The held-news bar still sticks right under the line, as before (a sticky box counts the scroll box's padding, so
+     it takes the air back): no gap above it for rows to show through, and rows that ↑ ↓ bring in stop just below it. */
+  html:root .pn-inbox .ib-main { --ib-head-air: 10px; }
+  html:root .pn-inbox .ib-main .ib-listcol > .ib-lbody, html:root .pn-inbox .ib-main .ib-co-scroll { padding-top: var(--ib-head-air); }
+  html:root .pn-inbox .ib-main .ib-listcol > .ib-lbody > .ib-notice-stick { top: calc(-1 * var(--ib-head-air)); }
+}

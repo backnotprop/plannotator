@@ -225,20 +225,19 @@ test('a video played in a message is an artifact: the count, the grid, the viewe
     await shot(page, '11-time-comment-desktop');
 
     await seekFilm(page, 1.6);
-    await viewer.locator('[data-video-composer] [data-markup-open]').click();
-    const stage = page.locator('[data-pn-image-annotator-stage] canvas').first();
-    await expect(stage).toBeVisible();
-    const frame = (await stage.boundingBox())!;
-    await page.locator('[data-pn-image-annotator-toolbar] button[title="Circle (3)"]').click();
-    await page.mouse.move(frame.x + frame.width * 0.3, frame.y + frame.height * 0.35);
+    // C starts comment mode; a drag on the film draws a line at that moment.
+    await viewer.locator('video[data-video-player]').focus();
+    await page.keyboard.press('c');
+    await expect(viewer.locator('[data-video-mark-surface]')).toBeVisible();
+    const frame = (await viewer.locator('video[data-video-player]').boundingBox())!;
+    await page.mouse.move(frame.x + frame.width * 0.3, frame.y + frame.height * 0.3);
     await page.mouse.down();
-    await page.mouse.move(frame.x + frame.width * 0.6, frame.y + frame.height * 0.65, { steps: 8 });
+    await page.mouse.move(frame.x + frame.width * 0.5, frame.y + frame.height * 0.6, { steps: 8 });
+    await page.mouse.move(frame.x + frame.width * 0.7, frame.y + frame.height * 0.3, { steps: 8 });
     await page.mouse.up();
+    await expect(viewer.locator('[data-video-mark-draft] [data-video-mark-line]')).toBeAttached();
     await shot(page, '12-frame-drawing-desktop');
-    // Enter adds the marked-up frame at the pinned moment; the words after it are its note.
-    await page.keyboard.press('Enter');
-    await expect(viewer.locator('[data-video-composer] [data-markup-kept] img')).toBeVisible();
-    await viewer.getByRole('textbox', { name: /^A note with your drawing at / }).fill('Quill Star crosses into B2 here.');
+    await viewer.getByRole('textbox', { name: 'Comment on walkthrough.webm at 0:01' }).fill('Quill Star crosses into B2 here.');
     await viewer.locator('[data-video-comment-save]').click();
     await expect(viewer.locator('.ib-apanel [data-video-card-time]')).toHaveText(['0:00', '0:01']);
     await shot(page, '13-time-comment-and-drawing-listed-desktop');

@@ -5,7 +5,7 @@ import type { InboxRun, InboxStepsWire, InboxStepStatus } from '@plannotator/cor
 
 const dom = typeof document !== 'undefined';
 
-test.skipIf(!dom)('one control groups actions only under a unique active goal from this session', async () => {
+test.skipIf(!dom)('one control opens the checklist: the running step whole with its note, never the command or the actions', async () => {
   const { WorkLine } = await import('./WorkLine');
   const { runSteps } = await import('../data/runSteps');
   const host = document.createElement('div');
@@ -14,15 +14,16 @@ test.skipIf(!dom)('one control groups actions only under a unique active goal fr
   const root = createRoot(host);
   const run = { state: 'working', agent: 'pi', launch_id: 'launch', since: new Date().toISOString() } as InboxRun;
   const longGoal = 'Verify all account folders after adding, moving and removing files on the phone';
+  const note = 'Moving a folder between two accounts, then checking both lists on the phone';
   const list = (states: InboxStepStatus[]): InboxStepsWire => ({
     id: 'checklist', project_id: 'project', thread_id: 'thread', presence: 'working',
     updated_at: run.since!, agent: {kind: 'agent', session: 'one', name: null, host: 'pi'},
-    steps: states.map((status, i) => ({step: ['Check the changes', longGoal][i]!, note:null, status, at:run.since!})),
+    steps: states.map((status, i) => ({step: ['Check the changes', longGoal][i]!, note: status === 'doing' ? note : null, status, at:run.since!})),
   });
   const oldFetch = globalThis.fetch;
   globalThis.fetch = (async () => Response.json({steps:null})) as unknown as typeof fetch;
-  const render = (states: InboxStepStatus[], session = 'one') => act(() =>
-    root.render(<WorkLine run={run} machine={null} session={session} phone={false} lists={states.length ? [list(states)] : []} onWaiting={() => null} />));
+  const render = (states: InboxStepStatus[]) => act(() =>
+    root.render(<WorkLine run={run} machine={null} phone={false} lists={states.length ? [list(states)] : []} onWaiting={() => null} />));
   try {
     const now = Date.now();
     render([]);
@@ -43,14 +44,16 @@ test.skipIf(!dom)('one control groups actions only under a unique active goal fr
     await act(async () => { button.click(); });
     expect(host.querySelector('[data-step-status=doing] .ib-st-t')?.textContent).toBe(longGoal);
     expect(host.querySelector('.ib-work-current')?.textContent).toBe('Running the tests');
-    expect(host.querySelector('.ib-work-under')?.textContent).toContain('Ran bun test');
+    const panel = () => document.querySelector('[data-steps-panel]')!;
+    expect(panel().querySelector('[data-step-status=doing] .ib-st-m')?.textContent).toBe(note);
+    expect(panel().textContent).not.toContain('Ran bun test');
+    expect(panel().textContent).not.toContain('Running the tests');
+    expect(panel().textContent).not.toContain('Recent actions');
+    expect(panel().querySelector('.ib-work-history, [data-work-now], [data-work-raw], [data-run-steps-list]')).toBeNull();
     render(['doing','doing']);
     expect(host.textContent).toContain('2 in progress');
-    expect(host.querySelector('.ib-work-under')).toBeNull();
-    expect(host.querySelector('.ib-work-history')?.textContent).toContain('Ran bun test');
-    render(['done','doing'], 'another');
-    expect(host.querySelector('.ib-work-under')).toBeNull();
-    expect(host.querySelector('.ib-work-history')).not.toBeNull();
+    expect(panel().querySelectorAll('[data-step-status=doing]')).toHaveLength(2);
+    expect(panel().querySelector('.ib-work-history, [data-work-now]')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -90,5 +93,36 @@ test.skipIf(!dom)('a burst holds the readable phrase, then skips straight to the
     host.remove();
     globalThis.fetch = oldFetch;
     runSteps.clear();
+  }
+});
+
+test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where the working line goes, never "Working"', async () => {
+  const { useThreadWork } = await import('./ThreadWork');
+  const { rexWaitWords } = await import('../coordinator/rexWait');
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const run = { state: 'working', agent: 'claude-code', launch_id: 'launch', since: new Date().toISOString() } as InboxRun;
+  function Foot({ waiting, working }: { waiting: string | null; working: boolean }) {
+    const work = useThreadWork({ threadId: 'chat', machine: null, feed: [], hidden: true, inFoot: true, launched: true, onJump: () => {} });
+    return <>{work.strip({ run: working ? run : null, waiting, phone: false, lists: [], onWaiting: () => null })}</>;
+  }
+  try {
+    expect([rexWaitWords({ state: 'blocked' }), rexWaitWords({ state: 'blocked', kind: 'permission' }), rexWaitWords({ state: 'working' }), rexWaitWords(null)])
+      .toEqual(['Waiting in Rex', 'Waiting in Rex: a permission prompt', null, null]);
+    // No turn the Inbox knows of (the coordinator at 9:15): the words alone, spoken.
+    act(() => root.render(<Foot waiting="Waiting in Rex: a question" working={false} />));
+    expect(host.querySelector('[data-work-waiting][role="status"]')?.textContent).toBe('Waiting in Rex: a question');
+    // A turn the Inbox thinks runs: its pane waits, so the words take the working line's place.
+    act(() => root.render(<Foot waiting="Waiting in Rex" working />));
+    expect(host.querySelector('[data-work-waiting]')?.textContent).toBe('Waiting in Rex');
+    expect(host.textContent).not.toContain('Working');
+    // Not waiting and no turn: no line at all.
+    act(() => root.render(<Foot waiting={null} working={false} />));
+    expect(host.querySelector('[data-work-strip]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
   }
 });

@@ -12,6 +12,9 @@ import { join } from "node:path";
 import { inboxId, type InboxAuthor, type InboxQuestion } from "@plannotator/core/inbox-types";
 import type { InboxAttachment } from "@plannotator/core/inbox-attachments";
 import { INBOX_ROW_PREVIEW_MAX } from "@plannotator/core/inbox-folding";
+import { inboxPermissionQuestion, inboxPermissionSession, INBOX_PERMISSION_TERMINAL } from "@plannotator/core/inbox-permission";
+import { threadOpenQuestions } from "@plannotator/core/inbox-open-questions";
+import { decisionQueueItem } from "@plannotator/core/inbox-types";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
@@ -88,6 +91,51 @@ describe("which message the line shows", () => {
 });
 
 describe("what the line says", () => {
+  test("a permission shows the command, line count and effects without the agent’s description, then records the press", () => {
+    const { store, send, row } = open();
+    const root = send("Run the release checks.", { thread: "release checks" });
+    const author = { ...AGENT, session: inboxPermissionSession("ses_a") };
+    const { body, prompt } = inboxPermissionQuestion({
+      session_id: "ses_a", tool_name: "Bash", cwd: "/work/web", permission_mode: null, permission_suggestions: [],
+      tool_input: { command: "echo inside-the-script\n".repeat(60) + "git push origin main", description: "Publish the build" },
+    }, { agent: "Claude Code", folder: "/work/web", allowHere: false });
+    const ask = store.sendMessage({ author, project_id: root.project_id, body, reply_to: root.id, permission: true }).message;
+    const decision = store.openDecisions()[0]!;
+    const command = threadOpenQuestions(store.windowThread(root.id)!.messages).questions[0]!;
+    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, decisionQueueItem(store.openDecisions({ bare: true })[0]!).command_preview, command.command]) {
+      expect(preview).not.toContain("Publish the build");
+      expect(preview).toMatch(/push/i);
+      expect(preview).toStartWith("echo inside-the-script · +60 lines");
+      expect(preview).not.toContain("git push origin main");
+    }
+    expect(row(root.id).latest_command).toBe("echo inside-the-script".length);
+    expect(decision.message.excerpt).toBeNull();
+    expect(command.prompt).toBe(prompt);
+    store.savePicks(ask.id, [pick(decision.question, INBOX_PERMISSION_TERMINAL)]);
+    const picked = store.questionsOf(ask.id)[0]!;
+    store.sendReply(ask.id, { questions: [{ key: picked.key, revision: picked.revision }], idempotency_key: "terminal" });
+    expect(row(root.id).latest_command).toBeUndefined();
+    expect(row(root.id).latest_preview).toContain("Claude Code");
+    expect(row(root.id).latest_preview).not.toMatch(/approv/i);
+  });
+
+  test("a permission's credentials stay out of the row (sent to linked computers and the phone), Decide and open questions", () => {
+    const { store, send, row } = open();
+    const root = send("Check the account.", { thread: "account" });
+    const author = { ...AGENT, session: inboxPermissionSession("ses_a") };
+    const { body } = inboxPermissionQuestion({
+      session_id: "ses_a", tool_name: "Bash", cwd: "/work/web", permission_mode: null, permission_suggestions: [],
+      tool_input: { command: 'curl -H "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789" https://api.github.com/user' },
+    }, { agent: "Claude Code", folder: "/work/web", allowHere: false });
+    store.sendMessage({ author, project_id: root.project_id, body, reply_to: root.id, permission: true });
+    const decision = store.openDecisions()[0]!;
+    const command = threadOpenQuestions(store.windowThread(root.id)!.messages).questions[0]!;
+    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, decisionQueueItem(store.openDecisions({ bare: true })[0]!).command_preview, command.command]) {
+      expect(preview).toStartWith("curl [hidden]");
+      expect(preview).not.toContain("ghp_");
+    }
+  });
+
   test("a question: Asked: and its prompt, plain; the person's answer: You answered: and the pick", () => {
     const { store, send, row } = open();
     const root = send("Release notes draft for 0.24.", { thread: "release-0.24" });

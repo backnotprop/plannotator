@@ -21,8 +21,8 @@ import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorAgentRow } from './CoordinatorAgent';
 import { CoordinatorPick } from './CoordinatorPick';
 import { CoordinatorRules } from './CoordinatorRules';
-import { CloudChoices, WorkerPicker } from './CoordinatorWelcome';
-import { ChatWelcome } from './ChatWelcome';
+import { CloudChoices, FullPermissions, WorkerPicker } from './CoordinatorWelcome';
+import { useCoordinatorComputers } from './coordinatorComputers';
 import { welcomeOf, type WelcomeValue } from './welcomeValue';
 import { CoordinatorProjects } from './CoordinatorProjects';
 import { useCoordinatorOffered } from './coordinatorTags';
@@ -119,6 +119,7 @@ function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator
   const preferred = s.starts_with && startAgents.includes(s.starts_with) ? s.starts_with : '';
   const [error, setError] = useState<string | null>(null);
   const value = welcomeOf(coordinator);
+  const computers = useCoordinatorComputers(true, coordinator.machine ?? null);
   const onChange = (next: WelcomeValue) => {
     setError(null);
     void coordinatorWrites.welcome(coordinator.id, value, next, false)
@@ -130,8 +131,9 @@ function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator
       <CoordinatorAgentRow coordinator={coordinator} host={agent} lines={lines} />
       <div className="ib-co-set">
         <span>Worker agents</span>
-        <WorkerPicker setup machine={coordinator.machine} value={value} onChange={onChange} />
+        <WorkerPicker setup machine={coordinator.machine} value={value} onChange={onChange} computers={computers} />
       </div>
+      <FullPermissions always computers={computers} machine={coordinator.machine ?? null} />
       <div className="ib-co-set">
         <span id="ib-co-agent">Starts new threads with</span>
         <CoordinatorPick
@@ -251,7 +253,6 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
       </header>
       <div className="ib-co-pagebody">
         <div className="ib-co-pagemain">
-          <ChatWelcome key={`welcome-${coordinator.id}`} setup coordinator={coordinator} host={agent} />
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} agent={agent} lines={lines} />
           <CoordinatorRules key={coordinator.id} coordinator={coordinator} />

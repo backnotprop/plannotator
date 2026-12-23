@@ -39,12 +39,13 @@
  */
 
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { INBOX_ROWS_ASK_BLOCK } from "@plannotator/core/inbox-types";
-import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxAgentName, inboxBoardRequestBlock, inboxSentFromLine, isInboxNote, type InboxMessageWire, type InboxMovedTo, type InboxQuestion } from "@plannotator/core/inbox-types";
+import { INBOX_ROWS_ASK_BLOCK, describeAuthorForAgent, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxBoardRequestBlock, inboxSentFromLine, isInboxNote, type InboxMessageWire, type InboxMovedTo, type InboxQuestion } from "@plannotator/core/inbox-types";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { INBOX_ACTIONS_HEADING } from "@plannotator/core/inbox-actions";
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE,
+  INBOX_BROWSER_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
 import { inboxAckReaction } from "@plannotator/shared/inbox/connection";
 import { assistantRelayAuthor, coordinatorReplyAuthor } from "@plannotator/shared/inbox/coordinator-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -327,18 +328,22 @@ export function clip(text: string, max: number): string {
 
 export function agentAuthor(author: InboxMessageWire["author"], caller: string | null = null, note?: InboxMessageWire["coordinator_note"]): AgentAuthor {
   // The person's assistant's words passed on (inbox-assistant-relay.ts): stored in the person's place, never read as theirs.
-  if (author.kind === "person" && note?.kind === "assistant") return { kind: "agent", name: assistantRelayAuthor(note.name) };
+  if (isPersonAuthor(author) && note?.kind === "assistant") return { kind: "agent", name: assistantRelayAuthor(note.name) };
   // The note that gave a coordinator to another agent (inbox-coordinator-switch.ts): the Inbox's words, not the person's.
-  if (author.kind === "person" && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
-  if (author.kind === "person" && (note?.kind === "answer" || note?.kind === "plan")) return { kind: "agent", name: coordinatorReplyAuthor(note.host ? (INBOX_HOST_NAMES[note.host] ?? note.host) : null) };
-  if (author.kind === "person") return { kind: "person" };
+  if (isPersonAuthor(author) && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
+  if (isPersonAuthor(author) && (note?.kind === "answer" || note?.kind === "plan")) return { kind: "agent", name: coordinatorReplyAuthor(note.host ? (INBOX_HOST_NAMES[note.host] ?? note.host) : null) };
+  // Another agent's start or words by command (inbox-agent-command.ts): an agent's of that host, under its host's name,
+  // never the person's. The session it names is its own claim, which no connection proved: it never reads as `you`.
+  if (isPersonAuthor(author) && note?.agent) return { kind: "agent", name: note.name };
+  if (isPersonAuthor(author) && note?.kind === "made") return { kind: "agent", name: note.name };
+  if (isPersonAuthor(author)) return { kind: "person" };
   const you = !!caller && author.session === caller;
-  return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
+  return { kind: "agent", name: describeAuthorForAgent(author), ...(you ? { you: true as const } : {}) };
 }
 
 /** `the person`, `Claude Code`, or the reader's own `Claude Code (you)`. */
 function authorName(author: AgentAuthor): string {
-  if (author.kind === "person") return "the person";
+  if (isPersonAuthor(author)) return "the person";
   return author.you ? `${author.name} (you)` : author.name;
 }
 
@@ -471,7 +476,7 @@ export function questionWords(q: AgentQuestionRef, withPrompt = false): string {
  * skills stay, the sections are one marker line naming the `expand` call.
  */
 function withoutSkillSections(message: InboxMessageWire): string {
-  if (message.author.kind !== "person") return message.body;
+  if (!isPersonAuthor(message.author)) return message.body;
   const split = splitInboxSkillsBlock(message.body);
   if (!split) return message.body;
   const lines = split.block.split("\n");
@@ -567,7 +572,7 @@ export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: un
 export function inboxFullReadAuthor<M extends { author?: unknown; coordinator_note?: unknown }>(message: M): M {
   const author = message.author as { kind?: unknown } | undefined;
   const note = message.coordinator_note as InboxMessageWire["coordinator_note"] | undefined;
-  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan")) return message;
+  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan" && !note?.agent && note?.kind !== "made")) return message;
   return { ...message, author: agentAuthor(author as InboxMessageWire["author"], null, note) };
 }
 
@@ -584,7 +589,7 @@ function reviewCommentLine(message: InboxMessageWire): string {
 
 /** The first words of a message, plain: the person's own words in a reply, else the body's text. */
 function firstWords(message: InboxMessageWire): string {
-  let text = message.author.kind === "person" ? inboxSearchReplyText(message.body, message) : inboxSearchBodyText(message.body);
+  let text = isPersonAuthor(message.author) ? inboxSearchReplyText(message.body, message) : inboxSearchBodyText(message.body);
   // A message that is only question blocks: its first question's prompt (never ":::question").
   if (!text.trim()) text = [...(message.questions ?? [])].sort((a, b) => a.position - b.position)[0]?.prompt ?? "";
   if (!text.trim()) text = message.body.split("\n").find((line) => line.trim() !== "" && !/^:{3,}/.test(line.trim())) ?? "";
@@ -623,11 +628,12 @@ const CARRIED_SECTIONS = new Map([
   [`# ${INBOX_ATTACHMENT_FEEDBACK_TITLE}`, "feedback on the attached files"],
   [`# ${INBOX_GUIDE_FEEDBACK_TITLE}`, "feedback on the guided review"],
   ["# Feedback on your running app", "feedback on your running app"],
+  [`# ${INBOX_BROWSER_FEEDBACK_TITLE}`, "feedback on web pages"],
 ]);
 
 /** The sections a person's reply carries after its words, as a Send appends them (each heading after a blank line). */
 function carriesOf(message: InboxMessageWire): string[] {
-  if (message.author.kind !== "person") return [];
+  if (!isPersonAuthor(message.author)) return [];
   const lines = message.body.split("\n");
   const found = new Set<string>();
   let fenced = false;
@@ -658,7 +664,7 @@ export function windowedThread(
   threadId: string,
   input: ThreadReadInput,
   url: string,
-): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number } {
+): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number; whole: Set<string> } {
   // With the reader, so a reply that tags it reads `tagged_you` (approval "inbox-tag-agents").
   const thread = store.agentThread(threadId, input.caller ?? null, input.heldBack);
   if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
@@ -698,7 +704,7 @@ export function windowedThread(
   const full = new Set(newest);
   for (const id of expand) full.add(id);
   // The person's newest message is shown as sent, whatever its size, and never folded into a line.
-  const personNewest = [...inRange].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m));
+  const personNewest = [...inRange].reverse().find((m) => isPersonAuthor(m.author) && !isInboxNote(m));
   if (personNewest) full.add(personNewest.id);
 
   const caller = input.caller ?? null;
@@ -709,7 +715,7 @@ export function windowedThread(
   // session or to the person's own message); without one, a reply to a message sent without a session.
   const owedHere = (m: InboxMessageWire): boolean => {
     const stored = store.message(m.id);
-    if (!stored || stored.author.kind !== "person") return false;
+    if (!stored || !isPersonAuthor(stored.author)) return false;
     if (caller) return store.owedTo(stored, caller);
     if (stored.delivery || stored.to || seq.get(m.id)! <= checked || (stored.review_batch && !stored.review_batch.lead)) return false;
     const asked = stored.reply_to ? byId.get(stored.reply_to) : undefined;
@@ -728,7 +734,7 @@ export function windowedThread(
   const waiting = new Set(all.flatMap((m) => (m.questions ?? []).filter((q) => q.state === "open" || q.state === "picked").map((q) => `${m.id}/${q.key}`)));
   const pending = (m: InboxMessageWire) => (m.reask ?? []).some((ref) => waiting.has(ref));
   const settled = (m: InboxMessageWire) => (m.reask?.length ?? 0) > 0 && !pending(m);
-  const notHad = (m: InboxMessageWire) => m.author.kind === "person" && !m.delivery && seq.get(m.id)! > checked;
+  const notHad = (m: InboxMessageWire) => isPersonAuthor(m.author) && !m.delivery && seq.get(m.id)! > checked;
   const formOf = (m: InboxMessageWire): AgentMessageForm => (expand.has(m.id) || m.id === personNewest?.id || pending(m) ? "whole" : notHad(m) ? "unfolded" : "window");
   // A Board request in full names the cards that link the thread already (review of #2249: no second card on a re-read).
   // Only cards still in flight: a card in Done is finished (new work in the thread gets a new card), and the card
@@ -827,7 +833,23 @@ export function windowedThread(
   const shownIds = new Set(order);
   const unshown = all.filter((m) => !shownIds.has(m.id) && owedHere(m)).map((m) => seq.get(m.id)!);
   const stop = unshown.length > 0 ? Math.min(...unshown) - 1 : Number.POSITIVE_INFINITY;
-  return { result, order, shown: shownIds, readThrough: Math.min(stop, before === null ? Number.POSITIVE_INFINITY : before - 1) };
+  return { result, order, shown: shownIds, readThrough: Math.min(stop, before === null ? Number.POSITIVE_INFINITY : before - 1), whole: shownWhole(store, all, messages) };
+}
+
+/**
+ * The messages a read handed over whole, as their wake would carry them (inbox-codex-unqueue.ts): shown in full with
+ * the body as sent (not cut, no section left out), each question it answered shown in full with it, and a review
+ * batch's lead with every comment of its batch. A message shown as one line, or only in part, is not.
+ */
+function shownWhole(store: InboxStore, all: readonly InboxMessageWire[], messages: readonly AgentMessage[]): Set<string> {
+  const intact = new Set(messages.filter((m) => m.body_bytes === undefined).map((m) => m.id));
+  const needs = new Map<string, string[]>();
+  for (const m of all) {
+    for (const q of store.questionsOf(m.id)) if (q.sent_reply_id) needs.set(q.sent_reply_id, [...(needs.get(q.sent_reply_id) ?? []), m.id]);
+    const lead = m.review_batch && !m.review_batch.lead ? all.find((o) => o.review_batch?.lead && o.review_batch.id === m.review_batch!.id) : undefined;
+    if (lead) needs.set(lead.id, [...(needs.get(lead.id) ?? []), m.id]);
+  }
+  return new Set([...intact].filter((id) => (needs.get(id) ?? []).every((other) => intact.has(other))));
 }
 
 /**

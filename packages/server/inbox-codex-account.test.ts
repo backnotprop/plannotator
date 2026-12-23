@@ -11,6 +11,8 @@ import { waitFor } from "../../tests/helpers/inbox-world";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { codexAccountOf, codexLimitsOf, codexPlanName, createInboxCodexAccount } from "./inbox-codex-account";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -104,11 +106,13 @@ describe("Codex's account, read from Codex", () => {
     expect(reader.last()).toMatchObject({ read: { limits: [{ used_percent: 21 }, { used_percent: 40 }] } });
   });
 
-  test("Codex runs only where New message could start it: launch's check first", async () => {
-    // No Inbox MCP entry (or too old, or not found): no row, and Codex never ran.
-    const off = setup({ login: "chatgpt" }, true, async () => ({ ok: false, code: "tool_off" }));
+  test("launch's check comes first: a Codex too old is never run, and one only not connected to the Inbox is read", async () => {
+    const off = setup({ login: "chatgpt" }, true, async () => ({ ok: false, code: "too_old" }));
     expect(await off.reader.read()).toEqual({ state: "unknown" });
     expect(off.fake.starts()).toHaveLength(0);
+    // No Inbox MCP entry: the Usage page still shows this computer's figures, a linked computer's too.
+    const unconnected = setup({ login: "chatgpt", plan: "pro" }, true, async () => ({ ok: false, code: "tool_off" }));
+    expect(await unconnected.reader.read()).toMatchObject({ state: "signed_in", plan: "ChatGPT Pro", limits: [{ used_percent: 21 }, { used_percent: 40 }] });
     // Launch's check says signed out: that is the answer, without running Codex.
     const out = setup({ login: "chatgpt" }, true, async () => ({ ok: false, code: "signed_out" }));
     expect(await out.reader.read()).toEqual({ state: "signed_out" });

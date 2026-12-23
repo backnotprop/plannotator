@@ -41,6 +41,8 @@ import { noteWithoutMarkers } from "../inbox/agents";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { inboxRulesModel } from "./inbox-rules";
 import { INBOX_MCP_RULES_ROOMS, inboxMcpInstructions, inboxMcpTierOf, resolveInboxMcpReminder, type InboxMcpClient } from "./inbox-mcp-instructions";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 let fake: FakeAgents;
 let dataDir: string;
@@ -82,8 +84,8 @@ describe("the block", () => {
       expect(inboxNoteBlockWith(null)).toBe(INBOX_NOTE_BLOCK);
       expect(inboxNoteBodyWith(null)).toBe(INBOX_NOTE_BODY);
     }
-    // v13's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
-    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("1984ae0cf3cc9730f784336f62cdb7e81797856ade1c5a0f8d30d048d40322fe");
+    // v14's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
+    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("4b449d8dfb43d1a2d27f190b22f95cc5f4a7839c4e160b554144387986ef3278");
     mkdirSync(file(".codex"), { recursive: true });
     expect(addInboxNote("codex", dataDir, e, undefined, { config: {} }).ok).toBe(true);
     expect(read(CODEX_FILE())).toBe(`${INBOX_NOTE_BLOCK}\n`);
@@ -345,7 +347,7 @@ describe("rules change: the notes follow", () => {
   });
 
   test("a block a newer Plannotator wrote is never rewritten by this one", () => {
-    const newer = inboxNoteBlockWith(RULES).replace("start v13", "start v14");
+    const newer = inboxNoteBlockWith(RULES).replace("start v14", "start v15");
     write(CODEX_FILE(), `${newer}\n`);
     mkdirSync(join(dataDir, "inbox"), { recursive: true });
     writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 14, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));

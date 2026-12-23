@@ -247,6 +247,8 @@ export interface InboxLiveCommentTarget {
   url: string;
   /** The page it was made on (path and query, the bridge's report), or null for a comment on the whole site. */
   page_url: string | null;
+  /** A site the person opened in Plannotator Desktop's browser panel; absent for a prototype an agent named. */
+  opened_by?: "person";
 }
 
 /** At most this many running-app prototypes (distinct addresses) in one message. */
@@ -486,7 +488,8 @@ export function formatInboxVideoTime(seconds: number): string {
  * A comment on a video (contract: `adr/implementation/inbox-mobile.md`):
  * Plannotator's `Annotation` with this `blockId` and `inboxVideo: { time }`,
  * the moment in seconds from the start (millisecond precision). The frame the
- * window grabbed, when there is one, rides `images[0]`. A comment on a
+ * window grabbed, when there is one, rides `images[0]`. On a stretch,
+ * `inboxVideo.end` is where it ends and `images[1]` its last frame. A comment on a
  * recording (`audio`) is the same shape, with no frame: one contract for every
  * comment at a moment, so a reader that knows videos reads recordings too.
  */
@@ -499,6 +502,69 @@ export function readInboxVideoTime(annotation: unknown): number | null {
   if (!video || typeof video !== "object") return null;
   const time = (video as { time?: unknown }).time;
   return typeof time === "number" && Number.isFinite(time) && time >= 0 ? time : null;
+}
+
+/**
+ * Where the stretch a comment is on ends (`inboxVideo.end`, seconds, after its `time`), or null: it is on a moment.
+ * Optional and additive: a reader that does not know it reads the comment at its start.
+ */
+export function readInboxVideoEnd(annotation: unknown): number | null {
+  const time = readInboxVideoTime(annotation);
+  if (time === null) return null;
+  const end = (annotation as { inboxVideo: { end?: unknown } }).inboxVideo.end;
+  return typeof end === "number" && Number.isFinite(end) && end > time ? end : null;
+}
+
+/** "0:42", or a stretch, "0:42 to 0:51"; within one second, to the tenth: "0:42.3 to 0:42.9". */
+export function formatInboxVideoStretch(time: number, end: number | null | undefined): string {
+  const from = formatInboxVideoTime(time);
+  if (end == null) return from;
+  const to = formatInboxVideoTime(end);
+  if (from !== to) return `${from} to ${to}`;
+  const tenth = (seconds: number) => Math.floor((Math.round(seconds * 1000) % 1000) / 100);
+  return `${from}.${tenth(time)} to ${to}.${tenth(end)}`;
+}
+
+/** When a stored comment is on the film, in words; null when it is not at a moment. */
+export function inboxVideoWhen(annotation: unknown): string | null {
+  const time = readInboxVideoTime(annotation);
+  return time === null ? null : formatInboxVideoStretch(time, readInboxVideoEnd(annotation));
+}
+
+/**
+ * Where on a video's frame a comment points (handbook decision 0046), stored as `inboxVideo.mark` beside the
+ * moment: a pin (a click) or a freehand line (a drag), every number a fraction 0 to 1 of the frame, so it holds at
+ * any size. The same shape as Spaces' `Mark` (`@plannotator/contract/frame`).
+ */
+export type InboxVideoMark = { shape: "pin"; x: number; y: number } | { shape: "path"; points: number[] };
+
+/** A line has 2 to 256 points, as x, y pairs. */
+export const INBOX_VIDEO_MARK_MAX_NUMBERS = 512;
+
+const isFraction = (value: unknown): value is number => typeof value === "number" && value >= 0 && value <= 1;
+
+/** A mark as stored, or null when it is not one. */
+export function readInboxVideoMark(value: unknown): InboxVideoMark | null {
+  if (!value || typeof value !== "object") return null;
+  const mark = value as { shape?: unknown; x?: unknown; y?: unknown; points?: unknown };
+  if (mark.shape === "pin") return isFraction(mark.x) && isFraction(mark.y) ? { shape: "pin", x: mark.x, y: mark.y } : null;
+  const points = mark.points;
+  if (mark.shape !== "path" || !Array.isArray(points) || points.length < 4 || points.length > INBOX_VIDEO_MARK_MAX_NUMBERS || points.length % 2 !== 0 || !points.every(isFraction)) return null;
+  return { shape: "path", points: [...points] };
+}
+
+/** The mark a stored comment carries, or null. */
+export function inboxVideoMarkOf(annotation: unknown): InboxVideoMark | null {
+  return readInboxVideoTime(annotation) === null ? null : readInboxVideoMark((annotation as { inboxVideo: { mark?: unknown } }).inboxVideo.mark);
+}
+
+/** Where a mark points, in the words an agent reads: it cannot see the film. */
+export function inboxVideoMarkWords(mark: InboxVideoMark): string {
+  const percent = (n: number) => `${Math.round(n * 100)}%`;
+  if (mark.shape === "pin") return `pinned ${percent(mark.x)} from the left, ${percent(mark.y)} from the top`;
+  const xs = mark.points.filter((_, i) => i % 2 === 0);
+  const ys = mark.points.filter((_, i) => i % 2 === 1);
+  return `a line drawn ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
 }
 
 /** A video's length and frame size as its header gave them: "7:41 · 1920 × 1080"; a recording's length, "1:23" (empty when nothing parsed). */

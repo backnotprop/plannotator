@@ -11,13 +11,13 @@
  * The person's answer goes as their own Send in the worker's thread: `sendReply` here, the reply route through the
  * outbox on a linked computer, each under a key made of the two revisions, so it lands once.
  */
-import { formatQuestionAnswerText, type QuestionAnswer } from "@plannotator/core/question-block";
+import { forEachTopLevelLine, formatQuestionAnswerText, type QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread, isAgentAuthor } from "@plannotator/core/inbox-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
-import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questionsAlike, standInMove, unknownStandsFor } from "@plannotator/shared/inbox/coordinator-stand-in";
+import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questionsAlike, standInClosedWords, standInMove, unknownStandsFor, type StandInClosedHow } from "@plannotator/shared/inbox/coordinator-stand-in";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_PERSON, type InboxReplyInput, type InboxStore } from "@plannotator/shared/inbox/store";
@@ -77,6 +77,8 @@ export interface StandInDeps {
   held: (key: string) => OutboxEntry | null;
   /** Take back a held write that never left. */
   cancel: (key: string) => void;
+  /** One item into the coordinator's inbox about a thread it holds, once per key; it wakes it. `said`: the agent's own words. */
+  tell: (c: InboxCoordinator, threadId: string, key: string, detail: string, said: string | null) => void;
   log?: (line: string) => void;
   now?: () => number;
 }
@@ -178,7 +180,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
 
   /** After the send: its questions stand for those. A replayed send finds them linked already. */
   const link = (message: InboxMessage, links: readonly StandInLink[]) => {
-    if (links.length === 0 || message.author.kind !== "agent") return;
+    if (links.length === 0 || !isAgentAuthor(message.author)) return;
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     if (!c) return;
     for (const one of links) {
@@ -206,7 +208,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
    * and one it has that reads like this one. Each with the new question it reads most like, the most alike first.
    */
   const forgotten = (message: InboxMessage): StandInForgotten[] => {
-    if (message.author.kind !== "agent") return [];
+    if (!isAgentAuthor(message.author)) return [];
     const c = coordinatorOf(message.author.session ?? null, message.thread_id);
     const asked = c ? store.questionsOf(message.id).filter((q) => q.kind !== "action" && !q.stand_in && waits(q)) : [];
     if (!c || asked.length === 0) return [];
@@ -230,6 +232,20 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
       }
     }
     return out.sort((a, b) => b.alike - a.alike).map(({ alike, one }) => ({ ...one, ...(alike >= QUESTIONS_ALIKE ? { alike: true as const } : {}) }));
+  };
+
+  /** A coordinator may be asking its own question with no open worker question to match. */
+  const threadContextHint = (message: InboxMessage): string | null => {
+    if (!isAgentAuthor(message.author) || !store.questionsOf(message.id).some(q => q.kind !== "action" && !q.stand_in && waits(q))) return null;
+    const c = coordinatorOf(message.author.session ?? null, message.thread_id);
+    if (!c?.managed.some(entry => !entry.released_at)) return null;
+    let linked = false;
+    forEachTopLevelLine(message.body, {}, line => {
+      for (const ref of line.matchAll(/#thread=(msg_[A-Z0-9]{26})\b/g)) {
+        if (c.managed.some(entry => entry.thread_id === ref[1])) linked = true;
+      }
+    });
+    return linked ? null : "If this question is about a worker's work, the person cannot see which thread. Include [its name](#thread=msg_…) above the question, where to open it, their words with the time, and how it worked before. For a worker's existing question use pass-up or For: <question id>.";
   };
 
   // ── Keeping the two level ──────────────────────────────────────────────
@@ -330,15 +346,26 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     if (!move) return;
     if (move.do === "reopen") return store.reopenStandIn(id);
     if (move.do === "seen") return store.setStandIn(id, { ...standIn, passed: { ...standIn.passed!, seen: true } });
+    // Told before the card settles: a look after a stop finds it told, so it is told once and never lost.
+    const tellClosed = (how: StandInClosedHow, reason: string | null) =>
+      deps.tell(c, entry.thread_id, `${question} closed with ${id}`, standInClosedWords(how, entry.passed_up?.find((p) => p.id === question)?.prompt ?? q.prompt, id), reason);
     if (worker === null || worker === "gone") {
-      if (move.do === "settle") store.settleStandIn(id, { state: "closed", at: new Date(now()).toISOString() }, null, INBOX_PERSON);
+      if (move.do !== "settle") return;
+      tellClosed("gone", null);
+      store.settleStandIn(id, { state: "closed", at: new Date(now()).toISOString() }, null, INBOX_PERSON);
       return;
     }
     if (move.do === "unskip") return unskip(id, standIn, worker);
     if (move.do === "pass") return void pass(id, q, standIn, worker, move.late);
     const by = isInboxCoordinatorPick(worker.q.picked_by) ? "coordinator" : "person";
     const answer = worker.q.answer ? answerForChat(q, { ...worker.q.answer, images: undefined }, worker.q) : null;
-    store.settleStandIn(id, { state: move.state, by, at: worker.q.picked_at ?? new Date(now()).toISOString() }, answer, worker.q.picked_by ?? INBOX_PERSON);
+    // Taken back or replaced by its agent: who, and the few words it gave on why. Mark read there is the person's own.
+    const reason = move.state === "replaced" ? (worker.q.superseded_by?.reason ?? null) : null;
+    const author = worker.message.author;
+    const closedBy = move.state === "replaced" && isAgentAuthor(author) ? author.name?.trim() || (author.host ? (INBOX_HOST_NAMES[author.host] ?? author.host) : "An agent") : null;
+    if (move.state === "replaced") tellClosed(worker.q.superseded_by?.key ? "replaced" : "taken back", reason);
+    else if (move.state === "closed" && !worker.q.set_aside_at) tellClosed("archived", null);
+    store.settleStandIn(id, { state: move.state, by, at: worker.q.picked_at ?? new Date(now()).toISOString(), ...(closedBy ? { closed_by: closedBy } : {}), ...(reason ? { reason } : {}) }, answer, worker.q.picked_by ?? INBOX_PERSON);
   };
 
   const look = () => {
@@ -398,7 +425,8 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     (timer as { unref?: () => void }).unref?.();
   };
   const unsubscribe = store.subscribe((line) => {
-    if (line.kind === "question") later();
+    // A thread's root line is where it is archived.
+    if (line.kind === "question" || (line.kind === "message" && line.record.id === line.record.thread_id)) later();
   });
   later();
 
@@ -407,6 +435,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     link,
     linkSent,
     forgotten,
+    threadContextHint,
     beforeTakeBack,
     /** The store's side of a take-back (`InboxStore.heldAnswers`). */
     heldAnswers: {

@@ -21,6 +21,8 @@ import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, ORCA_RING_GAP_MS, 
 import { createInboxLiveSessions } from "./inbox-sessions";
 import { inboxOffHold } from "./inbox-sessions-off";
 import { orcaKnownOld } from "./inbox-orca-version";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const SESSION = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
 const CHAT = "3540ecf3-47c3-4876-b825-81bf5d6b3595";
@@ -251,7 +253,7 @@ describe("a reply to a Claude Code session whose Orca chat sleeps", () => {
     wake.noteChat(SESSION, CHAT);
     far.ids.push("msg_far_reply");
     far.listener?.(SESSION);
-    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    expect(await waitFor(() => w.fake.mail().length === 1)).toBe(true);
     expect(w.fake.mail()[0]!.body).toBe(INBOX_ORCA_DOORBELL_BODY);
     await wake.sweep();
     await Bun.sleep(100);

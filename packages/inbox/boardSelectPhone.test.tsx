@@ -100,7 +100,7 @@ test.if(hasDom)('a List group’s box opens a folded group, so what it picks is 
   draw({ model: { serverSession: 's', cursor: 1, cards: [...CARDS, shipped], dropped_unseen: 0, seen_seq: 10 } });
   click($('[data-board-select="select"]')!);
   // No box in a group's heading; every group, an empty one too, holds the box's room, so the titles line up.
-  expect($$('.ib-blgroup-h [data-board-lane-box]')).toEqual([]);
+  expect($$('.ib-blgroup-h [data-board-lane-box]')).toHaveLength(0);
   expect($$('.ib-blgroup-top').map((el) => el.firstElementChild!.matches('[data-board-lane-box], [data-board-lane-room]'))).toEqual([true, true, true, true, true]);
   const fold = $('[data-board-list-fold="done"]')!;
   expect(fold.getAttribute('aria-expanded')).toBe('false');

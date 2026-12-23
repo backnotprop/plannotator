@@ -288,7 +288,7 @@ describe.if(hasDom)('contents rail annotation marks', () => {
       'Open document contents at Overview / Review / Evidence',
     ]);
     // Only the current tick is a tab stop, as before.
-    expect([...nav()!.querySelectorAll('[tabindex="0"]')]).toEqual([ticks()[0]!]);
+    expect([...nav()!.querySelectorAll('[tabindex="0"]')].map((el) => el === ticks()[0])).toEqual([true]);
 
     // Open: a row, then its dots.
     key(document.activeElement!, { key: 'Home' });

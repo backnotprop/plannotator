@@ -21,8 +21,8 @@
 import type { InboxAddressee, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveCoordinator } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED, coordinatorInstructionsNote } from "@plannotator/shared/inbox/coordinator-setup-words";
-import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
+import { COORDINATOR_FILES_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED, coordinatorFilesChangedLines, coordinatorInstructionsNote, type CoordinatorFilesChange } from "@plannotator/shared/inbox/coordinator-setup-words";
+import { coordinatorMadeNote } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
 
 export interface CoordinatorMadeStore<L = unknown> {
@@ -37,7 +37,16 @@ export interface CoordinatorMadeStore<L = unknown> {
 }
 
 /** What a held note is for; its words are made when it is written, so they are never out of date. */
-type NoteKind = "made" | "instructions" | "projects" | "setup";
+type NoteKind = "made" | "instructions" | "projects" | "setup" | "files";
+
+/** Two changes to the files as one: a file added and removed before the agent heard of it is never named. */
+function mergeFiles(a: CoordinatorFilesChange | undefined, b: CoordinatorFilesChange | undefined): CoordinatorFilesChange | undefined {
+  const gone = new Set(b?.removed.map((one) => one.id));
+  const fresh = new Set(a?.added.map((one) => one.id));
+  const added = [...(a?.added ?? []).filter((one) => !gone.has(one.id)), ...(b?.added ?? [])];
+  const removed = [...(a?.removed ?? []), ...(b?.removed ?? []).filter((one) => !fresh.has(one.id))];
+  return added.length || removed.length ? { added, removed } : undefined;
+}
 
 type ChatOwner = { host: string; session: string };
 
@@ -48,13 +57,21 @@ function readyOwner<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator, look
 }
 
 /** Writes the note to `owner`'s session, as the watch addresses it, without testing again. */
-function writeNote<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator, owner: ChatOwner, kind: NoteKind = "made"): InboxMessage | null {
+function writeNote<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator, owner: ChatOwner, kind: NoteKind = "made", by: string | null = null, files?: CoordinatorFilesChange): InboxMessage | null {
   const to: InboxAddressee = { host: owner.host, session: owner.session };
-  const setup = store.setup?.(c);
-  const cleared = kind === "setup" && !c.instructions ? "\n\n[No instructions are set. Previous setup instructions no longer apply.]" : "";
-  const first = kind === "projects" ? COORDINATOR_PROJECTS_CHANGED : kind === "setup" ? COORDINATOR_SETUP_CHANGED : COORDINATOR_MADE_NOTE;
+  const changed = coordinatorFilesChangedLines(files);
+  let body: string;
+  if (kind === "files") body = `${COORDINATOR_FILES_CHANGED}\n\n${changed}`;
+  else if (kind === "instructions") body = coordinatorInstructionsNote(c.instructions?.text);
+  else {
+    const setup = store.setup?.(c);
+    const cleared = kind === "setup" && !c.instructions ? "\n\n[No instructions are set. Previous setup instructions no longer apply.]" : "";
+    const first = kind === "projects" ? COORDINATOR_PROJECTS_CHANGED : kind === "setup" ? COORDINATOR_SETUP_CHANGED : coordinatorMadeNote(by);
+    body = setup ? `${first}\n\n${setup}${cleared}` : first;
+  }
+  if (changed && kind !== "files" && kind !== "made") body += `\n\n${changed}`;
   return store.tellAsCoordinator(c.thread_id, {
-    body: kind === "instructions" ? coordinatorInstructionsNote(c.instructions?.text) : setup ? `${first}\n\n${setup}${cleared}` : first,
+    body,
     to,
     coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" },
   });
@@ -95,14 +112,16 @@ export interface CoordinatorMadeNotesDeps<L = unknown> extends CoordinatorMadeSt
 }
 
 export interface CoordinatorMadeNotes {
-  /** The make route's `onMade`: the note now, or held until the chat's agent is live (null then). */
-  made(c: InboxCoordinator): InboxMessage | null;
+  /** The make route's `onMade`: the note now, or held until the chat's agent is live (null then). `by`: the agent that made it for the person. */
+  made(c: InboxCoordinator, by?: string | null): InboxMessage | null;
   /** The person saved other instructions: told now, or held as the made note is (which carries them itself). */
   instructionsChanged(c: InboxCoordinator): InboxMessage | null;
   /** The person saved other projects: the same way, and one note with a held one of the instructions. */
   projectsChanged(c: InboxCoordinator): InboxMessage | null;
   /** One Save of the welcome answers, with or without changes to the projects. */
   setupChanged(c: InboxCoordinator): InboxMessage | null;
+  /** Files added to or removed from its Context tab, on whichever computer's window: each named, the added ones with their path. */
+  filesChanged(c: InboxCoordinator, change: CoordinatorFilesChange): InboxMessage | null;
   /** A wake under the person's words in chat `threadId` carried the recap: a held note for it is not needed. */
   recapped(threadId: string): void;
   /** Something changed (the store, a run line): a held note is looked at again shortly. */
@@ -116,8 +135,8 @@ export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>)
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-  /** Held notes: the coordinator's id, its chat and what the note is for. */
-  const held = new Map<string, { chat: string; kind: NoteKind }>();
+  /** Held notes: the coordinator's id, its chat, what the note is for and, of a made one, the agent that made it. */
+  const held = new Map<string, { chat: string; kind: NoteKind; by: string | null; files?: CoordinatorFilesChange }>();
   let timer: unknown = null;
   let closed = false;
 
@@ -132,7 +151,7 @@ export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>)
     let written = 0;
     // The list model, built only when a held note needs it, and once for all of them.
     const look = once(deps.look);
-    for (const [id, { chat: threadId, kind }] of [...held]) {
+    for (const [id, { chat: threadId, kind, by, files }] of [...held]) {
       // One note's error never stops the others, nor ends the Inbox from the timer; it is kept and read again later.
       try {
         const c = deps.coordinators.get(id);
@@ -146,7 +165,7 @@ export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>)
         // At most once: dropped before the write, so a write that throws is not tried again.
         held.delete(id);
         try {
-          if (writeNote(deps, c, owner, kind)) written++;
+          if (writeNote(deps, c, owner, kind, by, files)) written++;
         } catch (error) {
           deps.log?.(`[coordinator] the ${kind} note for ${id} could not be written: ${errorText(error)}`);
         }
@@ -157,7 +176,7 @@ export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>)
     return written;
   };
 
-  const tell = (c: InboxCoordinator, kind: NoteKind): InboxMessage | null => {
+  const tell = (c: InboxCoordinator, kind: NoteKind, by: string | null = null, files?: CoordinatorFilesChange): InboxMessage | null => {
     // Live, and no message of the person's in the chat still waiting for it (whose wake would carry the recap): now.
     // A look that throws holds the note, so a later check reads it again; it is never lost.
     let owner: ChatOwner | null = null;
@@ -166,24 +185,29 @@ export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>)
     } catch (error) {
       deps.log?.(`[coordinator] a look at the ${kind} note for ${c.id} failed; held: ${errorText(error)}`);
     }
-    if (owner) return writeNote(deps, c, owner, kind);
-    held.set(c.id, { chat: c.thread_id, kind });
+    if (owner) return writeNote(deps, c, owner, kind, by, files);
+    held.set(c.id, { chat: c.thread_id, kind, by, ...(files ? { files } : {}) });
     return null;
   };
 
-  const changedNote = (c: InboxCoordinator, kind: "instructions" | "projects" | "setup"): InboxMessage | null => {
-    const before = held.get(c.id)?.kind;
-    // A made note still held says the setup page as it is when it is written: nothing more to hold.
-    if (before === "made") return null;
+  const changedNote = (c: InboxCoordinator, kind: "instructions" | "projects" | "setup" | "files", change?: CoordinatorFilesChange): InboxMessage | null => {
+    const was = held.get(c.id);
+    // A made note still held says the setup page as it is when it is written, files included: nothing more to hold.
+    if (was?.kind === "made") return null;
     held.delete(c.id);
-    return tell(c, before && before !== kind ? "setup" : kind);
+    const files = mergeFiles(was?.files, change);
+    const before = was?.kind;
+    const next = !before || before === kind || before === "files" ? kind : kind === "files" ? before : "setup";
+    if (next === "files" && !files) return null;
+    return tell(c, next, null, files);
   };
 
   return {
-    made: (c) => tell(c, "made"),
+    made: (c, by) => tell(c, "made", by),
     instructionsChanged: (c) => changedNote(c, "instructions"),
     projectsChanged: (c) => changedNote(c, "projects"),
     setupChanged: (c) => changedNote(c, "setup"),
+    filesChanged: (c, change) => changedNote(c, "files", change),
     recapped(threadId) {
       for (const [id, { chat }] of [...held]) if (chat === threadId) held.delete(id);
     },

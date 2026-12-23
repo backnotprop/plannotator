@@ -24,6 +24,7 @@ import { commentPictureUrl } from './commentPictureFiles';
 import type { ImageSrcResolver } from '@plannotator/ui/configure';
 import type { ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
 import { tourAssetUrl, tourMarkupUrl } from './tour/assets';
+import { fileAwayOf } from './data/artifactMarks';
 
 const MESSAGE_BASE_PREFIX = 'inbox-message:';
 const ATTACHMENT_BASE_PREFIX = 'inbox-markdown:';
@@ -179,13 +180,34 @@ export function artifactImageUrl(url: string, width: number | undefined, size: '
  * `blob:`, a remote picture) comes back as it is.
  */
 export function scaledImageUrl(url: string, width: number): string {
-  if (!/\/(?:messages|attachments)\/[A-Za-z0-9_%]+\/image$/.test(url.split('?', 1)[0]!)) return url;
+  if (!IMAGE_ROUTE_RE.test(url.split('?', 1)[0]!)) return url;
   return `${url}${url.includes('?') ? '&' : '?'}w=${width}`;
 }
 
 /** The URL a picture of `width` pixels is drawn from where it shows at most `drawn` wide: a smaller copy when it is wider. */
 export function drawnImageUrl(url: string, width: number | undefined, drawn: number): string {
   return typeof width === 'number' && width > drawn ? scaledImageUrl(url, drawn) : url;
+}
+
+const IMAGE_ROUTE_RE = /\/(?:messages|attachments)\/[A-Za-z0-9_%]+\/image$/;
+
+/**
+ * An Inbox image route's URL naming the bytes it draws (`h`, their sha256, replacing any): when the Inbox serves
+ * those bytes it lets the browser keep them for good, so a reload asks nothing; other bytes (the file changed) are
+ * revalidated as before, and a changed file's own hash is another address. An Inbox that does not know `h` ignores it.
+ * A file in the trash or removed (`fileId`) is never named: its address is another, so the Inbox is asked and refuses it.
+ */
+export function namedImageUrl(url: string, sha256: string | null | undefined, fileId?: string): string {
+  const [path, query] = url.split('?', 2) as [string, string | undefined];
+  if (!IMAGE_ROUTE_RE.test(path)) return url;
+  const kept = (query ?? '').split('&').filter((part) => part !== '' && !part.startsWith('h='));
+  if (sha256 && !(fileId && fileAwayOf(fileId))) kept.push(`h=${sha256}`);
+  return kept.length > 0 ? `${path}?${kept.join('&')}` : path;
+}
+
+/** An image address handed outside the window (the clipboard, a new tab, another device): names the file, never kept bytes. */
+export function outsideImageUrl(url: string): string {
+  return namedImageUrl(url, null);
 }
 
 /** Whether a URL asks for a smaller copy (`scaledImageUrl`). */

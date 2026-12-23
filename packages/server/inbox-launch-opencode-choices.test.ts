@@ -12,6 +12,8 @@ import { LOGIN_ENV_FALLBACKS, launchSpawnEnv } from "./inbox-launch-env";
 import type { LaunchHostContext } from "./inbox-launch-host";
 import { createOpenCodeLaunchHost, openCodeErrorText, openCodeFailedTurnText, openCodeTurnErrorNote } from "./inbox-launch-opencode";
 import { readOpenCodeListsOnServer } from "./inbox-opencode-list-server";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {

@@ -5,19 +5,35 @@
  * a Send's folder, a project on a network drive) runs the folder rules (`inbox-home-folders.ts`, its own source) in a
  * child process of this same binary, and is given up after `FOLDER_READ_TIMEOUT_MS`: the answer is then "<drive>
  * isn't responding", and the same drive answers that at once for a few seconds, so typing on starts no more children.
- * Folders in home are read in process, as always.
+ * Folders in home are read in process, once the ones macOS asks about have answered (`inbox-folder-gate.ts`).
  */
-import { homeFoldersSource } from "./inbox-home-folders-source.ts" with { type: "macro" };
+import { homeFoldersSource } from "./inbox-home-folders-source.ts";
 import type { FolderPlaces, HomeFolder, HomeFolderListing, HomeFolderRefusal } from "./inbox-home-folders";
-import { folderPlacesFor } from "./inbox-home-folders";
+import { folderPlacesFor, listHomeFolders, resolveHomeFolder } from "./inbox-home-folders";
 import { realpathSync } from "node:fs";
 import { envPathOf } from "./env-path";
 
 /** The env a Windows child needs for Windows' folder rules (`refusedOutside`): where Windows and programs live. */
 const WINDOWS_PLACES_ENV = ["SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"] as const;
 
-/** The rules' own source, carried in the build (a Bun macro). */
-const RULES_SOURCE: string = homeFoldersSource();
+let rulesSource: string | null | undefined;
+
+/**
+ * The rules' own source: bundled from the source when it is on disk (a run from a checkout), else carried in the build
+ * (`inbox-home-folders-built.ts`). That module loads only when there is no source: a run from source can skip its
+ * macro (Bun's transpiler cache) and leave the call undefined. Neither: null, and the read runs in this process.
+ */
+function rulesSourceOf(): string | null {
+  if (rulesSource !== undefined) return rulesSource;
+  try {
+    return (rulesSource = homeFoldersSource());
+  } catch {}
+  try {
+    return (rulesSource = (require("./inbox-home-folders-built") as typeof import("./inbox-home-folders-built")).HOME_FOLDERS_BUILT_SOURCE);
+  } catch {
+    return (rulesSource = null);
+  }
+}
 
 /** How long one read outside home may take before it is given up. */
 export const FOLDER_READ_TIMEOUT_MS = 3000;
@@ -65,6 +81,22 @@ export function testDrives(env: Readonly<Record<string, string | undefined>>): {
   }
 }
 
+/**
+ * A child of this same binary running `code`, for reads that may never answer. The compiled binary acts as Bun with
+ * BUN_BE_BUN; nothing of the Inbox's env goes to the child, and it runs at `/` so no config file of the folder it was
+ * started in is read. On Windows it gets the system folders' places too (Windows' folder rules refuse them) and its PATH
+ * by any spelling (`Path`).
+ */
+export function spawnFolderChild(code: string, options: { execPath?: string; env?: Readonly<Record<string, string | undefined>>; platform?: string } = {}) {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const childEnv: Record<string, string> = { BUN_BE_BUN: "1", PATH: envPathOf(env, platform as NodeJS.Platform) ?? "/usr/bin:/bin" };
+  if (platform === "win32") {
+    for (const name of WINDOWS_PLACES_ENV) if (env[name]) childEnv[name] = env[name]!;
+  }
+  return Bun.spawn([options.execPath ?? process.execPath, "-e", code], { cwd: "/", env: childEnv, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+}
+
 export function createFolderReader(options: {
   home: string;
   platform: string;
@@ -89,19 +121,14 @@ export function createFolderReader(options: {
   async function run<T>(call: "list" | "resolve", typed: string, fresh: boolean): Promise<FolderReadOff<T>> {
     const drive = driveOf(typed, options.drives?.() ?? [], places.containers);
     if (!fresh && (slowUntil.get(drive.root) ?? 0) > now()) return { ok: false, slow: drive.name };
+    const rules = rulesSourceOf();
+    if (rules === null) return { ok: true, value: (call === "list" ? listHomeFolders(options.home, typed, places) : resolveHomeFolder(options.home, typed, places)) as T };
     // The sandbox's never-answering drive: the child waits longer than the read may take, as a dead mount would.
     const stub = testDrives(env);
     const hang = stub?.slow.some((root) => typed === root || typed.startsWith(`${root}/`)) ? timeoutMs + 10_000 : 0;
     const args = JSON.stringify({ call, home: options.home, typed, places, hang });
-    const code = `${RULES_SOURCE}\n;{const a=${args};if(a.hang)Bun.sleepSync(a.hang);const r=a.call==="list"?listHomeFolders(a.home,a.typed,a.places):resolveHomeFolder(a.home,a.typed,a.places);process.stdout.write(JSON.stringify(r));}`;
-    // The compiled binary acts as Bun with BUN_BE_BUN; nothing of the Inbox's env goes to the child, and it runs at `/`
-    // so no config file of the folder it was started in is read. On Windows it gets the system folders' places too
-    // (Windows' folder rules refuse them) and its PATH by any spelling (`Path`).
-    const childEnv: Record<string, string> = { BUN_BE_BUN: "1", PATH: envPathOf(env, options.platform as NodeJS.Platform) ?? "/usr/bin:/bin" };
-    if (options.platform === "win32") {
-      for (const name of WINDOWS_PLACES_ENV) if (env[name]) childEnv[name] = env[name]!;
-    }
-    const child = Bun.spawn([execPath, "-e", code], { cwd: "/", env: childEnv, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const code = `${rules}\n;{const a=${args};if(a.hang)Bun.sleepSync(a.hang);const r=a.call==="list"?listHomeFolders(a.home,a.typed,a.places):resolveHomeFolder(a.home,a.typed,a.places);process.stdout.write(JSON.stringify(r));}`;
+    const child = spawnFolderChild(code, { execPath, env, platform: options.platform });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;

@@ -14,9 +14,9 @@
  *
  *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
  *
- *  7. A waiting action item's words in an opened row open Decide on that item alone, and after Send the list is back.
+ *  7. A waiting action item's words in an opened row open Decide on that item alone, and Done sends it and brings the list back.
  *
- *  6. A phone's coordinator header is one row of 44 px icon buttons (Recap, Threads, the open questions, More) from 360 px.
+ *  6. A phone's coordinator header is one row of 44 px icon buttons (Threads, the open questions, More; no Recap) from 360 px.
  *
  * On a phone the panel is full width. The tabs and the close button each have a 44 px touch target.
  *
@@ -120,7 +120,7 @@ const ASKS: [string, string, string][] = [
   ['icon', "Choose the coordinator's icon", 'open'],
   ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
 ];
-/** From the person's second, later message: above the first one's among the unfinished, and among the done. */
+/** From the person's second, later message: above the first one's among the in progress, and among the done. */
 const LATER_ASKS: typeof ASKS = [
   ['asks-order', 'Newest asks at the top', 'in-progress'],
   ['chevrons', 'No arrows on the left', 'complete'],
@@ -226,6 +226,7 @@ async function openChat(context: BrowserContext, m: Machine, phone = false): Pro
 
 /** The drop-down's checks, the same in every window. */
 async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
+  await expect(page.locator('[data-co-group-of="needs_you"]').locator(row(page, busy))).toBeVisible();
   await row(page, busy).click();
   const p = peek(page, busy);
   await expect(p.locator('.ib-co-question')).toHaveCount(1, { timeout: 15_000 });
@@ -247,9 +248,10 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
-  // Unfinished on top, then done; in each, the later message's requests before the earlier one's.
+  // The person's order (goalOrder.ts): not started, then in progress, then shipped; in each, the later message's requests
+  // before the earlier one's.
   const newest = [...LATER_ASKS, ...ASKS];
-  const listed = [...newest.filter(([, , state]) => state !== 'complete'), ...newest.filter(([, , state]) => state === 'complete')];
+  const listed = (['open', 'in-progress', 'complete'] as const).flatMap((kind) => newest.filter(([, , state]) => state === kind));
   await expect(asks).toHaveCount(listed.length);
   expect(await asks.evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(listed.map(([key]) => key));
   // A one-line worker row's height (Done's rows have no second line).
@@ -265,10 +267,11 @@ async function asksReadAsRows(page: Page): Promise<void> {
     // none saying the same again (the person, 2026-12-15); none opens on a touch screen.
     await expect(ask).not.toHaveAttribute('title');
     if (hovers) {
-      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
       await page.mouse.move(1, 1);
       await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
-      await ask.hover();
+      await ask.hover({ position: { x: 40, y: 16 } });
+      // Measured pointed at: the row's quick links take room then, and a name they cut shows whole too.
+      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
       if (cut) {
         const tip = page.locator('[data-co-asktip]').filter({ hasText: name });
         await expect(tip).toBeVisible();
@@ -348,7 +351,7 @@ async function guidedShot(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
-test('one picture with a menu, Markdown Recap and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
+test('one picture with a menu, no Recap, and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
   test.skip(before, 'only on the updated window');
   test.setTimeout(180_000);
   const sample = await browser.newPage({ viewport: { width: 520, height: 260 } });
@@ -389,14 +392,8 @@ test('one picture with a menu, Markdown Recap and aligned worker details here, o
       const border = (el: Element) => ({ bottom: el.getBoundingClientRect().bottom, rule: getComputedStyle(el).borderBottom });
       const title = await chatPane.locator('.ib-phead').evaluate(border);
       expect(title.rule).toContain('1px solid');
-      await chatPane.getByRole('button', { name: 'Recap', exact: true }).click();
-      const recap = page.locator('dialog[data-dialog="coordinator-recap"]');
-      await expect(recap).toContainText('Harbor 2.4', { timeout: 30_000 });
-      await capture('recap');
-      await expect(recap.locator('.ib-co-since-t strong')).toContainText('Harbor 2.4');
-      await expect(recap.locator('[data-rich-list-level]')).toHaveCount(2);
-      await expect(recap.locator('.ib-co-since-t code')).toContainText('desktop');
-      await recap.getByRole('button', { name: 'Close recap' }).click();
+      // No Recap (the person, 2026-12-16): a summary the agent still writes shows nowhere.
+      await expect(chatPane.getByRole('button', { name: 'Recap', exact: true })).toHaveCount(0);
       if (phone) await page.locator('[data-co-phone-toggle]').first().click();
       await row(page, desktop).click();
       const details = peek(page, desktop);
@@ -575,7 +572,7 @@ test('phone: the panel is full width with no edge; the drop-down and Done are th
       await row(page, busy).tap();
       await peek(page, busy).locator('.ib-co-open-thread').tap();
       const tabs = page.locator('.ib-co-tabs');
-      await expect(tabs.locator('[role="tab"]')).toHaveCount(2);
+      await expect(tabs.locator('[role="tab"]')).toHaveCount(3);
       await shot(page, 'phone-worker-tab');
       await page.setViewportSize({ width: 360, height: 800 });
       // Even a long worker title leaves Threads and the full close target in view.
@@ -606,7 +603,7 @@ const countBoxes = (page: Page, thread: string) =>
     });
   });
 
-test('the header counts: two and three digits stay inside their button, pressed or not, light and dark', async ({ browser }: { browser: Browser }) => {
+test('the header draws its counts on the icons: ten open questions and 120 files, pressed or not, light and dark', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   // Ten open questions and 120 files, as a long coordinator chat has.
   const files = join(folder, 'notes');
@@ -628,8 +625,8 @@ test('the header counts: two and three digits stay inside their button, pressed 
     const pane = page.locator(`section.ib-pane[data-thread-id="${first.thread_id}"]`).first();
     const questions = pane.locator('[data-questions-only-switch]');
     const artifacts = pane.locator('[data-artifacts-button]');
-    await expect(questions.locator('.ib-artbtn-n')).toHaveText('10', { timeout: 30_000 });
-    await expect(artifacts.locator('.ib-artbtn-n')).toHaveText('120');
+    await expect(questions).toHaveAttribute('aria-label', 'Only questions, 10 open', { timeout: 30_000 });
+    await expect(artifacts).toHaveAttribute('aria-label', 'Artifacts, 120');
     const picture = async (name: string) => {
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
@@ -644,10 +641,10 @@ test('the header counts: two and three digits stay inside their button, pressed 
       const boxes = await countBoxes(page, first.thread_id);
       for (const b of boxes) {
         expect(b.height, `${b.name}`).toBe(30);
+        // A counted button grows to the right to carry its number; it keeps its 30 px square with none.
+        expect(b.width, `${b.name}`).toBeGreaterThanOrEqual(30);
+        expect(b.room, `${b.name} draws its number`).not.toBeNull();
         expect(b.toNext, `${b.name} keeps off the next button`).toBeGreaterThanOrEqual(0);
-        if (b.room === null) continue;
-        expect(b.room, `${b.name} holds its number`).toBeGreaterThanOrEqual(2);
-        expect(b.lead, `${b.name} holds its number`).toBeGreaterThanOrEqual(0);
       }
       return boxes.map((b) => [b.name, b.width]);
     };
@@ -675,7 +672,7 @@ test('the header counts: two and three digits stay inside their button, pressed 
   }
 });
 
-test("the coordinator's header: its counts on a desktop, and one row of 44 px icon buttons on a phone from 360 px", async ({ browser }: { browser: Browser }) => {
+test("the coordinator's header: its counts on the icons on a desktop, and one row of icon buttons on a phone from 360 px", async ({ browser }: { browser: Browser }) => {
   test.setTimeout(180_000);
   // Ten open questions in the coordinator's own chat, as in the person's screenshot.
   const root = (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages[0]!.id;
@@ -697,13 +694,13 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
   try {
     const page = await openChat(desk, laptop);
     const questions = page.locator(`section.ib-pane[data-thread-id="${chat}"] [data-questions-only-switch]`).first();
-    await expect(questions.locator('.ib-artbtn-n')).toHaveText('11', { timeout: 30_000 });
+    await expect(questions).toHaveAttribute('aria-label', 'Only questions, 11 open', { timeout: 30_000 });
     await page.mouse.move(1, 1);
     await picture(page, 'desktop-rest', true);
     await questions.click();
     await page.mouse.move(1, 1);
     await picture(page, 'desktop-questions-on', true);
-    if (!before) for (const b of await countBoxes(page, chat)) if (b.room !== null) expect(b.room, `${b.name}`).toBeGreaterThanOrEqual(2);
+    if (!before) for (const b of await countBoxes(page, chat)) { expect(b.width, `${b.name}: grows for its number`).toBeGreaterThanOrEqual(30); expect(b.room, `${b.name}: draws its number`).not.toBeNull(); }
   } finally {
     await desk.close();
   }
@@ -716,27 +713,29 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
       await page.setViewportSize({ width, height: 839 });
       await page.waitForTimeout(200);
       if (!before) {
-        await expect(questions.locator('.ib-artbtn-n')).toBeVisible({ timeout: 30_000 });
+        await expect(questions).toBeVisible({ timeout: 30_000 });
         const drawn = await bar.evaluate((head) => {
           const box = head.getBoundingClientRect();
-          const name = head.querySelector('.ib-co-head-name')!.getBoundingClientRect();
           const buttons = [...head.querySelectorAll<HTMLElement>('button')].filter((b) => b.getBoundingClientRect().width > 1);
           return {
             over: head.scrollWidth - head.clientWidth,
             right: box.right,
-            name: name.width,
             buttons: buttons.map((b) => {
               const r = b.getBoundingClientRect();
-              const n = b.querySelector('.ib-artbtn-n')?.getBoundingClientRect();
-              return { label: b.getAttribute('aria-label') ?? '', words: [...b.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(''), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right, inside: !n || (n.left >= r.left && n.right <= r.right) };
+              // A counted button carries its number on the icon (the owner, "Number on the corner"): the count is in the name and tooltip too.
+              return { label: b.getAttribute('aria-label') ?? '', words: b.innerText.trim(), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right };
             }),
           };
         });
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
-        expect(drawn.name, `${width}: the name has room`).toBeGreaterThanOrEqual(50);
-        for (const want of [/^Back to/, /^Recap$/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
+        for (const want of [/^Back to/, /^Review/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
-          expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });
+          // A plain button is a 44 px square; one with a count grows to the right to carry it, so its words are the number.
+          expect(b.label, `${width}`).toMatch(/\S/);
+          expect(b.h, `${width}: ${b.label}`).toBe(44);
+          expect(b.top, `${width}: ${b.label}`).toBe(drawn.buttons[0]!.top);
+          expect(b.w, `${width}: ${b.label}`).toBeGreaterThanOrEqual(44);
+          expect(b.words, `${width}: ${b.label}`).toMatch(/^\d*$/);
           expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);
           if (i > 0) expect(b.left).toBeGreaterThanOrEqual(drawn.buttons[i - 1]!.right - 0.5);
         }
@@ -748,9 +747,6 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
       await expect(questions).toHaveAttribute('aria-pressed', 'true');
       await picture(page, 'phone-questions-on', false);
       await questions.click();
-      await bar.getByRole('button', { name: 'Recap' }).click();
-      await expect(page.getByRole('dialog', { name: 'Recap' })).toBeVisible();
-      await page.getByRole('button', { name: 'Close recap' }).click();
       await bar.getByRole('button', { name: /^Threads/ }).click();
       await expect(row(page, busy)).toBeVisible();
     }
@@ -816,7 +812,7 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
 });
 
 for (const kind of ['desktop', 'linked', 'phone'] as const) {
-  test(`${kind}: a waiting action item's words open Decide on it, and Send brings the list back`, async ({ browser }) => {
+  test(`${kind}: a waiting action item's words open Decide on it, and Done sends it and brings the list back`, async ({ browser }) => {
     const words = `Sit at the ${kind} browser with your spare login`;
     const { thread_id: worker } = await say(`ses-laptop-account-${kind}`, {
       subject: `Second account ${kind}`,
@@ -831,7 +827,8 @@ for (const kind of ['desktop', 'linked', 'phone'] as const) {
       if (phone) await page.locator('[data-co-phone-toggle]').first().click();
       await expect(row(page, worker)).toBeVisible({ timeout: 30_000 });
       await expect(row(page, worker).locator('[data-co-mark="action"]')).toBeVisible();
-      await row(page, worker).click();
+      // At its name: a row's hover actions sit right after the words.
+      await row(page, worker).click({ position: { x: 40, y: 16 } });
       const button = peek(page, worker).getByRole('button', { name: words });
       await expect(button).toBeVisible({ timeout: 15_000 });
       // Once, and as easy to tap as the rows around it.
@@ -843,8 +840,8 @@ for (const kind of ['desktop', 'linked', 'phone'] as const) {
       await expect(mode.locator('[data-decision-prompt]')).toContainText(words);
       await expect(mode).not.toContainText('Another one that stays');
       await shot(page, `${kind}-action-decide`);
+      // The only decision of the sitting: Done sends it.
       await mode.locator('[data-decision-done]').click();
-      await mode.locator('[data-decision-send]').click();
       await expect(mode).toHaveCount(0, { timeout: 30_000 });
       const actions = async () => (await read<{ thread: { messages: { questions?: { kind: string; state: string }[] }[] } }>(laptop, `/api/inbox/threads/${worker}`)).thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind === 'action').map((q) => q.state);
       await expect.poll(actions, { timeout: 30_000 }).toEqual(['sent', 'open']);

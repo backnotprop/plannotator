@@ -8,7 +8,7 @@ import type { InboxRowDone } from '@plannotator/core/inbox-types';
 import type { InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
 import { listGroups, settleOwn, settlesOnBack } from './held';
 import { flatRows } from './listView';
-import { doneBandWords, doneEndWords } from './components/DoneEnd';
+import { doneBandWords } from './components/DoneEnd';
 
 const T = '2026-12-09T10:00:00.000Z';
 const at = (minutes: number) => new Date(Date.parse(T) + minutes * 60_000).toISOString();
@@ -87,11 +87,5 @@ describe('the words', () => {
     expect(doneBandWords(rows, true, now)).toBe('3 this week');
     expect(doneBandWords([ended(7, 10)], false, now)).toBe('1 this week');
     expect(doneBandWords([ended(1, 10)], false, now)).toBe('1');
-  });
-
-  test('how a row ended', () => {
-    expect(doneEndWords({ kind: 'pulls', merged: ['github.com/acme/ledger#401', 'github.com/acme/ledger#403'], closed: [] })).toBe('Merged #401, #403');
-    expect(doneEndWords({ kind: 'pulls', merged: [], closed: ['github.com/acme/harbor#219'] })).toBe('Closed #219');
-    expect(doneEndWords({ kind: 'steps', done: 3, total: 3 })).toBe('3 of 3 steps');
   });
 });

@@ -2,40 +2,36 @@
  * A coordinator's presence (docs/agent-guides/inbox-coordinator.md; owner's pick "presence 2", 2026-12-03), in the
  * coordinator's chunk:
  * - `CoordinatorFace`: the same face in the sidebar and header. The header carries its status.
- * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
 import { AgentPlaceBadge, agentPlaceOf } from '../agents/placeMark';
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
+import type { AgentIconPlace } from '../agents/AgentIconDialog';
+import { AgentIconDialog } from '../agents/agentIconDialogLazy';
+import { useShownAgentFace } from '../agents/projectFace';
+import { AGENT_FACE_PICK } from '../../shared/inbox/coordinator-tot';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
-import { Icon } from '../icons';
-import { shortTime } from '../format';
-import { useCoveredMarks } from '../agents/motion';
+import { useCoveredMarks, watchRing } from '../agents/motion';
 import { TotRig } from './TotRig';
 import { totMood } from './totMood';
-import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
+import { coordinatorName, coordinatorOfChat, coordinatorWrites, useCoordinators } from './coordinatorStore';
 import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
 import { usePhone } from '../phone';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
-import { chatAgentHost, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
-import { presenceGreeting, presenceStateWords } from './presenceWords';
-import { useMinuteClock, type CoordinatorLines } from './useCoordinatorLines';
-import { summaryLinesShown } from '../../shared/inbox/coordinator-cleared';
-import { RecapThreads } from './RecapThreads';
-import { PresenceLines, type CoordinatorToast } from './PresenceLines';
-
-type Open = (thread: string) => void;
+import { chatAgentHost, chatFaceOf, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
+import { useMinuteClock } from './useCoordinatorLines';
 
 export { useChatAgent };
 
 export { coordinatorName };
 
 /** The header and sidebar are also the anchors for the Tot picker. */
-export function CoordinatorFace({ chat, host, name, size, checking = false, turn, asking, status, place }: { chat: string; host: string | null; name: string; size: 30 | 20; checking?: boolean; turn?: 'working' | 'done'; asking?: boolean; status?: boolean; place?: TotPlace }) {
+export function CoordinatorFace({ chat, host, name, size, checking = false, turn, asking, prompt, status, place }: { chat: string; host: string | null; name: string; size: 30 | 20; checking?: boolean; turn?: 'working' | 'done'; asking?: boolean; prompt?: boolean; status?: boolean; place?: TotPlace }) {
   const agent = useChatAgent(chat);
   const agentMark = useRexMarkOf(status && agent ? agent.id : null);
   const mark = agentMark ?? (place !== 'nav' && turn ? { state: turn } : null);
@@ -46,75 +42,42 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const picking = useTotPicker(chat, place);
   useEffect(() => (picking ? () => dropTotPicker(picking) : undefined), [picking]);
   const touch = usePhone() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
-  const tot = useCoordinatorTot(chat, coordinator, agent, host);
-  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} touch={touch} finger={picking.finger} /> : null;
+  const faceOf = chatFaceOf(agent, coordinator);
+  const tot = useCoordinatorTot(chat, coordinator, faceOf, host);
+  // "Your own…" and "Sets" open the agents' icon dialog; an icon kept there is the one the coordinator shows.
+  const [icons, setIcons] = useState<AgentIconPlace | null>(null);
+  const shownFace = useShownAgentFace(faceOf?.id ?? null);
+  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} agent={faceOf} host={host} onIcons={setIcons} touch={touch} finger={picking.finger} /> : null;
+  // Portaled out of the entry's or header's button; React still hands its events up the tree, so they stop here.
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const dialog = icons && faceOf && coordinator && face.current ? createPortal(
+    <span onClick={stop} onPointerDown={stop} onKeyDown={stop}>
+      <AgentIconDialog place={icons} agent={faceOf} host={faceOf.host ?? host} name={name} face={shownFace} shared={!!coordinator.machine} onUsed={() => {
+        if (coordinator.tot !== AGENT_FACE_PICK) void coordinatorWrites.tot(coordinator.id, AGENT_FACE_PICK).catch(() => {});
+      }} onClose={() => setIcons(null)} />
+    </span>,
+    face.current.closest<HTMLElement>('.pn-inbox') ?? document.body,
+  ) : null;
   const badge = agentPlaceOf(agent);
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
-      {tot ? <TotRig key={chat} tot={tot} signal={totMood(agent, turn, asking)} /> : <StillFace agent={agent} host={host} />}
+      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, { prompt, open: asking })} /> : <StillFace agent={faceOf} host={host} />}
       {(checking || working) && (
-        <svg className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
+        <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
           <circle cx="50" cy="50" r="47" />
         </svg>
       )}
       <AgentPlaceBadge place={badge}>{state}</AgentPlaceBadge>
       {picker}
+      {dialog}
     </span>
   );
-}
-
-/** Its state: a pass running, or how long ago the last one ended. Nothing before its first pass. */
-function PassState({ coordinator }: { coordinator: InboxCoordinator }) {
-  const now = useMinuteClock();
-  const state = coordinatorPassState(coordinator.pass, now);
-  if (!state) return null;
-  return (
-    <span className="ib-co-state" data-co-state={state.kind}>
-      {state.kind === 'checking' ? <span className="ib-co-ring" aria-hidden="true" /> : <Icon name="check" size={13} />}
-      {presenceStateWords(state, now)}
-    </span>
-  );
-}
-
-/** No line left after a press that had focus: the block takes it (focusable only from then), not the page. */
-function focusBlock(el: HTMLElement | null) {
-  if (!el) return;
-  el.tabIndex = -1;
-  el.focus({ preventScroll: true });
 }
 
 const checkingNow = (coordinator: InboxCoordinator, now: number) => coordinatorPassState(coordinator.pass, now)?.kind === 'checking';
 
-export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone = false, onToast }: { coordinator: InboxCoordinator; thread: InboxThread; lines: CoordinatorLines; onOpen: Open; phone?: boolean; onToast?: CoordinatorToast }) {
-  const block = useRef<HTMLElement>(null);
-  const name = coordinatorName(coordinator, thread);
-  const count = (group: string) => lines.groups.find((g) => g.group === group)?.lines.length ?? 0;
-  const shown = summaryLinesShown(coordinator.summary, coordinator.cleared);
-  const summary = shown.length ? coordinator.summary : null;
-  return (
-    <section className="ib-co-pres" aria-label={name} data-coordinator-since="" data-co-presence="" ref={block}>
-      <PassState coordinator={coordinator} />
-      {/* No greeting until its threads are counted (the list read): never "Nothing needs you" before. */}
-      {(!lines.pending || summary) && (
-        <p className="ib-co-greet" data-co-greeting="">
-          {!lines.pending && <b>{presenceGreeting(count('needs_you'), count('stuck'))}</b>}
-          {summary && (
-            <>
-              {lines.pending ? 'Since you were last here, ' : ' Since you were last here, '}
-              <time dateTime={summary.at}>{shortTime(summary.at)}</time>:
-            </>
-          )}
-        </p>
-      )}
-      {coordinator.summary && (
-        <PresenceLines coordinator={coordinator} shown={shown} lines={lines} onOpen={onOpen} phone={phone} onToast={onToast} onEmptied={() => focusBlock(block.current)} />
-      )}
-      {!lines.pending && <RecapThreads key={coordinator.id} id={coordinator.id} groups={lines.groups} onOpen={onOpen} />}
-    </section>
-  );
-}
 
 export function CoordinatorTitle({ coordinator, thread, turn, prompt, obscured }: { obscured?: boolean; prompt?: boolean; turn?: 'working' | 'done'; coordinator: InboxCoordinator; thread: InboxThread }) {
   const head = useRef<HTMLDivElement>(null);
@@ -130,11 +93,11 @@ export function CoordinatorTitle({ coordinator, thread, turn, prompt, obscured }
     if (!e.currentTarget.contains(e.target as Node)) return;
     if (hold.swallowClick() || closeTotPickerOn(chat)) e.stopPropagation();
   };
-  const asking = prompt || thread.messages.some(m => m.questions?.some(q => q.state === 'open' && q.kind !== 'action'));
+  const asking = thread.messages.some(m => m.questions?.some(q => q.state === 'open' && q.kind !== 'action'));
   // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
   return (
     <div className="ib-co-head" ref={head} data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={press}>
-      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} turn={turn} asking={asking} status place="head" />
+      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} turn={turn} asking={asking} prompt={prompt} status place="head" />
       <span className="ib-co-head-name" dir="auto">{name}</span>
     </div>
   );

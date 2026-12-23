@@ -4,6 +4,7 @@
  * (`sendReply`), so they close, plan and deliver exactly as the person's; `coordinator_note` and `picked_by` keep them
  * from reading as the person's look, act or decision.
  */
+import { questionAround } from "@plannotator/core/inbox-question-alone";
 import { capQuestionPrompt, type QuestionAnswer } from "@plannotator/core/question-block";
 import { INBOX_PLAN_REFUSALS, inboxPlanStates, parseInboxPlanBlock } from "@plannotator/core/inbox-actions";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
@@ -39,7 +40,9 @@ export const COORDINATOR_ANSWER_WORDS = {
   planNotOpen: (message: string, state: string) => `The plan in ${message} is not waiting on the person (${state.replace("_", " ")}).`,
   noPlan: (message: string) => `${message} holds no plan in a thread you coordinate.`,
   standsFor: (as: string, item: string) => `${as} now stands for ${item}: the person's answer to yours goes straight to that agent.`,
-  standsAlone: (id: string) => `The person reads it in your chat without that thread around it. If it does not say by itself which part of the product it is about, what that is like today and what each choice changes, add what is missing: ask it in your own words with \`For: ${id}\` in the block, or take it back and pass it up again with --why.`,
+  standsAlone: (id: string) => `The person reads it in your chat without that thread around it. If it does not say by itself which part of the product it is about, what that is like today, what each choice changes and what they already decided that a choice goes against, add what is missing: ask it in your own words with \`For: ${id}\` in the block, or take it back and pass it up again with --why.`,
+  aroundIt: (id: string, names: readonly string[]) => `${id} has ${names.length === 1 ? "something to look at" : `${names.length} things to look at`} outside its block (${names.join(", ")}). Your chat lists ${names.length === 1 ? "it" : "them"} under the question. If the person has to see ${names.length === 1 ? "it" : "them"} large, or which picture belongs to which choice, ask it yourself with the pictures in the block and \`For: ${id}\`.`,
+  aroundNotInYours: (as: string, names: readonly string[]) => `That agent's message also shows ${names.join(", ")}, which ${as} does not bring: if the person needs ${names.length === 1 ? "it" : "them"} to decide, put ${names.length === 1 ? "it" : "them"} in your question.`,
   asText: (labels: readonly string[]) => `${labels.map((label) => `"${label}"`).join(", ")} ${labels.length === 1 ? "is" : "are"} no choice of that agent's question: picked, ${labels.length === 1 ? "it goes" : "they go"} to it as text.`,
   passedUp: (ids: readonly string[]) => `Passed up to the person: ${ids.join(", ")}. They see it in your chat as it is.`,
   alreadyPassedUp: (ids: readonly string[]) => `Already passed up: ${ids.join(", ")}. Nothing changed.`,
@@ -116,13 +119,16 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     return { entry, thread, message };
   };
 
+  /** What the message shows outside this question's block, by name (core inbox-question-alone.ts). */
+  const aroundOf = (message: InboxThread["messages"][number], key: string): string[] => questionAround(message.body, key).map((x) => x.label || x.src);
+
   const newestChatMessage = (c: InboxCoordinator): string | null => {
     const session = deps.threadOwner(c.thread_id)?.session;
     if (!session) return null;
     return [...(deps.thread(c.thread_id)?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && m.author.session === session)?.id ?? null;
   };
 
-  const noteOf = (c: InboxCoordinator, kind: "answer" | "plan"): NonNullable<InboxMessage["coordinator_note"]> => ({ coordinator: c.id, name: coordinatorNoteName(c), host: deps.threadOwner(c.thread_id)?.host ?? null, kind });
+  const noteOf = (c: InboxCoordinator, kind: "answer" | "plan", why: string | null = null): NonNullable<InboxMessage["coordinator_note"]> => ({ coordinator: c.id, name: coordinatorNoteName(c), host: deps.threadOwner(c.thread_id)?.host ?? null, kind, ...(why ? { why } : {}) });
 
   const passUp = (ask: CoordinatorAnswerAsk, c: InboxCoordinator): Answer => {
     const item = ask.item!;
@@ -134,7 +140,11 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     if (ask.as !== undefined) {
       if (!parts || !deps.standIn) throw bad("as", "goes with one question: pass-up <message>/<key> --as <your message>/<key>.");
       const link = deps.standIn.linkSent(c, item, ask.as, why);
-      const text = [W.standsFor(ask.as, item), link.as_text.length ? W.asText(link.as_text) : null].filter(Boolean).join(" ");
+      const asked = questionParts(ask.as);
+      const own = asked ? deps.thread(c.thread_id)?.messages.find((m) => m.id === asked.message)?.body ?? "" : "";
+      // One the coordinator's message shows too is brought already.
+      const around = questionAround(message.body, parts.key).filter((x) => !own.includes(x.src)).map((x) => x.label || x.src);
+      const text = [W.standsFor(ask.as, item), link.as_text.length ? W.asText(link.as_text) : null, around.length ? W.aroundNotInYours(ask.as, around) : null].filter(Boolean).join(" ");
       return { text, json: { thread: entry.thread_id, question: item, as: ask.as, as_text: link.as_text } };
     }
     let items: Omit<InboxCoordinatorPassedUp, "at">[];
@@ -162,7 +172,12 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     }
     const now = deps.coordinators.get(c.id)?.managed.find((m) => m.thread_id === entry.thread_id && isLiveEntry(m))?.passed_up ?? [];
     const mine = [...saved.added, ...saved.already].map((x) => passedUpNow(now.find((p) => p.id === x.id) ?? x, thread));
-    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null, !why && saved.added[0]?.kind === "question" ? W.standsAlone(saved.added[0].id) : null].filter(Boolean).join(" ");
+    const around = saved.added.flatMap((x) => {
+      const key = x.kind === "question" ? questionParts(x.id)?.key : undefined;
+      const names = key ? aroundOf(message, key) : [];
+      return names.length ? [W.aroundIt(x.id, names)] : [];
+    });
+    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null, !why && saved.added[0]?.kind === "question" ? W.standsAlone(saved.added[0].id) : null, ...around].filter(Boolean).join(" ");
     return { text, json: { thread: entry.thread_id, passed_up: mine, added: saved.added.map((x) => x.id), already: saved.already.map((x) => x.id) } };
   };
 
@@ -252,16 +267,17 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const value: QuestionAnswer = { v: 1, key: q.key, kind: q.kind as QuestionAnswer["kind"], prompt: capQuestionPrompt(q.prompt), ...chosen };
     const t = deps.now();
     const given = givenTo(entry.thread_id, message);
+    const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
     const sent = deps.reply(q.message_id, {
       ...(given ? { to: given.to } : {}),
       idempotency_key: `coordinator-${c.id}-answer-${id}-r${q.revision}`,
       words: "",
       questions: [{ key: q.key, revision: q.revision, answer: value }],
-      coordinator_note: noteOf(c, "answer"),
+      // Its why goes with the answer, so its own decisions read with their reasons in its inbox (coordinator-item-read.ts).
+      coordinator_note: noteOf(c, "answer", why),
       picked_by: { id: c.id, name: coordinatorNoteName(c) },
     });
     const said = [...chosen.selected, chosen.other, chosen.text].filter((x): x is string => !!x).join(", ");
-    const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
     deps.coordinators.log(c.id, { kind: "answered", thread_id: entry.thread_id, text: answeredLine(q.prompt, said, why) }, new Date(t));
     const went = deliveryOf(entry.thread_id, message, given?.agent ?? null);
     return { text: W.answered(id, cleanLine(said, 200) ?? said, went.text), json: { thread: entry.thread_id, question: id, prompt: capQuestionPrompt(q.prompt), answer: { selected: chosen.selected, other: chosen.other ?? null, text: chosen.text ?? null }, reply: sent.reply.id, delivered: went.state, delivery: went.reason } };

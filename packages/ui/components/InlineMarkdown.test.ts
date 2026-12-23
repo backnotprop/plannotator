@@ -116,6 +116,40 @@ describe('InlineMarkdown angle autolinks', () => {
   });
 });
 
+describe('InlineMarkdown link and image titles', () => {
+  test('a link title is not part of the href', () => {
+    const html = renderInline('See [the docs](https://a.com/docs "Read the docs") and [b](https://b.com \'B\').');
+
+    expect(html).toContain('href="https://a.com/docs"');
+    expect(html).toContain('title="Read the docs"');
+    expect(html).toContain('href="https://b.com"');
+    expect(html).not.toContain('&quot;');
+  });
+
+  test('a titled link to a local doc still opens in the viewer', () => {
+    const html = renderToStaticMarkup(createElement(InlineMarkdown, {
+      text: 'Read [the plan](./plan.md "Plan").',
+      onOpenLinkedDoc: () => {},
+    }));
+
+    expect(html).toContain('href="./plan.md"');
+    expect(html).toContain('title="Open: ./plan.md"');
+  });
+
+  test('an angle-bracket destination drops its brackets', () => {
+    const html = renderInline('[notes](<https://a.com/my notes>)');
+
+    expect(html).toContain('href="https://a.com/my notes"');
+  });
+
+  test('an image title is not part of the src', () => {
+    const html = renderInline('![chart](https://a.com/chart.png "Weekly chart")');
+
+    expect(html).toContain('src="https://a.com/chart.png"');
+    expect(html).toContain('title="Weekly chart"');
+  });
+});
+
 // The hrefs of every <a> in the rendered HTML, in order.
 function linkHrefs(html: string): string[] {
   return [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
@@ -377,6 +411,19 @@ describe('issue and mention refs (#1596)', () => {
     expect(html).not.toContain('<a');
     expect(html).toContain('#123</span>');
     expect(html).toContain('@alice</span>');
+  });
+
+  test('a handle never ends mid-word: a name with an accent stays plain, an ASCII handle still links', () => {
+    const at = (text: string) =>
+      renderToStaticMarkup(createElement(InlineMarkdown, { text, githubRepo: 'harbor/fern-api' }));
+    for (const name of ['René', 'René', 'Zoë', 'Adā']) {
+      const html = at(`thanks @${name} for it`);
+      expect(html).not.toContain('<a');
+      expect(html).not.toContain('text-primary');
+    }
+    const html = at('thanks @charlie-dunn, and @bob_t.');
+    expect(html).toMatch(/href="https:\/\/github\.com\/charlie-dunn"[^>]*>@charlie-dunn<\/a>/);
+    expect(html).toMatch(/href="https:\/\/github\.com\/bob_t"[^>]*>@bob_t<\/a>/);
   });
 });
 

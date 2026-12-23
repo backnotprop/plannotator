@@ -140,16 +140,13 @@ async function open(browser: Browser, opts: { panel?: boolean; hash?: string; wi
   await page.goto(`${world.url}${opts.hash ?? ''}`);
   await expect(page.locator('.ib-lbody')).toBeVisible();
   await expect(anyRow(page)).toBeVisible();
-  // The read rows are in Quiet: unfolded, so every row is there to open.
-  const quiet = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  if ((await quiet.count()) > 0) await quiet.click();
   return page;
 }
 
 const list = (p: Page) => p.locator('section.ib-listcol');
 const empty = (p: Page) => p.locator('[data-thread-panel-empty]');
 const row = (p: Page, id: string) => p.locator(`.ib-lbody [data-thread-id="${id}"]:visible`);
-const anyRow = (p: Page) => p.locator('.ib-lbody [data-thread-id]:visible, .ib-lbody button.ib-band:visible').first();
+const anyRow = (p: Page) => p.locator('.ib-lbody [data-thread-id]:visible').first();
 const subject = (p: Page) => p.locator('section.ib-pane h2.ib-subject');
 const item = (p: Page) => p.locator('[data-tidy-menu-popup] [data-thread-panel-option]');
 const openMenu = async (p: Page) => {
@@ -401,7 +398,7 @@ test('full screen, the Artifacts view and a file beside the thread all come back
 test('the sidebar closed: the list keeps its width and the panel takes the room', async ({ browser }) => {
   const page = await open(browser);
   const before = (await empty(page).boundingBox())!;
-  await page.locator('.ib-lhead button[aria-label^="Toggle Sidebar"]').first().click();
+  await page.locator('[data-window-strip] button[aria-label^="Toggle Sidebar"]').first().click();
   await expect(page.locator('.ib-sb')).toHaveAttribute('data-state', 'collapsed');
   await expect.poll(async () => (await empty(page).boundingBox())!.width).toBeGreaterThan(before.width + 150);
   expect(await width(page)).toBe(380);
@@ -503,7 +500,7 @@ test('a window too narrow for two panes stacks as today and never shows the pane
   await expect(list(page)).not.toHaveClass(/ib-narrow/);
 
   // Closing the sidebar makes the room.
-  await page.locator('.ib-lhead button[aria-label^="Toggle Sidebar"]').first().click();
+  await page.locator('[data-window-strip] button[aria-label^="Toggle Sidebar"]').first().click();
   await expect(empty(page)).toBeVisible();
   await page.context().close();
 });

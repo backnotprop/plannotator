@@ -60,7 +60,7 @@ export function unpinnedChildEnvs(text: string): number[] {
   });
 }
 
-const OWN_RELAY_OR_NOT_A_CHILD = ["apps/relay/test/", "tests/e2e/", "tests/e2e-relay-pin.test.ts", "packages/system/test/schedule.test.ts"];
+const OWN_RELAY_OR_NOT_A_CHILD = ["tests/e2e/", "tests/e2e-relay-pin.test.ts", "packages/system/test/schedule.test.ts"];
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".local", ".wrangler"]);
 
 export function unpinnedUnitEnvs(root: string): string[] {

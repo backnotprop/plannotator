@@ -5,11 +5,12 @@
  * - a launched session's permission prompt with no question left (its follow-up), and the reply that carried a
  *   prompt's answer (its card says it), while launching is on;
  * - a Tidy note, Ship's note and a coordinator's switch (one quiet line); the coordinator watch's note to its agent (nothing);
+ * - the start of a coordinator with no goal (its first message stands there, coordinator/welcomeValue.ts);
  * - a routine's run (a divider, scheduled/RunDivider.tsx);
  * - in the Reviews view, what came before the first review (`hidden`).
  */
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { isInboxUndrawnNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { isInboxNoGoalStart, isInboxUndrawnNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isSwitchNote } from './switchNotes';
 
 /** A launched session's permission prompt, drawn as its card (with launching on). */
@@ -40,6 +41,6 @@ export function drawnMessages(messages: readonly InboxMessageWire[], options: { 
   return (message) => {
     if (options.hidden.has(message.id) || answers.has(message.id)) return false;
     if (isPermissionPrompt(message, options.launchOn)) return (message.questions?.length ?? 0) > 0;
-    return !message.tidy && !message.ship_note && !message.scheduled_run && !isSwitchNote(message) && !isUndrawnNote(message);
+    return !message.tidy && !message.ship_note && !message.scheduled_run && !isSwitchNote(message) && !isUndrawnNote(message) && !isInboxNoGoalStart(message);
   };
 }

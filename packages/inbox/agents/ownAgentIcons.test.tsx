@@ -44,6 +44,8 @@ if (hasDom) {
 }
 
 const { AgentMark } = (hasDom ? await import('./AgentMark') : {}) as typeof import('./AgentMark');
+// The dialog is its own chunk in the window (agentIconDialogLazy.tsx): in, as after the window's idle warm.
+if (hasDom) await (await import('./agentIconDialogLazy')).AgentIconDialog.part.preload();
 const icons = (hasDom ? await import('../icons') : {}) as typeof import('../icons');
 const { RowAgents } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ReplyRecipient } = (hasDom ? await import('../components/ReplyRecipient') : {}) as typeof import('../components/ReplyRecipient');

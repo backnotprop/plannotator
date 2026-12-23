@@ -11,6 +11,13 @@
  *
  * A wake can be handed out again (a poll answered twice, a cloud wake retried): the same item carries the same
  * paragraph again, so nothing is lost when the first hand-out never arrived. No polling, no timers.
+ *
+ * The rules only for coordinators go to a session only while it coordinates, by the Inbox's own record, and only once:
+ * all of them when it becomes one, then only what changed, and all again only when its context started fresh (its poll's
+ * `context_since` moved: a compaction, a restart, a resume) or, for an agent that never says so, after
+ * COORDINATOR_RULES_AGAIN_MS. Never under every wake. Once it stops, one line says they no longer apply. Its setup page
+ * in words (coordinator-setup-words.ts) goes the same way, whole: once, again when its context started fresh, and again
+ * when what it says changed.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -18,6 +25,7 @@ import { dirname } from "node:path";
 import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS, type InboxMcpTier } from "@plannotator/core/inbox-types";
 import { inboxAgentWords, inboxCoordinatorRulesText, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
+import { COORDINATOR_RULES_OVER_LINE, isCoordinatorSetupNote, coordinatorRulesChangedLines, coordinatorRulesLines, coordinatorRuleUnits } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 
 /** The paragraph a session gets after its rules changed: the rules now, after their lead, or that they were cleared. */
@@ -25,19 +33,16 @@ export function inboxRulesChangedParagraph(rules: string | null): string {
   return rules ? `${INBOX_RULES_CHANGED_LINE}\n${INBOX_RULES_LEAD}\n${rules}` : INBOX_RULES_CLEARED_LINE;
 }
 
-/**
- * The rules a session of `host` reads: its own slot's when it has one, else the shared ones; none while code review only.
- * `coordinating`: a coordinator's chat agent now, by the Inbox's own record. It alone also gets the rules only for coordinators.
- */
-export function inboxRulesFor(config: unknown, host: string | null, coordinating = false): string | null {
+/** The rules a session of `host` reads: its own slot's when it has one, else the shared ones; none while code review only. Never those only for coordinators. */
+export function inboxRulesFor(config: unknown, host: string | null): string | null {
   const words = inboxAgentWords(config && typeof config === "object" ? (config as { inboxReviewOnly?: unknown }) : null);
   if (!words.personText) return null;
-  const own = host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host) ? host : "shared";
   // `shared` is no host: inboxReminderRulesText then reads `prompts.inbox.rules` alone.
-  const everyone = inboxReminderRulesText(config, own);
-  if (!coordinating) return everyone;
-  return [everyone, inboxCoordinatorRulesText(config, own)].filter((rules) => rules !== null).join("\n") || null;
+  return inboxReminderRulesText(config, host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host) ? host : "shared");
 }
+
+/** How long a coordinator that never says when its context started fresh keeps its rules before it is given them again. */
+export const COORDINATOR_RULES_AGAIN_MS = 6 * 3_600_000;
 
 /** The rules only for coordinators, as a coordinator of `host` reads them under its wakes; null: none, or code review only. */
 export function inboxCoordinatorRulesFor(config: unknown, host: string | null): string | null {
@@ -100,11 +105,21 @@ const cutAtStart = (config: unknown, rules: string | null, host: string | null, 
 };
 const LONGEST_TOOL_NAME = "mcp__plannotator__plannotator_inbox";
 
+/** What a coordinator was last given of its rules, when, and its context's start then (`context_since`; null: never said). */
+interface CoordinatorTold {
+  rules: string[];
+  at: string;
+  since: string | null;
+}
+
 interface Saved {
   /** The hash of every rule slot, and when it last changed. */
   all: string | null;
   changed_at: string | null;
   sessions: Record<string, Told>;
+  coordinators?: Record<string, CoordinatorTold>;
+  /** The setup page's words each coordinator was last given (a hash), by a wake or by a note that held them. */
+  setups?: Record<string, { hash: string; at: string; since: string | null }>;
 }
 
 export interface RulesToldOptions {
@@ -115,9 +130,13 @@ export interface RulesToldOptions {
   now?: () => string;
   /**
    * Whether `session` is a coordinator's chat agent now, by the Inbox's own record (never by what the session says).
-   * Only then do its rules include those only for coordinators; once it is not, it is told its rules without them.
+   * Only then is it given the rules only for coordinators; once it is not, it is told they no longer apply.
    */
   coordinating?: (session: string) => boolean;
+  /** COORDINATOR_RULES_AGAIN_MS, for tests. */
+  againMs?: number;
+  /** The setup page in words of the coordinator whose chat `session` is the agent of (coordinatorSetupLines); null: none. */
+  coordinatorSetup?: (session: string) => string | null;
 }
 
 export function createRulesTold(loadConfig: () => unknown, options: RulesToldOptions = {}) {
@@ -128,17 +147,23 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
   // Unreadable: every session counts as new. Sessions not told for KEEP_DAYS are gone from the file.
   const cutoff = Date.parse(now()) - KEEP_DAYS * 86_400_000;
   const kept = read.sessions && typeof read.sessions === "object" ? Object.entries(read.sessions).filter(([, told]) => !told?.at || Date.parse(told.at) >= cutoff) : null;
-  const saved: Saved = kept ? { all: read.all ?? null, changed_at: read.changed_at ?? null, sessions: Object.fromEntries(kept) } : empty();
+  const coordinatorsRead = read.coordinators && typeof read.coordinators === "object" ? Object.entries(read.coordinators).filter(([, told]) => Array.isArray(told?.rules) && Date.parse(told.at) >= cutoff) : [];
+  const saved: Saved = kept ? { all: read.all ?? null, changed_at: read.changed_at ?? null, sessions: Object.fromEntries(kept), coordinators: Object.fromEntries(coordinatorsRead) } : empty();
+  saved.coordinators ??= {};
+  saved.setups = read.setups && typeof read.setups === "object" ? Object.fromEntries(Object.entries(read.setups).filter(([, given]) => typeof given?.hash === "string" && Date.parse(given.at) >= cutoff)) : {};
+  const againMs = options.againMs ?? COORDINATOR_RULES_AGAIN_MS;
+  /** Each polling session's `context_since`, as its last poll said it. */
+  const sinceBy = new Map<string, string>();
   const persist = () => disk?.save(saved);
   if (kept && kept.length < Object.keys(read.sessions).length) persist();
   /** The item that carried each session's last paragraph, and that paragraph: handed out again, it carries it again. */
-  const carried = new Map<string, { carrier: string; text: string; coordinating: boolean }>();
+  const carried = new Map<string, { carrier: string; text: string }>();
   /** Each polling session's last word on whether its wakes' words carry the paragraph (INBOX_RULES_CHANGED_POLL_FIELD). */
   const carriesBy = new Map<string, boolean>();
 
   const coordinates = (session: string | null) => session !== null && options.coordinating?.(session) === true;
-  /** The rules `host` sessions have; with a `session` that coordinates now, the coordinators' too. */
-  const rulesFor = (host: string | null, session: string | null = null) => {
+  /** The rules `host` sessions have (never those only for coordinators). */
+  const rulesFor = (host: string | null) => {
     const config = loadConfig();
     // Any change of any slot, a hand edit too, moves the time the rules last changed. Not one of the coordinators'
     // rules: for a session met first after it, nothing changed.
@@ -148,7 +173,58 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
       saved.all = all;
       persist();
     }
-    return inboxRulesFor(config, host, coordinates(session));
+    return inboxRulesFor(config, host);
+  };
+  /**
+   * Whether what was given at `given.at` is gone from the session's context: the clock went back since, its context started fresh since (a
+   * `context_since` other than the one it had then; given before it said one, given before that time), or, for a
+   * session that never says, COORDINATOR_RULES_AGAIN_MS passed.
+   */
+  const staleSince = (given: { at: string; since: string | null }, since: string | null) =>
+    // A record from later than now: the clock went back, so its times say nothing.
+    !(Date.parse(given.at) <= Date.parse(now())) ||
+    (since !== null ? (given.since !== null ? given.since !== since : Date.parse(given.at) < Date.parse(since)) : Date.parse(now()) - Date.parse(given.at) >= againMs);
+  const coordinatorRules = (host: string | null) => coordinatorRuleUnits(inboxCoordinatorRulesFor(loadConfig(), host));
+  /**
+   * What `session` is given of the rules only for coordinators now: all of them when it was never given them, or its
+   * context started fresh since (`fresh`: a cloud run, which always starts so); else only what changed; or, once it
+   * no longer coordinates, the line that says so. Marked as given as it is worded.
+   */
+  const coordinatorPart = (session: string, host: string | null, fresh = false): string => {
+    const told = saved.coordinators![session];
+    if (!coordinates(session)) {
+      if (!told) return "";
+      delete saved.coordinators![session];
+      delete saved.setups![session];
+      persist();
+      return COORDINATOR_RULES_OVER_LINE;
+    }
+    const rules = coordinatorRules(host);
+    const since = sinceBy.get(session) ?? null;
+    const stale = told !== undefined && staleSince(told, since);
+    const whole = fresh || !told || stale;
+    const added = told ? rules.filter((rule) => !told.rules.includes(rule)) : rules;
+    // One moved to everyone's rules is not gone: those rules say it.
+    const everyone = new Set(coordinatorRuleUnits(rulesFor(host)));
+    const removed = told ? told.rules.filter((rule) => !rules.includes(rule) && !everyone.has(rule)) : [];
+    // Its setup page in words: again when they changed, or as its rules are (a fresh context, after hours).
+    // An older connection's wakes never show this paragraph: its setup goes under each recap instead (wakesHide).
+    const setup = carriesBy.get(session) === false ? null : (options.coordinatorSetup?.(session) ?? null);
+    const given = saved.setups![session];
+    const setupStale = given === undefined || given.hash !== hashOf(setup) || staleSince(given, since);
+    const setupNow = setup !== null && (fresh || setupStale);
+    if (!whole && !added.length && !removed.length && !setupNow) {
+      // Only moved to everyone's rules: nothing to say, but it is no longer one of these.
+      if (told && told.rules.length !== rules.length) {
+        saved.coordinators![session] = { ...told, rules };
+        persist();
+      }
+      return "";
+    }
+    saved.coordinators![session] = { rules, at: now(), since };
+    if (setup !== null) saved.setups![session] = { hash: hashOf(setup), at: now(), since };
+    persist();
+    return [setupNow ? setup : "", whole ? coordinatorRulesLines(rules) : coordinatorRulesChangedLines(added, removed)].filter(Boolean).join("\n\n");
   };
   /** Written only when it changes what the file says. */
   const set = (session: string, told: { host: string | null; hash: string }) => {
@@ -174,18 +250,24 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
 
   return {
     /** A session's first contact (a poll, a tool call); `carries`: a poll's word that its wakes' words carry the paragraph. */
-    seen(session: string, host: string | null, carries?: boolean): void {
+    seen(session: string, host: string | null, carries?: boolean, since?: unknown): void {
       if (carries !== undefined) carriesBy.set(session, carries);
+      // Any other start than the last one said is a fresh context, an earlier one too: a restart whose clock went back.
+      if (typeof since === "string" && Number.isFinite(Date.parse(since))) sinceBy.set(session, since);
       met(session, host);
+    },
+    /** Whether `session`'s wakes never show the rules paragraph (an older connection said so): its coordinator rules and setup then go under each wake (inbox.ts). */
+    wakesHide(session: string): boolean {
+      return carriesBy.get(session) === false;
     },
     /**
      * A cloud wake's rules, after their lead ("" when none): every wake carries them, as each cloud run starts fresh.
      * Its tool results in that run then carry only a change made after the wake.
      */
     wake(session: string): string {
-      const rules = rulesFor(null, session);
+      const rules = rulesFor(null);
       set(session, { host: null, hash: hashOf(rules) });
-      return rules ? `${INBOX_RULES_LEAD}\n${rules}` : "";
+      return [rules ? `${INBOX_RULES_LEAD}\n${rules}` : "", coordinatorPart(session, null, true)].filter(Boolean).join("\n\n");
     },
     /**
      * Just before `session` saves the rules itself: the returned call, made just after the save, marks it as knowing
@@ -193,9 +275,16 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
      */
     saving(session: string, host: string | null): () => void {
       const at = met(session, host);
-      const before = hashOf(rulesFor(host ?? at.host, session));
+      const before = hashOf(rulesFor(host ?? at.host));
+      const given = saved.coordinators![session];
+      const rulesBefore = given ? JSON.stringify(coordinatorRules(host ?? at.host)) : null;
       return () => {
-        if (saved.sessions[session]?.hash === before) set(session, { host: host ?? at.host, hash: hashOf(rulesFor(host ?? at.host, session)) });
+        if (saved.sessions[session]?.hash === before) set(session, { host: host ?? at.host, hash: hashOf(rulesFor(host ?? at.host)) });
+        // A coordinator that saves one of its own knows it: it is not given it back as new.
+        if (given && saved.coordinators![session] === given && JSON.stringify(given.rules) === rulesBefore) {
+          saved.coordinators![session] = { ...given, rules: coordinatorRules(host ?? at.host) };
+          persist();
+        }
       };
     },
     /**
@@ -203,19 +292,28 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
      * the ones it knows. `cloud`: a cloud agent, which knows no rules at its first contact. `tier`: an MCP tool call's
      * client, which read the rules in its MCP instructions.
      */
+    /** A note just written to `session` that holds its setup page's words (the made note, a setup change's note): given. */
+    setupCarried(session: string, body: string): void {
+      const setup = options.coordinatorSetup?.(session) ?? null;
+      if (setup === null) return;
+      // A note of one change (the instructions alone) holds only what changed; the rest it was given still holds.
+      const given = saved.setups![session];
+      const onTop = isCoordinatorSetupNote(body) && given !== undefined && !staleSince(given, sinceBy.get(session) ?? null);
+      if (!body.includes(setup) && !onTop) return;
+      saved.setups![session] = { hash: hashOf(setup), at: now(), since: sinceBy.get(session) ?? null };
+      persist();
+    },
     paragraph(session: string, host: string | null, carrier: string | null, options: { cloud?: boolean; tier?: InboxMcpTier } = {}): string {
       const again = carried.get(session);
-      const coordinating = coordinates(session);
-      // Not the same words once it stopped, or began, to coordinate meanwhile: they are its other rules.
-      if (carrier !== null && again?.carrier === carrier && again.coordinating === coordinating) return again.text;
+      if (carrier !== null && again?.carrier === carrier) return again.text;
       // A wake to a session whose polls do not say they carry it: left untold, for its next Inbox tool result.
       if (carrier !== null && carriesBy.get(session) === false) return "";
       const at = met(session, host, options.cloud, options.tier);
-      const rules = rulesFor(host ?? at.host, session);
-      if (at.hash === hashOf(rules)) return "";
-      const text = inboxRulesChangedParagraph(rules);
-      set(session, { host: host ?? at.host, hash: hashOf(rules) });
-      if (carrier !== null) carried.set(session, { carrier, text, coordinating });
+      const rules = rulesFor(host ?? at.host);
+      const changed = at.hash === hashOf(rules) ? "" : inboxRulesChangedParagraph(rules);
+      if (changed) set(session, { host: host ?? at.host, hash: hashOf(rules) });
+      const text = [changed, coordinatorPart(session, host ?? at.host)].filter(Boolean).join("\n\n");
+      if (carrier !== null && text) carried.set(session, { carrier, text });
       return text;
     },
   };

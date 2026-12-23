@@ -15,3 +15,6 @@
 @source not "../../../packages/review-editor/components/treeRows.tsx";
 @source not "../../../packages/review-editor/components/SectionsPanel.tsx";
 @source not "../../../packages/review-editor/components/CommitsPanel.tsx";
+/* A guide has no video to play. */
+@source not "../../../packages/ui/components/video-timeline/Film*.tsx";
+@source not "../../../packages/ui/components/video-timeline/Video*.tsx";

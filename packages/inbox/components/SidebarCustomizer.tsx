@@ -38,6 +38,8 @@ import { useInboxAgents } from '../agentsList';
 import { Icon } from '../icons';
 import { usePhone } from '../phone';
 import { useSuperOn } from '../super/superOn';
+import { SwarmGlyph } from '../swarm/SwarmBadge';
+import { useSwarmSwitch } from '../swarm/swarmOn';
 import { sidebarItemIcon } from '../sidebarItems';
 import { closeSidebarCustomizer, readSidebarLayout, useSidebarCustomizerOpen, useSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
 import { useSidebarItemLabel } from '../coordinator/foldersLabel';
@@ -58,7 +60,7 @@ function Grip() {
 
 /** An item's icon; Agents draws the section's own goggles, Tags the tag's `#`. */
 function ItemIcon({ item }: { item: InboxSidebarItem }) {
-  return item === 'agents' ? <GogglesMark /> : item === 'tags' ? <TagIcon className="ib-ic" /> : <Icon name={sidebarItemIcon(item)} />;
+  return item === 'agents' ? <GogglesMark /> : item === 'tags' ? <TagIcon className="ib-ic" /> : item === 'swarms' ? <SwarmGlyph size={16} /> : <Icon name={sidebarItemIcon(item)} />;
 }
 
 type Drop = { stack: InboxSidebarStack; index: number };
@@ -97,6 +99,7 @@ export function SidebarCustomizer({
   const open = useSidebarCustomizerOpen();
   const phone = usePhone();
   useSuperOn(); // the Routines slot's icon follows the switch (sidebarItemIcon)
+  const swarmOn = useSwarmSwitch();
   const labelOf = useSidebarItemLabel();
   const layout = useSidebarLayout();
   const panel = useRef<HTMLDivElement>(null);
@@ -229,6 +232,7 @@ export function SidebarCustomizer({
         <div className="ib-sbc-body">
           {group('top')}
           <FixedRow item="starred" layout={layout} />
+          {swarmOn && !reviewOnly && <FixedRow item="swarms" layout={layout} />}
           {drawn.has('agents') && <AgentsRow layout={layout} machines={machines === true} />}
           {drawn.has('tags') && <FixedRow item="tags" layout={layout} />}
           <FixedRow item="projects" layout={layout} />

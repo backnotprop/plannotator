@@ -28,7 +28,7 @@ export function linkErrorText(error: unknown, onThisComputer = hereAddress() !==
     return "Paste the other machine's link code, or type its address and six digits.";
   }
   if (error.code === 'no_way_back') return 'The other machine needs a way back to this one, and Tailscale could not publish this machine. Check Tailscale here, then link again.';
-  return error.message;
+  return errorText(error, 'The link did not go through.');
 }
 
 /**

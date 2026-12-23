@@ -54,8 +54,7 @@ export interface Accounts {
   /** The linked machines, as of the last read. */
   machines: MachineAccounts[];
   /** Reads now, or joins the read already going. `fresh` (Refresh) asks each Inbox to run again, which it does once its last run is 30 s old; sooner it gets the last reading. */
-  /** `anew`: never joins a read already going (it may have been answered before what this one is for): it waits for it, then reads. */
-  read: (options?: { fresh?: boolean; anew?: boolean }) => Promise<void>;
+  read: (options?: { fresh?: boolean }) => Promise<void>;
   /** Whether this window has asked yet (a read under way counts). */
   asked: () => boolean;
   /** Each machine's last switch, until its next one, by `SELF` or machine id. None before any. */
@@ -171,7 +170,7 @@ function useAccountsRead(): Accounts {
     return running.current;
   }, []);
 
-  const read = useCallback(({ fresh = false, anew = false }: { fresh?: boolean; anew?: boolean } = {}) => (anew && running.current ? running.current.then(() => readThis({ fresh })) : readThis({ fresh })), [readThis]);
+  const read = useCallback(({ fresh = false }: { fresh?: boolean } = {}) => readThis({ fresh }), [readThis]);
 
   const switchTo = useCallback(
     async (machine: string, to: InboxAccountSwitchTarget, label: string) => {

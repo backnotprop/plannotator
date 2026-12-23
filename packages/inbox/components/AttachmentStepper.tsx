@@ -20,8 +20,8 @@ export interface AttachmentStepperProps {
   pending?: boolean;
   /** The opener when the tab or a narrow header puts Files in More. */
   menuTrigger?: RefObject<HTMLButtonElement | null>;
+  /** A question's picture choices the steps are: each is named by its choice. */
   choices?: readonly OptionSetChoice[];
-  optionPick?: { picked: boolean; pick: () => void };
   steps: readonly AttachmentStep[];
   /** The open file's place in `steps`. */
   index: number;
@@ -196,7 +196,7 @@ function StepTip({ text, action, children }: { text: string; action: 'previous' 
  * thread only: full screen (a phone's too) steps from its toolbar.
  */
 export function AttachmentStepper(props: AttachmentStepperProps) {
-  const { steps, index, menuOpen, optionPick } = props;
+  const { steps, index, menuOpen } = props;
   const total = steps.length;
   const current = steps[index]!;
   const prev = index > 0 ? steps[index - 1]! : null;
@@ -306,15 +306,6 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
           </button>
         </StepTip>
       </span>
-      {choice && optionPick && (
-        // Keep focus inside the viewer after a pick so the next arrow still steps.
-        <button type="button" className="ib-btn" aria-disabled={optionPick.picked} onClick={(event) => {
-          event.currentTarget.focus({ preventScroll: true });
-          if (!optionPick.picked) optionPick.pick();
-        }}>
-          {optionPick.picked ? 'Picked' : 'Pick'} {choice.letter}
-        </button>
-      )}
       {endNote}
       {peek && (
         <div className="ib-filepeek" data-step-list="">

@@ -24,10 +24,11 @@ import {
   type UpdatedPick,
 } from './listFilter';
 
-type Group = 'projects' | 'updated' | 'agents' | 'pulls' | 'notSeen' | 'tags' | 'routines';
+type Group = 'projects' | 'updated' | 'agents' | 'pulls' | 'notSeen' | 'tags' | 'routines' | 'swarm';
 
 export interface MenuCounts {
   notSeen: number;
+  swarm: number;
   /** By preset ('today', '3d', '7d', '30d'), and 'range' for the custom range when one is picked. */
   updated: ReadonlyMap<string, number>;
   agents: ReadonlyMap<string, number>;
@@ -57,11 +58,13 @@ export function menuCounts(rows: readonly InboxListRow[], filter: ListFilter, no
   if (filter.notSeen) picked.push({ group: 'notSeen', filter: only(filter, 'notSeen') });
   if (filter.tags.length > 0) picked.push({ group: 'tags', filter: only(filter, 'tags') });
   if (filter.routines.length > 0) picked.push({ group: 'routines', filter: only(filter, 'routines') });
+  if (filter.swarm) picked.push({ group: 'swarm', filter: only(filter, 'swarm') });
 
   const spans: [string, [number, number]][] = UPDATED_OPTIONS.map((o) => [o.value, updatedSpan(o.value, now)]);
   if (custom) spans.push(['range', updatedSpan(custom, now)]);
 
   let notSeen = 0;
+  let swarm = 0;
   const updated = new Map<string, number>();
   const agents = new Map<string, number>();
   const routines = { routine: 0, other: 0 };
@@ -85,6 +88,7 @@ export function menuCounts(rows: readonly InboxListRow[], filter: ListFilter, no
     const counts = (group: Group) => out === null || out === group;
 
     if (counts('notSeen') && rowNotSeen(row)) notSeen += 1;
+    if (counts('swarm') && row.swarm === true) swarm += 1;
     if (counts('updated')) {
       const at = Date.parse(row.last_at);
       for (const [key, [from, to]] of spans) if (at >= from && at < to) bump(updated, key);
@@ -95,5 +99,5 @@ export function menuCounts(rows: readonly InboxListRow[], filter: ListFilter, no
     if (counts('tags')) for (const id of new Set(tagsOf ? tagsOf(row) : (row.tags ?? []))) bump(tags, id);
     if (counts('projects')) bump(projects, row.project.id);
   }
-  return { notSeen, updated, agents, routines, pulls, tags, projects };
+  return { notSeen, swarm, updated, agents, routines, pulls, tags, projects };
 }

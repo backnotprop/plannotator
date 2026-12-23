@@ -2,7 +2,7 @@
   "format": "plannotator-inbox-thread-state",
   "version": 1,
   "name": "hand-10-supersede-chain",
-  "description": "A picked question is replaced by a stopped one (the pick is never sent), that by a holding one, that withdrawn with nothing in its place; superseding a closed question sends the message and leaves it closed.",
+  "description": "A picked question is replaced on purpose by a stopped one, naming the revision the pick is at (the pick is never sent), that by a holding one, that withdrawn with nothing in its place; superseding a closed question sends the message and leaves it closed.",
   "source": "hand",
   "seed": null,
   "clock": {
@@ -125,7 +125,7 @@
         "project": "repo0",
         "reply_to": "m1",
         "supersedes": [
-          "m1/q-c0f244f5"
+          "m1/q-c0f244f5@1"
         ],
         "body": ":::question\nWhich layout should the list use?\n\nStopped: the list cannot be built without this.\n\n- [ ] Cards\n- [ ] Table\n:::"
       },

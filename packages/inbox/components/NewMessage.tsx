@@ -12,6 +12,7 @@ import { useVoiceSession } from '../voice';
 import { newUuid } from '../uuid';
 import { useKeptState } from '../data/keptState';
 import { pollWhileShown } from '../data/shownPoll';
+import { useNoProjectSkills } from '../data/skillScope';
 
 /**
  * New message (record 5.x, PLAN step 8; owner Q4: "just another button next
@@ -307,6 +308,8 @@ export function NewMessageComposer({
   const phone = usePhone();
   const voice = useVoiceSession(true, undefined, undefined, `message:${thread.thread_id}:${target.session}`);
   useEffect(() => textRef.current?.focus(), []);
+  // To another agent: the open thread's project skills are not its own (data/skillScope.ts).
+  useNoProjectSkills();
 
   const send = async () => {
     if (sending || voice.busy) return;

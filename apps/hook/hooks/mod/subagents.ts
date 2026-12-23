@@ -4,8 +4,8 @@
  *
  * Nothing is sent, read or kept until a poll answer asks (`wanted`). Then one
  * event at most every SUBAGENT_SEND_MS, whatever the number of subagents: the
- * list when it changed, and each one's steps since the last event. Words a
- * model streams are cut to their end, so a hundred writing at once stay small.
+ * list when it changed, and each one's steps since the last event. Keep the
+ * whole written reply for the open view and just the end of thinking.
  */
 import { INBOX_SUBAGENT_REPORT_MAX, INBOX_SUBAGENTS_MAX, type InboxBridgeStep, type InboxBridgeSubagent, type InboxBridgeSubagentReport, type InboxBridgeSubagentSteps, type InboxSubagentOrder, type InboxSubagentState } from './inbox-contract'
 
@@ -14,7 +14,7 @@ export const SUBAGENT_SEND_MS = 1_000
 export const SUBAGENT_LIST_MS = 10_000
 /** How many steps one subagent may have waiting; the oldest go first. */
 const STEPS_WAITING_MAX = 60
-const WORDS_KEPT = 300
+const THINKING_KEPT = 300
 const NAME_MAX = 80
 
 /** One entry of `$.agent.list()`, as far as it is read here. */
@@ -48,8 +48,17 @@ export function subagentName(agent: EngineSubagent): string {
   return oneLine(agent.description, NAME_MAX) || oneLine(agent.name, NAME_MAX) || oneLine(agent.type, NAME_MAX) || 'Subagent'
 }
 
-/** The engine's list as the Inbox takes it: the ones at work first, at most INBOX_SUBAGENTS_MAX. */
-export function bridgeSubagents(list: readonly EngineSubagent[]): InboxBridgeSubagent[] {
+/** Inbox message and thread ids. */
+const INBOX_IDS = /\bmsg_[0-9A-HJKMNP-TV-Z]{26}\b/g
+const NAMED_MAX = 8
+
+/** The Inbox ids a subagent's prompt names, only the ids: the prompt itself never leaves this process. */
+export function namedThreads(prompt: unknown): string[] {
+  return typeof prompt === 'string' ? [...new Set(prompt.match(INBOX_IDS) ?? [])].slice(0, NAMED_MAX) : []
+}
+
+/** The engine's list as the Inbox takes it: the ones at work first, at most INBOX_SUBAGENTS_MAX. `named`: ids by subagent. */
+export function bridgeSubagents(list: readonly EngineSubagent[], named: ReadonlyMap<string, string[]> = new Map()): InboxBridgeSubagent[] {
   const out: InboxBridgeSubagent[] = []
   for (const agent of list) {
     if (typeof agent?.id !== 'string' || !agent.id) continue
@@ -62,6 +71,7 @@ export function bridgeSubagents(list: readonly EngineSubagent[]): InboxBridgeSub
       ...(type ? { type } : {}),
       state,
       ...(typeof agent.parentId === 'string' && agent.parentId ? { parent: agent.parentId } : {}),
+      ...(named.get(agent.id)?.length ? { threads: named.get(agent.id) } : {}),
     })
   }
   const atWork = (agent: InboxBridgeSubagent) => (agent.state === 'working' || agent.state === 'waiting' ? 0 : 1)
@@ -86,6 +96,9 @@ export class SubagentFeed {
   private readonly taken = new Set<number>()
   private refused: number[] = []
   private known: InboxBridgeSubagent[] = []
+  /** Ids the prompts of starts not on the list yet named, by their task's words; then by subagent. */
+  private prompts: { task: string; ids: string[] }[] = []
+  private readonly named = new Map<string, string[]>()
   private sentList = ''
   private stale = false
   private listedAt = 0
@@ -99,8 +112,12 @@ export class SubagentFeed {
     return this.wantedBy !== null
   }
 
+  /** Each subagent is told of the Inbox at its first turn (the switch `subagents`, `subagents_wanted`). */
+  told = false
+
   /** What the last poll answer said. Another word than before: an Inbox that knows nothing yet. */
-  wanted(by: string | null): void {
+  wanted(by: string | null, told = false): void {
+    this.told = by !== null && told
     if (by === this.wantedBy) return
     this.wantedBy = by
     this.sentList = ''
@@ -110,6 +127,8 @@ export class SubagentFeed {
     this.taken.clear()
     this.refused = []
     if (by === null) {
+      this.prompts = []
+      this.named.clear()
       this.waiting.clear()
       this.reports.clear()
       this.known = []
@@ -122,12 +141,21 @@ export class SubagentFeed {
     this.waiting.set(id, events)
     const last = events[events.length - 1]
     if (event.kind === 'words') {
-      if (last?.kind === 'words' && last.as === event.as) last.text = (last.text + event.text).slice(-WORDS_KEPT)
-      else events.push({ ...event, text: event.text.slice(-WORDS_KEPT) })
+      const keep = event.as === 'writing' ? 65536 : THINKING_KEPT
+      if (last?.kind === 'words' && last.as === event.as) last.text = (last.text + event.text).slice(-keep)
+      else events.push({ ...event, text: event.text.slice(-keep) })
     } else events.push(event)
     if (events.length > STEPS_WAITING_MAX) events.splice(0, events.length - STEPS_WAITING_MAX)
     // Started, ended, or not on the list yet: its name and state are read at the next send.
     if (event.kind === 'turn_start' || event.kind === 'turn_end' || !this.known.some((agent) => agent.id === id)) this.stale = true
+  }
+
+  /** A start (the Agent tool's call): the Inbox ids its prompt names go with it once it is on the list. */
+  prompted(description: unknown, prompt: unknown): void {
+    const ids = namedThreads(prompt)
+    if (!this.on || ids.length === 0) return
+    this.prompts = [...this.prompts, { task: oneLine(description, NAME_MAX), ids }].slice(-20)
+    this.stale = true
   }
 
   order(orders: readonly InboxSubagentOrder[]): void {
@@ -176,7 +204,14 @@ export class SubagentFeed {
   private async readList(): Promise<void> {
     const list = await this.options.list().catch(() => null)
     if (!list) return
-    this.known = bridgeSubagents(list)
+    for (const agent of list) {
+      if (typeof agent?.id !== 'string' || this.named.has(agent.id)) continue
+      const at = this.prompts.findIndex((one) => one.task === oneLine(agent.description, NAME_MAX))
+      if (at < 0) continue
+      this.named.set(agent.id, this.prompts[at]!.ids)
+      this.prompts.splice(at, 1)
+    }
+    this.known = bridgeSubagents(list, this.named)
     this.listedAt = await this.options.now()
     this.stale = false
   }

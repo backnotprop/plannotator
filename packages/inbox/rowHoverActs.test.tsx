@@ -9,6 +9,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
+import { listFilled } from './listFilled.fixtures';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -112,10 +113,12 @@ const names = (el: HTMLElement, id: string) => [...wrapper(el, id).querySelector
 const button = (el: HTMLElement, id: string, data: string) => wrapper(el, id).querySelector<HTMLButtonElement>(`[${data}]`);
 
 describe.if(hasDom)("a list row's hover actions", () => {
-  test('a list of 1,000 rows holds no action button until one row is pointed at, then only that row has them', () => {
+  // Seeding and drawing 1,000 rows takes about 1 s, and past 5 s on a slow or busy machine: its own time, so it never times out into the tests after it.
+  test('a list of 1,000 rows holds no action button until one row is pointed at, then only that row has them', async () => {
     const { store } = seed(998);
-    // With Quiet open every row is drawn: the question, the read update and 998 more.
+    // With Quiet open every row is drawn: the question, the read update and 998 more (the rest in the next tasks).
     const { el } = drawList(inboxListSections(store.listRows()));
+    await listFilled(el);
     const rows = el.querySelectorAll('.ib-lbody .ib-rw[data-row]');
     expect(rows.length).toBeGreaterThanOrEqual(1000);
     expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
@@ -132,7 +135,7 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(first.querySelectorAll(ACTION_BUTTONS).length).toBe(0);
     expect(el.querySelectorAll(ACTION_BUTTONS).length).toBe(second.querySelectorAll(ACTION_BUTTONS).length);
     expect(second.querySelectorAll(ACTION_BUTTONS).length).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   test('a mouse on the row draws Archive, Snooze and its own action; leaving takes them away; a touch draws nothing', () => {
     const { store, ids } = seed();

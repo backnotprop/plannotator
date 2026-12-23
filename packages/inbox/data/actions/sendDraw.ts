@@ -1,8 +1,10 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { apiGet, InboxApiError } from '../../api';
 import { outboxPending } from '../../machines';
 import { inboxUrl, machineOf } from '../../inboxUrl';
 import { forgetReply } from '../../thread/keptReplies';
+import { isScheduledKey } from '../later';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '@plannotator/core/inbox-wire-models';
 import type { SentGroup } from '../../thread/sentFeedbackRows';
@@ -58,11 +60,11 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
   // The key of a retried POST can differ from the one allocated at the press.
   const retries = useRef(new Map<string, string>());
   const rowKey = (m: InboxMessageWire) => {
-    const id = m.author.kind === 'person' && m.idempotency_key;
+    const id = isPersonAuthor(m.author) && m.idempotency_key;
     return id ? 'reply-' + (retries.current.get(id) ?? id) : m.id;
   };
   const pending = useMemo(() => drawn.filter(d =>
-    !messages.some(m => m.author.kind === 'person' && (m.idempotency_key === d.key || m.id === d.writtenId))
+    !isScheduledKey(d.key) && !messages.some(m => isPersonAuthor(m.author) && (m.idempotency_key === d.key || m.id === d.writtenId))
     && !outbox.some(entry => entry.key === d.key && (entry.notice || entry.state === 'cancelled'))), [drawn, messages, outbox]);
   const put = (next: SendDrawn[]) => {
     client.setQueryData(key, next);

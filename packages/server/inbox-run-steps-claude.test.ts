@@ -12,6 +12,8 @@ import type { InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const restore: (() => void)[] = [];
 afterEach(() => {

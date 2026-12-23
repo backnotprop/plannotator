@@ -183,7 +183,7 @@ test('Rename… from the sidebar menu: the sidebar, the rows, search and the pro
   await page.screenshot({ path: join(proofDir, '03-sidebar-renamed-light.png') });
 
   // Search: the project by its new name, and its threads named with it.
-  await page.locator('.ib-side .ib-sp-entry').first().click();
+  await page.locator('.ib-side [data-open-search]').first().click();
   const palette = page.locator('dialog[data-search-palette]');
   await expect(palette).toBeVisible();
   await page.keyboard.type('acme');
@@ -325,7 +325,6 @@ test('Reset name brings back "main", and the item goes until a name is set again
   await expect(page.locator('.ib-lhead-tt')).toHaveText('main');
   await expect(page.locator('[data-inbox-live]')).toHaveText('Name reset to main.');
   await page.locator('.ib-nav', { hasText: 'Inbox' }).first().click();
-  // The feat-x thread was opened (the reply box case), so it sits in the folded Quiet section: the other two are drawn.
   for (const id of [threads.main, threads.fixY]) await expect.poll(() => rowProject(page, id)).toBe('main');
   await row(page, 'main').locator('.ib-proj').click({ button: 'right' });
   await expect(menu(page).getByRole('menuitem')).toHaveText(['Mark all as read', 'Archive all', 'Rename…']);

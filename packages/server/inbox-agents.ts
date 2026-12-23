@@ -39,6 +39,7 @@ import { basename, isAbsolute, join, posix, resolve, sep, win32 } from "node:pat
 import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
+import { launchCliArgv } from "./inbox-launch-windows-cli";
 import {
   CLAUDE_CODE_MOD_MIN_VERSION,
   claudeCodeTooOldForMod,
@@ -77,6 +78,7 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { qwenHome, qwenHomeIsRelative } from "@plannotator/shared/inbox/qwen-sessions";
 import { INBOX_QWEN_TRUST_ON_CONNECT, QWEN_TRUST_REVOKED_REASON, ensureQwenTrust, retryQwenRevoke, setQwenTrust, type QwenTrustOutcome } from "./inbox-qwen-trust";
 import { addJsonMember, removeJsonMember } from "./json-edit";
+import { setAntigravityHooks } from "./inbox-antigravity-hooks";
 import { HERMES_PLUGIN_INSTALL, HERMES_WAKE_GRANT, HERMES_WAKE_SETTING, HERMES_WAKE_UNDO_LINE } from "@plannotator/core/inbox-hermes";
 import { hermesFound, hermesPluginInstalled, hermesWakeGranted } from "./inbox-hermes";
 import { findCodexCli } from "@plannotator/shared/codex-cli";
@@ -160,9 +162,9 @@ export function createAgentEnvironmentFor(input: {
     which,
     run: (argv, options) => {
       const runEnv = options.cleanEnv ? foldEnvPath({ ...options.env }, platform) : options.env ? foldEnvPath({ ...env, ...options.env }, platform) : env;
-      const shim = windowsShimOf(argv, platform, which);
-      if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
+      const plan = windowsRunOf(argv, platform, which);
+      if ("refused" in plan) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: plan.refused });
+      return spawnRun(plan.argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, plan.script, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
     },
   };
 }
@@ -183,6 +185,21 @@ export function windowsShimOf(
   const plan = planAgentJobSpawn([...argv], { which: find, platform, ...(exists ? { exists } : {}) });
   if (plan.unsafeScript) return { refused: plan.unsafeScript };
   return plan.verbatim ? { argv: plan.command } : null;
+}
+
+type WindowsScriptRun = "cmd" | "program" | null;
+
+export function windowsRunOf(argv: readonly string[], platform: NodeJS.Platform, which: (command: string) => string | null): { argv: readonly string[]; script: WindowsScriptRun } | { refused: string } {
+  const shim = windowsShimOf(argv, platform, which);
+  if (!shim) return { argv, script: null };
+  if ("argv" in shim) return { argv: shim.argv, script: "cmd" };
+  const [name, ...args] = argv;
+  const path = win32.isAbsolute(name!) && existsSync(name!) ? name! : which(name!);
+  try {
+    return path ? { argv: launchCliArgv([path, ...args], platform, which), script: "program" } : shim;
+  } catch {
+    return shim;
+  }
 }
 
 /**
@@ -239,9 +256,9 @@ export function runUntilExit(
   /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). */
   options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number } = {},
 ): Promise<AgentRunResult> {
-  const shim = options.platform && options.which ? windowsShimOf(argv, options.platform, options.which) : null;
-  if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null, options.stdin, options.outputCap);
+  const plan = options.platform && options.which ? windowsRunOf(argv, options.platform, options.which) : { argv, script: null };
+  if ("refused" in plan) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: plan.refused });
+  return spawnRun(plan.argv, env, hardLimitMs, undefined, options.cwd, true, true, plan.script, options.stdin, options.outputCap);
 }
 
 /**
@@ -261,8 +278,7 @@ function spawnRun(
   cwd: string | undefined,
   outlivesThisProcess: boolean,
   killGroup = true,
-  /** Windows: `argv` is a cmd.exe line already quoted (`windowsShimOf`); a kill ends its tree when `killGroup`. */
-  viaCmd = false,
+  windowsScript: WindowsScriptRun = null,
   stdin?: string,
   outputCap = 64 * 1024,
   stdoutFile?: string,
@@ -302,7 +318,7 @@ function spawnRun(
         ...(cwd ? { cwd } : {}),
         detached: process.platform !== "win32",
         windowsHide: true,
-        ...(viaCmd ? { windowsVerbatimArguments: true } : {}),
+        ...(windowsScript === "cmd" ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
       if (outFd !== null) closeSync(outFd);
@@ -335,8 +351,7 @@ function spawnRun(
       if (exited) return;
       try {
         if (killGroup && process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
-        // Through cmd.exe the CLI is cmd.exe's child: its tree ends, not cmd.exe alone.
-        else if (!(viaCmd && killGroup && killWindowsProcessTree(child.pid))) child.kill("SIGKILL");
+        else if (!(windowsScript && killGroup && killWindowsProcessTree(child.pid))) child.kill("SIGKILL");
       } catch {
         try {
           child.kill("SIGKILL");
@@ -817,7 +832,7 @@ export function piExtensionInstalled(e: AgentEnvironment): boolean {
     if (!Array.isArray(packages)) return false;
     return packages.some((entry) => {
       const source = typeof entry === "string" ? entry : entry && typeof entry === "object" ? (entry as { source?: unknown }).source : null;
-      return typeof source === "string" && /@plannotator\/pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
+      return typeof source === "string" && /@plannotator[\\/]+pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
     });
   } catch {
     return false;
@@ -1158,6 +1173,18 @@ export function openclawPluginInstalled(e: AgentEnvironment): boolean {
   if (listDir(projects).some((project) => namesOpenClawPlugin(join(projects, project, "node_modules", "@plannotator", "openclaw", "package.json")))) return true;
   const extensions = join(state, "extensions");
   return listDir(extensions).some((id) => namesOpenClawPlugin(join(extensions, id, "package.json")));
+}
+
+/** What Plannotator's Amp plugin file carries once it holds the Inbox connection (apps/amp-plugin/plannotator.ts); an older copy has no tool. */
+export const AMP_PLUGIN_INBOX_MARK = '"inbox", "connection", "--host", "amp"';
+
+/**
+ * Plannotator's Amp plugin with the Inbox connection, in Amp's own plugins folder. Read only. Never a project's
+ * `.amp/plugins`: the Inbox's working folder is wherever it was started, and the way must not change with it.
+ */
+export function ampPluginInstalled(e: AgentEnvironment): boolean {
+  const read = readAgentFile(join(xdgConfigHome(e), "amp", "plugins", "plannotator.ts"), 4 * 1024 * 1024);
+  return read.kind === "file" && read.text.includes(AMP_PLUGIN_INBOX_MARK);
 }
 
 const CLAUDE_PLUGIN_ID = /^plannotator@/;
@@ -1562,8 +1589,11 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
   },
   {
     id: "amp",
-    detect: (e) => !!e.which("amp"),
-    way: (e, probe) => cliWay(e, "amp", (cmd) => ["mcp", "add", NAME, "--", ...cmd], ["mcp", "remove", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
+    detect: (e) => ampPluginInstalled(e) || !!e.which("amp"),
+    way: (e, probe) =>
+      ampPluginInstalled(e)
+        ? Promise.resolve({ kind: "tool", host: "amp" } as ConnectWay)
+        : cliWay(e, "amp", (cmd) => ["mcp", "add", NAME, "--", ...cmd], ["mcp", "remove", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
     file: (e) => join(xdgConfigHome(e), "amp", "settings.json"),
     raw: (e, read) => rawJsonEntry(join(xdgConfigHome(e), "amp", "settings.json"), ["amp.mcpServers"], true, read),
     remove: { bin: "amp", args: ["mcp", "remove", NAME] },
@@ -2365,6 +2395,8 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
     if (options.signal?.aborted) return report;
     if (retry?.kind === "failed" && !retry.repeated) (report.trust_failed ??= []).push({ agent: "qwen", reason: retry.reason });
   }
+  // Antigravity's hooks follow its connection at every run (inbox-antigravity-hooks.ts): in while it is connected, out once it is not.
+  if (!skip.has("antigravity") && agentSpec("antigravity").detect(e)) syncAntigravityHooks(file.agents.antigravity, options);
   // An install that ended while this run worked wrote its outcome (the record, its "Installed…" line or its failure):
   // read again and kept, never written over.
   if (racing.length > 0) {
@@ -3013,6 +3045,7 @@ export async function setInboxAgentReach(id: InboxAgentId, on: boolean, options:
       notice = await setQwenTrust(false, options.dataDir, e).catch((error: unknown) => `Plannotator's trusted-sender token in Qwen Code could not be removed (${error instanceof Error ? error.message : String(error)})`);
     }
   }
+  if (id === "antigravity") syncAntigravityHooks(file.agents.antigravity, options);
   if (file.failures) delete file.failures[id];
   // The band stops naming it: neither a failure nor "connected in another folder" holds once the person acted.
   if (file.last_report) {
@@ -3025,6 +3058,13 @@ export async function setInboxAgentReach(id: InboxAgentId, on: boolean, options:
   }
   writeInboxAgents(options.dataDir, file);
   return strayProblem && notice ? `${strayProblem}. ${notice}` : (strayProblem ?? notice);
+}
+
+/** Antigravity's hooks in while its MCP entry is connected, out otherwise. A file it cannot edit is left; its MCP entry still works. */
+function syncAntigravityHooks(record: InboxAgentRecord | undefined, options: ConnectOptions): void {
+  const on = record?.reach === "mcp" && (record.state === "added" || record.state === "found") && !record.removed_outside_at;
+  const e = options.environment;
+  setAntigravityHooks(on, { homeDir: e.homeDir, self: options.selfCommand, dataDir: options.dataDir, platform: e.platform });
 }
 
 /** After a plain uninstall removed entries: forget their records, so a reinstall connects them again. */

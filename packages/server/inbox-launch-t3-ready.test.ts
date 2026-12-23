@@ -11,6 +11,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { t3LastLine, T3_NO_PROJECT, T3_NOT_RUNNING, t3ProjectAdded } from "./inbox-launch-t3-ready";
 import { CAPABILITIES, t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

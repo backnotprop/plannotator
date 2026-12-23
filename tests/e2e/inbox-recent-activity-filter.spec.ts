@@ -5,32 +5,33 @@
  *
  *  - before anything else, three threads seeded with the person's replies minutes apart (Ada Novak's 4 min ago, Bob
  *    Tully's 18, Charlie Dunn's 41, which its agent has answered since, 30 min ago): with the pick on they draw newest
- *    first, though Smart groups put Charlie Dunn's first, and each row shows the time of the person's act, the time the
+ *    first, and each row shows the time of the person's act, the time the
  *    list is sorted by, so the times read 4, 18 and 41 minutes ago down the list (never Charlie Dunn's agent's 30), on
  *    a desktop and on a phone 390 and 320 wide (no row wider than the screen);
- *  - the person opens two threads by clicking their rows (Charlie Dunn's, then Bob Tully's: both wait on them), gives
- *    a third a 👍 Looks good (Ada Novak's, which goes to Quiet), stars a fourth (tidying, which never counts) and
- *    leaves a fifth alone (only an agent wrote there);
+ *  - the person opens two threads by clicking their rows (Charlie Dunn's, then Bob Tully's: both wait on them): a look
+ *    is not an act, so neither open records anything; a film played in each does. They give a third a 👍 Looks good
+ *    (Ada Novak's, which goes to Quiet), star a fourth (tidying, which never counts) and leave a fifth alone (only an
+ *    agent wrote there);
  *  - the funnel's menu offers Recent activity right under Not seen, with a mark of its own (not Updated's clock), with
  *    no count and, while off, no tick; picking it closes the menu and the bar shows above the list ("Recent activity", Done);
  *  - on, the list holds those three only, as one list with no group bands, newest act first: Ada Novak's (the 👍, in
  *    Quiet), Bob Tully's, Charlie Dunn's (though Charlie Dunn's has the newest message); the funnel has no badge (it is
  *    not a filter); the Agents view keeps it; a reload ends it (it is kept nowhere), and so does leaving the list;
- *  - with the view on, the person opens a row: it stays where it is while the thread is open and through the opening
- *    look's list read, and a thread acted in meanwhile (a film played in another window) is not drawn yet; closing
- *    the thread settles the list, both now at the top, the view still on;
+ *  - with the view on, the person opens a row (which records nothing) and plays a film there: the row stays where it
+ *    is while the thread is open and through the list read after it, and a thread acted in meanwhile (a film played
+ *    in another window) is not drawn yet; closing the thread settles the list, both now at the top, the view still on;
  *  - Escape, one layer at a time: with a thread open it closes the thread and the view stays; the next leaves the
- *    view; Done leaves it too: the Smart groups back as they were, every thread in the list's own order, no badge;
+ *    view; Done leaves it too: the list back as it was, every thread in its own order, no badge;
  *  - a reply being typed, then the mouse resting on the funnel and a click on the short list's Recent activity: the
  *    view switches and the reply box keeps focus, its words and caret, never blurred.
  *
  * What this catches: the funnel's short list taking focus from a reply on a click (a blur, a caret lost, focus left on
- * the page), an open by the person that the server never records (the opening look without `opened`), a 👍
- * that does not count, a star that does, the view sorting by the newest message instead of the person's own act, a
+ * the page), an open that counts as an act (the opening look, `opened`, stamping the thread), a film played that does
+ * not, a 👍 that does not count, a star that does, the view sorting by the newest message instead of the person's own act, a
  * view counted as a filter (a badge or a count), one that survives a reload or leaving the list, one that a
  * thread's open or close ends, an Escape that leaves it before the open thread closes or does not leave it after, the
  * row drawn with Updated's clock, a list that still draws groups (a fresh act in Quiet under an old one waiting), a view
- * that does not come back, the opened row jumping to the top under the pointer, a thread pushed in at the top while the
+ * that does not come back, the row acted in while open jumping to the top under the pointer, a thread pushed in at the top while the
  * list holds, a row time that is the thread's newest message's while the list is sorted by the act (the times then
  * read out of order).
  *
@@ -49,6 +50,7 @@ import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { InboxStore } from '../../packages/shared/inbox/store';
 import { TITLE_FILTER_LABEL } from '../../packages/inbox/listTitleFilter';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -80,7 +82,7 @@ const listFilter = (page: Page) => page.locator('.ib-lhead [data-list-filter]');
 const recentPick = (page: Page) => page.locator('[data-list-filter-menu] [data-list-filter-recent]');
 /** The views' bar above the list with Recent activity the one on (shown while a view is on). */
 const recentBar = (page: Page) => page.locator('.ib-listcol [data-view-switch]', { has: page.locator('[data-view-switch-to="recent"][aria-pressed="true"]') });
-const doneButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-done]');
+const onButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-to][aria-pressed="true"]');
 
 /** The menu's Recent activity row: the menu closes, the bar shows, and the funnel stays at rest (not a filter). */
 async function viewOn(page: Page) {
@@ -88,7 +90,7 @@ async function viewOn(page: Page) {
   await recentPick(page).click();
   await expect(page.locator('[data-list-filter-menu]')).toHaveCount(0);
   await expect(recentBar(page)).toBeVisible();
-  await expect(recentBar(page)).toContainText('Recent activity');
+  await expect(recentBar(page)).toContainText('Recent');
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
 }
 /** The list's thread ids, top to bottom. */
@@ -109,11 +111,11 @@ async function shotBoth(page: Page, dark: string, light: string) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
-/** The list's group bands (none while the list is one list). */
+/** The bands folded under the list. */
 const bands = (page: Page) => page.locator('.ib-lbody .ib-band');
 
 /** The ⋮ menu's View choice. */
-async function chooseView(page: Page, view: 'grouped' | 'list' | 'agents') {
+async function chooseView(page: Page, view: 'list' | 'agents') {
   await page.locator('.ib-listcol [data-tidy-menu]').first().click();
   await page.locator(`[data-tidy-menu-popup] [data-list-view="${view}"]`).click();
   await expect(page.locator(`[data-tidy-menu-popup] [data-list-view="${view}"]`)).toHaveAttribute('aria-checked', 'true');
@@ -121,18 +123,10 @@ async function chooseView(page: Page, view: 'grouped' | 'list' | 'agents') {
   await expect(page.locator('[data-tidy-menu-popup]')).toHaveCount(0);
 }
 
-/** Quiet's band, opened when it is folded. */
-async function openQuiet(page: Page) {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] .ib-band');
-  await expect(band).toBeVisible();
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
-
 /**
  * Three threads whose last act is the person's own reply, minutes apart, so the row times read the order: Ada Novak's
  * reply 4 min ago (Sent), Bob Tully's 18 (Sent), Charlie Dunn's 41, which its agent answered 30 min ago with a
- * question (Waiting on you, so Smart groups draw it first). Written before the Inbox starts, as inbox-tidy.spec.ts does.
+ * question. Written before the Inbox starts, as inbox-tidy.spec.ts does.
  */
 function seed(dataDir: string, project: string): World['seeded'] {
   const now = Date.now();
@@ -161,17 +155,6 @@ function seed(dataDir: string, project: string): World['seeded'] {
   return { ada: ada.thread_id, bob: bob.thread_id, charlie: charlie.thread_id };
 }
 
-/**
- * A time zone where it is about noon now (12:00 to 12:59), so every seeded act (three hours back at most) and the
- * whole run fall on one day there, and each row writes its time as a time of day. Run near midnight in the runner's
- * zone, Charlie Dunn's act (41 min ago) and his agent's message (30 min ago) both fell on the day before: both read
- * "Nov 23", and the row could not show which of the two it draws.
- */
-function noonZone(now = new Date()): string {
-  const east = 12 - now.getUTCHours();
-  return east === 0 ? 'Etc/GMT' : `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`;
-}
-
 const ask = (prompt: string) => ['The draft is ready for a look.', '', ':::question', prompt, '', '- [ ] Yes', '- [ ] Not yet', ':::'].join('\n');
 
 /** When the person last acted in each thread, as the window's list read says. */
@@ -180,6 +163,17 @@ const actedAt = (page: Page) =>
     const model = (await (await fetch('/api/inbox/threads?archived=exclude')).json()) as { sections: { threads: { thread_id: string; acted_at?: string }[] }[] };
     return Object.fromEntries(model.sections.flatMap((s) => s.threads).map((row) => [row.thread_id, row.acted_at ?? null]));
   });
+
+/** The window's opening look at a thread (`opened`), answered by the server. */
+const openingLook = (page: Page, id: string) =>
+  page.waitForResponse((response) => {
+    const request = response.request();
+    return request.method() === 'POST' && new URL(response.url()).pathname === `/api/inbox/threads/${id}/seen` && (request.postDataJSON() as { opened?: boolean } | null)?.opened === true;
+  });
+
+/** A film played in the thread: an act with a write of its own (inbox-acted.ts). */
+const playFilm = (page: Page, id: string) =>
+  page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}/acted`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, id);
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -268,8 +262,15 @@ async function timesReadDown(page: Page, seeded: World['seeded']) {
   expect(at[1]).toBeGreaterThan(at[2]!);
 }
 
-/** Nothing on the page is wider than the screen: no sideways scroll, every row and its time inside it. */
+/**
+ * Nothing on the page is wider than the screen: no sideways scroll, every row and its time inside it. Asked until it
+ * holds: right after the window narrows, the list column takes its narrow layout a frame or two after the rows do.
+ */
 async function noOverflow(page: Page) {
+  await expect(() => overflowNow(page)).toPass({ timeout: 5_000 });
+}
+
+async function overflowNow(page: Page) {
   const widths = await page.evaluate(() => {
     const screen = document.documentElement.clientWidth;
     const rows = [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((row) => {
@@ -316,9 +317,14 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await expect(bands(page)).toHaveCount(0);
   await timesReadDown(page, seeded);
   await noOverflow(page);
-  // Done is a thumb's target on a phone.
-  const done = await doneButton(page).boundingBox();
-  expect(done!.height).toBeGreaterThanOrEqual(44);
+  // The view's button is a thumb's target on a phone: 44 px of it takes the touch.
+  const reach = await onButton(page).evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return [y - 21, y + 21].map((at) => button.contains(document.elementFromPoint(x, at)));
+  });
+  expect(reach).toEqual([true, true]);
   await still(page);
   await shotBoth(page, '10-phone-act-times-dark.png', '11-phone-act-times-light.png');
   // The narrowest phone, 320 wide: the same, and nothing wider than the screen.
@@ -331,27 +337,31 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await shot(page, '12-phone-320-light.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(listFilter(page)).toBeVisible();
-  // Done leaves it for what follows.
-  await doneButton(page).click();
+  // Its button again leaves it for what follows.
+  await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
-  await expect(bands(page).first()).toBeVisible();
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 
-test('the person opens two threads, gives a third a 👍 and stars a fourth; only the opens and the 👍 are recorded', async () => {
+test('the person opens two threads and plays a film in each, gives a third a 👍 and stars a fourth; the opens and the star record nothing, the films and the 👍 do', async () => {
   const { page, threads } = world;
   await expect(rowButton(page, threads.charlie)).toBeVisible();
   // Nothing done yet in the agents' threads: none carries a time (the page loading on the list opened none).
   const first = await actedAt(page);
   expect(Object.values(threads).map((id) => first[id])).toEqual(Object.values(threads).map(() => null));
 
-  await rowButton(page, threads.charlie).click();
-  await expect.poll(async () => (await actedAt(page))[threads.charlie]).not.toBeNull();
-  await page.waitForTimeout(50);
-  await rowButton(page, threads.bob).click();
-  await expect.poll(async () => (await actedAt(page))[threads.bob]).not.toBeNull();
-  await page.waitForTimeout(50);
+  // An open is a look, not an act: once the server has answered the opening look, the thread still carries no time.
+  // A film played there is an act.
+  for (const id of [threads.charlie, threads.bob]) {
+    const looked = openingLook(page, id);
+    await rowButton(page, id).click();
+    expect((await looked).status()).toBe(200);
+    expect((await actedAt(page))[id]).toBeNull();
+    expect(await playFilm(page, id)).toBe(200);
+    await expect.poll(async () => (await actedAt(page))[id]).not.toBeNull();
+    await page.waitForTimeout(50);
+  }
   // 👍 Looks good on Ada Novak's thread, never opened: the press alone counts, and the thread goes to Quiet.
   const acked = await page.evaluate(async (id) => (await fetch(`/api/inbox/messages/${id}/ack`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, world.adaMessage);
   expect(acked).toBe(200);
@@ -383,7 +393,7 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 5)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today']);
+  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Priority', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
@@ -403,25 +413,24 @@ test('on: only the six, one list newest first by the act, no group bands, no bad
   // Not a filter: no badge, and nothing kept in the filter's cookie.
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
   expect((await world.context.cookies()).find((c) => c.name === 'plannotator-inbox-list-filter')?.value ?? '').not.toContain('recent');
-  // One list: Ada Novak's 👍 (in Quiet) first, then Bob Tully's and Charlie Dunn's opens (both waiting on the person),
+  // One list: Ada Novak's 👍 (in Quiet) first, then Bob Tully's and Charlie Dunn's films (both waiting on the person),
   // then the seeded replies, minutes old.
   await expect.poll(() => listOrder(page)).toEqual(newestFirst);
   await expect(bands(page)).toHaveCount(0);
   await still(page);
   await shot(page, '02-filter-on.png');
 
-  // The Agents view draws the same one list while the view is on, and the groups' view is chosen back.
+  // The Agents view draws the same one list while the view is on, and the list is chosen back.
   await chooseView(page, 'agents');
   await expect.poll(() => listOrder(page)).toEqual(newestFirst);
   await expect(bands(page)).toHaveCount(0);
-  await chooseView(page, 'grouped');
+  await chooseView(page, 'list');
   await expect(recentBar(page)).toBeVisible();
 
   // A reload: kept nowhere, so the list comes back as it was.
   await page.reload();
   await expect(rowButton(page, threads.bob)).toBeVisible();
   await expect(recentBar(page)).toHaveCount(0);
-  await expect(bands(page).first()).toBeVisible();
   // Leaving the list (Artifacts) and coming back: off too.
   await viewOn(page);
   await page.evaluate(() => void (location.hash = 'artifacts'));
@@ -436,19 +445,24 @@ test('on: only the six, one list newest first by the act, no group bands, no bad
   expect(world.errors).toEqual([]);
 });
 
-test('on, an opened row stays put through its look and the read after it; a thread acted in meanwhile waits; both go to the top at the close', async () => {
+test('on, a row acted in while its thread is open stays put through the read after it; a thread acted in meanwhile waits; both go to the top at the close', async () => {
   const { page, threads, seeded } = world;
   const before = [threads.ada, threads.bob, threads.charlie, seeded.ada, seeded.bob, seeded.charlie];
   await expect.poll(() => listOrder(page)).toEqual(before);
-  const opened = (await actedAt(page))[threads.charlie]!;
+  const earlier = (await actedAt(page))[threads.charlie]!;
   await page.waitForTimeout(50);
-  // The person opens Charlie Dunn's thread from the list: an act, which the opening look records.
+  // The person opens Charlie Dunn's thread from the list: a look, which moves its time nowhere.
+  const looked = openingLook(page, threads.charlie);
   await rowButton(page, threads.charlie).click();
   await expect(page.locator('section.ib-pane [aria-label="Close the thread"]')).toBeVisible();
-  await expect.poll(async () => Date.parse((await actedAt(page))[threads.charlie]!)).toBeGreaterThan(Date.parse(opened));
+  expect((await looked).status()).toBe(200);
+  expect((await actedAt(page))[threads.charlie]).toBe(earlier);
+  // They play a film in it: an act, newer than the one that placed the row.
+  expect(await playFilm(page, threads.charlie)).toBe(200);
+  await expect.poll(async () => Date.parse((await actedAt(page))[threads.charlie]!)).toBeGreaterThan(Date.parse(earlier));
+  await page.waitForTimeout(50);
   // A film played in the untouched thread in another window: it is now an act there too.
-  const played = await page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}/acted`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, threads.untouched);
-  expect(played).toBe(200);
+  expect(await playFilm(page, threads.untouched)).toBe(200);
   await expect.poll(async () => (await actedAt(page))[threads.untouched]).not.toBeNull();
   // Charlie Dunn's agent writes in the open thread: the window reads the list again, with both new times.
   await world.claude.send({ project_path: world.billing, thread: 'charlie', body: 'CSV is in the export too.' });
@@ -460,7 +474,7 @@ test('on, an opened row stays put through its look and the read after it; a thre
   await expect(recentBar(page)).toBeVisible();
   await still(page);
   await shot(page, '04-thread-open.png');
-  // The close settles the list: the film's thread and the opened one on top, newest first; the view stays.
+  // The close settles the list: the other window's film and the open thread's on top, newest first; the view stays.
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   await expect.poll(() => listOrder(page)).toEqual([threads.untouched, threads.charlie, threads.ada, threads.bob, seeded.ada, seeded.bob, seeded.charlie]);
   await expect(recentBar(page)).toBeVisible();
@@ -489,14 +503,12 @@ test('Escape, one layer at a time: search closed first leaves no hold; the open 
   await expect.poll(focusedRow).toBe(threads.bob);
   await page.keyboard.press('Escape');
   await expect(recentBar(page)).toHaveCount(0);
-  // The groups drawn back: focus stays on Bob Tully's row (it waits on the person, so a group shows it), never on the page.
+  // The list drawn back: focus stays on Bob Tully's row, never on the page.
   await expect.poll(focusedRow).toBe(threads.bob);
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
-  await openQuiet(page);
   for (const id of Object.values(threads)) await expect(rowButton(page, id)).toBeVisible();
-  // The groups again: Ada Novak's in Quiet, and Charlie Dunn's newer message above Bob Tully's.
-  await expect(page.locator(`.ib-lbody [data-section-id="quiet"] [data-thread-id="${threads.ada}"]`)).toBeVisible();
+  // The list again: Charlie Dunn's newer message above Bob Tully's.
   const order = await listOrder(page);
   expect(order.indexOf(threads.charlie)).toBeLessThan(order.indexOf(threads.bob));
   await shot(page, '03-filter-off.png');
@@ -536,7 +548,7 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   await page.keyboard.type(' now');
   await expect(reply).toHaveValue('Ship the copy now today');
   // Left as found: the view off, the box empty, the thread closed.
-  await doneButton(page).click();
+  await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await reply.fill('');
   await pane.locator('[aria-label="Close the thread"]').click();
@@ -544,8 +556,89 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   expect(world.errors).toEqual([]);
 });
 
+test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu move no chip; no number drawn; tooltips; "Filter row" hides them', async () => {
+  const { page, threads } = world;
+  await page.addInitScript(() => {
+    const seen = window as unknown as { chipsWithRows?: boolean };
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('.ib-lbody [data-thread-id]')) return;
+      seen.chipsWithRows = !!document.querySelector('.ib-listcol [data-view-bar] [data-view-switch-to]');
+      observer.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { chipsWithRows?: boolean }).chipsWithRows)).toBe(true);
+  const chip = (key: string) => page.locator(`.ib-listcol [data-view-switch-to="${key}"]`);
+  const fresh = page.locator('.ib-listcol [data-view-switch-new]');
+  await expect(fresh).toHaveAttribute('aria-pressed', 'true');
+  const xs = () => page.locator('.ib-listcol .ib-vsw-i').evaluateAll((els) => els.slice(0, 4).map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.right]; }));
+  // The tooltips: on hover, and on keyboard focus.
+  await chip('recent').hover();
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads you acted in, last 8 hours');
+  await page.mouse.move(700, 600);
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveCount(0);
+  await chip('notSeen').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads waiting on you, ranked');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (const beside of [false, true]) {
+    if (beside) {
+      await rowButton(page, threads.untouched).click();
+      await expect(page.locator('.ib-listcol.ib-narrow')).toHaveCount(1);
+    }
+    await expect(chip('sent')).toHaveCount(0);
+    const rest = await xs();
+    for (const key of ['priority', 'recent', 'notSeen']) {
+      await chip(key).click();
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
+      await expect(fresh).toHaveAttribute('aria-pressed', 'false');
+      expect(await xs(), `${key} on`).toEqual(rest);
+      await fresh.click();
+      await expect(chip(key)).toHaveAttribute('aria-pressed', 'false');
+      expect(await xs(), `${key} back to New`).toEqual(rest);
+      await chip(key).click();
+      await chip(key).click();
+      await expect(fresh).toHaveAttribute('aria-pressed', 'true');
+      expect(await xs(), `${key} pressed again`).toEqual(rest);
+    }
+    await listFilter(page).click();
+    await page.locator('[data-list-filter-menu] [data-list-filter-sent]').click();
+    await expect(chip('sent')).toHaveAttribute('aria-pressed', 'true');
+    expect(await xs(), 'Last sent on').toEqual(rest);
+    await chip('sent').click();
+    await expect(chip('sent')).toHaveCount(0);
+    await expect(fresh).toBeFocused();
+    expect(await xs(), 'Last sent off').toEqual(rest);
+    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['New', 'Priority', 'Recent', 'Not seen']);
+  }
+  await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
+  // "Filter row" hides the chips, the list rising into their room, and shows them again.
+  const top = () => page.locator('.ib-listcol .ib-lbody').evaluate((el) => el.getBoundingClientRect().top);
+  const shownTop = await top();
+  await listFilter(page).click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-chips]').click();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(0);
+  expect(await top()).toBeLessThan(shownTop);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(0);
+  await listFilter(page).click();
+  await expect(page.locator('[data-list-filter-menu] [data-list-filter-chips]')).toHaveAttribute('aria-checked', 'false');
+  await page.locator('[data-list-filter-menu] [data-list-filter-chips]').click();
+  await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  expect(await top()).toBe(shownTop);
+  expect(world.errors).toEqual([]);
+});
+
 // Last: it writes a hundred threads the person has not seen.
-test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its end, no button under Done', async () => {
+test('the narrowest phone, a hundred not seen: the row draws no number; scrolled to its end, each view inside the list', async () => {
   const { page, claude, billing } = world;
   for (let i = 0; i < 100; i += 1) await claude.send({ project_path: billing, subject: `Nightly check ${i + 1}`, thread: `nightly-${i + 1}`, body: 'All green.' });
   await page.setViewportSize({ width: 320, height: 640 });
@@ -556,13 +649,14 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
   await page.locator('[data-list-filter-menu] [data-list-filter-not-seen]').click();
   const notSeen = page.locator('.ib-listcol [data-view-switch-to="notSeen"]');
   await expect(notSeen).toHaveAttribute('aria-pressed', 'true');
-  await expect(notSeen.locator('.ib-vsw-n')).toHaveText('99+');
+  await expect(notSeen).toHaveText('Not seen');
+  await expect(notSeen).toHaveAttribute('aria-label', /^Not seen, 1\d\d$/);
   await noOverflow(page);
-  // Scrolled fully toward Done: each button showing is itself at its right edge, and ends before Done begins.
+  // Scrolled fully to the end: each button showing is itself at its right edge, inside the list.
   const ends = await page.evaluate(() => {
     const set = document.querySelector<HTMLElement>('.ib-listcol .ib-vsw-set')!;
     set.scrollLeft = set.scrollWidth;
-    const done = document.querySelector('.ib-listcol [data-view-switch-done]')!.getBoundingClientRect();
+    const done = { left: document.querySelector('.ib-listcol')!.getBoundingClientRect().right };
     const shownFrom = set.getBoundingClientRect().left;
     return [...set.querySelectorAll<HTMLElement>('[data-view-switch-to]')]
       .map((button) => ({ button, box: button.getBoundingClientRect() }))
@@ -573,9 +667,9 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
         beforeDone: box.right <= done.left,
       }));
   });
-  expect(ends.map((end) => end.key)).toContain('sent');
+  expect(ends.map((end) => end.key)).toContain('notSeen');
   for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
-  await doneButton(page).click();
+  await onButton(page).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });

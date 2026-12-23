@@ -4,6 +4,7 @@
  */
 
 import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import type { SkillRoot } from "@plannotator/shared/skill-sources";
@@ -139,4 +140,108 @@ export function skillsUnder(path: string): string[] {
   return listSubdirs(path)
     .map((name) => join(path, name))
     .filter(hasSkillMd);
+}
+
+/** Async counterpart of `isScratchDir` for non-blocking discovery. */
+export async function isScratchDirAsync(dir: string): Promise<boolean> {
+  for (const root of [tmpdir(), "/tmp", "/private/tmp"]) {
+    let base = root;
+    try {
+      base = await realpath(root);
+    } catch {
+      // No such temp root here (/private/tmp off macOS); compare it as written.
+    }
+    if (dir.startsWith(`${base.replace(/[\\/]+$/, "")}${sep}`)) return true;
+  }
+  return false;
+}
+
+/** Async counterpart of `sandboxAllows` for non-blocking discovery. */
+export async function sandboxAllowsAsync(path: string): Promise<boolean> {
+  if (!process.env.PLANNOTATOR_TEST_SANDBOX) return true;
+  let resolved = path;
+  try {
+    resolved = await realpath(path);
+  } catch {
+    // Missing paths are judged as written.
+  }
+  return isScratchDirAsync(resolved);
+}
+
+/** Async counterpart of `hasSkillMd`. */
+export async function hasSkillMdAsync(dir: string): Promise<boolean> {
+  try {
+    return (await stat(join(dir, "SKILL.md"))).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Async counterpart of `isDir`. */
+export async function isDirAsync(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Async counterpart of `listSubdirs`. */
+export async function listSubdirsAsync(dir: string): Promise<string[]> {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    console.error(
+      `[plannotator] Could not read skill root ${dir}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return [];
+  }
+  const out: string[] = [];
+  for (const e of entries) {
+    if (SKIP_DIRS.has(e.name)) continue;
+    if (e.isDirectory()) {
+      out.push(e.name);
+      continue;
+    }
+    if (e.isSymbolicLink()) {
+      try {
+        if ((await stat(join(dir, e.name))).isDirectory()) out.push(e.name);
+      } catch {
+        // Broken symlink or ELOOP cycle: skip silently.
+      }
+    }
+  }
+  return out;
+}
+
+/** Async counterpart of `skillsInside`. */
+export async function skillsInsideAsync(rootDir: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const childName of await listSubdirsAsync(rootDir)) {
+    const childDir = join(rootDir, childName);
+    if (await hasSkillMdAsync(childDir)) {
+      found.push(childDir);
+      continue; // don't descend past a discovered skill
+    }
+    for (const grandName of await listSubdirsAsync(childDir)) {
+      const grandDir = join(childDir, grandName);
+      if (await hasSkillMdAsync(grandDir)) found.push(grandDir);
+    }
+  }
+  return found;
+}
+
+/** Async counterpart of `skillsUnder`. */
+export async function skillsUnderAsync(path: string): Promise<string[]> {
+  if (!(await sandboxAllowsAsync(path)) || !(await isDirAsync(path))) return [];
+  if (await hasSkillMdAsync(path)) return [path];
+  const out: string[] = [];
+  for (const name of await listSubdirsAsync(path)) {
+    const dir = join(path, name);
+    if (await hasSkillMdAsync(dir)) out.push(dir);
+  }
+  return out;
 }

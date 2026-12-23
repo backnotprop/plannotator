@@ -25,7 +25,7 @@
  *    darker in light, the text keeps AA, and the key footer's keys work
  *    (approval "inbox-search-contrast", option B);
  *  - searched from a project, a result keeps the list on it; the same thread
- *    again replaces its entry; a stray msg= leaves the address;
+ *    again replaces its entry; a message alone finds its thread;
  *  - a phone: the list header's search icon opens a full-screen sheet with
  *    Cancel; a result opens the thread, and Back returns to the list.
  *
@@ -64,7 +64,7 @@ const palette = (p: Page) => p.locator('dialog[data-search-palette]');
 const input = (p: Page) => palette(p).getByRole('combobox');
 
 async function openFromSidebar(p: Page): Promise<void> {
-  await p.locator('.ib-side .ib-sp-entry').first().click();
+  await p.locator('.ib-side [data-open-search]').first().click();
   await expect(palette(p)).toBeVisible();
   await expect(input(p)).toBeFocused();
 }
@@ -111,20 +111,13 @@ test.afterAll(async () => {
   }
 });
 
-test('the Search entry sits under the Tater mark; no key but the chord and / opens the palette', async () => {
+test('the Search icon sits on the heading row; no key but the chord and / opens the palette', async () => {
   await page.goto(url);
-  const entry = page.locator('.ib-side .ib-sp-entry');
-  // Show keys on buttons is off by default: no keycap; the entry still names its chord.
-  await expect(entry).toHaveText('Search');
-  await expect(entry.locator('[data-shortcut-hint]')).toHaveCount(0);
+  const entry = page.locator('.ib-side .ib-brand [data-open-search]');
+  await expect(entry).toHaveAccessibleName('Search');
   await expect(entry).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K \/$/);
   await expect(entry).toHaveAttribute('aria-haspopup', 'dialog');
-  // Under the brand, above Inbox.
-  const brand = await page.locator('.ib-side .ib-brand').boundingBox();
-  const box = await entry.boundingBox();
-  const inbox = await page.locator('.ib-side .ib-nav').first().boundingBox();
-  expect(box!.y).toBeGreaterThan(brand!.y);
-  expect(box!.y).toBeLessThan(inbox!.y);
+  await expect(page.locator('.ib-side .ib-sp-entry')).toHaveCount(0);
   // The phone header's icon is not drawn on a desktop.
   await expect(page.locator('.ib-lhead .ib-lhead-search')).toBeHidden();
   // ⌘K / Ctrl+K (its own tests below) and / (approval "inbox-keyboard-shortcuts") open it; nothing else does.
@@ -213,7 +206,8 @@ async function projectOf(p: Page, threadId: string): Promise<string> {
   }, threadId);
 }
 
-test('searched from a project, a result keeps the list on that project; a result in the open thread replaces its entry; a stray msg= leaves the address', async () => {
+test('searched from a project, a result keeps the list on that project; a result in the open thread replaces its entry; a message alone finds its thread', async () => {
+  await page.goto(url);
   const projectId = await projectOf(page, world.threads.retry);
   await page.goto(`${url}#project=${projectId}`);
   await openFromSidebar(page);
@@ -238,9 +232,9 @@ test('searched from a project, a result keeps the list on that project; a result
   expect(await page.evaluate(() => history.length)).toBe(length);
   await page.goBack();
   await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#project=${projectId}`);
-  // A msg= with no thread is dropped from the address.
+  // A msg= with no thread finds its own thread and preserves the project.
   await page.goto(`${url}#project=${projectId}&msg=${world.retryBudget}`);
-  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#project=${projectId}`);
+  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#project=${projectId}&thread=${world.threads.retry}`);
   // The next tests search from the whole Inbox.
   await page.goto(url);
 });
@@ -254,17 +248,16 @@ for (const platform of [
   { name: 'macOS', value: 'MacIntel', chord: 'Meta+K', other: 'Control+K', hint: '⌘K', shot: 'mac' },
   { name: 'Windows and Linux', value: 'Win32', chord: 'Control+K', other: 'Meta+K', hint: 'Ctrl K', shot: 'other' },
 ]) {
-  test(`${platform.name}: ${platform.chord} opens search from the reply box without eating typing; again goes back to the input; the entry shows ${platform.hint}`, async ({ browser }: { browser: Browser }) => {
+  test(`${platform.name}: ${platform.chord} opens search from the reply box without eating typing; again goes back to the input; the icon's tip shows ${platform.hint}`, async ({ browser }: { browser: Browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     try {
       await ctx.addInitScript((value) => Object.defineProperty(Navigator.prototype, 'platform', { get: () => value, configurable: true }), platform.value);
-      // Show keys on buttons on (off by default), so the entry draws its keycap.
-      await ctx.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
       const p = await ctx.newPage();
       await p.goto(`${url}#thread=${world.threads.retry}`);
-      const hint = p.locator('.ib-side .ib-sp-entry [data-shortcut-hint="inbox-search.openSearch"]');
-      await expect(hint).toHaveAttribute('data-keycap', platform.hint);
-      await expect(p.locator('.ib-side .ib-sp-entry')).toHaveAttribute('aria-keyshortcuts', platform.value === 'MacIntel' ? 'Meta+K /' : 'Control+K /');
+      await p.locator('.ib-side [data-open-search]').hover();
+      const hint = p.locator('[data-pn-tooltip] [data-shortcut-hint="inbox-search.openSearch"], [role="tooltip"] [data-shortcut-hint="inbox-search.openSearch"]').first();
+      await expect(hint).toHaveText(platform.hint.replace(' ', ''));
+      await expect(p.locator('.ib-side [data-open-search]')).toHaveAttribute('aria-keyshortcuts', platform.value === 'MacIntel' ? 'Meta+K /' : 'Control+K /');
       await p.locator('.ib-side').screenshot({ path: join(proofDir, `30-sidebar-hint-${platform.shot}-light.png`) });
       await p.emulateMedia({ colorScheme: 'dark' });
       await p.waitForTimeout(250);
@@ -311,7 +304,7 @@ test('recent searches come back on the next open, and Clear forgets them', async
   await expect(palette(page).locator('[data-recent-search]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(palette(page)).toBeHidden();
-  await expect(page.locator('.ib-side .ib-sp-entry')).toBeFocused();
+  await expect(page.locator('.ib-side [data-open-search]')).toBeFocused();
 });
 
 test('filters: a chip menu by keyboard, Escape closes the menu before the palette, archived results labelled', async () => {
@@ -359,7 +352,7 @@ test('filters: a chip menu by keyboard, Escape closes the menu before the palett
   await expect(palette(page).locator('[data-result="message"]').first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(palette(page)).toBeHidden();
-  await expect(page.locator('.ib-side .ib-sp-entry')).toBeFocused();
+  await expect(page.locator('.ib-side [data-open-search]')).toBeFocused();
 });
 
 test('a message and a file draw their thread’s chip; every second line keeps its time', async () => {

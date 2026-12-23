@@ -24,16 +24,16 @@ export function picksByReply(messages: readonly InboxMessageWire[]): ReadonlyMap
 }
 
 /** The fold run still hiding messages that starts at each message: what `fold.hidden.findIndex` per message gave. */
-export function foldRunAt(fold: Pick<FoldState, 'hidden' | 'shown'>): ReadonlyMap<string, number> {
+export function foldRunAt(fold: Pick<FoldState, 'hidden' | 'shown' | 'omitted'>): ReadonlyMap<string, number> {
   const out = new Map<string, number>();
   fold.hidden.forEach((ids, i) => {
-    if ((fold.shown[i] ?? 0) < ids.length && !out.has(ids[0]!)) out.set(ids[0]!, i);
+    if (((fold.shown[i] ?? 0) < ids.length || (i === 0 && !!fold.omitted)) && !out.has(ids[0]!)) out.set(ids[0]!, i);
   });
   return out;
 }
 
 /** The thread pane's per-message lookups: each memo follows only the list it reads. */
-export function useMessageWalks<S extends { message: InboxMessageWire }>(messages: readonly InboxMessageWire[], fresh: ReadonlySet<string>, sends: readonly S[], fold: Pick<FoldState, 'hidden' | 'shown'>) {
+export function useMessageWalks<S extends { message: InboxMessageWire }>(messages: readonly InboxMessageWire[], fresh: ReadonlySet<string>, sends: readonly S[], fold: Pick<FoldState, 'hidden' | 'shown' | 'omitted'>) {
   const index = useMemo(() => replacementIndex(messages), [messages]);
   const picks = useMemo(() => picksByReply(messages), [messages]);
   const firstFresh = useMemo(() => messages.findIndex((m) => fresh.has(m.id)), [messages, fresh]);

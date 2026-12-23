@@ -93,6 +93,20 @@ describe("For: the question this one stands for (a coordinator's, the Inbox)", (
     expect(JSON.stringify({ ...q, standsFor: undefined, choices: q.choices.map((c) => ({ ...c, standsFor: undefined })) })).not.toContain("For:");
   });
 
+  test("a For: line above the prompt keeps the key the Inbox stores, so the card's answer finds its question", () => {
+    // The Inbox stores the key `findQuestionBlocks` reads (no option lines: the For: line is the prompt there);
+    // the window's card reads option lines. Both must name the same question, or every pick, skip and Send of it
+    // is refused ("No question q-… on message …", the owner's coordinator chat, 2026-12-17).
+    const body = `For: ${ID}\nMerge the question cards like this?\n- [ ] Yes, like this\n- [ ] Not yet`;
+    const card = read(body);
+    expect(card.prompt).toBe("Merge the question cards like this?");
+    expect(card.key).toBe(parseQuestionBlock("question", body)!.key);
+    expect(parseInboxQuestionBlocks(`:::question\n${body}\n:::`)[0]).toMatchObject({ key: card.key, prompt: card.prompt });
+    // Below the prompt the line never was the prompt: the key is the prompt's, as before.
+    const below = `Merge the question cards like this?\nFor: ${ID}\n- [ ] Yes, like this\n- [ ] Not yet`;
+    expect(read(below).key).toBe(parseQuestionBlock("question", below)!.key);
+  });
+
   test("a mistyped id is still read, so the host can refuse it", () => {
     expect(read("Which way?\n\nFor: msg_01M9/q-zz\n\n- [ ] Up\n- [ ] Even").standsFor).toBe("msg_01M9/q-zz");
   });

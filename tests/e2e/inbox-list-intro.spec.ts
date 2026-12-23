@@ -99,8 +99,6 @@ async function world(options: { earlier: boolean; soundDue?: boolean; attachment
         inboxAgentNotes: { offered: true },
         // Due on a used Inbox, and its check would run the `codex` on this PATH.
         inboxVoiceIntro: { shownAt: '2026-10-01T10:00:00.000Z' },
-        // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-        favicon: 'glass',
         // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
         inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' },
         inboxReveals: { ...E2E_GROUP_TIP_SEEN, view_choice: { shownAt: '2026-10-01T10:00:00.000Z' } },

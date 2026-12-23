@@ -69,6 +69,8 @@ test("the question goes out open as written, and the note names it and the recom
 
 const theirs: [string, string][] = [
   ["a look, shown in pictures", ":::question\nWhich look?\n\n- [ ] Paper — ![paper](https://example.com/a.png) warm\n- [ ] Dark — ![dark](https://example.com/b.png) modern\n\nRecommended: Paper\n:::"],
+  // Asked in words the screen hint does not read: still the person's to pick (ops' trial, 2026-12-16).
+  ["a look, asked in words", ":::question\nHow should delayed voyages look on the Voyages page?\n\n- [ ] A red badge\n- [ ] A grey line\n\nRecommended: A red badge\n:::"],
   ["one that cannot be undone", ":::question\nDelete the old customers?\n\n- [ ] Keep them\n- [ ] Delete them\n\nRecommended: Delete them\nReversible: no — there is no backup\n:::"],
   ["one with no recommendation", ":::question\nWhat should the fee be?\n\n- [ ] 10\n- [ ] 20\n:::"],
   ["free text", ":::question-text\nWhat should we call it?\n:::"],

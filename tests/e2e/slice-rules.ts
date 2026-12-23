@@ -238,6 +238,12 @@ export const SLICE_RULES: SliceRule[] = [
     paths: ['packages/server/inbox-launch*', 'packages/inbox/components/Launch*'],
     specs: ['inbox-launch-*.spec.ts', 'inbox-remote-launch-picker.spec.ts'],
   },
+  {
+    name: 'Inbox: the rolling lines',
+    stopgap: true,
+    paths: ['packages/server/inbox-run-steps*', 'packages/server/inbox-outside-steps*', 'packages/server/inbox-machine-run-steps*', 'packages/core/inbox-run-step*', 'packages/inbox/data/runSteps*', 'apps/hook/hooks/mod/run-steps*'],
+    specs: ['inbox-rolling-lines.spec.ts', 'inbox-outside-line.spec.ts', 'inbox-linked-live-steps.spec.ts'],
+  },
   { name: 'Inbox: board', stopgap: true, paths: ['packages/inbox/board/**'], specs: ['inbox-board*.spec.ts'] },
   {
     name: 'Inbox: machines, phones and accounts',
@@ -267,7 +273,7 @@ export const SLICE_RULES: SliceRule[] = [
     ],
     specs: ['inbox-machines.spec.ts', 'inbox-machine-update.spec.ts', 'inbox-phones.spec.ts', 'inbox-accounts*.spec.ts', 'inbox-snooze-machines.spec.ts', 'inbox-reply-drafts-machines.spec.ts', 'inbox-machines-agent-read.spec.ts', 'inbox-cloud-*.spec.ts', 'inbox-routines-machines.spec.ts', 'inbox-artifact-pins-machines.spec.ts', 'inbox-linked-reads-machines.spec.ts', 'inbox-canvas-machines.spec.ts'],
   },
-  { name: 'Inbox: guided reviews', stopgap: true, paths: ['packages/inbox/guide/**', 'packages/server/inbox-guides*'], specs: ['inbox-guides.spec.ts', 'inbox-request-guide.spec.ts'] },
+  { name: 'Inbox: guided reviews', stopgap: true, paths: ['packages/inbox/guide/**', 'packages/server/inbox-guides*'], specs: ['inbox-guides.spec.ts', 'inbox-request-guide.spec.ts', 'inbox-guide-j-unfolds.spec.ts'] },
   { name: 'Inbox: Ask window', stopgap: true, paths: ['packages/inbox/ask/**', 'packages/server/inbox-ask*'], specs: ['inbox-ask-window.spec.ts', 'inbox-reask.spec.ts'] },
   { name: 'Inbox: search', stopgap: true, paths: ['packages/inbox/search/**'], specs: ['inbox-search*.spec.ts', 'inbox-feedback-search*.spec.ts'] },
   {

@@ -310,11 +310,16 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await expect(button).toContainText('Retry the tide sync');
   // The live line keeps its place in the sweep while the window is away or the step is out of view.
   const name = button.locator('[data-steps-live]');
-  const motion = () => name.evaluate((el) => el.getAnimations()[0]?.playState);
+  const motion = () => name.evaluate((el) => el.getAnimations({ subtree: true })[0]?.playState);
   await expect.poll(motion).toBe('running');
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await expect.poll(motion).toBe('paused');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(motion).toBe('running');
+  // A wrapped name just touches the bottom of the visible line, as in a narrow coordinator footer.
+  await name.evaluate((el) => { el.style.translate = '0 100%'; });
+  await expect.poll(motion).toBe('paused');
+  await name.evaluate((el) => { el.style.translate = ''; });
   await expect.poll(motion).toBe('running');
   await name.evaluate((el) => { el.style.translate = '0 200vh'; });
   await expect.poll(motion).toBe('paused');
@@ -325,6 +330,25 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
     await expect.poll(motion).toBeUndefined();
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
+  // A phone sheet and full-screen Search both cover a name that still intersects the viewport.
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    // A long live name still tightens the gaps between groups before it is cut.
+    await expect(page.locator('[data-foot-close] [data-steps-live]')).toBeVisible();
+    await button.click();
+    await expect.poll(motion).toBe('paused');
+    await page.locator('[data-steps-close]').click();
+    await expect.poll(motion).toBe('running');
+    // The sheet is gone once focus is back on the checklist button (until then a key belongs to the sheet): `/` from there.
+    await expect(button).toBeFocused();
+    await page.keyboard.press('/');
+    await expect(page.locator('dialog.ib-sp[open]')).toBeVisible();
+    await expect.poll(motion).toBe('paused');
+    await page.locator('[data-search-cancel]').click();
+    await expect.poll(motion).toBe('running');
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
   }
   // Read on Laptop, through the forward: Studio's own Steps switch is off.
   expect(requests).toContain(`GET /api/inbox/m/${laptop.id}/threads/${far.harbor.thread}/steps`);
@@ -475,7 +499,7 @@ test("5. Search: the Tag chip lists Laptop's tag, and picking it finds Laptop's 
   await page.goto(studio.url);
   await page.reload();
   const palette = page.locator('dialog[data-search-palette]');
-  await page.locator('.ib-side .ib-sp-entry').first().click();
+  await page.locator('.ib-side [data-open-search]').first().click();
   await expect(palette).toBeVisible();
   await palette.getByRole('combobox').fill('berth');
   const chip = palette.locator('[data-chip="tag"]');
@@ -576,4 +600,64 @@ test('7. An older peer: no checklist, arrows, picture preview or Viewed on its t
   expect(theirs.filter((r) => /\/steps$|\/guide\/(file|review-image|review-markdown-image|package-changes|viewed)$|\/open-in\/file(\/code)?$/.test(r))).toEqual([]);
   await shoot(page, '09-older-peer');
   expect(errors).toEqual([]);
+});
+
+test('message-only addresses find a reply on either computer and leave missing links as text', async ({ browser }) => {
+  const missing = 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA';
+  for (const [host, agent, project, parent, reader, writer] of [
+    [laptop, far.agent, far.harbor.project, far.harbor.thread, studio, own],
+    [studio, own, join(studio.root, 'code', 'fern-api'), ownThread, laptop, far.agent],
+  ] as const) {
+    const { message_id: reply } = await agent.send({ project_path: project, reply_to: parent, body: 'The limit is now 50.' });
+    expect(reply).not.toBe(parent);
+    const note = await writer.send({
+      project_path: reader.root, subject: 'Limit decision',
+      body: `See [the decision](#msg=${reply}) and [an old link](#msg=${missing}).`,
+    });
+    const tab = await browser.newPage(reader === laptop ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
+    try {
+      for (const m of [reader, host]) {
+        await tab.goto(`${m.url}#msg=${reply}`);
+        await expect(tab.locator(`[data-message-id="${reply}"]`)).toBeInViewport();
+        await expect.poll(() => new URL(tab.url()).hash).toBe(`#thread=${parent}`);
+      }
+      await tab.goto(`${reader.url}#thread=${note.thread_id}`);
+      const body = tab.locator(`[data-message-id="${note.message_id}"]`);
+      const link = body.locator(`a[href="#thread=${parent}&msg=${reply}"]`);
+      await expect(link).toContainText('the decision');
+      await expect(body).toContainText('an old link');
+      await expect(body.locator('a').filter({ hasText: 'an old link' })).toHaveCount(0);
+      if (reader === laptop) await link.tap();
+      else await link.click();
+      await expect(tab.locator(`[data-message-id="${reply}"]`)).toBeInViewport();
+      await tab.goBack();
+      await expect(body).toBeVisible();
+      await tab.goto(`${reader.url}#msg=${missing}`);
+      await expect(tab.getByText('Couldn’t find that message.', { exact: true }).first()).toBeVisible();
+    } finally {
+      await tab.close();
+    }
+  }
+});
+
+test('a thread deleted on its own computer while the other has it open says so there, and keeps the words typed', async ({ browser }) => {
+  for (const [host, agent, project, reader] of [
+    [laptop, far.agent, far.harbor.project, studio],
+    [studio, own, join(studio.root, 'code', 'fern-api'), laptop],
+  ] as const) {
+    const sent = await agent.send({ project_path: project, subject: 'Tide table', body: 'The tide table is ready.' });
+    const tab = await browser.newPage();
+    try {
+      await tab.goto(`${reader.url}#thread=${sent.thread_id}`);
+      const open = tab.locator('section.ib-pane');
+      await expect(open.locator(`[data-message-id="${sent.message_id}"]`)).toBeVisible();
+      await open.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+      await open.locator('.ib-pfoot textarea').first().fill('Also add the');
+      expect((await windowPost(host, `/api/inbox/threads/${sent.thread_id}/delete`, {})).status).toBe(200);
+      await expect(open.getByText('This thread is not in the Inbox. It may have been deleted.')).toBeVisible();
+      await expect(open.locator('[data-gone-words]')).toContainText('Also add the');
+    } finally {
+      await tab.close();
+    }
+  }
 });

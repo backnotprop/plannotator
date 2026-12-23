@@ -36,6 +36,8 @@ export const INBOX_CONNECTION_USAGE = [
   '  {"type":"open","session":"<id>","cwd":"<folder>"}',
   "      replies to that session wake it from now on (it is listed as live)",
   '  {"type":"state","session":"<id>","busy":true|false}   a turn started or ended',
+  '  {"type":"words","session":"<id>","text":"..."}   a turn that ended well: its final',
+  "      answer, sent before its state busy false. Never for a stopped or failed turn.",
   '  {"type":"delivered","session":"<id>","id":"<reply id>"}',
   '  {"type":"failed","session":"<id>","id":"<reply id>","why":"..."}',
   "      the answer to one deliver event",
@@ -192,7 +194,8 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
     else if (request.type === "state" && session) {
       const entry = sessions.get(session);
       if (entry) entry.busy = request.busy === true;
-    } else if (request.type === "delivered" && session && text(request.id)) settle(`${session}\n${request.id}`, null);
+    } else if (request.type === "words" && session && text(request.text)) sessions.get(session)?.wake.turnWords(text(request.text)!);
+    else if (request.type === "delivered" && session && text(request.id)) settle(`${session}\n${request.id}`, null);
     else if (request.type === "failed" && session && text(request.id)) settle(`${session}\n${request.id}`, text(request.why) ?? "it could not be put into the session");
     else if (request.type === "close" && session) {
       sessions.get(session)?.wake.dispose();

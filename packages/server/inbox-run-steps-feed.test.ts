@@ -4,7 +4,8 @@
  */
 import { expect, test } from "bun:test";
 import { createRunSteps } from "./inbox-run-steps";
-import { codexCommand, createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
+import type { InboxRunSteps } from "@plannotator/core/inbox-run-steps";
+import { codexChangePatch, codexCommand, createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
 import { createWaitingJobs } from "./inbox-waiting-jobs";
 
 const L = "lch_feed";
@@ -226,4 +227,134 @@ test("Codex's command without the shell it runs in, in a step and a job alike; a
   feeds.codex(L, "turn/started", { turn: { id: "t1" } });
   feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: "/bin/zsh -lc 'bun test'" } });
   expect(steps.read(L)!.steps.at(-1)!.label).toBe("Ran bun test");
+});
+
+test("open actions keep multiline writing and commands through tool updates and completion", () => {
+  const { steps, feeds } = setup();
+  const script = 'cd "/w/our app"; C(){ plannotator inbox coordinator "$@"; }; X=1 C merge\n' + "echo x\n".repeat(110) + 'echo done';
+  const intro = "First paragraph.\n".repeat(300);
+  feeds.codex(L, "turn/started", {});
+  feeds.codex(L, "item/agentMessage/delta", { delta: intro });
+  feeds.codex(L, "item/agentMessage/delta", { delta: "I’ll check the link." });
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: script } });
+  const [writing, command] = steps.read(L)!.steps;
+  expect(writing!.body).toBe(intro + "I’ll check the link.");
+  expect(command).toMatchObject({ body: script });
+  expect(command!.description).toBeUndefined();
+  feeds.claude(L, [
+    { kind: "turn_start" },
+    { kind: "tool", id: "a", name: "Bash" },
+    { kind: "tool", id: "a", name: "Bash", input: { command: script, description: "Merge the linked reply fix" } },
+    { kind: "tool_end", id: "a", detail: "Done" },
+    { kind: "tool", id: "b", name: "Bash", input: { command: script } },
+  ]);
+  expect(steps.read(L)!.steps).toMatchObject([
+    { description: "Merge the linked reply fix", body: script, detail: "Done" },
+    { body: script },
+  ]);
+  expect(steps.read(L)!.steps[1]!.description).toBeUndefined();
+});
+
+test("ACP (Antigravity as a coordinator): its reply is kept whole, update_steps and plan are the checklist, a run_command reads as its toolSummary, titles name tools", () => {
+  const { steps, feeds } = setup();
+  steps.turnStart(L);
+  feeds.acp(L, { sessionUpdate: "tool_call", toolCallId: "u1", title: "Running update_steps", kind: "other", status: "completed", rawInput: { steps: [{ title: "Check the workers", status: "done" }, { title: "Report", status: "in_progress" }, { title: "Drop it", status: "cancelled" }] } });
+  feeds.acp(L, { sessionUpdate: "tool_call_update", toolCallId: "u1", status: "completed" });
+  feeds.acp(L, { sessionUpdate: "tool_call", toolCallId: "k1", title: "plannotator inbox coordinator list", kind: "execute", name: "run_command", status: "in_progress", rawInput: { CommandLine: "plannotator inbox coordinator list", toolSummary: "List my workers" } });
+  feeds.acp(L, { sessionUpdate: "tool_call_update", toolCallId: "k1", status: "completed", content: [{ type: "content", content: { type: "text", text: "working  Uploads\nstuck    Docs" } }] });
+  feeds.acp(L, { sessionUpdate: "tool_call", toolCallId: "m1", title: "Run mcp_plannotator-inbox_read_thread", kind: "other", name: "mcp_plannotator-inbox_read_thread", rawInput: { toolSummary: "Read inbox threads" } });
+  feeds.acp(L, { sessionUpdate: "tool_call", toolCallId: "w1", title: "Running search_web", kind: "search", rawInput: { query: "acp plan" } });
+  for (const part of ["Three workers: uploads is on track. ", "I started one ", "for the flaky test."]) feeds.acp(L, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: part } });
+  const turn = steps.read(L, true)!;
+  expect(turn.plan).toEqual([{ content: "Check the workers", status: "completed" }, { content: "Report", status: "in_progress" }]);
+  expect(turn.steps.map((s) => [s.label, s.description ?? null])).toEqual([
+    ["Ran plannotator inbox coordinator list", "List my workers"],
+    ["Used read_thread", "Read inbox threads"],
+    ["Searched the web for “acp plan”", null],
+    ["Writing", null],
+  ]);
+  expect(turn.steps[0]!.output).toBe("working  Uploads\nstuck    Docs");
+  expect(turn.steps[3]!.body).toBe("Three workers: uploads is on track. I started one for the flaky test.");
+  // ACP's own plan replaces it whole.
+  feeds.acp(L, { sessionUpdate: "plan", entries: [{ content: "Cap the backoff", priority: "high", status: "pending" }] });
+  expect(steps.read(L)!.plan).toEqual([{ content: "Cap the backoff", status: "pending" }]);
+});
+
+test("each agent's detail: command output, the change as a patch, a thought's text under its own heading; none of it in a frame or a plain read", () => {
+  const { steps, feeds } = setup();
+  const frames: unknown[] = [];
+  steps.subscribe((frame) => frames.push(frame));
+  steps.turnStart(L);
+  feeds.acp(L, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "**Tracing the retry**\nThe delay doubles. It has no cap." } });
+  feeds.acp(L, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "**Capping the delay**\nI'll cap it at **30 s**." } });
+  feeds.acp(L, { sessionUpdate: "tool_call", toolCallId: "e1", title: "Edit retry.ts", kind: "edit", locations: [{ path: "/w/retry.ts" }], content: [{ type: "diff", path: "/w/retry.ts", oldText: "a\nb\nc", newText: "a\nB\nc" }] });
+  feeds.acp(L, { sessionUpdate: "tool_call_update", toolCallId: "e1", status: "completed" });
+  let full = steps.read(L, true)!;
+  expect(full.steps[0]).toMatchObject({ label: "Thinking", title: "Capping the delay", detail: "I'll cap it at 30 s." });
+  expect(full.steps[0]!.text).toContain("**Tracing the retry**");
+  expect(full.steps[1]!.diff).toBe("--- a/w/retry.ts\n+++ b/w/retry.ts\n@@ -2,1 +2,1 @@\n-b\n+B");
+  for (const step of [...steps.read(L)!.steps, ...frames.flatMap((frame) => (frame as { steps: object[] }).steps)]) {
+    expect(step).not.toHaveProperty("output");
+    expect(step).not.toHaveProperty("diff");
+    expect(step).not.toHaveProperty("text");
+  }
+  feeds.turnEnd(L);
+
+  feeds.codex(L, "turn/started", {});
+  feeds.codex(L, "turn/plan/updated", { plan: [{ step: "Run the tests", status: "inProgress" }] });
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: "bun test" } });
+  feeds.codex(L, "item/completed", { item: { type: "commandExecution", id: "c1", exitCode: 0, aggregatedOutput: "3 pass\n" } });
+  feeds.codex(L, "item/started", { item: { type: "fileChange", id: "f1", changes: [{ path: "/w/a.ts", diff: "@@\n-a\n+b" }] } });
+  full = steps.read(L, true)!;
+  expect(full.plan).toEqual([{ content: "Run the tests", status: "in_progress" }]);
+  expect(full.steps.map((s) => [s.output ?? null, s.diff ?? null])).toEqual([["3 pass\n", null], [null, "--- a/w/a.ts\n+++ b/w/a.ts\n@@\n-a\n+b"]]);
+  feeds.codex(L, "turn/completed", {});
+
+  feeds.pi(L, { type: "agent_start" });
+  feeds.pi(L, { type: "tool_execution_start", toolCallId: "p1", toolName: "bash", args: { command: "ls" } });
+  feeds.pi(L, { type: "tool_execution_end", toolCallId: "p1", result: { content: [{ type: "text", text: "a.ts" }] } });
+  expect(steps.read(L, true)!.steps[0]!.output).toBe("a.ts");
+  feeds.pi(L, { type: "agent_end" });
+
+  feeds.opencode(L, { type: "session.execution.started", data: {} });
+  feeds.opencode(L, { type: "session.tool.called", data: { id: "o1", name: "todowrite", input: { todos: [{ content: "Ship", status: "completed" }] } } });
+  feeds.opencode(L, { type: "session.tool.called", data: { id: "o2", name: "bash", input: { command: "ls" } } });
+  feeds.opencode(L, { type: "session.tool.success", data: { id: "o2", content: [{ type: "text", text: "b.ts" }] } });
+  full = steps.read(L, true)!;
+  expect(full.plan).toEqual([{ content: "Ship", status: "completed" }]);
+  expect(full.steps.at(-1)!.output).toBe("b.ts");
+  feeds.opencode(L, { type: "session.execution.succeeded", data: {} });
+
+  feeds.claude(L, [{ kind: "turn_start" }, { kind: "plan", entries: [{ content: "Fix", status: "pending" }] }, { kind: "tool", id: "t1", name: "Bash", input: { command: "ls" } }, { kind: "tool_end", id: "t1", output: "c.ts", diff: "" }]);
+  full = steps.read(L, true)!;
+  expect(full.plan).toEqual([{ content: "Fix", status: "pending" }]);
+  expect(full.steps[0]!.output).toBe("c.ts");
+});
+
+test("a change's patch is a real patch: Codex's added and deleted files whole, a rename's hunks without its note; Pi's own unified patch over its display diff", () => {
+  expect(codexChangePatch({ path: "/w/new.ts", kind: { type: "add" }, diff: "one\ntwo\n" })).toBe("--- /dev/null\n+++ b/w/new.ts\n@@ -0,0 +1,2 @@\n+one\n+two");
+  expect(codexChangePatch({ path: "/w/old.ts", kind: { type: "delete" }, diff: "gone\n" })).toBe("--- a/w/old.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-gone");
+  expect(codexChangePatch({ path: "/w/a.ts", kind: { type: "update", movePath: "/w/b.ts" }, diff: "@@ -1 +1 @@\n-a\n+b\n\n\nMoved to: /w/b.ts" })).toBe("--- a/w/a.ts\n+++ b/w/b.ts\n@@ -1 +1 @@\n-a\n+b\n");
+  const { steps, feeds } = setup();
+  feeds.codex(L, "turn/started", {});
+  feeds.codex(L, "item/started", { item: { type: "fileChange", id: "f1", changes: [{ path: "/w/new.ts", kind: { type: "add" }, diff: "one\ntwo\n" }] } });
+  expect(steps.read(L)!.steps[0]!.detail).toBe("+2 −0");
+  feeds.codex(L, "turn/completed", {});
+  feeds.pi(L, { type: "agent_start" });
+  feeds.pi(L, { type: "tool_execution_start", toolCallId: "p1", toolName: "edit", args: { path: "a.ts" } });
+  feeds.pi(L, { type: "tool_execution_end", toolCallId: "p1", result: { details: { diff: "-1 a\n+1 b", patch: "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-a\n+b" } } });
+  expect(steps.read(L, true)!.steps[0]!.diff).toBe("--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-a\n+b");
+});
+
+test("a frame carries the checklist only when it changed", () => {
+  const steps = createRunSteps({ frameMs: 0 });
+  const frames: InboxRunSteps[] = [];
+  steps.subscribe((frame) => frames.push(frame));
+  steps.turnStart(L);
+  steps.plan(L, [{ content: "Cap it", status: "pending" }]);
+  steps.begin(L, { key: "k", label: "Ran ls" });
+  steps.plan(L, [{ content: "Cap it", status: "pending" }]);
+  steps.plan(L, [{ content: "Cap it", status: "completed" }]);
+  expect(frames.map((frame) => frame.plan?.[0]?.status ?? null)).toEqual([null, "pending", null, "completed"]);
+  expect(steps.read(L)!.plan).toEqual([{ content: "Cap it", status: "completed" }]);
 });

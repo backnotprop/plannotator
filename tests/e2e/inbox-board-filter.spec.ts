@@ -35,6 +35,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { windowPressInPage } from '../helpers/window-press';
 import { fakeForge } from './fake-forge';
 import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch } from './inbox-scratch';
 
@@ -156,10 +157,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   page.on('pageerror', (error) => errors.push(error.message));
   const url = started.stdout.trim();
   await page.goto(url);
-  await page.evaluate(async (id) => {
-    const res = await fetch(`/api/inbox/cards/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'drop' }) });
-    if (!res.ok) throw new Error(`drop: ${res.status}`);
-  }, ids.pando);
+  const drop = await windowPressInPage(page, `/api/inbox/cards/${ids.pando}`, { op: 'drop' });
+  if (drop.status >= 300) throw new Error(`drop: ${drop.status}`);
   const listed = await page.evaluate(async () => ((await (await fetch('/api/inbox/projects')).json()).projects as { id: string; name: string }[]).map((p) => [p.name, p.id]));
   world = { url, agents: [claude, codex, pi], context, page, errors, ids, project: Object.fromEntries(listed), paths };
 });
@@ -253,7 +252,7 @@ test('opening a card, then its thread, then the way back lands on the same filte
   await expect(panel).toBeVisible();
   expect(await hashOf(page)).toBe(`#board&project=${project.workspaces}&card=${ids.design}`);
   await expect(page.locator('.ib-blanes .ib-bcard')).toHaveCount(4);
-  await panel.locator('[data-card-thread]').first().click();
+  await panel.locator('[data-card-open-thread]').click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   expect(await hashOf(page)).toContain(`board-project=${project.workspaces}`);
   await page.locator('[data-thread-card]').click();
@@ -328,7 +327,7 @@ test('initiatives: made from the filter, set from a card\'s menu and the opened 
 
   // A card's thread and back: the same filtered Board.
   await cardEl(page, ids.design).locator('[data-card-open]').click();
-  await page.locator(`[data-card-panel="${ids.design}"] [data-card-thread]`).first().click();
+  await page.locator(`[data-card-panel="${ids.design}"] [data-card-open-thread]`).click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   expect(await hashOf(page)).toContain(`board-initiative=${design}`);
   await page.locator('[data-thread-card]').click();

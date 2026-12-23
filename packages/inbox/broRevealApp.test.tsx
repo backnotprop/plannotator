@@ -14,15 +14,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { savedConfig } from '../../tests/helpers/saved-config';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const reveal = (hasDom ? await import('./reveal') : {}) as typeof import('./reveal');
 const { resetPageSessionForTests } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const TIMES = { pageAgeMs: 200, readMs: 50, settledMs: 50, momentMs: 3_000, recheckMs: 20, claimRetryMs: 30, broReadMs: 250 };
 
 interface Server {

@@ -24,7 +24,7 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { TourNavigation } = (hasDom ? await import('./tour/Tour') : {}) as typeof import('./tour/Tour');
+const { TourNavigation } = (hasDom ? await import('./tour/tourShell') : {}) as typeof import('./tour/tourShell');
 const { parseTourFixture, tourStateAt, TOUR_THREAD } = await import('./tour/model');
 const { SIDEBAR_CLOSED_COOKIE } = await import('./sidebarSections');
 const { storage, setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');

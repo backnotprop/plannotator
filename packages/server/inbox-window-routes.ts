@@ -1,6 +1,7 @@
 /**
  * The Inbox's own endpoints, read from the server's code as text (no server
- * module is imported, and nothing here runs in the server). It is Inbox code:
+ * module is imported). The debug log's route names are made from it as the
+ * Inbox is built (inbox-route-names.ts, a macro). It is Inbox code:
  * tests/inbox-api-table.test.ts holds docs/agent-guides/server-and-storage.md's
  * Inbox API table to it, and a new route module is added to ROUTE_FILES here.
  *
@@ -42,6 +43,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-app-icons.ts',
   'packages/server/inbox-artifact-actions.ts',
   'packages/server/inbox-artifact-pins.ts',
+  'packages/server/inbox-artifact-marks.ts',
   'packages/server/inbox-assistant-routes.ts',
   'packages/server/inbox-spaces-routes.ts',
   'packages/server/inbox-ask.ts',
@@ -59,10 +61,10 @@ export const ROUTE_FILES = [
   'packages/server/inbox-dont-ask.ts',
   'packages/server/inbox-embeds.ts',
   'packages/server/inbox-feedback.ts',
-  'packages/server/inbox-ghost-route.ts',
   'packages/server/inbox-guides.ts',
   'packages/server/inbox-icon-sets.ts',
   'packages/server/inbox-launch.ts',
+  'packages/server/inbox-later.ts',
   'packages/server/inbox-linear-key.ts',
   'packages/server/inbox-cloud-accounts.ts',
   'packages/server/inbox-account-routes.ts',

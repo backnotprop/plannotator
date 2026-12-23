@@ -29,6 +29,8 @@ import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, signa
 import { PinMismatchError, pinnedRequest } from "../../tests/helpers/pinned-phone";
 import { startInboxServer } from "./inbox";
 import { certificateFingerprint, INBOX_BONJOUR_TYPE } from "./inbox-lan";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

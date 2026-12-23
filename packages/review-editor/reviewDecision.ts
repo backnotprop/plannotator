@@ -177,6 +177,7 @@ export function compactRowIdForReviewDecisionItem(
     case 'approve-with-notes':
       return 'approve';
     case 'discard-and-finish':
+    case 'decide-in-host': // plan review only; a review spec never has it
       return 'discard-finish';
   }
 }

@@ -63,3 +63,16 @@ test('Send & next carries just the card on screen even beside a staged action an
   expect(action?.actions).toEqual([{ key: 'deploy' }]);
   expect(action?.questions).toEqual([]);
 });
+
+
+test('a permission pick in flight cannot be sent by another card or disappear before its own reply arrives', () => {
+  const prompt = { ...laptop, session: { ...laptop.session, session: 'perm:ses_api', key: 's:claude-code\u0000perm:ses_api' } };
+  for (const globalQueue of [true, false]) {
+    const visible = mergeDecisions({ ...emptyQueue(), globalQueue }, [prompt, here]);
+    expect(visible.current).toBe(prompt.id);
+    expect(groupKeys(visible).flatMap(key => freshPicks(visible, key))).not.toContain(prompt.id);
+    const sent = sentAndNext(visible, prompt.id);
+    const stale = mergeDecisions(sent, [prompt, here], new Set([prompt.id]));
+    expect(stale.gone.get(prompt.id)).toBe('sent');
+  }
+});

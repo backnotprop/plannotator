@@ -67,12 +67,34 @@ export function replyDraftLandings(changed: () => void) {
   /** Per thread: the Sends on their way. A draft read meanwhile may hold words the Send is carrying. */
   const sendsOut = new Map<string, Set<Promise<void>>>();
 
+  /**
+   * Per thread: the files its Sends on their way carry, by tile and by upload. They belong to the sent message until
+   * that Send ends, whatever is drawn meanwhile: the thread's read can bring the message before the Send is answered.
+   */
+  const filesOut = new Map<string, Set<ReadonlySet<string>>>();
+  const replyFileOut = (threadId: string, file: { key: string; upload: InboxUpload | null }): boolean =>
+    [...(filesOut.get(threadId) ?? [])].some((files) => files.has(file.key) || (!!file.upload && files.has(file.upload.upload_id)));
+
+  /** Files a reply still has to upload after its box let them go: a page closing now would lose them, so it asks. */
+  function replyWaitsForFiles(done: Promise<unknown>): void {
+    landing += 1;
+    changed();
+    const ended = () => {
+      landing -= 1;
+      changed();
+    };
+    void done.then(ended, ended);
+  }
+
   /** The uploads that went with a Send of this page: never put in a draft again (each file attached gets its own id). */
   const uploadsGone = new Set<string>();
   const uploadsWent = (ids: readonly string[]) => ids.forEach((id) => uploadsGone.add(id));
 
   /** A Send of this thread starts: words and files landing in its draft wait for it. Returns what ends the wait. */
-  function replySendStarts(threadId: string): () => void {
+  function replySendStarts(threadId: string, files: ReadonlySet<string> = new Set()): () => void {
+    const out = filesOut.get(threadId) ?? new Set();
+    filesOut.set(threadId, out);
+    out.add(files);
     const sends = sendsOut.get(threadId) ?? new Set<Promise<void>>();
     sendsOut.set(threadId, sends);
     let end = () => {};
@@ -80,6 +102,7 @@ export function replyDraftLandings(changed: () => void) {
     sends.add(send);
     return () => {
       sends.delete(send);
+      out.delete(files);
       end();
     };
   }
@@ -96,8 +119,11 @@ export function replyDraftLandings(changed: () => void) {
    * thread now open. They wait for a Send of that thread on its way, so they are never added to the words it carries. A
    * discard after this starts stops it (one before it threw away other words, not these). Words that could not be saved
    * stay for the thread to offer again (lateVoice.ts).
+   *
+   * `typed`: words typed elsewhere in the thread (typedBack.ts): a paragraph of their own, once, and not saved they wait
+   * in this page for the box.
    */
-  function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true, landed?: () => void): Promise<void> {
+  function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true, landed?: () => void, typed = false): Promise<void> {
     if (!canPersist(threadId)) {
       heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), { words, landed }]);
       changed();
@@ -118,10 +144,11 @@ export function replyDraftLandings(changed: () => void) {
         if (discardsOf(threadId) !== discarded) return landed?.();
         if (latest === undefined) break;
         const body = latest?.body ?? '';
+        if (typed && `\n\n${body.trim()}\n\n`.includes(`\n\n${words}\n\n`)) return landed?.();
         try {
           await store.save(
             threadId,
-            { body: `${body}${spaced(body.at(-1), undefined, words)}`, base: latest?.updated_at ?? null, baseBody: latest?.body ?? null, files: NO_FILE_OPS },
+            { body: typed ? [body.trimEnd(), words].filter(Boolean).join('\n\n') : `${body}${spaced(body.at(-1), undefined, words)}`, base: latest?.updated_at ?? null, baseBody: latest?.body ?? null, files: NO_FILE_OPS },
             { keepalive: false },
           );
           landed?.();
@@ -130,7 +157,8 @@ export function replyDraftLandings(changed: () => void) {
           if (codeOf(cause) !== 'draft_conflict') break;
         }
       }
-      noteLateVoiceMiss(threadId, retry, landed);
+      if (typed) heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), { words, landed }]);
+      else noteLateVoiceMiss(threadId, retry, landed);
     })().finally(() => {
       landing -= 1;
       changed();
@@ -138,9 +166,9 @@ export function replyDraftLandings(changed: () => void) {
   }
 
   return {
-    discardsOf, takeHeldVoiceWords, landInReplyDraft, landWordsInReplyDraft, replySendStarts, replyDraftDiscarded, uploadsWent, uploadsGone,
+    discardsOf, takeHeldVoiceWords, landInReplyDraft, landWordsInReplyDraft, replySendStarts, replyFileOut, replyWaitsForFiles, replyDraftDiscarded, uploadsWent, uploadsGone,
     /** Something has not landed yet. */
     waiting: () => landing > 0 || heldVoice.size > 0,
-    clear: () => [discards, heldVoice, sendsOut, uploadsGone].forEach((kept) => kept.clear()),
+    clear: () => [discards, heldVoice, sendsOut, filesOut, uploadsGone].forEach((kept) => kept.clear()),
   };
 }

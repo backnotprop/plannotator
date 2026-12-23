@@ -233,7 +233,7 @@ function namesRoute(hash: string, bare: boolean): boolean {
   if (parseSettingsHash(hash)) return !bare;
   const params = new URLSearchParams(hash);
   if (OTHER_PAGES.some((page) => params.has(page))) return false;
-  return !!params.get('thread') || !!params.get('project') || LINKED_PAGES.some((page) => !!params.get(page));
+  return !!params.get('thread') || !!params.get('msg') || !!params.get('project') || LINKED_PAGES.some((page) => !!params.get(page));
 }
 
 /**

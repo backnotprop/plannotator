@@ -1,6 +1,6 @@
 ---
-// The waitlist dialog every "Join the waitlist" button on a Spaces page opens ([data-signup]).
-// One form, posting to the waitlist worker; scripts/spaces/signup-dialog.js opens and closes it.
+// The waitlist form, set into the Spaces page, posting to the waitlist worker.
+// scripts/spaces/signup-dialog.js reads its errors and success out to screen readers.
 const waitlistUrl =
   import.meta.env.PUBLIC_WAITLIST_URL ||
   'https://plannotator-waitlist.plannotator.workers.dev';
@@ -20,10 +20,9 @@ const teamSizes = [
   { slug: '50+',     label: '50+' },
 ];
 ---
-<dialog class="sg" id="signup-dialog" aria-labelledby="sg-title">
+<div class="sg" id="signup-dialog">
   <div class="sg-in">
-    <button type="button" class="sg-x" data-signup-close aria-label="Close"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg></button>
-    <form class="ws-form-card" id="signup-form" novalidate>
+    <form class="ws-form-card" id="signup-form" novalidate aria-labelledby="sg-title">
       <header class="ws-form-head">
         <h2 class="ws-form-title" id="sg-title">Join the waitlist</h2>
       </header>
@@ -89,7 +88,7 @@ const teamSizes = [
       </div>
     </form>
   </div>
-</dialog>
+</div>
 
   {turnstileSitekey && (
     <script

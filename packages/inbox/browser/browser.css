@@ -1,0 +1,19 @@
+/* Plannotator Desktop's browser beside a thread (browser/BrowserPane.tsx). Theme tokens only. */
+.ib-view.ib-bpane { display: flex; flex-direction: column; flex: 1.25 1 0; min-width: 420px; background: var(--card); border-left: 1px solid var(--ib-hair); }
+.ib-bp-head { flex: none; display: flex; align-items: center; gap: 2px; height: 46px; min-width: 0; padding: 0 8px; border-bottom: 1px solid var(--ib-hair); }
+.pn-inbox .ib-bp-head .ib-iconbtn:disabled { opacity: 0.4; background: none; }
+.ib-bp-addr { flex: 1 1 auto; min-width: 0; height: 30px; margin: 0 6px; padding: 0 12px; border-radius: 15px; border: 1px solid transparent; background: var(--muted); color: var(--foreground); font-size: var(--ib-fs-13, 13px); text-overflow: ellipsis; }
+.ib-bp-addr:focus { outline: none; border-color: var(--ring); background: var(--background); }
+.ib-bp-annotate { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; color: var(--foreground); font-size: var(--ib-fs-13, 13px); font-weight: 500; }
+.ib-bp-annotate:hover { background: var(--muted); }
+.ib-bp-annotate.ib-on { background: color-mix(in oklab, var(--primary) 16%, transparent); color: var(--primary); }
+.ib-bp-annotate:disabled { opacity: 0.4; }
+.ib-bp-annotate .ib-ic { width: 16px; height: 16px; }
+.ib-bp-page { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--background); }
+.ib-bp-page > * { flex: 1 1 auto; min-height: 0; }
+.ib-bp-error { position: absolute; inset: 12px 12px auto; margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--card); color: var(--destructive); font-size: var(--ib-fs-13, 13px); box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+.ib-bp-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 6px 0 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--ib-hair); box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); z-index: 5; white-space: nowrap; }
+.ib-bp-count { margin-right: 8px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-bp-bar .ib-iconbtn:disabled { opacity: 0.4; background: none; }
+.ib-bp-send { height: 30px; margin: 0 4px; padding: 0 14px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font-size: var(--ib-fs-13, 13px); font-weight: 600; }
+.ib-bp-send:disabled { opacity: 0.45; }

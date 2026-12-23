@@ -138,11 +138,26 @@ describe('the rules (steps/model.ts)', () => {
 
   test('the head\'s Board icon opens a card that links the thread, never a cancelled one', () => {
     const cards = [
-      { id: 'crd_dropped', column: 'dropped', threads: [M1] },
-      { id: 'crd_live', column: 'in_progress', threads: ['msg_other', M1] },
+      { id: 'crd_dropped', column: 'dropped', threads: [M1], heard_at: at(10, 0), agent: A },
+      { id: 'crd_live', column: 'in_progress', threads: ['msg_other', M1], heard_at: at(9, 0), agent: null },
     ];
-    expect(threadBoardCard(cards, M1)?.id).toBe('crd_live');
-    expect(threadBoardCard(cards.slice(0, 1), M1)).toBeNull();
+    expect(threadBoardCard(cards, M1, 'ses_a')?.id).toBe('crd_live');
+    expect(threadBoardCard(cards.slice(0, 1), M1, 'ses_a')).toBeNull();
+  });
+
+  // #3113: one thread linked to several cards; the icon opened the first card in the Board's order, another task's.
+  test('the head\'s Board icon opens the card of the checklist\'s session, never another task\'s card that links the thread', () => {
+    const herdr = { id: 'crd_herdr', column: 'your_review', threads: [M1], heard_at: at(9, 0), agent: B };
+    const handbook = { id: 'crd_handbook', column: 'done', threads: [M1], heard_at: at(8, 0), agent: A };
+    expect(threadBoardCard([herdr, handbook], M1, 'ses_a')?.id).toBe('crd_handbook');
+    expect(threadBoardCard([herdr, handbook], M1, 'ses_b')?.id).toBe('crd_herdr');
+    // One session with two cards on the thread: the one it wrote to last.
+    const older = { ...herdr, agent: A, heard_at: at(7, 0) };
+    expect(threadBoardCard([older, handbook], M1, 'ses_a')?.id).toBe('crd_handbook');
+    // No card of the checklist's session: the only card on the thread, else none (no guessing between tasks).
+    expect(threadBoardCard([herdr], M1, 'ses_c')?.id).toBe('crd_herdr');
+    expect(threadBoardCard([herdr, handbook], M1, 'ses_c')).toBeNull();
+    expect(threadBoardCard([herdr, handbook], M1, null)).toBeNull();
   });
 
   // Review of #2571, finding 2: two sessions of one agent must not read the same.
@@ -304,7 +319,8 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
-    if (path.endsWith('/steps')) {
+    // The checklist's, not the rolling lines of an agent's work (`/launch/:id/steps`).
+    if (path.endsWith('/steps') && !path.includes('/launch/')) {
       stepsReads += 1;
       return answer();
     }
@@ -338,7 +354,7 @@ async function until(check: () => boolean, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-async function render(options: { on?: boolean; phone?: boolean; bus?: ReturnType<typeof createStepsBus>; boardCard?: { title: string; onOpen: () => void } | null; thread?: InboxThread; onAck?: () => void } = {}) {
+async function render(options: { on?: boolean; phone?: boolean; bus?: ReturnType<typeof createStepsBus>; boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null; thread?: InboxThread; onAck?: () => void } = {}) {
   const bus = options.bus ?? createStepsBus();
   host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -778,7 +794,7 @@ test.skipIf(!hasDom)('the head\'s Board icon: there only when a card links the t
   document.querySelectorAll('[data-steps-panel]').forEach((n) => n.closest('.ib-st-pos')?.remove());
 
   const opened: string[] = [];
-  await render({ boardCard: { title: 'Stripe retry worker', onOpen: () => opened.push('crd_stripe') } });
+  await render({ boardCard: () => ({ title: 'Stripe retry worker', onOpen: () => opened.push('crd_stripe') }) });
   await until(() => !!button(), 'the steps button');
   await openPanel();
   const icon = panel()!.querySelector<HTMLButtonElement>('[data-steps-card]')!;
@@ -787,6 +803,23 @@ test.skipIf(!hasDom)('the head\'s Board icon: there only when a card links the t
   await act(async () => icon.click());
   await until(() => !panel(), 'the panel to close');
   expect(opened).toEqual(['crd_stripe']);
+});
+
+// #3113: the icon sits in the first list's head, so it opens that list's session's card, even while the button shows
+// another session's list (the one waiting on the person).
+test.skipIf(!hasDom)('the head\'s Board icon opens the card of the session whose list it heads', async () => {
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [{ ...list('idle', B), steps: list('idle', B).steps.slice(0, 2) }, list('working')] });
+  const opened: string[] = [];
+  const cards: Record<string, string> = { ses_a: 'Retry worker', ses_b: 'Region rollout' };
+  await render({ boardCard: (session) => (session && cards[session] ? { title: cards[session]!, onOpen: () => opened.push(session) } : null) });
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+  const icon = panel()!.querySelector<HTMLButtonElement>('[data-steps-card]')!;
+  expect(icon.closest('[data-steps-group]')!.getAttribute('data-steps-group')).toBe('ses_b');
+  expect(icon.getAttribute('aria-label')).toBe('Open “Region rollout” on the Board');
+  await act(async () => icon.click());
+  await until(() => !panel(), 'the panel to close');
+  expect(opened).toEqual(['ses_b']);
 });
 
 test.skipIf(!hasDom)('a phone: the sheet over a scrim, with a close', async () => {
@@ -867,8 +900,9 @@ test.skipIf(!hasDom)('the checklist\'s row styles never reach the foot\'s status
   }
 });
 
-// Break-ui #2: on a phone every done time read "2:…". A time never shrinks; a note does.
-test.skipIf(!hasDom)('a step\'s time keeps its width; only a note gives way', async () => {
+// Break-ui #2: on a phone every done time read "2:…". A time never shrinks; a note does, except the step in hand's,
+// which goes under its name in full (the status line's press, 2026-12-18).
+test.skipIf(!hasDom)('a step\'s time keeps its width; only a note gives way, and the doing step\'s note is whole', async () => {
   const css = await Bun.file(new URL('./inbox.css', import.meta.url)).text();
   const style = document.createElement('style');
   style.textContent = css;
@@ -878,26 +912,16 @@ test.skipIf(!hasDom)('a step\'s time keeps its width; only a note gives way', as
   await openPanel();
   try {
     const done = rows().find((r) => r.dataset.stepStatus === 'done')!.querySelector<HTMLElement>('.ib-st-m')!;
-    const noted = rows().find((r) => r.dataset.stepStatus === 'doing')!.querySelector<HTMLElement>('.ib-st-m')!;
+    const noted = rows().find((r) => r.dataset.stepStatus === 'dropped')!.querySelector<HTMLElement>('.ib-st-m')!;
+    const doing = getComputedStyle(rows().find((r) => r.dataset.stepStatus === 'doing')!.querySelector<HTMLElement>('.ib-st-m')!);
     expect(getComputedStyle(done).flexShrink).toBe('0');
     expect(getComputedStyle(noted).flexShrink).toBe('1');
+    expect([doing.flexBasis, doing.whiteSpace]).toEqual(['100%', 'normal']);
     // The step's own words read in their own direction (an Arabic step starts at its right).
     expect(rows()[0]!.querySelector('.ib-st-t')!.getAttribute('dir')).toBe('auto');
   } finally {
     style.remove();
   }
-});
-
-// The crowded phone foot (amendment 3, approved as shown): 👍 Looks good sits before the checklist.
-test.skipIf(!hasDom)('the foot: 👍 Looks good comes before the checklist', async () => {
-  const quiet: InboxThread = { ...THREAD, messages: [message(1, A, 'Starting the retry worker.')] };
-  await render({ thread: quiet, onAck: () => {} });
-  await until(() => !!button(), 'the steps button');
-  const buttons = [...document.querySelector('[data-foot-buttons]')!.children];
-  const ack = buttons.findIndex((el) => el.matches('[data-ack]') || !!el.querySelector('[data-ack]'));
-  const steps = buttons.findIndex((el) => el.matches('[data-steps-line]'));
-  expect(ack).toBeGreaterThanOrEqual(0);
-  expect(steps).toBeGreaterThan(ack);
 });
 
 // Amendment 3: the checklist gives way first ("Step 3 of 6" and its chevron), from the row's `steps` step or the

@@ -1,5 +1,5 @@
 import { placeSuffix, useAgentPlaces } from '../agents/placeMark';
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
 import { isTextCut, ProjectTipText, Tip } from '../components/Tip';
 import { tildePath, whenTime } from '../format';
@@ -53,6 +53,7 @@ export function ToPicker({
   checked,
   includeWorkers,
   assistant,
+  give,
 }: {
   groups: readonly ComposeGroup[];
   /** The session To names, or a start row's key (`toStartKey`). */
@@ -77,6 +78,8 @@ export function ToPicker({
    * card, a coordinator, the tour or another computer's compose, whose Send carries more than words and files.
    */
   assistant?: boolean;
+  /** Giving a Board card (board/GiveList.tsx): a press on a row gives it at once. */
+  give?: ToGive;
 }) {
   const [query, setQuery] = useState('');
   const nameOf = useSessionNames();
@@ -152,7 +155,7 @@ export function ToPicker({
   useEffect(() => {
     const onDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (target && !ref.current?.contains(target) && !target.closest('[data-compose-to]')) onClose();
+      if (target && !ref.current?.contains(target) && !target.closest('[data-compose-to], [data-compose-choices]')) onClose();
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
@@ -180,6 +183,8 @@ export function ToPicker({
       return;
     }
     if (event.key === 'Enter') {
+      // A button in the list (a new agent's model) takes its own Enter.
+      if ((event.target as Element).closest('button')) return;
       event.preventDefault();
       // Nothing highlighted: Enter picks nothing.
       if (hl >= 0 && navKeys[hl] === ASSISTANT_KEY) pickAssistantRow();
@@ -223,8 +228,8 @@ export function ToPicker({
           aria-autocomplete="list"
           aria-controls={`ib-cp-list-${uid}`}
           aria-activedescendant={hl >= 0 && navKeys[hl] ? optionId(hl) : undefined}
-          aria-label="Find an agent or project"
-          placeholder="Find an agent or project"
+          aria-label={give ? 'Give to' : 'Find an agent or project'}
+          placeholder={give ? 'Give to…' : 'Find an agent or project'}
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -263,7 +268,7 @@ export function ToPicker({
             </span>
           </div>
         )}
-        {items.length === 0 && <div className="ib-cp-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
+        {items.length === 0 && <div className="ib-cp-none">{typing && parts ? `Nothing matches “${query.trim()}”` : (give?.none ?? 'No live session matches.')}</div>}
         {items.map((item) => {
           if (item.type === 'cap') {
             return (
@@ -319,10 +324,11 @@ export function ToPicker({
                   <Icon name="plus" size={12} />
                 </span>
                 <HostMark host={s.agent} />
-                <span className="ib-cp-stk">{s.name}</span>
+                <span className="ib-cp-stk">{give ? `New ${s.name}` : s.name}</span>
                 <span className="ib-cp-stin" dir="auto">
                   in {s.project.name}
                 </span>
+                {give?.model(s, m.machine)}
                 {m.asleep && !toItemOn(item, selected, typing) && <span className="ib-cp-stend">starts when it's back</span>}
                 <span className="ib-cp-check" aria-hidden="true">
                   {toItemOn(item, selected, typing) && <Icon name="check" size={15} />}
@@ -333,6 +339,7 @@ export function ToPicker({
           const { target, started } = item.row;
           const folder = tildePath(target.project.root, item.machine.home);
           const { hl: on, ...props } = rowProps(item);
+          if (give) return <GiveRow key={item.key} item={item} on={on} props={props} name={nameOf(target)} tail={apart.get(target.session)} />;
           const chosenRow = toItemOn(item, selected, typing) || !!checked?.has(item.key);
           // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
           const asleep = item.machine.asleep;
@@ -388,7 +395,7 @@ export function ToPicker({
                   {/* Where it lives (a Rex pane) where Rex says, else working, else when it started; a cloud agent: none. */}
                   <Tip content={target.place ? `${target.place.line} · started ${whenTime(target.started_at)}` : null}>
                     <span className="ib-cp-os" data-compose-started={target.place || cloud ? undefined : whenTime(target.started_at)} data-compose-place={target.place ? '' : undefined}>
-                      {when?.kind === 'place' ? <bdi>{`· ${when.words}`}</bdi> : when ? `· ${when.words}` : null}
+                      {when?.kind === 'place' ? <bdi>{when.words}</bdi> : when ? when.words : null}
                     </span>
                   </Tip>
                 </span>
@@ -410,7 +417,7 @@ export function ToPicker({
                   {/* Where it lives (a Rex pane, as Rex names it now) tells two sessions of a project apart better than a time. */}
                   <Tip content={target.place ? (started ? `${target.place.line} · started ${started}` : target.place.line) : started ? `Started ${started}` : null}>
                     <span className="ib-cp-os" data-compose-started={target.place ? undefined : (started ?? undefined)} data-compose-place={target.place ? '' : undefined}>
-                      {target.place ? <bdi>{`· ${target.place.line}`}</bdi> : started ? `· ${started}` : null}
+                      {target.place ? <bdi>{target.place.line}</bdi> : started ? started : null}
                     </span>
                   </Tip>
                 </>
@@ -422,6 +429,52 @@ export function ToPicker({
           );
         })}
       </div>
+      {give?.foot}
+    </div>
+  );
+}
+
+export interface ToGive {
+  /** A new agent's model button. */
+  model: (start: ComposeStart, machine: string | null) => ReactNode;
+  /** Under the list: what the agent gets. */
+  foot: ReactNode;
+  /** Nothing is running and nothing can start, or not known yet. */
+  none: string;
+}
+
+/** What happens when a card is given to this agent now. */
+export const giveStateWords = (target: ComposeTarget, asleep: boolean): string | null =>
+  asleep ? 'Asleep' : target.busy === true && !target.inbox_off ? (target.reads_now ? 'Working, reads it now' : 'Working, takes it next') : busyWord(target);
+
+function GiveRow({ item, on, props, name, tail }: { item: Extract<ToItem, { type: 'session' }>; on: boolean; props: HTMLAttributes<HTMLDivElement>; name: string | null; tail: string | undefined }) {
+  const { target } = item.row;
+  const asleep = item.machine.asleep;
+  const state = giveStateWords(target, asleep);
+  const where = [name ?? target.label, isCloudTarget(target) ? null : target.project.name, tail].filter(Boolean).join(' · ');
+  return (
+    <div
+      {...(asleep ? { role: 'option' as const, 'aria-selected': false, 'aria-disabled': 'true' as const } : props)}
+      aria-label={[hostLabel(target.host, target.runtime), where, state].filter(Boolean).join(', ')}
+      className={`ib-cp-opt ib-cp-st ib-give-row${on ? ' ib-hl' : ''}`}
+      data-compose-session={target.session}
+      data-compose-project={target.project.name}
+      data-compose-session-machine={item.machine.key}
+    >
+      <HostMark host={target.host} agent={target.session} />
+      <b className="ib-give-kind">{hostLabel(target.host, target.runtime)}</b>
+      <Tip content={where} cut>
+        <span className="ib-give-where" dir="auto">
+          {where}
+        </span>
+      </Tip>
+      {state && <span className="ib-cp-stend">{state}</span>}
+      {on && !asleep && (
+        <span className="ib-give-go" aria-hidden="true">
+          Give
+          <Icon name="send" size={14} />
+        </span>
+      )}
     </div>
   );
 }

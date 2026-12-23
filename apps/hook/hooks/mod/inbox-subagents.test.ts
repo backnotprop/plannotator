@@ -55,6 +55,29 @@ describe('the feed', () => {
     expect(w.reads).toBe(reads)
   })
 
+  test("sends the Inbox ids a subagent's prompt names, never the prompt, and nothing of it while not asked", async () => {
+    const { w, feed, tick } = feedWorld([])
+    const prompt = 'For thread msg_01MA2K4QKNS95YFMDKKV1C8TQF (harbor berths): run bun test berths and report what fails.'
+    feed.prompted('Run the berth tests', prompt)
+    feed.wanted('run-1')
+    feed.prompted('Run the berth tests', prompt)
+    feed.prompted('Clean up old worktrees', 'Remove worktrees older than a week.')
+    w.list = [agent(1, { description: 'Run the berth tests' }), agent(2, { description: 'Clean up old worktrees' })]
+    await tick()
+    expect(w.sent.at(-1)?.agents?.map((one) => [one.id, one.threads])).toEqual([['a1', ['msg_01MA2K4QKNS95YFMDKKV1C8TQF']], ['a2', undefined]])
+    expect(JSON.stringify(w.sent)).not.toContain('bun test berths')
+  })
+
+  test('keeps writing together across streamed chunks longer than the thinking preview', async () => {
+    const { w, feed, tick } = feedWorld([agent(1)])
+    feed.wanted('run-1')
+    const opening = 'First paragraph.\n'.repeat(50)
+    feed.step('a1', { kind: 'words', as: 'writing', text: opening })
+    feed.step('a1', { kind: 'words', as: 'writing', text: 'Last paragraph.' })
+    await tick()
+    expect(w.sent[0]!.steps![0]!.events).toEqual([{ kind: 'words', as: 'writing', text: opening + 'Last paragraph.' }])
+  })
+
   test('a hundred at work are one small event a second, and the list goes only when it changed', async () => {
     const { w, feed, tick } = feedWorld(Array.from({ length: 100 }, (_, n) => agent(n)))
     feed.wanted('run-1')

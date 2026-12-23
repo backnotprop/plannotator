@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { InboxThreadPullWire } from "@plannotator/core/inbox-types";
-import { goalReleases } from "./inbox-pull-release";
+import { goalReleaseOf, goalReleases } from "./inbox-pull-release";
 
 test("first stable tag, next release, and missing merge come from local history", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "goal-releases-"));
@@ -28,4 +28,14 @@ test("first stable tag, next release, and missing merge come from local history"
   const pulls = [1, 2, 3].map(number => ({ state: "merged", number, repo: "backnotprop/plannotator", host: "github.com" } as InboxThreadPullWire));
   await goalReleases(cwd, pulls);
   expect(pulls.map(p => p.release)).toEqual(["v1.9.0", "next", undefined]);
+  // Out of time, what is left is unknown, never guessed.
+  const late = [1, 2].map(number => ({ state: "merged", number, repo: "backnotprop/plannotator", host: "github.com" } as InboxThreadPullWire));
+  await goalReleases(cwd, late, 0);
+  expect(late.map(p => p.release)).toEqual([undefined, undefined]);
+  // A goal's read: the release, or when the merge in no release yet was made; null when the checkout cannot say.
+  const merged = Number(git("log", "-1", "--format=%ct").toString().trim()) * 1000;
+  expect(await goalReleaseOf(cwd, 1)).toEqual({ release: "v1.9.0" });
+  expect(await goalReleaseOf(cwd, 2)).toEqual({ since: merged });
+  expect(await goalReleaseOf(cwd, 3)).toBeNull();
+  expect(await goalReleaseOf(join(cwd, "not-a-checkout"), 1)).toBeNull();
 });

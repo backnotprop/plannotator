@@ -11,7 +11,7 @@
  * menu (`menuOf`, parts/AuthorNameMenu.tsx). Display only: nothing an agent reads or the store keeps changes.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { InboxAgent, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
+import { inboxAuthorShownName, type InboxAgent, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 import { renameOffers, type RecipientRename, type RecipientRow } from '@plannotator/ui/components/inbox-thread/reply';
 import type { MachineView, TaggableModel } from '../api';
 import type { ThreadSession } from '../agents/model';
@@ -130,15 +130,14 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
   machine: MachineView | null;
   /** The "to" list's Rename… host (recipientRename.tsx): the same field and save. */
   renameHost: RecipientRenameHost;
-  /** New message… to an agent; `linked`: To lists linked machines' agents. Absent: not offered. */
-  newMessage?: { open: (session: string, opener: HTMLElement) => void; linked: boolean } | null;
+  /** New message… to an agent. Absent: not offered. */
+  newMessage?: { open: (session: string, opener: HTMLElement) => void } | null;
   agentOf?: (session: string) => InboxAgent | null;
 }) {
   const { participants, thread, live, taggable, labels, givenNameOf, sessions, machine, newMessage } = input;
   const rename = recipientRename(input.renameHost);
   const [store] = useState(createAuthorMenuStore);
   const agentOf = input.agentOf ?? agentOfSession;
-  const linked = newMessage?.linked ?? null;
   // One set of labels and one grouping for the messages and the "to" list (Thread.tsx passes both to the list).
   const shown = useMemo(() => threadLabels(labels, sessions), [labels, sessions]);
   const groupOf = useMemo(() => sessionGroups(sessions), [sessions]);
@@ -155,21 +154,21 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
   );
   // Parts drawn outside the pane (the review screen, the swarm's ghost thread) read the same names (authorNameContext.ts).
   useEffect(() => publishAuthorNames(thread.thread_id, sharedName), [thread.thread_id, sharedName]);
-  const nameOf = useCallback((message: InboxMessageWire) => sharedName(message) ?? (message.author.kind === 'agent' ? messageAuthorName(message) : 'You'), [sharedName]);
+  const nameOf = useCallback((message: InboxMessageWire) => sharedName(message) ?? (message.author.kind === 'agent' ? messageAuthorName(message) : inboxAuthorShownName(message.author)), [sharedName]);
   const models = useMemo(() => new Map(names ? sessions.flatMap((s) => s.sessions.map((id) => [id, s.model ?? null] as const)) : []), [names, sessions]);
   const menus = useMemo(() => {
     const out = new Map<string, AuthorMenu>();
     for (const row of read?.rows ?? []) {
       if (!names?.has(row.session)) continue;
       const agent = agentOf(row.session);
-      const message = !!newMessage && linked !== null && !!agent && agentTakesNewMessage(agent, machine, linked);
+      const message = !!newMessage && !!agent && agentTakesNewMessage(agent, machine);
       const renames = renameOffers(rename, row);
       if (message || renames) out.set(row.session, { session: row.session, row, fieldName: names?.get(row.session)?.title ?? row.label, message, rename: renames });
     }
     return out;
-    // `newMessage` and `rename` are made per render; what they decide is `linked`, the machine and its marks.
+    // `newMessage` and `rename` are made per render; what they decide is the machine and its marks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [read, names, linked, machine, !!rename, !!newMessage]);
+  }, [read, names, machine, !!rename, !!newMessage]);
   /** The model a message shows after its author's name, or null (authorModel.ts). */
   const modelOf = (message: InboxMessageWire) => (message.author.kind === 'agent' && !isScriptPost(message) ? authorModelOn(message.author.session ?? '', models.get(message.author.session ?? '') ?? null, message.created_at) : null);
   return {

@@ -1,21 +1,15 @@
 /**
- * The list's view (approval "inbox-list-view", 2026-11-05, issue #2714): Grouped, today's list with its section
- * bands, or List, one list newest first with the same rows and badges and no bands. A choice in the list's ⋮ menu;
- * Grouped is the default.
+ * The list's view: Simple list, every thread in one list newest first, or Agents (agentsView/). A choice in the list's
+ * ⋮ menu, remembered per browser as a cookie through `storage`, never on the server. Smart groups, the list in section
+ * bands, was removed on 2026-12-21: a browser that kept it ("grouped") reads as Simple list.
  *
- * Remembered per browser, as the thread panel and the sidebar's closed sections are: a cookie through `storage`,
- * "list" while List is on, "agents" while Agents is, and removed for Grouped, so an untouched browser carries none.
- * Never on the server.
+ * The list never hides a thread: every section's rows are in it. Snoozed rows stay in their folded Snoozed band under
+ * the list, and archived threads stay out.
  *
- * List never hides a thread the grouped view shows: every section's rows are in it, Quiet and Sent included (Quiet is
- * no longer folded). Snoozed rows keep the grouped view's rule (their folded Snoozed band, under the list), and
- * archived threads stay out, as they do there.
- *
- * Held order applies to List as it does to the groups (held.ts): the list on screen moves only when it settles.
- * A row keeps its place in List while it keeps its group, however its time changes in place (the person's Send in
- * the open thread, Mark read's note); only a settle (`ListSort`: Show, a close, a refresh, another folder) sorts the
- * whole list again, newest first. A row that joins a group (it settled there alone, or is new) takes its place by
- * its time.
+ * Held order (held.ts): the list on screen moves only when it settles. A row keeps its place while it keeps its group,
+ * however its time changes in place (the person's Send in the open thread, Mark read's note); only a settle
+ * (`ListSort`: Show, a close, a refresh, another folder) sorts the whole list again, newest first. A row that joins a
+ * group (it settled there alone, or is new) takes its place by its time.
  *
  * This file holds no routes or server calls, so another host can share the rule.
  */
@@ -26,8 +20,9 @@ import { INBOX_DONE_BAND, inboxRowArchived } from '@plannotator/core/inbox-types
 import { storage } from '@plannotator/ui/utils/storage';
 import { foldedBand } from './held';
 import { countListViewSwitched } from './listUsage';
+import type { PriorityInfo } from './priorityView/model';
 
-export type ListView = 'grouped' | 'list' | 'agents';
+export type ListView = 'list' | 'agents';
 
 export const LIST_VIEW_COOKIE = 'plannotator-inbox-list-view';
 
@@ -37,18 +32,16 @@ export const LIST_VIEW_COOKIE = 'plannotator-inbox-list-view';
  */
 export const LIST_VIEW_LABEL = 'View';
 export const LIST_VIEW_OPTIONS: ReadonlyArray<{ value: ListView; label: string }> = [
-  { value: 'grouped', label: 'Smart groups' },
   { value: 'list', label: 'Simple list' },
   { value: 'agents', label: 'Agents' },
 ];
 
-/** The remembered choice; anything but "list" or "agents" (or no cookie) is Grouped. */
+/** The view this browser picked, else Simple list. */
 export function readListView(): ListView {
   try {
-    const kept = storage.getItem(LIST_VIEW_COOKIE);
-    return kept === 'list' || kept === 'agents' ? kept : 'grouped';
+    return storage.getItem(LIST_VIEW_COOKIE) === 'agents' ? 'agents' : 'list';
   } catch {
-    return 'grouped';
+    return 'list';
   }
 }
 
@@ -57,13 +50,12 @@ const listeners = new Set<() => void>();
 let current: ListView | null = null;
 const read = (): ListView => (current ??= readListView());
 
-/** Remember the choice for every list on the page; Grouped removes the cookie. */
+/** Remember the choice for every list on the page. */
 export function writeListView(view: ListView): void {
   // The anonymous usage totals (listUsage.ts): that the view was switched, never to or from what.
   if ((current ?? readListView()) !== view) countListViewSwitched();
   try {
-    if (view !== 'grouped') storage.setItem(LIST_VIEW_COOKIE, view);
-    else storage.removeItem(LIST_VIEW_COOKIE);
+    storage.setItem(LIST_VIEW_COOKIE, view);
   } catch {
     // A page with no cookies: the choice holds until it reloads.
   }
@@ -76,16 +68,16 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
-const grouped = (): ListView => 'grouped';
+const simple = (): ListView => 'list';
 const ignore = () => () => {};
 const noChange = () => {};
 
 /**
- * The view and its setter, read before the first paint (a reload never draws the groups first). `remember` false
- * (the onboarding tour, as its look and its sidebar ignore this browser's choices): Grouped, nothing read or written.
+ * The view and its setter, read before the first paint. `remember` false
+ * (the onboarding tour, as its look and its sidebar ignore this browser's choices): Simple list, nothing read or written.
  */
 export function useListView(remember = true): [ListView, (view: ListView) => void] {
-  const view = useSyncExternalStore(remember ? subscribe : ignore, remember ? read : grouped, grouped);
+  const view = useSyncExternalStore(remember ? subscribe : ignore, remember ? read : simple, simple);
   return [view, remember ? writeListView : noChange];
 }
 
@@ -108,6 +100,8 @@ export interface ListSort {
    * acted there. Set, InboxList draws List's one list whatever the view.
    */
   by?: (row: InboxListRow) => string;
+  /** The Priority view's (priorityView/): `by` is then a place, never a time, and each row draws as a Priority row. */
+  priority?: ReadonlyMap<string, PriorityInfo>;
 }
 
 /** Each row's place in List: the time it is sorted by, and the group it had when it took it. */
@@ -116,6 +110,8 @@ export interface ListPlaces {
   keys: ReadonlyMap<string, { key: string; group: InboxListGroupId }>;
   /** The `ListSort.by` they were placed by: another one sorts the list whole. */
   by?: ListSort['by'];
+  /** Placed by Priority's keys, never to be read beside a time. */
+  ranked?: boolean;
 }
 
 export interface FlatRow {
@@ -137,14 +133,14 @@ export function flatRows(sections: readonly InboxListSection[], places: ListPlac
     if (foldedBand(section.id)) continue;
     for (const row of section.threads) {
       const old = places?.keys.get(row.thread_id);
-      const holds = old !== undefined && old.group === section.id && (!sorted || row.thread_id === sort.keep);
+      const holds = old !== undefined && old.group === section.id && (!sorted || (row.thread_id === sort.keep && !sort.priority && !places!.ranked));
       const key = holds ? old.key : sort.by ? sort.by(row) : row.last_at;
       keys.set(row.thread_id, { key, group: section.id });
       rows.push({ row, drawn: section.id, key });
     }
   }
   rows.sort((left, right) => right.key.localeCompare(left.key) || left.row.thread_id.localeCompare(right.row.thread_id));
-  return { rows: rows.map(({ row, drawn }) => ({ row, drawn })), places: { epoch: sort.epoch, keys, by: sort.by } };
+  return { rows: rows.map(({ row, drawn }) => ({ row, drawn })), places: { epoch: sort.epoch, keys, by: sort.by, ranked: !!sort.priority } };
 }
 
 const shippingQuiet = (section: InboxListSection, row: InboxListRow) => section.id === 'quiet' && shipItOn(row.ship_it) && !inboxRowArchived(row);

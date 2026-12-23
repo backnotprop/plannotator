@@ -546,7 +546,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                 const place = q.question.attachment ? `in ${q.question.attachment.name}` : openQuestionPlaceWords(places.get(q.id) ?? 'below');
                 const when = whenTime(q.at);
                 const skipped = openQuestionSkipped(q);
-                const prompt = plainLabel(q.prompt);
+                const prompt = q.command ?? plainLabel(q.prompt);
                 const stateWords = skipped
                   ? 'Skipped'
                   : state?.kind === 'draft'
@@ -561,7 +561,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                   <>
                     <span className="ib-oq-main">
                       <span className="ib-oq-p" dir="auto">
-                        {prompt}
+                        {q.command ? <code className="ib-mono">{prompt}</code> : prompt}
                       </span>
                       <span className="ib-oq-meta">
                         {/* Skipped: the row goes quiet ("Skipped · time · place"), never "Draft · Skipped". */}
