@@ -8237,8 +8237,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     claudeDirs: () => claudeDirsHere(),
   });
   // For its commands: the thread's own agent. The watch keeps the last writer, so a reviewer's report in a busy author's
-  // thread is told when the reviewer rests, not when the author does.
-  const commandReads = { ...coordinatorReads, threadAgent: threadAgents.now };
+  // thread is told when the reviewer rests, not when the author does. A coordinator's own chat is its owner's, who may command.
+  const commandReads = { ...coordinatorReads, threadAgent: (id: string) => (coordinators.chat(id) ? coordinatorReads.threadOwner(id) : threadAgents.now(id)) };
   /** Its held threads as its commands read them, a linked computer's too. */
   const coordinatorShown = (c: InboxCoordinator, list: ReturnType<typeof coordinatorReads.list>) => {
     const held = c.managed.filter(isLiveEntry);
