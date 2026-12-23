@@ -389,22 +389,20 @@ describe("a reply its session's wake took and never delivered", () => {
       expect(said(w, root.thread_id)).toEqual({ row: expect.objectContaining({ message_id: last.id }), thread: [] });
     });
 
-    test("a row asks only about its own thread's waiting messages", async () => {
+    test("a row never walks the other threads' waiting messages", async () => {
       const w = world();
       await w.poll("ses-cc", "claude-code", Date.now());
-      const asked: string[] = [];
-      w.store.setDeliveryPresence({ connection: w.live.deliveryConnectionOf, askerLive: w.live.askerLive, noTurn: (_session, id) => (asked.push(id), false) });
-      const pending = w.store.pendingFor.bind(w.store);
-      const walked: string[] = [];
-      w.store.pendingFor = ((message, ...rest) => (walked.push(message.thread_id), pending(message, ...rest))) as typeof w.store.pendingFor;
       const mine = w.sendTo(CC, "mine");
-      for (let i = 0; i < 50; i++) w.sendTo(CC, `other-${i}`);
+      for (let i = 0; i < 5; i++) w.sendTo(CC, `other-${i}`);
       const next = w.store.sendNewMessage(mine.thread_id, { body: "Next.", to: CC, idempotency_key: "next" } as never).message;
       w.store.recordDelivery(next.id, CC);
-      asked.length = walked.length = 0;
-      w.store.listRow(mine.thread_id);
-      expect(new Set(walked)).toEqual(new Set([mine.thread_id]));
-      expect(new Set(asked)).toEqual(new Set([mine.id]));
+      lose(w, mine.id, "ses-cc");
+      const waiting = (w.store as unknown as { deliveryCandidates: Map<string, unknown> }).deliveryCandidates;
+      const values = waiting.values.bind(waiting);
+      let walks = 0;
+      waiting.values = () => (walks++, values());
+      expect(w.store.listRow(mine.thread_id)!.delivery).toMatchObject({ reason: "no_turn", message_id: mine.id });
+      expect(walks).toBe(0);
     });
   });
 
@@ -415,10 +413,13 @@ describe("a reply its session's wake took and never delivered", () => {
     w.modClaim(reply.id, "ses-cc", { by: "i", no_turn: `${Date.now()} 0` });
     w.later(10 * 60_000);
     (await w.live.pollStarted("ses-2", "claude-code", { continues: ["ses-cc"] }))();
-    const pending = w.store.pendingReplies.bind(w.store);
-    const note = { ...reply, id: "msg_note", set_aside: ["q1"] } as never;
-    w.store.pendingReplies = ((...args: Parameters<typeof pending>) => [...pending(...args), note]) as typeof w.store.pendingReplies;
-    expect(w.live.pendingOf("ses-2").map((item) => item.message.id)).not.toContain(reply.id);
+    const pending = w.store.pendingRepliesFor.bind(w.store);
+    const withLater = (later: object) => {
+      w.store.pendingRepliesFor = ((...args: Parameters<typeof pending>) => new Map([...pending(...args)].map(([id, list]) => [id, [...list, { ...reply, id: "msg_later", ...later }]]))) as typeof w.store.pendingRepliesFor;
+      return w.live.pendingOf("ses-2").map((item) => item.message.id);
+    };
+    expect(withLater({})).toContain(reply.id);
+    expect(withLater({ set_aside: ["q1"] })).not.toContain(reply.id);
   });
 
   test("a delivery heard after \"busy\" still ties the turn to its reply when the connection says it began with it", async () => {
