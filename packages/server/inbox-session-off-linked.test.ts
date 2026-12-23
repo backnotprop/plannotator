@@ -171,13 +171,13 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
 
   /**
    * A window on `port`, reading its list as the real one does on `event: deliveries` (dispatchInboxFrame, then
-   * deliveriesReadList). `reads` counts those; `list` is any other read (a record's).
+   * deliveriesReadList). `reads`: what each of those was told; `list` is any other read (a record's).
    */
   const openWindow = async (port: number) => {
     const abort = new AbortController();
     const w = {
       sections: [] as Json[],
-      reads: 0,
+      reads: [] as unknown[],
       row: (thread: string) => w.sections.flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === thread),
       list: async () => void (w.sections = (await get(port, "/api/inbox/threads?archived=exclude&machines=1")).sections),
       close: () => abort.abort(),
@@ -199,7 +199,7 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
             onStatus: () => {},
             onDeliveries: (change) => {
               if (!deliveriesReadList(change, w.sections as never)) return;
-              w.reads += 1;
+              w.reads.push(change);
               void w.list();
             },
           });
@@ -243,36 +243,36 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
         const view = (w = await openWindow((studio ?? owner).port));
         // The linked computer's list is read there at most every few seconds.
         const quiet = async () => {
-          for (let seen = -1; seen !== view.reads; ) {
-            seen = view.reads;
+          for (let seen = -1; seen !== view.reads.length; ) {
+            seen = view.reads.length;
+            // Its session goes on polling: one silent for 30 s reads as gone, which is news of its own.
+            await poll();
             await Bun.sleep(linked ? 6_500 : 2_500);
           }
-          return view.reads;
+          return view.reads.splice(0);
         };
         await waitFor("both threads in the window's list", async () => (await view.list(), threads.every((t) => view.row(t.id))), 20_000);
         await quiet();
         expect(threads.map((t) => view.row(t.id)!.delivery ?? null)).toEqual([null, null]);
 
-        let before = view.reads;
         const claim = lose(threads[0]!.reply);
         await waitFor("the first lost reply in the window", () => view.row(threads[0]!.id)?.delivery?.reason === "no_turn", 15_000);
         lose(threads[1]!.reply);
         await waitFor("the second lost reply in the window", () => view.row(threads[1]!.id)?.delivery?.reason === "no_turn", 15_000);
-        await quiet();
-        expect(view.reads - before).toBe(2);
+        const lost = { labels: false, sessions: true, agents: false };
+        expect(await quiet()).toEqual([lost, lost]);
 
-        before = view.reads;
         for (const t of [threads[0]!, threads[1]!, threads[0]!]) {
           await poll();
           says("Another note.", t.id);
           await view.list();
           await Bun.sleep(1_200);
         }
-        expect((await quiet()) - before).toBe(0);
+        expect(await quiet()).toEqual([]);
 
         rmSync(claim, { recursive: true });
         await waitFor("the first one no longer lost", () => (view.row(threads[0]!.id)?.delivery ?? null) === null, 15_000);
-        expect((await quiet()) - before).toBe(1);
+        expect(await quiet()).toEqual([lost]);
       } finally {
         w?.close();
         studio?.stop();
