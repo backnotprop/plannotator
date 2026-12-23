@@ -404,7 +404,9 @@
 @container style(--pn-window-controls-height) {
   .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs, .ib-co-paneltoggle { height: var(--ib-host-head-h, 46px); }
 }
-.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px; }
+/* In place of the chat, the panel is the column at the window's buttons (inbox.css "Window controls"). */
+.ib-co-dock:is([data-co-wide], [data-compact]) { --ib-controls-left: inherit; }
+.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px 0 max(8px, var(--ib-controls-left, 0px)); }
 .ib-co-tabs > .ib-co-btn { flex: none; }
 .ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .pn-inbox :is(.ib-co-tabs, .ib-co-paneltoggle) .ib-co-wide {
@@ -433,9 +435,9 @@
 .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
 .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
-.ib-co-tabs .pn-space-tab-name:has(> span + span) { display: flex; }
+.ib-co-tabs .pn-space-tab-name:has(> .ib-co-tab-end) { display: flex; }
 .ib-co-tabs .pn-space-tab-name > span:first-child:not(:last-child) { overflow: hidden; text-overflow: ellipsis; }
-.ib-co-tabs .pn-space-tab-name > span + span { flex: none; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.ib-co-tabs .pn-space-tab-name > .ib-co-tab-end { flex: none; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .pn-inbox .ib-co-tabs .ib-co-pick { flex: none; justify-content: center; gap: 2px; margin: 0; height: 30px; font-variant-numeric: tabular-nums; }
 .ib-pm[data-summary] { max-height: min(65dvh, var(--available-height, 65dvh)); overflow-y: auto; overscroll-behavior: contain; }
 .ib-pm-pos:not([data-phone]) .ib-pm[data-summary] { width: min(360px, 100vw - 32px); }
@@ -480,7 +482,6 @@ button.ib-co-reason { display: block; max-width: 100%; margin: -3px -6px 3px; pa
 button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
-.ib-co-question > span + span { color: var(--muted-foreground); }
 .ib-co-question > span[data-pending] { color: var(--co-amber); }
 .ib-co-retry { padding: 6px 8px; color: var(--muted-foreground); }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
@@ -779,7 +780,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-original button:first-child { min-width: 0; padding-left: 0; }
 .ib-co-original button:first-child::before { content: "↩\FE0E"; font: 17px/1 system-ui; color: var(--muted-foreground); }
 .ib-co-original button span { overflow: hidden; text-overflow: ellipsis; }
-.ib-co-original button + button { flex: none; font-weight: 600; }
+.ib-co-original > button:where(:not(:first-of-type)) { flex: none; font-weight: 600; }
 .ib-co-original button:is(:hover, :focus-visible) { color: var(--foreground); background: color-mix(in srgb, currentColor 6%, transparent); }
 .ib-co-original button:has(img) { padding-block: 0; }
 .ib-co-original img { width: 42px; height: 32px; border-radius: 8px; object-fit: cover; }
@@ -827,6 +828,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline > :not(.ib-fl-tm) { display: none; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:hover, :has(> .ib-fline :focus-visible)) > .ib-fline,
 .pn-inbox [data-co-chat] .ib-message[data-author="person"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+/* No hover fill: the strip is beside the bubble, and a fill as wide as its words left ⋯ sticking out of it. */
+.pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline:hover { background: none; }
 /* A narrow chat keeps the room for the words: the buttons stay, the time is left to a screen reader. */
 @container ib-thread (max-width: 600px) {
   .pn-inbox [data-co-chat] .ib-message { --co-side: 84px; }

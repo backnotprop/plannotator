@@ -295,6 +295,12 @@ export interface PlannotatorConfig {
    */
   annotateHistory?: boolean;
   /**
+   * Folder that holds /goal packages, one `<slug>/` folder each, made by
+   * `plannotator setup-goal dir <slug>`. Relative to the working directory;
+   * `~` is the home directory. PLANNOTATOR_GOALS_DIR overrides it. Default: `goals`.
+   */
+  goalsDir?: string;
+  /**
    * The view an annotate session opens in: "wide", "focus" or "edit" (the
    * document toolbar's Wide | Focus | Edit). Unset or invalid keeps today's
    * default (panels as they are, not editing); a view the document cannot
@@ -386,6 +392,8 @@ export interface PlannotatorConfig {
    * PLANNOTATOR_PLAN_REVIEW wins over this key. Default: true.
    */
   planReview?: boolean;
+  /** Allow plan submission without browser review in Pi or Oh My Pi. Default: true. */
+  planAutoApprove?: boolean;
   /**
    * Pi: when the Plannotator extension on disk is newer than the one this
    * Pi loaded, Pi reloads itself once the session is quiet (no run, no open
@@ -2628,6 +2636,14 @@ export function parsePlanReviewEnv(env: NodeJS.ProcessEnv = process.env): boolea
  */
 export function resolvePlanReview(config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
   return parsePlanReviewEnv(env) ?? parseConfigBoolean(config.planReview) ?? true;
+}
+
+/** Whether Pi may approve a plan when interactive browser review is unavailable. */
+export function resolvePlanAutoApprove(config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
+  const value = env.PLANNOTATOR_PLAN_AUTO_APPROVE?.trim().toLowerCase();
+  if (value === "1" || value === "true" || value === "on") return true;
+  if (value === "0" || value === "false" || value === "off" || value === "disabled") return false;
+  return parseConfigBoolean(config.planAutoApprove) ?? true;
 }
 
 /**

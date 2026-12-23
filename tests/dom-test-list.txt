@@ -289,6 +289,7 @@ packages/inbox/htmlPageSize.test.tsx
 packages/inbox/htmlPageClear.test.tsx
 packages/inbox/imageSwipe.test.tsx
 packages/inbox/sharedPictureChoice.test.tsx
+packages/inbox/unsavedComments.test.tsx
 packages/inbox/acceptStepsAside.test.tsx
 packages/inbox/reaskPictureChoice.test.tsx
 packages/inbox/sameLabelChoices.test.tsx
@@ -305,6 +306,7 @@ packages/ui/components/shell/sidebarShellAlone.test.tsx
 packages/ui/components/space/space.dom.test.tsx
 packages/ui/components/space/space.people.dom.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
+packages/inbox/focusLanding.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
 packages/inbox/listRowEnded.test.tsx
@@ -463,7 +465,6 @@ packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
 packages/inbox/pullToRefresh.test.tsx
 packages/inbox/rowSwipeList.test.tsx
-packages/inbox/phoneRowMount.test.tsx
 packages/inbox/threadReadRetry.test.tsx
 packages/inbox/openThreadReadsWiring.test.tsx
 packages/inbox/tabCountWindow.test.tsx
@@ -495,9 +496,6 @@ packages/inbox/listGroups.test.tsx
 packages/inbox/listTaggedSection.test.tsx
 packages/inbox/listNewPill.test.tsx
 packages/inbox/showLight.test.tsx
-packages/inbox/holdView.test.tsx
-packages/inbox/holdViewRowBoxes.test.tsx
-packages/inbox/data/actions/straightInShow.test.tsx
 packages/inbox/data/olderLinkedAgents.test.tsx
 packages/inbox/projectSort.test.tsx
 packages/inbox/tagSort.test.tsx
@@ -648,7 +646,6 @@ packages/review-editor/components/AllFilesCodeView.fileCommentAttachments.test.t
 packages/review-editor/components/AllFilesCodeView.retryClearsSelection.test.tsx
 packages/review-editor/components/DiffViewer.fileCommentAttachments.test.tsx
 packages/ui/utils/highlightCopy.test.ts
-packages/ui/utils/selectionMarkdown.test.tsx
 packages/ui/utils/copyShimmer.test.ts
 packages/ui/components/Settings.copyShimmer.test.tsx
 packages/inbox/copyShimmerRow.test.tsx

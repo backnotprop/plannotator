@@ -273,7 +273,7 @@ function readsBeforeWatch(from: number): Read[] {
   const log = `${location.origin}${INBOX_DEBUG_PATH}`;
   const early = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((entry) => entry.startTime >= from && entry.startTime < watchedFrom && entry.name.startsWith(ours) && entry.name !== log);
   return early.map((entry, at) => ({
-    label: debugRouteLabel(new URL(entry.name).pathname),
+    label: debugRouteLabel(entry.name.slice(location.origin.length)),
     start: entry.startTime,
     par: early.slice(0, at).filter((other) => other.responseEnd > entry.startTime).length,
     head: entry.responseStart || undefined,

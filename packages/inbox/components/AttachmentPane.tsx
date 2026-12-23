@@ -27,7 +27,9 @@ import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport'
 import type { Annotation, EditorMode, InputMethod } from '@plannotator/ui/types';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
-import { InboxApiError } from '../api';
+import { InboxApiError, InboxHeldError } from '../api';
+import { unsavedFoot } from '../pictureComments';
+import { editUnsaved, keepNotSaved, removeUnsaved, type ShownComment } from '../unsavedComments';
 import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
@@ -155,7 +157,7 @@ export interface AttachmentPaneProps {
   /** Every attachment of the thread, for the panel's files and the strip. */
   attachments: readonly InboxAttachmentState[];
   /** The thread's annotations waiting for a Send. */
-  records: readonly InboxAnnotationRecord[];
+  records: readonly ShownComment[];
   /** The person's comments on the thread's files that a Send already carried (earlierComments.ts). */
   earlierRecords?: readonly InboxAnnotationRecord[];
   /**
@@ -1463,6 +1465,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     for (const id of listedIds.current) if (!ids.has(id)) viewerRef.current?.removeHighlight(id);
     listedIds.current = ids;
   }, [annotations]);
+  /** This opening of the file at this version: its comment row lives as long. */
+  const boxOpen = useRef({});
+  useEffect(() => {
+    boxOpen.current = {};
+    return () => void (boxOpen.current = {});
+  }, [attachment.id, annotationVersion]);
   const save = useCallback(
     (annotation: Annotation, row?: RowSave): Promise<boolean> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
@@ -1477,6 +1485,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       if (!nativePin) markSaved();
       // A row's press comes with its write; a text, markdown or code file's (not a diagram part's) is made here (heldFileComment.ts).
       const sent = row || !(isText || isCode) || annotation.diagramAnchor != null ? { annotation, save: row } : fileHeld.write(annotation);
+      const boxed = boxOpen.current;
       const answer = (async () => {
         try {
           const record = await source.saveAnnotation(attachment, annotationVersion, sent.annotation, sent.save?.key, sent.save?.row.on === undefined);
@@ -1486,6 +1495,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         } catch (cause) {
           if (nativePin) throw cause; // Report inside its open editor.
           // A comment held for another computer is remembered, back in its box (a file's), and listed once it lands.
+          const thread = props.pin?.threadId;
+          // Its box closed before this answer: nothing else holds the words.
+          if (thread && row && row.row.on === undefined && boxOpen.current !== boxed && !(cause instanceof InboxHeldError)) {
+            keepNotSaved({ thread, attachment: attachment.id, version: annotationVersion, path: attachment.path, message: attachment.message_id }, sent.annotation, cause);
+            return false;
+          }
           held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved));
           return false;
         }
@@ -1630,6 +1645,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   const remove = async (id: string) => {
     try {
+      const unsaved = removeUnsaved(id);
+      if (unsaved) {
+        const gone = await unsaved;
+        if (!gone) held.say(null, 'The annotation was not removed.');
+        return gone;
+      }
       await source.removeAnnotation(id);
       viewerRef.current?.removeHighlight(id);
       props.onRemoved(id);
@@ -1646,6 +1667,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const annotation = annotationOf(record);
     // A drawing's words emptied again: the agent's stand-in comes back.
     const text = updates.text !== undefined && updates.text.trim() === '' && isWordlessMarkup(annotation) ? MARKUP_ONLY_TEXT : updates.text;
+    if (editUnsaved(id, { ...updates, ...(text !== undefined ? { text } : {}) })) return Promise.resolve(true);
     return save({ ...annotation, ...updates, ...(text !== undefined ? { text } : {}) });
   };
 
@@ -2710,6 +2732,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             reopenEdit={panelReopenEdit}
             emptyHint={commentsEmptyHint(kind, attachment.name, !!linkedTop)}
             isOpen
+            renderCardFooter={(annotation) => unsavedFoot(props.records, annotation.id)}
             hideEmptyMessage={earlierCount > 0}
             timelineFooter={
               earlierCount > 0 ? (

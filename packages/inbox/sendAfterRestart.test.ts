@@ -4,6 +4,8 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from '@plannotator/core/server-session';
 import { adoptPageSession, apiPost, inboxApi, pageServerSession, resetPageSessionForTests, setPageSession } from './api';
 import { WITHIN } from './apiWrite';
+import { assistantSend } from './assistant/assistantStore';
+import { postReaskAll } from './data/actions/reaskAll';
 import { sendGridNudge } from './grid/gridNudge';
 import { groupWrites } from './groupWrites';
 import { machinesModel } from './machines';
@@ -25,7 +27,7 @@ beforeEach(() => {
   sent = [];
   saved = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!/\/(reply|picks|annotations)$/.test(String(input))) return Response.json({});
+    if (!/\/(reply|picks|annotations|reask|send)$/.test(String(input))) return Response.json({});
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     sent.push(body);
     if (body.serverSession !== accepts) return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
@@ -98,6 +100,17 @@ test('a Nudge refused by the restart goes once more', async () => {
   expect((await nudged)?.reply?.id).toBe('msg_new');
   expect(sent.map((body) => body.serverSession)).toEqual(['run-one', 'run-two']);
   expect(saved).toHaveLength(1);
+});
+
+test.each([
+  ['a message to the Inbox assistant', () => assistantSend({ body: 'Ship it.', uploads: [], idempotency_key: 'k1' })],
+  ['Re-ask all', () => postReaskAll('msg_A', 'k1')],
+])('%s refused by the restart goes once more under the same key', async (_, send) => {
+  const result = send().then(() => 'sent', (cause: Error) => cause.message);
+  await refusedOnce();
+  await comesBack();
+  expect(await result).toBe('sent');
+  expect(sent.map((body) => [body.serverSession, body.idempotency_key ?? body.batch_id])).toEqual([['run-one', 'k1'], ['run-two', 'k1']]);
 });
 
 test.each([

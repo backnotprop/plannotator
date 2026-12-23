@@ -78,7 +78,7 @@ import { inboxSectionsAsOf } from '@plannotator/core/inbox-snooze';
 import { NO_FILE_OPS, type ReplyDraftFileOps, type ReplyDraftNotLanded } from '@plannotator/core/inbox-reply-draft';
 import { FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
-import { learnDebugLog, resumeDebugLog } from './debugLog';
+import { learnDebugLog, resumeDebugLog } from './debugLog'; import { listReadSent } from './readCauses';
 import type { RecipientConnection } from './deliveryLine';
 export { dispatchInboxFrame, INBOX_EVENT_FRAMES, openInboxEventFrames, subscribeInboxEvents, type InboxEventFrame, type InboxEventFrameName, type InboxEventHandlers, type InboxEventWindow, type MachineRecordFrame } from './eventFrames';
 import type { PatchBlobIds } from '@plannotator/core/diff-files';
@@ -500,11 +500,10 @@ export interface LiveSessionsModel {
      * person's message reads it ("Queued", "Sending", Send now).
      */
     connection?: RecipientConnection | null;
-    /**
-     * The thread's items that session's connection took and will never deliver (its wake stopped mid-delivery):
-     * their line says not delivered, and they may move. Absent when none, and from an older Inbox.
-     */
+    /** Items its connection took and will never deliver (its wake stopped mid-delivery): not delivered; they may move. */
     stuck?: string[];
+    /** The thread's items Claude Code took for it and never ran: not delivered, with Try again. Absent when none. */
+    no_turn?: string[];
   };
   /**
    * Asked for with `?recipients=a,b` (approval "inbox-tag-agents"): how each
@@ -651,11 +650,7 @@ function forwardedTo(path: string): string | null {
   return /^\/api\/inbox\/m\/(ibx_[0-9A-HJKMNP-TV-Z]{26})\//.exec(path)?.[1] ?? null;
 }
 
-/**
- * Every id in another machine's answer belongs to that machine (ids are ULIDs or UUIDs, one record each): an
- * `id` or `…_id` field long enough to be one. Remembered, so the routes of its messages, files and comments go
- * there too (inboxUrl.ts).
- */
+/** Routed record ids let the window send later reads and writes to the machine that owns them (inboxUrl.ts). */
 const ROUTED_ID_KEYS = new Set(['id', 'thread_id', 'message_id', 'attachment_id', 'annotation_id', 'project_id', 'upload_id', 'markup_id']);
 
 export function idsIn(value: unknown, out: Set<string> = new Set(), depth = 0, onlyLocal = false): Set<string> {
@@ -664,11 +659,15 @@ export function idsIn(value: unknown, out: Set<string> = new Set(), depth = 0, o
     for (const item of value) idsIn(item, out, depth + 1, onlyLocal);
     return out;
   }
-  // In this Inbox's own answer, a record another machine sent (a merged row or project, an outbox entry) is that
-  // machine's: its ids are not this Inbox's.
-  const owner = (value as { machine?: unknown }).machine;
+  // A merged row, project or outbox entry from a linked machine cannot establish local ownership.
+  const { machine: owner, id } = value as { machine?: unknown; id?: unknown };
   if (onlyLocal && typeof owner === 'string' && owner !== selfMachineId()) return out;
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    // Draft mentions and questions asked for a worker can point to another machine's thread.
+    if (key === 'mentions' || key === 'stand_in') continue;
+    // A coordinator owns its chat, a Combine its result. Their workers and input threads can live elsewhere.
+    if (typeof id === 'string' && key === 'threads' && id.startsWith('cmb_')) continue;
+    if (typeof id === 'string' && id.startsWith('coo_') && typeof item === 'object' && key !== 'files') continue;
     if (typeof item === 'string') {
       if (ROUTED_ID_KEYS.has(key) && /^[A-Za-z0-9_-]{16,80}$/.test(item) && !item.startsWith('ibx_')) out.add(item);
       else if (key === 'path') {
@@ -1106,7 +1105,7 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
 }
 
 const listReader = createListReader<ListModel>((since) =>
-  getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS),
+  listReadSent(getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS)),
 );
 
 /** Tests only: the next list read is a whole one. */
@@ -1965,7 +1964,8 @@ export type InboxNoteResult = { ok: true; agent: InboxNoteAgentId; action: strin
 export type InboxEvent =
   | { seq: number; kind: 'project'; id: string; project: InboxProject }
   /** `first`: the message's first line, not a later rewrite of it (a look, an archive, an Unarchive). Absent from an older Inbox. */
-  | { seq: number; kind: 'message'; id: string; first?: boolean; message: InboxMessage }
+  /** `approval_waits`: every message of its thread whose file waits for approval as of this record; absent while none does. */
+  | { seq: number; kind: 'message'; id: string; first?: boolean; message: InboxMessage; approval_waits?: string[] }
   /** `thread_id`: its message's thread (null when that message is gone); absent from an older Inbox. */
   | { seq: number; kind: 'question'; id: string; thread_id?: string | null; question: InboxQuestion }
   | { seq: number; kind: 'annotation'; id: string; annotation: InboxAnnotationRecord }

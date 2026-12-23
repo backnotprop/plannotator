@@ -5,6 +5,7 @@
  */
 import { inboxCardOldIds, type InboxCardWire } from '@plannotator/core/inbox-types';
 import type { CardsModel } from '../cardsWire';
+import { because } from '../readCauses';
 
 export interface BoardChangedParts {
   boardCard: (card: InboxCardWire) => InboxCardWire;
@@ -22,7 +23,7 @@ export function takeBoardChanged(changed: InboxCardWire | readonly InboxCardWire
   const gone = new Set([...ids, ...fresh.flatMap(inboxCardOldIds)]);
   if (ids.size > 0) parts.setCards((model) => (model ? { ...model, cards: [...fresh, ...model.cards.filter((c) => !gone.has(c.id))] } : model));
   parts.refreshBoard();
-  if (!changed) void parts.refreshList(false);
+  if (!changed) void (because('own-act'), parts.refreshList(false));
 }
 
 /** The card an address names: by its id, or the id it had before it went to another computer. */

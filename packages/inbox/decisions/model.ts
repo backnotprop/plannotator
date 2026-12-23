@@ -329,8 +329,9 @@ export type GroupSend =
   /**
    * `sent` of `of`: a group whose replies (one per message) went in part, the rest not. `changed`: refused because a
    * question changed after the window read it; its Try again shows that question again (questionChanged.ts).
+   * `why`: said in place of "Not sent" (a comment of its own was not saved).
    */
-  | { kind: 'failed'; error: string; sent?: number; of?: number; changed?: boolean };
+  | { kind: 'failed'; error: string; sent?: number; of?: number; changed?: boolean; why?: string };
 
 /**
  * Whether a batch of records can have changed the decisions a window draws: it touched a thread whose decisions are
@@ -342,7 +343,8 @@ export function batchTouches(records: { any: boolean; threads: ReadonlySet<strin
 }
 
 /** What a failed Send's chip says: "Not sent", or how much went when part of it did. */
-export function failedWords(send: { sent?: number; of?: number }): string {
+export function failedWords(send: { sent?: number; of?: number; why?: string }): string {
+  if (send.why) return send.why.replace(/\.$/, '');
   return send.sent && send.of ? `${send.sent} of ${send.of} replies sent` : 'Not sent';
 }
 

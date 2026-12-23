@@ -14,6 +14,7 @@ import { projectTagMap, withProjectTags, type ProjectTagMap } from './projectTag
 import { tagWrite, type ListTag, type ProjectTagsHost, type RowTags } from './threadTags';
 import { tagWrites } from './tagWrites';
 import type { InboxToastModel } from './components/Toast';
+import { because } from './readCauses';
 
 interface Inputs {
   projects: readonly ProjectFolder[];
@@ -63,7 +64,7 @@ export function useProjectTags({ projects, machines, tagsOfRow, showError, showT
       showError(cause);
       return;
     }
-    await refreshList(false).finally(unpatch);
+    because('own-act'); await refreshList(false).finally(unpatch);
     if (!undo) {
       dismissToast();
       return;

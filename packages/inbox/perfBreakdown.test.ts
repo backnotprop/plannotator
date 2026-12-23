@@ -186,6 +186,32 @@ test.skipIf(!hasDom)('a slow refresh after a record writes one line with its pha
   expect(JSON.stringify(kept).length).toBeLessThan(1500);
 });
 
+test.skipIf(!hasDom)("first-list has the reads the page's head started, and list-back its own from the route's change", async () => {
+  debugOn = true;
+  page('plain');
+  const real = performance.getEntriesByType;
+  const early = { name: `${ORIGIN()}/api/inbox/threads?since=`, startTime: 1, responseStart: 11, responseEnd: 21, decodedBodySize: 204_800 };
+  performance.getEntriesByType = ((type: string) => (type === 'resource' ? [early] : [])) as unknown as typeof real;
+  try {
+    marks.perfOn();
+    await wait(110);
+    marks.perfFirstList([{ threads: [1, 2] }]);
+    await drawn();
+    window.dispatchEvent(new Event('hashchange'));
+    const read = watcher!('/api/inbox/drafts', 0)!;
+    read.end(2048);
+    await wait(130);
+    marks.perfListBack();
+    await drawn();
+  } finally {
+    performance.getEntriesByType = real;
+  }
+  const [first, back] = lines('slow_ui').map((line) => line.fields);
+  expect(first).toMatchObject({ what: 'first-list', n: 2, wait: 1, net: 20, nreads: 1, kb: 200, reads: [{ r: 'threads', ms: 20, ttfb: 10, b: 204_800 }] });
+  expect(back).toMatchObject({ what: 'list-back', nreads: 1, kb: 2, reads: [{ r: 'drafts', b: 2048 }] });
+  for (const line of [first!, back!]) for (const key of ['land', 'render', 'paint']) expect(typeof line[key]).toBe('number');
+});
+
 test.skipIf(!hasDom)('a breakdown that throws still writes the plain slow_ui line', async () => {
   debugOn = true;
   marks.perfOn();
