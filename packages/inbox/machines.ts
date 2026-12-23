@@ -269,12 +269,15 @@ export function deliveredRefusal(refusal: unknown): boolean {
   return code === 'agent_has_it' || code === 'already_delivered';
 }
 
-/** The words of the question or action item a refused write was about, cut to one line; undefined when `messages` lacks it. */
+/** A question's or action item's words as a line quotes them: plain, cut to one line. */
+export const quotedPrompt = (prompt: string): string => cutAtWord(plainLabel(prompt), 60);
+
+/** The words of the question or action item a refused write was about; undefined when `messages` lacks it. */
 function askedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = []): string | undefined {
   const key = (entry.answer as { key?: unknown } | null)?.key;
   const message = messages.find((m) => m.id === outboxTarget(entry)?.id);
   const asked = [...(message?.questions ?? []), ...(message?.actions ?? [])].find((q) => q.key === key);
-  return asked && cutAtWord(plainLabel(asked.prompt), 60);
+  return asked && quotedPrompt(asked.prompt);
 }
 
 /**
