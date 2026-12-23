@@ -87,7 +87,7 @@ export function LaunchChoiceMenu({
     back();
   };
   const back = () => {
-    const button = ref.current?.ownerDocument.querySelector<HTMLButtonElement>('.ib-cp-lchbtn');
+    const button = ref.current?.ownerDocument.querySelector<HTMLButtonElement>('.ib-cp-lchbtn[aria-expanded="true"]');
     onClose();
     button?.focus();
   };

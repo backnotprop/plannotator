@@ -40,6 +40,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST cards/move": "not yet",
   "POST cards/seen": "n/a",
   "POST cards/dropped/seen": "n/a",
+  // A card given to an agent on another computer: that computer has it now, this one lets go.
+  "POST cards/(crd_[^/]+)/moved": "n/a",
   "POST pulls/close": "not yet",
   "POST pulls/reopen": "not yet",
   "POST pulls/merge": "not yet",
