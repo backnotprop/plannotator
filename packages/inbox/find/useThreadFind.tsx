@@ -24,7 +24,7 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
       find: {
         when: (event) => findKeyIs(event, section()),
         handle: () => {
-          cameFrom.current = document.activeElement === document.body ? null : (document.activeElement as HTMLElement | null);
+          cameFrom.current = document.activeElement as HTMLElement | null;
           setOpen(true);
           field.current?.select();
         },
@@ -42,7 +42,7 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
     cameFrom.current = null;
     if (from?.isConnected) from.focus({ preventScroll: true });
     setOpen(false);
-    if (from && document.activeElement === from) return;
+    if (from && (from === document.body || document.activeElement === from)) return;
     const pick = tab ? document.querySelector('[data-worker-tools]') : pane.bodyRef.current?.parentElement;
     requestAnimationFrame(() => pick?.querySelector<HTMLElement>('[data-find-open], [data-thread-more]')?.focus({ preventScroll: true }));
   };

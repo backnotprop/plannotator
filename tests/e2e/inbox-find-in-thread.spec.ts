@@ -97,6 +97,7 @@ const wordInView = (p: Page, pane = '') => p.evaluate((within) => {
 }, pane);
 
 async function open(p: Page, thread: string): Promise<void> {
+  await p.goto('about:blank');
   await p.goto(`${here.url}/#thread=${thread}`);
   await expect(p.locator('.ib-pbody [data-message-article]').first()).toBeVisible();
   await p.waitForTimeout(900);
