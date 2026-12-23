@@ -76,12 +76,14 @@ export const SCRIPT = `#!/bin/sh
 home="\${1:-$HOME}/.plannotator"; ans="$home/mcp"
 mkdir -p "$ans" || exit 1
 find "$ans" -type f ! -name '*.b64' -mmin +60 -delete 2>/dev/null
-chan=""; t=0
+chan=""; run=""; born=""; t=0
+# When the runner started: its number may be another process's one day.
+started() { sed 's/^.*) //' "/proc/$run/stat" 2>/dev/null | cut -d' ' -f20; }
 # Started in the same moment as its agent, it may be here before the agent's pid file is.
 while [ -z "$chan" ] && [ $t -lt 50 ]; do
   a=$$
   while [ -z "$chan" ] && [ -n "$a" ] && [ "$a" -gt 1 ]; do
-    [ -p "/proc/$a/fd/4" ] && grep -qa 'mkfifo "[$]d/chan"' "/proc/$a/cmdline" && { chan="/proc/$a/fd/4"; break; }
+    [ -p "/proc/$a/fd/4" ] && grep -qa 'mkfifo "[$]d/chan"' "/proc/$a/cmdline" && { chan="/proc/$a/fd/4"; run=$a; born=$(started); break; }
     for f in "$home"/proc/*/pid; do
       [ -f "$f" ] || continue
       read -r p run < "$f" || continue
@@ -93,7 +95,7 @@ while [ -z "$chan" ] && [ $t -lt 50 ]; do
 done
 [ -n "$chan" ] || { echo "plannotator: no Inbox channel for this process" >&2; exit 1; }
 send() {
-  [ -p "$chan" ] || return 1
+  [ -p "$chan" ] && { [ -z "$born" ] || [ "$(started)" = "$born" ]; } || return 1
   n=0
   while IFS= read -r part; do
     printf '\\036PLNB %s %s %s\\n' "$1" "$n" "$part" 2>/dev/null > "$chan" || return 1

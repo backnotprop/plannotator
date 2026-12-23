@@ -244,9 +244,23 @@ test("Codex's input file gone from the machine: the next reply goes on in the sa
   await t.reply("Are you there?");
   await t.idle();
   expect(deliveryOf(t, "Are you there?")).not.toBeNull();
-  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual([t.store.message(t.first.id)!.launch!.session_ref]);
+  // On Linux the same process still hears it.
+  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual(process.platform === "linux" ? [] : [t.store.message(t.first.id)!.launch!.session_ref]);
   expect(t.fake.turnTexts().filter((text) => text.includes("Are you there?"))).toHaveLength(1);
   expect(t.thread()).toHaveLength(before.length + 1);
+}, 20_000);
+
+test.skipIf(process.platform !== "linux")("Codex's input file gone while an approval is asked: the answer arrives and the turn goes on", async () => {
+  const t = await setup(true);
+  const card = await until("the card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
+  loseInput([...t.boat.machines.values()][0]!.home);
+  const q = t.store.questionsOf(card)[0]!;
+  const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
+  t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+  await t.idle();
+  expect(t.fake.calls().flatMap((call) => (call.event === "answer" ? [call.result] : []))).toEqual([{ decision: "accept" }]);
+  expect(t.fake.starts()).toHaveLength(1);
+  expect(t.fake.turnTexts()).toHaveLength(1);
 }, 20_000);
 
 test("a reply to Codex as its machine falls asleep is delivered only once Codex has it, and once", async () => {
