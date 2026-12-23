@@ -144,6 +144,7 @@ export interface ThreadPaneProps {
   onInboxLink?: (href: string) => (() => void) | null;
   landing?: { messageId: string; terms: readonly string[]; questionKey: string | null; focus?: 'prompt' } | null;
   onLanded?: () => void;
+  onThreadSearchPick?: (messageId: string, terms: string[]) => void;
   artifacts?: boolean;
   onArtifacts?: (open: boolean) => void;
   links?: boolean;

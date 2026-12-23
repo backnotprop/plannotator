@@ -1101,6 +1101,19 @@ export async function searchInbox(request: SearchRequest, signal?: AbortSignal):
 }
 
 /** Remember a search the person opened a result from (the last 6), or forget them all. */
+/** Search the thread on its owner, not a merged or window-sized search. */
+export async function searchInboxThread(thread: string, machine: string | null, q: string, offset: number, signal: AbortSignal): Promise<SearchModel> {
+  if (isContested(thread)) throw new Error('This thread’s search is unavailable.');
+  const params = new URLSearchParams({ thread, q, offset: String(offset) });
+  const reply = await readJson<SearchModel>(await fetch(inboxUrl('/search', params.toString(), machine), { headers: { Accept: 'application/json' }, cache: 'no-store', signal }));
+  // An older linked Inbox can answer /search while ignoring the thread parameter.
+  if (reply.thread !== thread) throw new Error('Search this thread is not supported by this Inbox yet.');
+  if (Object.values(reply.groups ?? {}).some((rows) => rows.some((row) => row.type !== 'message' || row.thread_id !== thread))) {
+    throw new Error('This Inbox did not return results for the open thread.');
+  }
+  return reply;
+}
+
 export function saveRecentSearch(input: { q: string } | { clear: true }): Promise<{ recent_searches: string[] }> {
   return post<{ recent_searches: string[] }>(inboxUrl('/search/recent'), input);
 }

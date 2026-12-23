@@ -820,6 +820,8 @@ export const INBOX_SEARCH_SORTS: readonly InboxSearchSort[] = ['best', 'newest']
 
 export interface InboxSearchQuery {
   q: string;
+  /** Only visible message text in this exact thread. */
+  thread?: string;
   project?: string | null;
   status?: InboxSearchStatus | null;
   from?: InboxSearchFrom | null;
@@ -919,6 +921,8 @@ export type InboxSearchRow = InboxSearchThreadRow | InboxSearchMessageRow | Inbo
 
 export interface InboxSearchAnswer {
   q: string;
+  /** Present only when the owner actually applied the thread scope. */
+  thread?: string;
   /** The terms searched for (the window highlights them where it lands). */
   terms: string[];
   took_ms: number;

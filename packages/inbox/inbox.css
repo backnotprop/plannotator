@@ -14319,3 +14319,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-later-pv { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .pn-inbox .ib-later-pv > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-later-pv > .ib-ic { flex: none; }
+
+.ib-thread-search-body { padding: 8px 16px 12px; min-height: 0; overflow: auto; max-height: 60vh; }
+.ib-thread-search-body [role="status"] { color: var(--muted-foreground); margin: 0 0 6px; }
+.ib-thread-search-body ul { margin: 0; padding: 0; list-style: none; }
+.ib-thread-search-body li button { display: block; width: 100%; padding: 8px; text-align: start; color: inherit; border-radius: 6px; overflow-wrap: anywhere; }
+.ib-thread-search-body li button:is(:hover, :focus-visible) { background: var(--ib-sp-wash); }
+.ib-thread-search-pages { display: flex; gap: 12px; padding: 6px 0 0; }

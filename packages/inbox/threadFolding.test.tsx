@@ -1377,6 +1377,52 @@ test.skipIf(!hasDom)('a same-chat link to omitted history keeps its target until
   expect(focusedArticle()?.getAttribute('data-message-article')).toBe(target.messageId);
 });
 
+test.skipIf(!hasDom)('picking an old message in Search this thread loads its history and opens the message', async () => {
+  const full = longThread();
+  const partial = { ...full, messages: [full.messages[0]!, ...full.messages.slice(-24)], message_window: { start: 26, total: 50 } };
+  const messageId = L(18);
+  let reads = 0;
+  let landed = 0;
+  let target: { messageId: string; terms: string[]; questionKey: null } | null = null;
+  const realFetch = globalThis.fetch;
+  stub(globalThis, 'fetch', { configurable: true, writable: true, value: (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).startsWith('/api/inbox/search?thread=')) return realFetch(input, init);
+    expect(String(input)).toContain(`thread=${full.thread_id}`);
+    return Promise.resolve(Response.json({
+      thread: full.thread_id, terms: ['rollout'], indexing: false, totals: { messages: 1 },
+      groups: { messages: [{ type: 'message', thread_id: full.thread_id, id: messageId, snippet: { text: 'Earlier rollout decision' } }] },
+    }));
+  } });
+  const tree = (thread: InboxThread) => (
+    <div className="pn-inbox">
+      <ThreadPane coordinatorChat thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}}
+        landing={target} onLanded={() => void (landed += 1)} loadHistory={async () => ++reads}
+        onThreadSearchPick={(id, terms) => { target = { messageId: id, terms, questionKey: null }; root!.render(tree(partial)); }} />
+    </div>
+  );
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(tree(partial)));
+  expect(article(host, messageId)).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('[aria-label="Search this thread"]')!.click());
+  const field = host.querySelector<HTMLInputElement>('dialog.ib-thread-search input')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'rollout');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await waitInAct(190);
+  const found = [...host.querySelectorAll('dialog.ib-thread-search button')].find((button) => button.textContent === 'Earlier rollout decision') as HTMLButtonElement;
+  expect(found).toBeTruthy();
+  act(() => found.click());
+  expect(reads).toBe(1);
+  expect(landed).toBe(0);
+  act(() => root!.render(tree(full)));
+  for (let i = 0; i < 60 && landed === 0; i += 1) await waitInAct(16);
+  expect(landed).toBe(1);
+  expect(focusedArticle()?.getAttribute('data-message-article')).toBe(messageId);
+});
+
 test.skipIf(!hasDom)('a link to a new message behind the fold opens the fold down to it and lands on it', async () => {
   const centred: string[] = [];
   stub(HTMLElement.prototype, 'scrollIntoView', {
