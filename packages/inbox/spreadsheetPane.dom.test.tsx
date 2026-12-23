@@ -520,6 +520,26 @@ test.skipIf(!hasDom)('rows that share a label: words never go over to the other 
   expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
 });
 
+test.skipIf(!hasDom)('words whose cell is gone never open on another row that reads the same at their address', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  const head = ['Owner', 'Seats', 'Status'];
+  serve(await pipelineWorkbook([head, ['Ann', 5, 'Open'], ['Ann', 7, 'Open']]));
+  await openPane([]);
+  await pick('C2');
+  await type('Five seats is too few');
+  await rewritePipeline([head, ['Ann', 9, 'Open'], ['Ann', 6, 'Open'], ['Ann', 7, 'Open']], 'b');
+  await until(() => cell('B2').textContent === '9');
+  await until(() => popover()!.querySelector('[data-sheet-box-lost]') !== null);
+  await escape();
+  await pick('C2');
+  expect(field().value).toBe('');
+  await type('Nine seats is fine');
+  await escape();
+  await pick('C2');
+  expect(field().value).toBe('Nine seats is fine');
+  expect(unsent().map((entry) => entry.textContent).join()).toContain('Five seats is too few');
+});
+
 test.skipIf(!hasDom)('a rewrite that leaves the cell where it was does not scroll', async () => {
   setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   const rows = [PIPELINE[0]!, ...Array.from({ length: 200 }, (_, i) => ['Ann', `Deal ${i}`, 'Open'])];
