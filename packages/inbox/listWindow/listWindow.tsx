@@ -493,7 +493,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const onKey = (e: KeyboardEvent) => {
         const on = e.target as Element;
         // From a row or a group's header End and Home are the app's: they move the focus (listKeys.ts).
-        if ((e.key === 'End' || e.key === 'Home') && on !== root && on !== document.body) return;
+        if ((e.key === 'End' || e.key === 'Home') && on !== root && (on !== document.body || now.open)) return;
         const end = e.key === 'End' || (e.metaKey && e.key === 'ArrowDown');
         const top = e.key === 'Home' || (e.metaKey && e.key === 'ArrowUp');
         const down = e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey);
