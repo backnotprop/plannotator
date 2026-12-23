@@ -258,9 +258,15 @@ const working: Keyframe[] = [
   { offset: 1, transform: 'rotate(360deg)' },
 ];
 
+/** On the mark and on the place that takes turns with it: rexMark.css names both, so a hold restyles only the parts that move. */
+function hold(mark: HTMLElement, off: boolean) {
+  mark.toggleAttribute('data-rx-off', off);
+  mark.closest('.ib-place')?.toggleAttribute('data-rx-off', off);
+}
+
 export function watchRexLoops(mark: HTMLElement, key: RexMarkKey, seed: { tempo: number; phase: number }) {
   if (key !== 'working' && !rexMarkWaits(key)) {
-    return watchMarkMotion(mark, off => mark.toggleAttribute('data-rx-off', off));
+    return watchMarkMotion(mark, off => hold(mark, off));
   }
   const layer = mark.querySelector<HTMLElement>('.ib-rxm-l:not([data-rx-out])')!;
   const animations: Animation[] = [];
@@ -303,7 +309,7 @@ export function watchRexLoops(mark: HTMLElement, key: RexMarkKey, seed: { tempo:
     }
   };
   const stop = watchMarkMotion(mark, off => {
-    mark.toggleAttribute('data-rx-off', off);
+    hold(mark, off);
     for (const a of animations) {
       if (off) a.pause();
       else a.play();

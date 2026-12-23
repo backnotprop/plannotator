@@ -61,8 +61,8 @@
 .ib-rxm-l[data-rx-pop="b"]:not([data-rx-arrive="now"]) { animation: rex-pop-b 900ms linear; }
 
 /* The place and the status take turns on the same corner. Hold both clocks while covered. */
-.ib-place[data-place-alt]:has(.ib-rxm[data-rx-off]) > :is(.ib-place-status, .ib-place-mark),
-.ib-rxm[data-rx-off] * { animation-play-state: paused !important; }
+.ib-place[data-rx-off] > .ib-place-status, .ib-place[data-rx-off] > .ib-place-mark,
+.ib-rxm[data-rx-off] .ib-rxm-l, .ib-rxm[data-rx-off] .ib-rxm-gb, .ib-rxm[data-rx-off] .ib-rxm-g { animation-play-state: paused !important; }
 
 /* Reduced motion: still marks at rest; working's arc rests at 60 degrees; a change simply swaps the mark. */
 @media (prefers-reduced-motion: reduce) {

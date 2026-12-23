@@ -401,6 +401,12 @@ test.if(hasDom)('a linked launch past the cap has one place on its faces, includ
   expect(host.querySelector('[data-place-alt]')).toBeNull();
   act(() => setInboxAgents(listed({ ...worker, boat: { machine: 'boat-1' }, rex_mark: { state: 'working' } })));
   expect(at(host, 'author')!.querySelector('[data-place-alt] .ib-place-status .ib-rxm')).toBeTruthy();
+  // Covered, the place's clock stops with its mark's (rexMark.css).
+  const place = at(host, 'author')!.querySelector('[data-place-alt]')!;
+  motion.coverAgentMarks(host, true);
+  expect(place.hasAttribute('data-rx-off')).toBe(true);
+  motion.coverAgentMarks(host, false);
+  expect(place.hasAttribute('data-rx-off')).toBe(false);
   act(() => setInboxAgents(listed(agent({}))));
   expect(host.querySelector('.ib-place')).toBeNull();
 });
