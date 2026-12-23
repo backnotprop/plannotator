@@ -72,7 +72,7 @@ for (const [size, viewport] of [['wide', { width: 1440, height: 900 }], ['phone'
         });
         await watchRow(page, id);
         await pane.locator('[data-reply-send]').click();
-        if (size === 'phone') await pane.getByRole('button', { name: 'Close the thread' }).click();
+        if (size === 'phone') await pane.getByRole('button', { name: 'Back to Inbox' }).tap();
         await expect.poll(() => answered, { timeout: 15_000 }).toBeGreaterThan(0);
         await page.waitForTimeout(HOLD_MS + 500);
         expect(heldReads).toBeGreaterThan(0);
