@@ -13,8 +13,9 @@
  * Inbox served (another origin's, an extension's, are dropped). Never words, titles, names, paths or ids; the server
  * checks each field again (packages/shared/inbox/debug-log.ts `cleanWindowRecord`).
  */
+import { inboxUrl } from './inboxUrl';
 import { debugLogOn, debugMemory, debugNote, openRoute, watchDebugRequests, type DebugRequestWatch } from './debugLog';
-import { DEBUG_SCRIPT, debugRouteLabel, INBOX_DEBUG_TOP } from '../shared/inbox/debug-log';
+import { DEBUG_SCRIPT, debugRouteLabel, INBOX_DEBUG_TOP, INBOX_DEBUG_PATH } from '../shared/inbox/debug-log';
 import { routeOf } from './app/route';
 import { shiftFields, startShifts } from './perfShifts';
 
@@ -268,8 +269,9 @@ function frameFields(start: number, end: number): Record<string, unknown> {
  */
 function readsBeforeWatch(from: number): Read[] {
   if (from >= watchedFrom) return [];
-  const ours = `${location.origin}/api/inbox/`;
-  const early = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((entry) => entry.startTime >= from && entry.startTime < watchedFrom && entry.name.startsWith(ours));
+  const ours = `${location.origin}${inboxUrl('/')}`;
+  const log = `${location.origin}${INBOX_DEBUG_PATH}`;
+  const early = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((entry) => entry.startTime >= from && entry.startTime < watchedFrom && entry.name.startsWith(ours) && entry.name !== log);
   return early.map((entry, at) => ({
     label: debugRouteLabel(new URL(entry.name).pathname),
     start: entry.startTime,
