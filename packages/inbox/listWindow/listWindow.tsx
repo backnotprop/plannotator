@@ -478,11 +478,20 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     },
     attach(root: HTMLElement) {
       windows.set(root, this);
-      const onScroll = () => {
+      const follow = () => {
         hear(root);
         // Also for a position a render heard before its event came.
         if (root.clientHeight) drawNow(root, 'scroll', LEAST);
         if (wants(root)) soon();
+      };
+      let again = 0;
+      const onScroll = () => {
+        follow();
+        // A wheel over a page key's glide: Chromium says one position and paints another, with no event for it.
+        again ||= requestAnimationFrame(() => {
+          again = 0;
+          if (scrolled(root)) follow();
+        });
       };
       // Heard on the touched element: once its row has left the page, the end of the touch reaches only it.
       const lift = (e: Event) => {
@@ -573,6 +582,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       watchLines();
       return () => {
         root.removeEventListener('scroll', onScroll);
+        cancelAnimationFrame(again);
         root.removeEventListener('touchstart', touch);
         root.removeEventListener('focusin', onFocus);
         root.removeEventListener('wheel', onWheel);

@@ -97,7 +97,7 @@ test.beforeAll(async ({ browser }) => {
   rememberInboxOf(scratch.PLANNOTATOR_DATA_DIR);
   world = { url: started.stdout.trim().replace(/\/+$/, ''), waiting, env, root };
   context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, reducedMotion: 'reduce' });
-  // Each frame from the first with rows: the rows drawn, the list's height, and whether the view shows a blank.
+  // Each frame from the first with rows, as it is painted: the rows drawn, the list's height, and whether the view shows a blank.
   await context.addInitScript(() => {
     const w = window as unknown as { __frames: unknown[] };
     w.__frames = [];
@@ -114,9 +114,14 @@ test.beforeAll(async ({ browser }) => {
         w.__frames.push({ rows, height: body.scrollHeight, open: !!link && !!body.querySelector(`.ib-group [data-row="${link}"]`), top: body.scrollTop, blank });
       }
       if (w.__frames.length > 900) w.__frames.shift();
-      requestAnimationFrame(look);
     };
-    requestAnimationFrame(look);
+    // The newest observer is the last to run before the paint, after every frame callback and the page's own observers.
+    const last = () => {
+      requestAnimationFrame(last);
+      const seen = new ResizeObserver(() => (seen.disconnect(), look()));
+      seen.observe(document.documentElement);
+    };
+    requestAnimationFrame(last);
   });
   page = await context.newPage();
 });
