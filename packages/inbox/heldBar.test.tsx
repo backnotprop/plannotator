@@ -267,6 +267,8 @@ test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no 
   const el = render({ sections: ROWS });
   const body = el.querySelector<HTMLElement>('.ib-lbody')!;
   const box = layOut(body);
+  // Drawn once more now that the page has sizes, as a browser's first draw does.
+  act(() => draw({ sections: ROWS.map((s) => ({ ...s, threads: [...s.threads] })) }));
   body.scrollTop = 300;
   const before = placeOf(el, 't5');
   act(() => draw({ sections: ROWS, here: REPLY, onShowAll: () => {} }));
