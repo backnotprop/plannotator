@@ -398,7 +398,12 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     const noon = pane.locator('label[data-question-option]', { hasText: 'At noon' });
     const reply = page.getByRole('textbox', { name: 'Reply to Claude Code' });
     const openReply = async () => {
-      if (!(await reply.isVisible())) await pane.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+      const button = pane.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true });
+      // A saved draft opens the field by itself, a moment after the thread is drawn.
+      await expect(async () => {
+        if (!(await reply.isVisible())) await button.click({ timeout: 500 });
+        await expect(reply).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
     };
     await expect(noon).toBeVisible({ timeout: 20_000 });
     await openReply();
