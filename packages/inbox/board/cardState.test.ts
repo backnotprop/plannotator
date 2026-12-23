@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxAgent, InboxAgentsGroup, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
 import { InboxStore } from '../../shared/inbox/store';
-import { cardAgents, cardHolder, cardState } from './cardState';
+import { cardAgents, cardHolder, cardState, stateRank } from './cardState';
 
 const NOW = Date.parse('2026-12-20T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -35,6 +35,11 @@ test('given and not picked up, picked up, asking, ended', () => {
   expect(state(card({ said: 'Halfway' }), [group([agent()])], { row: { section: 'waiting', latest_preview: 'Which month?' } as never })).toBe('needs');
   expect(state(card({ said: 'Halfway' }), [group([agent({ state: 'ended' })])])).toBe('ended');
   expect(state(card({ said: 'Halfway' }), [group([])])).toBe('ended');
+});
+
+test('In progress: what waits on the person, then stopped, then no agent; an ended one keeps its place', () => {
+  const rank = [{ kind: 'needs', text: 'x', thread: null }, { kind: 'unsent', why: null }, { kind: 'stopped', name: 'Codex', you: true }, { kind: 'none' }, { kind: 'ended', at: null }, { kind: 'working', atWork: true, resting: false }].map((one) => stateRank(one as Parameters<typeof stateRank>[0]));
+  expect(rank).toEqual([0, 0, 1, 2, 3, 3]);
 });
 
 /** The person pressed Stop on the session the Inbox runs for it: listed idle, since a reply starts it again. */

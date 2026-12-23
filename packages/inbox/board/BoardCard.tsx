@@ -5,7 +5,7 @@ import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
 import { ProjectTipText, isTextCut } from '../components/Tip';
-import { agentHasIt, cardHolder, hasStopped, stateWords, type CardState } from './cardState';
+import { AGENT_ENDED, agentHasIt, cardHolder, endedWithWord, spokenState, stateWords, type CardState } from './cardState';
 import { RefMark, markLabel } from './RefMark';
 import { PriorityMark } from './PriorityMark';
 import { cardPick, type CardPicks } from './cardPick';
@@ -60,7 +60,7 @@ export function cardFacts(card: InboxCardWire, common: CardCommon, project: stri
   const unread = cardShowsUnread(card, boardLookOf(card, common.visitLook, common.machineLooks), common.handled);
   const state = common.stateOf(card);
   const mark = common.markOf(card);
-  const label = cardLabel(card, unread, common.now, project, state && stateWords(state, card.said), column) + (mark ? `. ${markLabel(mark)}` : '');
+  const label = cardLabel(card, unread, common.now, project, state && spokenState(state, card.said), column) + (mark ? `. ${markLabel(mark)}` : '');
   return { unread, state, mark, label };
 }
 
@@ -86,13 +86,13 @@ export function CardMeta({ card, state, mark, now, priority = true }: { card: In
   );
 }
 
-const STATE_ICON = { giving: 'clock', waiting: 'clock', unsent: 'warn', ended: 'warn', stopped: 'stop' } as const;
+const STATE_ICON = { giving: 'clock', waiting: 'clock', unsent: 'warn', stopped: 'stop' } as const;
 
 /** The sign before a state's words: a dot while an agent works on it, else what it waits for. */
 export function StateSign({ state }: { state: CardState }) {
   if (state.kind === 'needs') return null;
-  if (state.kind === 'working' || state.kind === 'none') return <span className="ib-cst-dot" data-dot={state.kind === 'none' ? 'none' : state.resting ? 'resting' : 'working'} aria-hidden="true" />;
-  return <Icon name={STATE_ICON[state.kind]} size={13} className={state.kind === 'unsent' || state.kind === 'ended' ? 'ib-cst-warn' : undefined} />;
+  if (state.kind === 'working' || state.kind === 'none' || state.kind === 'ended') return <span className="ib-cst-dot" data-dot={state.kind === 'none' ? 'none' : state.kind === 'working' && state.atWork ? 'working' : 'resting'} aria-hidden="true" />;
+  return <Icon name={STATE_ICON[state.kind]} size={13} className={state.kind === 'unsent' ? 'ib-cst-warn' : undefined} />;
 }
 
 export function CardStateLine({ card, state, common }: { card: InboxCardWire; state: CardState; common: CardCommon }) {
@@ -116,13 +116,22 @@ export function CardStateLine({ card, state, common }: { card: InboxCardWire; st
     );
   }
   const words = stateWords(state, card.said);
+  const ended = endedWithWord(state, card.said);
   return (
     <span className="ib-bc-line ib-cst" dir="auto" data-card-state={state.kind}>
-      <StateSign state={state} />
+      {ended ? (
+        <RowTip lazy content={AGENT_ENDED}>
+          <span className="ib-cst-sign" role="img" aria-label={AGENT_ENDED}>
+            <StateSign state={state} />
+          </span>
+        </RowTip>
+      ) : (
+        <StateSign state={state} />
+      )}
       <RowTip lazy content={words} cut>
         <span className="ib-cst-t">{words}</span>
       </RowTip>
-      {(hasStopped(state) || state.kind === 'none') && (
+      {(state.kind === 'stopped' || state.kind === 'none' || (state.kind === 'ended' && !ended)) && (
         <button type="button" className="ib-cst-do" data-card-give-to="" aria-label={`Give “${card.title}” to an agent`} onClick={() => common.onGive(card)}>
           Give to…
         </button>

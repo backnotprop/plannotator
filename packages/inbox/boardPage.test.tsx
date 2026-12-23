@@ -479,38 +479,66 @@ test.if(hasDom)('"Needs you": a card before In review whose thread waits on the 
 const HERE = { id: 'ibx_here', name: 'Here', self: true, state: 'online', since: OLD, reason: null, version: null, address: null, both_ways: true };
 const LAUNCH = { id: 'lch_1', thread_id: 'msg_1', started: true, run: null, scratch: null };
 const TAKEN = { column: 'in_progress', agent: CODEX, sent: { at: OLD, to: CODEX, thread_id: 'msg_1' }, threads: ['msg_1'], picked_up: true } as Partial<InboxCardWire>;
-const ONE_COMPUTER: [string, Partial<InboxCardWire>, object | null, string | null][] = [
-  ['not picked up', { ...TAKEN, picked_up: false }, { state: 'idle' }, 'Not picked up yet'],
-  ['working', TAKEN, { state: 'working', launch: { ...LAUNCH, run: 'working' } }, 'Picked up'],
-  ['resting', { ...TAKEN, said: 'Halfway' }, { state: 'idle', launch: LAUNCH }, 'Halfway'],
-  ['idle after a restart', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped' } }, 'Picked up'],
-  ['stopped by the person', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'you' } }, 'You stopped Codex'],
-  ['stopped by another', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'other' } }, 'Codex stopped'],
-  ['ended', TAKEN, { state: 'ended' }, 'Its agent ended'],
-  ['gone from the list', TAKEN, null, 'Its agent ended'],
-  ['could not be sent', { ...TAKEN, sent: null, column: 'todo', unsent: { why: null } } as never, { state: 'idle' }, 'Could not be sent'],
-  ['no agent', { column: 'in_progress', agent: null, created_by: PERSON }, null, 'No agent'],
-  ['asks, its agent gone', { ...TAKEN, column: 'in_review', you: 'Merge it' }, null, 'Needs you: Merge it'],
-  ['done, its agent gone', { ...TAKEN, column: 'done', moved_at: new Date().toISOString() }, null, null],
+const LIVE = { state: 'idle', launch: LAUNCH };
+const WORKS = { state: 'working', launch: { ...LAUNCH, run: 'working' } };
+/** The card's line, its sign, whether Give to… stands on it, and how many cards count as working. */
+const ONE_COMPUTER: [string, Partial<InboxCardWire>, object | null, [string | null, string | null, boolean, number]][] = [
+  ['not picked up', { ...TAKEN, picked_up: false }, LIVE, ['Not picked up yet', null, false, 0]],
+  ['working', TAKEN, WORKS, ['Picked up', 'working', false, 1]],
+  ['its turn over', { ...TAKEN, said: 'Halfway' }, LIVE, ['Halfway', 'resting', false, 0]],
+  ['a session that reports no turns', TAKEN, { state: 'idle', turns_unknown: true }, ['Picked up', 'resting', false, 0]],
+  ['idle after a restart', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped' } }, ['Picked up', 'resting', false, 0]],
+  ['stopped by the person', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'you' } }, ['You stopped Codex', null, true, 0]],
+  ['stopped by another', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'other' } }, ['Codex stopped', null, true, 0]],
+  ['ended, no word', TAKEN, { state: 'ended' }, ['Its agent ended', 'resting', true, 0]],
+  ['ended after its last word', { ...TAKEN, said: 'Merged' }, null, ['Merged', 'resting', false, 0]],
+  ['could not be sent', { ...TAKEN, sent: null, column: 'todo', unsent: { why: null } } as never, LIVE, ['Could not be sent', null, false, 0]],
+  ['no agent', { column: 'in_progress', agent: null, created_by: PERSON }, null, ['No agent', 'none', true, 0]],
+  ['asks, its agent gone', { ...TAKEN, column: 'in_review', you: 'Merge it' }, null, ['Needs you: Merge it', null, false, 0]],
+  ['done, its agent gone', { ...TAKEN, column: 'done', said: 'Shipped', moved_at: new Date().toISOString() }, null, [null, null, false, 0]],
 ];
-for (const [name, over, agent, words] of ONE_COMPUTER) {
+const listed = (agent: object | null) => {
+  const agents = agent ? [{ id: 'lch_1', session: 'ses_codex', host: 'codex', waiting: 0, live: true, ...agent }] : [];
+  act(() => setInboxAgentsRead({ agents: [{ machine: HERE.id, total: agents.length, ended_today: 0, agents }] } as unknown as Parameters<typeof setInboxAgentsRead>[0]));
+};
+const onOneComputer = (cards: InboxCardWire[], view: BoardPageProps['view'] = 'lanes') =>
+  draw({ view, machines: machinesModel([HERE] as unknown as Parameters<typeof machinesModel>[0]), model: { serverSession: 's', cursor: 1, cards, dropped_unseen: 0, seen_seq: LOOK } });
+const standing = () => {
+  const el = document.querySelector('.ib-bcard')!;
+  return [el.querySelector('.ib-bc-line')?.querySelector('.ib-cst-t')?.textContent ?? el.querySelector('.ib-bc-line')?.textContent ?? null, el.querySelector<HTMLElement>('.ib-cst-dot')?.dataset.dot ?? null, !!el.querySelector('[data-card-give-to]'), Number(document.querySelector<HTMLElement>('[data-lane-working]')?.dataset.laneWorking ?? 0)];
+};
+for (const [name, over, agent, shows] of ONE_COMPUTER) {
   test.skipIf(!hasDom)(`no computer linked: ${name}`, () => {
     scriptFetch();
-    const agents = agent ? [{ id: 'lch_1', session: 'ses_codex', host: 'codex', waiting: 0, live: true, ...agent }] : [];
-    act(() => setInboxAgentsRead({ agents: [{ machine: HERE.id, total: agents.length, ended_today: 0, agents }] } as unknown as Parameters<typeof setInboxAgentsRead>[0]));
+    listed(agent);
     try {
-      draw({
-        machines: machinesModel([HERE] as unknown as Parameters<typeof machinesModel>[0]),
-        model: { serverSession: 's', cursor: 1, cards: [card('crd_1', over)], dropped_unseen: 0, seen_seq: LOOK },
-      });
-      const shown = document.querySelector('.ib-bcard')!.textContent!;
-      if (words) expect(shown).toContain(words);
-      else expect(shown).not.toMatch(/ended|stopped|Needs you|No agent/);
+      onOneComputer([card('crd_1', over)]);
+      expect(standing()).toEqual(shows);
     } finally {
       act(() => setInboxAgents(null));
     }
   });
 }
+
+test.skipIf(!hasDom)('an ended agent: its card keeps its icon, its dot and its name say it ended, and it is itself again once the agent is back', () => {
+  scriptFetch();
+  listed(WORKS);
+  try {
+    onOneComputer([card('crd_1', { ...TAKEN, said: 'Merged' })]);
+    const name = () => document.querySelector('.ib-bcard [data-card-open]')!.getAttribute('aria-label')!;
+    const sign = () => document.querySelector('.ib-bcard [role="img"][aria-label="Its agent ended"]');
+    expect([standing(), !!sign()]).toEqual([['Merged', 'working', false, 1], false]);
+    listed(null);
+    expect([standing(), !!sign()]).toEqual([['Merged', 'resting', false, 0], true]);
+    expect(name()).toContain('Merged. Its agent ended');
+    expect(document.querySelector('.ib-bcard .ib-bc-who')).not.toBeNull();
+    listed(WORKS);
+    expect([standing(), !!sign()]).toEqual([['Merged', 'working', false, 1], false]);
+    expect(name()).not.toContain('ended');
+  } finally {
+    act(() => setInboxAgents(null));
+  }
+});
 
 /** An IntersectionObserver that sees every card it is given (happy-dom never scrolls). */
 function seeEveryCard() {

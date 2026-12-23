@@ -10,14 +10,15 @@ type RowOf = (threadId: string) => InboxListRow | null | undefined;
  * - `giving`: on its way to one. `unsent`: it never got there, so the card is in its column again.
  * - `waiting`: given, not picked up. `needs`: the person's turn. `ended`: its agent went before it was done.
  * - `stopped`: its session was stopped (`you`: by the person); a reply starts it again.
- * - `working`: an agent has it; `resting` while its turn is over (or its computer sleeps). `none`: In progress, no agent.
+ * - `working`: an agent has it; `atWork` while its list says it works now, `resting` once its turn is known to be over
+ *   (or its computer sleeps): neither for a session that reports no turns. `none`: In progress, no agent.
  */
 export type CardState =
   | { kind: 'giving' }
   | { kind: 'unsent'; why: string | null }
   | { kind: 'waiting' }
   | { kind: 'needs'; text: string; thread: string | null }
-  | { kind: 'working'; resting: boolean }
+  | { kind: 'working'; atWork: boolean; resting: boolean }
   | { kind: 'ended'; at: string | null }
   | { kind: 'stopped'; name: string; you: boolean }
   | { kind: 'none' };
@@ -94,17 +95,17 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   if (agent === 'ended' && !facts.asleep) return card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null;
   if (agent && agent !== 'ended' && agent.launch?.stopped) return card.column === 'in_progress' ? { kind: 'stopped', name: inboxAgentName(card.agent!), you: agent.launch.stopped === 'you' } : null;
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
-  return { kind: 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
+  return { kind: 'working', atWork: !facts.asleep && !!agent && agent !== 'ended' && agent.state === 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
 }
 
 /** Nobody works on it any more, though it was not done. */
 export const hasStopped = (state: CardState | null): state is Extract<CardState, { kind: 'ended' | 'stopped' }> => state?.kind === 'ended' || state?.kind === 'stopped';
 
-/** In progress puts first the cards that wait on the person: no agent has them, then an agent asks. */
-export const stateRank = (state: CardState | null): number => (hasStopped(state) ? 0 : state?.kind === 'none' ? 1 : state?.kind === 'needs' ? 2 : 3);
+/** In progress puts first the cards that wait on the person, then the ones someone stopped, then those with no agent. */
+export const stateRank = (state: CardState | null): number => (state?.kind === 'needs' || state?.kind === 'unsent' ? 0 : state?.kind === 'stopped' ? 1 : state?.kind === 'none' ? 2 : 3);
 
 export const agentHasIt = (state: CardState | null, column: InboxCardColumn): boolean =>
-  column === 'in_review' || column === 'done' || state?.kind === 'waiting' || state?.kind === 'needs' || state?.kind === 'working';
+  column === 'in_review' || column === 'done' || state?.kind === 'waiting' || state?.kind === 'needs' || state?.kind === 'working' || state?.kind === 'ended';
 
 /** Its launch, when the Inbox can stop it. */
 export function stoppable(agent: InboxAgent | 'ended' | null): string | null {
@@ -112,7 +113,12 @@ export function stoppable(agent: InboxAgent | 'ended' | null): string | null {
   return launch && inboxLaunchStops(launch.started === true, launch.run ?? null, !!launch.rex, launch.t3 === true || launch.orca === true, launch.turn_error === true) ? launch.id : null;
 }
 
-/** The state in words, for a card's spoken name and its line. */
+export const AGENT_ENDED = 'Its agent ended';
+
+/** Its agent ended after a last word: the word stays the card's line, and its dot says the rest. */
+export const endedWithWord = (state: CardState, said: string | null): boolean => state.kind === 'ended' && !!said;
+
+/** The state in words, for a card's line. */
 export function stateWords(state: CardState, said: string | null): string {
   switch (state.kind) {
     case 'giving':
@@ -126,10 +132,13 @@ export function stateWords(state: CardState, said: string | null): string {
     case 'working':
       return said ?? 'Picked up';
     case 'ended':
-      return 'Its agent ended';
+      return said ?? AGENT_ENDED;
     case 'stopped':
       return state.you ? `You stopped ${state.name}` : `${state.name} stopped`;
     case 'none':
       return 'No agent';
   }
 }
+
+/** The same for a card's spoken name. */
+export const spokenState = (state: CardState, said: string | null): string => (endedWithWord(state, said) ? `${said}. ${AGENT_ENDED}` : stateWords(state, said));
