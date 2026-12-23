@@ -13,6 +13,7 @@
  *   same release): the open thread's look is recorded again, the agent's next
  *   message shows, a draft saves and a reply is sent, with no reload and
  *   nothing said about it.
+ * - A reply sent before the page has taken the restarted Inbox is refused, then goes by itself, once.
  * - The Inbox that comes back runs on a copy of the data folder (what a
  *   restore from a backup, or another Inbox taking the port, looks like): the
  *   page writes nothing into it. With nothing unsaved it reloads onto the copy
@@ -134,6 +135,41 @@ test('the same Inbox restarts under an open page: the look, a draft and a reply 
   await expect(pane(page).locator('[data-message-id]').getByText(words)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(REFUSED)).toHaveCount(0);
   expect(loads).toBe(0);
+});
+
+test('a reply sent while the page still reads the restarted Inbox goes by itself, once, also with Send pressed again meanwhile', async ({ page }) => {
+  test.setTimeout(120_000);
+  const threadId = await agentStarts('Retry window for the rollout');
+  await openThread(page, threadId, 'Retry window for the rollout');
+  const words = `Keep it at 25% (${Date.now()}).`;
+  await page.locator('[data-reply-button]').click();
+  await page.keyboard.type(words);
+  await posted(page, /\/draft$/, 200);
+
+  // The page's own catch-up, held: until it ends the page's writes carry the old run's session.
+  let letGo = () => {};
+  const gate = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route('**/api/inbox/drafts', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const catchingUp = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/inbox/drafts', { timeout: 30_000 });
+  expect(start(['inbox', 'restart'])).toBe(world.inbox);
+  await catchingUp;
+
+  const refused = posted(page, /\/reply$/, 409);
+  const send = posted(page, /\/reply$/, 200);
+  await page.locator('[data-reply-send]').last().click();
+  await refused;
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.locator('[data-reply-send]').last().click({ force: true, timeout: 1_000 }).catch(() => {});
+  letGo();
+  await send;
+  await expect(pane(page).locator('[data-message-id]').getByText(words)).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.getByText(REFUSED)).toHaveCount(0);
+  await page.waitForTimeout(1_500);
+  const stored = (await (await page.request.get(`${world.inbox}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { body: string }[] } };
+  expect(stored.thread.messages.filter((message) => message.body.includes(words))).toHaveLength(1);
 });
 
 /** Start the stopped Inbox on a copy of its data folder: the same files in another folder at the same path, what a restore from a backup leaves. */

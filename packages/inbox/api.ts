@@ -71,7 +71,7 @@ import type {
   InboxVoiceSettings,
   InboxVoiceStatus,
 } from '@plannotator/core/inbox-types';
-import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
+import { takenAfterRefusal } from './sessionAdopt'; import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxPickBody } from '@plannotator/core/inbox-answers';
 import { inboxSectionsAsOf } from '@plannotator/core/inbox-snooze';
@@ -865,12 +865,12 @@ export { get as apiGet, post as apiPost, waitPageSessionOn };
  * `keepalive`: the request outlives the page (a save made as the page hides or goes). The answer is read as ever when
  * the page stays. The fetch starts before this function first waits, so a caller in a `pagehide` handler gets it out.
  */
-export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch'; about?: string } = {}): Promise<T> {
+export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch'; about?: string; again?: boolean } = {}): Promise<T> {
   refuseContested(path); if (pageSession === null && !init.keepalive && pageSessionRead()) await pageSessionRead(); // a press before the first list read waits for the page session (a keepalive save goes at once)
   const machine = forwardedTo(path);
   // A write to another machine is keyed end to end (rule 1): the window's own key, or one made for it here.
   const sent = machine && typeof body.idempotency_key !== 'string' ? { ...body, idempotency_key: newUuid() } : body;
-  const text = JSON.stringify(pageSession ? { ...sent, serverSession: pageSession } : sent);
+  const session = pageSession, text = JSON.stringify(session ? { ...sent, serverSession: session } : sent);
   const zipped = init.gzip && !machine ? await gzipped(text) : null;
   const response = await settingsSave(path, () => fetchFor(init.within)(path, {
     method: 'POST',
@@ -878,7 +878,7 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
     body: zipped ?? text,
     ...(init.keepalive && (zipped ? zipped.byteLength : new TextEncoder().encode(text).length) <= KEEPALIVE_BODY_MAX ? { keepalive: true } : {}), // the bytes sent count (compressed, when it is)
   }), sent);
-  if (machine && (await localInstead(response))) return post<T>(localRoute(path), body, init);
+  if (init.within && !init.again && !init.about && typeof body.idempotency_key === 'string' && (await takenAfterRefusal(response, session))) return post<T>(path, body, { ...init, again: true }); if (machine && (await localInstead(response))) return post<T>(localRoute(path), body, init); // a keyed send refused only for the Inbox's restart goes once more (sessionAdopt.ts)
   if (machine && response.status === 202) {
     const held = (await response.clone().json().catch(() => ({}))) as { outbox?: OutboxView; machine?: MachineView | null };
     if (held.outbox) {
