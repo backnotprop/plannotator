@@ -337,7 +337,7 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
  * Claude Code's own words for a limit of the person's plan (code.claude.com/docs/en/errors.md). Its `rate_limit` alone
  * does not say so: a server slowdown has it too, and a spend limit or fast mode's has no reset to use.
  */
-const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
+export const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
 
 /**
  * How the last turn in a transcript's end ended: the error Claude Code wrote down for it, or null (it ended well,

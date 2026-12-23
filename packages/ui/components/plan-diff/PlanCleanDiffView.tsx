@@ -35,6 +35,8 @@ import { getImageSrc } from "../ImageThumbnail";
 import { isMermaidLanguage } from "../diagramLanguages";
 import { useLocalLinkMatch, useLocalLinkResolver } from "../LocalLinkContext";
 import { useHighlightCopy } from "../../utils/highlightCopy";
+import { inlineScan } from "../../utils/inlineScan";
+import { splitLinkDestination } from "../../utils/linkDestination";
 
 /**
  * Which version a rendered chunk comes from: 'old' for a removed block and
@@ -1137,6 +1139,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
   const resolveLocalLink = useLocalLinkResolver();
   const matchLocalLink = useLocalLinkMatch();
   const parts: React.ReactNode[] = [];
+  const scan = inlineScan(text);
   let remaining = text;
   let key = 0;
   let previousChar = "";
@@ -1184,8 +1187,10 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       continue;
     }
 
-    // Italic: *text* or _text_ (avoid intraword underscores)
-    match = remaining.match(/^\*([\s\S]+?)\*/);
+    // Italic: *text* or _text_ (avoid intraword underscores). Asterisks pair
+    // as in the plan (opening before a non-space, closing after one, never in
+    // a code span), so globs (`build/*`) and products (`a * b`) stay literal.
+    match = scan.asteriskItalic(text.length - remaining.length);
     if (match) {
       parts.push(<em key={key++}><InlineMarkdown text={match[1]} /></em>);
       remaining = remaining.slice(match[0].length);
@@ -1222,17 +1227,18 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
     // (a placeholder for `unavailable`), then the image URL seam.
     match = remaining.match(/^!\[([^\]]*)\]\(([^)]+)\)/);
     if (match) {
-      const resolvedImage = resolveImage?.(match[2]) ?? null;
+      const { url, title } = splitLinkDestination(match[2]);
+      const resolvedImage = resolveImage?.(url) ?? null;
       const src = resolvedImage?.kind === "src" ? resolvedImage.src
-        : /^(https?:\/\/|data:|blob:)/i.test(match[2]) ? match[2]
-        : getImageSrc(match[2], imageBaseDir);
+        : /^(https?:\/\/|data:|blob:)/i.test(url) ? url
+        : getImageSrc(url, imageBaseDir);
       parts.push(
         resolvedImage?.kind === "unavailable" ? (
           <span key={key++} className={UNAVAILABLE_IMAGE_CLASS} title={resolvedImage.title} data-image-unavailable="">
             {match[1] || "Image"}
           </span>
         ) : (
-          <img key={key++} src={src} alt={match[1]} width={resolvedImage?.width} className="max-w-full rounded my-2" loading="lazy" />
+          <img key={key++} src={src} alt={match[1]} title={title} width={resolvedImage?.width} className="max-w-full rounded my-2" loading="lazy" />
         ),
       );
       remaining = remaining.slice(match[0].length);
@@ -1241,7 +1247,8 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
     }
 
     match = remaining.match(/^\[([^\]]+)\]\(([^)]+)\)/);
-    const localLink = match && resolveLocalLink && matchLocalLink(match[2]) ? resolveLocalLink(match[2]) : null;
+    const { url: linkUrl, title: linkTitle } = splitLinkDestination(match?.[2] ?? "");
+    const localLink = match && resolveLocalLink && matchLocalLink(linkUrl) ? resolveLocalLink(linkUrl) : null;
     if (match && localLink) {
       // A host's answer for this link: inert text with its tooltip, or a link
       // whose click the host handles (the browser never follows it).
@@ -1263,7 +1270,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       } else {
         const link = (
           <a
-            href={localLink.href ?? match[2]}
+            href={localLink.href ?? linkUrl}
             title={localLink.wrap ? undefined : localLink.title}
             onClick={(event) => {
               event.preventDefault();
@@ -1286,7 +1293,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       // showing up as literal HTML tag text. Sanitize the href: dangerous
       // schemes (javascript:, data:, vbscript:, file:) are rendered as
       // plain text instead of a live anchor to block XSS via plan content.
-      const safeHref = sanitizeLinkUrl(match[2]);
+      const safeHref = sanitizeLinkUrl(linkUrl);
       if (safeHref === null) {
         parts.push(
           <span key={key++}>
@@ -1300,6 +1307,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
+            title={linkTitle}
             className="text-primary underline underline-offset-2 hover:text-primary/80"
           >
             <InlineMarkdown text={match[1]} />

@@ -23,6 +23,7 @@ import { plainTextLinkSpans, usePlainTextLinkers } from "../utils/refCardProvide
 import { proseRefLinkProps } from "../utils/refCardClick";
 import { autolinkMayFollow, autolinkRunningPast, emailMayFollow, findWwwAutolinks, matchEmailAutolink, matchHtmlEntity, matchWwwAutolink, wwwAutolinkHref } from "../utils/inlineAutolinks";
 import { FOOTNOTE_REF_RE, footnoteKey } from "../utils/footnotes";
+import { splitLinkDestination } from "../utils/linkDestination";
 import { FootnoteRef, useFootnoteScope } from "./footnotes/footnoteScope";
 
 export interface DocPreviewResult {
@@ -1110,8 +1111,11 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // Italic: *text* or _text_ (avoid intraword underscores)
-    match = remaining.match(/^\*([\s\S]+?)\*/);
+    // Italic: *text* or _text_ (avoid intraword underscores). As on GitHub, a
+    // `*` opens only before a non-space and closes only after one, and never
+    // inside a code span, so globs (`*.log and *.tmp`) and products (`a * b`)
+    // stay literal. Bold above keeps its looser pairing, so `** Note:**` stays bold.
+    match = scan.asteriskItalic(at);
     if (match) {
       parts.push(
         <em key={key++}>
@@ -1399,7 +1403,7 @@ export const InlineMarkdown: React.FC<{
     match = scan.image(at);
     if (match) {
       const alt = match[1];
-      const src = match[2];
+      const { url: src, title: imageTitle } = splitLinkDestination(match[2]);
       // A host's resolver (RenderedMarkdown `resolveImage`) decides first;
       // null from it, or no resolver, keeps the default resolution.
       const resolvedImage = resolveImage ? resolveImage(src) : null;
@@ -1440,6 +1444,7 @@ export const InlineMarkdown: React.FC<{
             key={key++}
             src={imgSrc}
             alt={alt}
+            title={imageTitle}
             data-image-src={src}
             className="max-w-full rounded my-2 cursor-zoom-in"
             loading="lazy"
@@ -1476,12 +1481,13 @@ export const InlineMarkdown: React.FC<{
       const found = scan.link(at);
       if (!found) return null;
       const linkText = text.slice(at + 1, found.textEnd);
-      const linkUrl = text.slice(found.textEnd + 2, found.urlEnd);
+      // `[x](url "title")`: the title is not part of the url.
+      const { url: linkUrl, title: linkTitle } = splitLinkDestination(text.slice(found.textEnd + 2, found.urlEnd));
       if (!linkText || !linkUrl) return null;
-      return { linkText, linkUrl, consumed: found.urlEnd + 1 - at };
+      return { linkText, linkUrl, linkTitle, consumed: found.urlEnd + 1 - at };
     })();
     if (linkParsed) {
-      const { linkText, linkUrl, consumed } = linkParsed;
+      const { linkText, linkUrl, linkTitle, consumed } = linkParsed;
       // Its label is markdown too (`` [`README.md`](…) ``), drawn without links.
       const label = <InlineMarkdown text={linkText} linkLabel imageBaseDir={imageBaseDir} githubRepo={githubRepo} repoHost={repoHost} />;
       const safeLinkUrl = sanitizeLinkUrl(linkUrl);
@@ -1639,6 +1645,7 @@ export const InlineMarkdown: React.FC<{
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary underline underline-offset-2 hover:text-primary/80"
+            title={linkTitle}
           >
             {label}
           </a>,

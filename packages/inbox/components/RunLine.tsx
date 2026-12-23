@@ -6,7 +6,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
 import { useWaitingAgents } from '../planRecovery';
-import { ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
+import { ThreadBoatLimit, ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
@@ -497,7 +497,7 @@ function AgentRunLine({
 
   return (
     <div className="ib-run" data-work-in-foot={inFoot ? '' : undefined} data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
-      {!((paused || run.turn_error) && run.usage_limit) && <span className="ib-run-main">
+      {!((paused || run.turn_error) && (run.usage_limit || run.usage_limit_boat)) && <span className="ib-run-main">
         {icon === 'spin' ? (run.state !== 'working' && !coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
@@ -540,6 +540,8 @@ function AgentRunLine({
       </span>}
       {(paused || run.turn_error) && run.usage_limit === 'codex' ? (
         <ThreadLimitReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} tryAgain={paused || run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
+      ) : (paused || run.turn_error) && run.usage_limit_boat ? (
+        <ThreadBoatLimit returnTime={run.limit_wait?.resets_at} beside={actions} />
       ) : (paused || run.turn_error) && run.usage_limit === 'claude-code' ? (
         <ThreadClaudeReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} beside={actions} />
       ) : (

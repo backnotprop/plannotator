@@ -23,7 +23,7 @@ let watcher: ((path: string, inFlight: number) => DebugRequestWatch | null) | nu
 
 /** A stand-in for the browser's PerformanceObserver: the test hands it entries. */
 class FakeObserver {
-  static supportedEntryTypes = ['long-animation-frame', 'longtask', 'measure'];
+  static supportedEntryTypes = ['long-animation-frame', 'longtask', 'measure', 'layout-shift'];
   static live = new Set<FakeObserver>();
   static made = 0;
   type: string | undefined;
@@ -61,6 +61,7 @@ if (hasDom) {
       watcher = next;
       return () => void (watcher === next && (watcher = null));
     },
+    whenDebugLogStarts: () => {},
     whenDebugLogStops: (listener: () => void) => {
       stops.add(listener);
       return () => void stops.delete(listener);
@@ -91,7 +92,17 @@ const drawn = async () => {
   for (let i = 0; i < 5; i++) await wait(30);
 };
 const frameObserver = () => [...FakeObserver.live].find((o) => o.type === 'long-animation-frame');
+const shiftObserver = () => [...FakeObserver.live].find((o) => o.type === 'layout-shift')!;
 const ORIGIN = () => window.location.origin;
+/** A layout shift as Chrome reports it: each node moved `px` down. */
+const shift = (startTime: number, moved: [Node | null, number][], hadRecentInput = false) =>
+  ({
+    entryType: 'layout-shift',
+    startTime,
+    value: 0.05,
+    hadRecentInput,
+    sources: moved.map(([node, px]) => ({ node, previousRect: { x: 0, y: 10, width: 50, height: 20 }, currentRect: { x: 0, y: 10 + px, width: 50, height: 20 } })),
+  }) as unknown as PerformanceEntry;
 /** A long animation frame as Chrome reports it. */
 const loaf = (startTime: number, duration: number, scripts: { url: string; fn: string; ms: number; invoker?: string }[] = []) =>
   ({
@@ -175,6 +186,32 @@ test.skipIf(!hasDom)('a slow refresh after a record writes one line with its pha
   expect(JSON.stringify(kept).length).toBeLessThan(1500);
 });
 
+test.skipIf(!hasDom)("first-list has the reads the page's head started, and list-back its own from the route's change", async () => {
+  debugOn = true;
+  page('plain');
+  const real = performance.getEntriesByType;
+  const early = { name: `${ORIGIN()}/api/inbox/threads?since=`, startTime: 1, responseStart: 11, responseEnd: 21, decodedBodySize: 204_800 };
+  performance.getEntriesByType = ((type: string) => (type === 'resource' ? [early] : [])) as unknown as typeof real;
+  try {
+    marks.perfOn();
+    await wait(110);
+    marks.perfFirstList([{ threads: [1, 2] }]);
+    await drawn();
+    window.dispatchEvent(new Event('hashchange'));
+    const read = watcher!('/api/inbox/drafts', 0)!;
+    read.end(2048);
+    await wait(130);
+    marks.perfListBack();
+    await drawn();
+  } finally {
+    performance.getEntriesByType = real;
+  }
+  const [first, back] = lines('slow_ui').map((line) => line.fields);
+  expect(first).toMatchObject({ what: 'first-list', n: 2, wait: 1, net: 20, nreads: 1, kb: 200, reads: [{ r: 'threads', ms: 20, ttfb: 10, b: 204_800 }] });
+  expect(back).toMatchObject({ what: 'list-back', nreads: 1, kb: 2, reads: [{ r: 'drafts', b: 2048 }] });
+  for (const line of [first!, back!]) for (const key of ['land', 'render', 'paint']) expect(typeof line[key]).toBe('number');
+});
+
 test.skipIf(!hasDom)('a breakdown that throws still writes the plain slow_ui line', async () => {
   debugOn = true;
   marks.perfOn();
@@ -212,9 +249,24 @@ test.skipIf(!hasDom)('a long frame writes a stall line, at most one per 5 s, and
   observer.hear([loaf(t + 1500, 300)]);
   observer.hear([loaf(t + 4000, 900)]);
   expect(lines('stall').length).toBe(1);
-  expect(lines('stall')[0]!.fields).toMatchObject({ ms: 260, fns: [{ f: 'commitRoot', k: 'user-callback', ms: 200, pos: 1234 }] });
+  expect(lines('stall')[0]!.fields).toMatchObject({ ms: 260, fns: [{ f: 'commitRoot', k: 'user-callback', file: 'index.js', ms: 200, pos: 1234 }] });
   observer.hear([loaf(t + 6000, 250)]);
   expect(lines('stall').length).toBe(2);
+});
+
+test.skipIf(!hasDom)('shifts close together are one line; past 20 lines in a minute they are only counted, and the next line says how many', () => {
+  debugOn = true;
+  marks.perfOn();
+  page('plain');
+  const row = document.querySelector('p')!;
+  const t = performance.now();
+  shiftObserver().hear([shift(t, [[row, 30]]), shift(t + 400, [[row, 80]], true)]);
+  for (let i = 1; i <= 30; i++) shiftObserver().hear([shift(t + i * 1500, [[row, 5]])]);
+  expect(lines('shift')).toHaveLength(20);
+  expect(lines('shift')[0]!.fields).toMatchObject({ ms: 400, n: 2, score: 0.1, score_input: 0.05, px: 80 });
+  shiftObserver().hear([shift(t + 70_000, [[row, 5]]), shift(t + 80_000, [[row, 5]])]);
+  expect(lines('shift')).toHaveLength(21);
+  expect(lines('shift')[20]!.fields.skipped).toBe(11);
 });
 
 test.skipIf(!hasDom)('debug going off disconnects the observer and the request watch', () => {
@@ -231,6 +283,12 @@ test.skipIf(!hasDom)('nothing a person wrote reaches a line: words, titles, name
   const MARK = 'Zebracorn';
   debugOn = true;
   page(`${MARK} harbor plan`);
+  const own = document.createElement(`${MARK}-card`);
+  own.className = `${MARK} ib-${MARK} ib-tag-${MARK}`;
+  own.id = MARK;
+  own.setAttribute(`data-${MARK}`, MARK);
+  own.textContent = MARK;
+  document.querySelector('.ib-message')!.append(own);
   window.location.hash = `#project=${MARK}&thread=msg_${ULID}&file=${MARK}.md`;
   marks.perfOn();
   await refresh(
@@ -245,11 +303,16 @@ test.skipIf(!hasDom)('nothing a person wrote reaches a line: words, titles, name
         { url: `chrome-extension://abc/${MARK}.js`, fn: MARK, ms: 100 },
         { url: `https://elsewhere.example/${MARK}.js`, fn: `${MARK}Fn`, ms: 90 },
         { url: `${ORIGIN()}/assets/index.js`, fn: `${MARK} words`, ms: 80, invoker: `BUTTON#${MARK}.onclick` },
+        { url: `${ORIGIN()}/api/inbox/attachments/a/${MARK}.js`, fn: `${MARK}Fn`, ms: 70 },
+        { url: `${ORIGIN()}/assets/index.js?q=${MARK}`, fn: `${MARK}Fn`, ms: 60 },
       ]),
     ],
   );
   frameObserver()!.hear([loaf(performance.now() + 20_000, 500, [{ url: `chrome-extension://x/${MARK}.js`, fn: MARK, ms: 400 }])]);
   marks.perfSendPress(`msg_${ULID}`);
+  const now = performance.now();
+  shiftObserver().hear([shift(now, [[own, 40], [own.firstChild, 90], [null, 500]]), shift(now + 2000, [[own, 1]])]);
+  expect(lines('shift').map((line) => line.fields.els)).toEqual([[{ tag: 'other', at: 'ib-message', px: 90 }]]);
   expect(lines('slow_ui').length).toBe(1);
   expect(lines('stall').length).toBeGreaterThan(0);
   const written = JSON.stringify(notes).toLowerCase();
@@ -263,8 +326,11 @@ test.skipIf(!hasDom)('nothing a person wrote reaches a line: words, titles, name
     what: 'record-refresh',
     pg: MARK,
     reads: [{ r: `threads/${MARK}`, ms: 3 }, { r: 'messages', ms: MARK }],
-    fns: [{ f: `${MARK} words`, k: MARK, ms: 2 }, { f: 'ok', k: `BUTTON#${MARK}` }],
+    fns: [{ f: `${MARK} words`, k: MARK, ms: 2 }, { f: 'ok', k: `BUTTON#${MARK}`, file: `/Users/${MARK}/index.js` }],
     msgs: MARK,
+    score: MARK,
+    after: MARK,
+    els: [{ tag: MARK, at: `ib-${MARK}`, px: MARK, text: MARK }],
   })!;
   expect(JSON.stringify(crafted).toLowerCase().includes(MARK.toLowerCase())).toBe(false);
 });
