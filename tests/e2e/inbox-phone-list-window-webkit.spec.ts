@@ -92,7 +92,7 @@ test.afterAll(async () => {
   }
 });
 
-const listRows = () => page.locator('.ib-lbody [data-section-id="list"] > [data-thread-id]');
+const listRows = () => page.locator('.ib-lbody [data-section-id="list"] [data-thread-id]');
 const body = () => page.locator('.ib-listcol .ib-lbody');
 
 test('scrolled down a screen at a time, the list shows rows at every step and ends at the last one', async () => {
