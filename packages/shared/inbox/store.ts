@@ -14705,6 +14705,8 @@ export class InboxStore {
   private appendCard(card: InboxCard, at: string): void {
     const project = this.projectsById.get(card.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
+    // A give on to another failed (cardBack: the person's write), and since then the agent that has the card wrote on it.
+    if (card.unsent && card.sent && card.heard_by?.kind === "agent" && card.agent?.kind === "agent" && card.heard_by.session === card.agent.session) card = { ...card, unsent: null };
     this.write(project, {
       v: INBOX_RECORD_VERSION,
       seq: this.seq + 1,
@@ -15061,7 +15063,7 @@ export class InboxStore {
     const added = threads.filter((thread) => !card.threads.includes(thread));
     const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added) : null;
     if (tagged) return this.setCardInitiative(id, tagged, { kind: "person" });
-    return next;
+    return this.cards.get(id) ?? next;
   }
 
   /**

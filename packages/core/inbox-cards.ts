@@ -379,7 +379,7 @@ export interface InboxCard {
   priority_at?: string | null;
   /** The card is on its way to an agent (InboxCardRoute), until the send that gives it clears it. Only the person's window reads or sets it. */
   route?: InboxCardRoute | null;
-  /** It was given to an agent that never got it, so it is back in its column. Cleared by the next give or move. */
+  /** It was given to an agent that never got it, so it is back in its column. Cleared by the next give or move, or once the agent that has it still writes on it. */
   unsent?: InboxCardUnsent | null;
   /** The message that gave it, still in its thread and still owed to that agent though the card went back: the card is that agent's again once it takes it. */
   owed?: { thread_id: string; message_id: string } | null;
