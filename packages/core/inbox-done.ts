@@ -1,7 +1,7 @@
 /**
  * Plannotator Inbox: the Done pile. A thread is done when its work ended: every pull request on it is merged or
- * closed, and every step of its checklist is done or dropped (at least one of the two; both when it has both). Never
- * by age. The server
+ * closed, and every step of its checklist is done (at least one of the two; both when it has both). A dropped step is
+ * "not now": a checklist with one never ends the thread, nor holds back PRs that ended. Never by age. The server
  * works out how it ended and when (`inboxDoneOf`, the row's `done`); the window draws the thread in the folded Done
  * band under the list's groups while nothing else claims it (`inboxRowInDone`): an open question or action item,
  * news, Priority, a snooze or the archive always win. A message from anyone after it ended brings it back to its
@@ -64,13 +64,11 @@ function pullsEnd(pulls: readonly InboxDonePull[]): Pick<InboxRowDone, "at" | "h
   return { at, how: { kind: "pulls", merged: pulls.filter((p) => p.state === "merged").map((p) => p.pull), closed: pulls.filter((p) => p.state === "closed").map((p) => p.pull) } };
 }
 
-/** How the checklist ended, or null while a step is to do, in progress or waiting (or none was done: none, or all dropped). */
+/** How the checklist ended: every step done, or null. */
 function stepsEnd(steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "at" | "how"> | null {
-  if (!steps || steps.length === 0 || !steps.every((step) => step.status === "done" || step.status === "dropped")) return null;
-  const counted = steps.filter((step) => step.status !== "dropped");
-  if (counted.length === 0) return null;
+  if (!steps || steps.length === 0 || !steps.every((step) => step.status === "done")) return null;
   const at = steps.reduce((max, step) => later(max, step.at), "");
-  return { at, how: { kind: "steps", done: counted.length, total: counted.length } };
+  return { at, how: { kind: "steps", done: steps.length, total: steps.length } };
 }
 
 /**
