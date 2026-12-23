@@ -2,7 +2,7 @@
 import { useCallback, useRef, type MutableRefObject } from 'react';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import type { InboxInlineImage } from '@plannotator/core/inbox-types';
-import { cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
+import { attachmentPictureUrl, cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
 import type { MessageBodyProps } from './types';
 
 export function useChoicePictureOpeners({
@@ -56,7 +56,10 @@ export function useChoicePictureOpeners({
     (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
       if (onImageRef.current) return onImageClick(src, alt);
       if (!phone) {
-        if (card) return show(cardPictures(card, (url) => viewOf(imageOf(url))));
+        if (card) return show(cardPictures(card, (url) => {
+          const kept = imageOf(url);
+          return kept && { src: attachmentPictureUrl(kept.id), open: viewOf(kept) };
+        }));
         const question = messageRef.current.questions?.find((q) => q.key === key);
         const set = question && choicePictures(messageRef.current, question.choices, index, canView() ? (choice, kept) => () => viewChoice(key, choice, kept) : undefined);
         return set ? show(set) : onImageClick(src, alt);

@@ -106,6 +106,7 @@ import {
   INBOX_GROK_NAME,
   INBOX_ACP_TABLE_AGENTS,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
+  antigravityCallNamesConversation,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
   INBOX_WAKING_HOSTS,
@@ -370,7 +371,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
-import { createT3CodexThreads, createT3Turns, t3SessionBusyOf, t3TurnsHomeOf } from "./inbox-t3-turns";
+import { createT3CodexThreads, createT3Turns, t3SessionBusyOf, t3ThreadRuns, t3TurnsHomeOf } from "./inbox-t3-turns";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
@@ -1893,9 +1894,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     running: (pid) => antigravityPidAlive(pid),
     moved: () => outsideSteps.sync(),
     take: (conversation, events) => outsideSteps.take(conversation, events),
+    ended: (conversation) => alertHold.turnEnded(conversation),
   });
-  /** Before the outside lines look again: the Antigravity conversations asked for their steps are the ones wanted now. */
-  const wantAntigravitySteps = (): void => antigravitySteps.want([...outsideSteps.wantedSessions()].filter(isAntigravityAgent));
+  // A question its agent was told it could settle alerts a moment later (inbox-alert-hold.ts).
+  const alertHold = createInboxAlertHold(store, {
+    onChange: () => wantAntigravitySteps(),
+    tellFar: ({ session, machine, messageId }) => void machines?.holdWrite(machine, FAR_DELIVERED_ROUTE, { idempotency_key: `turn-ended:${messageId}`, message_id: messageId, session, turn_ended: true }, null, 0),
+  });
+  /** Before the outside lines look again: the Antigravity conversations whose hooks are wanted now, by a window or by a held alert. */
+  const wantAntigravitySteps = (): void =>
+    antigravitySteps.want([...[...outsideSteps.wantedSessions()].filter(isAntigravityAgent), ...alertHold.waitingOn(INBOX_ANTIGRAVITY_HOST).filter(isAntigravityConversationId)]);
   const outsideWatchChanged = (): void => {
     wantAntigravitySteps();
     outsideSteps.watchChanged();
@@ -2621,8 +2629,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
   const spaceStore = SpaceStore.open(dataDir);
-  // A question its agent was told it could settle alerts a moment later (inbox-alert-hold.ts).
-  const alertHold = createInboxAlertHold(store);
   let coordinatorStandIn: CoordinatorStandIn | null = null;
   const artifactMarkBook = new InboxArtifactMarkBook(store);
   const mcpContext: InboxMcpContext = {
@@ -2740,6 +2746,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farReply: async (input, nextStep, working, sent) => {
       const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : null;
       if (said) farWakes.noteWriter(typeof input.agent_session === "string" ? input.agent_session.trim() : null, input.agent_host, input.project_path);
+      const asked = said?.structured as { message_id?: unknown; questions?: unknown; machine?: { id: string } } | undefined;
+      if (typeof asked?.message_id === "string" && asked.machine && Array.isArray(asked.questions) && asked.questions.length > 0 && typeof input.agent_session === "string" && typeof input.agent_host === "string") {
+        alertHold.askedFar({ session: input.agent_session.trim(), host: input.agent_host, machine: asked.machine.id, messageId: asked.message_id });
+      }
       return said;
     },
     // search and read_thread's list ask the linked machines too, naming a project by its git remote (inbox-mcp-far-find.ts).
@@ -6131,7 +6141,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     value: unknown,
   ): { tags: InboxTag[]; handoff?: NonNullable<Parameters<typeof store.sendReply>[1]["handoff"]> } => {
     // A tag naming a session on another linked computer is resolved against that computer's agents (inbox-far-tags.ts).
-    const resolved = farTags.targets(value, live.tagTargets);
+    const resolved = farTags.targets(value, (near) => live.tagTargets(near, true), true);
     const list = value as Record<string, unknown>[];
     const modeOf = (session: string) => {
       const mode = list.find((item) => item && item.session === session)?.mode;
@@ -6145,7 +6155,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (modeOf(tag.session) !== "ask" && (!tag.wakes || !tag.host)) {
         throw new InboxError(
           "mode_needs_live",
-          "Add and Hand off reach a live session only: a session you picked reads the Inbox through MCP. Nothing was sent. Send it as an Ask instead.",
+          `Add and Hand off reach a live session only: ${tag.label || tag.name || hostAgentName(tag.host, "an agent you picked")} reads the Inbox through MCP. Nothing was sent. Send it as an Ask instead.`,
           { sessions: [tag.session] },
         );
       }
@@ -6700,6 +6710,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // A command its shell runs: live when the wake reaches its thread (its rollout says it keeps running), as a call.
           codexWake.noteToolCall(session, null);
           if (await codexWake.wakes(INBOX_CODEX_HOST, session, undefined)) await live.seenWakeOnly(session, INBOX_CODEX_HOST, args?.project_path);
+        } else if (session && args?.agent_host === INBOX_ANTIGRAVITY_HOST && isAntigravityConversationId(session) && !launchedAntigravity().has(session) && !antigravityCallNamesConversation(meta)) {
+          // A command its shell runs (ANTIGRAVITY_CONVERSATION_ID): live when a server holds it, as a call.
+          antigravityWake.noteToolCall(session, meta);
+          if (await antigravityWake.wakes(INBOX_ANTIGRAVITY_HOST, session, meta)) await live.seenWakeOnly(session, INBOX_ANTIGRAVITY_HOST, args?.project_path);
+          void antigravityNames.refresh(session);
         } else if (session && args?.agent_host === INBOX_QWEN_HOST && isQwenSessionId(session)) {
           // A Qwen Code session (inbox-qwen-wake.ts; the shim names it from Qwen's registry): it is there, and
           // what Qwen queued for it before now has reached it. While this Inbox can wake it, it is live for New
@@ -8906,8 +8921,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const cancelled = store.coordinatorCancelled(threadId);
     if (cancelled.some((m) => m.id === reply_to || m.to?.session === session || launch.appWriterOf(m.id) === session || (inApp(m.launch) && m.launch?.agent === host && onlyHere && !inApp(own) && !inApp(store.coordinatorSwitchWaiting(threadId)?.launch)))) return true;
     if (store.coordinatorSwitchWaiting(threadId)?.to?.session === session) return false;
-    // In T3 Code and Orca the chat's own agent writes under a session of its own: there only one that works elsewhere is another.
-    if (inApp(own) && onlyHere) return false;
+    if (inApp(own)) {
+      // The chat's own agent writes under a session of its own there: until it has written, or answers its switch, a newcomer may be it.
+      const heard = !store.coordinatorSwitchWaiting(threadId) && store.threadsWrittenBy(owner.host ?? "", owner.session).has(threadId);
+      const answersSwitch = !!reply_to && reply_to === store.coordinatorSwitchOf(threadId)?.id;
+      if (onlyHere && (!heard || answersSwitch)) return false;
+      // Its T3 thread went on with another agent (Codex to Claude, or back).
+      const t3Thread = inboxLaunchInT3(own) ? own.session_ref : null;
+      const t3Home = t3Thread ? t3TurnsHomeOf(agentEnvironment) : null;
+      if (t3Thread && (session === t3Thread || (t3Home && t3ThreadRuns(t3Home, t3Thread, session)))) return false;
+    }
     return thereInThread(live, launch, threadId).askerLive(owner.session);
   });
   // Stop coordinator while a new agent starts: that start is cancelled (inbox-coordinator-switch.ts `settle`).
@@ -9447,6 +9470,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     errorResponse,
     localOnly,
     port: () => port,
+    windowUrl: () => baseUrl,
     bridge: options.liveBridge ?? null,
     idleMs: options.liveIdleMs,
     fetchImpl: options.liveProbeFetch,
@@ -9985,9 +10009,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ shown: target !== null });
         }
         const ref = typeof body?.thread === "string" ? body.thread.trim() : "";
-        // A thread id, or any message's id (its thread).
-        const threadId = ref ? (store.message(ref)?.thread_id ?? null) : null;
-        if (!threadId || !store.thread(threadId)) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
+        // A thread id, or any message's id (its thread); or a linked machine's thread, as the window lists it.
+        const local = ref ? (store.message(ref)?.thread_id ?? null) : null;
+        const here = local && store.thread(local) ? local : null;
+        const far = () => !!ref && machines.farThreadMachine(ref) !== null;
+        // Just started (`--open` may have started it): a linked machine's list may not be read yet. Wait for it, 5 s at most, as the window waits.
+        const unread = () => machines.peerLinks().some((peer) => !peer.list && (peer.state === "connecting" || peer.state === "online"));
+        for (const until = Date.now() + 5_000; ref && !here && !far() && unread() && Date.now() < until; ) await Bun.sleep(100);
+        const threadId = here ?? (far() ? ref : null);
+        if (!threadId) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
         // The window used last, if it is an Inbox tab or the thread's own tab; never another thread's own tab (inbox-windows.ts `pickShowWindow`).
         const target = windows.showTarget(threadId);
         if (target) for (const listener of showListeners) listener(threadId, target);
@@ -10011,7 +10041,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         void antigravityHandovers.notice(body.conversation);
         return json({ ok: true });
       }
-      // An Antigravity hook's step (inbox-antigravity-steps.ts): taken only from a conversation a window wants now.
+      // An Antigravity hook's step (inbox-antigravity-steps.ts): taken only from a conversation wanted now.
       if (path === "/api/inbox/control/antigravity-steps") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const fact = readAntigravityHookFact(await req.json().catch(() => null));
