@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxAgent, InboxAgentsGroup, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
 import { InboxStore } from '../../shared/inbox/store';
-import { cardAgents, cardHolder, cardState, stateRank } from './cardState';
+import { agentRests, cardAgents, cardHolder, cardState, stateRank } from './cardState';
 
 const NOW = Date.parse('2026-12-20T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -69,6 +69,11 @@ test('its computer has it no more and does not say it ended (heard only through 
       const facts = { rowOf: () => null, agents: cardAgents([group([]), group(listed, listed.length, machine ?? 'ibx_self')], 'ibx_self'), give: undefined, now: NOW, asleep: false, resting: () => false };
       expect(cardState(one, facts)).toEqual({ kind: 'working', atWork: false, resting: true });
     }
+});
+
+test('on a linked computer: idle is at rest only when that computer can say its turns are not known, and does not', () => {
+  const rests = (over: Partial<InboxAgent>, marks: string[]) => agentRests({ ...card(), machine: 'ibx_far' }, agent({ state: 'idle', ...over }), 'ses_a', new Set(), () => marks);
+  expect([rests({}, ['agent-read']), rests({ turns_unknown: true }, ['agent-read']), rests({}, [])]).toEqual([true, false, false]);
 });
 
 test('no agent has it: said only in In progress, and a send that failed or was never finished says so', () => {

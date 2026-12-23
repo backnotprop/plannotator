@@ -561,6 +561,11 @@ export function ReplyRecipient({
   );
   const list = listOpen ? (
     <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} onKeyDown={moveInList} style={spot}>
+      {ended && (
+        <p className="ib-rpick-held" data-recipient-held="" dir="auto">
+          {w.recipientHeld(nameOf(one!))}
+        </p>
+      )}
       {many?.head?.(false)}
       {fold.rows.flatMap((row, at) => {
         const head = [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? (
