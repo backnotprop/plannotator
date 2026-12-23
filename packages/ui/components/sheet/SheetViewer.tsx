@@ -314,7 +314,7 @@ function cellContent(cell: SheetCell | undefined): ReactNode {
 }
 
 type Box = { left: number; top: number; width: number; height: number };
-/** How far a cell's text runs over its neighbours. `edge`: on past the frozen columns, so it is drawn over their line. */
+/** How far a cell's text runs over its neighbours. `edge`: on past the frozen columns, so their line is not drawn through it. */
 type Spill = { left: number; right: number; edge?: boolean };
 type Workbook = Pick<SheetWorkbookModel, 'styles' | 'base'>;
 
@@ -334,7 +334,7 @@ function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at:
   const over = spill && (
     <span
       className="pointer-events-none absolute overflow-hidden"
-      style={{ top: 0, bottom: 0, left: -spill.left, right: -spill.right, zIndex: spill.edge ? 1 : undefined, display: 'flex', flexDirection: 'column', justifyContent: css.justifyContent, paddingLeft: css.paddingLeft, paddingRight: css.paddingRight }}
+      style={{ top: 0, bottom: 0, left: -spill.left, right: -spill.right, display: 'flex', flexDirection: 'column', justifyContent: css.justifyContent, paddingLeft: css.paddingLeft, paddingRight: css.paddingRight }}
       data-sheet-spill=""
     >
       {text}
@@ -362,6 +362,8 @@ function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at:
         ...((options.paper || range) && css.backgroundColor === undefined ? { backgroundColor: PAPER } : {}),
         position: 'absolute',
         clipPath: options.clip,
+        // Over the frozen panes' line, which is not drawn through words, as the gridlines are not.
+        zIndex: spill?.edge || options.clip ? 1 : undefined,
         ...at,
       }}
     >
