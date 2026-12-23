@@ -1,6 +1,7 @@
 import { splitPullThreadDetails, type InboxMessage, type InboxSlashOutcome } from "@plannotator/core/inbox-types";
 import { INBOX_WALKTHROUGH_ASK } from "@plannotator/core/inbox-pull-handoff";
 import { inboxSlashOf } from "@plannotator/core/inbox-slash";
+import { INBOX_THREAD_MENTION_WORDS, splitInboxThreadMentions } from "@plannotator/core/inbox-thread-mention";
 import { splitInboxSkillsBlock, withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { listsInboxSkill } from "./inbox-routine-grants";
@@ -23,10 +24,10 @@ export function slashOutcomeOf(body: Record<string, unknown>, host: string | nul
 /** `//name …`, also after a message they quote: the person's way to write `/name …` to the agent as words. */
 const ESCAPED_RE = /^((?:>[^\n]*\n)*\n?)\/(?=\/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s|$))/;
 
-/** `text` up to what the window put under the words they typed: New review's walkthrough ask. */
+/** `text` up to what the window put under the words they typed: New review's walkthrough ask, the list of the threads they mention. */
 function typedWords(text: string): string {
-  const ask = text.lastIndexOf(`\n\n${INBOX_WALKTHROUGH_ASK}`);
-  return ask < 0 ? text : text.slice(0, ask);
+  const cuts = [INBOX_WALKTHROUGH_ASK, ...(splitInboxThreadMentions(text) ? [`${INBOX_THREAD_MENTION_WORDS.heading}\n`] : [])];
+  return cuts.reduce((left, cut) => (left.includes(`\n\n${cut}`) ? left.slice(0, left.lastIndexOf(`\n\n${cut}`)) : left), text);
 }
 
 /** The person's own words, apart from everything the Send and the Inbox add; "" when they did not send them by a press of their own. */

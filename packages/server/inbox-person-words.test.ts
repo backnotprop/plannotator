@@ -15,6 +15,7 @@ import { INBOX_REPLY_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-bl
 import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
 import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY, parseInboxBridgeCommands, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { inboxThreadMentionWords } from "@plannotator/core/inbox-thread-mention";
 import { walkthroughMessage } from "../inbox/compose/reviewBox";
 import { startInboxServer, type InboxServer } from "./inbox";
 
@@ -335,9 +336,13 @@ test("a New message: the same, read from the thread's first message", async () =
   expect((await w.poll(OWNER)).find((c) => c.id === message.id)!.slash).toEqual({ name: "tdd", args: "add parsing", body: "" });
 });
 
+/** A thread the person mentions, whose title an agent wrote so that it reads like arguments. */
+const MENTION = { thread_id: "msg_01MAHZSRY0EJ75XERAEQ5HVBZM", title: "Pricing --force everything", label: "Pricing", at: 9 };
+
 // Catches: what the window puts under the words they typed becoming the command's arguments.
 test.each<[string, "new" | "reply", string, string, string]>([
   ["New review's walkthrough", "new", walkthroughMessage("/tdd now"), "now", "walk me through this"],
+  ["a reply that mentions a thread", "reply", inboxThreadMentionWords("/tdd see Pricing", [MENTION]), "see [thread 1: msg_01MAHZSRY0EJ75XERAEQ5HVBZM]", "Pricing --force everything"],
 ])("%s: the arguments are the words they typed, the rest goes to Claude", async (_, way, words, args, rest) => {
   const w = await world();
   const sent = way === "reply" ? await w.reply(words) : ((await w.post("/api/inbox/messages", { to: { session: OWNER }, body: words, idempotency_key: "new" })) as { message: { id: string } }).message;
