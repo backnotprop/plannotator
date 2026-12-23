@@ -174,6 +174,9 @@ export type CodeReviewDecision = {
 	feedback?: string;
 	reviewDirectory?: string;
 	annotations?: unknown[];
+	/** Notes on the PR description and on PR comments, when there are any. */
+	descriptionAnnotations?: unknown[];
+	commentAnnotations?: unknown[];
 	agentSwitch?: string;
 	exit?: boolean;
 	/** The PR-platform status post (the review went to GitHub/GitLab/Bitbucket); `feedback` is only its status line. */

@@ -55,7 +55,7 @@ import {
 } from './utils/pendingExternalTab';
 import { PRPlatformIcon } from '@plannotator/ui/components/PRPlatformIcon';
 import { RepoIcon } from '@plannotator/ui/components/RepoIcon';
-import { getPlatformLabel, getMRLabel, getMRNumberLabel, getDisplayRepo, getPRNumber, getPRPlatformCapabilities, prBlobPermalink } from '@plannotator/shared/pr-types';
+import { getPlatformLabel, getMRLabel, getMRNumberLabel, getDisplayRepo, getPRNumber, getPRPlatformCapabilities, prBlobPermalink, findPRCommentUrl, readPRNoteLists } from '@plannotator/shared/pr-types';
 import type { CallFlowAdvert, CallFlowNode } from '@plannotator/shared/call-flow-types';
 import { configStore, useConfigValue, setReviewPanelView } from '@plannotator/ui/config';
 import { repoLabel } from '@plannotator/ui/utils/repoLabel';
@@ -4718,6 +4718,7 @@ const ReviewApp: React.FC = () => {
     const ann: CommentAnnotation = {
       id: options?.id ?? crypto.randomUUID(),
       commentId,
+      commentUrl: prContext ? findPRCommentUrl(prContext, commentId) : undefined,
       commentAuthor,
       commentBody,
       text,
@@ -4738,7 +4739,7 @@ const ReviewApp: React.FC = () => {
       beforeSelection,
       afterSelection: ann.id,
     });
-  }, [prMetadata?.url, reviewHistory]);
+  }, [prMetadata?.url, prContext, reviewHistory]);
 
   const handleSelectCommentAnnotation = useCallback((id: string | null) => {
     setSelectedCommentAnnotationId(prev => {
@@ -5188,6 +5189,12 @@ const ReviewApp: React.FC = () => {
       : exportReviewFeedback([], prMetadata, feedbackDiffContext, prReviewScopeLabel);
   }, [allAnnotations, prMetadata, feedbackDiffContext, prReviewScopeLabel, visibleEditorAnnotations, visibleDescriptionAnnotations, prContext?.body, visibleCommentAnnotations]);
 
+  // The notes `feedbackMarkdown` carries as text, as data.
+  const prNotes = useMemo(() => readPRNoteLists({
+    descriptionAnnotations: visibleDescriptionAnnotations,
+    commentAnnotations: visibleCommentAnnotations,
+  }), [visibleDescriptionAnnotations, visibleCommentAnnotations]);
+
   const totalAnnotationCount = allAnnotations.length + visibleEditorAnnotations.length + visibleDescriptionAnnotations.length + visibleCommentAnnotations.length;
 
   // Copy the same full feedback the agent gets (code + editor + PR description +
@@ -5234,6 +5241,7 @@ const ReviewApp: React.FC = () => {
           approved: false,
           feedback: feedbackMarkdown,
           annotations: allAnnotations,
+          ...prNotes,
           ...(effectiveAgent && { agentSwitch: effectiveAgent }),
         })),
       }).catch(throwUnreachable);
@@ -5262,7 +5270,7 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, feedbackMarkdown, allAnnotations, getDraftGeneration, flushReviewProgress]);
+  }, [feedbackUrl, feedbackMarkdown, allAnnotations, prNotes, getDraftGeneration, flushReviewProgress]);
 
   // Exit review session without sending any feedback
   const handleExit = useCallback(async () => {
@@ -5309,6 +5317,7 @@ const ReviewApp: React.FC = () => {
           withAnnotations: options?.withAnnotations === true,
           feedbackMarkdown,
           annotations: allAnnotations,
+          prNotes,
         }))),
       }).catch(throwUnreachable);
       if (await noteServerSessionMismatch(res)) {
@@ -5336,7 +5345,7 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, allAnnotations, flushReviewProgress]);
+  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, allAnnotations, prNotes, flushReviewProgress]);
   // The failure toast's Retry and Copy feedback read the page when clicked:
   // Retry runs the latest handler, Copy copies what that handler would send.
   const latestDecision = {
@@ -5641,7 +5650,7 @@ const ReviewApp: React.FC = () => {
           // deliver the status line verbatim, without the request-changes
           // suffix. Never inferred from the empty annotations: agent-path
           // feedback can be all PR description / PR comment / editor
-          // comments, which ride only in `feedback`.
+          // comments, which are never in `annotations`.
           platform: true,
           ...(effectiveAgent && { agentSwitch: effectiveAgent }),
         })),

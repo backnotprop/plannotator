@@ -362,6 +362,30 @@ export function parseFileLevelComments(value: unknown): PRReviewFileLevelComment
   });
 }
 
+/** A review's notes on the PR description and on PR comments, which are never in its `annotations`. */
+export interface PRNoteLists {
+  descriptionAnnotations?: unknown[];
+  commentAnnotations?: unknown[];
+}
+
+/** The non-empty note lists of a decision, so a review without such notes gets no extra keys. */
+export function readPRNoteLists(value: { descriptionAnnotations?: unknown; commentAnnotations?: unknown }): PRNoteLists {
+  const { descriptionAnnotations, commentAnnotations } = value;
+  return {
+    ...(Array.isArray(descriptionAnnotations) && descriptionAnnotations.length > 0 && { descriptionAnnotations }),
+    ...(Array.isArray(commentAnnotations) && commentAnnotations.length > 0 && { commentAnnotations }),
+  };
+}
+
+/** The platform link of a PR comment, a review or a thread (its first comment's), when there is one. */
+export function findPRCommentUrl(context: PRContext, commentId: string): string | undefined {
+  const entry =
+    [...context.comments, ...context.reviews, ...context.reviewThreads.flatMap((thread) => thread.comments)]
+      .find((comment) => comment.id === commentId) ??
+    context.reviewThreads.find((thread) => thread.id === commentId)?.comments[0];
+  return entry?.url || undefined;
+}
+
 /** One inline comment that GitLab did not accept, paired with its safe error text. */
 export interface PRReviewCommentFailure {
   comment: PRReviewFileComment;

@@ -57,7 +57,9 @@ import {
 	type PRListItem,
 	type PRRef,
 	type PRReviewFileComment,
+	type PRNoteLists,
 	prRefFromMetadata,
+	readPRNoteLists,
 } from "../generated/pr-types.ts";
 import {
 	PR_CONTEXT_HEARTBEAT_COMMENT,
@@ -324,7 +326,7 @@ export interface ReviewServerResult {
 	/** The URL the reader opens: `url`, with `?guide=<id>` when `guide` was given. */
 	readerUrl: string;
 	isRemote: boolean;
-	waitForDecision: () => Promise<{
+	waitForDecision: () => Promise<PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -2033,7 +2035,7 @@ export async function startReviewServer(options: {
 	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 	let reviewDecided = false;
 	const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
-	let resolveDecision!: (result: {
+	let resolveDecision!: (result: PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -2053,7 +2055,7 @@ export async function startReviewServer(options: {
 		 */
 		target?: string;
 	}) => void;
-	const decisionPromise = new Promise<{
+	const decisionPromise = new Promise<PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -4358,11 +4360,12 @@ export async function startReviewServer(options: {
 					...(options.includeReviewDirectory && !prMeta && options.diffType !== STATIC_PATCH_DIFF_TYPE
 						? { reviewDirectory: resolveAgentCwd() } : {}),
 					annotations: annotationList,
+					...readPRNoteLists(body),
 					agentSwitch: body.agentSwitch as string | undefined,
 					// The platform path's status post marks itself; only a real
 					// boolean true counts, so consumers never infer it from an
 					// empty annotation list (PR description, PR comment and
-					// editor comments ride only in `feedback`).
+					// editor comments are never in it).
 					...(body.platform === true && { platform: true as const }),
 				});
 				json(res, { ok: true });

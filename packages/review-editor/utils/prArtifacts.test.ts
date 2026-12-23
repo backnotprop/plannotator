@@ -6,6 +6,7 @@ import type {
   GitlabMRMetadata,
   PRContext,
 } from '@plannotator/shared/pr-types';
+import { findPRCommentUrl } from '@plannotator/shared/pr-types';
 import { buildPRArtifacts } from './prArtifacts';
 
 const SHOT_URL = 'https://github.com/user-attachments/assets/1234-shot';
@@ -379,5 +380,29 @@ describe('buildPRArtifacts on Forgejo', () => {
       body: [`![a.png](/attachments/${uuid}?x=1)`, `![a.png](/attachments/${uuid}?x=2)`].join('\n\n'),
     };
     expect(buildPRArtifacts(forgejoMetadata, context)).toHaveLength(1);
+  });
+});
+
+describe('findPRCommentUrl', () => {
+  const pr = githubMetadata.url;
+  const threadComment = (id: string) => ({ id, author: 'ada', body: '', createdAt: '', url: `${pr}#discussion_${id}` });
+  const context: PRContext = {
+    ...emptyContext,
+    comments: [{ id: 'c1', author: 'ada', body: '', createdAt: '', url: '' }],
+    reviews: [{ id: 'r1', author: 'ada', state: 'COMMENTED', body: '', submittedAt: '', url: `${pr}#review_r1` }],
+    reviewThreads: [
+      { id: 't1', isResolved: false, isOutdated: false, path: 'a.ts', line: 1, startLine: null, diffSide: 'RIGHT', comments: [threadComment('1'), threadComment('2')] },
+    ],
+  };
+
+  it('links a review, a thread by its first comment, and a reply by its own link', () => {
+    expect(findPRCommentUrl(context, 'r1')).toBe(`${pr}#review_r1`);
+    expect(findPRCommentUrl(context, 't1')).toBe(`${pr}#discussion_1`);
+    expect(findPRCommentUrl(context, '2')).toBe(`${pr}#discussion_2`);
+  });
+
+  it('gives no link when the platform gave none or the comment is gone', () => {
+    expect(findPRCommentUrl(context, 'c1')).toBeUndefined();
+    expect(findPRCommentUrl(context, 'missing')).toBeUndefined();
   });
 });
