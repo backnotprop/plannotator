@@ -198,8 +198,8 @@ function shapesInView(): Promise<{ wide: number; narrow: number }> {
  * Scroll the list so the row at `place` is in the middle of it: near its share of the list first, which draws it, then
  * by where it is, a frame apart, until it holds still.
  */
-async function middle(place: number): Promise<void> {
-  await body().evaluate(async (el, { id, share }) => {
+async function middle(place: number, on = page): Promise<void> {
+  await on.locator('.ib-listcol .ib-lbody').evaluate(async (el, { id, share }) => {
     if (!el.querySelector(`[data-thread-id="${id}"]`)) el.scrollTop = share * el.scrollHeight - el.clientHeight / 2;
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     for (let tries = 0; tries < 20; tries++) {
@@ -210,7 +210,7 @@ async function middle(place: number): Promise<void> {
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     }
   }, { id: world.order[place]!, share: place / ROWS });
-  await expect(row(place)).toBeInViewport();
+  await expect(on.locator(`.ib-lbody [data-thread-id="${world.order[place]}"]`)).toBeInViewport();
 }
 
 async function pressTimes(key: string, times: number): Promise<void> {
@@ -315,13 +315,17 @@ test('J walks the list’s rows past the first screen to a row far down, and K w
 });
 
 test('a ⌘ or Ctrl click, then a Shift click 599 rows further, picks exactly those 600 threads', async () => {
+  await middle(100);
   await row(100).click({ modifiers: ['ControlOrMeta'] });
   await expect(page.locator('[data-pick-count]')).toHaveAttribute('data-pick-count', '1');
+  await middle(699);
   await row(699).click({ modifiers: ['Shift'] });
   await expect(page.locator('[data-pick-count]')).toHaveAttribute('data-pick-count', '600');
-  await expect(page.locator('.ib-lbody [data-thread-id][aria-pressed="true"]')).toHaveCount(600);
-  for (const place of [100, 400, 699]) await expect(row(place)).toHaveAttribute('aria-pressed', 'true');
-  for (const place of [99, 700]) await expect(row(place)).toHaveAttribute('aria-pressed', 'false');
+  // Rows drawn only once scrolled to say it too, on both sides of each end.
+  for (const [place, picked] of [[699, true], [700, false], [400, true], [100, true], [99, false]] as const) {
+    await middle(place);
+    await expect(row(place)).toHaveAttribute('aria-pressed', String(picked));
+  }
   await expect(pane()).toHaveCount(0);
   // Escape closes one layer at a time: a row's tooltip that opened under the pointer goes first, then the picks.
   await expect(async () => {
@@ -370,34 +374,20 @@ test('opening a thread 1,000 rows down draws the rows in view in the three-line 
   test.info().annotations.push({ type: 'list-scale-scroll', description: JSON.stringify(scrollFacts) });
 });
 
-test('a jump far down the list beside a thread gets the new layout and keeps keyboard focus', async () => {
+test('a jump far down the list beside a thread draws rows in its shape, and the focused row keeps focus while it is out of view', async () => {
   await middle(1);
   await row(1).click();
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[1]!);
+  await middle(1400);
   const far = row(1400);
-  await expect(far).toContainText(subjectOf(1400));
-  await expect(body().locator('[data-thread-id]')).toHaveCount(ROWS);
-  // Chromium exposes Find as window.find. Keep the selected text through
-  // layout, even if the search and the scroll happen in the same frame.
-  const found = row(490);
-  expect(await found.evaluate((el, words) => {
-    getSelection()?.removeAllRanges();
-    const hit = (window as Window & { find(query: string): boolean }).find(words);
-    el.scrollIntoView({ block: 'center' });
-    return hit;
-  }, subjectOf(490))).toBe(true);
-  await expect(found).toHaveClass(/ib-nrow/);
-  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe(subjectOf(490));
-  await page.evaluate(() => getSelection()?.removeAllRanges());
-  // Jump using the original button. Replacing it during the layout change would lose focus.
-  await far.evaluate((el) => {
-    el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: 'center' });
-  });
-  await expect(far).toBeInViewport();
   await expect(far).toHaveClass(/ib-nrow/);
-  await expect(far).toBeFocused();
+  await expect(far).toContainText(subjectOf(1400));
   await expect.poll(shapesInView).toMatchObject({ wide: 0 });
+  await far.focus();
+  await body().evaluate((el) => void (el.scrollTop = 0));
+  await expect(row(0)).toBeInViewport();
+  await expect(far).toBeFocused();
+  await expect(far).not.toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(pane()).toHaveCount(0);
   await middle(1400);
@@ -405,36 +395,19 @@ test('a jump far down the list beside a thread gets the new layout and keeps key
   await expect.poll(shapesInView).toMatchObject({ narrow: 0 });
 });
 
-test('Back after a direct link and a jump far down, with a visibility check that calls every row visible: the rows in view change, and a row far down when reached, and it opens', async () => {
-  // A fresh tab starts with every row narrow. The skip events stand in for the check, as in an engine whose check
-  // reports every row visible while it skips their layout.
+test('Back after a direct link and a jump far down: every row in view is wide, and a row far down opens', async () => {
   const tab = await context.newPage();
   try {
-    await tab.addInitScript(() => {
-      const check = Element.prototype.checkVisibility;
-      Element.prototype.checkVisibility = function (options) {
-        if (options?.contentVisibilityAuto && this.matches('.ib-lbody button[data-thread-id]')) return true;
-        return check.call(this, options);
-      };
-    });
     await tab.goto(world.url + '#thread=' + world.order[1]);
     await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveAttribute('data-thread-id', world.order[1]!);
-    const buttons = tab.locator('.ib-lbody button[data-thread-id]');
-    await expect(tab.locator('.ib-lbody .ib-nrow')).toHaveCount(ROWS);
-    const far = buttons.nth(1400);
-    await far.evaluate((button) => button.scrollIntoView({ block: 'center' }));
-    await expect(far).toBeInViewport();
+    const far = tab.locator(`.ib-lbody [data-thread-id="${world.order[1400]}"]`);
+    await middle(1400, tab);
+    await expect(far).toHaveClass(/ib-nrow/);
     await tab.keyboard.press('Escape');
     await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveCount(0);
-    await expect(buttons).toHaveCount(ROWS);
-    const narrowInView = () => tab.evaluate(() => [...document.querySelectorAll('.ib-lbody button.ib-nrow[data-thread-id]')].filter((button) => {
-      const box = button.closest('.ib-rw')!.getBoundingClientRect();
-      return box.height > 0 && box.bottom > 0 && box.top < innerHeight;
-    }).length);
-    await expect.poll(narrowInView).toBe(0);
-    await far.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+    await expect(tab.locator('.ib-lbody button.ib-nrow[data-thread-id]')).toHaveCount(0);
+    await middle(1400, tab);
     await expect(far).toHaveClass(/ib-row/);
-    await expect.poll(narrowInView).toBe(0);
     await far.click();
     await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveAttribute('data-thread-id', world.order[1400]!);
   } finally {

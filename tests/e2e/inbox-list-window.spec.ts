@@ -7,6 +7,7 @@
  *  - a view thrown to the middle, or walked down, shows rows in every frame, never a blank;
  *  - a thread link to a row far down draws that row in the first frame, the open row in place;
  *  - End goes to the very last row; Select all picks every row;
+ *  - Filter by typing, closed, puts the list back where it was;
  *  - at rest nothing in the list changes, frame after frame;
  *  - news coming straight in above a reader moves no row they see;
  *  - 60 random steps (scroll, news, Show, open, Back, a wider or narrower window) never show a blank, never draw more
@@ -173,6 +174,28 @@ test('End goes to the very last row; Select all picks every row', async () => {
   await firstRow.click({ modifiers: ['ControlOrMeta'] });
   await page.locator('[data-pick-bar] [aria-label="Select all"]').click();
   await expect(page.locator('[data-pick-bar] [data-pick-count]')).toHaveAttribute('data-pick-count', String(WAITING + NEW));
+});
+
+test('Filter by typing, closed, puts the list back where it was', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  const place = () =>
+    body().evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('.ib-group > [data-row]')!;
+      return { id: row.getAttribute('data-row'), top: Math.round(row.getBoundingClientRect().top) };
+    });
+  const before = await place();
+  const tall = await body().evaluate((el) => el.scrollHeight);
+  await page.locator('.ib-lhead [data-list-filter]').click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-title]').click();
+  const field = page.locator('[data-title-filter-input]');
+  await field.fill('0042');
+  await expect.poll(() => body().evaluate((el) => el.scrollHeight)).toBeLessThan(tall / 4);
+  await field.press('Escape');
+  await expect(field).toHaveCount(0);
+  await expect.poll(place).toEqual(before);
 });
 
 test('at rest nothing in the list changes', async () => {
