@@ -108,6 +108,8 @@ describe('the window\'s sheets, rewritten', () => {
       'ib-dm-pill': ['packages/inbox/decisions/entry.tsx'],
       'ib-imgcompose': ['packages/inbox/components/ImageAttachmentView.tsx', 'packages/inbox/components/VideoAttachmentView.tsx', 'packages/inbox/thread/filePending.tsx'],
       'ib-fcomp': ['packages/inbox/components/FullScreenComposer.tsx'],
+      'ib-notice-stick': ['packages/inbox/components/HeldNoticeLine.tsx'],
+      'ib-relink': ['packages/inbox/components/ReconnectingLine.tsx'],
       'ib-rpick': ['packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx'],
       // The canvas's layer is a portal on document.body, so it carries the window's mark itself.
       'pn-inbox': ['packages/inbox/App.tsx', 'packages/inbox/canvas/CanvasParts.tsx', 'packages/inbox/tour/Tour.tsx'],
