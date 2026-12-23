@@ -3618,6 +3618,7 @@
         "inbox_off",
         "link",
         "next_turn",
+        "no_turn",
         "reads",
         "sending_now",
         "stopped",
@@ -6177,6 +6178,12 @@
         "approval_waits": {
           "type": "boolean",
           "const": true
+        },
+        "no_turn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "sent_annotations": {
           "type": "number"
@@ -8966,6 +8973,12 @@
               "type": "null"
             }
           ]
+        },
+        "lost": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "another_session": {
           "type": "boolean"

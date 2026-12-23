@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { dispatchInboxFrame, type InboxEventFrameName } from "../inbox/eventFrames";
+import { deliveriesReadList } from "../inbox/rowDelivery";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -32,7 +34,7 @@ function scriptedTailscale(): TailscaleRunner {
   };
 }
 
-describe("a session turned off on a linked computer", () => {
+describe("a session on a linked computer: turned off, and a reply its Claude Code never ran", () => {
   const clients: Client[] = [];
   const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };
   let root = "";
@@ -120,4 +122,162 @@ describe("a session turned off on a linked computer", () => {
       laptop.stop();
     }
   }, 120_000);
+
+  test("a reply Claude Code never ran there reads Not delivered in this computer's window, and Try again here sends it there once", async () => {
+    const dataStudio = dataDir("studio-ran");
+    const dataLaptop = dataDir("laptop-ran");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataLaptop);
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const project = join(root, "birch-api");
+      mkdirSync(project, { recursive: true });
+      const client = new Client({ name: "inbox-no-turn-linked-test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${at(laptop.port)}/mcp`)));
+      clients.push(client);
+      const sent = (
+        await client.callTool({
+          name: "send_message",
+          arguments: { body: "Run the migration tonight?", project_path: project, agent_session: "ses_cc", agent_host: "claude-code" },
+          _meta: { [INBOX_WAKES_META_KEY]: true },
+        })
+      ).structuredContent as { message_id: string; thread_id: string };
+      const poll = () => bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_cc", host: "claude-code", project_path: project, waitMs: 0, busy: false, idle_since: Date.now() });
+      await poll();
+      const far = `/api/inbox/m/${laptopId}`;
+      await waitFor("Laptop's thread on Studio", async () => (await get(studio.port, `${far}/threads/${sent.thread_id}`)).thread !== undefined, 15_000);
+      const seen = (await get(studio.port, `${far}/threads/${sent.thread_id}`)).cursor as number;
+      expect((await press(studio.port, `${far}/messages/${sent.message_id}/reply`, { words: "Yes.", seen_through_seq: seen })).status).toBe(200);
+      const reply = () => laptop.store.threadMessageIds(sent.thread_id).map((id) => laptop.store.message(id)!).find((m) => m.author.kind === "person");
+      await waitFor("the reply on Laptop", async () => reply() !== undefined, 15_000);
+      const claim = join(dataLaptop, "claude-code-mod", "ses_cc", "inbox", "claims", reply()!.id);
+      mkdirSync(claim, { recursive: true });
+      for (const [file, text] of [["by", "instance-1"], ["alive", String(Date.now())], ["no_turn", String(Date.now())]] as const) writeFileSync(join(claim, file), text);
+      const row = async () =>
+        ((await get(studio.port, "/api/inbox/threads?archived=exclude&machines=1")).sections as Json[]).flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === sent.thread_id);
+      await waitFor("Not delivered on Studio's row", async () => (await poll(), (await row())?.delivery?.reason === "no_turn"), 20_000);
+      expect((await get(studio.port, `${far}/threads/${sent.thread_id}/sessions?asker=ses_cc`)).asker.no_turn).toEqual([reply()!.id]);
+      expect((await press(studio.port, `${far}/messages/${reply()!.id}/send-now`, {})).status).toBe(200);
+      expect(existsSync(claim)).toBe(false);
+      const commands = ((await (await poll()).json()) as Json).commands as Json[];
+      expect(commands.map((one) => one.id)).toEqual([reply()!.id]);
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
+  /**
+   * A window on `port`, reading its list as the real one does on `event: deliveries` (dispatchInboxFrame, then
+   * deliveriesReadList). `reads`: what each of those was told; `list` is any other read (a record's).
+   */
+  const openWindow = async (port: number) => {
+    const abort = new AbortController();
+    const w = {
+      sections: [] as Json[],
+      reads: [] as unknown[],
+      row: (thread: string) => w.sections.flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === thread),
+      list: async () => void (w.sections = (await get(port, "/api/inbox/threads?archived=exclude&machines=1")).sections),
+      close: () => abort.abort(),
+    };
+    await w.list();
+    const stream = await fetch(`${at(port)}/api/inbox/events?deliveries=1&machines=1`, { signal: abort.signal });
+    void (async () => {
+      let buffer = "";
+      const text = new TextDecoder();
+      for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) {
+        buffer += text.decode(chunk, { stream: true });
+        for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const name = /^event: (.+)$/m.exec(block)?.[1];
+          if (name !== "deliveries") continue;
+          dispatchInboxFrame({ name: name as InboxEventFrameName, data: /^data: (.+)$/m.exec(block)![1]!, id: null }, {
+            onRecord: () => {},
+            onStatus: () => {},
+            onDeliveries: (change) => {
+              if (!deliveriesReadList(change, w.sections as never)) return;
+              w.reads.push(change);
+              void w.list();
+            },
+          });
+        }
+      }
+    })().catch(() => {});
+    return w;
+  };
+
+  for (const linked of [false, true]) {
+    test(`a reply lost under the agent's later message: a window ${linked ? "on the other computer" : "on this computer"} is told at once, and only when that changes`, async () => {
+      const name = linked ? "live-far" : "live-here";
+      const dataOwner = dataDir(`${name}-owner`);
+      const owner = await start(dataOwner);
+      const studio = linked ? await start(dataDir(`${name}-studio`)) : null;
+      let w: Awaited<ReturnType<typeof openWindow>> | null = null;
+      try {
+        if (studio) {
+          const offered = (await (await fetch(`${at(owner.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+          expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(owner.port), back: at(studio.port) }) })).status).toBe(201);
+        }
+        const root_ = join(root, name);
+        mkdirSync(root_, { recursive: true });
+        const project = owner.store.ensureProject({ name, root: root_ });
+        const says = (body: string, reply_to?: string) => owner.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_cc", name: null }, body, wakes: true, ...(reply_to ? { reply_to } : {}) }).message;
+        const poll = async () => void (await (await bridge(owner, INBOX_BRIDGE_POLL_PATH, { session: "ses_cc", host: "claude-code", project_path: root_, waitMs: 0, busy: false, idle_since: Date.now() })).text());
+        await poll();
+        const threads = ["Run the migration?", "Ship the parser?"].map((body) => {
+          const asked = says(body);
+          const reply = owner.store.sendReply(asked.id, { words: "Yes.", idempotency_key: body }).reply!;
+          says("Still there?", asked.id);
+          return { id: asked.thread_id, reply: reply.id };
+        });
+        const lose = (id: string) => {
+          const claim = join(dataOwner, "claude-code-mod", "ses_cc", "inbox", "claims", id);
+          mkdirSync(claim, { recursive: true });
+          writeFileSync(join(claim, "by"), "instance-1");
+          writeFileSync(join(claim, "no_turn"), `${Date.now()} 0`);
+          return claim;
+        };
+        const view = (w = await openWindow((studio ?? owner).port));
+        // The linked computer's list is read there at most every few seconds.
+        const quiet = async () => {
+          for (let seen = -1; seen !== view.reads.length; ) {
+            seen = view.reads.length;
+            // Its session goes on polling: one silent for 30 s reads as gone, which is news of its own.
+            await poll();
+            await Bun.sleep(linked ? 6_500 : 2_500);
+          }
+          return view.reads.splice(0);
+        };
+        await waitFor("both threads in the window's list", async () => (await view.list(), threads.every((t) => view.row(t.id))), 20_000);
+        await quiet();
+        expect(threads.map((t) => view.row(t.id)!.delivery ?? null)).toEqual([null, null]);
+
+        const claim = lose(threads[0]!.reply);
+        await waitFor("the first lost reply in the window", () => view.row(threads[0]!.id)?.delivery?.reason === "no_turn", 15_000);
+        lose(threads[1]!.reply);
+        await waitFor("the second lost reply in the window", () => view.row(threads[1]!.id)?.delivery?.reason === "no_turn", 15_000);
+        const lost = { labels: false, sessions: true, agents: false };
+        expect(await quiet()).toEqual([lost, lost]);
+
+        for (const t of [threads[0]!, threads[1]!, threads[0]!]) {
+          await poll();
+          says("Another note.", t.id);
+          await view.list();
+          await Bun.sleep(1_200);
+        }
+        expect(await quiet()).toEqual([]);
+
+        rmSync(claim, { recursive: true });
+        await waitFor("the first one no longer lost", () => (view.row(threads[0]!.id)?.delivery ?? null) === null, 15_000);
+        expect(await quiet()).toEqual([lost]);
+      } finally {
+        w?.close();
+        studio?.stop();
+        owner.stop();
+      }
+    }, 150_000);
+  }
 });
