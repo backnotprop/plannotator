@@ -1786,6 +1786,8 @@ export class InboxLink {
   /** Wakes Claude Code took whose turn has not started, oldest first (inbox-taken-wake.ts). Their claims stay held. */
   private readonly taken: TakenWake[] = []
   private counting = false
+  /** Replies handed to Claude Code before, here or (`adopt`) by another process of this session: a row may name one already. */
+  private readonly handedOver = new Set<string>()
   /** The reply that keeps failing before its claim (`notDelivering`), said on the poll once past its bound. */
   private readonly failing = new RepeatedFailure()
   /** The always-on breadcrumbs (inbox-handover-watch.ts). */
@@ -2348,6 +2350,7 @@ export class InboxLink {
       await this.host.writeFile(`${this.claimDir(id)}/by`, this.options.instanceId)
       this.pending.delete(id)
       this.settled.add(id)
+      this.handedOver.add(id)
     }
     const wake: TakenWake = { group, since: since || now, seenAt: now, idleMs: 0, submitting: false, ran: new Set(), flagged: true, claimed: true }
     this.taken.push(wake)
@@ -2956,6 +2959,10 @@ export class InboxLink {
       for (const one of also) this.stuckHandovers.delete(one.id)
       return late
     }
+    const first = ids.filter((id) => !this.handedOver.has(id))
+    for (const id of first) this.handedOver.add(id)
+    // Refused: nothing went in.
+    const notHanded = () => first.forEach((id) => this.handedOver.delete(id))
     try {
       if (turn) {
         // Send now while Claude works: a user row in the running turn, read at its next model request.
@@ -2966,6 +2973,7 @@ export class InboxLink {
           // (here or in the process the person moves to), the window reads it as queued again, and Send now
           // is no longer offered here.
           answered()
+          notHanded()
           for (const id of ids) {
             await this.release(id)
             this.noSteer.add(id)
@@ -2986,7 +2994,7 @@ export class InboxLink {
           .catch(() => undefined)
       } else {
         if (this.options.turnStarts) {
-          taken = { group: group.map((one, i) => ({ command: one, before: before?.[i] ?? null })), since, seenAt: since, idleMs: 0, submitting: true, ran: new Set(), flagged: false, claimed }
+          taken = { group: group.map((one, i) => ({ command: one, before: before?.[i] ?? (first.includes(one.id) ? 0 : null) })), since, seenAt: since, idleMs: 0, submitting: true, ran: new Set(), flagged: false, claimed }
           this.taken.push(taken)
         }
         // Resolves once Claude is idle and took the turn; the turn itself starts just after (or just before).
@@ -3004,6 +3012,7 @@ export class InboxLink {
       this.slashCommands.forget(command.id)
       for (const id of ids) this.slashOutcomes.delete(id)
       if (error instanceof PromptDropped) {
+        notHanded()
         // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
         // Held BEFORE the release: input that arrives while it runs must clear the hold, not be overwritten by it.
         const now = Math.max(this.tickAt, since)
