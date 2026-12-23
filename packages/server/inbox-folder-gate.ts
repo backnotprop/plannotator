@@ -16,10 +16,14 @@ const ASKED = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"];
 const CLOUD_STORAGE = "Library/CloudStorage";
 const DATA_VOLUME = "/System/Volumes/Data";
 const LINKS_MAX = 40;
+/** A child killed before the answer is started again after this long, doubling up to the most. */
+const AGAIN_MS = 500;
+const AGAIN_MAX_MS = 60_000;
 
 /** One read of a folder off this process, until it ends. */
 export interface FolderProbe {
-  answered: Promise<unknown>;
+  /** False: it ended without an answer (killed while the dialog was up), and is asked again. */
+  answered: Promise<boolean | void>;
   kill(): void;
 }
 
@@ -85,17 +89,21 @@ export function createInboxFolderGate(options: {
   const start = (root: string) => {
     const running = asking.get(root);
     if (running) return running;
-    const probe = (options.probe ?? probeFolder)(root);
-    const entry = { since: Date.now(), probe, told: false, done: Promise.resolve() };
-    entry.done = probe.answered
-      .catch(() => {})
-      .then(() => {
-        if (asking.get(root) !== entry) return;
-        asking.delete(root);
-        answered.add(root);
-        if (entry.told) options.onAnswered?.(root);
-      });
+    const ask = options.probe ?? probeFolder;
+    const entry = { since: Date.now(), probe: ask(root), told: false, done: Promise.resolve() };
     asking.set(root, entry);
+    const waiting = () => asking.get(root) === entry;
+    entry.done = (async () => {
+      for (let again = AGAIN_MS; (await entry.probe.answered) === false; again = Math.min(again * 2, AGAIN_MAX_MS)) {
+        if (waiting()) await Bun.sleep(again);
+        if (!waiting()) return;
+        entry.probe = ask(root);
+      }
+      if (!waiting()) return;
+      asking.delete(root);
+      answered.add(root);
+      if (entry.told) options.onAnswered?.(root);
+    })();
     return entry;
   };
 
@@ -139,15 +147,20 @@ function realOr(path: string): string {
   }
 }
 
-/** One entry of the folder, read by a child. A refused read is an answer too, and a child that can't run asks nothing: both read here, as ever. */
+/** One entry of the folder, read by a child. A refused read is an answer too, and a child that never ran asks nothing: both read here, as ever, so no folder stays shut for good. */
 function probeFolder(root: string): FolderProbe {
   let child: ReturnType<typeof spawnFolderChild>;
   try {
-    child = spawnFolderChild(`try{const d=require("node:fs").opendirSync(${JSON.stringify(root)});d.readSync();d.closeSync()}catch{}`);
+    child = spawnFolderChild(`const f=require("node:fs");f.writeSync(1,"r");try{const d=f.opendirSync(${JSON.stringify(root)});d.readSync();d.closeSync()}catch{}`);
   } catch {
     return { answered: Promise.resolve(), kill: () => {} };
   }
-  return { answered: child.exited, kill: () => child.kill("SIGKILL") };
+  const { exited, stdout } = child;
+  const answered = async () => {
+    const ran = await new Response(stdout).text().catch(() => "");
+    return (await exited) === 0 || ran === "";
+  };
+  return { answered: answered(), kill: () => child.kill("SIGKILL") };
 }
 
 /**

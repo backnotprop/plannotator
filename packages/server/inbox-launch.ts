@@ -1896,10 +1896,17 @@ export function createInboxLaunch(options: {
 
   /** Launches whose folder hasn't answered: nothing of them runs, and what the person wrote to them stays here. */
   const folderWaits = new Set<string>();
+  /** Its folder, or its project's (a worktree elsewhere), while one hasn't answered. */
+  const waitsFor = (root: InboxMessage) => [root.launch?.folder, store.project(root.project_id)?.root].find((folder) => folderHeld(folder)) ?? null;
   /** Every start and restart waits here for its folder, however long that takes. True when it had to: is it still wanted? */
-  const folderAnswered = async (launch: InboxLaunchRecord, off: () => boolean): Promise<true> => {
+  const folderAnswered = async (root: InboxMessage, off: () => boolean): Promise<true> => {
+    const launch = root.launch!;
     folderWaits.add(launch.id);
-    await options.folderGate?.answered(launch.folder, off).finally(() => folderWaits.delete(launch.id));
+    try {
+      for (let folder = waitsFor(root); folder && !off(); folder = waitsFor(root)) await options.folderGate?.answered(folder, off);
+    } finally {
+      folderWaits.delete(launch.id);
+    }
     memoOf(launch).startedAt = now();
     if (!off()) setTimeout(() => options.lookAgain?.(), 0);
     return true;
@@ -1925,7 +1932,7 @@ export function createInboxLaunch(options: {
     startsNow(root);
     try {
       const off = () => closed || !!store.message(root.id)?.launch?.deleted_at || (!!launch.adopted_session && !savedResumeStands(root.id, launch.id));
-      if (folderHeld(launch.folder) && (await folderAnswered(launch, off)) && off()) {
+      if (waitsFor(root) && (await folderAnswered(root, off)) && off()) {
         if (store.message(root.id)?.launch?.deleted_at) {
           await removeScratch(host, launch);
           await removeLaunchDir(launch.id);
@@ -2268,7 +2275,7 @@ ${result.text}`);
     // Stopped, deleted or the Inbox closed while that check read the processes: nothing starts.
     const calledOff = () => closed || stopping.has(launch.id) || memo.stoppedAt !== null || deleting.has(launch.id) || !!store.message(root.id)?.launch?.deleted_at;
     const adopts = () => (launch.adopted_session && !inRex ? adoptHeld(launch, host) : null);
-    const waited = folderHeld(launch.folder) ? folderAnswered(launch, calledOff) : null;
+    const waited = waitsFor(root) ? folderAnswered(root, calledOff) : null;
     void (waited ? waited.then(() => (calledOff() ? null : adopts())) : Promise.resolve(adopts()))
       .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : (waited || (launch.adopted_session && !inRex)) && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : host.resume(launch)))
       // A host whose resume throws is a failed restart, never an unhandled rejection (it would end the Inbox).
@@ -2853,7 +2860,11 @@ ${result.text}`);
       if (!at.ok) return refusedListing(at.refused);
       if (!at.exists || !at.real) return json({ error: `${at.shown} isn't there.`, code: "folder_missing" }, 422);
       into = at.real;
-    } else into = defaultCloneInto();
+    } else {
+      into = defaultCloneInto();
+      const slow = await askFolders([into]);
+      if (slow) return slowAnswer(slow);
+    }
     const key = `${repo.host}/${repo.slug}`.toLowerCase();
     // The folder named is itself a clone of that repo (C9): it starts there.
     const target = originKeyOf(into) === key ? { path: into, name: basename(into), state: "already" as const, taken: null } : cloneTarget({ into, repo: repo.repo, key, exists: existsSync, originOf: originKeyOf });
