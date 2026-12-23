@@ -395,7 +395,7 @@ describe("decision mode on a linked computer's thread", () => {
         const sent = await client.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_verdict", agent_host: "claude-code", body: "The spec is ready.", approval: name } });
         expect(sent.isError).toBeFalsy();
         const { message_id, attachments } = sent.structuredContent as { message_id: string; attachments: { id: string }[] };
-        return { message: message_id, file: attachments[0]!.id, sha256: laptop.store.message(message_id)!.attachments![0]!.sha256 };
+        return { message: message_id, file: attachments[0]!.id, sha256: laptop.store.message(message_id)!.attachments![0]!.sent_sha256 };
       };
       const [good, bad] = [await gated("spec.md"), await gated("plan.md")];
       const comment = (file: string, id: string, text: string) => ({ attachment_id: file, version: "current", annotation: { id, type: "COMMENT", originalText: "Four tries", text, blockId: "b1", startOffset: 0, endOffset: 10, createdA: 0 } });
@@ -405,6 +405,8 @@ describe("decision mode on a linked computer's thread", () => {
       const people = (of: { message: string }) => laptop.store.threadMessageIds(laptop.store.message(of.message)!.thread_id).map((id) => laptop.store.message(id)!).filter((m) => m.author.kind === "person");
       expect(people(bad)).toHaveLength(1);
 
+      const seen = async (of: typeof good) => (await get(studio.port, `/api/inbox/m/${laptopId}/threads/${laptop.store.message(of.message)!.thread_id}`)).cursor as number;
+      const [goodSeen, badSeen] = [await seen(good), await seen(bad)];
       laptop.stop();
       await waitFor("Laptop offline on Studio", async () => (await state()) === "offline", 30_000);
       const far = `/api/inbox/m/${laptopId}`;
@@ -413,10 +415,10 @@ describe("decision mode on a linked computer's thread", () => {
         expect(answered.status).toBe(202);
         return ((await answered.json()) as Json).outbox.key as string;
       };
-      const verdict = (of: typeof good, id: string) => hold(`/messages/${of.message}/reply`, { words: "I am asking for changes.", questions: [], feedback: "Make it six", annotation_ids: [id], attachment_verdict: { attachment_id: of.file, sha256: of.sha256, verdict: "changes_requested" } });
-      const refused = [await hold("/annotations", comment(bad.file, "ann_bad", "Make it six")), await verdict(bad, "ann_bad")];
+      const verdict = (of: typeof good, id: string, seen_through_seq: number) => hold(`/messages/${of.message}/reply`, { words: "I am asking for changes.", questions: [], seen_through_seq, feedback: "Make it six", annotation_ids: [id], attachment_verdict: { attachment_id: of.file, sha256: of.sha256, verdict: "changes_requested" } });
+      const refused = [await hold("/annotations", comment(bad.file, "ann_bad", "Make it six")), await verdict(bad, "ann_bad", badSeen)];
       await hold("/annotations", comment(good.file, "ann_good", "Make it six"));
-      await verdict(good, "ann_good");
+      await verdict(good, "ann_good", goodSeen);
 
       laptop = await start(dataLaptop);
       await waitFor("Studio's outbox settled", async () => ((await get(studio.port, "/api/inbox/outbox")).waiting as Json[]).length === 0, 45_000);

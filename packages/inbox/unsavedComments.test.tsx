@@ -245,6 +245,7 @@ test.skipIf(!hasDom)('a comment changed here and already sent on its linked comp
   await click((await card('First, changed')).querySelector<HTMLElement>('[data-comment-save-as-new]')!);
   expect(saves[2]!.annotation.text).toBe('First, changed');
   expect(saves[2]!.annotation.id).not.toBe(saves[0]!.annotation.id);
+  await saves[2]!.answer('saved');
 });
 
 test.skipIf(!hasDom)("a saved pin's edit that fails elsewhere stops the Send it was on its way for; a save made here never does so by itself", async () => {

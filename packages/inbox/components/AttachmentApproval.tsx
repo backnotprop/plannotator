@@ -121,7 +121,7 @@ export function AttachmentApproval({ attachment, version, view, records, project
           const blocked = await saveFirst(thread, ofFile);
           if (blocked) return setError(notSavedWords(blocked));
           // One held for the linked computer is named too: the outbox sends it first, and the verdict only if it lands.
-          carried = ofFile(withUnsaved(thread, shownThreadFiles(thread)?.annotations ?? comments.filter((record) => !record.unsaved)));
+          carried = ofFile(withUnsaved(thread, shownThreadFiles(thread)?.annotations ?? comments));
         }
         const words = [inboxAttachmentVerdictWords(plan.verdict, attachment.name, carried.length), note?.trim() ?? ''].filter((part) => part !== '').join('\n\n');
         const texts = new Map(view ? [[`${attachment.id}\0${view.version}`, view.text] as const] : []);
