@@ -5083,7 +5083,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   </ul>
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {startWithdrawn(message) ? <WithdrawnLine /> : earlier !== null && <DeliveredLine text={earlier} />}
+                {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>

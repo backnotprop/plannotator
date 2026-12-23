@@ -158,7 +158,7 @@ test.skipIf(!hasDom)('the session stopped before it took it: Not delivered, and 
 test.skipIf(!hasDom)('withdrawn from an agent that ended: nothing says it still gets it or offers to move it', async () => {
   askerLive = false;
   const el = await render(started({ passed_on: true }));
-  expect([...el.querySelectorAll('[data-delivery]')].map((line) => line.textContent)).toEqual(['Withdrawn. This agent does not get it.']);
+  expect([...el.querySelectorAll('[data-delivery]')].map((line) => line.textContent)).toEqual(['Taken back. Claude Code never got it.']);
   expect(el.querySelector('[data-readdress-open]')).toBeNull();
 
   const later = { ...started().messages[0]!, id: 'msg_01M4XXVG0ZCPSD10B1KPG7DPMC', reply_to: ROOT_ID, body: 'And the tests.', created_at: '2026-10-14T15:06:00.000Z' };

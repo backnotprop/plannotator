@@ -34,12 +34,12 @@ export function DeliveredLine({ text }: { text: string | null }) {
   );
 }
 
-export function WithdrawnLine() {
+export function WithdrawnLine({ name }: { name: string }) {
   return (
     <div className="ib-delivered" data-delivery="withdrawn">
       <span className="ib-dl-main">
         <Icon name="xCircle" size={14} />
-        <span className="ib-dl-text">Withdrawn. This agent does not get it.</span>
+        <span className="ib-dl-text">Taken back. {name} never got it.</span>
       </span>
     </div>
   );
