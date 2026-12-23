@@ -12,6 +12,19 @@ export interface FindMarks {
   stop: () => void;
 }
 
+/** A coordinator's chat and its tab can both be searched: each one's marks, in the page's one pair of highlights. */
+const drawnBy = new Map<object, readonly [now: Range[], others: Range[]]>();
+
+function paint() {
+  const api = registry();
+  if (!api) return;
+  for (const [name, which] of [[FOUND_NOW, 0], [FOUND, 1]] as const) {
+    const ranges = [...drawnBy.values()].flatMap((marks) => marks[which]);
+    if (drawnBy.size > 0) api.highlights.set(name, new api.Highlight(...ranges));
+    else api.highlights.delete(name);
+  }
+}
+
 const idOf = (article: Element) => article.getAttribute('data-message-article') ?? '';
 
 /**
@@ -30,13 +43,11 @@ export function markFinds(body: HTMLElement, terms: readonly string[], ids: read
     return ranges;
   };
   const draw = () => {
-    const api = registry();
-    if (!api) return;
     const current: Range[] = [];
     const others: Range[] = [];
     for (const [article, ranges] of near) (idOf(article) === now ? current : others).push(...ranges);
-    api.highlights.set(FOUND, new api.Highlight(...others));
-    api.highlights.set(FOUND_NOW, new api.Highlight(...current));
+    drawnBy.set(near, [current, others]);
+    paint();
   };
   const seen = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
@@ -75,9 +86,8 @@ export function markFinds(body: HTMLElement, terms: readonly string[], ids: read
       cancelAnimationFrame(frame);
       seen.disconnect();
       drawn.disconnect();
-      const api = registry();
-      api?.highlights.delete(FOUND);
-      api?.highlights.delete(FOUND_NOW);
+      drawnBy.delete(near);
+      paint();
     },
   };
 }

@@ -13,6 +13,8 @@ import { ThreadFind, type FindPane } from './ThreadFind';
 /** The button, or the field in its place. It keeps for itself whether it is open: the thread does not draw again. */
 function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObject<(() => void) | null>; button: boolean; tab: boolean }) {
   const [open, setOpen] = useState(false);
+  /** Where the focus was when the key was pressed: closing gives it back. */
+  const cameFrom = useRef<HTMLElement | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const section = () => pane.bodyRef.current?.closest('section.ib-pane');
   useEffect(() => noteUsed(section()), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -22,6 +24,7 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
       find: {
         when: (event) => findKeyIs(event, section()),
         handle: () => {
+          cameFrom.current = document.activeElement === document.body ? null : (document.activeElement as HTMLElement | null);
           setOpen(true);
           field.current?.select();
         },
@@ -35,7 +38,11 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
     };
   }, [start]);
   const close = () => {
+    const from = cameFrom.current;
+    cameFrom.current = null;
+    if (from?.isConnected) from.focus({ preventScroll: true });
     setOpen(false);
+    if (from && document.activeElement === from) return;
     const pick = tab ? document.querySelector('[data-worker-tools]') : pane.bodyRef.current?.parentElement;
     requestAnimationFrame(() => pick?.querySelector<HTMLElement>('[data-find-open], [data-thread-more]')?.focus({ preventScroll: true }));
   };

@@ -58,13 +58,15 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
   const barRef = useRef<HTMLDivElement>(null);
   const marks = useRef<FindMarks | null>(null);
   /** Where the person was before the first jump. */
-  const origin = useRef<{ place: ThreadPlace | null; refold: () => void } | null>(null);
+  const origin = useRef<{ place: ThreadPlace | null; refold: () => void; opened: Set<HTMLDetailsElement> } | null>(null);
   /** They clicked or typed in the thread since the last jump: closing leaves them there. */
   const stayed = useRef(false);
   /** The messages in view as the search opened, then the hit stepped to. */
   const from = useRef<readonly string[]>([]);
   const waiting = useRef<string | null>(null);
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The hit the thread last moved to. */
+  const visited = useRef<string | null>(null);
   const q = words.trim();
   const last = pane.messages[pane.messages.length - 1]?.id;
 
@@ -142,21 +144,28 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
 
   const go = (id: string) => {
     clearTimeout(soon.current);
-    soon.current = undefined;
+    visited.current = id;
     setAt(id);
     const { bodyRef, messages, loadHistory, unfold, keepFolds, stopHold } = live.current;
     const body = bodyRef.current;
     if (!body) return;
     waiting.current = messages.some((message) => message.id === id) ? null : id;
     if (waiting.current) return void loadHistory?.();
-    origin.current ??= { place: capturePlace(body, null), refold: keepFolds() };
+    origin.current ??= { place: capturePlace(body, null), refold: keepFolds(), opened: new Set() };
+    const { opened } = origin.current;
     stayed.current = false;
     stopHold();
     const land = () => {
       const article = body.querySelector<HTMLElement>(`[data-message-article="${CSS.escape(id)}"]`);
       if (!article) return;
+      const shut = [...article.querySelectorAll<HTMLDetailsElement>('details:not([open])')];
       openPersonMessage(article);
-      const word = marks.current?.read(article)[0]?.getBoundingClientRect();
+      const hit = marks.current?.read(article)[0];
+      for (const details of shut) {
+        if (hit && details.contains(hit.startContainer)) details.open = true;
+        if (details.open) opened.add(details);
+      }
+      const word = hit?.getBoundingClientRect();
       const view = shownFeed(body);
       if (!word || word.height === 0) article.scrollIntoView({ block: landingBlock(body, article) });
       else if (word.top < view.top + EDGE || word.bottom > view.bottom - EDGE) body.scrollTop += word.top - view.top - (view.bottom - view.top) / 3;
@@ -173,6 +182,10 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
     if (id) soon.current = setTimeout(() => go(id), REST_MS);
     return () => clearTimeout(soon.current);
   }, [found?.q]);
+  // The same words, another answer: the first message to match came in, or the one it was on is gone.
+  useEffect(() => {
+    if (ids.length > 0 && (at === null || !ids.includes(at))) setAt(nearestHit(ids, order, from.current));
+  }, [ids]);
   useEffect(() => {
     if (waiting.current && order.has(waiting.current)) go(waiting.current);
   }, [order]);
@@ -180,7 +193,7 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
   const step = (by: 1 | -1) => {
     if (ids.length === 0) return;
     // Enter before the thread has moved goes to the hit the count names, unless that one is in view already.
-    const id = soon.current && at && !from.current.includes(at) ? at : ids[(Math.max(n, 0) + by + ids.length) % ids.length]!;
+    const id = at && ids.includes(at) && visited.current !== at && !from.current.includes(at) ? at : ids[(Math.max(n, 0) + by + ids.length) % ids.length]!;
     from.current = [id];
     go(id);
   };
@@ -190,6 +203,7 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
     if (back && body) {
       live.current.stopHold();
       flushSync(back.refold);
+      for (const details of back.opened) details.open = false;
       if (back.place) restorePlace(body, back.place);
     }
     onClose();
@@ -197,18 +211,20 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
 
   const count = !q || !found ? '' : ids.length === 0 ? 'No matches' : `${formatCount(n + 1)} of ${formatCount(ids.length)}`;
   return (
-    <div className="ib-find" ref={barRef} role="search" data-thread-find="">
+    <div className="ib-find" ref={barRef} role="search" data-thread-find="" onKeyDown={(event) => {
+      if (event.key !== 'Escape' || isComposingKey(event.nativeEvent)) return;
+      event.preventDefault();
+      close();
+    }}>
       <Icon name="search" size={15} />
       <input
         ref={fieldRef} type="text" value={words} maxLength={INBOX_SEARCH_QUERY_MAX} placeholder="Search this thread" aria-label="Search this thread"
         autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} enterKeyHint="search" dir="auto"
         onChange={(event) => setWords(event.target.value)}
         onKeyDown={(event) => {
-          if (isComposingKey(event.nativeEvent)) return;
-          if (event.key === 'Enter') step(event.shiftKey ? -1 : 1);
-          else if (event.key === 'Escape') close();
-          else return;
+          if (event.key !== 'Enter' || isComposingKey(event.nativeEvent)) return;
           event.preventDefault();
+          step(event.shiftKey ? -1 : 1);
         }}
       />
       <span className="ib-find-n" role="status">{count}</span>
