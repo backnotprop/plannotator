@@ -12,13 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mix, args: "--agents 0,5,20", seed: "" }
-          - { name: mix-launch, args: "--agents 0,5,20 --launch", seed: "" }
-          - { name: kinds, args: "--agents 0 --views list,thread --seconds 5 --kinds 10", seed: "" }
-          - { name: h2, args: "--agents 20 --tls .local/tls --rtt 6", seed: "" }
-          - { name: h1, args: "--agents 20 --tls .local/tls --rtt 6 --h1", seed: "" }
-          - { name: h2-far, args: "--agents 20 --tls .local/tls --rtt 60", seed: "" }
-          - { name: h1-far, args: "--agents 20 --tls .local/tls --rtt 60 --h1", seed: "" }
+          - { name: mix, args: "--agents 0,5,20" }
+          - { name: mix-launch, args: "--agents 0,5,20 --launch" }
+          - { name: kinds, args: "--agents 0 --seconds 5 --kinds 10" }
+          - { name: kinds-launch, args: "--agents 0 --seconds 5 --kinds 10 --launch" }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -30,15 +27,8 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - name: Build the window with its names kept
-        run: |
-          sed -i "s/esbuild: { charset: 'ascii' }/esbuild: { charset: 'ascii', minifyIdentifiers: false, minifySyntax: true, minifyWhitespace: true }/" apps/inbox/vite.config.ts
-          grep -q "minifyIdentifiers: false" apps/inbox/vite.config.ts
-          bun run --cwd apps/inbox build
-          mkdir -p .local/tls
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout .local/tls/key.pem -out .local/tls/cert.pem
       - name: Count
-        run: bash scripts/ci-e2e-in-image.sh . bash -c "bun scripts/inbox-perf/seed.ts --preset steady --out .local/seed && bun scripts/inbox-perf/news.ts --root .local/seed --out .local/news-${{ matrix.name }}.json ${{ matrix.args }}"
+        run: bash scripts/ci-e2e-in-image.sh . bash scripts/inbox-perf/news.sh "${{ matrix.name }} ${{ matrix.args }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

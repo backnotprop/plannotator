@@ -12,6 +12,18 @@ await page.call("Page.addScriptToEvaluateOnNewDocument", {
     performance.setResourceTimingBufferSize(100000);
     const log = (window.__news = { frames: [], reqs: [], moves: [], commits: [], shifts: [], long: [], opens: 0 });
     const names = ${JSON.stringify(["hello", "record", "status", "reach", "deliveries", "drafts", "ask", "pins", "pulls-hidden", "priority", "artifact-pins", "tags", "show", "snoozes", "thread-pulls", "runs", "run-steps", "subagents", "ships", "coordinators", "rules", "super-counts", "rows", "sound", "sidebar", "show-archived", "agent-faces", "reactions", "capabilities", "tailscale", "machine", "machines", "cards", "outbox", "grid-seen", "spaces", "canvas", "canvas-job", "later"])};
+    // What a request is owed to: the frame or timer whose task it left in, carried through timers and the microtasks after them.
+    const later = window.setTimeout.bind(window);
+    let cause = "load";
+    let task = 0;
+    const under = (why) => { cause = why; const mine = ++task; later(() => { if (task === mine) cause = "none"; }, 0); };
+    for (const name of ["setTimeout", "setInterval"]) {
+      const real = window[name].bind(window);
+      window[name] = (fn, ms, ...args) => {
+        const why = name === "setInterval" ? "every " + ms + " ms" : (ms >= 2000 ? cause.split(" +")[0] + " +" + ms + " ms" : cause);
+        return real(typeof fn === "function" ? (...given) => { under(why); return fn(...given); } : fn, ms, ...args);
+      };
+    }
     const Source = window.EventSource;
     window.EventSource = new Proxy(Source, { construct(target, args) {
       const source = new target(...args);
@@ -19,6 +31,7 @@ await page.call("Page.addScriptToEvaluateOnNewDocument", {
       for (const name of names) source.addEventListener(name, (event) => {
         let kind = null;
         if (name === "record") try { kind = JSON.parse(event.data).kind ?? null; } catch {}
+        under(name === "record" ? "record:" + kind : name);
         log.frames.push({ t: performance.now(), name, kind, size: event.data.length, data: name === "deliveries" ? event.data : undefined });
       });
       return source;
@@ -31,7 +44,7 @@ await page.call("Page.addScriptToEvaluateOnNewDocument", {
       if (!url.pathname.startsWith("/api/inbox/")) return send(input, init);
       const method = (init?.method ?? input?.method ?? "GET").toUpperCase();
       const stack = (new Error().stack ?? "").split("\\n").slice(2).map((line) => /at (?:async )?(?:new )?([^ (]+)/.exec(line)?.[1] ?? "").filter((name) => name && !name.startsWith("http") && !/^(get|request|tracked|getWithin|fetch|Object\\.|Promise)/.test(name)).slice(0, 8).join("<");
-      const one = { t: performance.now(), method, path: url.pathname, stack, out: log.reqs.filter((r) => r.end === undefined && !r.failed).length };
+      const one = { t: performance.now(), method, path: url.pathname, stack, cause, out: log.reqs.filter((r) => r.end === undefined && !r.failed).length };
       log.reqs.push(one);
       const key = method + url.pathname + url.search.replace(/since=[^&]*/, "");
       return send(input, init).then((response) => {

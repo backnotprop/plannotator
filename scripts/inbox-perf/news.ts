@@ -110,7 +110,8 @@ const person = async (path: string, body: Record<string, unknown>, method = "POS
 interface Worker { session: string; host: string; folder: string; thread: string; busy: boolean; context: number; stop: AbortController }
 const startWorker = async (n: number): Promise<Worker> => {
   const session = `news-agent-${n}`;
-  const project = manifest.projects[n % manifest.projects.length]!;
+  const real = manifest.projects.filter((p) => p.exists);
+  const project = real[n % real.length]!;
   const w: Worker = { session, host: "claude-code", folder: project.root, thread: "", busy: false, context: 20, stop: new AbortController() };
   void (async () => {
     const started = Date.now();
