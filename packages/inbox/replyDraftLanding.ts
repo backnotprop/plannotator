@@ -144,7 +144,7 @@ export function replyDraftLandings(changed: () => void) {
         if (discardsOf(threadId) !== discarded) return landed?.();
         if (latest === undefined) break;
         const body = latest?.body ?? '';
-        if (typed && body.includes(words)) return landed?.();
+        if (typed && `\n\n${body.trim()}\n\n`.includes(`\n\n${words}\n\n`)) return landed?.();
         try {
           await store.save(
             threadId,

@@ -2454,7 +2454,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           settleHeldPicks(outboxNow.current);
           return true;
         }
-        // The agent replaced the question meanwhile: reading the thread again redraws it as Replaced. The words have
+        // The agent replaced the question meanwhile: reading the thread again redraws it as Replaced. The pick has
         // nowhere to go: the toast says so, and a Send stops at the stale guard, even with no answer saved on it.
         if (isSuperseded(cause)) {
           replacedSaves.current.add(id);

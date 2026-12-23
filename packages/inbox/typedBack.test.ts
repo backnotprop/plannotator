@@ -21,7 +21,7 @@ beforeEach(() => {
       if (init?.method === 'POST') draft = { body: (JSON.parse(String(init.body)) as { body: string }).body, updated_at: String(Math.random()) };
       return Response.json({ draft: draft && { v: 1, thread_id: T, created_at: 't', ...draft } });
     }
-    if (path.endsWith(`/threads/${T}`)) return Response.json({ thread: { thread_id: T, messages: [{ id: M, questions: [{ key: 'q', message_id: M, kind: 'single', answer: sent }, { key: 'a-1', message_id: M, kind: 'action', action_result: { note: 'Seat 12A' } }] }] } });
+    if (path.endsWith(`/threads/${T}`)) return Response.json({ thread: { thread_id: T, messages: [{ id: M, questions: [{ key: 'q', message_id: M, kind: 'single', choices: [{ label: 'Friday' }], answer: sent }, { key: 'a-1', message_id: M, kind: 'action', action_result: { note: 'Seat 12A' } }] }] } });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -50,6 +50,15 @@ test('words that went with the reply that closed it do not come back; words it d
   expect(draft).toBeNull();
   await typedBack(refused('question_already_sent'), AT, [null, 'Before noon, by train']);
   expect(draft!.body).toBe('Before noon, by train');
+});
+
+test('short words inside a longer word of the draft, or that only an option of the question says, still come back', async () => {
+  draft = { body: 'I know the date.', updated_at: 't1' };
+  await typedBack(refused('question_superseded'), AT, ['no']);
+  expect(draft!.body).toBe('I know the date.\n\nno');
+  sent = { selected: [], note: 'Before noon' };
+  await typedBack(refused('question_already_sent'), AT, ['Friday']);
+  expect(draft!.body).toBe('I know the date.\n\nno\n\nFriday');
 });
 
 test('any other refusal leaves the words where they are', async () => {

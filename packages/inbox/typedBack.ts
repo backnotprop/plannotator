@@ -51,7 +51,7 @@ async function land(code: string | null, { threadId, messageId }: At, typed: Typ
   // Sent meanwhile, perhaps by this window's own Send with these very words: only what it did not carry comes back.
   const read = SENT.has(code) ? await inboxApi.thread(threadId).catch(() => null) : null;
   const message = read?.thread.messages.find((one) => one.id === messageId);
-  const sent = JSON.stringify([message?.questions, message?.actions]);
+  const sent = JSON.stringify([...(message?.questions ?? []), ...(message?.actions ?? [])].map((one) => [one.answer, one.action_result]));
   const words = typed.flatMap((one) => (one?.trim() && !sent.includes(JSON.stringify(one.trim())) ? [one.trim()] : []));
   if (words.length > 0) await landWordsInReplyDraft(threadId, words.join('\n\n'), undefined, replyDraftHost.canPersist, undefined, true);
 }
