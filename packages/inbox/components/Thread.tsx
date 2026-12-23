@@ -24,7 +24,7 @@ import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { replySendTags } from '../thread/sendTags';
+import { replySendTags, useSeenTags } from '../thread/sendTags';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages, useEarlierUsage } from '../thread/EarlierMessages';
@@ -60,7 +60,7 @@ import { chooseOption } from '../thread/pictureChoices';
 import { choiceLetters, optionOf, optionSetAddress, optionSetOf, parseOptionSetId, openChoiceSetOf } from '../optionSets';
 import { PrototypeWindow } from './prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from './prototypeOptions';
-import { pressedQuestion, prototypeNames, questionPrototypePages, type PrototypePress, type PrototypeQuestion } from '../prototypes';
+import { pressedPages, pressedQuestion, prototypeNames, type PrototypePress, type PrototypeQuestion } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
 import { useArtifactSize } from './ArtifactSize';
@@ -1111,6 +1111,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const draftTagKey = replyDraft.draft?.tags?.map((tag) => tag.session).join('\n') ?? '';
   const draftTagIds = useMemo(() => (draftTagKey ? draftTagKey.split('\n') : undefined), [draftTagKey]);
   const tagsNamed = useRef(false);
+  const seenTags = useSeenTags(tagOpts);
   useEffect(() => {
     tagsNamed.current = false;
   }, [thread.thread_id]);
@@ -1118,10 +1119,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // Until the box has tagged someone, its empty list says nothing: the draft's own tags wait to be tagged again.
     if (tagSeam || (typedTags.length === 0 && !tagsNamed.current)) return;
     tagsNamed.current = true;
-    replyDraft.tags(typedTags.flatMap((id) => {
-      const option = tagOpts.find((o) => o.id === id);
-      return option ? [{ session: id, label: option.label }] : [];
-    }));
+    replyDraft.tags(typedTags.flatMap((id) => (seenTags.has(id) ? [{ session: id, label: seenTags.get(id)!.label }] : [])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typedTags, tagOpts, tagSeam]);
   const composerTags = useMemo(
@@ -2552,10 +2550,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (!proto) return null;
     const message = thread.messages.find((m) => m.id === proto.messageId);
     const q = message && pressedQuestion(message.questions, proto);
-    const shown = q ?? proto.question;
-    if (!message || !shown) return null;
-    const letters = choiceLetters(shown.choices.map((c) => c.label));
-    const { pages, shared } = questionPrototypePages(shown, message, thread.project.root);
+    const drawn = message && pressedPages(q, proto, message, thread.project.root);
+    if (!message || !drawn) return null;
+    const { shown, pages, shared } = drawn, letters = choiceLetters(shown.choices.map((c) => c.label));
     const options: PrototypeOption[] = shown.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: 'recommended' in c && c.recommended === true, page: pages[i] ?? null }));
     if (!options.some((o) => o.page)) return null;
     const start = openingOption(options);
@@ -3177,7 +3174,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const planKey = planPartKey(parts, planMark, current.messages); // the reply to the plan's session carries the card's answer
       // Every tag of this Send (the words', the pill's other recipients' and every carried comment's), once each, on the last reply.
       const { sendTags, ownTag } = replySendTags(
-        parts, [...taggedIds, ...pillExtra], { typed: typedTags, draft: draftTags, words: sendWords },
+        parts, [...taggedIds, ...pillExtra], { typed: typedTags, draft: draftTags, words: sendWords, seen: seenTags },
         tagSeam ? null : tagOpts, // a coordinator's chat: a tag (words' or a comment's) names the agent to use, and goes to no one
         sendMode,
         addedIds(pillExtra, rcptAgents), // picked under "Add an agent": added, as "Add instead" adds
