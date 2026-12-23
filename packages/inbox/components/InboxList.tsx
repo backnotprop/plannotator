@@ -9,7 +9,7 @@ import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { RowAgents, rowScriptOf } from './RowAgents';
-import { BandCount, RowEnd } from './DoneEnd';
+import { BandCount } from './DoneEnd';
 import { isTextCut, ProjectTipText, Tip } from './Tip';
 import { RowTip } from './RowTip';
 import { Icon } from '../icons';
@@ -71,6 +71,7 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
 import { useShowArchived } from '../showArchived';
+import { RowPullsMark } from '../threadPulls/ThreadPulls';
 import { revealListRows, usePhoneRowMount } from './phoneRowMount';
 import { holdListRows, ListRowsStoreContext, makeListRows, SayListRows, type ListRowsGroup } from '../listRows';
 import { useCoveredMarks } from '../agents/motion';
@@ -413,7 +414,7 @@ function WideCells({ row, project, filtered, pinned, pinColumn, full, pill, noPr
         <EndedMark row={row} />
         {row.snoozed ? <SnoozedUntil row={row} /> : <CountWords row={row} wide={full} tip={!full} />}
         {/* The thread's PRs (approval "inbox-pr-binding"): the state of the one in play, the count over its corner. */}
-        <RowEnd row={row} noPulls={noPulls} />
+        <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       </span>
       <span className="ib-bcol">{words}</span>
       {/* The pin's column, in a list with a pinned row only (`pinColumn`), so a list without pins keeps its columns. */}
@@ -440,7 +441,7 @@ function NarrowCells({ row, project, filtered, pinned, pill, compact, noPreview,
   const end = (
     <>
       {pinned && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
-      <RowEnd row={row} noPulls={noPulls} />
+      <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       <SnoozedUntil row={row} />
       <LineCount row={row} tip status={statusMark} card={cardOf(row)} open={kbd} />
     </>
@@ -549,7 +550,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
   const end = (
     <>
       {pinned && !pinOnLine1 && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
-      <RowEnd row={row} noPulls={noPulls} />
+      <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       <SnoozedUntil row={row} />
       <LineCount row={row} status={statusMark} />
     </>
