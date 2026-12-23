@@ -1682,12 +1682,19 @@ function Inbox() {
           // So does each steps list's presence (the in-progress mark turns only while its session works): read
           // again only where a list shows.
           stepsBus.emit(carried ?? 'presence');
-          const list = change?.list ? inboxApi.takeList(change.list) : null;
-          if (list === 'held') return;
-          if (list) return void refreshList(false, false, { given: list });
-          // A session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
-          if (!deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) return;
-          listAfterEvents(80, 'deliveries');
+          const takeList = (out: Promise<unknown> | null) => {
+            if (cancelled) return;
+            const list = change?.list ? inboxApi.takeList(change.list) : null;
+            if (list === 'held') return;
+            if (list) return void refreshList(false, false, { given: list });
+            // It may be the very list a read is bringing: looked at once more as that one lands.
+            const again = () => takeList(null);
+            if (change?.list && out) return void out.then(again, again);
+            // A session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
+            if (!deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) return;
+            listAfterEvents(80, 'deliveries');
+          };
+          takeList(inboxApi.listOut());
         },
         // Every (re)connect: the permission now, since a reconnect's URL may be stale.
         // "Over your tailnet" published by itself once Tailscale came back: Settings' row shows the address at once.

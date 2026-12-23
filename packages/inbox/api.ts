@@ -1157,6 +1157,8 @@ export const inboxApi = {
     const taken = listReader.take(frame);
     return taken === null || taken === 'held' ? taken : listRead(taken);
   },
+  /** The list read out now (listRead.ts `out`). */
+  listOut: (): Promise<unknown> | null => listReader.out(),
   /** `machines`: the list's Archived group, every linked machine's too (each of its rows with `machine`). */
   archived: (input: { project?: string | null; offset?: number; limit?: number; machines?: boolean } = {}) => {
     const query = new URLSearchParams(Object.entries({ project: input.project ?? '', offset: input.offset ? String(input.offset) : '', limit: input.limit ? String(input.limit) : '', machines: input.machines ? '1' : '' }).filter(([, v]) => v));

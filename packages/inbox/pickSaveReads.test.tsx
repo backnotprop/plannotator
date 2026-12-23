@@ -49,6 +49,9 @@ let answered: string[] = [];
 /** The agents reads since the window opened, never cleared by a test: the load reads them twice (App.tsx `refreshAgents`). */
 let agentsReads = 0;
 let slow = false;
+/** The next list read's answer waits for `letList()`. */
+let holdList: Promise<void> | null = null;
+let lastList = '';
 /** The next saves never answer, as on a connection that went away without a word. */
 let hang = false;
 /** The next saves land only on `land()`, and their record never comes. */
@@ -74,7 +77,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 11;
+const TESTS = 12;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -124,6 +127,7 @@ beforeEach(() => {
   answered = [];
   agentsReads = 0;
   slow = false;
+  holdList = null;
   hang = false;
   gated = false;
   land = () => {};
@@ -151,6 +155,10 @@ beforeEach(() => {
       }
     }
     if (method === 'GET') reads.push(path.split('?')[0]!);
+    if (method === 'GET' && path.split('?')[0] === '/api/inbox/threads') {
+      lastList = answer.text;
+      await holdList;
+    }
     if (method === 'GET' && path.split('?')[0] === '/api/inbox/agents') agentsReads += 1;
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
@@ -430,4 +438,22 @@ test.skipIf(!hasDom)('a record the list held already has reads no list; a newer 
   seq += 1;
   frame('record', message(seq));
   await until(() => count('/api/inbox/threads') === 1, 'the list for a newer record');
+});
+
+test.skipIf(!hasDom)('a frame that names the list a read is bringing waits for it, and reads nothing more; one that names a later list reads once', async () => {
+  await open();
+  let letList = () => {};
+  holdList = new Promise((done) => (letList = done));
+  frame('pins', { pins: [] });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  const named = (JSON.parse(lastList) as { list_version: string }).list_version;
+  frame('deliveries', { agents: true, runs: [], steps: {}, list: { list_version: named } });
+  await wait(200);
+  letList();
+  holdList = null;
+  await wait(300);
+  expect(count('/api/inbox/threads')).toBe(1);
+  const later = named.replace(/\d+$/, (n) => String(Number(n) + 1_000));
+  frame('deliveries', { sessions: true, runs: [], steps: {}, list: { list_version: later } });
+  await until(() => count('/api/inbox/threads') === 2, 'the read for a list it does not have');
 });

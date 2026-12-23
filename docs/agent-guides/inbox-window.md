@@ -49,7 +49,7 @@
   3. Moves close together share a frame: the first goes at once, the next 100 ms later (`tellDeliveries`). It is sent after the record of the write behind it.
   4. At most 16 rows and 32 KB. Past that the frame has only the version, and the health answer's `timers` counts it (`list-frame:too-big`). A frame starts from the list its windows last had, a read of theirs included, so an order they have is not sent again: 1,000 threads' order alone is past the limit.
   5. The window has one writer of its list, `listRead.ts`: reads and frames both go through it, and of two lists of one kind the one the server made later wins. A read that lands late never undoes a frame. A record of this Inbox no newer than the list held (its `cursor`) reads no list; a linked machine's record is never compared, its count is its own.
-  6. A frame fits the list held when that list is as new as the frame's start. If not (a missed frame, a restart, Grid's list, too big), the window reads once, as before (`listAfterEvents`).
+  6. A frame fits the list held when that list is as new as the frame's start. If not (a missed frame, a restart, Grid's list, too big), the window reads once, as before (`listAfterEvents`). While a read is out it waits for that one first, which may bring the very list the frame names.
   7. `runs` names the threads whose run line moved: only those are read again. A swarm's thread and an own start's still are at every frame.
   8. `steps` has the presence of the steps lists the windows read, set in place. A steps read then on its way is made again.
   9. Whether a thread's agent can answer Ask is told as that thread's `ask` event (`recheck` in `inbox-ask.ts`), for the last 64 threads read and every one still open past them.

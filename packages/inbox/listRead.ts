@@ -35,6 +35,8 @@ export interface ListReader<M> {
    * was missed, another run's or kind's list, too big to carry): the caller reads once.
    */
   take: (frame: InboxListFrame) => M | 'held' | null;
+  /** The read out now, or null: a frame that does not fit may name the list it is bringing. */
+  out: () => Promise<M> | null;
   /** Forget the lists held: the next read is a whole one, and a read already out keeps nothing when it lands. */
   reset: () => void;
 }
@@ -132,6 +134,7 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
     return model;
   };
 
+  let out: Promise<M> | null = null;
   const read = (): Promise<M> => {
     if (next) return next;
     const asked = era;
@@ -141,6 +144,11 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
       return once(asked);
     });
     next = mine;
+    out = mine;
+    const done = () => {
+      if (out === mine) out = null;
+    };
+    void mine.then(done, done);
     return mine;
   };
 
@@ -162,6 +170,7 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
   return {
     read,
     take,
+    out: () => out,
     reset: () => {
       era += 1;
       kept.clear();
