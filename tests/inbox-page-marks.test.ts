@@ -7,12 +7,14 @@
  * - a mark weighs more or less than the `:has()` it stands for, so a rule wins or loses against one it tied with;
  * - the build drops a rule that can match in the Inbox (only the plan and code review apps' attributes may go), or
  *   one of those apps' attributes starts being set somewhere the Inbox draws;
+ * - Tailwind's `space-y-*` and `divide-*` ask every element whether it is a last child again, so a pane beside the list
+ *   restyles every row (tests/e2e/inbox-list-scale.spec.ts counts them in the built window);
  * - the rewrite moves or loses what is around a rule (comments, strings with braces, `@layer` order, empty groups).
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { NEVER_IN_THE_INBOX, PAGE_MARKS, normalizeSelector, rewriteInboxCss } from '../build/inbox-page-marks';
+import { NEVER_IN_THE_INBOX, PAGE_MARKS, askParentFirst, normalizeSelector, rewriteInboxCss } from '../build/inbox-page-marks';
 
 // A test can mount its own window in the test file or in a shared fixture.
 const testSource = /\.(?:test|fixtures)\.tsx?$/;
@@ -129,6 +131,13 @@ describe('the window\'s sheets, rewritten', () => {
     }
     expect(drawn).toEqual(holders);
   });
+});
+
+test('the child utilities ask for the parent before the last child, and nothing else changes', () => {
+  expect(askParentFirst(String.raw`:where(.space-y-\[2px\]>:not(:last-child)),:where(.divide-border\/30 > :not(:last-child)){color:red}`)).toBe(
+    String.raw`:where(.space-y-\[2px\] > *):where(:not(:last-child)),:where(.divide-border\/30 > *):where(:not(:last-child)){color:red}`,
+  );
+  for (const same of ['.a > :not(:last-child) {}', ':where(.a, .b > :not(:last-child)) {}', ':where(.a > :last-child) {}']) expect(askParentFirst(same)).toBe(same);
 });
 
 describe('rewriteInboxCss', () => {
