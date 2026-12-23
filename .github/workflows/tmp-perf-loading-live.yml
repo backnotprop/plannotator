@@ -12,13 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mix, args: "--agents 0,5,20" }
-          - { name: mix-launch, args: "--agents 5,20 --launch" }
           - { name: far-list, args: "--agents 0,5,20 --views list --far 5" }
           - { name: far-list-release, args: "--agents 0,5,20 --views list --far 5", ref: v0.29.52 }
           - { name: mix-release, args: "--agents 5,20", ref: v0.29.52 }
-          - { name: kinds-list, args: "--agents 0 --seconds 5 --views list --kinds 10" }
-          - { name: kinds-thread, args: "--agents 0 --seconds 5 --views thread --kinds 10" }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -32,7 +28,7 @@ jobs:
       - name: The release's code under the same count
         if: matrix.ref
         run: |
-          mkdir -p "$RUNNER_TEMP/count" && cp scripts/inbox-perf/news* scripts/inbox-perf/loop-server.ts "$RUNNER_TEMP/count/"
+          mkdir -p "$RUNNER_TEMP/count" && cp scripts/inbox-perf/news* scripts/inbox-perf/loop-server.ts scripts/inbox-perf/seed.ts "$RUNNER_TEMP/count/"
           git fetch --quiet --depth 1 origin "refs/tags/${{ matrix.ref }}:refs/tags/${{ matrix.ref }}"
           git checkout --quiet --force "${{ matrix.ref }}"
           cp "$RUNNER_TEMP/count/"* scripts/inbox-perf/

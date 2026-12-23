@@ -107,7 +107,7 @@ const bridge = async (path: string, body: Record<string, unknown>, signal?: Abor
 };
 const person = async (path: string, body: Record<string, unknown>, method = "POST") => {
   const { serverSession } = (await (await fetch(`${base}/api/inbox/health`)).json()) as { serverSession: string };
-  const response = await fetch(`${base}/api/inbox/${path}`, { method, headers: { "Content-Type": "application/json", Origin: base, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession, ...body }) });
+  const response = await fetch(`${base}/api/inbox/${path}`, { method, headers: { "Content-Type": "application/json", Origin: base, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ ...(path === "coordinator" ? {} : { serverSession }), ...body }) });
   if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${(await response.text()).slice(0, 300)}`);
   return (await response.json().catch(() => ({}))) as Record<string, any>;
 };
@@ -252,8 +252,8 @@ try {
       "steps, another thread": async (i, first) => void (await tool("steps", { thread_id: first, steps: [{ step: `Look ${i}`, status: "doing" }], ...by })),
       "agent reads a thread": async (_, first) => void (await tool("read_thread", { thread_id: first, agent_session: w.session })),
       "seen elsewhere": async (_, first) => person(`threads/${first}/seen`, {}),
-      "pinned elsewhere": async (i, first) => person(`threads/${first}/pin`, { pinned: i % 2 === 0 }),
-      "priority elsewhere": async (i, first) => person(`threads/${first}/priority`, { priority: i % 2 === 0 }),
+      "pinned elsewhere": async (i, first) => person(`threads/${first}/pin`, { pinned: true }),
+      "priority elsewhere": async (i, first) => person(`threads/${first}/priority`, { priority: true }),
       "renamed by its agent": async (i) => void (await tool("rename_thread", { thread_id: w.thread, name: `Queue ${i}`, ...by })),
     };
     for (const view of views) {
