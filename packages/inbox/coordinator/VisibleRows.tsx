@@ -86,6 +86,8 @@ function holds(scroller: HTMLElement, list: object, on: boolean) {
 
 interface Props<T> {
   items: readonly T[];
+  /** Tall rows such as pictures need only a few samples before measuring. */
+  initialRows?: number;
   idOf: (item: T) => string;
   /** Rows of one kind are equally high while closed. */
   kindOf?: (item: T) => string;
@@ -99,10 +101,10 @@ const oneKind = () => '';
  * Render it inside the list's `<ul>`, itself inside `.ib-co-scroll > .ib-co-rows`. One component for both lengths, so a
  * list that grows past `DRAW_ALL` keeps its rows' elements, the focus and the open drop-down.
  */
-export function VisibleRows<T>({ items, idOf, kindOf = oneKind, keep = [], children }: Props<T>) {
+export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf = oneKind, keep = [], children }: Props<T>) {
   const count = items.length;
   const long = count > DRAW_ALL;
-  const [range, setRange] = useState<Range>({ start: 0, end: FIRST_ROWS });
+  const [range, setRange] = useState<Range>({ start: 0, end: initialRows });
   const [focused, setFocused] = useState<string | null>(null);
   const [version, measured] = useReducer((n: number) => n + 1, 0);
   const [dom] = useState(() => ({

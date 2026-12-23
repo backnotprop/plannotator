@@ -7,7 +7,7 @@
 import { modalOpen } from '../shortcuts/guards';
 import { actedSince, inputMark, lastInput } from '../lastInput';
 import { backFocusTargets, focusKept, focusLost } from '../backFocus';
-import { focusFirst } from '../focusLanding';
+import { focusFirst, stillDrawing } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf } from './writeRoute';
 
@@ -45,6 +45,8 @@ export function placeFocusAfterTraverse(from: Route, listRow: string | null = nu
   const destination = hashOf(readRoute());
   if (hashOf(from) === destination) return;
   const mark = inputMark();
+  // On the window strip (its Back or Forward pressed by key, or parked there) focus stays: the strip is the window's, as a browser's toolbar.
+  const startedOn = document.activeElement?.closest('[data-window-strip]') ? document.activeElement : null;
   // Focus left in what the traversal replaced moves too (focusKept says what stays). Checked again a beat later: a thread drawn again may drop it then.
   // On a slow machine the page may not have drawn its targets by the first check: until one has taken focus,
   // each later check places it as the first would have.
@@ -57,14 +59,35 @@ export function placeFocusAfterTraverse(from: Route, listRow: string | null = nu
     const to = readRoute();
     // Back can beat the previous traversal's two frames without a key or click.
     if (hashOf(to) !== destination || modalOpen()) return;
+    if (startedOn && active === startedOn) return void (placed = true);
     if (!focusLost(active) && (!(always || !placed) || focusKept(active, to, from))) {
       placed = true;
       return;
     }
     const returning = (from.page === 'settings' || from.page === 'accounts') && to.page === 'inbox' && !to.thread;
-    if ((returning && focusReturningList(listRow)) || focusFirst(backFocusTargets(to, from))) placed = true;
+    const targets = backFocusTargets(to, from);
+    // The page or file pane it went to is still arriving (its own chunk): its target, not one behind it.
+    if (stillDrawing() && !focusFirst(targets.slice(0, 1))) return;
+    if ((returning && focusReturningList(listRow)) || focusFirst(targets)) placed = true;
   };
   requestAnimationFrame(() => requestAnimationFrame(() => place(true)));
   setTimeout(() => place(false), 300);
   setTimeout(() => place(false), 1000);
+  // Not placed by then: the page is still arriving. Placed as soon as it is drawn, as long as nothing else has happened.
+  if (typeof MutationObserver === 'undefined') return;
+  const watch = new MutationObserver(() => {
+    if (!placed) place(false);
+    if (placed || lastInput() === 'pointer' || actedSince(mark) || hashOf(readRoute()) !== destination) stop();
+  });
+  const limit = setTimeout(stop, TRAVERSE_LIMIT_MS);
+  setTimeout(() => {
+    if (!placed) watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy', 'hidden'] });
+    else stop();
+  }, 1000);
+  function stop() {
+    watch.disconnect();
+    clearTimeout(limit);
+  }
 }
+
+const TRAVERSE_LIMIT_MS = 10_000;

@@ -1,7 +1,7 @@
 /** The computer with the session owns both the wait and its one new delivery. No reset is spent here. */
 import { claudeLimitClock } from "./inbox-limit-clock";
 import { randomUUID } from "node:crypto";
-import { inboxLaunchInRex, isInboxNote, type InboxCodexAccount, type InboxLimitReset, type InboxAccount, type InboxLaunchRecord, type InboxLimitPause, type InboxMessage, type InboxPlanLimit } from "@plannotator/core/inbox-types";
+import { inboxLaunchInRex, isInboxNote, type InboxCodexAccount, type InboxLimitReset, type InboxAccount, type InboxLaunchRecord, type InboxLimitPause, type InboxMessage, type InboxPlanLimit, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { PlanReading } from "./inbox-plan-limits";
 import type { LaunchTurnError } from "./inbox-launch-host";
@@ -75,7 +75,7 @@ function deliveredTurn(store: InboxStore, root: InboxMessage, session: string, n
   for (let i = ids.indexOf(newest); i >= 0 && items.length < count; i--) {
     const msg = store.message(ids[i]!);
     if (!msg || msg.delivery?.session !== session) continue;
-    if ((msg.delivery.together ?? 1) !== count || msg.author.kind !== "person" || msg.taken_back_at || (isInboxNote(msg) && msg.coordinator_note?.kind !== "tell")) return null;
+    if ((msg.delivery.together ?? 1) !== count || !isPersonAuthor(msg.author) || msg.taken_back_at || (isInboxNote(msg) && msg.coordinator_note?.kind !== "tell")) return null;
     items.unshift({ id: msg.id, at: msg.delivery.at });
   }
   return items.length === count ? items : null;

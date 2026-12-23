@@ -6,7 +6,7 @@
  * the coordinator only. Pure: no runtime APIs.
  */
 
-import type { InboxCoordinatorSettings } from "./coordinator-types";
+import type { InboxCoordinatorFile, InboxCoordinatorSettings } from "./coordinator-types";
 import { inboxRuleAsKind, inboxRuleForCoordinators } from "./connection";
 
 /** Characters of the instructions a wake carries: past it the rest is one command away (`instructions`). */
@@ -23,9 +23,12 @@ export const COORDINATOR_PROJECTS_CHANGED = "The person changed your projects on
 /** The welcome answers or several setup fields changed together. */
 export const COORDINATOR_SETUP_CHANGED = "The person changed your setup page in their Plannotator Inbox. This holds from now on; there is nothing to answer.";
 
+/** Files added to or removed from its Context tab. */
+export const COORDINATOR_FILES_CHANGED = "The person changed the files in your Context tab in their Plannotator Inbox. There is nothing to answer.";
+
 /** Whether a note's body is about the setup page, not a thread: its wake takes the Inbox's plain notice line. */
 export const isCoordinatorSetupNote = (body: string) =>
-  [COORDINATOR_INSTRUCTIONS_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED].some((words) => body.startsWith(words)) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
+  [COORDINATOR_INSTRUCTIONS_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED, COORDINATOR_FILES_CHANGED].some((words) => body.startsWith(words)) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
 
 /** A project's name as one line of the Inbox's own words holds it: no brackets or line breaks. */
 const named = (name: string) => name.replace(/[[\]\p{Cc}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -63,6 +66,29 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
     "[The person's instructions for you, from your setup page. Follow them; what they write in this chat comes first where the two differ.]",
     whole ? text : `${chars.slice(0, COORDINATOR_SETUP_INSTRUCTIONS_MAX).join("")}…`,
     ...(whole ? [] : ["[Cut here. All of them: plannotator inbox coordinator instructions]"]),
+  ].join("\n");
+}
+
+/** The files the person gave it in its Context tab, each by its path on the computer it runs on; "" when there are none. */
+export function coordinatorFilesLines(files: readonly Pick<InboxCoordinatorFile, "name" | "path">[] | undefined): string {
+  if (!files?.length) return "";
+  return [
+    "[Files the person gave you in your Context tab. They hold in every thread and project; read one whenever it bears on the work.]",
+    ...files.map((file) => `- ${named(file.name)}: ${file.path}`),
+  ].join("\n");
+}
+
+export interface CoordinatorFilesChange {
+  added: readonly Pick<InboxCoordinatorFile, "id" | "name" | "path">[];
+  removed: readonly Pick<InboxCoordinatorFile, "id" | "name">[];
+}
+
+/** Only what changed, so the agent knows which file is new; "" when nothing did. */
+export function coordinatorFilesChangedLines(change: CoordinatorFilesChange | undefined): string {
+  if (!change) return "";
+  return [
+    ...(change.added.length ? ["[Added to your Context tab. They hold in every thread and project; read one whenever it bears on the work.]", ...change.added.map((file) => `- ${named(file.name)}: ${file.path}`)] : []),
+    ...(change.removed.length ? ["[Removed from your Context tab. They no longer hold.]", ...change.removed.map((file) => `- ${named(file.name)}`)] : []),
   ].join("\n");
 }
 
@@ -105,6 +131,7 @@ interface CoordinatorSetup {
   workers?: "all" | readonly { agent: string; computer: string }[];
   /** Only the providers that are still linked. Omitted with cloud agents off. */
   cloud?: InboxCoordinatorSettings["cloud"];
+  files?: readonly Pick<InboxCoordinatorFile, "name" | "path">[];
 }
 
 /** Don't shorten the list: a worker omitted here would be indistinguishable from one the person unticked. */
@@ -114,12 +141,19 @@ function workerLines({ workers, cloud }: CoordinatorSetup): string {
   else if (workers?.length) {
     const names = workers.map(({ agent, computer }) => `${named(agent)} on ${named(computer)}`);
     lines.push(`Use only these workers unless the person says otherwise. ${names.join(", ")}.`);
-  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected. Work in this chat.");
+  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected, so do the work yourself in this chat. Run anything longer than a minute in the background: the person can't reach you while it runs.");
   if (workers?.length || cloud?.providers.includes("conductor")) lines.push("Give each worker its own thread and keep the person posted here.");
   if (workers && !workers.length && !cloud?.providers.includes("conductor")) return lines.join("\n");
   if (cloud?.providers.length) {
+    // Linked or ticked says which, never when: that is the person's to say (the owner, 2026-12-17: "it's up to users to
+    // decide and dictate when and how coordinators should ever use boat or any cloud agent"). Their rule is that say.
     const providers = cloud.providers.map((one) => one === "boat" ? "boat" : "Conductor");
-    lines.push(`Use ${providers.join(" and ")} for cloud work.${cloud.rule ? " " + cloud.rule : ""}`);
+    const are = `${providers.join(" and ")} ${providers.length === 1 ? "is" : "are"} linked`;
+    const them = providers.length === 1 ? "it" : "them";
+    if (cloud.rule) lines.push(`${are}. The person's rule for ${them}: ${cloud.rule}`);
+    // No worker on their computers and Conductor ticked: the person's own setup says where workers go.
+    else if (workers && !workers.length && cloud.providers.includes("conductor")) lines.push(`${are}. The person picked no workers on their computers, so workers start in Conductor.`);
+    else lines.push(`${are}; use ${them} only when the person has said when and how.`);
   } else if (cloud) lines.push("Keep work off the cloud.");
   return lines.join("\n");
 }
@@ -131,6 +165,7 @@ export function coordinatorSetupLines(setup: CoordinatorSetup): string {
     coordinatorScopeLine(setup.projects, setup.opens, setup.given, setup.linked, canStart),
     workerLines(setup),
     coordinatorInstructionsLines(setup.instructions),
+    coordinatorFilesLines(setup.files),
   ].filter(Boolean).join("\n\n");
 }
 

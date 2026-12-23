@@ -16,7 +16,7 @@
  * page, the page says it was seen (`step: "seen"`) once the card was on screen in a visible, focused page for a moment
  * or the person closed it, and the third hold is final.
  */
-import { SEEN_TIP_HOLD_MS, seenTipClaim, seenTipSeen, type SeenTipSaved, type SeenTipStep } from "./seen-tip";
+import { SEEN_TIP_HOLD_MS, seenTipClaim, seenTipSeen, type SeenTipOthers, type SeenTipSaved, type SeenTipStep } from "./seen-tip";
 
 /** A page's hold lapses this long after its last claim, so a crashed or closed tab never keeps it from another window. */
 export const TICKS_TIP_HOLD_MS = SEEN_TIP_HOLD_MS;
@@ -28,8 +28,8 @@ export interface TicksTipState {
   /** The person turned the rail on (config.json `inboxThreadTicks: true`): they found it. */
   shown: boolean;
   saved: TicksTipSaved | undefined;
-  /** The Sidebar tip's record (`inboxReveals.sidebar_tip`): no new drawing while a window holds that card unseen. */
-  other?: SeenTipSaved;
+  /** The Sidebar and Refresh tips' records: no new drawing while a window holds one of those cards unseen. */
+  other?: SeenTipOthers;
 }
 
 /** The pointer may show on this Inbox: what settings report as `reveal.rail_tip` (with the line's gap free). */

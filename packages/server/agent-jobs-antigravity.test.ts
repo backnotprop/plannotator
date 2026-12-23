@@ -22,6 +22,8 @@ import {
   reduceMarkerStream,
   type MarkerReviewOutput,
 } from "./marker-review";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const posix = process.platform !== "win32";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-agy-review-")));

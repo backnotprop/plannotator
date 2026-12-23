@@ -85,6 +85,19 @@ describe("openDecisions", () => {
     expect(store.openDecisions({ only: new Set(), counts: new Map() })).toEqual([]);
   });
 
+  test("bare (Decide's queue index): the same decisions in the same order, without excerpts or pictures", () => {
+    const { store, project } = open();
+    const [a, b, c] = AGENTS;
+    store.sendMessage({ project_id: project.id, author: a!, body: `Some prose before.\n\n${block("A: one?")}\n\n${block("A: two?")}` });
+    store.sendMessage({ project_id: project.id, author: b!, body: block("B: ship?", ["Stopped: waits on this."]) });
+    store.sendMessage({ project_id: project.id, author: c!, body: `More prose.\n\n${block("C: one?")}` });
+    const whole = store.openDecisions();
+    const bare = store.openDecisions({ bare: true });
+    expect(whole.some((d) => d.message.excerpt)).toBe(true);
+    const strip = (d: (typeof whole)[number]) => ({ ...d, message: { ...d.message, excerpt: null }, pictures: { inline: [], attachments: [] } });
+    expect(bare).toEqual(whole.map(strip));
+  });
+
   test("keeps a pick until it is sent; drops sent, replaced, set-aside, archived and re-asked questions", () => {
     const { store, project } = open();
     const [a, b] = AGENTS;

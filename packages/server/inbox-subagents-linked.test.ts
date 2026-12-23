@@ -6,7 +6,7 @@
  *  - a thread's subagents, the open one's every step and its own things not read on the machine its session runs on;
  *  - that machine's "they moved" not reaching the windows here, or reaching them without its machine;
  *  - the person's words to one, or their Stop, not reaching the session that runs it; an agent's bare call doing it;
- *  - a machine whose switch is off answering.
+ *  - a machine whose switch is off answering too.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -19,6 +19,8 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENTS_DO_FIE
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -125,6 +127,8 @@ test("a window reads the other computer's subagents, and hears at once when they
       expect(seen.frames.every((frame) => frame.machine === there.id && frame.thread_id === there.thread)).toBe(true);
       const read = await getJson(here, `${path}?open=sess-${there.name}.a1`);
       expect(read.subagents).toMatchObject([{ key: `sess-${there.name}.a1`, name: "Find the lock", state: "working", doing: { label: "Read sync.ts" } }]);
+      // Placed by evidence there (its session's one open thread); a window shows none from an Inbox that does not say so.
+      expect(read.placed).toBe(true);
       expect(read.open.steps.length).toBe(n);
     } finally {
       seen.stop();
@@ -156,10 +160,12 @@ test("the person writes to one on the other computer, and stops it, from a windo
   }
 }, 60_000);
 
-test("a computer with the switch off answers nothing", async () => {
+test("a computer with the switch off still answers, placed", async () => {
   switched(false);
   try {
-    expect((await fetch(`${at(studio)}/api/inbox/m/${laptop.id}/threads/${laptop.thread}/subagents`)).status).toBe(404);
+    const read = await fetch(`${at(studio)}/api/inbox/m/${laptop.id}/threads/${laptop.thread}/subagents`);
+    expect(read.status).toBe(200);
+    expect(((await read.json()) as { placed?: boolean }).placed).toBe(true);
   } finally {
     switched(true);
   }

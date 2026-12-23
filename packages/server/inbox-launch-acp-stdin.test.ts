@@ -8,20 +8,21 @@
  * each shape on purpose; no agent ever runs.
  */
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { resolveInboxLaunch } from "@plannotator/shared/config";
+import { fakeProgramPath, removeOnceFree, writeFakeProgram } from "../../tests/helpers/fake-program";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createAntigravityLaunchHost } from "./inbox-launch-antigravity";
 import type { LaunchEnv } from "./inbox-launch-env";
 import type { LaunchHostContext } from "./inbox-launch-host";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-  for (const undo of cleanup.splice(0).reverse()) undo();
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
 });
 
 const epipe = () => Object.assign(new Error("EPIPE: broken pipe, write"), { code: "EPIPE" });
@@ -148,25 +149,25 @@ async function until<T>(what: string, check: () => T | null | undefined | false,
 /** A sandboxed context, with an executable `vibe-acp` and `agy` on its PATH (never run: Bun.spawn is the fake). */
 function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-acp-stdin-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  cleanup.push(() => removeOnceFree(root));
   const home = join(root, "home");
   const bin = join(root, "bin");
   const dataDir = join(root, "data");
   const folder = join(root, "project");
   for (const dir of [home, bin, dataDir, folder]) mkdirSync(dir, { recursive: true, mode: 0o755 });
+  writeFileSync(join(bin, "never-run.js"), "");
   for (const program of ["vibe-acp", "agy"]) {
-    writeFileSync(join(bin, program), "#!/bin/sh\nexit 1\n");
-    chmodSync(join(bin, program), 0o755);
+    writeFakeProgram(bin, program, "never-run.js");
   }
-  const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` };
+  const env = { HOME: home, PATH: fakeProgramPath(bin) };
   const logs: string[] = [];
   const ctx: LaunchHostContext = {
     dataDir,
     homeDir: home,
-    platform: "darwin",
+    platform: process.platform,
     selfCommand: ["plannotator"],
     ownEnv: () => env,
-    environment: async () => createAgentEnvironmentFor({ platform: "darwin", homeDir: home, env }),
+    environment: async () => createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env }),
     shell: () => null,
     loginEnv: async (): Promise<LaunchEnv> => ({ ...env }),
     config: () => resolveInboxLaunch({}),

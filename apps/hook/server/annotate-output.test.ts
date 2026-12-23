@@ -47,9 +47,9 @@ describe("annotate stdout", () => {
   });
 
   // The OpenCode bridge names the count in its decision heading. Failure
-  // caught: the count leaking into plaintext, hook output or the strict record
-  // (which scripts compare byte for byte), or missing from the JSON record.
-  test("the JSON record carries annotationCount; plaintext, hook and the strict record do not", () => {
+  // caught: the count leaking into plaintext or hook output, or missing from
+  // the JSON record.
+  test("the JSON record carries annotationCount; plaintext and hook do not", () => {
     const sent = { feedback: "Revise this.", annotations: [{}, {}] };
     expect(JSON.parse(formatAnnotateOutcome(sent, { hook: false, json: true }) as string))
       .toEqual({ decision: "annotated", feedback: "Revise this.", annotationCount: 2 });
@@ -59,7 +59,29 @@ describe("annotate stdout", () => {
       .toBe('{"decision":"dismissed"}');
     expect(formatAnnotateOutcome(sent, { hook: false, json: false })).toBe("Revise this.");
     expect(formatAnnotateOutcome(sent, { hook: true, json: false })).toBe('{"decision":"block","reason":"Revise this."}');
-    expect(serializeStrictAnnotateResult(sent)).not.toContain("annotationCount");
+  });
+
+  // A caller that ties a strict gate's answer back to its file reads `target`
+  // (and the count) the same way on `--result-file` as on plain `--json`.
+  test("the strict record carries target and annotationCount exactly as the --json record does", () => {
+    const sent = { feedback: "Revise this.", annotations: [{}, {}] };
+    const outcomes = [
+      sent,
+      { ...sent, approved: true },
+      { feedback: "", approved: true, annotations: [] },
+      { feedback: "", exit: true, annotations: [{}] },
+      { feedback: "", exit: true, annotations: [], closedBy: "tab" as const },
+    ];
+    for (const target of ["/abs/plan.md", "https://example.com/page", ["/abs/a.md", "/abs/b.html"]]) {
+      for (const outcome of outcomes) {
+        const json = JSON.parse(formatAnnotateOutcome(outcome, { hook: false, json: true }, { target }) as string);
+        const strict = JSON.parse(serializeStrictAnnotateResult(outcome, target));
+        expect(strict.target).toEqual(target);
+        expect(strict).toEqual(json);
+      }
+    }
+    expect(JSON.parse(serializeStrictAnnotateResult(sent, "/abs/plan.md")))
+      .toEqual({ decision: "annotated", feedback: "Revise this.", annotationCount: 2, target: "/abs/plan.md" });
   });
 
   // #1701: a bare Done gains ONE additive JSON field; plaintext, hook and the
@@ -85,7 +107,7 @@ describe("annotate stdout", () => {
     const tabClosed = { feedback: "", exit: true, annotations: [], closedBy: "tab" as const };
     expect(formatAnnotateOutcome(tabClosed, { hook: false, json: true }, { target: "/abs/plan.md" }))
       .toBe('{"decision":"dismissed","closedBy":"tab","target":"/abs/plan.md"}');
-    expect(serializeStrictAnnotateResult(tabClosed)).toBe('{"decision":"dismissed","closedBy":"tab"}');
+    expect(serializeStrictAnnotateResult(tabClosed, "/abs/plan.md")).toBe('{"decision":"dismissed","closedBy":"tab","target":"/abs/plan.md"}');
     expect(formatAnnotateOutcome(tabClosed, { hook: false, json: false })).toBeNull();
     expect(formatAnnotateOutcome(tabClosed, { hook: true, json: true })).toBeNull();
 
@@ -95,7 +117,7 @@ describe("annotate stdout", () => {
     ]) {
       expect(formatAnnotateOutcome(closed, { hook: false, json: true }, { target: "/abs/plan.md" }))
         .toBe('{"decision":"dismissed","target":"/abs/plan.md"}');
-      expect(serializeStrictAnnotateResult(closed)).toBe('{"decision":"dismissed"}');
+      expect(serializeStrictAnnotateResult(closed, "/abs/plan.md")).toBe('{"decision":"dismissed","target":"/abs/plan.md"}');
     }
   });
 

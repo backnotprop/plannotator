@@ -14,6 +14,8 @@ import { connectInboxAgents, createAgentEnvironmentFor, readCodexEntry, type Age
 import { codexReachable } from "./inbox-codex-reachable";
 import { createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLiveSessions, INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const DAY = 24 * 60 * 60_000;
 
@@ -80,7 +82,7 @@ test("the wake's first look waits until its caller has the wake: a reply left fr
   expect(went).toEqual(["Yes."]);
 });
 
-test("a Codex thread a reply reaches stays live past the hour and is listed at start; archived or no CLI, it is not", async () => {
+test("a Codex thread a reply reaches stays live past the hour and is listed at start, its threads archived too; with no CLI it is not", async () => {
   const { fake } = chatgptOnly();
   const store = InboxStore.open(join(fake.root, "data", "inbox"));
   const root = join(fake.root, "ledger");
@@ -101,8 +103,13 @@ test("a Codex thread a reply reaches stays live past the hour and is listed at s
   cli = null;
   expect(listed()).toEqual([]);
   cli = { path: "/x/codex", version: "0.160.0" };
+  // Done (or Tidy) archives the thread, not the Codex thread: a reply still reaches it, so it stays listed, and an
+  // Inbox started after that lists it too. It used to read as ended until it next wrote.
   store.resolveThread(asked.id, true, "person");
-  expect(listed()).toEqual([]);
+  expect(listed()).toEqual([THREAD]);
+  const restarted = createInboxLiveSessions({ store, serverSession: "srv2", resolveRoot: async (path) => path, now: () => clock.t, wakeOnlyHeld: (session) => reach.holds(session) });
+  for (const [session, said] of reach.sessions()) await restarted.seenWakeOnly(session, "codex", said.root, { at: said.at });
+  expect(restarted.allLive().map((one) => one.session)).toEqual([THREAD]);
 });
 
 test("a Codex thread quiet for over a week is not listed, still takes replies, and a word there lists it again", async () => {

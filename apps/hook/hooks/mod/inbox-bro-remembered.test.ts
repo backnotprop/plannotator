@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Host } from './host'
 import { discoverInboxTools, STORE_INBOX_TOOLS } from './inbox'
-import { INBOX_BRO_LINE, INBOX_SCREEN_RULE, INBOX_WRITING_STYLE_META_KEY, inboxAgentTool, inboxBodyWithStyle, parseInboxToolList, type InboxToolInfo } from './inbox-contract'
+import { INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY, inboxAgentTool, inboxBodyWithStyle, parseInboxToolList, type InboxToolInfo } from './inbox-contract'
 
 // The mod's copy of the writing style (it replaced Bro mode): a list remembered from an Inbox with any text, the
 // default sentence or the person's own, must not outlive the person changing or clearing it, and only a running
@@ -56,9 +56,9 @@ describe('the tool list remembered for a stopped Inbox: what config.json says no
 })
 
 describe('the bundled list (nothing remembered)', () => {
-  test('never set: the default sentence, once, right after the body\'s first words (the screen rule stands above them)', async () => {
+  test('never set: the default sentence, once, right after the body\'s first words (the field\'s first words open the body)', async () => {
     const body = sendBodyOf(await discoverInboxTools(stopped(null), '/data'))
-    expect(body.startsWith(`${INBOX_SCREEN_RULE}\n\nThe message, markdown. ${INBOX_BRO_LINE} `)).toBe(true)
+    expect(body.startsWith(`The message, markdown. ${INBOX_BRO_LINE} `)).toBe(true)
     expect(body.split(INBOX_BRO_LINE).length - 1).toBe(1)
   })
 

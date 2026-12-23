@@ -17,7 +17,7 @@
  * Decided on the coordinator's own computer, from what it reads of each thread, a linked computer's too: the commands, the
  * counts and the notices read it here, and the windows get it on the record (`stuck_threads`).
  */
-import { isInboxNote, type InboxMessageWire } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxMessageWire, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxTagsOnly } from "@plannotator/core/inbox-types";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { CoordinatorThreadIn } from "./coordinator-view";
@@ -35,7 +35,7 @@ const ms = (iso: string | null | undefined): number => {
 
 /** Words the agent is meant to act on: the person's, or the coordinator's (a tell is stored as a note). Not those for other agents only. */
 const toAgent = (m: InboxMessageWire, all: readonly InboxMessageWire[]) =>
-  m.author.kind === "person" && !m.ack_of && (!isInboxNote(m) || m.coordinator_note?.kind === "tell") && !inboxTagsOnly(m, m.reply_to ? all.find((one) => one.id === m.reply_to) : undefined);
+  isPersonAuthor(m.author) && !m.ack_of && (!isInboxNote(m) || m.coordinator_note?.kind === "tell") && !inboxTagsOnly(m, m.reply_to ? all.find((one) => one.id === m.reply_to) : undefined);
 /** The agent's own words: not its permission prompt, nor the Inbox's note of a start, a machine or a failed turn. */
 const fromAgent = (m: InboxMessageWire) => m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.launch_note && !m.machine_note && !m.turn_error;
 
@@ -60,11 +60,27 @@ function unanswered(t: CoordinatorThreadIn): { at: number; taken: number; failed
   return { at: ms(last.created_at), taken: ms(last.delivery?.at) || read || row, failed: messages.slice(messages.indexOf(last) + 1).some((m) => m.turn_error) };
 }
 
+/**
+ * Why the thread is stuck, as a reading a coordinator's correction can be held to (coordinator-correct.ts): `key` names
+ * this one problem (a new one has another key, so the correction ends), and `real` says a correction may not stand over
+ * it: a failure, a hung turn, the agent's own "stuck", or words a session that is gone cannot take.
+ */
+export interface CoordinatorStuckReading {
+  why: string | null;
+  key: string;
+  real: boolean;
+}
+
 /** Why the thread is stuck (`why` null: nothing more to say than that), or null when it is not. `grid`: the thread as Grid reads it. */
 export function coordinatorStuck(t: CoordinatorThreadIn, grid: GridThreadIn, now: number): { why: string | null } | null {
+  const read = coordinatorStuckReading(t, grid, now);
+  return read && { why: read.why };
+}
+
+export function coordinatorStuckReading(t: CoordinatorThreadIn, grid: GridThreadIn, now: number): CoordinatorStuckReading | null {
   // On its plan's limit it goes on by itself.
   if (t.row?.plan_limit?.state === "waiting" && !t.run?.stopped_by_person) return null;
-  if (t.failed) return { why: "Failed" };
+  if (t.failed) return { why: "Failed", key: "failed", real: true };
   const owed = unanswered(t);
   const stretch = gridStretch({ created_at: grid.created_at, last_agent_at: grid.last_agent_at, sent: grid.sent, pulls: grid.pulls, steps_at: grid.steps?.at ?? null, nudge: grid.nudge?.last ?? null }, now);
   const moved = Math.max(stretch.moved, owed?.at ?? 0, owed?.taken ?? 0);
@@ -72,13 +88,14 @@ export function coordinatorStuck(t: CoordinatorThreadIn, grid: GridThreadIn, now
     // Only a turn in this thread whose start the Inbox knows can be timed: in a terminal of the person's, they may have just begun one.
     const run = t.run;
     if (!t.agentHere || run?.state !== "working" || !run.since) return null;
-    if (run.silent && run.silent_since && now - ms(run.silent_since) >= COORDINATOR_HUNG_SILENT_MS) return { why: null };
+    const hung = { why: null, key: `hung:${run.since}`, real: true };
+    if (run.silent && run.silent_since && now - ms(run.silent_since) >= COORDINATOR_HUNG_SILENT_MS) return hung;
     // Absent, its host cannot tell what it writes: a long turn there is only a long turn.
     if (run.last_output_at === undefined) return null;
-    return now - Math.max(moved, ms(run.since), ms(run.last_output_at)) >= COORDINATOR_HUNG_MS ? { why: null } : null;
+    return now - Math.max(moved, ms(run.since), ms(run.last_output_at)) >= COORDINATOR_HUNG_MS ? hung : null;
   }
   const said = t.row?.ship_it?.stuck;
-  if (said) return { why: said.text };
+  if (said) return { why: said.text, key: `said:${said.at}:${said.text}`, real: true };
   // Its turn waits on the person, here or in another thread: that one needs them.
   if (grid.agentState === "waiting") return null;
   const back = t.reconnecting && !t.run?.stopped_by_person;
@@ -87,14 +104,16 @@ export function coordinatorStuck(t: CoordinatorThreadIn, grid: GridThreadIn, now
   const wrote = t.thread ? t.thread.messages.some(fromAgent) : !!grid.last_agent_at;
   const worked = (grid.steps?.done ?? 0) > 0 || grid.pulls.length > 0;
   if (!wrote && !worked) {
-    if (gone) return { why: gone };
+    if (gone) return { why: gone, key: `start:${gone}`, real: false };
     // Not taken yet, it may only be queued: Grid's longer wait for a plan not started.
-    return stretch.plan !== null ? (now - stretch.plan >= GRID_PLAN_STALE_MS ? { why: null } : null) : now - moved >= GRID_STALE_MS ? { why: null } : null;
+    const late = stretch.plan !== null ? now - stretch.plan >= GRID_PLAN_STALE_MS : now - moved >= GRID_STALE_MS;
+    return late ? { why: null, key: "start", real: false } : null;
   }
   if (!owed) return null;
   // A step or a PR since, from one that never wrote: it took them.
   const working = wrote ? 0 : Math.max(ms(grid.steps?.at), ...grid.pulls.map((p) => ms(p.added_at)));
-  if (!owed.taken && working <= owed.at) return gone ? { why: gone } : now - owed.at >= GRID_STALE_MS ? { why: null } : null;
+  const words = `words:${owed.at}`;
+  if (!owed.taken && working <= owed.at) return gone ? { why: gone, key: `${words}:${gone}`, real: true } : now - owed.at >= GRID_STALE_MS ? { why: null, key: words, real: false } : null;
   // It took them and rests, unless that turn failed and its session's end made the run line forget it.
-  return gone && owed.failed ? { why: gone } : null;
+  return gone && owed.failed ? { why: gone, key: `${words}:failed`, real: true } : null;
 }

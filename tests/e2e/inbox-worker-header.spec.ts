@@ -240,7 +240,7 @@ for (const phone of [false, true]) {
 
       await picker.click();
       const options = page.locator('[data-co-option]');
-      await expect(options).toHaveCount(31);
+      await expect(options).toHaveCount(32);
       await options.first().scrollIntoViewIfNeeded();
       await capture('picker',800);
       await page.locator(`[data-co-option="${workers[0].id}"]`).click();

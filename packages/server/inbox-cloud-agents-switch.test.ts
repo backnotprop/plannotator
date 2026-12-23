@@ -1,6 +1,6 @@
 /**
- * The hidden switch `cloud-agents` (the person's boat and Conductor accounts), off by default, against real Inboxes.
- * What this catches: a request to boat or Conductor with it off, whoever asks and whatever was linked before; a route,
+ * The switch `cloud-agents` (the person's boat and Conductor accounts), on by default, against real Inboxes. What this
+ * catches: a request to boat or Conductor before anything is linked; one with the switch off, whoever asks and whatever was linked before; a route,
  * a setting or an agent's words that give away it exists; and either side of two linked computers answering for it.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { scriptedTailscale } from "../../tests/helpers/scripted-tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void)[] = [];
 const saved = process.env.PLANNOTATOR_EXPERIMENTAL;
@@ -57,8 +59,23 @@ async function usageOf({ server, base }: { server: InboxServer; base: string }):
   return ((await res.json()) as { text: string }).text;
 }
 
-test("off, as everyone has it: nothing leaves for boat or Conductor, though both were linked, and nothing says they exist", async () => {
+test("on, as everyone has it, with nothing linked: both can be linked, and nothing leaves before that; Move to boat stays hidden", async () => {
   delete process.env.PLANNOTATOR_EXPERIMENTAL;
+  left.length = 0;
+  const a = await inbox();
+  expect(await (await fetch(`${a.base}/api/inbox/settings`)).text()).toContain('"cloud_agents":{"on":true');
+  const { accounts } = (await (await fetch(`${a.base}/api/inbox/cloud-accounts`)).json()) as { accounts: { provider: string; linked: boolean }[] };
+  expect(accounts.map((one) => [one.provider, one.linked])).toEqual([["boat", false], ["conductor", false]]);
+  expect(await (await fetch(`${a.base}/api/inbox/sessions`)).text()).not.toContain("boat");
+  expect(await usageOf(a)).not.toMatch(/boat|Conductor/);
+  const unknown = await said(await post(`${a.base}/api/inbox/no-such-route`, {}));
+  expect(await said(await post(`${a.base}/api/inbox/cloud-moves/ses_1/move`, { thread_id: "msg_1" }))).toEqual(unknown);
+  await Bun.sleep(1_500);
+  expect(left).toEqual([]);
+}, 30_000);
+
+test("off: nothing leaves for boat or Conductor, though both were linked, and nothing says they exist", async () => {
+  process.env.PLANNOTATOR_EXPERIMENTAL = "-cloud-agents";
   const on = await inbox(undefined, true);
   await linkBoth(on.base);
   expect(left.some((url) => url.includes("boat.dev"))).toBe(true);
@@ -86,8 +103,8 @@ test("off, as everyone has it: nothing leaves for boat or Conductor, though both
   expect(left).toEqual([]);
 }, 30_000);
 
-test("on: the same accounts are there again, for the person and for their coordinator", async () => {
-  process.env.PLANNOTATOR_EXPERIMENTAL = "cloud-agents";
+test("on: linked accounts are there for the person and for their coordinator", async () => {
+  delete process.env.PLANNOTATOR_EXPERIMENTAL;
   const a = await inbox();
   await linkBoth(a.base);
   const { linked } = (await (await fetch(`${a.base}/api/inbox/cloud-accounts/linked`)).json()) as { linked: { provider: string }[] };

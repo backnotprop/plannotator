@@ -1,6 +1,6 @@
 /**
  * The Launch tip's window rules (approval "launch-tip"; launchTip.ts). What regresses: + on a project row, a draft, a
- * Message <host>, a Board card, a pull request's hand-off, the review box or a failed clone counted as a plain New
+ * Message <host>, a pull request's hand-off, the review box or a failed clone counted as a plain New
  * message (each would use the tip up); Beside drawn over the list where the window has no
  * room for it (it must fall back under To below about 1320 px), or beside the box on a phone.
  */
@@ -17,7 +17,6 @@ describe('launchTipPlainOpen', () => {
       { start: { projectId: 'prj_1', machine: null, agent: null } },
       { draft: { id: 'drf_1', body: 'x' } },
       { session: 'ses_1' },
-      { card: { id: 'crd_1', title: 'Totals' } },
       { pulls: { keys: ['k'], projects: ['prj_1'] } },
       { review: {} },
       { clone: { url: 'https://github.com/acme/api', agent: 'claude-code', machine: null } },

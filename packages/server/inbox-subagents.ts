@@ -3,18 +3,19 @@
  * docs/agent-guides/inbox-subagents.md): who they are, the thread they belong to, and what each does now.
  *
  * Told by each session's own connection (`bridge/event`, type `subagents`). A session starts thousands of subagents in a
- * few weeks, so none is a record, a list row or a notification: each belongs to the thread its session wrote in last when
- * it was first heard of, and only a window showing that thread reads it. Who they are and how they stand is kept in one
+ * few weeks, so none is a record, a list row or a notification: each belongs to the thread the evidence places it in
+ * (inbox-subagent-place.ts), none until there is some, and only a window showing that thread reads it. Who they are and how they stand is kept in one
  * file (`options.file`), so a restart of this Inbox or the computer forgets none; their steps and reports are in memory.
  */
 import { inboxStepsProgress } from "@plannotator/core/inbox-types";
-import { inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
+import { latestRunStep, inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentViewState, type InboxSubagentWork, type InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { INBOX_SUBAGENT_REPORT_MAX, INBOX_SUBAGENTS_MAX, inboxSubagentResumeText, type InboxSubagentOrder } from "@plannotator/shared/inbox/connection";
 import { createRunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
+import { createSubagentPlace, type SubagentPend, type SubagentPlaceDeps } from "./inbox-subagent-place";
 
 /** A thread's windows hear of a change at most this often, whatever the number of subagents. */
 export const INBOX_SUBAGENTS_FRAME_MS = 1_000;
@@ -42,6 +43,10 @@ interface Held {
   state: InboxSubagentViewState;
   parent?: string;
   thread: string | null;
+  /** Placed on sure evidence: it stays (inbox-subagent-place.ts). */
+  sure?: true;
+  /** Not placed yet: its turn's evidence. */
+  pend?: SubagentPend;
   started_at: number;
   ended_at?: number;
   /** The person stopped it, or the one that started it: what it starts after that is stopped too, until it is told to go on. */
@@ -50,9 +55,10 @@ interface Held {
   resume?: true;
 }
 
-export interface InboxSubagentsOptions {
+export interface InboxSubagentsOptions extends SubagentPlaceDeps {
+  /** The switch `subagents`: writing to one, stopping one and picking them up again. Who they are and where is on for everyone. */
   on(): boolean;
-  /** The thread this session wrote in last; null when it wrote in none. */
+  /** The thread this session wrote in last; null when it wrote in none: where an unplaced one's words go. */
   threadOf(session: string): string | null;
   isLive(session: string): boolean;
   /** What each made of its own in a thread, by address (inbox-subagent-work.ts). Absent: nothing. */
@@ -85,6 +91,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   // Its own steps, apart from the launches': those go to every window as they change, and a hundred of these would flood it.
   const steps = createRunSteps({ now, frameMs });
   const feeds = createRunStepFeeds(steps);
+  const placer = createSubagentPlace(options);
   const sessions = new Map<string, Map<string, Held>>();
   /** When each session was last heard of: how long its subagents have been cut off. */
   const heardAt = new Map<string, number>();
@@ -108,7 +115,9 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       if (typeof value?.heard_at !== "number" || !Array.isArray(value.agents) || now() - value.heard_at > KEPT_MS) continue;
       heardAt.set(session, value.heard_at);
       const agents = (value.agents as Held[]).filter((one) => one && typeof one.id === "string" && AGENT_ID.test(one.id) && typeof one.name === "string" && typeof one.started_at === "number" && [...TOLD_STATES, "paused"].includes(one.state));
-      sessions.set(session, new Map(agents.map((one) => [one.id, { ...one, thread: typeof one.thread === "string" ? one.thread : null }])));
+      const held = new Map(agents.map((one) => [one.id, { ...one, thread: typeof one.thread === "string" ? one.thread : null }]));
+      sessions.set(session, held);
+      placer.loaded(session, held.values());
     }
   };
   const save = () => {
@@ -217,14 +226,12 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     timers.set(thread, timer);
   };
 
-  /** A session that had no thread when its subagents started may have one now. */
-  const place = (session: string, held: Iterable<Held>) => {
-    let thread: string | null | undefined;
-    for (const one of held) {
-      if (one.thread !== null) continue;
-      if (thread === undefined) thread = options.threadOf(session);
-      one.thread = thread;
-    }
+  /** Decides the ones whose evidence is in now; true when a place changed. */
+  const place = (session: string): boolean => {
+    const held = sessions.get(session);
+    if (!held || !placer.settle(session, held)) return false;
+    saveSoon();
+    return true;
   };
 
   const takeList = (session: string, raw: readonly unknown[]): boolean => {
@@ -246,6 +253,8 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
         state,
         ...(typeof one.parent === "string" && AGENT_ID.test(one.parent) && one.parent !== one.id ? { parent: one.parent } : {}),
         thread: before?.thread ?? null,
+        ...(before?.sure ? { sure: true as const } : {}),
+        ...(before?.pend ? { pend: before.pend } : {}),
         started_at: before?.started_at ?? now(),
         // A finished one told to go on works again: its end is no longer its end.
         ...(inboxSubagentUnfinished(state) ? {} : { ended_at: before?.ended_at ?? now() }),
@@ -253,7 +262,10 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       };
       if (before && JSON.stringify(before) === JSON.stringify(next)) continue;
       held.set(one.id, next);
-      if (!before) fresh.push(next);
+      if (!before) {
+        fresh.push(next);
+        placer.started(session, next, Array.isArray(one.threads) ? one.threads.filter((id): id is string => typeof id === "string").slice(0, 8) : [], held.values());
+      }
       if (!inboxSubagentUnfinished(state)) steps.turnEnd(keyOf(session, one.id));
       changed = true;
     }
@@ -307,7 +319,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
 
   const viewOf = (session: string, one: Held, live: boolean, work: InboxSubagentWork | undefined): InboxSubagentView => {
     const turn = steps.read(keyOf(session, one.id));
-    const last = turn?.steps[turn.steps.length - 1];
+    const last = turn && latestRunStep(turn.steps);
     const asked = work?.sent.find((sent) => sent.open)?.message_id;
     return {
       key: keyOf(session, one.id),
@@ -319,11 +331,11 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       ...(one.parent && sessions.get(session)?.has(one.parent) ? { parent: keyOf(session, one.parent) } : {}),
       started_at: one.started_at,
       ...(one.ended_at !== undefined ? { ended_at: one.ended_at } : {}),
-      ...(last ? { doing: { label: last.label, ...(last.detail ? { detail: last.detail } : {}), at: last.at } } : {}),
+      ...(last ? { doing: { label: last.label, ...(last.description ? { description: last.description } : {}), ...(last.detail ? { detail: last.detail } : {}), at: last.at } } : {}),
       steps: turn?.count ?? 0,
       ...(work?.checklist.length ? { checklist: inboxStepsProgress(work.checklist) } : {}),
       ...(asked ? { asked } : {}),
-      ...(doers.has(session) ? { can: inboxSubagentUnfinished(one.state) ? ["tell", "stop"] : ["tell"] } : {}),
+      ...(options.on() && doers.has(session) ? { can: inboxSubagentUnfinished(one.state) ? ["tell", "stop"] : ["tell"] } : {}),
     };
   };
 
@@ -336,7 +348,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     for (const listener of endListeners) listener(told);
   };
 
-  if (options.on()) load();
+  load();
 
   return {
     /** A poll of this session's connection: whether it can write to one and stop one. */
@@ -381,7 +393,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       if (!options.on()) return null;
       for (const [session, held] of sessions) {
         if (!key.startsWith(`${session}.`)) continue;
-        place(session, held.values());
+        place(session);
         const one = held.get(key.slice(session.length + 1));
         if (one && one.thread === thread) return { session, id: one.id, name: one.name };
       }
@@ -416,7 +428,6 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     },
 
     take(session: string, body: Record<string, unknown>): void {
-      if (!options.on()) return;
       const before = new Map([...(sessions.get(session)?.values() ?? [])].map((one) => [one.id, one.state]));
       const changed = Array.isArray(body.agents) ? takeList(session, body.agents) : false;
       heardAt.set(session, now());
@@ -432,10 +443,10 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
         reports.set(keyOf(session, one.id), one.text.slice(0, INBOX_SUBAGENT_REPORT_MAX));
         moved.add(one.id);
       }
-      if (!held || (!changed && moved.size === 0)) return;
-      place(session, held.values());
+      const placed = place(session);
+      if (!held || (!changed && !placed && moved.size === 0)) return;
       const threads = new Set<string>();
-      for (const one of held.values()) if (one.thread && (changed || moved.has(one.id))) threads.add(one.thread);
+      for (const one of held.values()) if (one.thread && (changed || placed || moved.has(one.id))) threads.add(one.thread);
       for (const thread of threads) tell(thread);
       for (const one of held.values()) {
         const was = before.get(one.id);
@@ -465,17 +476,15 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       let out: InboxSubagentView[] = [];
       let shown: InboxRunSteps | null = null;
       let work: ReadonlyMap<string, InboxSubagentWork> | null = null;
-      if (options.on()) {
-        for (const [session, held] of sessions) {
-          place(session, held.values());
-          const here = [...held.values()].filter((one) => one.thread === thread);
-          if (here.length === 0) continue;
-          const live = options.isLive(session);
-          work ??= options.work?.(thread) ?? new Map();
-          for (const one of here) {
-            out.push(viewOf(session, one, live, work.get(keyOf(session, one.id))));
-            if (open === keyOf(session, one.id)) shown = steps.read(open);
-          }
+      for (const [session, held] of sessions) {
+        place(session);
+        const here = [...held.values()].filter((one) => one.thread === thread);
+        if (here.length === 0) continue;
+        const live = options.isLive(session);
+        work ??= options.work?.(thread) ?? new Map();
+        for (const one of here) {
+          out.push(viewOf(session, one, live, work.get(keyOf(session, one.id))));
+          if (open === keyOf(session, one.id)) shown = steps.read(open);
         }
       }
       const rank = (one: InboxSubagentView) => (inboxSubagentUnfinished(one.state) ? 0 : 1);
@@ -488,19 +497,31 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       const made = open ? work?.get(open) : undefined;
       // One that only waits has ended its turn too, with words that are no report yet.
       const report = out.some((one) => one.key === open && !inboxSubagentUnfinished(one.state)) ? reports.get(open!) : undefined;
-      return { subagents: out, more_finished: all - out.length, open: shown, work: made || report ? { checklist: [], sent: [], ...made, ...(report ? { report } : {}) } : null, now: now() };
+      return { subagents: out, more_finished: all - out.length, placed: true, open: shown, work: made || report ? { checklist: [], sent: [], ...made, ...(report ? { report } : {}) } : null, now: now() };
     },
 
     /** The thread this one belongs to: where its words go when it names none. Null: not known here. */
     threadOf(session: string, id: string): string | null {
-      const held = sessions.get(session);
-      if (held) place(session, held.values());
-      return held?.get(id)?.thread ?? options.threadOf(session);
+      place(session);
+      return sessions.get(session)?.get(id)?.thread ?? options.threadOf(session);
+    },
+
+    /** The session, or one of its subagents (`by`), wrote a message, a question or a checklist in a thread. */
+    wrote(session: string, thread: string, by: string | null): void {
+      const one = by ? sessions.get(session)?.get(by) : undefined;
+      if (by && !one) return;
+      // Kept from its first write, so a subagent it starts later in the same turn has it.
+      const held = sessions.get(session) ?? new Map<string, Held>();
+      sessions.set(session, held);
+      const placedNow = placer.wrote(session, thread, one ?? null, held.values());
+      if (placedNow || place(session)) {
+        saveSoon();
+        for (const each of held.values()) if (each.thread) tell(each.thread);
+      } else if ([...held.values()].some((each) => each.pend)) saveSoon();
     },
 
     /** A message, a question or a checklist changed in a thread: its windows read again, when it has subagents. */
     moved(thread: string): void {
-      if (!options.on()) return;
       for (const held of sessions.values()) for (const one of held.values()) if (one.thread === thread) return tell(thread);
     },
 

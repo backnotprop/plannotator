@@ -280,7 +280,7 @@ describe("pictures a body shows, by who wrote the message", () => {
     const onOpen = picture("att_OPEN", { path: realpathSync(blob), captured: "on_open", captured_at: "2026-11-21T00:00:01.000Z" });
     const storeWith = (author: Record<string, unknown>) => {
       const message = { id: "msg_PIC", thread_id: "msg_PIC", reply_to: null, author, body: "Look.", inline_images: [fromUpload, disk, onOpen] };
-      return { dir: w.store.dir, message: () => message, agentThread: () => ({ messages: [message] }) } as unknown as InboxStore;
+      return { dir: w.store.dir, message: () => message, agentThread: () => ({ messages: [message] }), artifactMarkLines: () => [] } as unknown as InboxStore;
     };
     const fetchFrom = (store: InboxStore, file: string) => inboxAgentFetchAction(store, "cloud.0123456789ab", INBOX_AGENT_FETCH_FILE, { message_id: "msg_PIC", file }).then(
       (result) => result!.structuredContent!.sha256 as string,

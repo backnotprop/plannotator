@@ -19,14 +19,15 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -35,9 +36,7 @@ const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import
 
 // Pairing a phone walks every step against a real Inbox: most of bun's 5 s on a quiet machine, over it on a loaded one.
 // A test that times out also makes bun end the Inbox servers this file started, so every later test fails with it.
-setDefaultTimeout(30_000);
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const SIDEBAR_COOKIE = 'plannotator-inbox-sidebar-open';
 
 interface Server {
@@ -211,13 +210,14 @@ test.skipIf(!hasDom)('#settings opens General; the nav moves between sections by
   await until(() => navLink(el, 'machines') !== null, 'the Machines row');
   const links = [...el.querySelectorAll<HTMLAnchorElement>('.ib-snav a')];
   // Capabilities right under Appearance, a core setting (the owner, 2026-12-05); Machines right after Devices; Experimental is a group inside Capabilities, not a row of its own.
-  expect(links.map((a) => a.textContent?.trim())).toEqual(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
+  expect(links.map((a) => a.textContent?.trim())).toEqual(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Cloud agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
   expect(links.map((a) => a.getAttribute('href'))).toEqual([
     '#settings/general',
     '#settings/appearance',
     '#settings/capabilities',
     '#settings/rows',
     '#settings/agents',
+    '#settings/cloud-agents',
     '#settings/prompts',
     '#settings/devices',
     '#settings/machines',
@@ -486,7 +486,7 @@ test.skipIf(!hasDom)('Capabilities: the Checklist switch, on by default under th
   // Code review shows to everyone, off (the owner, 2026-11-17). Decision mode is an ordinary capability now, under
   // the Checklist. The window has no Shape row, and no Canvas row: the canvas has no switch in Settings
   // (inbox-canvas.md "The switch"; config.json `inboxCanvas` and `plannotator inbox capability` turn it on and off).
-  expect(rows).toEqual(['Board', 'Checklist', 'Decision mode', ...SCHEDULED_ROW, 'Code review']);
+  expect(rows).toEqual(['Board', 'Checklist', 'Decision mode', ...SCHEDULED_ROW, 'Swarm', 'Code review']);
   expect(switchNamed(el, 'Canvas')).toBeNull();
   // Peers: each switch has its own element, so the Board's selector finds one switch (e2e inbox-board, inbox-tailnet-owner).
   expect(el.querySelectorAll('[data-settings-board] [role="switch"]').length).toBe(1);
@@ -631,7 +631,7 @@ test.skipIf(!hasDom)(
       const el = await renderApp('#settings/capabilities');
       await until(() => switchNamed(el, 'Code review') !== null, 'the Code review switch');
       const rows = [...el.querySelectorAll('[data-settings-capabilities] .ib-prow')].map((row) => row.querySelector('.ib-l')?.textContent);
-      expect(rows).toEqual(['Board', 'Checklist', 'Decision mode', ...SCHEDULED_ROW, 'Code review']);
+      expect(rows).toEqual(['Board', 'Checklist', 'Decision mode', ...SCHEDULED_ROW, 'Swarm', 'Code review']);
       expect(switchNamed(el, 'Shape')).toBeNull();
       expect(el.querySelector('[data-settings-shape]')).toBeNull();
       for (const held of HELD) {
@@ -880,7 +880,7 @@ test.skipIf(!hasDom)('a code another window replaced reads as replaced, not as t
   expect(el.querySelector('[data-pair-trouble]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('phones off (the released default): Devices is Over your tailnet, Cloud agents stay hidden while the relay never answered, and #settings/devices/pair opens no flow', async () => {
+test.skipIf(!hasDom)('phones off (the released default): Devices is Over your tailnet, pairing an agent stays hidden while the relay never answered, and #settings/devices/pair opens no flow', async () => {
   current = plainServer;
   const el = await renderApp('#settings/devices/pair');
   await until(() => el.querySelector('[data-settings-tailscale]') !== null, 'Over your tailnet');
@@ -899,11 +899,11 @@ test.skipIf(!hasDom)('on a phone: #settings is the list of sections; a section o
   await until(() => el.querySelector('[data-settings-list] [data-settings-link="capabilities"]') !== null, 'the Capabilities row');
   await until(() => el.querySelector('[data-settings-list] [data-settings-link="machines"]') !== null, 'the Machines row');
   const links = [...el.querySelectorAll<HTMLAnchorElement>('[data-settings-list] a')];
-  expect(links.map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'capabilities', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'activity', 'archived', 'storage', 'about']);
+  expect(links.map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'capabilities', 'rows', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'activity', 'archived', 'storage', 'about']);
   // Capabilities sits under Appearance in the first group, which keeps every settings row down to Voice; Activity, Archived, Storage and About below; no Experimental row or group.
   const groups = [...el.querySelectorAll<HTMLUListElement>('[data-settings-list] ul')];
   expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['Settings', 'Your data and Plannotator']);
-  expect([...groups[0]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'capabilities', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice']);
+  expect([...groups[0]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'capabilities', 'rows', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice']);
   // Appearance's row names the theme, as General's did before it had a page of its own.
   expect(groups[0]!.querySelector('[data-settings-link="appearance"] .ib-v')?.textContent).toMatch(/^(Light|Dark|Match system)( · .+)?$/);
   expect(groups[0]!.querySelector('[data-settings-link="general"] .ib-v')?.textContent).toBe('');

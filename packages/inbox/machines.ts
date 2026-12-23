@@ -283,7 +283,8 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
   switch (entry.notice.kind) {
     case 'refused': {
       // A question that changed meanwhile: the approved line, never the refusal's key or revision (by its code).
-      if (questionChanged(entry)) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
+      // A Send whose question was already sent there meanwhile (a Send on that machine): the same line, never the key.
+      if (questionChanged(entry) || (/\/reply$/.test(entry.route) && (entry.answer as { code?: unknown } | null)?.code === 'question_already_sent')) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
       // A Take back or Send now refused because the agent there already has it: it was delivered, so no failure.
       // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
       // Any other write refused with those codes (a move to another session) keeps its words.

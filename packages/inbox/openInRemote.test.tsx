@@ -16,6 +16,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
+// A page address, as the window has: a picture's relative address parses (about:blank fails it, and Mini falls back).
+if (hasDom) (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://127.0.0.1:4000/');
 const { FullScreenMore } = (hasDom ? await import('./components/OpenIn') : {}) as typeof import('./components/OpenIn');
 const { AttachmentTiles } = (hasDom ? await import('./components/AttachmentTiles') : {}) as typeof import('./components/AttachmentTiles');
 const { rememberMachine, resetMachineRoutes, setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');

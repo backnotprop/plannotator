@@ -37,15 +37,14 @@ import { hearOwnIcons, ownFaceShows, ownIconsNow } from './ownIcons';
 import { pictureFromFile } from '../projectPictures';
 import { errorText } from '../toastError';
 import { setAgentNames } from './agentNames';
-import { usePictureWorld } from '../pictureWorld';
 
 /** This browser's faces from before the Inbox kept them: `{ [agent id]: face }`. */
 export const AGENT_FACES_KEY = 'plannotator-inbox-agent-faces';
 /** The paint copy: the last `{ faces, rev }` this page had. */
 export const AGENT_FACES_PAINT_KEY = 'plannotator-inbox-agent-faces-v2';
 
-/** An agent as a choice names it: its id, and the sessions it is (an `InboxAgent`, or only an id). */
-export type AgentFaceRef = string | Pick<InboxAgent, 'id' | 'session' | 'continues'>;
+/** An agent as a choice names it: its id, and the sessions it is (an `InboxAgent`, or only an id); `machine`: the computer it is on, said where the list may not carry it. */
+export type AgentFaceRef = string | (Pick<InboxAgent, 'id' | 'session' | 'continues'> & { machine?: string });
 
 type Entries = Record<string, InboxAgentFaceEntry>;
 /** A face an icon shows in place of the agent's own mark: one of ours, or an uploaded picture. */
@@ -149,9 +148,14 @@ function linkedFaces(group: InboxAgentsGroup): Entries {
   return group.faces ?? {};
 }
 
-/** The linked machine an agent is on, by its id; null for this Inbox's own (or one the list does not name). */
+/** The linked machine an agent is on, by its id (a coordinator's held past the cap too); null for this Inbox's own (or one the list does not name). */
 function machineOfAgent(id: string): string | null {
-  return linkedGroups().find((group) => group.agents.some((agent) => agent.id === id))?.machine ?? null;
+  return linkedGroups().find((group) => [...group.agents, ...(group.past_cap ?? [])].some((agent) => agent.id === id))?.machine ?? null;
+}
+
+/** Whether a linked machine keeps its agents' faces: its list sends them (an older one sends none and takes none). */
+export function machineKeepsFaces(machine: string): boolean {
+  return linkedGroups().some((group) => group.machine === machine && group.faces !== undefined);
 }
 
 /** Every id of an agent on a linked machine from before tiles (its group has no `face_tiles`): no tile is kept there. */
@@ -310,7 +314,9 @@ export function keepAgentFace(agent: AgentFaceRef, face: AgentFace): void {
   boot();
   const ref = typeof agent === 'string' ? { id: agent, session: agent } : agent;
   const sessions = [...new Set(chainOf(ref).filter((id) => id !== ref.id))];
-  const machine = machineOfAgent(ref.id);
+  const self = selfMachineId();
+  const said = typeof agent === 'object' && agent.machine && self && agent.machine !== self ? agent.machine : null;
+  const machine = said ?? machineOfAgent(ref.id);
   if (machine) {
     // Never a tile to a machine from before tiles: the window offers none there (`agentTakesTiles`), and the own mark
     // is sent as `agent`, which it keeps.
@@ -487,11 +493,8 @@ export function useAgentTakesTiles(id: string | null | undefined): boolean {
 
 /** The face kept for an agent, redrawn only when its own face changes; its own mark for no id. */
 export function useAgentFace(id: string | null | undefined): AgentFace {
-  // In a picture (pictureWorld.ts): the face it gives, never one the person kept.
-  const world = usePictureWorld();
-  const subscribe = useCallback((listener: () => void) => (id && !world ? subscribeTo(id, listener) : nothing()), [id, world]);
-  const kept = useSyncExternalStore(subscribe, () => (world ? 'agent' : agentFaceOf(id)), plain);
-  return world ? ((id ? world.faces.get(id) : undefined) ?? 'agent') : kept;
+  const subscribe = useCallback((listener: () => void) => (id ? subscribeTo(id, listener) : nothing()), [id]);
+  return useSyncExternalStore(subscribe, () => agentFaceOf(id), plain);
 }
 
 /**

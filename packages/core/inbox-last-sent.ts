@@ -13,6 +13,7 @@
  * agent reads. Pure, and bounded: the text is cut like the row's own preview.
  */
 
+import { isPersonAuthor } from './inbox-author';
 import { cutAtWord, firstWords, inboxBeforeSendSections, replyWords } from './inbox-folding';
 import { inboxPlanDidWords, withoutInboxActionsSection } from './inbox-actions';
 import { INBOX_ROW_PREVIEW_MAX } from './inbox-row-preview';
@@ -27,7 +28,8 @@ type SendFields = Pick<
 
 /** The message is a send of the person's (see the file's comment). */
 export function isInboxPersonSend(message: SendFields): boolean {
-  return message.author.kind === 'person' && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !message.skill_reaction && !message.run_note && !isInboxCoordinatorReply(message);
+  // Another agent's start by command (`coordinator_note.agent`) is that agent's, never the person's send.
+  return isPersonAuthor(message.author) && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !message.skill_reaction && !message.run_note && !isInboxCoordinatorReply(message) && !message.coordinator_note?.agent;
 }
 
 /** The cut at a Send's own sections lives beside `replyWords`, which makes it (inbox-folding.ts); importable here as before. */

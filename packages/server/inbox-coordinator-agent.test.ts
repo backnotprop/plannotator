@@ -6,6 +6,7 @@
  * coordinator's own live list; a count or rate limit coming back; text kept uncleaned or past its length.
  */
 import { answeredLine } from "./inbox-coordinator-answer";
+import type { GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { parseCoordinatorCommand } from "../../apps/hook/server/inbox-coordinator-command";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -41,7 +42,7 @@ const row = (id: string, extra: Partial<InboxListRow> = {}) =>
   ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
 
 /** `file`: changes the coordinator as the file holds it, read again by a store started after (an earlier build's file). */
-function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void } = {}) {
+function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void; goalFacts?: (threadId: string) => GoalThreadFact | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
   const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>(), marks: [] as string[], rows: {} as Record<string, Partial<InboxListRow>>, agent: {} as Partial<InboxAgent> };
@@ -60,13 +61,14 @@ function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud
   }
   const route = createCoordinatorAgentRoute({
     on: () => state.on,
+    ...(start.goalFacts ? { goalFacts: () => start.goalFacts! } : {}),
     coordinators,
     arrived: (session) => void state.marks.push(session),
     continues: (session) => (session === "ses_worker_again" ? ["ses_worker"] : []),
     acted: (id) => void state.marks.push(id),
     threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: state.owner } : THREADS[id] ? { host: "codex", session: "ses_worker" } : null),
     thread: (id) => id === "msg_chat" && start.chat ? start.chat : THREADS[id] ?? null,
-    threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
+    threadOfMessage: (id) => [...(start.chat ? [start.chat] : []), ...Object.values(THREADS)].find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting", ...state.rows.msg_led }), row("msg_fern", state.rows.msg_fern), row("msg_done", state.rows.msg_done)], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null, ...state.agent } as unknown as InboxAgent] }),
     steps: () => null,
     ...(start.cloud ? { cloud: start.cloud, cloudWaitMs: 50, computerLoad: async () => ({ memory_free_percent: 40, memory_pressure: null, swap_used_gb: null, processor: null }) } : {}),
@@ -104,7 +106,7 @@ describe("who may call", () => {
 
   test("the cloud agents' door does not carry the route", async () => {
     const handle = async () => new Response("{}");
-    await expect(inboxAgentRouteAction(handle, { host: "claude-code", session: "ses_coord" }, "route", { method: "POST", path: INBOX_COORDINATOR_AGENT_ROUTE, body: { verb: "list" } }, true)).rejects.toThrow(/method, path/);
+    await expect(inboxAgentRouteAction(handle, { host: "claude-code", session: "ses_coord" }, "route", { method: "POST", path: INBOX_COORDINATOR_AGENT_ROUTE, body: { verb: "list" } })).rejects.toThrow(/method, path/);
   });
 
   test("only the session that owns the chat now: another session, a former owner, an ended coordinator are refused", async () => {
@@ -509,6 +511,36 @@ describe("keep what the person sees true", () => {
     expect((await call({ verb: "quiet", thread }))?.json.code).toBe("thread_not_managed");
   });
 
+  test("correct: a thread read merged stands under Working with the coordinator's why, until its agent does something new; never over what needs the person", async () => {
+    const { call, state, coordinators, id } = setup();
+    const thread = "msg_fern";
+    state.rows.msg_fern = { last_agent_at: at(5), pulls: { count: 1, headline: { key: "gh:o/r#5", state: "merged" }, items: [{ key: "gh:o/r#5", state: "merged", added_at: at(5), read_at: at(3), checks: null, review: null }] } } as unknown as Partial<InboxListRow>;
+    const show = async () => (await call({ verb: "show", thread }))!.json;
+    expect((await show()).json.state).toBe("merged");
+    // Refused, with why: the wrong reading for this state; a question waiting on the person; flags that do not go together.
+    expect((await call({ verb: "correct", thread, as: "waiting" }))!.json).toMatchObject({ code: "correction_refused" });
+    expect((await call({ verb: "correct", thread: "msg_led", as: "working" }))!.json.error).toMatch(/needs the person/);
+    expect((await call({ verb: "correct", thread, as: "done" }))!.status).toBe(422);
+    expect((await call({ verb: "correct", thread, clear: true, why: "x" }))!.status).toBe(422);
+    expect((await call({ verb: "correct", thread: "msg_other", as: "working" }))!.json.code).toBe("thread_not_managed");
+
+    const res = await call({ verb: "correct", thread, as: "working", why: "Phase 2 of 3 is left." });
+    expect(res!.json.json).toMatchObject({ thread, corrected: { as: "working", why: "Phase 2 of 3 is left." }, state: "working" });
+    expect((await show()).json).toMatchObject({ state: "working", corrected: { as: "working", why: "Phase 2 of 3 is left." } });
+    expect((await show()).text).toContain("working (corrected by you: Phase 2 of 3 is left.)");
+    expect((await call({ verb: "list" }))!.json.text).toContain("working (corrected by you: Phase 2 of 3 is left.)");
+    expect((await call({ verb: "list", state: "merged" }))!.json.json.threads).toEqual([]);
+
+    // Its agent writes again: the Inbox's reading is back, and the correction says nothing more.
+    state.rows.msg_fern = { ...state.rows.msg_fern, last_agent_at: new Date(T0 + 60_000).toISOString() };
+    state.now = T0 + 2 * 60_000;
+    expect((await show()).json.state).toBe("merged");
+    expect((await show()).json.corrected).toBeUndefined();
+
+    expect((await call({ verb: "correct", thread, clear: true }))!.json.json).toMatchObject({ thread, corrected: null, state: "merged" });
+    expect(coordinators.get(id)!.managed.find((m) => m.thread_id === thread)!.corrected).toBeUndefined();
+  });
+
   test("point: a thread on its own live list; any number a minute", async () => {
     const { call, coordinators, id } = setup();
     expect((await call({ verb: "point", thread: "msg_fern" }))?.json.json).toMatchObject({ thread: "msg_fern", pointed: true });
@@ -564,6 +596,237 @@ describe("keep what the person sees true", () => {
 describe("coordinator asks", () => {
   const create = { verb: "ask", key: "mac", from: "msg_chat", name: "Test on a Mac", state: "open" };
 
+  describe("goals to check", () => {
+    const merged = (id: string): GoalThreadFact | null => (id === "msg_led" ? { id, end: "merged", prs: ["#12"], moved: null } : id === "msg_fern" ? { id, end: null, prs: [], moved: T0 - H } : null);
+
+    test("a goal whose threads all finished is named by asks --check and marked in asks, until it is kept with why", async () => {
+      const { call, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, state: "in-progress", threads: ["msg_led"] });
+      await call({ ...create, key: "retry", name: "Retry on 429", threads: ["msg_fern"] });
+      const check = (await call({ verb: "asks", check: true }))!.json;
+      expect(check.json.check).toEqual([{ key: "mac", kind: "landed", detail: "its threads are finished: msg_led merged #12", times: 0 }]);
+      expect(check.text).toContain('mac "Test on a Mac": its threads are finished: msg_led merged #12.');
+      expect((await call({ verb: "asks" }))!.json.text).toContain("[check: landed]");
+      expect((await call({ verb: "ask", key: "mac", keep: "Waits for the release." }))!.json.text).toBe("Kept mac open: Waits for the release. It is named again when something new happens.");
+      expect((await call({ verb: "asks", check: true }))!.json.json.check).toEqual([]);
+      expect((await call({ verb: "asks" }))!.json.text).not.toContain("[check");
+      // Kept across a restart: the file holds it.
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.kept).toMatchObject([{ fact: "landed:msg_led", why: "Waits for the release." }]);
+    });
+
+    test("the answer after completing a named goal no longer marks it to check", async () => {
+      const { call } = setup({ goalFacts: merged });
+      await call({ ...create, state: "in-progress", threads: ["msg_led"] });
+      expect((await call({ verb: "ask", key: "mac", state: "complete", result: "Tested on macOS 15." }))!.json.text).not.toContain("[check");
+    });
+
+    test("a goal reopened after a completion by mistake drops the old result", async () => {
+      const { call, dir, id } = setup();
+      await call({ ...create, state: "complete", result: "Tested on macOS 15." });
+      await call({ verb: "ask", key: "mac", state: "in-progress" });
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.result).toBeUndefined();
+    });
+
+    test("pause: kept with its why, never named to check, marked in asks; any --state resumes it; refused on a complete goal", async () => {
+      const { call, coordinators, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, state: "in-progress", threads: ["msg_led"] });
+      const paused = (await call({ verb: "ask", key: "mac", pause: "Waits for team accounts." }))!;
+      expect(paused.status).toBe(200);
+      expect(paused.json.text).toContain("Paused mac: Waits for team accounts.");
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.paused).toEqual({ why: "Waits for team accounts.", at: new Date(T0).toISOString() });
+      expect((await call({ verb: "asks", check: true }))!.json.json.check).toEqual([]);
+      expect((await call({ verb: "asks" }))!.json.text).toContain("[paused]");
+      expect(coordinators.get(id)!.activity!.at(-1)!.text).toBe('Paused "Test on a Mac": Waits for team accounts.');
+      await call({ verb: "ask", key: "mac", state: "in-progress" });
+      expect(coordinators.get(id)!.asks![0]!.paused).toBeUndefined();
+      await call({ verb: "ask", key: "mac", state: "complete", result: "Tested on macOS 15." });
+      expect(await call({ verb: "ask", key: "mac", pause: "Later." })).toMatchObject({ status: 409, json: { code: "goal_complete" } });
+      expect(await call({ verb: "ask", key: "mac", pause: "  " })).toMatchObject({ status: 422, json: { field: "pause" } });
+    });
+
+    test("a goal remembers when it was completed, for the shipped ones' order; reopened, it forgets", async () => {
+      const { call, state, coordinators, dir, id } = setup();
+      await call({ ...create, state: "in-progress" });
+      expect(coordinators.get(id)!.asks![0]!.completed_at).toBeUndefined();
+      state.now = T0 + H;
+      await call({ verb: "ask", key: "mac", state: "complete", result: "Tested on macOS 15." });
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.completed_at).toBe(new Date(T0 + H).toISOString());
+      await call({ verb: "ask", key: "mac", state: "in-progress" });
+      expect(coordinators.get(id)!.asks![0]!.completed_at).toBeUndefined();
+    });
+
+    test("into a complete goal is refused and nothing moves", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, state: "complete" });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", threads: ["msg_fern"] });
+      expect(await call({ verb: "ask", key: "mac2", into: "mac" })).toMatchObject({ status: 409, json: { code: "goal_complete" } });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["mac", "mac2"]);
+    });
+
+    test("unfold undoes the last fold in one command: both goals as they were, kept and named included", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", state: "in-progress", threads: ["msg_led"], details: "Left: macOS 15." });
+      coordinators.keepAsk(id, "mac2", { fact: "landed:msg_led", why: "until it ships", at: new Date(T0).toISOString() });
+      const before = structuredClone(coordinators.get(id)!.asks);
+      const detailsBefore = coordinators.askDetails(id, ["mac", "mac2"]);
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      const out = (await call({ verb: "ask", key: "mac", unfold: true }))!;
+      expect(out.status).toBe(200);
+      // In their order, as they were (ops, 2026-12-16: a, b, c came back as a, c, b).
+      const plain = (asks: typeof before) => (asks ?? []).map(({ details_at: _d, ...a }) => a);
+      expect(plain(coordinators.get(id)!.asks)).toEqual(plain(before));
+      expect(Object.fromEntries(Object.entries(coordinators.askDetails(id, ["mac", "mac2"])).map(([k, v]) => [k, v.text]))).toEqual(Object.fromEntries(Object.entries(detailsBefore).map(([k, v]) => [k, v.text])));
+      expect(coordinators.get(id)!.activity!.at(-1)!.text).toBe('Took "Test the Mac install" back out of "Test on a Mac"');
+      expect(await call({ verb: "ask", key: "mac", unfold: true })).toMatchObject({ status: 409, json: { code: "nothing_to_unfold" } });
+    });
+
+    test("unfold puts the goal back in its place and keeps what changed after the fold: a later thread, later details", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", state: "in-progress", threads: ["msg_led"], details: "Left: macOS 15." });
+      await call({ ...create, key: "notes", name: "Release notes", details: "Wants: notes." });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      // After the fold: another thread on it, and a line added to its description.
+      await call({ verb: "ask", key: "mac", threads: ["msg_fern", "msg_led", "msg_done"] });
+      const folded = coordinators.askDetails(id, ["mac"]).mac!.text;
+      await call({ verb: "ask", key: "mac", details: `${folded}\nDecided: macOS 15 only.` });
+      expect((await call({ verb: "ask", key: "mac", unfold: true }))!.status).toBe(200);
+      const asks = coordinators.get(id)!.asks!;
+      expect(asks.map((a) => a.key)).toEqual(["mac", "mac2", "notes"]);
+      expect(asks.map((a) => a.threads ?? [])).toEqual([["msg_fern", "msg_done"], ["msg_led"], []]);
+      const text = (key: string) => coordinators.askDetails(id, [key])[key]?.text;
+      expect(text("mac")).toBe("Wants: the Mac install.\nDecided: macOS 15 only.");
+      expect(text("mac2")).toBe("Left: macOS 15.");
+      expect(text("notes")).toBe("Wants: notes.");
+    });
+
+    test("remove is refused on a goal that holds a fold, naming what is folded in; unfolded, it goes", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"] });
+      await call({ ...create, key: "mac2", name: "Test the Mac install" });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      const refused = (await call({ verb: "ask", key: "mac", remove: true }))!;
+      expect(refused).toMatchObject({ status: 409, json: { code: "goal_holds_folds" } });
+      expect(refused.json.error).toContain('"Test the Mac install"');
+      expect(refused.json.error).toContain("ask mac --unfold");
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["mac"]);
+      await call({ verb: "ask", key: "mac", unfold: true });
+      expect((await call({ verb: "ask", key: "mac", remove: true }))!.status).toBe(200);
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["mac2"]);
+    });
+
+    test("folds undone in another order, or with the list changed between, put each goal back after its neighbour", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      for (const key of ["a", "b", "c", "d"]) await call({ ...create, key, name: `Goal ${key}` });
+      await call({ verb: "ask", key: "b", into: "a" });
+      await call({ verb: "ask", key: "d", into: "c" });
+      await call({ verb: "ask", key: "a", unfold: true });
+      await call({ verb: "ask", key: "c", unfold: true });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["a", "b", "c", "d"]);
+      // The other order, and a goal removed and one added between.
+      await call({ verb: "ask", key: "b", into: "a" });
+      await call({ verb: "ask", key: "d", into: "c" });
+      await call({ ...create, key: "e", name: "Goal e" });
+      await call({ verb: "ask", key: "c", unfold: true });
+      await call({ verb: "ask", key: "a", unfold: true });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["a", "b", "c", "d", "e"]);
+      // The first goal folded away comes back first.
+      await call({ verb: "ask", key: "a", into: "b" });
+      await call({ verb: "ask", key: "b", unfold: true });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["a", "b", "c", "d", "e"]);
+    });
+
+    test("every fold into one goal can be undone, however many: no silent limit", async () => {
+      const { call, coordinators, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, key: "hub", name: "Hub" });
+      const keys = Array.from({ length: 12 }, (_, n) => `dup${n}`);
+      for (const key of keys) {
+        await call({ ...create, key, name: `Duplicate ${key}` });
+        await call({ verb: "ask", key, into: "hub" });
+      }
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.folded).toHaveLength(12);
+      for (const _ of keys) expect((await call({ verb: "ask", key: "hub", unfold: true }))!.status).toBe(200);
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["hub", ...keys]);
+    });
+
+    test("unfold after a restart: the place and what the fold added are read back from disk", async () => {
+      const { call, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", threads: ["msg_led"], details: "Left: macOS 15." });
+      await call({ ...create, key: "notes", name: "Release notes" });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      const again = createInboxCoordinators(dir);
+      expect(again.unfoldAsk(id, "mac")).not.toBeNull();
+      expect(again.get(id)!.asks!.map((a) => a.key)).toEqual(["mac", "mac2", "notes"]);
+      expect(again.askDetails(id, ["mac"]).mac!.text).toBe("Wants: the Mac install.");
+    });
+
+    test("unfold keeps a description rewritten after the fold as it is", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", threads: ["msg_led"], details: "Left: macOS 15." });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      await call({ verb: "ask", key: "mac", details: "Wants: the Mac install, on macOS 15 and 14." });
+      await call({ verb: "ask", key: "mac", unfold: true });
+      expect(coordinators.askDetails(id, ["mac"]).mac!.text).toBe("Wants: the Mac install, on macOS 15 and 14.");
+      expect(coordinators.askDetails(id, ["mac2"]).mac2!.text).toBe("Left: macOS 15.");
+    });
+
+    test("a fold brings the goal's links and the messages its words come from; unfold gives both back, and keeps a link added since", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      const site = (page: string) => `https://example.com/${page}`;
+      await call({ ...create, links: [site("both")] });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", details: `Left: macOS 15. [${create.from}]`, links: [site("both"), site("second")] });
+      const goal = (key: string) => {
+        const links = coordinators.get(id)!.asks!.find((a) => a.key === key)!.links?.map((link) => (link.kind === "url" ? link.url : link.kind));
+        return { links, from: coordinators.askDetails(id, [key])[key]?.from?.map((one) => one.message_id) };
+      };
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      expect(goal("mac")).toEqual({ links: [site("both"), site("second")], from: [create.from] });
+      await call({ verb: "ask", key: "mac", links: [site("later")] });
+      await call({ verb: "ask", key: "mac", unfold: true });
+      expect(goal("mac")).toEqual({ links: [site("both"), site("later")], from: undefined });
+      expect(goal("mac2")).toEqual({ links: [site("both"), site("second")], from: [create.from] });
+    });
+
+    test("unfold is refused while another goal took the folded goal's key", async () => {
+      const { call } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"] });
+      await call({ ...create, key: "mac2", name: "Test the Mac install" });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      await call({ ...create, key: "mac2", name: "Something else" });
+      expect(await call({ verb: "ask", key: "mac", unfold: true })).toMatchObject({ status: 409, json: { code: "key_taken" } });
+    });
+
+    test("keep with nothing named on the goal is refused and changes nothing", async () => {
+      const { call, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"] });
+      expect(await call({ verb: "ask", key: "mac", keep: "Because." })).toMatchObject({ status: 409, json: { code: "nothing_to_keep" } });
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.kept).toBeUndefined();
+      expect((await call({ verb: "ask", key: "mac", keep: "Because.", state: "open" }))!.status).toBe(422);
+    });
+
+    test("into folds a duplicate into the other goal: its threads and description move, it leaves the list, and activity says so", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_led"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", threads: ["msg_fern"], details: "Left: macOS 15." });
+      const out = (await call({ verb: "ask", key: "mac2", into: "mac" }))!;
+      expect(out.status).toBe(200);
+      expect(coordinators.get(id)!.asks!.map((a) => [a.key, a.threads])).toEqual([["mac", ["msg_led", "msg_fern"]]]);
+      const details = coordinators.askDetails(id, ["mac", "mac2"]);
+      expect(details.mac!.text).toContain("Wants: the Mac install.");
+      expect(details.mac!.text).toContain("Left: macOS 15.");
+      // The person's own words of the folded goal stay: its name and their message.
+      expect(details.mac!.text.split("\n")).toContain('Folded in: "Test the Mac install". [msg_chat]');
+      expect(details.mac!.text.split("\n")).toContain("Their words: Where are we? [msg_chat]");
+      expect(details.mac2).toBeUndefined();
+      expect(coordinators.get(id)!.activity!.at(-1)!.text).toBe('Merged "Test the Mac install" into "Test on a Mac"');
+      expect(await call({ verb: "ask", key: "mac", into: "mac" })).toMatchObject({ status: 422 });
+      expect(await call({ verb: "ask", key: "mac", into: "gone" })).toMatchObject({ status: 404, json: { code: "ask_not_found" } });
+    });
+  });
+
   test("multiple requests from one message persist independently across retries, updates and an agent switch", async () => {
     const { call, state, coordinators, dir, id } = setup();
     let updates = 0;
@@ -583,7 +846,7 @@ describe("coordinator asks", () => {
       { key: "notes", name: "Release notes", message: { id: "msg_chat" }, state: "open" },
     ]);
     expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([
-      { key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" },
+      { key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", completed_at: new Date(T0).toISOString() },
       { key: "notes", name: "Release notes", message_id: "msg_chat", state: "open" },
     ]);
     expect(updates).toBe(4);
@@ -608,11 +871,11 @@ describe("coordinator asks", () => {
     expect(await call({ verb: "ask", key: "mac", threads: ["msg_other"] })).toMatchObject({ status: 409, json: { code: "thread_not_managed" } });
     for (const threads of ["msg_led", ["two words"], [""]]) expect((await call({ verb: "ask", key: "mac", threads }))!.status).toBe(422);
     expect((await call({ verb: "asks" }))!.json.text).toBe("mac  complete  msg_chat  Test on a Mac  msg_fern msg_led");
-    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", threads: ["msg_fern", "msg_led"] }]);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", threads: ["msg_fern", "msg_led"], completed_at: new Date(T0).toISOString() }]);
     expect(coordinators.get(id)!.asks![0]!.threads).toEqual(["msg_fern", "msg_led"]);
     // None clears them, and only them: the state and the source stay.
     expect((await call({ verb: "ask", key: "mac", threads: [] }))!.status).toBe(200);
-    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" }]);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", completed_at: new Date(T0).toISOString() }]);
   });
 
   test("an ask still worked on without a description says so when it is logged or changed; one with it, or done, does not", async () => {
@@ -624,19 +887,165 @@ describe("coordinator asks", () => {
     expect(await text({ ...create, key: "done", state: "complete" })).not.toContain("no description yet");
   });
 
-  test("completion picks sent pictures in the requested order and rejects missing media atomically", async () => {
-    const files = [1, 2].map(i => ({ id: "att_" + String(i).padStart(26, "0"), kind: "image" }));
+  test("--answer keeps the message that told the person, only an agent's and only while complete", async () => {
+    const { call, dir, id } = setup({ chat: thread("msg_chat", "Chat", [THREADS.msg_chat!.messages[0]!, msg("msg_chat", "msg_told", 2, "Two are running.", 1)]) });
+    const saved = () => createInboxCoordinators(dir).get(id)!.asks![0]!.answer;
+    expect((await call({ ...create, state: "complete", result: "Two are running.", answer: "msg_told" }))!.status).toBe(200);
+    expect(saved()).toEqual({ thread_id: "msg_chat", message_id: "msg_told" });
+    // The person's own message never stands as the answer.
+    expect(await call({ verb: "ask", key: "mac", answer: "msg_chat" })).toMatchObject({ status: 422, json: { field: "answer" } });
+    expect(saved()).toEqual({ thread_id: "msg_chat", message_id: "msg_told" });
+    await call({ verb: "ask", key: "mac", state: "in-progress" });
+    expect(saved()).toBeUndefined();
+    expect(await call({ verb: "ask", key: "mac", answer: "msg_told" })).toMatchObject({ status: 422, json: { field: "answer" } });
+  });
+
+  test("--show names a goal's pictures in order, at any state, and a bad one changes nothing", async () => {
+    const files = [1, 2, 3].map(i => ({ id: "att_" + String(i).padStart(26, "0"), kind: i === 3 ? "video" : "image", name: `shot-${i}.png` }));
     const { call, dir, id } = setup({ chat: thread("msg_chat", "Chat", [
       THREADS.msg_chat!.messages[0]!, { ...msg("msg_chat", "msg_proof", 2, "New and old", 1), inline_images: files },
     ]) });
+    const pictures = () => createInboxCoordinators(dir).get(id)!.asks![0]!.pictures;
+    await call({ ...create, state: "in-progress", show: "msg_proof/1 A, your pick, msg_proof/3" });
+    expect(pictures()).toEqual([
+      { id: files[0]!.id, name: "A, your pick", kind: "image", thread_id: "msg_chat" } as never,
+      { id: files[2]!.id, name: "After", kind: "video", thread_id: "msg_chat" } as never,
+    ]);
+    for (const show of ["msg_proof/4", "msg_gone/1", "msg_proof/1,msg_proof/1", "shot-1.png"]) expect(await call({ verb: "ask", key: "mac", show })).toMatchObject({ status: 422, json: { field: "show" } });
+    expect(pictures()).toHaveLength(2);
+    await call({ verb: "ask", key: "mac", show: "" });
+    expect(pictures()).toBeUndefined();
     const finish = { ...create, state: "complete", result: "The installer opens cleanly." };
     expect((await call({ ...finish, show: "msg_proof/2,msg_proof/1" }))!.status).toBe(200);
     await call({ verb: "ask", key: "mac", details: "Verified." });
-    expect((await call({ ...finish, result: "Bad", show: "msg_proof/3" }))!.status).not.toBe(200);
+    expect((await call({ ...finish, result: "Bad", show: "msg_proof/4" }))!.status).not.toBe(200);
     const saved = () => createInboxCoordinators(dir).get(id)!.asks![0]!.result;
     expect(saved()).toEqual({ text: finish.result, media: [files[1]!.id, files[0]!.id] });
     await call({ ...finish, result: "No visual change." });
     expect(saved()).toEqual({ text: "No visual change.", media: [] });
+    expect(pictures()).toBeUndefined();
+  });
+
+  describe("what belongs to a goal", () => {
+    const att = (i: number) => "att_" + String(i).padStart(26, "0");
+    const key = (n: number) => `github.com/acme/ledger#${n}`;
+    const pulls = (...list: [number, string][]) => {
+      const items = list.map(([n, state]) => ({ key: key(n), state, added_at: at(5), read_at: at(1), checks: null, review: null }));
+      return { pulls: { count: items.length, headline: { key: items[0]!.key, state: items[0]!.state }, items } } as Partial<InboxListRow>;
+    };
+    /** One chat message of the person's, and a worker's thread with a picture in its text, then two pages. */
+    const goal = () => {
+      const was = THREADS.msg_led!;
+      THREADS.msg_led = { ...was, messages: [...was.messages, {
+        ...msg("msg_led", "msg_pages", 3, "Two pages", 9),
+        inline_images: [{ id: att(1), kind: "image", name: "shot.png" }],
+        attachments: [{ id: att(2), kind: "html", name: "sizes.html" }, { id: att(3), kind: "html", name: "study.html" }],
+      } as unknown as InboxThread["messages"][number]] };
+      const asked = { ...THREADS.msg_chat!.messages[0]!, body: "First, the sync.\n\nThen the grid:  it\u2019s like going through a folder. Some want mini, some want large." };
+      const made = setup({ chat: thread("msg_chat", "Chat", [asked]) });
+      made.state.rows.msg_led = pulls([12, "merged"], [14, "open"]);
+      return { ...made, goals: () => createInboxCoordinators(made.dir).get(made.id)!.asks!, back: () => void (THREADS.msg_led = was) };
+    };
+
+    test("links of every kind are kept in order, renamed by a second one, taken off, and refused when there is nothing there", async () => {
+      const { call, coordinators, id, goals, back } = goal();
+      try {
+        await call({ ...create, threads: ["msg_led"] });
+        const links = ["msg_pages/2 Size comparison", "#12", "Acme/Ledger#99 The old one", "msg_pages What they found", "https://example.com/notes/"];
+        expect((await call({ verb: "ask", key: "mac", links }))!.status).toBe(200);
+        const page = { kind: "file", thread_id: "msg_led", message_id: "msg_pages", attachment_id: att(2), name: "Size comparison", page: true };
+        expect(goals()[0]!.links).toEqual([
+          page as never,
+          { kind: "pull", pull: key(12), url: "https://github.com/acme/ledger/pull/12" },
+          { kind: "pull", pull: key(99), url: "https://github.com/Acme/Ledger/pull/99", name: "The old one" },
+          { kind: "message", thread_id: "msg_led", message_id: "msg_pages", name: "What they found" },
+          { kind: "url", url: "https://example.com/notes/", name: "example.com/notes" },
+        ]);
+        // What `asks <key>` prints first on a link's line is what --unlink takes.
+        const text = (await call({ verb: "asks", key: "mac" }))!.json.text as string;
+        for (const line of ["msg_pages/2  Size comparison", "acme/ledger#12  merged", "msg_pages  What they found"]) expect(text).toContain(`\n  ${line}`);
+        expect(text).toMatch(/cme\/.edger#99 {2}state not known/);
+        await call({ verb: "ask", key: "mac", links: ["msg_pages/2 Sizes"], unlinks: ["#12", "acme/ledger#99", "msg_pages", "https://example.com/notes/"] });
+        expect(goals()[0]!.links).toEqual([{ ...page, name: "Sizes" } as never]);
+        // Other changes leave them alone; a caller holding the list cannot change the record through it.
+        await call({ verb: "ask", key: "mac", state: "in-progress" });
+        coordinators.get(id)!.asks![0]!.links!.length = 0;
+        expect(coordinators.get(id)!.asks![0]!.links).toHaveLength(1);
+        // One bad link keeps the good one beside it out too.
+        for (const bad of ["msg_pages/4", "msg_gone/1", "msg_pages", "msg_led Its thread", "#77", "javascript:alert(1)", "https://me:pw@example.com/", "notes.html"]) {
+          expect(await call({ verb: "ask", key: "mac", links: ["#14", bad] })).toMatchObject({ status: 422, json: { field: "link" } });
+        }
+        expect(await call({ verb: "ask", key: "mac", unlinks: ["#12"] })).toMatchObject({ status: 422, json: { field: "unlink" } });
+        expect(goals()[0]!.links).toHaveLength(1);
+        await call({ verb: "ask", key: "mac", unlinks: ["msg_pages"] });
+        expect(goals()[0]).not.toHaveProperty("links");
+      } finally {
+        back();
+      }
+    });
+
+    test("a quote is the person's own words, and where it stands goes when the goal is complete", async () => {
+      const { call, goals, back } = goal();
+      try {
+        await call(create);
+        expect((await call({ verb: "ask", key: "mac", quote: "the grid: it's like going through a folder. \u2026 some want large.", now: "Built, not out yet." }))!.status).toBe(200);
+        expect(goals()[0]).toMatchObject({ quote: "the grid: it's like going through a folder. \u2026 some want large.", now: { text: "Built, not out yet.", at: expect.any(String) } });
+        for (const quote of ["the grid is like a folder", "some want large \u2026 the grid", "\u2026"]) expect(await call({ verb: "ask", key: "mac", quote })).toMatchObject({ status: 422, json: { field: "quote" } });
+        expect(await call({ verb: "ask", key: "mac", state: "complete", now: "Almost." })).toMatchObject({ status: 422, json: { field: "now" } });
+        expect(goals()[0]!.state).toBe("open");
+        await call({ verb: "ask", key: "mac", state: "complete", result: "The grid has three sizes." });
+        expect(goals()[0]).not.toHaveProperty("now");
+        expect(goals()[0]).toHaveProperty("quote");
+        await call({ verb: "ask", key: "mac", quote: "" });
+        expect(goals()[0]).not.toHaveProperty("quote");
+      } finally {
+        back();
+      }
+    });
+
+    test("completing asks for the result once it is missing, and names what its threads made that no goal links", async () => {
+      const { call, back } = goal();
+      try {
+        const text = async (body: Record<string, unknown>) => (await call(body))!.json.text as string;
+        await call({ ...create, threads: ["msg_led"] });
+        // Its thread works on this goal alone: the pull requests are its own already, the pages are still to choose.
+        const alone = await text({ verb: "ask", key: "mac", state: "complete" });
+        expect(alone).toContain("no result yet");
+        expect(alone).not.toContain("acme/ledger#12");
+        expect(alone).toContain("msg_pages/3 study.html");
+        expect(await text({ verb: "asks", key: "mac" })).toContain("shown without a link:\n  acme/ledger#12  merged\n  acme/ledger#14  open");
+        // Shared with another goal: they are nobody's until linked, and one linked to either is not offered again.
+        await call({ ...create, key: "notes", name: "Notes", threads: ["msg_led"] });
+        await call({ verb: "ask", key: "notes", links: ["#14", "msg_pages/2"] });
+        expect(await text({ verb: "asks", key: "mac" })).not.toContain("acme/ledger#12");
+        const shared = await text({ verb: "ask", key: "mac", state: "complete", result: "It installs." });
+        expect(shared).toContain("acme/ledger#12");
+        expect(shared).toContain("msg_pages/3 study.html");
+        for (const gone of ["no result yet", "acme/ledger#14", "sizes.html", "shot.png"]) expect(shared).not.toContain(gone);
+        await call({ verb: "ask", key: "mac", links: ["#12", "msg_pages/3"] });
+        expect(await text({ verb: "ask", key: "mac", state: "complete" })).toBe("mac  complete  msg_chat  Test on a Mac  msg_led");
+      } finally {
+        back();
+      }
+    });
+  });
+
+  test("details name the messages they come from: read when written, kept once the thread is let go, and one that is not there is refused", async () => {
+    const { call, coordinators, dir, id } = setup();
+    const details = "You asked where it stands. [msg_chat]\nThe rule is open. [msg_led, msg_q]";
+    expect((await call({ ...create, threads: ["msg_led"], details }))!.status).toBe(200);
+    const from = coordinators.askDetails(id, ["mac"]).mac!.from!;
+    expect(from.map((one) => [one.message_id, one.thread_id])).toEqual([["msg_chat", "msg_chat"], ["msg_led", "msg_led"], ["msg_q", "msg_led"]]);
+    // The person's message has no writer's name; an agent's has its own.
+    expect(from[0]!.who).toBeUndefined();
+    expect(from[2]!.who).toBeTruthy();
+    expect(createInboxCoordinators(dir).askDetails(id, ["mac"]).mac!.from).toEqual(from);
+    const refused = (await call({ verb: "ask", key: "mac", details: "Made up. [msg_never]" }))!;
+    expect([refused.status, JSON.stringify(refused.json)]).toEqual([422, expect.stringContaining("msg_never")]);
+    expect(coordinators.askDetails(id, ["mac"]).mac!.text).toBe(details);
+    coordinators.release(id, "msg_led");
+    expect((await call({ verb: "ask", key: "mac", details: "The rule is settled. [msg_q]" }))!.status).toBe(200);
+    expect(coordinators.askDetails(id, ["mac"]).mac!.from).toEqual([from[2]!]);
   });
 
   test("details: kept whole with the ask, replaced, left alone, cleared; the list only marks them, and asks <key> reads one in full", async () => {
@@ -646,7 +1055,7 @@ describe("coordinator asks", () => {
     // Long, with lines of its own: nothing is cut.
     const long = `Wants: "a Mac that never had it".\n\nDecided: ${"macOS 15 only. ".repeat(4000)}end`;
     const made = await call({ ...create, threads: ["msg_led"], details: `\u0007${long}\n` });
-    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
+    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, answer: null, now: null, quote: null, links: [], pictures: [], details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
     expect(updates).toBe(1);
     await call({ ...create, key: "plain", name: "No notes" });
     const list = (await call({ verb: "asks" }))!.json;
@@ -655,7 +1064,7 @@ describe("coordinator asks", () => {
     // Another change leaves them alone.
     await call({ verb: "ask", key: "mac", state: "in-progress" });
     const one = (await call({ verb: "asks", key: "mac" }))!.json;
-    expect(one.json).toEqual({ key: "mac", name: "Test on a Mac", state: "in-progress", result: null, details: { text: long, at: made!.json.json.details.at }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat", at: at(20), words: "Where are we?" } });
+    expect(one.json).toEqual({ key: "mac", name: "Test on a Mac", state: "in-progress", result: null, answer: null, now: null, quote: null, links: [], pictures: [], details: { text: long, at: made!.json.json.details.at }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat", at: at(20), words: "Where are we?" } });
     for (const part of ["mac  in-progress  Test on a Mac", "Wants:", "msg_led  Ledger rounding bug", "The person's message (msg_chat, 20 h ago):\n  Where are we?"]) expect(one.text).toContain(part);
     // A new coordinator process, the Inbox restarted: still there.
     expect(createInboxCoordinators(dir).askDetails(id, ["mac", "plain"])).toEqual({ mac: one.json.details });

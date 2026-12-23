@@ -48,9 +48,9 @@ import {
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
 import { inboxVideoStill } from "./inbox-video-still";
-import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
-import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
+import { contentDisposition, inboxImageResponse, storedCopyResponse } from "./inbox-message-images";
 import { readInboxMarkup, readInboxMarkupBody, writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { sentCommentShown } from "@plannotator/shared/inbox/sent-comment-rows";
@@ -292,6 +292,10 @@ export interface InboxAttachmentRoutesContext {
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
   scheduleImageCapture?: (threadId: string) => void;
+  /** A thread's Key, Archived and Trash marks (inbox-artifact-marks.ts), each by its artifact's key. */
+  artifactMarksOf?: (threadId: string) => unknown[];
+  /** A file whose artifact was emptied from the trash: never served, whether or not its bytes are still on disk. */
+  removedFile?: (threadId: string, attachmentId: string) => boolean;
   /** A thread or a project was deleted: what ran for its threads ends (an own start's command and pairing, inbox-own-start.ts). */
   onThreadsGone?: () => void;
 }
@@ -336,6 +340,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
   const attachmentOf = (id: string) => {
     const hit = store.attachment(id);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${id}.`);
+    if (context.removedFile?.(hit.message.thread_id, id)) throw new InboxError("attachment_removed", `${hit.attachment.name} was removed from the trash.`);
     return hit;
   };
 
@@ -368,6 +373,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         // The comments a Send carried on messages' text: with those, what a sent reply's comments are drawn from (additive).
         // Only a row draws them, so a long one is cut to what a row shows (`shown_cut`, sent-comment-rows.ts).
         sent_message_annotations: comments.onMessages.map(sentCommentShown),
+        // Key, archived, trash (additive: an older window draws its files as before).
+        ...(context.artifactMarksOf ? { artifact_marks: context.artifactMarksOf(threadId) } : {}),
       });
     }
 
@@ -554,6 +561,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         }
       }
       if (route === "image" && kind !== "image") throw new InboxError("attachment_not_image", `${attachment.name} is not an image; download it instead.`);
+      const kept = route === "image" ? storedCopyResponse(req, url, store.dir, attachment, versionOf(url) === "current") : null;
+      if (kept) return kept;
       // An image a message shows: refused by its size before the image route hashes it whole.
       if ("ref" in attachment && versionOf(url) === "current") {
         const check = await checkCurrentAsync(attachment);
@@ -600,7 +609,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         "Content-Type": contentType,
         "Content-Security-Policy": route === "image" ? INBOX_MESSAGE_IMAGE_CSP : "sandbox",
         "Content-Disposition": contentDisposition(route === "image" ? "inline" : "attachment", attachment.name),
-        "Cache-Control": route === "image" ? "private, no-cache" : "no-store",
+        "Cache-Control": route === "image" ? pictureCacheControl(url, opened.sha256) : "no-store",
         ...(etag ? { ETag: etag } : {}),
       };
       if (route === "download") {
@@ -633,10 +642,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         } else await opened.handle.close().catch(() => {});
         const scaled = stored ?? (await scaleInboxImage(bytes!, contentType, to, etag));
         if (scaled && !stored) keepInboxImageCopy(store.dir, etag, to, scaled);
-        // A copy asked for by its hash (`h`, the viewer's address) is that hash's for good: no revalidation.
-        const cache: Record<string, string> = url.searchParams.get("h") === etag.replace(/"/g, "") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
         const sized = scaled
-          ? { ...headers, ...cache, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
+          ? { ...headers, ETag: scaledTag, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) }
           : headers;
         const body = scaled ? scaled.bytes : bytes!;
         return new Response(body, { headers: { ...sized, "Content-Length": String(body.byteLength) } });
@@ -748,11 +755,11 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const thread = store.thread(deleteThread[1]!);
       // A Delete held for this computer while it was away (another Inbox's outbox) names the newest message time its
       // person had: a thread written to since is kept, and shows again in their list as any thread with news does.
-      if (deleteKeepsNewer(store.threadSummary(deleteThread[1]!)?.last_at, body.newest_at)) return json({ ok: true, kept: true, store: store.diskUsage() });
+      if (deleteKeepsNewer(store.threadSummary(deleteThread[1]!)?.last_at, body.newest_at)) return json({ ok: true, kept: true, store: await store.diskUsageInTurns() });
       if (by && thread)process.stderr.write(`Inbox: thread ${thread.thread_id} (${thread.thread_name ?? thread.subject ?? ""}) deleted by ${JSON.stringify(by)}\n`);
       store.deleteThread(deleteThread[1]!);
       context.onThreadsGone?.();
-      return json({ ok: true, store: store.diskUsage(), ...(by ? { by } : {}) });
+      return json({ ok: true, store: await store.diskUsageInTurns(), ...(by ? { by } : {}) });
     }
 
     const deleteProject = /^\/api\/inbox\/projects\/(prj_[A-Za-z0-9]+)\/delete$/.exec(path);
@@ -770,7 +777,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (by && name) process.stderr.write(`Inbox: project ${id} (${name}) and ${threads} threads deleted by ${JSON.stringify(by)}\n`);
       store.deleteProject(id);
       context.onThreadsGone?.();
-      return json({ ok: true, store: store.diskUsage(), threads, ...(by ? { by } : {}) });
+      return json({ ok: true, store: await store.diskUsageInTurns(), threads, ...(by ? { by } : {}) });
     }
 
     // Settings → Storage's "Delete old archived threads" (inbox-old-archived.ts): what each age would delete, then the delete.
@@ -787,7 +794,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
       const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
       if (done.deleted > 0) context.onThreadsGone?.();
-      return json({ ok: done.error === undefined, ...done, store: store.diskUsage() });
+      return json({ ok: done.error === undefined, ...done, store: await store.diskUsageInTurns() });
     }
 
     return null;

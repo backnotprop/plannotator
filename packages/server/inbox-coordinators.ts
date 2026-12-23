@@ -19,15 +19,20 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
+import type { InboxLookListed } from "@plannotator/core/inbox-looks";
 import { ulid, type InboxAgent, type InboxListRow } from "@plannotator/core/inbox-types";
-import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
+import { COORDINATOR_EVENTS, isPanelPart } from "@plannotator/shared/inbox/coordinator-types";
 import type {
+  InboxCoordinatorFile,
   CoordinatorEvent,
   CoordinatorWakeStreak,
   CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorAsk,
+  InboxCoordinatorHidden,
+  InboxCoordinatorGoalKeep,
   InboxCoordinatorAskDetails,
+  InboxCoordinatorAskSource,
   InboxCoordinatorActivity,
   InboxCoordinatorOpened,
   InboxCoordinatorOpenedWhat,
@@ -39,7 +44,10 @@ import type {
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
-import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
+import { coordinatorThreadIds, goalLinkKey, goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
+import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
+import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
+import { isCoordinatorFacePick, type CoordinatorFacePick } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
@@ -52,12 +60,22 @@ export const INBOX_ASK_DETAILS_FILE = "coordinator-ask-details.json";
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  /**
+   * What `read` works out from the records as they stand, uncopied: `list()` copies every thread each ever held. `read`
+   * edits nothing, keeps none of them and does not wait. An ask here has no `details_at`.
+   */
+  readNow<T>(read: (records: readonly InboxCoordinator[]) => T): T;
   /** A switch checks the chats after every record. It needs none of their worker history. */
   switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
   /** Chat and unreleased worker ids, including done threads shown in history. */
   agentThreads(): ReadonlySet<string>;
   /** The same threads apart: the live chats, the chats whose first launch is still their agent, and the threads held. */
   panelThreads(): { chats: ReadonlySet<string>; launches: ReadonlySet<string>; held: ReadonlySet<string> };
+  /**
+   * The threads the coordinators not ended name (`coordinatorThreadIds`), and those held on a linked computer with that
+   * computer. Kept until the record changes: every list read asks, and `list()` copies the whole record.
+   */
+  namedThreads(): { all: ReadonlySet<string>; there: ReadonlyMap<string, string> };
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -85,21 +103,42 @@ export interface InboxCoordinatorStore {
   chat(threadId: string): { id: string; name: string | null } | null;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>, change?: { instructions?: string | null; welcome?: "done" }): InboxCoordinator;
-  /** The Tot the person picked for its face; null goes back to the automatic one. Checked by the caller (`isCoordinatorTot`). */
-  setTot(id: string, tot: CoordinatorTot | null): InboxCoordinator;
+  /** The Tot the person picked for its face, or its agent's own icon; null goes back to the automatic one. Checked by the caller (`isCoordinatorFacePick`). */
+  setTot(id: string, tot: CoordinatorFacePick | null): InboxCoordinator;
+  /** The person's Context files: `add` appended, `remove` (ids) taken out. Answers the files taken out, for their folders to go. */
+  setFiles(id: string, change: { add?: readonly InboxCoordinatorFile[]; remove?: readonly string[] }): { coordinator: InboxCoordinator; removed: InboxCoordinatorFile[] };
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
   clearLines(id: string, lines: readonly string[], now?: Date): InboxCoordinator;
+  /** The person hides a thread or goal in its panel, or shows it again. Their view only. */
+  setHidden(id: string, what: InboxCoordinatorHidden, hidden: boolean): InboxCoordinator;
 
   // The coordinator's parts: its commands' route (inbox-coordinator-agent.ts) calls these.
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
+  /** The coordinator's correction of how a live thread reads (`correct`); null takes it back. Null answer: it does not hold the thread live. */
+  setCorrected(id: string, threadId: string, corrected: NonNullable<InboxCoordinatorThread["corrected"]> | null): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
-  /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. */
-  setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date): InboxCoordinatorAsk;
+  /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. `from`: the messages they name, already read. */
+  setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date, from?: InboxCoordinatorAskSource[]): InboxCoordinatorAsk;
   /** The details of these asks, whole, by key; one with none is left out. */
   askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
+  /** Its choice about these versions of Review's items; null: none. `instead`: the versions of every choice about those items until now, which it takes the place of. */
+  setReview(id: string, items: readonly Pick<InboxLookListed, "item" | "version">[], instead: ReadonlySet<string>, choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
+  /** `ask <key> --keep`: one more flag it keeps the goal open through (coordinator-goal-flags.ts); null: no such ask. */
+  keepAsk(id: string, key: string, keep: InboxCoordinatorGoalKeep): InboxCoordinatorAsk | null;
+  /**
+   * `ask <from> --into <into>`: `into` takes `from`'s threads and links, and `block` added under its description (`sources`: the messages both name), `from` leaves the
+   * list, and the fold is kept on `into` whole (`folded`), so `unfoldAsk` puts both back. Null: either is not there.
+   */
+  foldAsk(id: string, from: string, into: string, block: string, now?: Date, sources?: InboxCoordinatorAskSource[]): InboxCoordinatorAsk | null;
+  /** `ask <key> --unfold`: the last fold on it undone; null: none to undo. The caller checks the folded goal's key is free. */
+  unfoldAsk(id: string, key: string, now?: Date): { into: InboxCoordinatorAsk; back: InboxCoordinatorAsk } | null;
+  /** `ask <key> --pause "<why>"` (a why) or any `--state` after it (null): null when it has no ask by that key. */
+  pauseAsk(id: string, key: string, why: string | null, now?: Date): InboxCoordinatorAsk | null;
+  /** A batch named these goals for these flags: one more time for the same flag, else the first. */
+  nameAsks(id: string, named: readonly { key: string; fact: string }[], now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
@@ -125,7 +164,7 @@ export interface InboxCoordinatorStore {
   /** When the watch first saw each of these threads' current stop, finish or failure (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none), from when agents' words are reports to tell (`reports_from`). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; slips_to?: string; checklist_at?: string; pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
   setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
   /** The folders its ticked projects open by. Nothing for an ended coordinator. */
@@ -259,12 +298,15 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as (Partial<InboxCoordinatorThread> & { flagged?: unknown }) | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
-  const { told: rawTold, done_at, released_at, quiet_at, status_line, flagged, passed_up, ...rest } = e;
+  const { told: rawTold, done_at, released_at, quiet_at, corrected: rawCorrected, status_line, flagged, passed_up, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
       ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
+  const corrected = rawCorrected && typeof rawCorrected === "object" && (rawCorrected.as === "waiting" || rawCorrected.as === "working") && isText(rawCorrected.at) && Number.isFinite(Date.parse(rawCorrected.at))
+    ? { as: rawCorrected.as, at: rawCorrected.at, ...(cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line) ? { why: cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line)! } : {}), ...(isText(rawCorrected.stuck) ? { stuck: rawCorrected.stuck.slice(0, 400) } : {}) }
+    : null;
   // A file written by hand, or by two writers, may hold the same id twice: the first is kept.
   const passed = [...(Array.isArray(passed_up) ? passed_up.map(passedUpOf) : []), ...(Array.isArray(flagged) ? flagged.map(flagAsPassedUp) : [])]
     .filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i);
@@ -276,6 +318,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
     added_at: e.added_at,
     ...(done_at ? { done_at } : {}),
     ...(isText(quiet_at) && Number.isFinite(Date.parse(quiet_at)) ? { quiet_at } : {}),
+    ...(corrected ? { corrected } : {}),
     ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
     ...(line ? { status_line: line } : {}),
@@ -296,21 +339,35 @@ function openedOf(value: unknown): InboxCoordinatorOpened | null {
   return what ? { what, name, at: o.at } : null;
 }
 
+/** What the person hid: each thread or goal once. */
+function hiddenOf(value: unknown): InboxCoordinatorHidden[] {
+  const all = Array.isArray(value) ? (value as Partial<InboxCoordinatorHidden>[]) : [];
+  return all.filter((h, i): h is InboxCoordinatorHidden => (h?.kind === "thread" || h?.kind === "ask" || (h?.kind === "part" && isPanelPart(h.id))) && isText(h.id) && all.findIndex((o) => o?.kind === h.kind && o?.id === h.id) === i);
+}
+
+function filesOf(value: unknown): InboxCoordinatorFile[] {
+  const all = Array.isArray(value) ? (value as Partial<InboxCoordinatorFile>[]) : [];
+  return all.filter((f): f is InboxCoordinatorFile => isText(f?.id) && isText(f.name) && isText(f.path) && typeof f.size === "number" && isText(f.at));
+}
+
 function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, welcome, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
+  const { ended_at, welcome, asks: rawAsks, review: rawReview, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, hidden: rawHidden, files: rawFiles, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(isText(rawWatched.slips_to) ? { slips_to: rawWatched.slips_to } : {}), ...(isText(rawWatched.checklist_at) ? { checklist_at: rawWatched.checklist_at } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null) : [];
   const pass = passOf(rawPass);
   const asks = coordinatorAsksOf(rawAsks);
+  const review = coordinatorReviewOf(rawReview);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
   const cleared = clearedOf(rawCleared, summary);
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
   const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
+  const hidden = hiddenOf(rawHidden);
+  const files = filesOf(rawFiles);
   const pointed = rawPointed && typeof rawPointed === "object" && isText(rawPointed.thread_id) && isText(rawPointed.at) ? { thread_id: rawPointed.thread_id, at: rawPointed.at } : null;
   const opened = openedOf(rawOpened);
   // Older files can contain Done → re-adopt → release. An old Done entry must never undo that release.
@@ -322,16 +379,19 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     thread_id: c.thread_id,
     name: c.name ?? null,
     // A crew member this build does not know (a newer one's) reads as no pick: the automatic Tot.
-    ...(isCoordinatorTot(rawTot) ? { tot: rawTot } : {}),
+    ...(isCoordinatorFacePick(rawTot) ? { tot: rawTot } : {}),
     managed: managed.filter((m, i) => !m.done_at || latest.get(m.thread_id) === i),
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
     ...(asks.length ? { asks } : {}),
+    ...(review.length ? { review } : {}),
     ...(summary ? { summary } : {}),
     ...(cleared.length ? { cleared } : {}),
+    ...(hidden.length ? { hidden } : {}),
     ...(instructions ? { instructions } : {}),
     ...(welcome === "pending" || welcome === "done" ? { welcome } : {}),
     ...(rawSettings !== undefined ? { settings: settingsOf(rawSettings) } : {}),
+    ...(files.length ? { files } : {}),
     ...(activity.length ? { activity } : {}),
     ...(pointed ? { pointed } : {}),
     ...(opened ? { opened } : {}),
@@ -371,7 +431,8 @@ function detailsOf(value: unknown): Map<string, Map<string, InboxCoordinatorAskD
     const kept = new Map<string, InboxCoordinatorAskDetails>();
     for (const [key, entry] of Object.entries(asks)) {
       const details = stampedOf(entry, askDetailsText);
-      if (details) kept.set(key, details);
+      const from = goalSourcesOf((entry as { from?: unknown } | null)?.from);
+      if (details) kept.set(key, { ...details, ...(from.length ? { from } : {}) });
     }
     if (kept.size) out.set(id, kept);
   }
@@ -436,13 +497,13 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     ));
 
   /** Keeps `text` as the ask's details (null: none); whether that changed anything. Told to no one: the caller does. */
-  const keepDetails = (id: string, key: string, text: string | null, now: Date): boolean => {
+  const keepDetails = (id: string, key: string, text: string | null, now: Date, from: InboxCoordinatorAskSource[] = []): boolean => {
     const all = loadDetails();
     const was = all.get(id)?.get(key);
     if ((was?.text ?? null) === text) return false;
     const mine = all.get(id) ?? new Map<string, InboxCoordinatorAskDetails>();
     // A window keeps the text it read by this time: a change always moves it, a clock set back included.
-    if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString() });
+    if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString(), ...(from.length ? { from } : {}) });
     else mine.delete(key);
     if (mine.size) all.set(id, mine);
     else all.delete(id);
@@ -452,9 +513,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   let agentThreads: Set<string> | undefined;
   let panelThreads: ReturnType<InboxCoordinatorStore["panelThreads"]> | undefined;
+  let namedThreads: ReturnType<InboxCoordinatorStore["namedThreads"]> | undefined;
   const save = () => {
     agentThreads = undefined;
     panelThreads = undefined;
+    namedThreads = undefined;
     writeFile(file, { v: 1, coordinators: load() });
     tell();
   };
@@ -471,7 +534,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   /** An ask as every read gives it: whether it has details, never their text. */
   const askOf = (id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk => {
     const at = loadDetails().get(id)?.get(ask.key)?.at;
-    return { ...ask, ...(ask.threads ? { threads: [...ask.threads] } : {}), ...(at ? { details_at: at } : {}) };
+    return { ...ask, ...(ask.answer ? { answer: { ...ask.answer } } : {}), ...(ask.threads ? { threads: [...ask.threads] } : {}), ...(ask.links ? { links: structuredClone(ask.links) } : {}), ...(at ? { details_at: at } : {}) };
   };
   const copy = (c: InboxCoordinator): InboxCoordinator => {
     const { asks, ...rest } = c;
@@ -514,6 +577,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    readNow: (read) => read(load()),
     switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
     agentThreads() {
       return agentThreads ??= new Set(load().flatMap(c => c.ended_at ? [] : [c.thread_id, ...c.managed.filter(m => !m.released_at).map(m => m.thread_id)]));
@@ -526,6 +590,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         launches: new Set(live.filter((c) => !c.switched).map((c) => c.thread_id)),
         held: new Set(live.flatMap((c) => c.managed.filter((m) => !m.released_at).map((m) => m.thread_id))),
       });
+    },
+    namedThreads() {
+      if (namedThreads) return namedThreads;
+      const all = new Set<string>();
+      const there = new Map<string, string>();
+      for (const c of load()) {
+        if (c.ended_at) continue;
+        const named = new Set(coordinatorThreadIds(c));
+        for (const id of named) all.add(id);
+        for (const m of c.managed) if (m.machine && named.has(m.thread_id)) there.set(m.thread_id, m.machine);
+      }
+      return (namedThreads = { all, there });
     },
     workerSessions(store) {
       const workers = new Set<string>();
@@ -611,10 +687,29 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return copy(c);
     },
+    setFiles(id, { add = [], remove = [] }) {
+      const c = live(id);
+      const gone = new Set(remove);
+      const removed = (c.files ?? []).filter((f) => gone.has(f.id));
+      const files = [...(c.files ?? []).filter((f) => !gone.has(f.id)), ...add];
+      if (files.length) c.files = files;
+      else delete c.files;
+      save();
+      return { coordinator: copy(c), removed };
+    },
     setTot(id, tot) {
       const c = live(id);
       if (tot) c.tot = tot;
       else delete c.tot;
+      save();
+      return copy(c);
+    },
+    setHidden(id, what, hidden) {
+      const c = live(id);
+      const others = (c.hidden ?? []).filter((h) => h.kind !== what.kind || h.id !== what.id);
+      // Newest last, as the panel lists them.
+      c.hidden = hidden ? [...others, { kind: what.kind, id: what.id }] : others;
+      if (!c.hidden.length) delete c.hidden;
       save();
       return copy(c);
     },
@@ -636,6 +731,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       }
       return { ...entry };
     },
+    setCorrected(id, threadId, corrected) {
+      const entry = heldEntry(live(id), threadId);
+      if (!entry) return null;
+      if (corrected) entry.corrected = { ...corrected };
+      else if (entry.corrected === undefined) return structuredClone(entry);
+      else delete entry.corrected;
+      save();
+      return structuredClone(entry);
+    },
     setStatusLine(id, threadId, text, now = new Date()) {
       const entry = heldEntry(live(id), threadId);
       if (!entry) return null;
@@ -645,20 +749,39 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return structuredClone(entry);
     },
-    setAsk(id, { details_at: _read, ...ask }, details, now = new Date()) {
+    setAsk(id, { details_at: _read, ...ask }, details, now = new Date(), from) {
       const c = live(id);
       const asks = c.asks ??= [];
       const current = asks.find((item) => item.key === ask.key);
       if (current) {
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
         const threads = ask.threads ?? current.threads ?? [];
-        const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now);
-        const changed = ask.result && (ask.result.text !== current.result?.text || ask.result.media.join() !== current.result.media.join());
+        const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now, from);
+        // Given, each replaces what was there; undefined or none takes it away. Not given, it stays.
+        const given = { ...current };
+        if ("now" in ask) given.now = ask.now?.text === current.now?.text ? current.now : ask.now;
+        if ("quote" in ask) given.quote = ask.quote;
+        if ("links" in ask) given.links = ask.links?.length ? ask.links : undefined;
+        if ("pictures" in ask) given.pictures = ask.pictures?.length ? ask.pictures : undefined;
+        if ("answer" in ask) given.answer = ask.answer;
+        const changed =
+          (ask.result && (ask.result.text !== current.result?.text || ask.result.media.join() !== current.result.media.join())) ||
+          given.now !== current.now || given.quote !== current.quote || JSON.stringify([given.links, given.pictures, given.answer]) !== JSON.stringify([current.links, current.pictures, current.answer]);
         if (!changed && current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
           if (told) tell();
           return askOf(id, current);
         }
         if (ask.result) current.result = ask.result;
+        for (const field of ["now", "quote", "links", "pictures", "answer"] as const) {
+          if (given[field] === undefined) delete current[field];
+          else Object.assign(current, { [field]: structuredClone(given[field]) });
+        }
+        // Reopened: what it came to no longer holds (a completion by mistake).
+        if (!ask.result && current.state === "complete" && ask.state !== "complete") delete current.result;
+        if (ask.state === "complete" && current.state !== "complete") {
+          current.completed_at = now.toISOString();
+          delete current.paused;
+        } else if (ask.state !== "complete") delete current.completed_at;
         current.name = ask.name;
         current.state = ask.state;
         if (threads.length) current.threads = [...threads];
@@ -666,11 +789,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         save();
         return askOf(id, current);
       }
-      const { threads, ...rest } = ask;
-      const added = { ...rest, ...(threads?.length ? { threads: [...threads] } : {}) };
+      const { threads, now: stands, quote, links, pictures, answer, ...rest } = ask;
+      const added = { ...rest, ...(answer ? { answer: { ...answer } } : {}), ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(pictures?.length ? { pictures: structuredClone(pictures) } : {}), ...(threads?.length ? { threads: [...threads] } : {}), ...(rest.state === "complete" ? { completed_at: now.toISOString() } : {}) };
       asks.push(added);
       // None given: what an ask once removed under this key left behind is not this one's.
-      keepDetails(id, ask.key, askDetailsText(details), now);
+      keepDetails(id, ask.key, askDetailsText(details), now, from);
       save();
       return askOf(id, added);
     },
@@ -684,9 +807,107 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (at < 0) return null;
       const [removed] = c.asks!.splice(at, 1);
       if (!c.asks!.length) delete c.asks;
+      // A later goal under the same key is a new one: it shows.
+      if (c.hidden) c.hidden = c.hidden.filter((h) => h.kind !== "ask" || h.id !== key);
       keepDetails(id, key, null, new Date());
       save();
       return { ...removed! };
+    },
+    setReview(id, items, instead, choice, now = new Date()) {
+      const c = live(id);
+      const rest = (c.review ?? []).filter((r) => !instead.has(r.version) && !items.some((i) => i.version === r.version));
+      const added = choice ? items.map(({ item, version }) => ({ item, version, ...choice, at: now.toISOString() })) : [];
+      const review = boundedReview([...rest, ...added], now.toISOString(), (thread) => c.managed.some((m) => m.thread_id === thread && !m.released_at));
+      if (review.length) c.review = review;
+      else delete c.review;
+      save();
+    },
+    keepAsk(id, key, keep) {
+      const item = live(id).asks?.find((one) => one.key === key);
+      if (!item) return null;
+      item.kept = goalKeptWith(item.kept, keep);
+      save();
+      return askOf(id, item);
+    },
+    pauseAsk(id, key, why, now = new Date()) {
+      const c = live(id);
+      const ask = c.asks?.find((a) => a.key === key);
+      if (!ask) return null;
+      if (why === null) {
+        if (!ask.paused) return askOf(id, ask);
+        delete ask.paused;
+      } else ask.paused = { why, at: now.toISOString() };
+      save();
+      return askOf(id, ask);
+    },
+    foldAsk(id, fromKey, intoKey, block, now = new Date(), sources = []) {
+      const c = live(id);
+      const asks = c.asks ?? [];
+      const from = asks.find((a) => a.key === fromKey);
+      const into = asks.find((a) => a.key === intoKey);
+      if (!from || !into || from === into) return null;
+      const kept = loadDetails().get(id);
+      const { details_at: _read, ...goal } = structuredClone(from);
+      const own = kept?.get(intoKey)?.text ?? null;
+      const added = askDetailsText(block) ?? "";
+      const own_links = new Set((into.links ?? []).map(goalLinkKey));
+      const links = (from.links ?? []).filter((link) => !own_links.has(goalLinkKey(link)));
+      if (links.length) into.links = [...(into.links ?? []), ...structuredClone(links)];
+      const fold = { goal, details: kept?.get(fromKey)?.text ?? null, threads: [...(into.threads ?? [])], own_details: own, at: now.toISOString(), index: asks.indexOf(from), after: asks[asks.indexOf(from) - 1]?.key ?? null, block: added, ...(links.length ? { links: links.map(goalLinkKey) } : {}) };
+      const threads = [...new Set([...(into.threads ?? []), ...(from.threads ?? [])])];
+      if (threads.length) into.threads = threads;
+      // Every fold stays undoable: no limit drops an old one (ops, 2026-12-16: no silent limits).
+      into.folded = [...(into.folded ?? []), fold];
+      asks.splice(asks.indexOf(from), 1);
+      keepDetails(id, intoKey, [own, added].filter(Boolean).join("\n\n") || null, now, sources);
+      keepDetails(id, fromKey, null, now);
+      save();
+      return askOf(id, into);
+    },
+    unfoldAsk(id, key, now = new Date()) {
+      const c = live(id);
+      const into = c.asks?.find((a) => a.key === key);
+      const fold = into?.folded?.at(-1);
+      if (!into || !fold) return null;
+      into.folded!.pop();
+      if (!into.folded!.length) delete into.folded;
+      // Only what the fold added goes: the threads that came with the folded goal and its block in the description. A
+      // thread or words added after the fold stay (ops, 2026-12-16: undoing must never lose what changed since).
+      const came = (fold.goal.threads ?? []).filter((t) => !fold.threads.includes(t));
+      const threads = (into.threads ?? []).filter((t) => !came.includes(t));
+      if (threads.length) into.threads = threads;
+      else delete into.threads;
+      const links = (into.links ?? []).filter((link) => !fold.links?.includes(goalLinkKey(link)));
+      if (links.length) into.links = links;
+      else delete into.links;
+      const back = structuredClone(fold.goal);
+      // Back after the goal it followed, wherever that is now; first if it was first; by number only when that goal is gone.
+      const list = c.asks!;
+      const neighbour = fold.after ? list.findIndex((a) => a.key === fold.after) : -1;
+      const at = fold.after === null ? 0 : neighbour >= 0 ? neighbour + 1 : Math.min(fold.index ?? list.length, list.length);
+      list.splice(at, 0, back);
+      // The fold's block comes out wherever it now stands; a description rewritten since, without it, stays as it is.
+      const kept = loadDetails().get(id)?.get(key);
+      const text = kept?.text;
+      const named = (words: string | null) => (kept?.from ?? []).filter((source: InboxCoordinatorAskSource) => words?.includes(source.message_id));
+      if (text && fold.block && text.includes(fold.block)) {
+        const left = (text.includes(`\n\n${fold.block}`) ? text.replace(`\n\n${fold.block}`, "") : text.replace(fold.block, "")).trim();
+        keepDetails(id, key, left || null, now, named(left));
+      }
+      keepDetails(id, back.key, fold.details, now, named(fold.details));
+      save();
+      return { into: askOf(id, into), back: askOf(id, back) };
+    },
+    nameAsks(id, named, now = new Date()) {
+      const c = live(id);
+      let changed = false;
+      for (const one of named) {
+        const item = c.asks?.find((a) => a.key === one.key);
+        if (!item) continue;
+        item.named = { fact: one.fact, times: item.named?.fact === one.fact ? item.named.times + 1 : 1, at: now.toISOString() };
+        changed = true;
+      }
+      if (changed) save();
     },
     setSummary(id, text, now = new Date()) {
       const c = live(id);

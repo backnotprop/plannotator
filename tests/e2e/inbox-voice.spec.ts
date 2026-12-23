@@ -114,8 +114,6 @@ async function startWorld(options: { version?: string; config?: Record<string, u
       inboxAgentNotes: { offered: true },
       inboxSound: { dialogShownFor: '0.29.0' },
       inboxListIntro: { shownAt: '2026-10-01T10:00:00.000Z', version: 2 },
-      // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-      favicon: 'glass',
       // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
       inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' },
       // "Which view do you prefer?" (five threads, armed ahead of voice on a release build): settled.
@@ -1277,7 +1275,10 @@ test.describe('a take being transcribed outlives full screen’s card', () => {
         await page.goto(`${w.url}${fileHash(w)}`);
         const { card, field } = await transcribing(page, w);
         await page.locator('[data-fcomp-mode="comment"]').click();
+        // An empty comment field's Escape leaves full screen (f1fca8422b); with words it leaves only the field.
+        await card.locator('[data-image-composer] textarea').fill('A thought');
         await page.keyboard.press('Escape');
+        await expect(card).toBeVisible();
         w.send({ release: true });
         await expect.poll(() => draftOf(w, w.filed.thread)).toBe('Before. Landed.');
         await page.locator('[data-fcomp-mode="reply"]').click();

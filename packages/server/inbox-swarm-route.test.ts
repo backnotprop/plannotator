@@ -92,6 +92,37 @@ test("join, say, doing, status and leave through the route; an unknown field or 
   expect((await ask(ctx, { action: "say", text: "x" })).status).toBe(422);
 });
 
+test("a member blocked on the person reads waiting on the person in status and join, here and from a linked computer (#5614)", async () => {
+  const { ctx: base, thread, store, project } = world();
+  // Every connection busy: a member read as waiting is waiting on the person, not on a turn.
+  const ctx: SwarmRouteContext = { ...base, live: () => "working" };
+  startSwarm(store, thread);
+  const send = (author: Record<string, unknown>, body: string, key: string, extra: Record<string, unknown> = {}) =>
+    store.sendMessage({ project_id: project.id, author: { kind: "agent", ...author } as never, body, reply_to: thread, idempotency_key: key, ...extra });
+  await ask(ctx, { action: "join", thread, by: CODEX });
+  // A launch's permission card is written by the member's own `perm:` identity (inbox-launch-permission.ts).
+  send({ host: "codex", session: "perm:ses_codex", name: "Codex" }, ":::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::", "perm-1", { permission: true });
+  // Claude Code asks the person before it joins (it may be blocked on the card for the join itself).
+  send(CLAUDE, ":::question\nPrice per berth or per metre?\n\n- [ ] Berth\n- [ ] Metre\n:::", "q-1");
+  // A member on a linked computer asks the person in the thread.
+  const machine = "ibx_01KAZ0000000000000000000PI";
+  farSwarmAnswer(ctx, machine, { ask: { action: "join", thread }, session: "ses_pi", host: "pi", name: null });
+  send({ host: "pi", session: "ses_pi", name: "Pi", machine }, ":::action\nRotate the berth API key\n:::", "a-1");
+  const status = String((await ask(ctx, { action: "status", by: CODEX })).json.text);
+  expect(status).toContain("- Codex, on the thread's computer, waiting on the person");
+  expect(status).toContain("- Claude Code, on the thread's computer, not joined yet, waiting on the person");
+  expect(status).toMatch(/- Pi, on [^\n]*, waiting on the person/);
+  const joined = String((await ask(ctx, { action: "join", thread, by: CLAUDE })).json.text);
+  expect(joined).toContain("- Codex, on the thread's computer, waiting on the person");
+  // A linked computer's agent reads the same roster.
+  expect(String(farSwarmAnswer(ctx, machine, { ask: { action: "status", thread }, session: "ses_pi", host: "pi" }).text)).toContain("- Codex, on the thread's computer, waiting on the person");
+  // Answered: no longer waiting.
+  const card = store.threadMessageIds(thread).map((id) => store.message(id)!).find((m) => m.author.kind === "agent" && m.author.session === "perm:ses_codex")!;
+  const q = store.questionsOf(card.id)[0]!;
+  store.sendReply(card.id, { questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Allow once"] } }], idempotency_key: "r-1" });
+  expect(String((await ask(ctx, { action: "status", by: CLAUDE })).json.text)).toContain("- Codex, on the thread's computer, working");
+});
+
 test("a linked computer's agent joins and speaks as its own session only", () => {
   const { ctx, thread, store } = world();
   startSwarm(store, thread);

@@ -23,13 +23,16 @@ export type UsageWindowFact =
   | 'inbox.filters.routines'
   | 'inbox.filters.pulls'
   | 'inbox.filters.board_view'
-  | 'inbox.list.view_smart'
   | 'inbox.list.view_simple'
   | 'inbox.list.view_agents'
   | 'inbox.list.view_switched'
   | 'inbox.list.sort_recent'
   | 'inbox.list.sort_sent'
-  | 'inbox.person.used';
+  | 'inbox.person.used'
+  | 'inbox.earlier.opens'
+  | 'inbox.earlier.row_opened'
+  | 'inbox.earlier.show_pressed'
+  | 'inbox.earlier.opens_looked_back';
 
 export interface UsageState {
   /** The Settings switch (config.json `usageMetrics`). */

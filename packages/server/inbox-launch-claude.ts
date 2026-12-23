@@ -55,9 +55,9 @@ import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice"
 import { claudeSettingsFilePath, claudeSettingsSignIn, mergeClaudeLaunchSettings, readClaudeSettingsFile, type ClaudeSettingsFileRead } from "./inbox-launch-claude-settings-file";
 import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks, launchWaitingHooks } from "./inbox-launch-claude-permission";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
-import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
+import { CLAUDE_SKIP_PERMISSIONS_ENV, LAUNCH_DATA_DIR_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
-import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
+import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSessions, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
 /**
  * The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered, unless
@@ -143,6 +143,8 @@ export function versionAtLeast(version: string, min: string): boolean {
 export interface ClaudeAgent {
   id: string;
   sessionId: string;
+  /** Its process, listed only while that is alive (as `status` is). */
+  pid: number | null;
   status: string | null;
   state: string | null;
   waitingFor: string | null;
@@ -162,7 +164,7 @@ export function parseAgentsJson(stdout: string): ClaudeAgent[] | null {
     const e = entry as Record<string, unknown>;
     const sessionId = text(e.sessionId);
     if (!sessionId) return [];
-    return [{ id: text(e.id) ?? sessionId.slice(0, 8), sessionId, status: text(e.status), state: text(e.state), waitingFor: text(e.waitingFor) }];
+    return [{ id: text(e.id) ?? sessionId.slice(0, 8), sessionId, pid: typeof e.pid === "number" && e.pid > 0 ? e.pid : null, status: text(e.status), state: text(e.state), waitingFor: text(e.waitingFor) }];
   });
 }
 
@@ -172,6 +174,19 @@ export function agentByShort(agents: readonly ClaudeAgent[], short: string): Cla
   if (exact.length === 1) return exact[0]!;
   const prefixed = agents.filter((agent) => agent.sessionId.startsWith(short));
   return prefixed.length === 1 ? prefixed[0]! : null;
+}
+
+/** A live process's `status`, and the `state`s of a session in the middle of something ("running" is an earlier CLI's word). */
+const LIVE_STATUS = new Set(["busy", "waiting", "idle"]);
+const LIVE_STATE = new Set(["working", "blocked", "running"]);
+/**
+ * Whether `short` names exactly the session `sessionId`, and its process runs now. Only what the list says outright
+ * counts: an entry without its process, its status or a known state, or a second one the short id could mean, is a no.
+ */
+export function claudeRunsNow(agents: readonly ClaudeAgent[], short: string, sessionId: string): boolean {
+  const named = agents.filter((agent) => agent.id === short || agent.sessionId === sessionId || agent.sessionId.startsWith(short));
+  const [agent] = named;
+  return named.length === 1 && agent!.id === short && agent!.sessionId === sessionId && agent!.pid !== null && LIVE_STATUS.has(agent!.status ?? "") && LIVE_STATE.has(agent!.state ?? "");
 }
 
 export type ClaudeStartFailure = { code: "untrusted" | "failed"; text: string };
@@ -446,8 +461,14 @@ function claudeTranscriptTail(path: string): { mtime: number; turnError: LaunchT
 /** The error the transcript's last turn ended in (`claudeTurnErrorOf` on its end); null for none or no file. */
 export const claudeTranscriptTurnError = (path: string): LaunchTurnError | null => claudeTranscriptTail(path)?.turnError ?? null;
 
-/** When the transcript was last written and whether its turn has a call open; null: no such file (the run line can't tell). */
-export function claudeTranscriptOutput(path: string): { at: number; callOpen: boolean } | null {
+/** When the transcript was last written and, only when that was at or before `quietBefore`, whether its turn has a call open (its end is read for that); null: no such file (the run line can't tell). */
+export function claudeTranscriptOutput(path: string, quietBefore = Infinity): { at: number; callOpen?: boolean } | null {
+  try {
+    const stat = statSync(path);
+    if (stat.isFile() && stat.mtimeMs > quietBefore) return { at: stat.mtimeMs };
+  } catch {
+    return null;
+  }
   const tail = claudeTranscriptTail(path);
   return tail ? { at: tail.mtime, callOpen: tail.callOpen } : null;
 }
@@ -741,13 +762,13 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const model = ctx.config().model;
     const ours = {
       ...(model ? { model } : {}),
-      env: launchSettingsEnv(login, {
+      env: { ...launchSettingsEnv(login, {
         launchId: launch.id,
         key: randomBytes(32).toString("hex"),
         dataDir: isDefaultDataDir ? null : ctx.dataDir,
         fullPermissions,
         bypassAvailable: launch.bypass_available === true,
-      }),
+      }), [LAUNCH_DATA_DIR_ENV]: resolve(ctx.dataDir) },
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
       permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}), ...(launch.also_folders?.length ? { additionalDirectories: launch.also_folders } : {}) },
@@ -758,6 +779,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
+    recordSkipRmPrompts(launch, login);
     return path;
   };
 
@@ -782,6 +804,23 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+
+  const nameDataDir = (launch: InboxLaunchRecord): void => {
+    const path = join(ctx.launchDir(launch.id), "settings.json");
+    try {
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
+      if (!settings.env?.PLANNOTATOR_LAUNCH || settings.env[LAUNCH_DATA_DIR_ENV] === resolve(ctx.dataDir)) return;
+      writeFileSync(path, `${JSON.stringify({ ...settings, env: { ...settings.env, [LAUNCH_DATA_DIR_ENV]: resolve(ctx.dataDir) } }, null, 2)}\n`, { mode: 0o600 });
+    } catch (error) {
+      ctx.log(`Inbox launch ${launch.id}: its data dir was not named: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  /**
+   * The person's skip-rm-prompts switch as their login shell has it at this start or restart, on the Inbox's record of
+   * the launch (`skip_rm_prompts`), before the session runs. Never in the settings file: the session can write that.
+   */
+  const recordSkipRmPrompts = (launch: InboxLaunchRecord, login: LaunchEnv): void => ctx.skipRmPrompts?.(launch.id, shellSkipsPermissions(login));
 
   let version: string | null = null;
   const choiceLists = launchChoiceCache(async () => {
@@ -977,7 +1016,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         ...(launch.bypass_available === true ? ["--allow-dangerously-skip-permissions"] : []),
         ...(mode ? ["--permission-mode", mode] : []),
       ];
-      const command = `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
+      const command = ctx.platform === "win32" ? powerShellInFolder(launch.folder, `claude ${args.map((arg) => powerShellQuote(arg.replace(/"/g, "'"))).join(" ")}`) : `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },
@@ -986,10 +1025,22 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     async sessions() {
       const agents = await cli.agents();
       if (!agents) return null;
+      // Asked for every launch each second: each ref is looked for once in this read.
+      const found = new Map<string, ReturnType<LaunchSessions>>();
       return (ref: string) => {
-        const agent = agents.find((a) => a.id === ref || a.sessionId.startsWith(ref));
-        return agent ? { status: agent.status, state: agent.state, waitingFor: agent.waitingFor } : ("absent" as const);
+        let state = found.get(ref);
+        if (!state) {
+          const agent = agents.find((a) => a.id === ref || a.sessionId.startsWith(ref));
+          found.set(ref, (state = agent ? { status: agent.status, state: agent.state, waitingFor: agent.waitingFor } : "absent"));
+        }
+        return state;
       };
+    },
+
+    /** Read anew each time: `claude attach <id>` starts an ended session again, so an old answer is no proof. */
+    async runsNow(ref: string, session: string) {
+      const agents = await cli.agents();
+      return !!agents && claudeRunsNow(agents, ref, session);
     },
 
     /** The mod's bridge poll. */
@@ -1000,11 +1051,11 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * whether a call of its turn is open (a Task's sub-agent writes its own file, so its open Task call stands for it).
      * Null: no transcript found, so it can't tell.
      */
-    output(launch: InboxLaunchRecord, session: string) {
+    output(launch: InboxLaunchRecord, session: string, quietBefore: number) {
       const configDir = claudeConfigDir(claudeFiles());
       for (const folder of new Set([launch.folder, folderReal(launch.folder)])) {
         const path = claudeTranscriptPath(configDir, folder, session);
-        const found = path ? claudeTranscriptOutput(path) : null;
+        const found = path ? claudeTranscriptOutput(path, quietBefore) : null;
         if (found) return found;
       }
       return null;
@@ -1027,7 +1078,10 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
       refreshAlsoFolders(launch);
-      const result = await cli.respawn(launch.session_ref!, loginEnvironment(await ctx.loginEnv()));
+      nameDataDir(launch);
+      const login = await ctx.loginEnv();
+      recordSkipRmPrompts(launch, login);
+      const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },
     stop: async (ref: string) => resultOf(await cli.stop(ref)),

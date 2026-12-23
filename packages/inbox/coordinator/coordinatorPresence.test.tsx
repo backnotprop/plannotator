@@ -58,8 +58,8 @@ async function render(node: ReactNode, client?: import('@tanstack/react-query').
   return host;
 }
 /** The coordinator's pieces come from its lazy chunk: let it arrive. */
-const until = async (host: HTMLElement, selector: string) => {
-  for (let i = 0; i < 40 && !host.querySelector(selector); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+const until = async (host: HTMLElement, selector: string, count = 1) => {
+  for (let i = 0; i < 40 && host.querySelectorAll(selector).length < count; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
 };
 
 const chatAgent = (chat: string, n: string): InboxAgent => ({ id: `lch_${n}`, session: `ses_${n}`, continues: [`ses_${n}_old`], host: 'claude-code', state: 'idle', launch: { id: `lch_${n}`, thread_id: chat } }) as unknown as InboxAgent;
@@ -105,7 +105,7 @@ test.skipIf(!hasDom)('sidebar, header and earlier notes follow the new chat owne
     <CoordinatorNoteMark note={{ coordinator: c.id, name: 'Harbor desk', host: 'claude-code', kind: 'start' }} />
   </>);
   const drawn = () => [...host.querySelectorAll('[data-co-tot]')].map((el) => el.getAttribute('data-co-tot'));
-  await until(host, '.ib-mk[data-co-tot]');
+  await until(host, '[data-co-tot]', 3);
   expect(drawn()).toEqual(['claude-code', 'claude-code', 'claude-code']);
 
   // The old launch is still listed. The new owner's session has not reached the agents list yet.
@@ -235,7 +235,7 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
     const noop = () => {};
     const host = await render(
       <SidebarProvider>
-        <Sidebar rememberSections={false} page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
+        <Sidebar rememberSections={false} page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[{ id: 'prj_harbor', name: 'harbor', root: '/x/harbor' }] as never} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
       </SidebarProvider>,
     );
     await until(host, '[data-coordinator-nav]');
@@ -428,11 +428,11 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     await until(host, `[data-co-head] ${status}`);
     expect(host.querySelector('[data-co-presence]')).toBeNull();
     expect([...host.querySelectorAll('[data-co-head] .ib-co-face :is(.ib-rxm, [data-co-working])')].map((el) => el.getAttribute('data-rx-state') ?? 'working')).toEqual([state]);
-    // Not on its messages' marks, of either session, from the first draw the face carries it; another agent's keeps its own.
+    // Not on its messages' marks, of either session, from the first draw the face carries it; nor another agent's (a message's mark is always still).
     expect([...host.querySelectorAll('article')].map((a) => [a.getAttribute('data-m'), a.querySelector('.ib-rxm')?.getAttribute('data-rx-state') ?? null])).toEqual([
       ['now', null],
       ['before', null],
-      ['other', state],
+      ['other', null],
     ]);
     // Said once on the header's face.
     const heard = [...host.querySelectorAll('.ib-co-face :is(.ib-rxm, .ib-co-arc)[role="img"]')].filter((el) => !unsaid(el));
@@ -441,7 +441,7 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     root = null;
     document.body.innerHTML = '';
 
-    // An ordinary thread with an agent of the same mark: its messages' marks carry it, as before.
+    // An ordinary thread with an agent of the same mark: its messages' marks stay still too (its title's face carries it).
     setInboxAgents([{ agents: [{ id: 'lch_p', session: 'ses_p', host: 'claude-code', state: 'working', rex_mark: mark } as unknown as InboxAgent], total: 1, ended_today: 0 }]);
     function Plain({ notice, sketchHeader }: { notice?: ReactNode; sketchHeader?: ReactNode }) {
       return (
@@ -455,7 +455,8 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
       );
     }
     const plain = await render(withCoordinator({ thread: other, phone: false, open: () => {} }, <Plain />));
-    expect(plain.querySelector('article .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
+    expect(plain.querySelector('article .ib-mk')).not.toBeNull();
+    expect(plain.querySelector('article .ib-rxm')).toBeNull();
     expect(plain.querySelector('[data-co-presence], [data-co-head]')).toBeNull();
     act(() => root?.unmount());
     root = null;
@@ -479,13 +480,13 @@ test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and suc
   const expectBoth = (mood: string) => expect([...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'))).toEqual([mood, mood]);
   expectBoth('idle');
   update({ state: 'working' });
-  expectBoth('working');
+  expectBoth('idle');
   update({ state: 'working', status_mark: { state: 'blocked', where: 'terminal', kind: 'permission' } });
   expectBoth('ask');
   update({ launch: { ...agent.launch!, run: 'waiting_answer' } });
   expectBoth('ask');
   update({ launch: { ...agent.launch!, run: 'working' } });
-  expectBoth('working');
+  expectBoth('idle');
   update({ launch: { ...agent.launch!, run: 'failed', turn_error: true } });
   expectBoth('idle');
   update({ state: 'working' });
@@ -498,4 +499,33 @@ test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and suc
   });
   update({ rex_mark: { state: 'done' }, last_seen_at: iso(0) });
   expectBoth('idle');
+});
+
+test.skipIf(!hasDom)('an open card in the chat, and the agent\'s mark for it, leave the face at rest while its agent works; it asks once it stops, and a live prompt still asks', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { useState } = await import('react');
+  const chat = 'msg_cards';
+  const agent = chatAgent(chat, 'cards');
+  const update = (over: Partial<InboxAgent>) => act(() => {
+    setInboxAgents([{ machine: 'studio', agents: [{ ...agent, ...over }] }]);
+  });
+  let set: (next: { turn?: 'working'; prompt: boolean }) => void = () => {};
+  function Faces() {
+    const [now, setNow] = useState<{ turn?: 'working'; prompt: boolean }>({ turn: 'working', prompt: false });
+    set = setNow;
+    return <>
+      <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} turn={now.turn} asking prompt={now.prompt} status />
+      <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} place="nav" turn={now.turn} asking />
+    </>;
+  }
+  update({ state: 'working', status_mark: { state: 'blocked', where: 'inbox' } });
+  const host = await render(<Faces />);
+  const moods = () => [...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'));
+  expect(host.querySelector('[data-co-working]')).not.toBeNull();
+  expect(moods()).toEqual(['idle', 'idle']);
+  act(() => set({ turn: 'working', prompt: true }));
+  expect(moods()).toEqual(['ask', 'idle']);
+  act(() => set({ prompt: false }));
+  update({ state: 'idle', status_mark: { state: 'blocked', where: 'inbox' } });
+  expect(moods()).toEqual(['ask', 'ask']);
 });

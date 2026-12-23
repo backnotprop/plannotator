@@ -15,9 +15,15 @@ describe("who made a project change", () => {
     expect(inboxLineByOf(claim, null)).toEqual({ host: "codex", session: "s-1", name: "Codex" });
   });
 
-  test("a shell no one can be told from is kept as such, with its computer; the person's empty claim is no one", () => {
+  test("a shell no one can be told from is kept as such, with its computer; no claim is ever the person's", () => {
     expect(inboxLineByOf({ terminal: true }, "Studio")).toEqual({ terminal: true, computer: "Studio" });
-    expect(inboxLineByOf({}, "Studio")).toBeUndefined();
+    for (const claim of [{ person: true }, {}, { window: true }, { serverSession: "s" }]) expect(inboxLineByOf(claim, "Studio")).toEqual({ name: "An agent", computer: "Studio" });
+  });
+
+  test("no name a line shows reads as the person, and an unknown host is no name", () => {
+    for (const name of ["You", "ｙｏｕ", "Y\u200Bou", " the  Person ", "уоu", "Yóu!"]) expect(inboxLineByOf({ host: "codex", name }, null)).toEqual({ host: "codex", name: "Codex" });
+    expect(inboxLineByOf({ host: "You" }, null)).toEqual({ name: "An agent" });
+    expect(inboxLineByOf({ host: "The person", session: "s-1" }, null)).toEqual({ session: "s-1", name: "An agent" });
   });
 
   test("through a pairing the door names the agent, whatever its body said", async () => {

@@ -6,7 +6,7 @@
  * line under the box says Send asks the agent, with "Add instead" and "Hand
  * off instead"; each switch reads back with "Ask instead", which restores the
  * Ask exactly; Send carries the mode on the tag; a hand-off shows the line in
- * the thread with Undo, who has the thread now and the toast with Undo, and
+ * the thread with Undo, who has the thread now (no toast), and
  * Undo turns it into an Ask; Add marks the session joined and says so; Hand
  * off is offered for one agent only, and neither switch for an agent that is
  * not woken.
@@ -19,14 +19,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type Tags = { ids: { t1: string; t1msg: string; t2: string; r2: string; t3: string }; sessions: Record<string, string> };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -238,15 +237,16 @@ test.skipIf(!hasDom)('Hand off: the line switches and back, Send carries it, the
   expect(posted.filter((p) => p.path.endsWith('/reply')).at(-1)!.body.tags).toEqual([{ host: 'pi', session: S.pi, label: 'Pi', mode: 'handoff' }]);
   const stored = (await serverMessages(tags.ids.t1)).at(-1)!;
   expect(stored.to).toEqual({ host: 'pi', session: S.pi });
-  // After Send: the line in the thread with Undo, who has it now, the toast with Undo, and the box resets to an Ask.
+  // After Send: the line in the thread with Undo, who has it now, and the box resets to an Ask. No toast: it covered
+  // the last line on a phone and Reply on a computer, and the line already holds Undo.
   await until(() => el.querySelector('[data-thread-move="handoff"]') !== null, 'the hand-off line');
   const moved = el.querySelector('[data-thread-move="handoff"]')!;
   expect(moved.textContent).toContain('You handed this thread to Pi');
   expect(moved.querySelector('[data-handoff-undo]')).not.toBeNull();
   expect(el.querySelector('[data-thread-owner]')!.textContent).toContain('Now with Pi');
-  await until(() => document.querySelector('[data-inbox-toast] .ib-tlead')?.textContent === 'Handed to Pi', 'the toast');
-  // Undo from the toast.
-  await click(document.querySelector('[data-inbox-toast] [data-toast-undo]'));
+  expect(document.querySelector('[data-inbox-toast]')?.textContent ?? '').not.toContain('Handed');
+  // Undo from the line.
+  await click(moved.querySelector('[data-handoff-undo]'));
   await until(() => posted.some((p) => p.path.endsWith(`/messages/${stored.id}/handoff/undo`)), 'the Undo');
   await until(async () => !!(await serverMessages(tags.ids.t1)).at(-1)!.handoff?.undone_at, 'the hand-off taken back');
   const undone = (await serverMessages(tags.ids.t1)).at(-1)!;

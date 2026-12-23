@@ -92,6 +92,9 @@ export function stubPage(options: { noLocks?: boolean } = {}): void {
     resume() {
       return Promise.resolve();
     }
+    suspend() {
+      return Promise.resolve();
+    }
     close() {
       return Promise.resolve();
     }

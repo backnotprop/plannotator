@@ -1,6 +1,6 @@
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { splitInboxReplyBody } from "@plannotator/core/inbox-questions";
-import { inboxSavedResume, isInboxCoordinatorPick, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { inboxSavedResume, isInboxCoordinatorPick, isInboxNote, type InboxMessage, type InboxQuestionRecord, isPersonAuthor } from "@plannotator/core/inbox-types";
 
 export interface InboxHolder {
   by: "delivered" | "read" | "handed" | "handing";
@@ -13,7 +13,7 @@ export interface InboxHolder {
  * action items do not stop a take-back: they go back to unsent with it (`inboxUnsentRecord`).
  */
 export function inboxTakeBackRefusal(message: InboxMessage, facts: { comments: boolean; loneRoot: boolean }): string | null {
-  if (message.author.kind !== "person" || isInboxNote(message) || (message.reask?.length ?? 0) > 0) return "Only your own reply or message can be taken back.";
+  if (!isPersonAuthor(message.author) || isInboxNote(message) || (message.reask?.length ?? 0) > 0) return "Only your own reply or message can be taken back.";
   // A saved reply's Resume not taken yet (starting, or failed) leaves it the saved reply it was: it can be taken back.
   if (message.launch && !inboxSavedResume(message.launch)) return "The first message of a session started from the Inbox can't be taken back.";
   // A plan's Start or Send back (`plan_result`) is not taken back: Start already wrote the agent's checklist.

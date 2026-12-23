@@ -202,6 +202,339 @@ export default function plannotatorAmpPlugin(amp: PluginAPI) {
       },
     );
   }
+
+  try {
+    const inbox = new AmpInbox(amp);
+    amp.onDispose?.(() => inbox.dispose());
+    inbox.start();
+  } catch (error) {
+    amp.logger.log(`[plannotator] the Inbox connection did not start (${errorText(error)})`);
+  }
+}
+
+/**
+ * The Plannotator Inbox in Amp threads, as the Hermes Agent plugin does it: one `plannotator inbox connection`
+ * process beside this plugin process (which serves every thread of this Amp), speaking JSON lines. Each Amp thread is
+ * an Inbox session under its own thread id: the `plannotator_inbox` tool signs as the thread that called it
+ * (`ctx.thread.id`), and a reply to that thread comes back into it alone, with `appendUserMessage`, once its turn is
+ * over. The connection process keeps every reply going in once (claims, lease, acknowledgement); this side answers
+ * each `deliver` with `delivered` or `failed`, and never appends one reply id twice.
+ */
+// The Inbox finds this plugin by this exact line (AMP_PLUGIN_INBOX_MARK in packages/server/inbox-agents.ts).
+const INBOX_CONNECTION_ARGS = ["inbox", "connection", "--host", "amp"];
+export const INBOX_RETRY_MS = 30_000;
+const INBOX_READY_TIMEOUT_MS = 10_000;
+const INBOX_CALL_TIMEOUT_MS = 180_000;
+/** Threads this process remembers to open again after the connection restarts; the oldest is closed first. */
+export const INBOX_THREADS_KEPT = 50;
+const INBOX_DELIVERED_KEPT = 500;
+/** `plannotator inbox connection` refused its arguments: a CLI older than Amp's connection; no retry until reload. */
+const INBOX_USAGE_EXIT = 2;
+
+export interface InboxLinkProcess {
+  write(line: string): boolean;
+  lines: AsyncIterable<string>;
+  close(): void;
+  exited: Promise<number | null>;
+}
+
+export interface AmpInboxDeps {
+  open?: () => Promise<InboxLinkProcess | null>;
+  retryMs?: number;
+  readyTimeoutMs?: number;
+  cwd?: () => string;
+}
+
+type InboxEvent = Record<string, unknown>;
+type InboxToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
+type AmpEventContext = { system?: { workspaceRoot?: unknown } };
+
+export class AmpInbox {
+  private link: InboxLinkProcess | null = null;
+  private on = false;
+  private spec: InboxToolSpec | null = null;
+  private tool: { unsubscribe(): void } | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
+  private ids = 0;
+  private readonly calls = new Map<number, (event: InboxEvent | null) => void>();
+  private readonly threads = new Map<string, string>();
+  /** Threads in a turn, so a session opened again mid-turn (a restart, the switch) is never taken for idle. */
+  private readonly busy = new Set<string>();
+  /** Each reply id's append, by `<thread>\n<id>`: null once it went in, else why not. */
+  private readonly delivered = new Map<string, Promise<string | null>>();
+
+  constructor(
+    private readonly amp: PluginAPI,
+    private readonly deps: AmpInboxDeps = {},
+  ) {
+    amp.on("agent.start", (event, ctx) => {
+      this.turn(event.thread.id, true, this.cwdOf(ctx as AmpEventContext));
+    });
+    amp.on("agent.end", (event) => {
+      const thread = event.thread.id;
+      if (!this.threads.has(thread)) return;
+      const words = event.status === "done" ? lastAssistantText(event.messages) : "";
+      if (words && this.on) this.send({ type: "words", session: thread, text: words });
+      this.turn(thread, false);
+    });
+  }
+
+  start(): void {
+    if (this.disposed || this.link) return;
+    void this.connect().catch((error) => this.amp.logger.log(`[plannotator] Inbox connection: ${errorText(error)}`));
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.tool?.unsubscribe();
+    this.tool = null;
+    this.link?.close();
+    this.link = null;
+  }
+
+  private async connect(): Promise<void> {
+    // Mirrors inboxRegistryFileOf (packages/shared/inbox/agent-link.ts): no Inbox ever ran here, so nothing to start yet.
+    if (!this.deps.open && !existsSync(join(getPlannotatorDataDir(), "inbox", "inbox.json"))) return this.retry(false);
+    const link = await (this.deps.open ?? (() => spawnInboxConnection()))();
+    if (!link) return this.retry(false);
+    if (this.disposed) return link.close();
+    this.link = link;
+    let ready = false;
+    const readyTimer = setTimeout(() => {
+      if (!ready) link.close();
+    }, this.deps.readyTimeoutMs ?? INBOX_READY_TIMEOUT_MS);
+    try {
+      for await (const line of link.lines) {
+        let event: InboxEvent;
+        try {
+          event = JSON.parse(line) as InboxEvent;
+        } catch {
+          continue;
+        }
+        if (!event || typeof event !== "object") continue;
+        if (event.type === "ready") {
+          ready = true;
+          clearTimeout(readyTimer);
+          const tool = event.tool as InboxToolSpec | null;
+          if (!tool) {
+            this.amp.logger.log(`[plannotator] no Inbox tool: ${String(event.why ?? "")}`);
+            link.close();
+            continue;
+          }
+          this.spec = tool;
+          this.switchTo(event.on === true);
+        } else if (event.type === "switch") this.switchTo(event.on === true);
+        else if (event.type === "result") {
+          const id = Number(event.id);
+          this.calls.get(id)?.(event);
+          this.calls.delete(id);
+        } else if (event.type === "deliver") void this.deliver(event);
+        else if (event.type === "notify") this.amp.logger.log(`[plannotator] ${String(event.text ?? "")}`);
+      }
+    } finally {
+      clearTimeout(readyTimer);
+      if (this.link === link) this.link = null;
+      for (const answer of this.calls.values()) answer(null);
+      this.calls.clear();
+    }
+    const code = await link.exited.catch(() => null);
+    if (!ready && code === INBOX_USAGE_EXIT) this.amp.logger.log("[plannotator] this plannotator has no Inbox connection for Amp: run plannotator update, then reload plugins");
+    this.retry(!ready && code === INBOX_USAGE_EXIT);
+  }
+
+  private retry(never: boolean): void {
+    if (this.disposed || never) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.start();
+    }, this.deps.retryMs ?? INBOX_RETRY_MS);
+    (this.timer as { unref?: () => void }).unref?.();
+  }
+
+  private switchTo(on: boolean): void {
+    this.on = on;
+    if (on && this.spec && !this.tool) this.tool = this.register(this.spec);
+    if (!on && this.tool) {
+      this.tool.unsubscribe();
+      this.tool = null;
+    }
+    if (on) for (const [thread, cwd] of this.threads) this.open(thread, cwd);
+  }
+
+  private open(thread: string, cwd: string | undefined): void {
+    this.send({ type: "open", session: thread, cwd });
+    if (this.busy.has(thread)) this.send({ type: "state", session: thread, busy: true });
+  }
+
+  private register(spec: InboxToolSpec): { unsubscribe(): void } {
+    return this.amp.registerTool({
+      name: spec.name,
+      description: spec.description,
+      inputSchema: spec.parameters as { type: "object" },
+      execute: async (input, ctx) => {
+        const thread = ctx.thread?.id;
+        if (!thread) throw new Error("No Amp thread.");
+        const cwd = this.threads.get(thread) ?? this.fallbackCwd();
+        this.remember(thread, cwd);
+        // A tool call runs inside a turn, even one that began before this plugin loaded; its agent.end clears it.
+        this.busy.add(thread);
+        this.open(thread, cwd);
+        const answer = await this.call({ type: "call", session: thread, cwd, input, wakes: true });
+        if (!answer) throw new Error("The Plannotator Inbox connection is not running.");
+        if (answer.is_error === true) throw new Error(String(answer.text ?? ""));
+        return String(answer.text ?? "");
+      },
+    });
+  }
+
+  private call(request: InboxEvent): Promise<InboxEvent | null> {
+    const id = ++this.ids;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.calls.delete(id);
+        resolve(null);
+      }, INBOX_CALL_TIMEOUT_MS);
+      this.calls.set(id, (event) => {
+        clearTimeout(timer);
+        resolve(event);
+      });
+      if (!this.send({ ...request, id })) this.calls.get(id)?.(null);
+    });
+  }
+
+  private turn(thread: string, busy: boolean, cwd?: string): void {
+    if (busy) this.remember(thread, cwd ?? this.threads.get(thread) ?? this.fallbackCwd());
+    if (busy) this.busy.add(thread);
+    else this.busy.delete(thread);
+    if (!this.on || !this.threads.has(thread)) return;
+    if (busy) this.open(thread, this.threads.get(thread));
+    else this.send({ type: "state", session: thread, busy });
+  }
+
+  /** Only a thread this process saw gets a reply, and only into that thread: the session id is its thread id. */
+  private async deliver(event: InboxEvent): Promise<void> {
+    const thread = String(event.session ?? "");
+    const id = String(event.id ?? "");
+    const key = `${thread}\n${id}`;
+    if (!this.delivered.has(key) && !this.threads.has(thread)) {
+      this.send({ type: "failed", session: thread, id, why: "this Amp has no such thread" });
+      return;
+    }
+    // One append per reply id: a second hand-out, even while the first append runs, gets the first one's answer.
+    let entered = this.delivered.get(key);
+    if (!entered) {
+      entered = Promise.resolve()
+        .then(() => this.amp.threads.get(thread as `T-${string}`).appendUserMessage({ type: "user-message", content: String(event.text ?? "") }))
+        .then(() => null, (error: unknown) => `Amp did not take it (${errorText(error)})`);
+      this.delivered.set(key, entered);
+      if (this.delivered.size > INBOX_DELIVERED_KEPT) this.delivered.delete(this.delivered.keys().next().value as string);
+    }
+    const why = await entered;
+    if (why !== null) {
+      if (this.delivered.get(key) === entered) this.delivered.delete(key);
+      this.send({ type: "failed", session: thread, id, why });
+      return;
+    }
+    this.send({ type: "delivered", session: thread, id });
+  }
+
+  private remember(thread: string, cwd: string): void {
+    this.threads.delete(thread);
+    this.threads.set(thread, cwd);
+    if (this.threads.size <= INBOX_THREADS_KEPT) return;
+    const oldest = this.threads.keys().next().value as string;
+    this.threads.delete(oldest);
+    this.busy.delete(oldest);
+    this.send({ type: "close", session: oldest });
+  }
+
+  private send(message: InboxEvent): boolean {
+    try {
+      return this.link?.write(`${JSON.stringify(message)}\n`) ?? false;
+    } catch {
+      return false;
+    }
+  }
+
+  private cwdOf(ctx: AmpEventContext | undefined): string | undefined {
+    const root = ctx?.system?.workspaceRoot;
+    if (!root) return undefined;
+    try {
+      return normalizeWorkspaceRoot(String(root)) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private fallbackCwd(): string {
+    return this.deps.cwd?.() ?? normalizeDirectory(process.env.PLANNOTATOR_CWD) ?? process.cwd();
+  }
+}
+
+function lastAssistantText(messages: readonly ThreadMessage[] | undefined): string {
+  for (const message of [...(messages ?? [])].reverse()) {
+    const text = message.role === "assistant" ? extractTextFromThreadMessage(message) : "";
+    if (text) return text;
+  }
+  return "";
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function spawnInboxConnection(command?: string[]): Promise<InboxLinkProcess | null> {
+  const plannotator = command ?? (await getPlannotatorRuntime()).command;
+  let proc: Bun.Subprocess<"pipe", "pipe", "ignore">;
+  try {
+    proc = Bun.spawn([...plannotator, ...INBOX_CONNECTION_ARGS], {
+      env: buildEnv({ PLANNOTATOR_ORIGIN: RUNTIME }),
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+      windowsHide: true,
+    });
+  } catch {
+    return null;
+  }
+  return {
+    write: (line) => {
+      proc.stdin.write(line);
+      proc.stdin.flush();
+      return true;
+    },
+    lines: streamLines(proc.stdout),
+    close: () => {
+      try {
+        proc.stdin.end();
+      } catch {
+        // Already closed.
+      }
+      // Closing its stdin ends it; one that does not end is stopped.
+      const stop = setTimeout(() => proc.kill(), 2_000);
+      (stop as { unref?: () => void }).unref?.();
+      void proc.exited.then(() => clearTimeout(stop));
+    },
+    exited: proc.exited,
+  };
+}
+
+export async function* streamLines(stream: ReadableStream<Uint8Array>): AsyncIterable<string> {
+  const decoder = new TextDecoder();
+  let buffered = "";
+  for await (const chunk of stream) {
+    buffered += decoder.decode(chunk, { stream: true });
+    let at = buffered.indexOf("\n");
+    while (at >= 0) {
+      yield buffered.slice(0, at);
+      buffered = buffered.slice(at + 1);
+      at = buffered.indexOf("\n");
+    }
+  }
+  if (buffered.trim()) yield buffered;
 }
 
 /** What /plannotator-inbox shows for the CLI's answer. */

@@ -11,6 +11,8 @@
  *  3. Laptop asleep: a pick says it waits for Laptop, and Send's chip says "Will send when Laptop is back".
  *  4. Laptop back: the held pick and the Send land there once, and what said they wait goes.
  *  5. Settings → Capabilities: Decision mode turned off in Studio's window is off in Laptop's, and back on from Laptop.
+ *  9. The keys on Laptop's thread from Studio's window: 2 picks there, Enter sends, Enter accepts the next card's
+ *     recommendation and the next Enter sends it.
  *
  * Proof: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_DECISION_LINKED_SHOTS or
  * <PLANNOTATOR_E2E_PROOF_DIR or .local/proof>/decision-mode-linked/ (CI keeps .local/proof/ as the shard's
@@ -440,4 +442,108 @@ test("6. Send from Laptop advances through Studio's thread and closes on its las
   await dialog().locator('[data-decision-send]').click();
   await expect(dialog()).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(studioThread));
+});
+
+// A thread's only decision sends itself (the person, 2026-12-16). Filmed: a wide window with the sidebar closed, on
+// this computer's thread and on a linked one, then the phone.
+for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', true, false], ['phone', false, true]] as const) {
+  test(`7. A thread's only decision sends its pick and closes (${name})`, async ({ browser }) => {
+    const agent = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code', cwd: laptop.root });
+    agents.push(agent);
+    const asks = (subject: string) => agent.send({ project_path: scratchProject(join(laptop.root, 'src'), 'harbor'), subject, body: [':::question', PLAIN, '', '- [ ] Yes, tonight — the index is warm and traffic is low', '- [ ] No, wait for Monday — Bob Tully is on call then', '', 'Recommended: Yes, tonight', ':::'].join('\n') });
+    const window = fromLaptop ? studio : laptop;
+    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
+    const own = await browser.newContext({ viewport: size, colorScheme: 'dark', recordVideo: { dir: join(shots, `film-${name}`), size }, ...(phone ? { hasTouch: true, isMobile: true } : {}) });
+    await own.addCookies([{ url: window.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const on = await own.newPage();
+    on.on('pageerror', (error) => errors.push(error.message));
+    const mode = on.locator('[data-decision-mode]');
+    const choice = (label: string) => mode.locator('[data-question-option]', { hasText: label });
+    const press = (label: string) => (phone ? choice(label).tap() : choice(label).click());
+    const state = async (thread: string) => (await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages[0]!.questions![0]!.state;
+    const decide = async (thread: string) => {
+      const button = await decideEntry(on, window.url.split('#')[0]!, thread);
+      await on.waitForTimeout(700);
+      await button.click();
+      await expect(choice('Yes, tonight')).toBeVisible();
+      await on.waitForTimeout(900);
+    };
+    try {
+      const one = (await asks(`Harbor search index, ${name}`)).thread_id;
+      await on.goto(window.url);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await on.mouse.move(950, 500, { steps: 4 });
+      await expect(on.locator(`.ib-lbody [data-thread-id="${one}"]`)).toBeVisible({ timeout: 20_000 });
+      await decide(one);
+      await on.screenshot({ path: join(shots, `one-1-card-${name}.png`) });
+      await press('Yes, tonight');
+      await expect(mode.locator('[data-decision-end]')).toBeVisible();
+      await expect.poll(() => state(one)).toBe('sent');
+      await on.waitForTimeout(500);
+      await on.screenshot({ path: join(shots, `one-2-sent-${name}.png`) });
+      await expect(mode).toHaveCount(0);
+      const takeBack = on.locator('.ib-toast').getByRole('button', { name: 'Take back' });
+      await expect(takeBack).toBeVisible();
+      await on.waitForTimeout(400);
+      await on.screenshot({ path: join(shots, `one-3-back-${name}.png`) });
+      await takeBack.click();
+      await expect.poll(() => state(one)).toBe('picked');
+      await expect(choice('Yes, tonight')).toBeVisible();
+      // With a note open the pick waits for Send.
+      await mode.getByRole('button', { name: 'Add note' }).click();
+      await press('No, wait');
+      await mode.getByPlaceholder('Context for the agent…').fill('Bob Tully should watch the first hour.');
+      await on.waitForTimeout(900);
+      await expect(mode.locator('[data-decision-end]')).toHaveCount(0);
+      expect(await state(one)).toBe('picked');
+      await on.screenshot({ path: join(shots, `one-4-note-${name}.png`) });
+      await mode.locator('[data-decision-send]').click();
+      await expect(mode).toHaveCount(0);
+      await expect.poll(() => state(one)).toBe('sent');
+      await on.waitForTimeout(1200);
+    } finally {
+      await own.close();
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test('8. Two decisions: the end screen says the answers are not sent yet, and its check comes once they are', async () => {
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await context.addCookies([{ url: laptop.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+  const { states } = await openLinkedThread(laptop, laptop, STUDIO_BODY);
+  await option('Yes').first().click();
+  await expect(card()).toContainText('Tell partners a day ahead?');
+  await option('No').click();
+  await expect(dialog().locator('[data-decision-end]')).toBeVisible();
+  expect(await states()).toEqual(['picked', 'picked']);
+  await expect(dialog().locator('[data-decision-end-check]')).toHaveCount(0);
+  await shot('two-ready-to-send');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('two-ready-to-send-phone');
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await dialog().locator('[data-decision-send]').click();
+  await expect(dialog().locator('[data-decision-end-check]')).toBeVisible();
+  expect(await states()).toEqual(['sent', 'sent']);
+  await page.screenshot({ path: join(shots, 'two-sent.png') });
+  await expect(dialog()).toHaveCount(0);
+});
+
+test("9. The keys on Laptop's thread from Studio's window: 2 picks there, Enter sends, Enter accepts, Enter sends", async () => {
+  const two = ['Two calls on the harbor docs.', '', ':::question', PLAIN, '', '- [ ] Yes, tonight', '- [ ] No, wait for Monday', ':::', '', ':::question', CHANGE, '', '- [ ] Yes, keep it there', '- [ ] No, leave it under the filters', '', 'Recommended: Yes, keep it there', ':::'].join('\n');
+  const { states } = await openLinkedThread(studio, laptop, two);
+  const title = dialog().locator('[data-decision-card] [data-decision-question] [data-question-part="prompt"]');
+  await expect(title).toHaveText(PLAIN);
+  await page.keyboard.press('2');
+  await expect.poll(states).toEqual(['picked', 'open']);
+  await page.keyboard.press('Enter');
+  await expect.poll(states).toEqual(['sent', 'open']);
+  await expect(title).toHaveText(CHANGE);
+  await page.keyboard.press('Enter');
+  await expect.poll(states).toEqual(['sent', 'picked']);
+  await page.keyboard.press('Enter');
+  await expect.poll(states).toEqual(['sent', 'sent']);
+  const answers = (await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(laptop, '/api/inbox/threads/' + (await page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('thread'))))).thread.messages.flatMap((m) => m.questions ?? []);
+  expect(answers.map((q) => q.answer?.selected)).toEqual([['No, wait for Monday'], ['Yes, keep it there']]);
+  expect(errors).toEqual([]);
 });

@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { accountName, createClaudeAccounts } from "./inbox-claude-accounts";
+import { accountName } from "./inbox-account-folders";
+import { createClaudeAccounts } from "./inbox-claude-accounts";
 import { claudeAccountDir, readClaudeAccountFolders } from "./inbox-claude-usage";
 
 const roots: string[] = [];

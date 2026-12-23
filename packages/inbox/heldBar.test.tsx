@@ -284,3 +284,16 @@ test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no 
   expect(box.scrollTop()).toBe(0);
   expect(placeOf(el, 't0')).toBe(50);
 });
+
+test.skipIf(!hasDom)('the list and its column say the bar is there (the marks the window\'s sheet keys on) exactly while it is, one line or two', () => {
+  const marks = (host: HTMLElement) => ['.ib-listcol', '.ib-lbody'].map((s) => host.querySelector(s)!.getAttributeNames().filter((name) => name.startsWith('data-ib-held')).sort());
+  const none = [[], []];
+  const one = [['data-ib-held-bar'], ['data-ib-held-bar']];
+  const two = [['data-ib-held-bar', 'data-ib-held-two'], ['data-ib-held-bar']];
+  const el = render({ onShowAll: () => {} });
+  expect(marks(el)).toEqual(none);
+  for (const [props, want] of [[{ here: REPLY }, one], [{ here: MIXED }, one], [{ here: REPLY, elsewhere: AWAY }, two], [{ elsewhere: AWAY }, one], [{ here: REPLY, elsewhere: AWAY }, two], [{}, none]] as const) {
+    act(() => draw({ onShowAll: () => {}, ...props }));
+    expect(marks(el)).toEqual(want.map((names) => [...names]));
+  }
+});

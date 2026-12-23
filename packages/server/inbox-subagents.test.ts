@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_DO_FIELD, INBOX_SUBAGENTS_WANTED_FIELD, inboxSubagentWakeText, inboxWakeReplyingLine, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_DO_FIELD, INBOX_SUBAGENTS_SEEN_FIELD, INBOX_SUBAGENTS_WANTED_FIELD, inboxSubagentWakeText, inboxWakeReplyingLine, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { startInboxServer } from "./inbox";
 import { createInboxSubagents, INBOX_SUBAGENTS_ENDED_KEPT, type InboxSubagentsOptions } from "./inbox-subagents";
 
@@ -19,22 +19,22 @@ afterEach(async () => {
 
 function world(more: Partial<InboxSubagentsOptions> = {}) {
   const w = { now: 1_000_000, live: true, thread: "msg_A" as string | null };
-  const subagents = createInboxSubagents({ on: () => true, threadOf: () => w.thread, isLive: () => w.live, now: () => w.now, frameMs: 20, ...more });
+  // One open thread: each is placed there as it starts (where on several: inbox-subagent-place.test.ts).
+  const subagents = createInboxSubagents({ on: () => true, threadOf: () => w.thread, open: () => (w.thread ? [w.thread] : []), turn: () => undefined, threadOfId: () => null, isLive: () => w.live, now: () => w.now, frameMs: 20, ...more });
   undo.push(() => subagents.close());
   return { w, subagents, states: (thread = "msg_A") => subagents.read(thread).subagents.map((one) => `${one.id} ${one.state}`) };
 }
 const agent = (id: string, state = "working", more: object = {}) => ({ id, name: `Job ${id}`, state, ...more });
 
-test("they stay with the thread their session wrote in when they were first heard of", () => {
+test("one started while its session has no thread is placed nowhere, and stays there when the session writes later", () => {
   const { w, subagents, states } = world();
   w.thread = null;
   subagents.take("s1", { agents: [agent("a1")] });
-  expect(states()).toEqual([]);
   w.thread = "msg_A";
+  expect(states()).toEqual([]);
+  // Its own message there is sure evidence.
+  subagents.wrote("s1", "msg_A", "a1");
   expect(states()).toEqual(["a1 working"]);
-  w.thread = "msg_B";
-  subagents.take("s1", { agents: [agent("a1"), agent("a2")] });
-  expect([states("msg_A"), states("msg_B")]).toEqual([["a1 working"], ["a2 working"]]);
 });
 
 test("unfinished ones are paused while their session is away, and when it comes back without them; never done by guess", () => {
@@ -209,7 +209,7 @@ test("steps show from the middle of a turn, for the one asked for; a late word a
 
 test("three hundred over three sessions: one signal a thread per frame, and only the newest finished are kept", async () => {
   const told: string[] = [];
-  const { w, subagents } = world({ threadOf: (session) => `msg_${session}`, frameMs: 200 });
+  const { w, subagents } = world({ open: (session) => [`msg_${session}`], frameMs: 200 });
   subagents.subscribe((thread) => told.push(thread));
   const sessions = ["s1", "s2", "s3"];
   const many = (state: string) => Array.from({ length: 100 }, (_, n) => agent(`a${n}`, state));
@@ -257,7 +257,9 @@ async function inbox(on: boolean) {
   const bridge = async (path: string, body: object) =>
     (await fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ session: "sess-1", host: "claude-code", ...body }) })).json() as Promise<Record<string, any>>;
   const poll = () => bridge(INBOX_BRIDGE_POLL_PATH, { waitMs: 0, project_path: folder, started_at: Date.now(), busy: true });
-  const asked = (await poll())[INBOX_SUBAGENTS_WANTED_FIELD];
+  const first = await poll();
+  const asked = first[INBOX_SUBAGENTS_WANTED_FIELD];
+  const seen = first[INBOX_SUBAGENTS_SEEN_FIELD];
   const sent = (await client.callTool({
     name: "send_message",
     arguments: { project_path: folder, body: "The lock is never released.", agent_session: "sess-1", agent_host: "claude-code" },
@@ -280,20 +282,27 @@ async function inbox(on: boolean) {
   const get = async (path: string) => (await (await fetch(`${base}/api/inbox/threads/${id}/${path}`)).json()) as any;
   const rows = async () => ((await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] }).sections.flatMap((section) => section.threads);
   const report = (who: string, text: string) => bridge(INBOX_BRIDGE_EVENT_PATH, { type: "subagents", reports: [{ id: who, text }] });
-  return { server, base, id, asked, poll, call, get, rows, bridge, report };
+  return { server, base, id, asked, seen, poll, call, get, rows, bridge, report };
 }
 
-test("off: no session is asked, no name is kept, and the route is unknown", async () => {
-  const { base, id, asked } = await inbox(false);
+test("off: every session sends its list and the thread shows them; none is told of the Inbox, named on its message or stopped", async () => {
+  const { base, id, asked, seen, call } = await inbox(false);
   expect(asked).toBeUndefined();
+  expect(typeof seen).toBe("string");
+  expect((await call("send_message", { body: "Next: the lock.", reply_to: id })).text).toContain(`If you start a subagent for this thread, put ${id} in its prompt.`);
   const { thread } = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as { thread: { messages: { author: { subagent?: unknown } }[] } };
   expect(thread.messages[0]!.author.subagent).toBeUndefined();
-  expect((await fetch(`${base}/api/inbox/threads/${id}/subagents`)).status).toBe(404);
+  const read = (await (await fetch(`${base}/api/inbox/threads/${id}/subagents`)).json()) as { subagents: { id: string }[]; placed?: boolean };
+  expect([read.subagents.map((one) => one.id), read.placed]).toEqual([["a1"], true]);
+  expect((await fetch(`${base}/api/inbox/threads/${id}/subagents/stop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "sess-1.a1" }) })).status).not.toBe(200);
 });
 
 test("on: the message says which subagent wrote it, the reply goes to its session, and no row is added for it", async () => {
-  const { server, base, id, asked, poll } = await inbox(true);
+  const { server, base, id, asked, poll, call } = await inbox(true);
   expect(typeof asked).toBe("string");
+  // Its session is told where the thread's id goes; its subagent is not.
+  expect((await call("send_message", { body: "Two subagents are on it.", reply_to: id })).text).toContain(`If you start a subagent for this thread, put ${id} in its prompt.`);
+  expect((await call("send_message", { body: "Found it.", reply_to: id }, "a1")).text).not.toContain("in its prompt");
   const { thread } = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as { thread: { messages: { id: string; author: Record<string, unknown> }[] } };
   expect(thread.messages[0]!.author).toMatchObject({ session: "sess-1", subagent: { id: "a1", name: "Find the lock" } });
   expect(((await (await fetch(`${base}/api/inbox/threads/${id}/subagents`)).json()) as any).subagents).toMatchObject([{ key: "sess-1.a1", name: "Job a1", state: "working" }]);

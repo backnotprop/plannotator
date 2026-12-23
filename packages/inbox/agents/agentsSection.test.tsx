@@ -244,7 +244,7 @@ test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the
   const pin = { ...threadRow('thr_pin', 'ses_s1', 'Month-end close totals'), project: { id: 'prj_ledger', name: 'ledger' } } as InboxListRow;
   const release = { id: 'ini_release', name: 'Release', created_at: '2026-11-09T09:00:00.000Z', created_by: 'person', updated_at: '2026-11-09T09:00:00.000Z', deleted_at: null } as never;
   const tags = { tags: [release], waiting: new Map(), shown: true, tagId: null, onOpen: noop, onCreate: async () => null, onRename: async () => true, onDelete: noop };
-  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null), pins: [pin], tags })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [{ id: 'prj_bill', name: 'billing-svc', root: '/x/billing-svc' }] as never, machines: machinesModel(null), pins: [pin], tags })} />);
   const headers = [...document.querySelectorAll<HTMLElement>('[data-sidebar-section]')];
   expect(headers.map((h) => h.getAttribute('data-sidebar-section'))).toEqual(['pinned', 'agents', 'tags', 'projects']);
   // Tab follows the page's order: every control of Agents comes before Tags' heading, and every one of Tags' before Projects'.
@@ -259,7 +259,7 @@ test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the
 test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine a quiet caption with its agents under it, no counts, no ended agent", () => {
   setInboxAgents([group([agent('ses_s1', { label: 'Fix login redirect' }), agent('ses_s2', { host: 'codex', state: 'working' })], SELF), group([agent('ses_m1', { host: 'pi' }), agent('ses_m2', { state: 'ended', live: false })], MAC)]);
   const picked: string[] = [];
-  mount(<Sidebar {...sidebarProps({ machines: three(), machineCounts: new Map([[SELF, 3]]), onMachine: (id) => picked.push(id) })} />);
+  mount(<Sidebar {...sidebarProps({ projects: [{ id: 'prj_bill', name: 'billing-svc', root: '/x/billing-svc' }] as never, machines: three(), machineCounts: new Map([[SELF, 3]]), onMachine: (id) => picked.push(id) })} />);
   const headers = [...document.querySelectorAll('[data-sidebar-section]')].map((h) => h.getAttribute('data-sidebar-section'));
   expect(headers).toContain('agents');
   expect(headers).not.toContain('machines');
@@ -362,6 +362,20 @@ test.skipIf(!hasDom)('with the pointer on the list no row moves when an agent st
   expect(order()).toEqual(['ses_c', 'ses_a', 'ses_b']);
 });
 
+test.skipIf(!hasDom)('an agent moving to the top keeps every row in the page, and the focus in one it passed', () => {
+  const listed = (waits: boolean) => [{ ...group([agent('ses_a'), agent('ses_b'), agent('ses_c', waits ? { status_mark: { state: 'blocked', where: 'inbox' } } : {})]), status_marks: true }];
+  const row = (id: string) => surface()!.querySelector<HTMLElement>(`[data-sidebar-agent="${id}"]`)!;
+  const ids = ['ses_a', 'ses_b', 'ses_c'];
+  setInboxAgents(listed(false));
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null) })} />);
+  const before = ids.map(row);
+  act(() => row('ses_b').querySelector<HTMLElement>('.ib-proj')!.focus());
+  act(() => setInboxAgents(listed(true)));
+  expect([...surface()!.querySelectorAll<HTMLElement>('[data-sidebar-agent]')].map((el) => el.dataset.sidebarAgent)).toEqual(['ses_c', 'ses_a', 'ses_b']);
+  expect(ids.filter((id, i) => row(id) === before[i])).toEqual(ids);
+  expectFocusOn(row('ses_b').querySelector<HTMLElement>('.ib-proj'));
+});
+
 /** The list held by a resting pointer, and an agent that has just started waiting (held below the others). */
 function heldWithAWaitingAgent() {
   const listed = (waits: boolean) => [{ ...group([agent('ses_a'), agent('ses_b'), agent('ses_c', waits ? { status_mark: { state: 'blocked', where: 'inbox' } } : {})]), status_marks: true }];
@@ -452,7 +466,7 @@ test.skipIf(!hasDom)('with no machine linked the agents are one flat list; an In
   expect(surface()!.querySelector('[data-machine]')).toBeNull();
   expect(surface()!.querySelectorAll('[data-sidebar-agent]')).toHaveLength(2);
   act(() => setInboxAgents([group([])]));
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Connected agents show here.');
 });
 
 test.skipIf(!hasDom)('Add machine and Add agent are the heading\'s buttons, each with its own route; an agent row filters the list, or messages a live agent with no thread', () => {
@@ -636,7 +650,7 @@ test.skipIf(!hasDom)("a machine's name shows only while agents show from more th
   draw([group([], SELF), group([], MAC), group([], MINI)]);
   expect(captions()).toEqual([]);
   expect(surface()!.querySelectorAll('.ib-agents-empty')).toHaveLength(1);
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Connected agents show here.');
 });
 
 const HERE: InboxComposeLaunch = {
@@ -811,7 +825,7 @@ test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Clo
       {...sidebarProps({
         machines,
         onMessageAgent: noop,
-        agentNewMessage: { linked: true },
+        agentNewMessage: true,
         onAgentRename: async () => true,
         onAgentStop: (a, machine) => stopped.push([a.id, machine]),
       })}

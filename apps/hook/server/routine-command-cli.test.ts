@@ -1,6 +1,6 @@
 /**
  * `plannotator routine …` as real processes against a real sandboxed Inbox (temp HOME and data dir, the fake launch
- * agent, a stand-in login item, agent CLI stubs on PATH). The Inbox runs in this test's process; every call is the
+ * agent, agent CLI stubs on PATH). The Inbox runs in this test's process; every call is the
  * CLI, finding it through the data dir's `inbox.json`. No routine here is ever run: the only `run` and `on` are ones
  * the server refuses, the only ones on (asked for with /create-routine) run once in 2099, and the fake agent records
  * that it never started.
@@ -26,6 +26,8 @@ import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { FAKE, fakeLaunchHost } from "../../../tests/helpers/fake-launch-host";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const entry = resolve(import.meta.dir, "index.ts");
 const SESSION = "claude-code:ses_maya";
@@ -74,8 +76,7 @@ async function world(options: { scheduled?: boolean } = {}) {
   setEnv("PLANNOTATOR_INBOX_TAILSCALE", undefined);
   setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
   const fake = fakeLaunchHost();
-  const login = { calls: [] as string[], path: null, add: async () => (login.calls.push("add"), "added" as const), remove: async () => void login.calls.push("remove") };
-  const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, scheduled: options.scheduled ?? true, launchHosts: () => [fake.host], scheduledLogin: login });
+  const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, scheduled: options.scheduled ?? true, launchHosts: () => [fake.host] });
   servers.push(server);
   const env: Record<string, string> = {
     ...agents.env,
@@ -107,7 +108,7 @@ async function world(options: { scheduled?: boolean } = {}) {
     expect(made).toMatchObject({ code: 0, stderr: "" });
     return JSON.parse(made.stdout).scheduled.id as string;
   };
-  return { server, home, project, fake, login, cli, make };
+  return { server, home, project, fake, cli, make };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -190,7 +191,7 @@ describe("what an agent can do from the shell is what the routine tool lets it",
     const first = w.server.store.scheduledThreads().find((record) => record.name === "Dependency check")!;
     expect(first).toMatchObject({ enabled: true, made_by: { session: "ses_maya", thread_id: thread } });
     nothingStarted(w);
-  });
+  }, 30_000);
 
   test("a Mistral Vibe shell defaults agent to mistral-vibe, and PLANNOTATOR_VIBE_SESSION matches a /create-routine grant", async () => {
     const w = await world();
@@ -257,7 +258,7 @@ describe("what an agent can do from the shell is what the routine tool lets it",
     }
     expect(w.server.store.scheduledThreads()).toEqual([]);
     nothingStarted(w);
-  });
+  }, 30_000);
 
   test("bad usage exits 2 and reaches no Inbox write", async () => {
     const w = await world();

@@ -15,11 +15,11 @@ export const INBOX_CODEX_DESKTOP_CLI = "/Applications/ChatGPT.app/Contents/Resou
 /** The Codex app's own Codex CLI (macOS). */
 export const INBOX_CODEX_APP_CLI = "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex";
 
-/** The apps' own Codex CLIs, best first (macOS; the system-wide ones never under the test sandbox). */
+/** The apps' own Codex CLIs, best first (macOS; the system-wide ones never under the test sandbox, or for a spec that runs without it). */
 export function codexAppClis(platform: NodeJS.Platform, homeDir: string): string[] {
   if (platform !== "darwin") return [];
   return [
-    ...(process.env.PLANNOTATOR_TEST_SANDBOX ? [] : [INBOX_CODEX_DESKTOP_CLI, INBOX_CODEX_APP_CLI]),
+    ...(process.env.PLANNOTATOR_TEST_SANDBOX || process.env.PLANNOTATOR_TEST_NO_APPS ? [] : [INBOX_CODEX_DESKTOP_CLI, INBOX_CODEX_APP_CLI]),
     join(homeDir, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"),
     join(homeDir, "Applications", "Codex.app", "Contents", "Resources", "codex-cli", "bin", "codex"),
   ];

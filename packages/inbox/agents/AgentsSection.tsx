@@ -75,10 +75,9 @@ export interface AgentsSectionProps {
   /** A live agent with no thread in the window, and the menu's New message…: New message to it. */
   onMessageAgent: (session: string, opener: HTMLElement) => void;
   /**
-   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). `linked`: To lists linked
-   * machines' agents (launch is on here). Absent: not offered.
+   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). Absent: not offered.
    */
-  newMessage?: { linked: boolean };
+  newMessage?: boolean;
   /** Add agent: New message with a new session chosen. */
   onAddAgent: (opener: HTMLElement) => void;
   /** Add machine: Settings → Machines, where a machine is linked. Absent on an Inbox that cannot link. */
@@ -420,6 +419,7 @@ const AgentRow = memo(
     a.onStop === b.onStop &&
     a.onDelete === b.onDelete &&
     a.onShowInRex === b.onShowInRex &&
+    a.onCloudMove === b.onCloudMove &&
     a.announce === b.announce &&
     a.picks === b.picks,
 );
@@ -540,7 +540,7 @@ export function AgentsSection(props: AgentsSectionProps) {
         </Tip>
       </div>
       <div className="ib-agents-body" id={props.bodyId} role="group" aria-labelledby={props.labelId} data-agents-section="" data-flat={captions ? undefined : ''} data-closed={props.closed ? '' : undefined}>
-        {empty && !props.closed && <div className="ib-side-empty ib-agents-empty">Agents show here while they run.</div>}
+        {empty && !props.closed && <div className="ib-side-empty ib-agents-empty">Connected agents show here.</div>}
         {/* Closed, nothing is drawn under the heading, whatever thread or machine is open (unlike Pinned and Projects). */}
         {(props.closed ? [] : filled).map((group) => {
           const machine = group.machine;
@@ -588,7 +588,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                 </div>
               )}
               <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>
-              {(folded ? [] : rows).map((entry) => {
+              {(folded ? [] : rows).flatMap((entry) => {
                 const machine = rowMachine(entry);
                 const away = machine ? isAway(machine) : false;
                 // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
@@ -607,7 +607,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                     opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
                     onOpen={onOpen}
                     phone={props.phone === true}
-                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
+                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine) ? onNewMessage : undefined}
                     onRename={names ? onRename : undefined}
                     onStop={onStop}
                     onDelete={onDelete}

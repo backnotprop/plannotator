@@ -76,10 +76,11 @@ const waitingRow = (name: string) => row(WAITING, { thread_name: name, section: 
 const doneRow = row(DONE, { thread_name: 'Fern nightly checks', project: { id: 'prj_01K7QQQQQQQQQQQQQQQQQQQQQQ', name: 'fern-api' }, latest_preview: 'All 212 routes answered.\nSecond line.' });
 
 /** Record any reads the message starts, even for threads missing from the list. */
-async function render(body: string, client: QueryClient) {
+async function render(body: string, client: QueryClient, lookup?: (url: string) => Response) {
   happy().setURL('http://localhost:4000/');
   globalThis.fetch = ((input: RequestInfo | URL) => {
     asked.push(String(input instanceof Request ? input.url : input));
+    if (lookup) return Promise.resolve(lookup(asked.at(-1)!));
     return Promise.resolve(new Response(JSON.stringify({ error: 'thread_not_found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }));
   }) as typeof fetch;
   const message = { id: MSG, thread_id: MSG, project_id: 'prj_01K7PPPPPPPPPPPPPPPPPPPPPP', author: { kind: 'agent', host: 'claude-code', session: 'ses_2', name: null }, body, attachments: [], questions: [], created_at: '2026-12-05T10:00:00.000Z' } as unknown as InboxMessageWire;
@@ -244,4 +245,24 @@ test.skipIf(!hasDom)('a thread whose agent waits on background work says Waiting
   const body = await render(`See [it](${origin()}/#thread=${DONE}) first.\n\n${origin()}/#thread=${DONE}\n`, client);
   expect(body.querySelector(`a[data-tref-chip="${DONE}"] .ib-tref-st`)?.getAttribute('data-short')).toBe('Waiting');
   expect(body.querySelector(`a[data-tref-card="${DONE}"] .ib-tref-cstate`)?.textContent).toBe('Waiting on Build the site · 8 min');
+});
+
+test.skipIf(!hasDom)('message links share the lookup and only found messages become clickable', async () => {
+  const { resetMachineRoutes } = await import('../inboxUrl');
+  const client = createInboxQueryClient();
+  putList(client, listOf([doneRow]));
+  try {
+    const body = await render(
+      `[the decision](#msg=${ELSEWHERE}) and #msg=${ELSEWHERE}, but [gone](#msg=${GONE})`,
+      client,
+      url => Response.json({ thread_id: url.includes(ELSEWHERE) ? DONE : null, machine: null }),
+    );
+    expect(asked).toHaveLength(2);
+    expect(body.querySelectorAll(`a[href="#thread=${DONE}&msg=${ELSEWHERE}"]`)).toHaveLength(2);
+    expect(body.textContent).toContain('the decision');
+    expect(body.textContent).toContain('gone');
+    expect(body.querySelectorAll('a')).toHaveLength(2);
+  } finally {
+    act(() => resetMachineRoutes());
+  }
 });

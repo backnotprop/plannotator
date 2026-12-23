@@ -117,7 +117,14 @@ describe('displayOptions in the store', () => {
 
   test('saving Display preferences sends only the key that changed', async () => {
     installBackend();
+    // The page's one store is shared with every file before this one in the process: start it from known values, and
+    // let a write another file left pending go out first.
+    SETTINGS.tocEnabled.toCookie(true);
+    SETTINGS.stickyActionsEnabled.toCookie(true);
+    SETTINGS.planWidth.toCookie('compact');
     configStore.loadFromBackend();
+    configStore.setServerSync(() => {});
+    await new Promise<void>((resolve) => setTimeout(resolve, 350));
     const synced: Record<string, unknown>[] = [];
     configStore.setServerSync((payload) => { synced.push(payload); });
     const prefs = getUIPreferences();

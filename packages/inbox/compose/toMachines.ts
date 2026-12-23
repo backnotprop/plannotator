@@ -28,6 +28,8 @@ export interface ToMachine {
   launch: { agents: InboxComposeLaunch['agents']; projects: readonly MachineLaunchProject[] } | null;
   /** Why nothing starts there, in the folder menu's words ("Starting agents is off on Atlas"). */
   notice: string | null;
+  /** The project to start in there (a Board card's), when it is not the one this window looks at. */
+  current?: { id: string | null; root: string | null } | null;
 }
 
 export type ToItem =
@@ -85,6 +87,8 @@ export function openingMachine(machines: readonly ToMachine[], pickedOn: string 
   return machines.find((m) => m.key === pickedOn)?.key ?? machines[0]?.key ?? HERE;
 }
 
+const startsIn = (m: ToMachine, current: ToMachine['current']) => (m.current !== undefined ? m.current : m.self ? current : null) ?? null;
+
 const words = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
 function startRow(m: ToMachine, agent: { agent: string; name: string }, project: MachineLaunchProject): ToItem {
@@ -96,7 +100,7 @@ function startRows(m: ToMachine, kinds: readonly { agent: string; name: string }
   const launch = m.launch;
   if (!launch || launch.agents.length === 0) return [];
   // A linked machine's projects are its own: the project this window looks at is never one of them.
-  const project = defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null;
+  const project = defaultStartProject(launch as InboxComposeLaunch, startsIn(m, current)) as MachineLaunchProject | null;
   if (!project) return [];
   return kinds.map((k) =>
     launch.agents.some((a) => a.agent === k.agent) ? startRow(m, k, project) : { type: 'missing' as const, key: `missing:${m.key}:${k.agent}`, agent: k.agent, name: k.name, machine: m },
@@ -115,7 +119,7 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
     return typed.every((w) => hay.includes(w));
   };
   const machineWords = many ? m.name : '';
-  const fallback = defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null;
+  const fallback = defaultStartProject(launch as InboxComposeLaunch, startsIn(m, current)) as MachineLaunchProject | null;
   const out: ToItem[] = [];
   for (const k of kinds) {
     if (!launch.agents.some((a) => a.agent === k.agent)) {

@@ -23,6 +23,8 @@ export class InboxApiError extends Error {
     readonly machineId: string | null = null,
     /** How this Inbox's outbox holds the write the answer is about (`X-Plannotator-Outbox`), when the answer is the outbox's. */
     readonly outboxState: string | null = null,
+    /** `idempotency_key_reused`: the message already sent under that key, when the answer names it. */
+    readonly messageId: string | null = null,
   ) {
     super(code === 'question_answered_in_reply' ? ANSWERED_IN_REPLY_LINE : message);
     this.name = 'InboxApiError';
@@ -61,6 +63,7 @@ export async function readJson<T>(response: Response): Promise<T> {
       typeof body.by === 'string' ? body.by : null,
       typeof body.machine === 'string' ? body.machine : null,
       response.headers?.get('X-Plannotator-Outbox') ?? null,
+      typeof body.message_id === 'string' ? body.message_id : null,
     );
   }
   return body as T;

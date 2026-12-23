@@ -129,6 +129,8 @@ function serve(ask: AskState, skills: SkillCatalogEntry[] = []) {
       const held = draft !== null ? { v: 1, thread_id: ROOT, body: draft, created_at: '2026-11-08T10:01:00.000Z', updated_at: '2026-11-08T10:01:00.000Z' } : null;
       return Response.json({ draft: held });
     }
+    // Which thread the window shows (the work line): kept in the Inbox, it reaches no agent's words.
+    if (url.endsWith('/machines/steps-watch')) return Response.json({});
     if (method !== 'GET') wrote.push({ url, body });
     if (method === 'POST' && url.endsWith(`/threads/${ROOT}/ask`)) {
       const outcome = typeof askPost === 'string' ? askPost : await askPost.held;

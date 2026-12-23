@@ -110,6 +110,15 @@ async function press(target: Element) {
 const pop = () => document.querySelector<HTMLElement>('[data-run-steps-pop]');
 const escape = () => act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
 
+test.skipIf(!hasDom)("an agent that keeps its own checklist (Antigravity's update_steps) shows it in the popover, in its order", async () => {
+  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
+  frame(turn([step(1, 'Read a.ts')], { plan: [{ content: 'Read the notes', status: 'completed' }, { content: 'Fix the upload', status: 'in_progress' }, { content: 'Run the tests', status: 'pending' }] }));
+  await press(el.querySelector<HTMLButtonElement>('[data-run-steps-reel]')!);
+  const rows = [...pop()!.querySelectorAll('[data-work-plan] li')].map((li) => [li.textContent, li.getAttribute('data-step-status')]);
+  expect(rows).toEqual([['Read the notes', 'done'], ['Fix the upload', 'doing'], ['Run the tests', 'todo']]);
+  await escape();
+});
+
 test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on the line, never a panel under it; the lines close it again, and so does Escape', async () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   frame(turn([step(46, 'Read a.ts', { end: T0 + 47_000 }), step(47, 'Ran bun test', { end: T0 + 60_000, failed: true, detail: '3 failed' }), step(48, 'Edited a.ts')], { count: 48 }));
@@ -122,7 +131,8 @@ test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on t
   // The reel stays where it was, the control that closes it.
   expect(el.querySelector('[data-run-steps-reel]')).toBe(reel);
   const list = [...pop()!.querySelectorAll('[data-run-steps-list] li')].map((li) => li.textContent);
-  expect(list).toEqual(['45 steps before these', 'Read a.ts1 s', 'Ran bun test3 failed13 s', 'Edited a.tsnow']);
+  expect(list).toEqual(['45 steps before these', 'Read a.ts1 s', 'Ran bun test3 failed13 s']);
+  expect(pop()!.querySelector('[data-work-now]')!.textContent).toContain('Edited a.ts');
   expect(pop()!.querySelector('li[data-failed]')!.textContent).toContain('Ran bun test');
   await press(reel);
   expect(pop()).toBeNull();
@@ -329,6 +339,11 @@ test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older tu
   expect(mergeRunSteps(ended, turn([step(2, 'B')], { heard_at: T0 + 4000 })).steps[1]).toMatchObject({ end: T0 + 2500, failed: true });
   const next = turn([step(1, 'D')], { turn_at: T0 + 60_000 });
   expect(mergeRunSteps(merged, next).steps.map((s) => s.label)).toEqual(['D']);
+  // A frame carries the agent's checklist only when it changed: one without it keeps the last, a new turn has none.
+  const plan = [{ content: 'Cap the delay', status: 'in_progress' as const }];
+  const planned = mergeRunSteps(merged, turn([step(3, 'C', { end: T0 + 3000 })], { heard_at: T0 + 6000, plan }));
+  expect(mergeRunSteps(planned, turn([step(4, 'E')], { heard_at: T0 + 7000 })).plan).toEqual(plan);
+  expect(mergeRunSteps(planned, next).plan).toBeUndefined();
 });
 
 test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone’s): a step’s clock counts from the Inbox’s time, not the window’s', () => {
@@ -578,4 +593,48 @@ test.skipIf(!hasDom)('Claude in Rex offers Try again once the weekly limit is ba
   act(() => root!.render(view(T0)));
   expect(el.querySelector('[data-run-retry]')).not.toBeNull();
   expect(el.querySelector('[data-run-stop]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('a thread whose agent the Inbox did not start says it shows it, works while its turn does, and keeps nothing once it is left', async () => {
+  const { useOutsideTurn } = await import('./data/runSteps');
+  const THREAD = 'msg_01ABCDEFGHJKMNPQRSTVWXYZ00';
+  const watches: unknown[] = [];
+  let reads = 0;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('steps-watch')) watches.push((JSON.parse(String(init?.body)) as { watch: unknown }).watch);
+    else reads++;
+    return new Response(JSON.stringify({ steps: null }), { headers: { 'Content-Type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  let draws = 0;
+  const Probe = ({ thread }: { thread: string | null }) => {
+    draws++;
+    return <p>{useOutsideTurn(thread, null) ?? 'none'}</p>;
+  };
+  const settle = () => act(async () => void (await new Promise((next) => setTimeout(next, 5))));
+  const el = render(<Probe thread={THREAD} />);
+  await settle();
+  expect(watches).toEqual([[{ machine: null, launch_id: THREAD }]]);
+  const own = (steps: InboxRunStep[], extra: Partial<InboxRunSteps> = {}) => frame(turn(steps, { launch_id: THREAD, ...extra }));
+  own([step(1, 'Read a.ts')]);
+  expect(el.textContent).toBe(String(T0));
+  // The thread around the line is not drawn again for a step.
+  const before = draws;
+  own([step(2, 'Read b.ts')]);
+  expect(draws).toBe(before);
+  // Waiting on the person in its terminal, its line stays: it says so.
+  own([], { waiting: 'question', heard_at: T0 + 3000 });
+  expect(el.textContent).toBe(String(T0));
+  own([], { heard_at: T0 + 4000 });
+  expect(el.textContent).toBe(String(T0));
+
+  // Left in the middle of the turn: what is held would be stale on the way back, so it is read again.
+  act(() => root!.render(<Probe thread={null} />));
+  await settle();
+  expect(watches.at(-1)).toEqual([]);
+  own([step(3, 'Read c.ts')]);
+  const readBefore = reads;
+  act(() => root!.render(<Probe thread={THREAD} />));
+  expect(el.textContent).toBe('none');
+  await settle();
+  expect(reads).toBe(readBefore + 1);
 });

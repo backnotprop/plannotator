@@ -9,6 +9,7 @@ import { HeldWrites, OutboxStateLine } from '../components/HeldWrites';
 import type { SendDrawn } from '../data/actions/sendDraw';
 import { outboxLine } from '../machines';
 import { SendingReply } from '../parts/SendingReply';
+import { LaterLines } from '../compose/LaterLines';
 
 export interface SendStripProps {
   outbox: readonly OutboxView[];
@@ -17,6 +18,8 @@ export interface SendStripProps {
   sends: readonly SendDrawn[];
   /** What the thread says to a screen reader (its fold, its keys). */
   announced: string;
+  /** The thread: its messages waiting to be sent later (compose/LaterLines.tsx) end it. */
+  threadId?: string;
 }
 
 /**
@@ -32,11 +35,12 @@ export function SendStatus({ held, machine, listed, earlier }: { earlier: boolea
   return <span className="ib-send-status" data-outbox-line={line ? '' : undefined}>{held ? line?.text : listed ? null : 'Sending…'}</span>;
 }
 
-export function SendStrip({ outbox, machine, onDismiss, sends, announced }: SendStripProps) {
+export function SendStrip({ outbox, machine, onDismiss, sends, announced, threadId }: SendStripProps) {
   return (
     <>
       <HeldWrites entries={outbox} machine={machine} onDismiss={onDismiss} />
       <SendingReply sends={sends} held={outbox} machine={machine} />
+      {threadId && <LaterLines threadId={threadId} />}
       <div className="ib-sr" aria-live="polite" data-fold-live="">
         {announced}
       </div>

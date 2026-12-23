@@ -100,7 +100,17 @@ export function CollapsibleEdge({
 
 	return (
 		<Tooltip.Provider delay={EDGE_TIP_DELAY_MS}>
-			<Tooltip.Root trackCursorAxis="y" actionsRef={actions}>
+			<Tooltip.Root
+				trackCursorAxis="y"
+				actionsRef={actions}
+				// Escape closes the tip and still reaches the window: a tip left open under a full-window review must not keep it open.
+				onOpenChange={(open, details) => {
+					if (open || details.reason !== "escape-key") return;
+					details.cancel();
+					details.allowPropagation();
+					queueMicrotask(() => actions.current?.close());
+				}}
+			>
 				<Tooltip.Trigger
 					render={
 						<div

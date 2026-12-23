@@ -35,6 +35,7 @@
  */
 
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWordsColumnsPlain } from './row-words-plain';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -42,6 +43,7 @@ import { FIXTURE_V1_LOCAL } from '../../packages/core/guide-format-fixtures';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -165,7 +167,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     thread: 'ledger-migration',
     body: ['Two calls.', '', ':::question', 'Run the dry run on Friday?', 'Holds up: the dry run; the audit; the close.', '', '- [ ] Yes', '- [ ] No', ':::', '', ':::question', 'Keep the old ledger?', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n'),
   });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const context = await browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -253,6 +255,7 @@ test('desktop: one question mark in its fill step, the words in full-width mode,
     }),
   );
   expect(geometry.length).toBeGreaterThanOrEqual(4);
+  await expectWordsColumnsPlain(page, 'in every project');
   expect(new Set(geometry.filter((g) => g.hasCounts).map((g) => g.rights[2])).size, 'counts align').toBe(1);
   expect(new Set(geometry.map((g) => g.rights[3])).size, 'times align').toBe(1);
   expect(new Set(geometry.map((g) => Math.round(g.subj))).size).toBe(1);

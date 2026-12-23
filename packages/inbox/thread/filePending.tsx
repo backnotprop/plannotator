@@ -1,11 +1,13 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { createPortal } from 'react-dom';
-import { useFileTools } from '../coordinator/fileTools';
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { VideoPlayerShell } from '@plannotator/ui/components/video-timeline';
+import { BehindChatFile, useFileTools } from '../coordinator/fileTools';
+import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type InboxInlineImage } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
 import { useFilePanel } from '../components/filePanel';
-import { FOLD_PANEL_BELOW } from '../components/AttachmentPane';
+import { FOLD_PANEL_BELOW } from '../components/attachmentPaneSize';
 import { AttachmentStepper } from '../components/AttachmentStepper';
 import { FullScreenComposer, type FullScreenComposerValue } from '../components/FullScreenComposer';
 import { FullViewBar } from '../components/FullViewBar';
@@ -16,7 +18,7 @@ import { whenTime } from '../format';
 import { useNarrowerThan } from '../narrower';
 import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
 import { markImageComposer } from '../pageMarks';
-import { useShortcutScope } from '../panes/scope';
+import { PaneScopeContext, usePaneScope, useShortcutScope } from '../panes/scope';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
@@ -69,9 +71,27 @@ function controlSelector(el: Element): string | null {
   return data.length > 0 ? tag + data.join('') : null;
 }
 
+/** Keep one HTML viewer when the person selects
+ * Threads or a worker. Active frames park (usePageStack). Give keys to the visible
+ * panel. A close, another file, leaving the chat or a fresh route drops it. */
+function TabViewer({ keep, children }: { keep: boolean; children: ReactNode }) {
+  const behind = useContext(BehindChatFile);
+  const scope = usePaneScope();
+  const inactive = useMemo(() => ({ ...scope, active: false }), [scope]);
+  const last = useRef<ReactNode>(null);
+  useLayoutEffect(() => {
+    if (!behind) last.current = keep ? children : null;
+  }, [behind, keep, children]);
+  return (
+    <PaneScopeContext.Provider value={behind ? inactive : scope}>
+      {behind ? last.current : children}
+    </PaneScopeContext.Provider>
+  );
+}
+
 /** Keep the viewer under the thread’s providers and refs while the tab owns its layout. */
-export function inFileHost(host: HTMLElement | null | undefined, viewer: ReactNode) {
-  return host === undefined ? viewer : host && createPortal(viewer, host);
+export function inFileHost(host: HTMLElement | null | undefined, keep: boolean, viewer: ReactNode) {
+  return host === undefined ? viewer : host && createPortal(<TabViewer keep={keep}>{viewer}</TabViewer>, host);
 }
 
 export interface FilePanePendingProps {
@@ -176,7 +196,7 @@ export function FilePanePending(props: FilePanePendingProps) {
     </span>
   );
   // The head's from line, as AttachmentPane words it (a tight head shrinks its controls around it: the same width now).
-  const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${message.author.kind === 'person' ? 'You' : props.agent} · ${whenTime(record.sent_at)}` : `from ${props.agent} in ${props.projectName}`);
+  const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${isPersonAuthor(message.author) ? 'You' : props.agent} · ${whenTime(record.sent_at)}` : `from ${props.agent} in ${props.projectName}`);
   // The picture's or the film's comment row, where its view draws it: in full screen's composer (AttachmentPane gives
   // the composer to an image, a film and a recording in full screen), else at the file's foot.
   const commentRow = (kind === 'image' || timed) && (() => {
@@ -222,7 +242,7 @@ export function FilePanePending(props: FilePanePendingProps) {
         />
       ) : (
         <ViewHead file={state} version="current" from={fromWords} pin={props.pin} open={false} onOpenChange={noop}
-          stepper={countUnknown ? null : stepper} pending surface={props.openIn} onKeepView={props.onSide} onFull={props.onFull}
+          stepper={set ? null : stepper} pending surface={props.openIn} onKeepView={props.onSide} onFull={props.onFull}
           onClose={props.onClose} annotate={kind === 'html' && !readOnly ? { armed: false, onToggleArmed: noop } : null}>
           {takesComments && <PaneCommentsButton buttonRef={commentsRef} open={open} count={0} earlier={0} controls="" onToggle={noop} onEscape={noop} />}
         </ViewHead>
@@ -240,11 +260,9 @@ export function FilePanePending(props: FilePanePendingProps) {
           {timed && (
             <div className={`ib-vidview${phone ? ' ib-vidphone' : ''}${kind === 'audio' ? ' ib-audview' : ''}`} inert>
               <div className={`ib-vidstage${kind === 'audio' ? ' ib-audstage' : ''}`}>
-                {/* The film's own box, dark as the player is (inbox.css `.ib-video`), at the shape the record carries. */}
+                {/* The player's shape at the one the record carries: the film's dark box over an empty strip. */}
                 {kind === 'video' && (
-                  <div className="ib-vidbox" style={{ '--ib-ar': String(record.width && record.height ? record.width / record.height : 16 / 9) } as CSSProperties}>
-                    <div className="ib-video" />
-                  </div>
+                  <VideoPlayerShell ratio={record.width && record.height ? record.width / record.height : 16 / 9} fit={phone ? 'flow' : 'fill'} tallest="56vh" touch={phone} filmClass="ib-video" />
                 )}
               </div>
               {commentRow}

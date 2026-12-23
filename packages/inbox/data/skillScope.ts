@@ -45,6 +45,17 @@ export function useNoProjectSkills(): void {
   }, []);
 }
 
+function asEntries(raw: unknown): SkillCatalogEntry[] {
+  return Array.isArray(raw) ? (raw as SkillCatalogEntry[]) : [];
+}
+
+function mergeProjectSkills(own: SkillCatalogEntry[], rawProject: unknown): SkillCatalogEntry[] {
+  const project = asEntries(rawProject);
+  if (project.length === 0) return own;
+  const names = new Set(own.map((skill) => skill.name));
+  return [...own, ...project.filter((skill) => skill && typeof skill.name === 'string' && !names.has(skill.name))];
+}
+
 /** The catalog with the scoped thread's project skills after the person's own; never throws. */
 export async function withProjectSkills(own: SkillCatalogEntry[]): Promise<SkillCatalogEntry[]> {
   const threadId = scope;
@@ -52,10 +63,48 @@ export async function withProjectSkills(own: SkillCatalogEntry[]): Promise<Skill
   try {
     const answer = await get<{ project_skills?: unknown }>(inboxUrl(`/skills?thread=${encodeURIComponent(threadId)}`, undefined, machineOf(threadId)));
     if (held > 0 || scope !== threadId) return own;
-    const project = Array.isArray(answer.project_skills) ? (answer.project_skills as SkillCatalogEntry[]) : [];
-    const names = new Set(own.map((skill) => skill.name));
-    return [...own, ...project.filter((skill) => skill && typeof skill.name === 'string' && !names.has(skill.name))];
+    return mergeProjectSkills(own, answer.project_skills);
   } catch {
     return own;
   }
+}
+
+/**
+ * Fetch the full catalog for the current scope without double-hitting `/api/inbox/skills`:
+ * - no scope (or New message / Compose open): one `GET /api/inbox/skills`;
+ * - a thread on this computer: one `GET /api/inbox/skills?thread=<id>` (returns both `skills` and `project_skills`);
+ * - a linked machine's thread: this computer's global skills and that machine's `project_skills` in parallel
+ *   (`?thread=<id>&project_only=1`; an older linked Inbox ignores `project_only` or omits `project_skills`).
+ */
+export async function fetchScopedSkillCatalog(
+  fetchOwn: () => Promise<{ skills?: unknown }>,
+): Promise<SkillCatalogEntry[]> {
+  const threadId = scope;
+  if (!threadId || held > 0) {
+    const { skills } = await fetchOwn();
+    return asEntries(skills);
+  }
+  const machine = machineOf(threadId);
+  if (!machine) {
+    try {
+      const answer = await get<{ skills?: unknown; project_skills?: unknown }>(
+        inboxUrl(`/skills?thread=${encodeURIComponent(threadId)}`),
+      );
+      const own = asEntries(answer.skills);
+      if (held > 0 || scope !== threadId) return own;
+      return mergeProjectSkills(own, answer.project_skills);
+    } catch {
+      const { skills } = await fetchOwn();
+      return asEntries(skills);
+    }
+  }
+  const [ownRes, projectRes] = await Promise.all([
+    fetchOwn(),
+    get<{ project_skills?: unknown }>(
+      inboxUrl(`/skills?thread=${encodeURIComponent(threadId)}&project_only=1`, undefined, machine),
+    ).catch(() => null),
+  ]);
+  const own = asEntries(ownRes.skills);
+  if (held > 0 || scope !== threadId || !projectRes) return own;
+  return mergeProjectSkills(own, projectRes.project_skills);
 }

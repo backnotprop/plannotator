@@ -6,7 +6,7 @@
  * Nothing here runs, writes or sets a timer while the capability switch is off (`on()`).
  */
 import type { InboxMessage, InboxProject, InboxRun } from "@plannotator/core/inbox-types";
-import { inboxId, INBOX_HOST_NAMES } from "@plannotator/core/inbox-types";
+import { inboxId, INBOX_HOST_NAMES, isAgentAuthor, isInboxAcpTableAgent, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type {
   InboxScheduledBefore,
   InboxScheduledChange,
@@ -36,11 +36,11 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { COORDINATOR_WHEN_OFFERED } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
 import { inboxScheduledBackToPerson, inboxScheduledCloudName, inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
+import { syncSection } from "./inbox-perf";
 
 export const INBOX_SCHEDULED_OFF_TEXT =
   "routines_off: Routines are off on this computer, so nothing was written. The person turns them on in Settings, Capabilities.";
@@ -188,7 +188,7 @@ export function createInboxScheduled(deps: {
     const ids = record.thread_id ? store.threadMessageIds(record.thread_id) : [];
     for (let i = ids.length - 1; i >= 0; i--) {
       const m = store.message(ids[i]!);
-      if (m?.scheduled_change?.scheduled_id !== record.id || m.author.kind !== "agent") continue;
+      if (m?.scheduled_change?.scheduled_id !== record.id || !isAgentAuthor(m.author)) continue;
       return { op: m.scheduled_change.op, by: m.author.name || INBOX_HOST_NAMES[m.author.host ?? ""] || "An agent", at: m.created_at };
     }
     return null;
@@ -268,9 +268,10 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      // Never a kind routines are not wired for (COORDINATOR_WHEN_OFFERED: Antigravity), even while To offers it.
-      const notYet = (COORDINATOR_WHEN_OFFERED as readonly string[]).includes(input.agent as string);
-      if (typeof input.agent !== "string" || notYet || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.", { field: "agent" });
+      // Any kind this computer starts now (Antigravity unless its off switch is set), but Muse Code, Grok Build and the ACP table's (not
+      // tried on a real install) and Conductor (a cloud workspace on GitHub's copy, not the routine's folder), even while To offers them.
+      const notHere = input.agent === "muse" || input.agent === "grok" || isInboxAcpTableAgent(input.agent) || input.agent === "conductor";
+      if (typeof input.agent !== "string" || notHere || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe or antigravity.", { field: "agent" });
       out.agent = input.agent;
     }
     if (input.model !== undefined) out.model = optionalToken(input.model, "model");
@@ -728,7 +729,7 @@ export function createInboxScheduled(deps: {
       const message = store.message(messageId);
       const root = message ? store.message(message.thread_id) : null;
       if (!message || !root?.scheduled_run || picked !== undefined) return;
-      const session = message.author.kind === "agent" ? message.author.session : message.author.kind === "person" ? message.to?.session : null;
+      const session = message.author.kind === "agent" ? message.author.session : isPersonAuthor(message.author) ? message.to?.session : null;
       const newest = store.scheduledRunOf(root.id) ?? (root.launch ? root : null);
       if (!session || !newest || newest.to?.session === session) return;
       const mine = store.threadMessageIds(root.id).find((id) => {
@@ -758,7 +759,7 @@ export function createInboxScheduled(deps: {
       };
       if (wantTimer && !timer) {
         runTick();
-        timer = setInterval(runTick, SCHEDULED_TICK_MS);
+        timer = setInterval(() => syncSection("timer:scheduled", runTick), SCHEDULED_TICK_MS);
         (timer as { unref?: () => void }).unref?.();
       } else if (!wantTimer && timer) {
         clearInterval(timer);

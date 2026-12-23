@@ -35,13 +35,11 @@ function card(id: string, over: Partial<InboxCardWire> = {}): InboxCardWire {
 
 const ids = (cards: readonly InboxCardWire[]) => cards.map((c) => c.id);
 
-test('live lanes put higher priority first, after a sent card waiting in Todo; within a level the order is as given', () => {
-  const sent = card('sent', { sent: { at: '2026-11-30T11:00:00.000Z', to: CLAUDE, thread_id: 'msg_1' } });
+test('live lanes put higher priority first; within a level the order is as given', () => {
   const cards = [
     card('none1'),
     card('low', { priority: 'low' }),
     card('high1', { priority: 'high' }),
-    sent,
     card('newer', { priority: 'newer-level' as never }),
     card('urgent', { priority: 'urgent' }),
     card('high2', { priority: 'high' }),
@@ -49,9 +47,9 @@ test('live lanes put higher priority first, after a sent card waiting in Todo; w
     card('none2'),
   ];
   const todo = boardLanes(cards, NOW).find((lane) => lane.column === 'todo')!;
-  expect(ids(todo.cards)).toEqual(['sent', 'urgent', 'high1', 'high2', 'medium', 'low', 'none1', 'newer', 'none2']);
+  expect(ids(todo.cards)).toEqual(['urgent', 'high1', 'high2', 'medium', 'low', 'none1', 'newer', 'none2']);
   const review = boardLanes(cards.map((c) => ({ ...c, column: 'in_review' as const, sent: null })), NOW).find((lane) => lane.column === 'in_review')!;
-  expect(ids(review.cards)).toEqual(['urgent', 'high1', 'high2', 'medium', 'low', 'none1', 'sent', 'newer', 'none2']);
+  expect(ids(review.cards)).toEqual(['urgent', 'high1', 'high2', 'medium', 'low', 'none1', 'newer', 'none2']);
 });
 
 test('with no priorities the order is exactly the order given, and Done keeps its date order whatever is set', () => {

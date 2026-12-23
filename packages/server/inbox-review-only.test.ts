@@ -32,6 +32,8 @@ import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents
 import { createCapabilitySet } from "./inbox-capability-set";
 import { createReviewOnly, reviewOnlyShares } from "./inbox-review-only";
 import { createAgentNotes, RETRY_MAX_MS } from "./inbox-review-only-notes";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 let fake: FakeAgents;
 let dataDir: string;

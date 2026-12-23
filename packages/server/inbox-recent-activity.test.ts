@@ -1,13 +1,13 @@
 /**
  * "Recent activity" (approval "inbox-recent-activity-filter") through the Inbox's real doors on a running Inbox (temp
  * data dir, loopback): each list row's `acted_at`, when the person last did something in the thread (shared's
- * inbox/acted.ts). Counts: a reply, an open the person chose (`POST /seen { opened: true }`), a reply draft saved, a
- * film played (`POST /threads/:id/acted`). Never: an agent's message, a look the person did not choose, tidying (star,
- * Priority, snooze, tag, mark read and unread, archive). Also counts: a 👍 Looks good from the window or the phone's
- * door, and a question asked in the thread's Ask AI. Kept across a restart, in `inbox/acted.json`, never in the event
- * log, and never in anything an agent reads: read_thread (a thread and the list) and search, through `/mcp` and
- * through a paired cloud agent's door, a wake's words, or a send_message answer: the time acted.json keeps for a
- * thread the person only opened appears in none of them.
+ * inbox/acted.ts). Counts: a reply, a reply draft saved, a film played (`POST /threads/:id/acted`). Never: opening the
+ * thread (`POST /seen { opened: true }`) — a look is not an act — an agent's message, a look the person did not
+ * choose, tidying (star, Priority, snooze, tag, mark read and unread, archive). Also counts: a 👍 Looks good from the
+ * window or the phone's door, and a question asked in the thread's Ask AI. Kept across a restart, in `inbox/acted.json`,
+ * never in the event log, and never in anything an agent reads: read_thread (a thread and the list) and search,
+ * through `/mcp` and through a paired cloud agent's door, a wake's words, or a send_message answer: the time
+ * acted.json keeps for a thread (a film it saw) appears in none of them.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -18,6 +18,8 @@ import type { InboxListRow, InboxListSection } from "@plannotator/core/inbox-typ
 import { startInboxServer, type InboxServer } from "./inbox";
 import { INBOX_ASK_POLL_FIELD, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import { doorCleanups, doorWorld, until, type DoorResult } from "../../tests/helpers/inbox-agent-door-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -38,7 +40,7 @@ async function start(dataDir: string) {
   const send = async (body: string, session: string) =>
     (
       (await client.callTool({ name: "send_message", arguments: { project_path: project(dataDir), agent_session: session, agent_host: "claude-code", agent_name: "Claude Code", body } })) as {
-        structuredContent: { thread_id: string; message_id: string };
+        structuredContent: { thread_id: string; message_id: string; questions?: { key: string; kind: string; prompt: string }[] };
       }
     ).structuredContent;
   return { server, send };
@@ -63,7 +65,7 @@ const actedOf = async (server: InboxServer, threadId: string) => (await rows(ser
 const ok = async (response: Promise<Response>) => expect((await response).status).toBe(200);
 
 describe("the row's acted_at", () => {
-  test("a reply, a chosen open, a draft and a film each set it; an agent's message and a look not chosen do not", async () => {
+  test("a reply, a draft and a film each set it; opening, an agent's message and a look not chosen do not", async () => {
     const { server, send } = await setup();
     const quiet = await send("Nightly e2e: all green.", "ses_q");
     const replied = await send("Retry refunds after 24 hours?", "ses_r");
@@ -74,6 +76,8 @@ describe("the row's acted_at", () => {
 
     const before = Date.now();
     await ok(post(server, `/api/inbox/messages/${replied.message_id}/reply`, { idempotency_key: "r1", words: "Yes, 24 hours." }));
+    // Opening is a look, not an act: the chosen open never sets acted_at (the owner's bug — old threads opened while
+    // triaging flooded Recent). The usage total still counts it, but Recent does not.
     await ok(post(server, `/api/inbox/threads/${opened.thread_id}/seen`, { opened: true }));
     await ok(post(server, `/api/inbox/threads/${looked.thread_id}/seen`, {}));
     // The box saving nothing there (an empty box, no draft): no act either (inbox-reply-drafts.ts `onEdited`).
@@ -81,12 +85,13 @@ describe("the row's acted_at", () => {
     await ok(post(server, `/api/inbox/threads/${drafted.thread_id}/draft`, { body: "Looks right, one quest", base: null }));
     await ok(post(server, `/api/inbox/threads/${film.thread_id}/acted`, {}));
 
-    for (const id of [replied.thread_id, opened.thread_id, drafted.thread_id, film.thread_id]) {
+    for (const id of [replied.thread_id, drafted.thread_id, film.thread_id]) {
       const at = await actedOf(server, id);
       expect(at, id).not.toBeNull();
       expect(Date.parse(at!)).toBeGreaterThanOrEqual(before - 1000);
     }
     expect(await actedOf(server, quiet.thread_id)).toBeNull();
+    expect(await actedOf(server, opened.thread_id)).toBeNull();
     expect(await actedOf(server, looked.thread_id)).toBeNull();
     // An agent writing again moves nothing.
     const at = await actedOf(server, replied.thread_id);
@@ -94,6 +99,41 @@ describe("the row's acted_at", () => {
     expect(await actedOf(server, replied.thread_id)).toBe(at);
     // The store's own row (what the agents' reads are built from) has no such field.
     expect(server.store.listRow(replied.thread_id)).not.toHaveProperty("acted_at");
+  });
+
+  test("a pick sets it; opening the same thread first never did", async () => {
+    const { server, send } = await setup();
+    const asked = await send("Pick a database.\n\n:::question\nWhich?\n- [ ] Postgres\n- [ ] SQLite\n:::", "ses_pk");
+    // Opening it while triaging is not an act: Recent stays empty.
+    await ok(post(server, `/api/inbox/threads/${asked.thread_id}/seen`, { opened: true }));
+    expect(await actedOf(server, asked.thread_id)).toBeNull();
+    // The person's pick is: it sets acted_at.
+    const q = asked.questions![0]!;
+    const before = Date.now();
+    await ok(post(server, `/api/inbox/messages/${asked.message_id}/picks`, { questions: [{ key: q.key, revision: 0, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: ["Postgres"] } }] }));
+    const at = await actedOf(server, asked.thread_id);
+    expect(at).not.toBeNull();
+    expect(Date.parse(at!)).toBeGreaterThanOrEqual(before - 1000);
+  });
+
+  test("a comment draft the person changes sets it; the box re-saving the same comment, or an empty one, does not", async () => {
+    const { server, send } = await setup();
+    const commented = await send("Mind reviewing the spec diff?", "ses_c");
+    const quiet = await send("CI is green on main.", "ses_cq");
+
+    // An empty comment box on a thread with no draft: nothing changed, so no act (as an empty reply box is none).
+    await ok(post(server, `/api/inbox/threads/${quiet.thread_id}/comment-draft`, { key: "c-1", text: "", base: null }));
+    expect(await actedOf(server, quiet.thread_id)).toBeNull();
+
+    // A real comment draft: the person's doing, so it sets acted_at.
+    const saved = (await (await post(server, `/api/inbox/threads/${commented.thread_id}/comment-draft`, { key: "c-1", text: "This paragraph is wrong.", base: null })).json()) as { draft: { updated_at: string } };
+    const first = await actedOf(server, commented.thread_id);
+    expect(first).not.toBeNull();
+
+    // The box re-saving the very same comment is not a new act: acted_at must not advance (the regression — it did).
+    await new Promise((r) => setTimeout(r, 5));
+    await ok(post(server, `/api/inbox/threads/${commented.thread_id}/comment-draft`, { key: "c-1", text: "This paragraph is wrong.", base: saved.draft.updated_at }));
+    expect(await actedOf(server, commented.thread_id)).toBe(first);
   });
 
   test("a 👍 from the window and from the phone's door, and an Ask AI question, each set it; the agent's next message does not", async () => {
@@ -155,7 +195,7 @@ describe("the row's acted_at", () => {
     const { server, send, dataDir } = await setup();
     const inbox = server.store.dir;
     const t = await send("Export invoices as CSV too?", "ses_o");
-    await ok(post(server, `/api/inbox/threads/${t.thread_id}/seen`, { opened: true }));
+    await ok(post(server, `/api/inbox/threads/${t.thread_id}/acted`, {}));
     const at = await actedOf(server, t.thread_id);
     expect(at).not.toBeNull();
     server.stop();
@@ -210,19 +250,19 @@ describe("agents never read it", () => {
     }
   });
 
-  test("a thread the person only opened: the time acted.json keeps for it is in no agent read, no wake and no send_message answer", async () => {
+  test("a thread whose only act acted.json keeps (a film): that time is in no agent read, no wake and no send_message answer", async () => {
     const w = await doorWorld(cleanups);
     const id = w.local.thread_id;
-    // A look not chosen first (it writes the look's line), then the person's chosen open: no reply, no other record,
-    // so the open's time is acted.json's alone.
-    expect((await w.call(`/api/inbox/threads/${id}/seen`, {})).status).toBe(200);
-    await Bun.sleep(15);
+    // A look (opening): it is not an act, so it writes nothing to acted.json. A film played is the thread's only act,
+    // so the film's time is acted.json's alone.
     expect((await w.call(`/api/inbox/threads/${id}/seen`, { opened: true })).status).toBe(200);
+    await Bun.sleep(15);
+    expect((await w.call(`/api/inbox/threads/${id}/acted`, {})).status).toBe(200);
     const file = join(w.dataDir, "inbox", "acted.json");
     await until(() => existsSync(file) && !!JSON.parse(readFileSync(file, "utf8")).threads?.[id]);
-    const opened = JSON.parse(readFileSync(file, "utf8")).threads[id] as string;
+    const kept = JSON.parse(readFileSync(file, "utf8")).threads[id] as string;
     const listed = (await w.call("/api/inbox/threads?archived=include")).json as { sections: InboxListSection[] };
-    expect(listed.sections.flatMap((s) => s.threads).find((row) => row.thread_id === id)?.acted_at).toBe(opened);
+    expect(listed.sections.flatMap((s) => s.threads).find((row) => row.thread_id === id)?.acted_at).toBe(kept);
 
     const local = (name: string, args: Record<string, unknown>) => w.mcp.callTool({ name, arguments: name === "read_thread" ? { agent_session: "ses_reader", ...args } : args }) as Promise<DoorResult>;
     const { pairing, hook } = await w.pair();
@@ -248,7 +288,7 @@ describe("agents never read it", () => {
       const failed = (result as DoorResult).isError ? (result as DoorResult).content[0]?.text : null;
       expect(failed ?? null, what).toBeNull();
       const text = JSON.stringify(result);
-      expect(text, what).not.toContain(opened);
+      expect(text, what).not.toContain(kept);
       expect(text, what).not.toContain("acted_at");
     }
   });

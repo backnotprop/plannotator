@@ -21,8 +21,8 @@ function faviconPlugin(): Plugin {
       });
     },
     generateBundle() {
-      // The .ico is what the page links (the tab takes its hand-pixelled 16 or
-      // 32 frame); favicon.png stays for anything that still links that URL.
+      // The .ico is what the page links (the tab takes its 16 or 32 frame);
+      // favicon.png stays for anything that still links that URL.
       this.emitFile({
         type: 'asset',
         fileName: 'favicon.ico',

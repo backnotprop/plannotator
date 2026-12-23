@@ -88,8 +88,6 @@ function buttonWidth(el: HTMLElement): number {
   if (el.hasAttribute('data-ended-send') && fit.includes('nosend')) return 0;
   let words = el.textContent ?? '';
   if (el.hasAttribute('data-ended-send') && fit.includes('send')) words = 'Send to…';
-  // 👍 (its tray's span holds the button): the emoji alone, a 44 px tap.
-  if (el.querySelector('[data-ack]')) return 44;
   if (el.hasAttribute('data-open-questions')) words = (el.querySelector('[data-oq-words]')?.textContent ?? '') + (tight(el) ? '' : '⌄⌄');
   const icon = el.querySelector('svg') ? 21 : 0;
   return Math.ceil(words.length * CHAR + icon + (tight(el) ? 20 : 32));
@@ -199,14 +197,13 @@ for (const [width, rowWidth] of [[390, 358], [320, 288]] as const) {
     expect(el.querySelector('[data-ended-send]')!.textContent).toBe('Send to another session');
   });
 
-  test.skipIf(!hasDom)(`${width} px, ended, no questions: Reply, 👍 Looks good and Send to another session on one row`, async () => {
+  test.skipIf(!hasDom)(`${width} px, ended, no questions: Reply and Send to another session on one row, with no 👍 in the foot`, async () => {
     others = [live('ses_other')];
     const el = await render('Done: the formula ships in 0.9 and the flag is renamed.', rowWidth);
     expect(el.querySelector('[data-open-questions]')).toBeNull();
-    expect(el.querySelector('[data-ack]')).not.toBeNull();
-    expect(new Set([...shownTops(el), ...[...el.querySelectorAll<HTMLElement>('[data-foot-buttons] > .ib-react')].map((r) => r.getBoundingClientRect().top)]).size).toBe(1);
+    expect(el.querySelector('[data-ack]')).toBeNull();
+    expect(new Set(shownTops(el)).size).toBe(1);
     expect(shown(el, '[data-ended-send]')).toBe(true);
-    expect(el.querySelector('[data-ack]')!.textContent).toContain('Looks good');
   });
 }
 
@@ -286,7 +283,7 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
   const wrap = document.createElement('div');
   wrap.className = 'pn-inbox';
   const row = (fit: string) =>
-    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span><span class="ib-ended-dots" aria-hidden="true"></span></span></button><button class="ib-btn" data-ended-archive="">Archive</button></div><span class="ib-react"><button class="ib-btn ib-ack" data-ack=""><span class="ib-ack-emoji">👍</span><span class="ib-ack-l">Looks good</span></button></span></div></div>`;
+    `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended=""><button class="ib-btn" data-ended-send=""><span class="ib-ended-to">Send to<span class="ib-ended-more"> another session</span><span class="ib-ended-dots" aria-hidden="true"></span></span></button><button class="ib-btn" data-ended-archive="">Archive</button></div></div></div>`;
   // Archive alone in the pair (no other session live): the pair carries `data-archive-only`.
   const solo = (fit: string) => `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended="" data-archive-only=""><button class="ib-btn" data-ended-archive="">Archive</button></div></div></div>`;
   wrap.innerHTML = [
@@ -303,13 +300,8 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
     expect(at('archive', '[data-ended-send]').display).not.toBe('none');
     expect(at('archive', '[data-foot-ended]').display).not.toBe('none');
     // At rest the foot's controls are words: no fill and no edge ("Uniform A").
-    for (const sel of ['[data-ended-send]', '[data-ended-archive]', '[data-ack]']) {
+    for (const sel of ['[data-ended-send]', '[data-ended-archive]']) {
       expect([at('', sel).backgroundColor, at('', sel).borderTopColor], sel).toEqual(['transparent', 'transparent']);
-    }
-    // 👍 shows its emoji alone at every step, in the middle of its tap; its words stay its name (hidden text).
-    for (const fit of ['', 'archive', 'archive tight']) {
-      expect(at(fit, '.ib-ack-l').position).toBe('absolute');
-      expect(at(fit, '[data-ack]').justifyContent).toBe('center');
     }
     expect(at('archive tight', '.ib-ended-more').position).not.toBe('absolute');
     expect(at('archive tight send', '.ib-ended-more').position).toBe('absolute');

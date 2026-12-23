@@ -486,6 +486,11 @@ export function inboxStartLockStale(dataDir: string): boolean {
   return pids !== null && pids.length > 0 && !pids.some(isPidAlive);
 }
 
+/** Whether `pid` is still named in the start lock (another start that took a stale lock writes its own). */
+export function holdsInboxStartLock(dataDir: string, pid: number = process.pid): boolean {
+  return (startLockHolders(dataDir) ?? []).includes(pid);
+}
+
 function startLockHolders(dataDir: string): number[] | null {
   try {
     return readFileSync(join(inboxDir(dataDir), INBOX_START_LOCK, START_LOCK_HOLDERS), "utf8").split("\n").map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 0);

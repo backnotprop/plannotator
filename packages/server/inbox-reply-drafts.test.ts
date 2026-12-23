@@ -574,6 +574,7 @@ describe("reply drafts keep long pastes", () => {
     servers.splice(servers.indexOf(server), 1);
     // The Inbox sweeps as it starts.
     const again = await start(dataDir);
+    await again.server.uploadsSwept;
     expect(await textOf(again.server, kept.upload_id)).toEqual({ status: 200, body: { text: LOG } });
     expect((await textOf(again.server, loose.upload_id)).status).toBe(404);
     expect(again.server.store.replyDraft(thread_id)?.files?.map((f) => f.upload_id)).toEqual([kept.upload_id]);
@@ -835,6 +836,7 @@ describe("reply drafts keep every attached file", () => {
     servers.splice(servers.indexOf(server), 1);
     // The Inbox sweeps as it starts: the draft's file is still there.
     let again = await start(dataDir);
+    await again.server.uploadsSwept;
     expect(pending(again.server, kept.upload_id)).toBe(true);
     expect(ids(again.server.store.replyDraft(thread_id))).toEqual([kept.upload_id]);
 
@@ -850,6 +852,7 @@ describe("reply drafts keep every attached file", () => {
     again.server.stop();
     servers.splice(servers.indexOf(again.server), 1);
     again = await start(dataDir);
+    await again.server.uploadsSwept;
     expect(pending(again.server, kept.upload_id)).toBe(false);
     expect(pending(again.server, twin.upload_id)).toBe(false);
     const sentFile = again.server.store.thread(thread_id)!.messages.at(-1)!.attachments![0]!;

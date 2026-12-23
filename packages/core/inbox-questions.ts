@@ -536,7 +536,7 @@ export function toInboxQuestion(record: InboxQuestionRecord, threadResolved: boo
     picked_at: record.picked_at,
     sent_reply_id: record.sent_reply_id,
     message_id: record.message_id,
-    superseded_by: record.superseded_by ? { message_id: record.superseded_by.message_id, key: record.superseded_by.key ?? null } : null,
+    superseded_by: record.superseded_by ? { message_id: record.superseded_by.message_id, key: record.superseded_by.key ?? null, ...(record.superseded_by.reason ? { reason: record.superseded_by.reason } : {}) } : null,
     set_aside_at: record.set_aside?.at ?? null,
     ...(record.answered_in_reply ? { answered_in_reply: { ...record.answered_in_reply } } : {}),
     ...wireContract(record.parsed),
@@ -663,6 +663,19 @@ export function inboxQuestionWaitsForList(q: Pick<InboxQuestion, "state" | "kind
  */
 export function inboxQuestionWaitsOnPerson(q: Pick<InboxQuestion, "state" | "kind" | "orphaned">): boolean {
   return inboxQuestionWaitsForList(q) && readInboxQuestionKind(q.kind) !== "unknown";
+}
+
+/**
+ * Skipped on its card with no reply, so its agent has not been told: it waits on nobody, and its card stays usable (a
+ * note, a pick or Unskip opens it again as a draft). A Stopped one goes to its agent at once, so it never is.
+ */
+export function inboxSkipUntold(q: Pick<InboxQuestion, "state" | "answer" | "sent_reply_id" | "stopped">): boolean {
+  return q.state === "sent" && !!q.answer?.skipped && !q.sent_reply_id && !q.stopped;
+}
+
+/** Whether its card still takes an answer: open, in the draft, or skipped with its agent not told. */
+export function inboxStillAnswerable(q: Pick<InboxQuestion, "state" | "answer" | "sent_reply_id" | "stopped">): boolean {
+  return q.state === "open" || q.state === "picked" || inboxSkipUntold(q);
 }
 
 /**

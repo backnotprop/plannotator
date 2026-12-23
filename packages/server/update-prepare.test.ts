@@ -23,6 +23,7 @@ import tls from "node:tls";
 import { EMSIGN_ECC_G3_PEM } from "../../scripts/check-bun-runtime-trust";
 import { makeSelfSignedTls, type SelfSignedTls } from "../../tests/helpers/self-signed-tls";
 import { autoUpdatePaths, installerCommand } from "./auto-update";
+import { readStaged, readStageFailure, runUpdateStageCommand, stageDue, stagedRoot, sweepStaged } from "./update-stage";
 import {
   UPDATE_CHECKSUM_MISMATCH,
   UPDATE_PREPARE_FAILED,
@@ -265,6 +266,9 @@ interface Release {
   script: string;
   /** The .sha256 body per asset name; absent = 404. */
   sums: Record<string, string>;
+  /** The plain binary served to Plannotator's own fetch (the background stage); absent = 404. `stall`: half of it, then silence. */
+  binary?: string;
+  stall?: boolean;
 }
 
 function serve(release: Release) {
@@ -278,6 +282,11 @@ function serve(release: Release) {
       if (path === "/install.sh") return new Response(release.script);
       const m = /^\/dl\/v\d+\.\d+\.\d+\/(.+)\.sha256$/.exec(path);
       if (m && release.sums[m[1]!] !== undefined) return new Response(release.sums[m[1]!]);
+      if (release.binary !== undefined && /^\/dl\/v\d+\.\d+\.\d+\/plannotator-[a-z]+-(arm64|x64)$/.test(path)) {
+        if (!release.stall) return new Response(release.binary);
+        const half = release.binary.slice(0, Math.ceil(release.binary.length / 2));
+        return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(half)) }));
+      }
       return new Response("not found", { status: 404 });
     },
   });
@@ -894,4 +903,126 @@ test("release.yml publishes a .sha256 for every name update-prepare asks for", (
   // Uploaded with the binaries, and every artifact goes into the release.
   expect(workflow).toMatch(/name: binaries\n\s+path: \|\n\s+plannotator-\*\n/);
   expect(workflow).toContain("files: artifacts/*\n");
+});
+
+// ─────────────── Background staging (update-stage.ts) through the same wrapper ───────────────
+
+describe.skipIf(process.platform === "win32")("a release staged in the background", () => {
+  const GOOD = "#!/bin/sh\necho plannotator 1.2.3\n";
+  const stage = (box: Box, port: number, extra: Partial<Parameters<typeof runUpdateStageCommand>[1]> = {}) =>
+    runUpdateStageCommand(["1.2.3"], { platform: process.platform, dataDir: box.data, env: wrapperEnv(box, port).env, ...extra });
+  const leftovers = (box: Box) => {
+    try {
+      return readdirSync(stagedRoot(box.data)).filter((n) => n.startsWith("."));
+    } catch {
+      return [];
+    }
+  };
+  const binaryFetchedByCurl = (box: Box) => existsSync(box.curlLog) && /\/dl\/v1\.2\.3\/plannotator-[a-z]+-(arm64|x64)(\s|$)/m.test(readFileSync(box.curlLog, "utf-8"));
+
+  test("is installed through the real install.sh with no download, then removed", async () => {
+    const box = sandbox(GOOD);
+    const { server } = serve({ script: readFileSync(INSTALL_SH, "utf-8"), sums: pins(sha(GOOD), sha(GOOD)), binary: GOOD });
+    try {
+      expect(await stage(box, server.port!)).toBe(0);
+      expect(readStaged(box.data, "1.2.3")?.manifest.sha256).toBe(sha(GOOD));
+      const r = await runWrapper(box, server.port!);
+      expect(r.result).toEqual({ version: "v1.2.3", exitCode: 0 });
+      expect(r.out).toContain("downloaded in the background");
+      expect(readFileSync(box.installed, "utf-8")).toBe(GOOD);
+      expect(binaryFetchedByCurl(box)).toBe(false);
+      expect(readStaged(box.data)).toBeNull();
+      expect(leftovers(box)).toEqual([]);
+      expect(r.lockHeld).toBe(false);
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
+
+  test("a download that doesn't match the pin is never staged; Update now still installs the genuine release", async () => {
+    const box = sandbox(GOOD);
+    const { server } = serve({ script: readFileSync(INSTALL_SH, "utf-8"), sums: pins(sha(GOOD), sha(GOOD)), binary: "#!/bin/sh\necho plannotator 1.2.3 # tampered\n" });
+    try {
+      expect(await stage(box, server.port!)).toBe(1);
+      expect(readStaged(box.data)).toBeNull();
+      expect(readStageFailure(box.data)).toMatchObject({ version: "1.2.3", attempts: 1 });
+      expect(stageDue(box.data, "1.2.3")).toBe(false);
+      expect(stageDue(box.data, "1.2.4")).toBe(true);
+      expect(leftovers(box)).toEqual([]);
+      const r = await runWrapper(box, server.port!);
+      expect(r.result?.exitCode).toBe(0);
+      expect(readFileSync(box.installed, "utf-8")).toBe(GOOD);
+      expect(binaryFetchedByCurl(box)).toBe(true);
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
+
+  test("a staged binary changed on disk afterwards is not installed: install.sh downloads the release", async () => {
+    const box = sandbox(GOOD);
+    const { server } = serve({ script: readFileSync(INSTALL_SH, "utf-8"), sums: pins(sha(GOOD), sha(GOOD)), binary: GOOD });
+    try {
+      expect(await stage(box, server.port!)).toBe(0);
+      const file = join(readStaged(box.data)!.dir, "plannotator");
+      writeFileSync(file, GOOD.replace("1.2.3", "9.9.9"));
+      const r = await runWrapper(box, server.port!);
+      expect(r.result?.exitCode).toBe(0);
+      expect(r.out).toContain("doesn't match its checksum; downloading it again");
+      expect(readFileSync(box.installed, "utf-8")).toBe(GOOD);
+      expect(leftovers(box)).toEqual([]);
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
+
+  test("a stalled download leaves no stage and no partial folder", async () => {
+    const box = sandbox(GOOD);
+    const { server } = serve({ script: SCRIPT_HEAD, sums: pins(sha(GOOD), sha(GOOD)), binary: GOOD, stall: true });
+    try {
+      expect(await stage(box, server.port!, { stallMs: 300 })).toBe(1);
+      expect(readStaged(box.data)).toBeNull();
+      expect(readStageFailure(box.data)?.error).toContain("stalled");
+      expect(leftovers(box)).toEqual([]);
+    } finally {
+      server.stop(true);
+    }
+  }, 30_000);
+
+  test("a binary that does not start as that version is never staged", async () => {
+    const box = sandbox(GOOD);
+    const broken = "#!/bin/sh\nexit 3\n";
+    const { server } = serve({ script: SCRIPT_HEAD, sums: pins(sha(broken), sha(broken)), binary: broken });
+    try {
+      expect(await stage(box, server.port!)).toBe(1);
+      expect(readStaged(box.data)).toBeNull();
+      expect(readStageFailure(box.data)?.error).toContain("--version");
+    } finally {
+      server.stop(true);
+    }
+  }, 30_000);
+
+  test("one stager at a time; a dead stager's lock and leftovers recover by themselves; a newer release replaces the stage", async () => {
+    const box = sandbox(GOOD);
+    const { server } = serve({ script: SCRIPT_HEAD, sums: pins(sha(GOOD), sha(GOOD)), binary: GOOD });
+    try {
+      const rootDir = stagedRoot(box.data);
+      mkdirSync(rootDir, { recursive: true });
+      // A live holder (this process): the second stager does nothing.
+      writeFileSync(join(rootDir, ".lock"), `${process.pid}\n`);
+      expect(await stage(box, server.port!)).toBe(0);
+      expect(readStaged(box.data)).toBeNull();
+      // A holder that died, and its partial folder: taken over and swept.
+      writeFileSync(join(rootDir, ".lock"), "999999\n");
+      mkdirSync(join(rootDir, ".partial-999999-abc"));
+      mkdirSync(join(rootDir, "1.2.2"));
+      expect(await stage(box, server.port!)).toBe(0);
+      expect(readStaged(box.data, "1.2.3")).not.toBeNull();
+      expect(readdirSync(rootDir).sort()).toEqual(["1.2.3"]);
+      // A newer release known: the 1.2.3 stage goes.
+      sweepStaged(box.data, "1.2.4");
+      expect(readdirSync(rootDir)).toEqual([]);
+    } finally {
+      server.stop(true);
+    }
+  }, 30_000);
 });

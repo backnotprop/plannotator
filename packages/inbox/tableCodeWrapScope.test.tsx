@@ -29,9 +29,10 @@ const hasDom = typeof document !== 'undefined';
 const keepWhole = (() => {
   const css = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const out: string[] = [];
-  for (const m of css.matchAll(/(^|})\s*([^{}@]+)\{([^{}]*)\}/g)) {
-    if (!/word-break:\s*normal/.test(m[3]!)) continue;
-    for (const sel of m[2]!.split(/,(?![^(]*\))/)) if (/\bcode\s*$/.test(sel.trim())) out.push(sel.trim());
+  // The `}` before a rule is looked behind, not taken: taking it hid every second rule of a run of rules.
+  for (const m of css.matchAll(/(?:^|(?<=\}))\s*([^{}@]+)\{([^{}]*)\}/g)) {
+    if (!/word-break:\s*normal/.test(m[2]!)) continue;
+    for (const sel of m[1]!.split(/,(?![^(]*\))/)) if (/\bcode\s*$/.test(sel.trim())) out.push(sel.trim());
   }
   return out;
 })();

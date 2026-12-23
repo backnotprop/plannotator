@@ -1,0 +1,6 @@
+/* The Connect agent pill (parts/ConnectAgentPill.tsx) narrower than its content, as in the 200 px sidebar: its words stay
+   whole and the marks never overlap. The marks keep their 3 px gaps; the last ones wrap to a second line the pill clips,
+   4 to 3 to 2, and what is shown is centred in the room left. Uncramped the row is 73 px, as before. */
+.pn-inbox .ib-cpill { overflow: clip; }
+.ib-cpill > .ib-cpill-ags { flex: 0 1 auto; flex-wrap: wrap; align-content: flex-start; justify-content: center; row-gap: 40px; width: calc(4 * var(--ib-mark-16) + 9px); min-width: calc(2 * var(--ib-mark-16) + 3px); height: var(--ib-mark-16); }
+.ib-cpill > .ib-cpill-l { flex: none; }

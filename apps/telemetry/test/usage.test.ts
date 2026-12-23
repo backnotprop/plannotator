@@ -28,6 +28,7 @@ import {
   type UsageGroup,
   type UsageValue,
   USAGE_KEEPING_UP_FACTS,
+  USAGE_EARLIER_FACTS,
   usageFactGroup,
   usageFactValues,
   usageReportBody,
@@ -257,6 +258,7 @@ describe("POST /usage", () => {
       "inbox.person.sends",
       "inbox.person.threads_opened",
       ...USAGE_KEEPING_UP_FACTS.map((f) => f.path),
+      ...USAGE_EARLIER_FACTS.map((f) => f.path),
     ]);
   });
 
@@ -287,7 +289,7 @@ describe("POST /usage", () => {
     // The fixture as it is on disk: every group, version 3, the same bytes a released client posts.
     const v3 = readFileSync(join(import.meta.dir, "fixtures", "usage-report-v3.json"), "utf-8");
     expect(JSON.parse(v3).v).toBe(3);
-    const v4 = report(["inbox"], { "inbox.threads.open": "101-500", "inbox.threads.waiting": "21-100", "inbox.answer_time.under_5m": "2-5", "inbox.messages.ask_nothing": "75-100%", "inbox.answer_hours": "9-12" });
+    const v4 = JSON.stringify(usageReportBody(YESTERDAY, ["inbox"], { "inbox.threads.open": "101-500", "inbox.threads.waiting": "21-100", "inbox.answer_time.under_5m": "2-5", "inbox.messages.ask_nothing": "75-100%", "inbox.answer_hours": "9-12" }, 4));
     expect(JSON.parse(v4).v).toBe(4);
     for (const body of [v3, v4]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
     expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(2);
@@ -309,7 +311,7 @@ describe("POST /usage", () => {
 
   test("version 4: an unknown key, a value outside a fact's own list, a raw number, a share as a number, or a keeping-up fact in a version-3 report is refused before any write", async () => {
     const { db, calls } = fakeDb();
-    const good = JSON.parse(report(["inbox"]));
+    const good = usageReportBody(YESTERDAY, ["inbox"], {}, 4) as Record<string, any>;
     expect(good.v).toBe(4);
     const bad = [
       { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, stale: "1-5" } } },
@@ -329,6 +331,30 @@ describe("POST /usage", () => {
     ];
     for (const b of bad) expect({ b, status: (await handleRequest(post(JSON.stringify(b)), { DB: db }, NOW)).status }).toEqual({ b, status: 400 });
     expect(calls).toEqual([]);
+  });
+
+  test("version 5: a version-4 report as released clients send it still counts; a thread's earlier messages count, each value its own row; a share as a number, a value from another list, or an earlier fact in a version-4 report is refused", async () => {
+    const { db, calls, usage } = fakeDb();
+    const v4 = readFileSync(join(import.meta.dir, "fixtures", "usage-report-v4.json"), "utf-8");
+    expect(JSON.parse(v4).v).toBe(4);
+    const v5 = report(["inbox"], { "inbox.earlier.opens": "21+", "inbox.earlier.row_opened": "1", "inbox.earlier.opens_looked_back": "1", "inbox.earlier.looked_back_share": "0-5%" });
+    expect(JSON.parse(v5).v).toBe(5);
+    for (const body of [v4, v5]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    const rows = (fact: string) => [...usage.values()].filter((r) => r.fact === fact).map((r) => [r.value, r.n]);
+    expect(rows("inbox.earlier.opens")).toEqual([["21+", 1]]);
+    expect(rows("inbox.earlier.show_pressed")).toEqual([["0", 1]]);
+    expect(rows("inbox.earlier.looked_back_share")).toEqual([["0-5%", 1]]);
+    const written = calls.length;
+    const good = JSON.parse(v5);
+    const bad = [
+      { ...good, inbox: { ...good.inbox, earlier: { ...good.inbox.earlier, looked_back_share: 3 } } },
+      { ...good, inbox: { ...good.inbox, earlier: { ...good.inbox.earlier, looked_back_share: "0-25%" } } },
+      { ...good, inbox: { ...good.inbox, earlier: { ...good.inbox.earlier, opens: "21-100" } } },
+      { ...good, inbox: { ...good.inbox, earlier: { ...good.inbox.earlier, thread: "1" } } },
+      { ...JSON.parse(v4), inbox: { ...JSON.parse(v4).inbox, earlier: good.inbox.earlier } },
+    ];
+    for (const b of bad) expect({ b, status: (await handleRequest(post(JSON.stringify(b)), { DB: db }, NOW)).status }).toEqual({ b, status: 400 });
+    expect(calls.length).toBe(written);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

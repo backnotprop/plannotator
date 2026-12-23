@@ -21,13 +21,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -265,11 +264,11 @@ test.skipIf(!hasDom)('one session asked twice: a pick made and taken back before
   const card = el.querySelector('fieldset[data-question-key]') as HTMLElement;
   act(() => (card.querySelector('[data-question-option] input') as HTMLInputElement).click());
   await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'picked', 'the pick saved');
-  // Skip on the card (it closes at once, untold), then its Undo: the question is open again with no answer.
+  // Skip on the card (counted at once, its agent not told), then Unskip: the question is open again with no answer.
   act(() => button(card, 'Skip').click());
   await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the skip saved');
   await settle();
-  act(() => button(el.querySelector('fieldset[data-question-key]')!, 'Undo').click());
+  act(() => button(el.querySelector('fieldset[data-question-key]')!, 'Unskip').click());
   await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'open', 'the pick taken back');
   await settle();
   act(() => button(el, 'Reply').click());

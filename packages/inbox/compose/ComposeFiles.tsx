@@ -1008,6 +1008,7 @@ export function ComposeFileTiles({ files, onRemove, onPutBack }: { files: readon
           data-compose-file={file.state}
           data-compose-file-name={file.name}
           data-compose-file-reuse={file.reuse ? '' : undefined}
+          data-compose-file-picture={file.preview && file.state !== 'refused' ? '' : undefined}
         >
           {file.preview ? (
             <span className="ib-fi ib-thumb">

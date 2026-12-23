@@ -82,8 +82,8 @@ async function toRows(phone: boolean): Promise<Record<string, { shown: string; n
   await until(() => rows().length === 3, 'the running rows');
   const out: Record<string, { shown: string; name: string }> = {};
   for (const row of rows()) {
-    // The computer: the cell after the agent and project ("· working"); the phone: the detail's last part.
-    const shown = phone ? row.querySelector('.ib-sheet-d')!.textContent!.split(' · ').slice(2).join(' · ') : row.querySelector('.ib-cp-os')!.textContent!.replace(/^· /, '');
+    // The computer: the cell after the agent and project ("working"); the phone: the detail's last part.
+    const shown = phone ? row.querySelector('.ib-sheet-d')!.textContent!.split(' · ').slice(2).join(' · ') : row.querySelector('.ib-cp-os')!.textContent!;
     out[row.getAttribute('data-compose-session')!] = { shown, name: row.getAttribute('aria-label')! };
   }
   act(() => root?.unmount());

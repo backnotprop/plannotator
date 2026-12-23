@@ -2,12 +2,14 @@
  * `plannotator inbox threads …`: every thread action the window's menus have, by command (the command table's second
  * noun; the runner is run.ts). A thread is named by its id or the name the window shows, on this computer or a linked
  * one (`<name> on <computer>`, or --computer); a linked computer's goes through the window's own forward, and waits in
- * the outbox while that computer is away, as the window's press does.
+ * the outbox while that computer is asleep, as the window's press does.
  */
 
 import { inboxRowArchived } from "@plannotator/core/inbox-list";
-import { checkInboxThreadName, type InboxListRow } from "@plannotator/core/inbox-types";
-import { type Command, type Computer, type Ctx, type Kind, namesAgent, type Parsed, refuse, shellWord } from "./commands";
+import { checkInboxThreadName, INBOX_PRIORITY_URGENCIES, type InboxListRow, type InboxPriorityItemInput, type InboxRankedThread } from "@plannotator/core/inbox-types";
+import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { INBOX_PRIORITY_NOT_YOURS, priorityLeavesOut, wholePriorityItem } from "@plannotator/shared/inbox/priority";
+import { type Command, type Computer, type Ctx, type Kind, localTime, namesAgent, type Parsed, plainName, refuse, shellWord, updateWords } from "./commands";
 
 /** A thread as the window's list carries it, with its tags by name and its computer. */
 export interface ThreadRef {
@@ -28,14 +30,17 @@ export interface ThreadShape {
   priority: boolean;
   snoozed_until: string | null;
   tags: string[];
+  /** Questions still open (not picked, not action items), action items still open, and questions the person picked and has not sent. */
   questions: number;
+  action_items: number;
+  picked: number;
   messages: number;
   last_activity: string;
   computer: string | null;
 }
 
 const nameOf = (row: InboxListRow) => row.thread_name || row.subject || row.thread_id;
-const labelOf = ({ row, computer }: ThreadRef) => (computer.self || !computer.name ? nameOf(row) : `${nameOf(row)} on ${computer.name}`);
+const labelOf = ({ row, computer }: ThreadRef) => plainName(computer.self || !computer.name ? nameOf(row) : `${nameOf(row)} on ${computer.name}`);
 const snoozedUntil = (row: InboxListRow) => (row.snoozed && Date.parse(row.snoozed.until) > Date.now() ? row.snoozed.until : null);
 const stateOf = (row: InboxListRow) => (inboxRowArchived(row) ? "archived" : snoozedUntil(row) ? "snoozed" : row.section);
 
@@ -51,7 +56,9 @@ export function threadShape(ref: ThreadRef): ThreadShape {
     priority: !!row.priority,
     snoozed_until: snoozedUntil(row),
     tags: ref.tags,
-    questions: row.questions?.open ?? 0,
+    questions: (row.questions?.open ?? 0) - (row.questions?.actions ?? 0),
+    action_items: row.questions?.actions ?? 0,
+    picked: row.questions?.picked ?? 0,
     messages: row.message_count,
     last_activity: row.last_at,
     computer: ref.computer.name,
@@ -61,11 +68,47 @@ export function threadShape(ref: ThreadRef): ThreadShape {
 /** One line of a list, under 160 characters: id, name, where, state and its marks. */
 function lineOf(ref: ThreadRef): string {
   const t = threadShape(ref);
-  const marks = [t.unread ? "unread" : "", t.pinned ? "pinned" : "", t.priority ? "priority" : "", t.questions ? `${t.questions} open ${t.questions === 1 ? "question" : "questions"}` : "", ...t.tags.map((tag) => `#${tag}`)].filter(Boolean);
-  const where = `${t.project}${ref.computer.self || !ref.computer.name ? "" : ` · ${ref.computer.name}`}`;
-  const name = t.name.length > 60 ? `${t.name.slice(0, 59)}…` : t.name;
+  const marks = [t.unread ? "unread" : "", t.pinned ? "pinned" : "", t.priority ? "priority" : "", t.questions ? `${t.questions} open ${t.questions === 1 ? "question" : "questions"}` : "", t.action_items ? `${t.action_items} open action ${t.action_items === 1 ? "item" : "items"}` : "", t.picked ? `${t.picked} picked, not sent` : "", ...t.tags.map((tag) => `#${plainName(tag)}`)].filter(Boolean);
+  const where = plainName(`${t.project}${ref.computer.self || !ref.computer.name ? "" : ` · ${ref.computer.name}`}`);
+  const name = plainName(t.name.length > 60 ? `${t.name.slice(0, 59)}…` : t.name);
   return `${t.id}  ${name}  (${where})  ${t.state}${marks.length ? `  ${marks.join(", ")}` : ""}`.slice(0, 159);
 }
+
+/** A message as the thread's read carries it: only what show prints is read from it. */
+interface ShownMessage {
+  id?: string;
+  body?: string;
+  created_at?: string;
+  author?: { kind?: string; host?: string | null; session?: string | null; name?: string | null };
+  attachments?: { name?: string }[];
+}
+
+/** Who wrote it, from the stored kind only: an agent's line always says agent, with its host and session, whatever it named itself. */
+const whoOf = (m: ShownMessage) => {
+  const a = m.author;
+  if (a?.kind === "person") return "the person";
+  const where = [a?.host ?? "unknown host", a?.session ? `session ${a.session}` : ""].filter(Boolean).join(", ");
+  return plainName(`agent${a?.name ? ` "${a.name}"` : ""} (${where})`);
+};
+const filesOf = (m: ShownMessage) => (m.attachments ?? []).flatMap((f) => (typeof f.name === "string" ? [f.name] : []));
+
+/** A message whole, as show --all and --expand print it: its id, time and who, its words, and its files by name. */
+function wholeOf(m: ShownMessage): string {
+  const files = filesOf(m);
+  // Every line of the words sits behind a gutter, so no message can print a line that reads as another's header:
+  // who wrote it is the stored author's, said only in the header.
+  const words = (m.body ?? "").trimEnd().split("\n").map((l) => `  │ ${l}`).join("\n");
+  return `── ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}\n${words}\n${files.length ? `  Files: ${files.map(plainName).join(", ")}\n` : ""}`;
+}
+
+/** A message in --json: its whole words (the person's sent comments are in their reply), and its files by name. */
+const messageJson = (m: ShownMessage) => ({
+  id: m.id ?? null,
+  created_at: m.created_at ?? null,
+  author: { kind: m.author?.kind === "person" ? "person" : "agent", host: m.author?.host ?? null, session: m.author?.session ?? null, name: m.author?.kind === "person" ? null : (m.author?.name ?? null) },
+  body: m.body ?? "",
+  files: filesOf(m),
+});
 
 /** The command for a thread, by id; a linked computer's needs no flag, its id finds it. */
 const line = (ctx: Ctx<ThreadRef>, words: string) => `${ctx.self} inbox threads ${words}`;
@@ -139,15 +182,74 @@ function change(
 
 const id = (ref: ThreadRef) => ref.row.thread_id;
 
+const PRIORITY = change(
+  "priority",
+  "threads/:id/priority",
+  "Add a thread to Priority, or take it out with off.",
+  "priority msg_01JZ… on",
+  (a) => ({ priority: a.words[0] !== "off" }),
+  (ref, a) => (a.words[0] === "off" ? `Took ${labelOf(ref)} out of Priority.` : `Added ${labelOf(ref)} to Priority.`),
+  (ref, a, ctx) => line(ctx, `priority ${id(ref)} ${a.words[0] === "off" ? "on" : "off"}`),
+  (_t, a) => ({ priority: a.words[0] !== "off" }),
+  (ref, a) => (a.words[0] === "off" ? (ref.row.priority ? null : `${labelOf(ref)} is not in Priority.`) : ref.row.priority ? `${labelOf(ref)} is already in Priority.` : null),
+  { args: "<thread> [on|off]", words: "rest", check: (a) => (a.words.length > 1 || (a.words[0] !== undefined && a.words[0] !== "on" && a.words[0] !== "off") ? "priority takes on or off." : null) },
+);
+
+/** A thread's item on a linked computer, as this Inbox reads its list now (null: none there). Refused when that computer does not say. */
+async function farItem(ref: ThreadRef, ctx: Ctx<ThreadRef>): Promise<InboxRankedThread | null> {
+  const list = ref.row.snoozed ? null : await ctx.tool("read_thread", { priority_list: true }).catch(() => null);
+  const rows = list && Array.isArray(list.priority) ? (list.priority as InboxRankedThread[]) : null;
+  const item = rows?.find((row) => row.thread_id === id(ref)) ?? null;
+  if (!rows || (!item && Array.isArray(list!.not_read) && list!.not_read.includes(ref.computer.id))) refuse("update_needed", updateWords(ref.computer, ctx.again));
+  return item;
+}
+
+const RANK_FLAGS = ["--why", "--urgency", "--blocks", "--blocked-by"];
+
+/** With the Priority ranking on, an agent's `priority` is its item in the ranking; the person's stays their own mark. */
+export function rankedPriority(plain: Command<ThreadRef>): Command<ThreadRef> {
+  return {
+    ...plain,
+    args: '<thread> [on|off] [--why <words>] [--urgency <u>] [--blocks "<a>; <b>"] [--blocked-by "<a>; <b>"]',
+    flags: RANK_FLAGS,
+    help: `Rank a thread in Priority for what waits on the person there, or take your item back with off. On a thread another agent ranked, what you leave out stays as they wrote it. --urgency: ${INBOX_PRIORITY_URGENCIES.join(", ")}. The person's own Priority is never changed by an agent.`,
+    example: 'priority msg_01JZ… on --why "The release waits on this answer" --urgency high --blocks "release 2.4; docs"',
+    run: async (a, ctx) => {
+      const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
+      const list = (name: string) => (flag(name) ?? "").split(";").map((s) => s.trim()).filter(Boolean);
+      if (!namesAgent(ctx.by) && !RANK_FLAGS.some((name) => a.flags.has(name))) return plain.run(a, ctx);
+      const ref = a.refs[0]!;
+      if (!ref.computer.self && !ref.computer.marks?.includes("priority-items")) refuse("update_needed", updateWords(ref.computer, ctx.again));
+      const off = a.words[0] === "off";
+      const why = flag("--why");
+      const urgency = flag("--urgency");
+      let item: InboxPriorityItemInput = { ...(why ? { why } : {}), ...(urgency ? { urgency: urgency as InboxPriorityItemInput["urgency"] } : {}), ...(flag("--blocks") !== null ? { blocks: list("--blocks") } : {}), ...(flag("--blocked-by") !== null ? { blocked_by: list("--blocked-by") } : {}) };
+      if (!ref.computer.self && !ref.computer.marks?.includes("ranking") && (off || priorityLeavesOut(item))) {
+        const was = await farItem(ref, ctx);
+        const owner = was?.by?.session;
+        if (off && owner !== undefined && owner !== ctx.by?.session) refuse("priority_not_yours", INBOX_PRIORITY_NOT_YOURS);
+        item = wholePriorityItem(item, was);
+      }
+      const answer = await ctx.post(ref, { item: true, priority: off ? false : item });
+      return {
+        text: off ? `${answer.had === false ? `You had no item for ${labelOf(ref)} in the Priority list.` : `Took your item for ${labelOf(ref)} out of the Priority list.`}${answer.pinned === true ? " It is still pinned there; only the person can take that out." : ""}\n` : `${labelOf(ref)} is in the Priority list.\n`,
+        json: { thread: threadShape(ref), ranked: !off, ...(answer.pinned === true ? { pinned: true } : {}) },
+        undo: off ? null : line(ctx, `priority ${id(ref)} off`),
+        subject: nameOf(ref.row),
+      };
+    },
+  };
+}
+
 export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "threads",
     verb: "list",
-    args: "[--project <p>] [--state <s>] [--tag <t>] [--text <words>] [--computer <c>] [--archived] [--limit <n> | --all] [--after <n>]",
+    args: "[--project <p>] [--state <s>] [--tag <t>] [--text <words>] [--swarm] [--computer <c>] [--archived] [--limit <n> | --all] [--after <n>]",
     refs: 0,
     flags: ["--project", "--state", "--tag", "--text", "--limit", "--after"],
-    switches: ["--archived", "--all"],
-    help: "The threads by section, as the window lists them: counts, then 20 lines. States: stopped, holding, waiting, tagged, new, sent, quiet, snoozed, archived. --archived adds the archived threads to the others.",
+    switches: ["--archived", "--all", "--swarm"],
+    help: "The threads by section, as the window lists them: counts, then 20 lines. States: stopped, holding, waiting, tagged, new, sent, quiet, snoozed, archived. --archived adds the archived threads to the others. --swarm keeps only the threads that have a swarm.",
     example: "list --state waiting --project api",
     run: async (a, ctx) => {
       const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
@@ -159,6 +261,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
         .filter((ref) => !state || stateOf(ref.row) === state)
         .filter((ref) => !tag || ref.tags.some((t) => t.toLowerCase() === tag))
         .filter((ref) => !text || `${nameOf(ref.row)} ${ref.row.subject ?? ""}`.toLowerCase().includes(text))
+        .filter((ref) => !a.flags.has("--swarm") || ref.row.swarm === true)
         // The window's sections in its order, each in the order the window lists it (a pin does not move a thread there).
         .sort((x, y) => ORDER.indexOf(stateOf(x.row)) - ORDER.indexOf(stateOf(y.row)));
       const after = Number(flag("--after") ?? 0) || 0;
@@ -176,23 +279,48 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "threads",
     verb: "show",
-    args: "<thread> [--json]",
+    args: "<thread> [--all | --limit <n> [--after <n>]] [--expand <message id>]",
     refs: 1,
-    help: "One thread: its state, its agents and its latest messages.",
-    example: "show msg_01JZ…",
+    flags: ["--expand", "--limit", "--after"],
+    switches: ["--all"],
+    help: "One thread: its state, its agents and its latest messages, each cut to one line. --all prints every message whole, oldest first (--limit and --after page them, 20 at a time); --expand <message id> prints one whole. Reading marks nothing read. The person's sent comments are in their reply; what they have not sent never shows.",
+    example: "show msg_01JZ… --all",
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       const t = threadShape(ref);
       const read = (await ctx.get(ref, "threads/:id"))?.thread as { messages?: unknown } | undefined;
-      const messages = (Array.isArray(read?.messages) ? read.messages : []) as { id?: string; body?: string; created_at?: string; author?: { kind?: string; host?: string | null; session?: string | null; name?: string | null } }[];
+      // A reply the person took back is theirs again, as a draft is: never shown.
+      const messages = ((Array.isArray(read?.messages) ? read.messages : []) as (ShownMessage & { taken_back_at?: string | null })[]).filter((m) => !m.taken_back_at);
+      const expand = a.flags.get("--expand");
+      if (typeof expand === "string") {
+        const m = messages.find((x) => x.id === expand) ?? refuse("message_not_found", `${labelOf(ref)} has no message ${plainName(expand)}: each message's id starts its line in '${ctx.self} inbox threads show ${ref.row.thread_id}'.`, "message");
+        return { text: wholeOf(m), json: { message: messageJson(m) } };
+      }
       const agents = [...new Map(messages.flatMap((m) => (m.author?.kind === "agent" && m.author.session ? [[m.author.session, `${m.author.name || m.author.host || "agent"} (${m.author.session})`] as const] : []))).values()];
-      const latest = messages.slice(-3).map((m) => `  ${m.created_at ?? ""}  ${m.author?.kind === "person" ? "you" : (m.author?.name ?? m.author?.host ?? "agent")}: ${(m.body ?? "").split("\n").find((l) => l.trim())?.trim().slice(0, 100) ?? ""}`);
-      const lines = [lineOf(ref), `  ${t.messages} ${t.messages === 1 ? "message" : "messages"}, last ${t.last_activity}${t.snoozed_until ? `, snoozed until ${t.snoozed_until}` : ""}`];
-      if (agents.length) lines.push(`  Agents: ${agents.join(", ")}`);
-      if (latest.length) lines.push("  Latest:", ...latest);
+      const flag = (name: string) => (typeof a.flags.get(name) === "string" ? Number(a.flags.get(name)) : null);
+      const paged = a.flags.has("--all") || a.flags.has("--limit") || a.flags.has("--after");
+      const after = Math.max(0, flag("--after") ?? 0) || 0;
+      const limit = a.flags.has("--all") ? messages.length : Math.max(1, flag("--limit") ?? PAGE) || PAGE;
+      const shown = paged ? messages.slice(after, after + limit) : messages.slice(-3);
+      const next = paged && after + limit < messages.length ? after + limit : null;
+      const lines = [lineOf(ref), `  ${t.messages} ${t.messages === 1 ? "message" : "messages"}, last ${localTime(t.last_activity)}${t.snoozed_until ? `, snoozed until ${localTime(t.snoozed_until)}` : ""}`];
+      if (agents.length) lines.push(`  Agents: ${plainName(agents.join(", "))}`);
+      if (paged) {
+        lines.push("", ...shown.map(wholeOf));
+        if (next !== null) lines.push(`${messages.length - next} more: --after ${next}`);
+      } else if (shown.length) {
+        lines.push("  Latest (every message whole: --all):");
+        for (const m of shown) {
+          const body = (m.body ?? "").trim();
+          const first = body.split("\n").find((l) => l.trim())?.trim() ?? "";
+          const cut = first.length > 100 || body !== first;
+          lines.push(`  ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}: ${first.slice(0, 100)}${cut ? `… (whole: --expand ${m.id})` : ""}`);
+        }
+      }
       // Who named it, as the thread keeps it: an agent's rename by command is that agent's.
       const named = (messages[0] as { named_by?: { kind?: string; host?: string | null; session?: string | null } } | undefined)?.named_by;
-      return { text: `${lines.join("\n")}\n`, json: { thread: { ...t, agents: agents, ...(named?.kind ? { named_by: { kind: named.kind, host: named.host ?? null, session: named.session ?? null } } : {}) } } };
+      const thread = { ...t, agents, ...(named?.kind ? { named_by: { kind: named.kind, host: named.host ?? null, session: named.session ?? null } } : {}) };
+      return { text: `${lines.join("\n").trimEnd()}\n`, json: { thread, messages: shown.map(messageJson), total: messages.length, next } };
     },
   },
   {
@@ -209,7 +337,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
       const ref = a.refs[0]!;
       const name = a.words.join(" ");
       // An agent's rename is recorded as that agent's, as `rename_thread` does; the person's at a terminal as theirs.
-      // `was`: the name it had here, so one given there since (a rename held for an away computer) is not written over.
+      // `was`: the name it had here, so one given there since (a rename held for an asleep computer) is not written over.
       const by = ctx.by ?? {};
       const agent = namesAgent(ctx.by) ? { agent: { session: typeof by.session === "string" ? by.session : null, host: typeof by.host === "string" ? by.host : null } } : {};
       const answer = await ctx.post(ref, { name, was: ref.row.thread_name ?? null, ...agent });
@@ -245,10 +373,10 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   change(
     "read",
     "threads/:id/read",
-    "Mark read: it leaves the top for Quiet. Its questions stay open for the person. --undo moves it back.",
+    "Mark read. Its questions stay open for the person. --undo marks it unread again.",
     "read msg_01JZ…",
     () => ({}),
-    (ref, a) => (a.flags.has("--undo") ? `Moved ${labelOf(ref)} back.` : `Marked ${labelOf(ref)} read.`),
+    (ref, a) => (a.flags.has("--undo") ? `Marked ${labelOf(ref)} unread.` : `Marked ${labelOf(ref)} read.`),
     (ref, a, ctx) => (a.flags.has("--undo") ? line(ctx, `read ${id(ref)}`) : line(ctx, `read ${id(ref)} --undo`)),
     (_t, a) => ({ unread: a.flags.has("--undo") }),
     (ref, a) => (a.flags.has("--undo") ? (ref.row.read_at ? null : `${labelOf(ref)} is not marked read.`) : ref.row.read_at ? `${labelOf(ref)} is already marked read.` : null),
@@ -294,7 +422,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     `Snooze a thread until a time: ${SNOOZE_WHEN}. It comes back then.`,
     "snooze msg_01JZ… 2h",
     (a) => ({ until: untilOf(a.words.join(" ")) }),
-    (ref, a) => `Snoozed ${labelOf(ref)} until ${untilOf(a.words.join(" "))}.`,
+    (ref, a) => `Snoozed ${labelOf(ref)} until ${localTime(untilOf(a.words.join(" ")))}.`,
     (ref, _a, ctx) => (snoozedUntil(ref.row) ? line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`) : line(ctx, `unsnooze ${id(ref)}`)),
     (_t, a) => ({ snoozed_until: untilOf(a.words.join(" ")), state: "snoozed" }),
     () => null,
@@ -311,18 +439,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     (t) => ({ snoozed_until: null, state: t.state === "snoozed" ? "quiet" : t.state }),
     (ref) => (snoozedUntil(ref.row) ? null : `${labelOf(ref)} is not snoozed.`),
   ),
-  change(
-    "priority",
-    "threads/:id/priority",
-    "Add a thread to Priority, or take it out with off.",
-    "priority msg_01JZ… on",
-    (a) => ({ priority: a.words[0] !== "off" }),
-    (ref, a) => (a.words[0] === "off" ? `Took ${labelOf(ref)} out of Priority.` : `Added ${labelOf(ref)} to Priority.`),
-    (ref, a, ctx) => line(ctx, `priority ${id(ref)} ${a.words[0] === "off" ? "on" : "off"}`),
-    (_t, a) => ({ priority: a.words[0] !== "off" }),
-    (ref, a) => (a.words[0] === "off" ? (ref.row.priority ? null : `${labelOf(ref)} is not in Priority.`) : ref.row.priority ? `${labelOf(ref)} is already in Priority.` : null),
-    { args: "<thread> [on|off]", words: "rest", check: (a) => (a.words.length > 1 || (a.words[0] !== undefined && a.words[0] !== "on" && a.words[0] !== "off") ? "priority takes on or off." : null) },
-  ),
+  resolveExperimental(loadConfig({ quiet: true }), "priority-ranking") ? rankedPriority(PRIORITY) : PRIORITY,
   change(
     "tag",
     "threads/:id/tags",

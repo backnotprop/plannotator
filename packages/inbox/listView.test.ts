@@ -166,19 +166,11 @@ describe('the remembered choice', () => {
     resetListViewForTests();
   });
 
-  test('an untouched browser is Grouped and carries no cookie', () => {
-    expect(readListView()).toBe('grouped');
-    expect(stored.size).toBe(0);
-  });
-
-  test('List is remembered for the next load; Grouped leaves no cookie behind; only "list" counts', () => {
-    writeListView('list');
-    expect(stored.get(LIST_VIEW_COOKIE)).toBe('list');
+  test('an untouched browser is Simple list and carries no cookie; one that kept Smart groups reads as Simple list', () => {
     expect(readListView()).toBe('list');
-    writeListView('grouped');
-    expect(stored.has(LIST_VIEW_COOKIE)).toBe(false);
-    stored.set(LIST_VIEW_COOKIE, 'List');
-    expect(readListView()).toBe('grouped');
+    expect(stored.size).toBe(0);
+    stored.set(LIST_VIEW_COOKIE, 'grouped');
+    expect(readListView()).toBe('list');
   });
 
   test('Agents is remembered for the next load as List is', () => {

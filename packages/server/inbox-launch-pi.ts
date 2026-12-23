@@ -53,7 +53,6 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import { dirname, join, resolve } from "node:path";
 import type { InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
-import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { piSessionClaimFileOf, readPiSessionClaims, type PiSessionClaim } from "@plannotator/shared/inbox/pi-session-claim";
 import { agentVersionRun, createAgentEnvironmentFor } from "./inbox-agents";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
@@ -62,7 +61,12 @@ import { launchChoiceArgs, parsePiChoices, type InboxLaunchChoices } from "@plan
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchHostPermissions, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { powerShellInFolder, powerShellLiteral, powerShellOnceEnded, powerShellQuote } from "./inbox-launch-windows";
+import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
+import { listWindowsPiProcesses, windowsPiSessionProcesses } from "./inbox-launch-windows-processes";
+import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
+import { RESTART_WORDS } from "./inbox-coordinator-stop";
+import { launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchHostPermissions, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 export const PI = "pi" as const;
 export const PI_NAME = "Pi";
@@ -280,7 +284,13 @@ function shNeutral(command: string): string {
 }
 
 /** What Copy attach command copies: the session, opened in Pi in its folder. */
-export function piAttachCommand(folder: string, session: string, dataDir: string | null = null, flavor: PiLaunchFlavor = PI_FLAVOR): string {
+export function piAttachCommand(folder: string, session: string, dataDir: string | null = null, flavor: PiLaunchFlavor = PI_FLAVOR, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    // An assignment needs a string expression, unlike the arguments of a command.
+    const withDataDir = dataDir ? `$env:PLANNOTATOR_DATA_DIR = ${powerShellLiteral(dataDir)}; ` : "";
+    const command = flavor.terminalArgs(session).map(powerShellQuote).join(" ");
+    return powerShellInFolder(folder, `& { $oldInboxTool = $env:PLANNOTATOR_INBOX_TOOL; $oldDataDir = $env:PLANNOTATOR_DATA_DIR; try { $env:PLANNOTATOR_INBOX_TOOL = '1'; ${withDataDir}${command} } finally { $env:PLANNOTATOR_INBOX_TOOL = $oldInboxTool; $env:PLANNOTATOR_DATA_DIR = $oldDataDir } }`);
+  }
   return shNeutral(`cd ${shellQuote(folder)} && ${piTerminalRun(session, dataDir, flavor)}`);
 }
 
@@ -426,13 +436,13 @@ export function piSessionContinues(file: string, id: string, of: string, dirs: r
     if (!back || seen.has(back.toLowerCase())) return false;
     if (back.toLowerCase() === target) return true;
     seen.add(back.toLowerCase());
-    at = sessionFileOfId(back, dirs);
+    at = piSessionFileOfId(back, dirs);
   }
   return false;
 }
 
 /** The session file of `id` in one of `dirs` (named `<stamp>_<id>.jsonl`), or null. */
-function sessionFileOfId(id: string, dirs: readonly string[]): string | null {
+export function piSessionFileOfId(id: string, dirs: readonly string[]): string | null {
   const end = `_${id.toLowerCase()}.jsonl`;
   for (const dir of dirs) {
     try {
@@ -480,6 +490,10 @@ interface PiProcess {
   full: boolean;
   /** It answered `get_state` (up as its session): an approval prompt from now on may wait on a card (`flavor.cards`). */
   ready?: true;
+  /** When it was spawned (ms): the cut turn's record names the process by its pid and this. */
+  startedAt: number;
+  /** Its next run is the restart pickup's own ("Go on where you left off."). */
+  pickup?: true;
 }
 
 /** A restart under way (`resume`): what cancelled it, if anything, and when it is over. */
@@ -522,10 +536,12 @@ function processListing(ps: string): string | null {
 
 /** How long one process listing answers for every session (it runs only when a session is in question). */
 const LISTING_MS = 1_500;
+const WINDOWS_LISTING_MS = 10_000;
 
 /** Pi (or an agent built on it, `flavor`) as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
 export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number; listsRunMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
   const { name: NAME, bin: BIN } = flavor;
+  const windows = ctx.platform === "win32";
   const handoffMs = options.handoffMs ?? HANDOFF_MS;
   const readyMs = options.readyMs ?? READY_MS;
   const terminalOpenMs = options.terminalOpenMs ?? TERMINAL_OPEN_MS;
@@ -535,12 +551,14 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   /** Its own folder (Pi: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`). */
   const agentDir = () => flavor.agentDir(envOf, ctx.homeDir);
   /** This Inbox's data dir for a Pi it starts or a terminal runs; null when it is the default (Pi finds it alone). */
-  const dataDirArg = () => (resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir);
+  const dataDirArg = launchDataDirArg(ctx);
 
   /** The running (or last) process of each session, by session id. */
   const procs = new Map<string, PiProcess>();
   /** Restarts under way, by session id. */
   const spawning = new Map<string, PiSpawning>();
+  /** Sessions whose turn an earlier Inbox's exit cut short (`turnCut`), as inbox-launch-acp.ts keeps them. */
+  const goOn = new Map<string, AcpTurnRecord & { dir: string }>();
   /** Open in Terminal's hand-offs that still hold, by session id. */
   const handoffs = new Map<string, PiHandoff>();
   /** The last Open in Terminal per session: its command and what it changed, so a Terminal that never opened undoes it. */
@@ -595,11 +613,24 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * shell about to run it), or an RPC Pi an earlier Inbox could not end, by their command line or their
    * extension's claim. `fresh`: list again now. null: ps could not run, so any process may hold the session.
    */
+  type WinRows = Awaited<ReturnType<typeof listWindowsPiProcesses>>;
+  let winList: { at: number; rows: WinRows } | null = null;
+  let winReading: Promise<WinRows> | null = null;
+  const readWindows = () => winReading ??= listWindowsPiProcesses().then((rows) => {
+    winList = { at: Date.now(), rows };
+    if (elsewhere.size > 0) threads?.onChange();
+    return rows;
+  }).finally(() => { winReading = null; });
+  const ownPids = () => [process.pid, ...[...procs.values()].filter((p) => !p.exited).map((p) => p.proc.pid)];
+  const windowsOthersOn = (rows: WinRows, session: string) => rows && windowsPiSessionProcesses(rows, ctx.dataDir, session, ownPids(), readPiSessionClaims(ctx.dataDir), flavor.sessionFlag);
   const othersOn = (session: string, fresh = false): { pid: number; rpc: boolean }[] | null => {
+    if (windows) {
+      if (!winList || Date.now() - winList.at > WINDOWS_LISTING_MS) void readWindows();
+      return windowsOthersOn(winList ? winList.rows : [], session);
+    }
     const text = fresh || !listing || Date.now() - listing.at > LISTING_MS ? list() : listing.text;
     if (text === null) return null;
-    const own = [...procs.values()].filter((p) => !p.exited).map((p) => p.proc.pid);
-    return piSessionProcesses(text, session, own, readPiSessionClaims(ctx.dataDir), flavor.sessionFlag).filter((found) => found.pid !== process.pid);
+    return piSessionProcesses(text, session, ownPids().slice(1), readPiSessionClaims(ctx.dataDir), flavor.sessionFlag).filter((found) => found.pid !== process.pid);
   };
   /**
    * Sessions this Inbox found held by a process of no hand-off of its own (a Terminal's Pi the Inbox
@@ -611,7 +642,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   const lookOnce = () => {
     if (looked) return;
     looked = true;
-    const text = list() ?? "";
+    const text = windows ? "" : list() ?? "";
     // Each process's own session only: never an id inside a thread's name (`--name`, after it on the line).
     for (const line of text.split("\n")) {
       for (const match of inboxCommandBeforeName(line).matchAll(new RegExp(`(?:${flavor.sessionFlag})\\s+'?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`, "gi"))) elsewhere.add(match[1]!.toLowerCase());
@@ -727,6 +758,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     else if (typeof event.toolCallId === "string" && event.type === "tool_execution_end") p.openTools.delete(event.toolCallId);
     else if (event.type === "agent_start" || event.type === "agent_settled") p.openTools.clear();
     if (event.type === "agent_start") {
+      if (!p.busy) markAcpTurn(ctx.launchDir(p.launchId), { ref: p.session, pid: p.proc.pid, startedAt: p.startedAt, ...(p.pickup ? { goOn: true } : {}) });
+      delete p.pickup;
       p.busy = true;
       // A retry or continuation: its own end decides.
       holdError(p, null);
@@ -735,6 +768,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     else if (event.type === "extension_ui_request" && DIALOGS.has(String(event.method))) dialog(p, event);
     // Oh My Pi closed a dialog itself (aborted, timed out): its card goes.
     else if (event.type === "extension_ui_request" && event.method === "cancel" && typeof event.targetId === "string") cards?.cancelled(p, event.targetId);
+    // A run the Inbox's close aborted stays on record: the next Inbox tells the session to go on.
+    const aborted = Array.isArray(event.messages) && (event.messages.at(-1) as { stopReason?: unknown } | undefined)?.stopReason === "aborted";
+    if ((event.type === "agent_end" && event.willRetry !== true && !(p.ending === "close" && aborted)) || (event.type === "agent_settled" && p.ending !== "close")) clearAcpTurn(ctx.launchDir(p.launchId));
     if (event.type === "agent_end" && event.willRetry !== true) {
       const error = piTurnError(event.messages);
       holdError(p, error === undefined ? null : error);
@@ -799,12 +835,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * One process for `session` in the launch's folder; resolves once it answered (or could not). Nothing is spawned
    * once `cancelled()`. `session` null (an agent that picks its own id): a new session, whose id its `get_state` says.
    */
-  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean, withLaunchArgs = true): Promise<SpawnResult> => {
+  const spawnPi = async (launch: InboxLaunchRecord, session: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean, withLaunchArgs = true, first: () => string | null = () => null): Promise<SpawnResult> => {
     const env = piSpawnEnv(login.PATH ? login : (await ctx.environment()).env as LaunchEnv, dataDirArg());
     // A new session of an agent that picks its own id: should Auto Resume open an earlier one, the extension polls
     // nothing as that one before the `new_session` below (apps/pi-extension/inbox.ts `reopened`).
     if (session === null) env.PLANNOTATOR_INBOX_NEW_SESSION = "1";
-    const path = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which(BIN) ?? (await ctx.environment()).which(BIN);
+    const e = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env });
+    const path = e.which(BIN) ?? (await ctx.environment()).which(BIN);
     if (!path) return { ok: false, cancelled: false, missing: true, text: `${BIN} is not on the login PATH.`, output: `${BIN} not found` };
     // The last moment a Stop, Delete or Open in Terminal can keep the process from being made at all.
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
@@ -812,7 +849,8 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(flavor.agent, { model: launch.model, effort: launch.effort }) : []), ...extra];
     let proc: ReturnType<typeof Bun.spawn>;
     try {
-      proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      const cli = windows ? launchCliArgv(argv, ctx.platform, e.which) : argv;
+      proc = Bun.spawn(cli, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: piCause(text), output: text };
@@ -821,11 +859,12 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // Full as its record says: a new session that came up only without its flags is recorded not full (`start`), a
     // resume keeps the record as it is, so its approvals are answered as that record says.
     const full = launch.full_permissions === true && (withLaunchArgs || session !== null);
-    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, openTools: new Set(), ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now(), full };
+    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, openTools: new Set(), ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now(), full, startedAt: Date.now() };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
       p.busy = false;
+      if (p.ending !== "close") clearAcpTurn(ctx.launchDir(launch.id));
       ctx.steps?.turnEnd(p.launchId);
       p.pollsAtExit = ctx.bridge.runStateOf(p.session)?.polls ?? 0;
       noteWritten(launch.id);
@@ -841,6 +880,12 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     });
     procs.set(p.session, p);
     handedBack.delete(p.session);
+    // Asked as it is sent: Open in Terminal meanwhile takes the go-on back, even when the Terminal then fails.
+    const words = cancelled() ? null : first();
+    if (words) {
+      p.pickup = true;
+      send(p, { type: "prompt", message: words, streamingBehavior: "followUp", id: `inbox-${++rpcIds}` });
+    }
     void (async () => {
       const decoder = new TextDecoder();
       let buffer = "";
@@ -920,13 +965,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // Never leave a process running that did not come up as the session asked for.
     if (!p.exited) {
       closeChildInput(p.proc.stdin as ChildInput);
-      p.proc.kill("SIGTERM");
+      killLaunchChild(p.proc, ctx.platform, "SIGTERM");
     }
     await Promise.race([p.ended, Bun.sleep(2_000)]);
     // Ended before it answered with the launch's own flags on argv (an older one that refuses them): once more without.
     if (endedItself && state === null && extra.length > 0 && !cancelled()) {
       ctx.startLog(launch.id, `${BIN} ended before it answered with ${extra.filter((arg) => arg.startsWith("--")).join(" ")}: again without them`);
-      const again = await spawnPi(launch, session, name, login, cancelled, false);
+      const again = await spawnPi(launch, session, name, login, cancelled, false, first);
       return again.ok ? { ...again, bare: true } : again;
     }
     const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
@@ -942,9 +987,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
-    p.proc.kill("SIGTERM");
+    if (!p.exited) killLaunchChild(p.proc, ctx.platform, "SIGTERM");
     return Promise.race([p.ended, Bun.sleep(2_000).then(() => {
-      p.proc.kill("SIGKILL");
+      if (!p.exited) killLaunchChild(p.proc, ctx.platform, "SIGKILL");
       return null;
     })]);
   };
@@ -961,7 +1006,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       noteWritten(p.launchId);
       // Fires only while the Inbox still runs; past its exit, the next Inbox starts nothing beside a Pi that lingers (`othersOn`).
       const timer = setTimeout(() => {
-        if (!p.exited) p.proc.kill("SIGTERM");
+        if (!p.exited) killLaunchChild(p.proc, ctx.platform, "SIGTERM");
       }, 2_000);
       (timer as { unref?: () => void }).unref?.();
     }
@@ -983,12 +1028,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * the session), so a Terminal that did not open stops nothing. None within `TERMINAL_OPEN_MS`: the hand-off
    * is withdrawn and the Inbox's Pi keeps the session. With no listing (ps could not run) it ends at once.
    */
+  const openedMark = (launchId: string) => join(ctx.launchDir(launchId), "terminal-opened");
   const handOver = async (p: PiProcess, session: string) => {
     const until = Date.now() + terminalOpenMs;
     while (!p.exited && Date.now() < until) {
       // Withdrawn (Terminal did not open): the Inbox's Pi keeps the session.
       if (handoffs.get(session)?.pid !== p.proc.pid) return;
-      if ((othersOn(session, true) ?? [p]).length > 0) {
+      if (windows ? existsSync(openedMark(p.launchId)) : (othersOn(session, true) ?? [p]).length > 0) {
         await end(p, "handoff");
         return;
       }
@@ -1013,13 +1059,14 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const own = flavor.lists;
     const cwd = own ? { cwd: ctx.homeDir } : {};
     // Help with no `--thinking` (an older Pi) means no menu.
-    const help = await e.run([path, "--help"], { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
+    const argv = (...args: string[]) => windows ? launchCliArgv([path, ...args], ctx.platform, e.which) : [path, ...args];
+    const help = await e.run(argv("--help"), { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
     if (help.exitCode !== 0 || help.timedOut || !(own?.help ?? /--thinking <level>/).test(help.stdout)) return null;
     if (own) {
-      const models = await e.run([path, ...own.models], { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
+      const models = await e.run(argv(...own.models), { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
       return models.timedOut ? null : own.parse(help.stdout, models.exitCode === 0 ? models.stdout : null);
     }
-    const models = await e.run([path, "--list-models"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
+    const models = await e.run(argv("--list-models"), { timeoutMs: LAUNCH_CHOICES_RUN_MS });
     return parsePiChoices(help.stdout, models.exitCode === 0 && !models.timedOut ? models.stdout : null);
   });
 
@@ -1045,7 +1092,15 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       // The files read first: no start at all while the extension is not there.
       const extension = flavor.extension(envOf, ctx.homeDir, agentDir());
       if (!extension.ok) return { ok: false, missing: false, reason: extension.reason, ...(extension.code ? { code: extension.code } : {}) };
-      const version = parsePiVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
+      let reported: string;
+      try {
+        reported = (await (windows
+          ? e.run(launchCliArgv([path, "--version"], ctx.platform, e.which), { timeoutMs: 10_000 })
+          : agentVersionRun(e, path, { timeoutMs: 10_000 }))).stdout;
+      } catch (error) {
+        return { ok: false, missing: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+      const version = parsePiVersion(reported);
       // Oh My Pi says it is too old, as Claude Code, Codex and OpenCode do: a linked computer's window names it too old;
       // on this computer the row is simply absent, as for the others.
       if (!version || !versionAtLeast(version, flavor.minVersion)) return { ok: false, missing: false, reason: `${NAME} ${version ?? "?"} is older than ${flavor.minVersion}`, ...(flavor === PI_FLAVOR ? {} : { code: "too_old" as const }) };
@@ -1118,7 +1173,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       // row reads that name. A session started again keeps the name it has (the person may have renamed it), as Claude's.
       // One that never took a turn (`fresh`) is named as a first start is.
       const named = input.resume && !input.fresh ? [] : ["--name", input.name.trim() || "Inbox"];
-      const command = `cd ${shellQuote(launch.folder)} && exec env ${[...env, "pi", "--session-id", session, ...named, ...choice].map(shellQuote).join(" ")}`;
+      const command = windows
+        ? powerShellInFolder(launch.folder, `${env.map((one) => `$env:${one.slice(0, one.indexOf("="))} = ${powerShellLiteral(one.slice(one.indexOf("=") + 1))}; `).join("")}pi ${["--session-id", session, ...named, ...choice].map((arg) => powerShellQuote(arg.replace(/"/g, "'"))).join(" ")}`)
+        : `cd ${shellQuote(launch.folder)} && exec env ${[...env, "pi", "--session-id", session, ...named, ...choice].map(shellQuote).join(" ")}`;
       return { ok: true as const, session, ref: session, command };
     },
 
@@ -1174,14 +1231,20 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       try {
         // Running but never connected (Try again): that one ends, a new one starts.
         if (old) await end(old, "restart");
+        // A cut turn's process (the last Inbox's) is gone before the session reopens: never two writers on it.
+        const cut = goOn.get(session);
+        if (cut) await acpTurnProcessGone(cut, () => mark.cancel !== null, (line) => ctx.startLog(launch.id, line));
         const login = await ctx.loginEnv().catch((): LaunchEnv => ({}));
         if (mark.cancel) return nothing(`${cancelledText()}: nothing started`);
         // Never a second writer: any other process on this session (a terminal's Pi, or the shell about to start
         // it; an RPC Pi an earlier Inbox could not end) keeps this restart off.
-        const others = othersOn(session, true);
+        const others = windows ? windowsOthersOn(await readWindows(), session) : othersOn(session, true);
+        if (mark.cancel) return nothing(`${cancelledText()}: nothing started`);
         if (others === null) {
-          ctx.startLog(launch.id, `${BIN} ${session}: ${ps} -A -ww -o pid=,ppid=,command= did not run, so no one can tell whether another ${NAME} runs this session; nothing started`);
-          return { exitCode: 1, text: `${ps} did not run`, failure: { code: "failed", text: `The Inbox could not list processes (ps), so it cannot tell whether another ${NAME} runs this session. ${NAME} did not start again.` } };
+          const lookup = windows ? "Windows process lookup" : "ps";
+          const why = windows ? "the Windows process lookup failed" : `${ps} -A -ww -o pid=,ppid=,command= did not run`;
+          ctx.startLog(launch.id, `${BIN} ${session}: ${why}, so no one can tell whether another ${NAME} runs this session; nothing started`);
+          return { exitCode: 1, text: windows ? why : `${ps} did not run`, failure: { code: "failed", text: `The Inbox could not list processes (${lookup}), so it cannot tell whether another ${NAME} runs this session. ${NAME} did not start again.` } };
         }
         const terminal = others.find((found) => !found.rpc);
         if (terminal) {
@@ -1205,7 +1268,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
           ctx.startLog(launch.id, `${BIN} ${session}: no session file at ${record.file}; nothing started`);
           return { exitCode: 1, text: `no session file at ${record.file}`, failure: { code: "failed", text: `${text} Start a new ${NAME} session.` } };
         }
-        const result = await spawnPi(launch, session, nameOf(launch), login, () => mark.cancel !== null);
+        // Its turn was cut short by the Inbox's exit: it goes on once (a waiting reply the extension hands may run first).
+        const result = await spawnPi(launch, session, nameOf(launch), login, () => mark.cancel !== null, true, () => (goOn.has(session) ? RESTART_WORDS : null));
+        if (result.ok) goOn.delete(session);
         // (Oh My Pi's `--resume` reopens its file; Pi's `--session-id` makes the session when it has none.)
         if (mark.cancel) {
           const p = running(result.ok ? result.session : session);
@@ -1223,7 +1288,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
           note(launch.id, session, `${NAME}'s session file for this thread is gone (${ctx.displayFolder(record!.file)}), so ${NAME} continues with no memory of what came before.`, `pi-gone-${launch.id}-${Date.now()}`);
         }
         return nothing(`${BIN} ${flavor.sessionFlag} ${session}: ready`);
+      } catch (error) {
+        // Never a go-on that fails every later start: the reply and Try again then start the session as usual.
+        goOn.delete(session);
+        throw error;
       } finally {
+        // Stopped or opened in Terminal meanwhile: the cut turn is the person's now.
+        if (mark.cancel) goOn.delete(session);
         spawning.delete(session);
         finish();
       }
@@ -1231,6 +1302,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
 
     /** The process ends (abort, then its stdin); a restart under way is cancelled and waited for. */
     async stop(ref: string): Promise<LaunchHostResult> {
+      const cut = goOn.get(ref);
+      if (cut) clearAcpTurn(cut.dir);
+      goOn.delete(ref);
       const mark = spawning.get(ref);
       if (mark) mark.cancel = "stop";
       const p = running(ref);
@@ -1300,7 +1374,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       if (!session || running(session) || spawning.has(session) || handingOff(session) || heldElsewhere(session)) return null;
       const live = ctx.bridge.runStateOf(session);
       if (live && live.polls > (procs.get(session)?.pollsAtExit ?? -1)) return null;
-      return piAttachCommand(launch.folder, session, dataDirArg(), flavor);
+      return piAttachCommand(launch.folder, session, dataDirArg(), flavor, ctx.platform);
     },
     /**
      * Open in Terminal: hand the session over. The Inbox's process ends once the terminal shows (its turn
@@ -1309,8 +1383,11 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
      */
     // `untrusted` never holds: Pi trusts every folder.
     terminal(launch: InboxLaunchRecord, _untrusted?: boolean): string {
-      if (!launch.session_ref) return shNeutral(`cd ${shellQuote(launch.folder)} && ${BIN}`);
+      // The session is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
+      clearAcpTurn(ctx.launchDir(launch.id));
+      if (!launch.session_ref) return windows ? powerShellInFolder(launch.folder, BIN) : shNeutral(`cd ${shellQuote(launch.folder)} && ${BIN}`);
       const session = launch.session_ref;
+      goOn.delete(session);
       // Never a second Pi on the session: the first terminal's may still be starting.
       if (handingOff(session)) {
         return say(handoffs.get(session)?.sawLive ? `This ${NAME} session is open in another terminal. Quit ${NAME} there first.` : `This ${NAME} session is opening in another terminal. If you closed it, try again in a minute.`);
@@ -1323,7 +1400,10 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const wasHandedBack = handedBack.delete(session);
       const handoff: PiHandoff = { pid: p?.proc.pid ?? null, since: Date.now(), baseline: null, sawLive: false };
       handoffs.set(session, handoff);
-      const command = p ? piHandoffCommand(launch.folder, session, p.proc.pid, dataDirArg(), flavor) : piAttachCommand(launch.folder, session, dataDirArg(), flavor);
+      const attach = piAttachCommand(launch.folder, session, dataDirArg(), flavor, ctx.platform);
+      const opened = openedMark(launch.id);
+      if (windows) rmSync(opened, { force: true });
+      const command = !p ? attach : windows ? powerShellOnceEnded(p.proc.pid, attach, opened) : piHandoffCommand(launch.folder, session, p.proc.pid, dataDirArg(), flavor);
       opening.set(session, { command, handoff, cancels, wasHandedBack });
       if (!p) handingOff(session);
       else void handOver(p, session);
@@ -1342,6 +1422,16 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       if (opened.cancels && opened.cancels.cancel === "handoff" && spawning.get(session) === opened.cancels) opened.cancels.cancel = null;
       ctx.log(`Inbox launch: Terminal did not open for ${NAME} session ${session}; the hand-off is withdrawn`);
       threads?.onChange();
+    },
+
+    /** An earlier Inbox closed (or died) during a turn of the session: its next `resume` tells it to go on (as `turnCut` in inbox-launch-acp.ts). */
+    turnCut(launch: InboxLaunchRecord): boolean {
+      const ref = launch.session_ref;
+      const dir = ctx.launchDir(launch.id);
+      const record = ref ? takeAcpTurn(dir, ref) : null;
+      if (!ref || !record || record.goOn) return false;
+      goOn.set(ref, { ...record, dir });
+      return true;
     },
 
     /** No process of this Inbox's runs the session (it ended, or never ran here), and no restart is under way. */

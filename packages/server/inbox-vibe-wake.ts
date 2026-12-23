@@ -33,6 +33,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { codexWakeTogetherText } from "./inbox-codex-wake";
 import type { LaunchDelivery, LaunchTurnText } from "./inbox-launch-host";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 const CLAIM_DIR = "vibe-deliver";
 const RETRY_FIRST_MS = 30_000;
@@ -135,15 +136,16 @@ export function createInboxVibeWake(options: {
   const chains = new Set<string>();
   const retryAt = new Map<string, { at: number; wait: number }>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
-    if (retryAt.size === 0 || stopped) return;
-    const next = Math.min(...[...retryAt.values()].map((retry) => retry.at));
+    const delay = stopped ? null : retryClock([...retryAt.values()].map((retry) => [retry, retry.at] as const));
+    if (delay === null) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
       void sweep();
-    }, Math.max(0, next - now()) + 10);
+    }, delay);
     (retryTimer as { unref?: () => void }).unref?.();
   };
 
@@ -412,6 +414,22 @@ export function createInboxVibeWake(options: {
       stopped = true;
       if (retryTimer) clearTimeout(retryTimer);
       unsubscribe();
+    },
+  };
+}
+
+/** Several agents' wakes as one (the ACP table's, inbox-launch-acp-agents.ts): each keeps its own host, claims and turns. */
+export function combineInboxVibeWakes(wakes: readonly InboxVibeWake[]): InboxVibeWake {
+  return {
+    wakes: (host, session) => wakes.some((wake) => wake.wakes(host, session)),
+    status: (session) => wakes.map((wake) => wake.status(session)).find((status) => status !== null) ?? null,
+    uncertain: (session, itemId) => wakes.some((wake) => wake.uncertain(session, itemId)),
+    uncertainItems: (session) => wakes.flatMap((wake) => wake.uncertainItems(session)),
+    waits: (session) => wakes.map((wake) => wake.waits(session)).find((waits) => waits !== null) ?? null,
+    tick: () => wakes.flatMap((wake) => wake.tick()),
+    sweep: async () => void (await Promise.all(wakes.map((wake) => wake.sweep()))),
+    stop: () => {
+      for (const wake of wakes) wake.stop();
     },
   };
 }

@@ -13,7 +13,7 @@ import { applyInboxReactionChange, parseInboxReactionChange, type InboxReaction 
 import { resetSkillCatalogCache, resetSkillCatalogTransport, setSkillCatalogTransport } from '@plannotator/ui/utils/skillCatalog';
 
 const hasDom = typeof document !== 'undefined';
-const { ReactionTray } = (hasDom ? await import('./components/ReactionTray') : {}) as typeof import('./components/ReactionTray');
+const { TrayOnFace } = (hasDom ? await import('./trayOnFace.fixtures') : {}) as typeof import('./trayOnFace.fixtures');
 const { resetSavedReactionsForTests, savedReactions } = await import('./reactions');
 
 let root: Root | null = null;
@@ -84,18 +84,12 @@ async function nameField(words: string): Promise<HTMLInputElement> {
   act(() =>
     root!.render(
       <div className="ib-pfoot">
-        <ReactionTray messageId="msg_1" agent="Claude Code" on={false} current={null} phone={false} onAck={() => {}} />
+        <TrayOnFace messageId="msg_1" agent="Claude Code" on={false} current={null} phone={false} onAck={() => {}} />
       </div>,
     ),
   );
   await settle();
-  const more = $('[data-react-more]')!;
-  await act(async () => {
-    more.focus();
-    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  });
-  await settle();
-  if (!$('[data-reaction-tray]')) await press(more);
+  await press($('[data-test-face]')!);
   await press($('[data-reaction="add"]')!);
   await settle(80);
   await act(async () => $('.ib-emo [data-emo="🚀"]')!.click());

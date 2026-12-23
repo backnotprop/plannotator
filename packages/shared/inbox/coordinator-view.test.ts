@@ -168,6 +168,7 @@ test("list and show distinguish a merged phase from a finished thread", () => {
   };
   expect(states(4, { questions: { ...rowOf("msg_led").questions, open: 3, actions: 3 }, steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
   expect(states(6)).toEqual(["working", "working"]);
-  expect(states(4, { steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
+  // A step left waiting asks the person nothing: `list` and `show` read it as work.
+  expect(states(4, { steps_waiting: true })).toEqual(["working", "working"]);
   expect(states(8)).toEqual(["merged", "merged"]);
 });

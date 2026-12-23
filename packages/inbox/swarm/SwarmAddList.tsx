@@ -1,18 +1,25 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { HostMark } from '../icons';
 import { whenTime } from '../format';
 import { tagOptions, type TagOption } from '../tags';
-import { useTaggable } from '../components/TagPicker';
+import { useMenuSpot, useTaggable } from '../components/TagPicker';
+import { overlapBox, skillListRoom, visibleBox } from '../caretMenu';
 import { swarmEscapeIsOurs } from './escape';
+
+/** The thread's scroll box under its header: the list takes the side it fits on, never past it (TagPicker's useMenuSpot). */
+const addListRoom = (menu: HTMLElement) => {
+  const body = menu.closest('.ib-pbody');
+  return body ? overlapBox(skillListRoom(menu), visibleBox(body, null)) : skillListRoom(menu);
+};
 
 /**
  * The status view's Add an agent list: every agent the thread can reach (the reply's `@` list, `threads/:id/taggable`:
  * this computer's and each linked computer's), less the swarm's members. Drawn as the reply's "to" list is (the `@`
- * list's box and rows, ReplyRecipient.tsx), over the foot. A press on a row adds that agent (`swarmApi.add`), Escape or
+ * list's box and rows, ReplyRecipient.tsx), above the foot or below it (`addListRoom`). A press on a row adds that agent (`swarmApi.add`), Escape or
  * a press outside closes it.
  */
 export function SwarmAddList({ threadId, members, onPick, onClose }: { threadId: string; members: ReadonlySet<string>; onPick: (option: TagOption) => void; onClose: () => void }) {
-  const box = useRef<HTMLDivElement>(null);
+  const { ref: box, style } = useMenuSpot(null, addListRoom);
   const model = useTaggable(threadId, true);
   const options = tagOptions(model, null, null, whenTime).filter((o) => !members.has(o.id) && o.taggable);
 
@@ -36,7 +43,7 @@ export function SwarmAddList({ threadId, members, onPick, onClose }: { threadId:
   }, [onClose]);
 
   return (
-    <div ref={box} className="ib-tg-menu ib-swarm-addlist" role="group" aria-label="Add an agent" data-swarm-add-list="">
+    <div ref={box} className="ib-tg-menu ib-swarm-addlist" role="group" aria-label="Add an agent" data-swarm-add-list="" style={style}>
       {model && options.length === 0 && <p className="ib-swarm-addnone">No other agent is running.</p>}
       {options.map((o) => (
         <div key={o.id} className="ib-rpick-row" data-swarm-add-row={o.id}>

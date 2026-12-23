@@ -8,8 +8,8 @@ button.ib-pick-box:focus-visible { outline: 2px solid var(--ring); outline-offse
 
 /* A row's box sits in its wrapper (`.ib-rw`, beside the row's button), over the room the row leaves at its left. */
 .ib-rw > .ib-pick-box { position: absolute; left: 14px; z-index: 2; }
-.ib-rw:has(> .ib-row) > .ib-pick-box { top: 17px; }
-.ib-rw:has(> .ib-nrow) > .ib-pick-box { top: 13px; }
+.ib-rw:has(> .ib-row) > .ib-pick-box { top: calc((var(--ib-row-h, 50px) - 16px) / 2); }
+.ib-rw:has(> .ib-nrow) > .ib-pick-box { top: calc(var(--ib-nrow-py, 10px) + 3px); }
 .ib-listcol[data-picking] :is(.ib-row, .ib-nrow) { padding-left: 42px; }
 .ib-listcol[data-picking] .ib-mrow { position: relative; padding-left: 48px; }
 .ib-mrow > .ib-pick-mark { position: absolute; left: 16px; top: 14px; cursor: default; }

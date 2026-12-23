@@ -1,16 +1,9 @@
 name: Security Scanning
 
+# No pull_request or push trigger: a PR and a merge to main start no run.
+# It runs weekly and by hand. It is not in the heavy run: a scanner's own
+# failure (a stale database, a failed download) would block releases.
 on:
-  pull_request:
-    branches:
-      - main
-    # The default three, plus ready_for_review: a draft PR is not scanned (the
-    # `changes` job reads it live and every scan skips); marking it ready scans
-    # its head, and every push after that is scanned. main is scanned on every push.
-    types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches:
-      - main
   schedule:
     - cron: "23 15 * * 6"
   workflow_dispatch:

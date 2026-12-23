@@ -135,7 +135,9 @@ async function seed(owner: Machine, scenario: Scenario, prefix = '') {
   // Reply on the newest agent message would be a plain reply.
   const last = await say({
     ...(multi ? second : first), reply_to: target,
-    body: scenario === 'ordinary-refuse' ? ':::question\nWhich day works?\n\n- [ ] Tuesday\n- [ ] Friday\n:::' : 'The footer is finished too.',
+    // In the refused case the thread above the reply gets about 39 px shorter while it sends: the thread must scroll by
+    // more than that for the reply to stay still (at 1440 x 900 with 46 px heads it scrolled by only 36).
+    body: scenario === 'ordinary-refuse' ? 'Both builds are green and the notes are drafted.\n\nThe store review takes a day, so the day matters.\n\n:::question\nWhich day works?\n\n- [ ] Tuesday\n- [ ] Friday\n:::' : 'The footer is finished too.',
   });
   expect(last.thread_id).toBe(id);
   return { id, target, session, latest: last.message_id };
@@ -181,7 +183,9 @@ for (const reverse of [false, true]) {
       for (const [i, line] of lines.entries()) {
         await field.fill(line);
         await press(pane.locator('.ib-pfoot [data-reply-send]').first());
-        if (!i) await open();
+        if (i === lines.length - 1) continue;
+        await expect(field).toBeHidden();
+        await open();
         await expect(field).toHaveValue('');
       }
       const sample = await pane.evaluateHandle((el, lines) => {
@@ -217,6 +221,75 @@ for (const reverse of [false, true]) {
   });
 }
 
+for (const view of ['desktop', 'linked']) {
+  test(`a kept draft sent from the closed box, then a next reply: the box goes at its press and no receipt moves a row (${view})`, async ({ browser }) => {
+    const owner = view === 'linked' ? laptop : studio;
+    const { id } = await seed(owner, 'ordinary-quote', 'kept-' + view + '-');
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const lines = ['Kept words.', 'Next words.'];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let requests = 0;
+    await page.route(/\/api\/inbox\/.*\/reply$/, async route => {
+      if (route.request().method() === 'POST') {
+        if (++requests === 1) await gate;
+        else await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      await route.continue();
+    });
+    const pane = page.locator(`section.ib-pane[data-thread-id="${id}"]`).first();
+    const field = pane.locator('.ib-rbox textarea').first();
+    try {
+      await page.goto(studio.url + '#thread=' + id);
+      await pane.locator('.ib-pfoot [data-reply-button]').first().click();
+      await field.fill(lines[0]!);
+      await field.press('Escape');
+      await expect(field).toBeHidden();
+      await page.evaluate(async () => { await document.fonts.ready; });
+      const film = await pane.evaluateHandle((el, lines) => {
+        const samples: number[][] = [];
+        let raf: number;
+        const read = () => {
+          const tops = lines.flatMap(line => {
+            const body = [...el.querySelectorAll('article[data-author="person"]')].find(m => m.textContent?.includes(line))?.querySelector('.ib-body');
+            return body?.getClientRects().length ? [body.getBoundingClientRect().top] : [];
+          });
+          if (tops.length === lines.length) samples.push(tops);
+          raf = requestAnimationFrame(read);
+        };
+        read();
+        return () => { cancelAnimationFrame(raf); return samples; };
+      }, lines);
+      await pane.locator('[data-foot-buttons] button.ib-pri').first().click();
+      await expect.poll(() => requests).toBe(1);
+      await pane.locator('.ib-pfoot [data-reply-button]').first().click();
+      await expect(field).toHaveValue('');
+      await field.fill(lines[1]!);
+      await pane.locator('.ib-rbox [data-reply-send]').first().click();
+      await expect(field).toBeHidden();
+      await expect(pane.locator('article[data-author="person"]').filter({ hasText: lines[1] })).toHaveCount(1);
+      await ticks(page, 3);
+      release();
+      await expect.poll(async () => {
+        const { thread } = await owner.read<{ thread: { messages: { body: string }[] } }>(`/api/inbox/threads/${id}`);
+        return thread.messages.map(m => m.body).filter(body => lines.includes(body));
+      }, { timeout: 30_000 }).toEqual(lines);
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0);
+      await ticks(page, 12);
+      const frames = await film.evaluate(stop => stop());
+      const settled = frames.at(-1)!;
+      expect(frames.length).toBeGreaterThan(12);
+      for (const [index, tops] of frames.entries()) {
+        for (const [i, top] of tops.entries()) expect(Math.abs(top - settled[i]!), `frame ${index}, reply ${i + 1}`).toBeLessThanOrEqual(1);
+      }
+      await expect(field).toBeHidden();
+    } finally {
+      release();
+      await page.close();
+    }
+  });
+}
+
 // Read the entire handoff in one callback. Sequential locator checks could
 // easily straddle the paint that drops the quote or restores a refused reply.
 async function watch(pane: Locator, target: string) {
@@ -231,7 +304,6 @@ async function watch(pane: Locator, target: string) {
         top: row?.querySelector('.ib-body')?.getBoundingClientRect().top,
         recipient: row?.querySelector('.ib-to')?.textContent?.trim(),
         stamp: visible(el.querySelector('.ib-pfoot [data-draft-stamp]')),
-        thumb: visible(el.querySelector('.ib-pfoot [data-ack]')),
         words: visible(field) ? field!.value : '',
         quote: visible(box?.querySelector(`[data-reply-quote="${target}"]`)),
         chip: visible(box?.querySelector('[data-recipient-chip]')),
@@ -339,7 +411,7 @@ for (const scenario of cases) {
       // In a two-agent thread, check the pending row's addressee too.
       const phases = frames.map(f => {
         if (scenario === 'recipient' && f.count && !f.recipient?.includes('header')) return 'wrong addressee';
-        if (phone && f.count && (f.stamp || f.thumb)) return 'stale phone controls';
+        if (phone && f.count && f.stamp) return 'stale phone controls';
         const draft = f.words === words && f.quote && f.chip === (scenario === 'recipient') && f.file === refused && f.pick === refused;
         if (draft && !f.count) return 'draft';
         const empty = !f.words && !f.quote && !f.chip && !f.file && !f.pick;
@@ -413,12 +485,13 @@ for (const chat of [false, true]) for (const view of ['desktop', 'phone', 'linke
         await expect(send).toBeEnabled({ timeout: 4000 });
         if (phone) await send.tap();
         else await send.click();
-        if (!chat && !index) {
-          await expect(field).toBeHidden();
+        const last = index === lines.length - 1;
+        if (!chat) await expect(field).toBeHidden();
+        if (!chat && !last) {
           await open();
           await expect(pane.locator('[data-draft-stamp]:visible')).toHaveCount(0);
         }
-        await expect(field).toHaveValue('');
+        if (chat || !last) await expect(field).toHaveValue('');
         await expect(pane.locator('article[data-author="person"]').filter({ hasText: line })).toHaveCount(1);
         if (!index) await expect.poll(() => requests).toBe(1);
         await ticks(page, 3);

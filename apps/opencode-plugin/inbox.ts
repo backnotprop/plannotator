@@ -39,6 +39,7 @@ import {
   discoverInboxTools,
   InboxAgentConnection,
   inboxRegistryFileOf,
+  inboxStepInput,
   InboxWake,
   type InboxLoadedPluginReport,
   type InboxWakeTarget,
@@ -383,6 +384,8 @@ interface SessionState {
    * Absent: none. The kind only goes to the Inbox (blocked.ts).
    */
   prompts?: Map<string, "permission" | "question">;
+  /** The text of the run's latest model step: its last words when the run succeeds. */
+  words?: string;
 }
 
 /** The session's terminal prompts, as the Inbox hears them: a permission prompt first, then a question; null when none. */
@@ -435,6 +438,18 @@ export function noteOpenCodePrompt(state: SessionState, type: string, data: Reco
     return false;
   }
   return false;
+}
+
+const OPENCODE_STEP_EDGES = new Set(["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
+
+/** Its steps while a window shows its thread, as OpenCode says them: the Inbox reads them as it reads a launched OpenCode's. */
+function sendOpenCodeStep(wake: InboxWake, type: string, data: Record<string, unknown>): void {
+  if (OPENCODE_STEP_EDGES.has(type)) return wake.step({ type });
+  if ((type === "session.reasoning.delta" || type === "session.text.delta") && typeof data.delta === "string") return wake.words(type, data.delta, (delta) => ({ type, data: { delta } }));
+  if (typeof data.id !== "string") return;
+  const name = typeof data.name === "string" ? { name: data.name } : {};
+  if (type === "session.tool.input.started" || type === "session.tool.success" || type === "session.tool.failed") return wake.step({ type, data: { id: data.id, ...name } });
+  if (type === "session.tool.called") wake.step({ type, data: { id: data.id, ...name, input: inboxStepInput(data.input) } });
 }
 
 /** The session is not running (its turn ended, a lost end event found out, the session went): nothing waits in it. */
@@ -631,6 +646,8 @@ class OpenCode2Wakes {
     if (typeof type !== "string" || !sessionID) return;
     const state = this.state(sessionID);
     state.lastEventAt = Date.now();
+    const wake = this.wakes.get(sessionID);
+    if (wake?.wantsSteps) sendOpenCodeStep(wake, type, data ?? {});
     if (noteOpenCodePrompt(state, type, data)) return;
     switch (type) {
       case "session.created":
@@ -638,12 +655,21 @@ class OpenCode2Wakes {
         return;
       case "session.execution.started":
         state.running = true;
+        state.words = "";
         this.discover(sessionID);
+        return;
+      case "session.step.started":
+        state.words = "";
+        return;
+      case "session.text.ended":
+        if (typeof data?.text === "string" && data.text.trim()) state.words = state.words ? `${state.words}\n\n${data.text}` : data.text;
         return;
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         state.running = false;
+        if (type === "session.execution.succeeded" && state.words) this.wakes.get(sessionID)?.turnWords(state.words);
+        state.words = "";
         // A steer row of this session not delivered yet: OpenCode may still promote it; past the grace, it is sent queued.
         for (const entry of this.steering.values()) if (entry.sessionID === sessionID) this.startGrace(entry);
         return;

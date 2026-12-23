@@ -201,7 +201,7 @@ function byId(left: InboxListRow, right: InboxListRow): number {
   return left.thread_id.localeCompare(right.thread_id);
 }
 
-function newestFirst(left: InboxListRow, right: InboxListRow): number {
+export function newestFirst(left: InboxListRow, right: InboxListRow): number {
   return right.last_at.localeCompare(left.last_at) || byId(left, right);
 }
 

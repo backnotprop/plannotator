@@ -283,11 +283,20 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   for (let i = 0; i < 2; i++) await expect.poll(() => tiles.nth(i).locator('[data-question-picture]').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await shot(page, tag, '03-picture-choices');
 
-  // 04 · A picture opened from inside the dialog: the viewer is above it, and a zoom answers nothing.
+  // 04 · A picture choice opened from inside the dialog: a computer's lightbox over its choices, above the dialog, then
+  // the thread's full screen viewer on that choice (a phone's at once); a zoom answers nothing.
   await tiles.nth(1).locator('[data-question-zoom]').click();
-  const viewer = page.locator('[data-image-lightbox]');
+  if (tag === 'desktop') {
+    const box = page.locator('[data-image-lightbox]');
+    await expect(box).toHaveAttribute('aria-label', /, image 2 of 2$/);
+    await expect.poll(() => onTop(page, '[data-image-lightbox]')).toBe(true);
+    await shot(page, tag, '04a-picture-in-the-lightbox');
+    await box.locator('[data-lightbox-open-viewer]').click();
+  }
+  const viewer = page.locator('[data-attachment-pane].ib-full');
   await expect(viewer).toBeVisible();
-  await expect.poll(() => onTop(page, '[data-image-lightbox]')).toBe(true);
+  await expect(page.locator('[data-option-caption]')).toBeVisible();
+  await expect.poll(() => onTop(page, '[data-attachment-pane].ib-full')).toBe(true);
   await shot(page, tag, '04-picture-in-the-viewer');
   await page.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);
@@ -439,8 +448,9 @@ test('a named thread shows choices below its picture and opens from the title', 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(last).toBeInViewport({ ratio: 1 });
   await picture.click();
-  await expect(page.locator('[data-image-lightbox]')).toBeVisible();
+  await expect(page.locator('[data-attachment-pane].ib-full')).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: `Open the thread · ${thread}` }).click();
   await expect(dialog).not.toBeVisible();
   const pill = page.locator('[data-decision-pill]');

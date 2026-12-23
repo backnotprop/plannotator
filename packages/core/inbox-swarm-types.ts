@@ -1,6 +1,6 @@
 /**
- * Swarm (docs/agent-guides/inbox-swarm.md): a thread whose agents work as one team. Behind the experimental switch
- * `swarm` (PLANNOTATOR_EXPERIMENTAL=swarm, config `experimental.swarm`), off by default.
+ * Swarm (docs/agent-guides/inbox-swarm.md): a thread whose agents work as one team. Behind its switch in Settings →
+ * Capabilities (PLANNOTATOR_EXPERIMENTAL=swarm, config `experimental.swarm`: historical names), off by default.
  *
  * - One quiet record per thread in the event log (kind `swarm`, the project's swarm.jsonl, like `steps` and
  *   `thread_pull`): on or off, its ghost thread, and the agents that joined with `plannotator inbox swarm join`.
@@ -102,7 +102,7 @@ export interface InboxSwarmMemberWire {
   doing?: { text: string; at: string } | null;
 }
 
-/** `InboxThread.swarm` (additive; only while the experimental switch is on). */
+/** `InboxThread.swarm` (additive; only while the Swarm switch is on). */
 export interface InboxThreadSwarm {
   on: boolean;
   ghost_id: string | null;
@@ -111,19 +111,6 @@ export interface InboxThreadSwarm {
   ghost_unread?: number;
   /** The plan the plan card draws; absent until an agent proposed one. */
   plan?: InboxSwarmPlan | null;
-}
-
-/**
- * `InboxThread.ghost` (additive; behind no switch): a thread that is not a swarm and has two or more agents, whose
- * agents share its ghost thread (packages/shared/inbox/ghost-thread.ts). Absent otherwise.
- */
-export interface InboxThreadGhost {
-  /** Null until anyone wrote in it. */
-  ghost_id: string | null;
-  /** The thread's agents: each one a member, the person's removed ones left out. */
-  members: { session: string; host: string | null; name: string }[];
-  /** The agents' ghost messages the person has not looked at (the Ghost button's count). */
-  ghost_unread: number;
 }
 
 /** The longest `swarm doing` line. */

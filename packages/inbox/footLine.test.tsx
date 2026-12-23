@@ -325,14 +325,13 @@ test.skipIf(!hasDom)('the stylesheet: no line or shadow without text under the b
   box.className = 'pn-inbox';
   const row = (buttons: string) => `<div class="ib-acts ib-footrow" data-foot-row=""><div class="ib-footbtns" data-foot-buttons="">${buttons}</div></div>`;
   const reply = '<button class="ib-btn" data-reply-button="">Reply</button>';
-  const react = '<span class="ib-react"><button class="ib-btn ib-ack" data-ack="">Looks good</button></span>';
   const oq = '<button class="ib-btn ib-oq-btn" data-open-questions="">2 open questions</button>';
   const steps = '<span class="ib-st-edge" data-steps-line=""><button class="ib-btn ib-st-line" data-steps-button="">Step 3 of 6</button></span>';
   box.innerHTML = [
-    `<div class="ib-pfoot" data-k="end">${row(reply + react)}</div>`,
-    `<div class="ib-pfoot" data-under="" data-k="under">${row(reply + react)}</div>`,
+    `<div class="ib-pfoot" data-k="end">${row(reply)}</div>`,
+    `<div class="ib-pfoot" data-under="" data-k="under">${row(reply)}</div>`,
     `<div class="ib-pfoot" data-k="both">${row(reply + oq + steps)}</div>`,
-    `<div class="ib-pfoot" data-k="steps">${row(reply + react + steps)}</div>`,
+    `<div class="ib-pfoot" data-k="steps">${row(reply + steps)}</div>`,
   ].join('');
   document.body.appendChild(box);
   try {

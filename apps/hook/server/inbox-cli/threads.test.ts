@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { runInboxCommand } from "./run";
-import { untilOf } from "./threads";
+import { rankedPriority, THREAD_COMMANDS, untilOf } from "./threads";
 
 const FAR = "ibx_far1";
 const HERE = "ibx_here";
@@ -26,7 +26,7 @@ interface T {
 /** What the linked computer's side answers a write: held while away, a delete refused while away, gone there, or older there. */
 type Far = "away" | "gone" | "older";
 
-function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> } = {}) {
+function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks?: string[]; by?: Record<string, string | true> | null } = {}) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   const row = (t: T) => ({ thread_id: t.thread_id, subject: t.subject, thread_name: t.thread_name ?? null, project: { id: "prj_1", name: "api" }, section: t.section ?? "quiet", unread: false, resolved_at: t.resolved_at ?? null, pinned_at: t.pinned_at ?? null, read_at: t.read_at ?? null, ...(t.priority ? { priority: { kind: "person", at: "2026-12-15T09:00:00.000Z" } } : {}), tags: t.tags ?? [], questions: { open: 0 }, message_count: 2, last_at: "2026-12-15T10:00:00.000Z", machine: t.machine });
   const route = async (path: string, init?: { method?: string; body?: string }) => {
@@ -41,7 +41,7 @@ function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks
     if (m?.[1] && options.far === "gone") return Response.json({ error: `No thread ${m[2]}.`, code: "thread_not_found" }, { status: 404 });
     const t = threads.find((x) => x.thread_id === m?.[2] && x.machine === (m?.[1] ?? HERE));
     if (!m || !t) return Response.json({ error: "No such thread.", code: "thread_not_found" }, { status: 404 });
-    // A linked computer that is away: the forward refuses a command's delete at once (sent now or not at all) and holds
+    // A linked computer that is asleep: the forward refuses a command's delete at once (sent now or not at all) and holds
     // every other write (202), sending it when that computer is back.
     if (m[1] && options.far === "away" && m[3] === "delete") return Response.json({ error: "Mini cannot be reached now.", code: "machine_offline" }, { status: 503 });
     if (m[1] && options.far === "away") return Response.json({ outbox: { state: "queued" }, machine: { state: "offline" } }, { status: 202 });
@@ -56,7 +56,7 @@ function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks
       json,
       self: "plannotator",
       route: async () => route,
-      caller: () => ({ ok: true, by: options.by ?? { host: "codex", session: "s-1", name: "Codex" } }),
+      caller: () => ({ ok: true, by: options.by === undefined ? { host: "codex", session: "s-1", name: "Codex" } : options.by }),
       out: (text) => void out.push(text),
       err: (text) => void err.push(text),
     });
@@ -102,33 +102,35 @@ describe("threads by command", () => {
     expect(threads[0]!.thread_name).toBe("Old name");
   });
 
-  test("an agent's change to a linked computer too old to record who did it is refused, nothing sent; the person's own goes", async () => {
+  test("a change by command to a linked computer too old to record who did it is refused, nothing sent, whatever its by says", async () => {
     const threads: T[] = [{ thread_id: "msg_far", subject: "Far", machine: FAR }];
     const older = world(threads, { farMarks: ["priority", "remove-agent"] });
     for (const argv of [["remove-agent", "msg_far", "ses_hooks"], ["priority", "msg_far"]]) {
       const r = await older.run(argv);
       expect([r.code, r.stdout]).toEqual([1, ""]);
       expect(r.stderr).toStartWith("update_needed: ");
-      expect(r.stderr).toContain("Update Plannotator on Mini");
+      expect(r.stderr).toContain("Won't go until Plannotator on Mini is updated");
     }
     expect(older.sent.filter((s) => s.body)).toEqual([]);
-    // The person at a terminal names no one: it goes as their own change, as the window's does.
-    const person = world(threads, { farMarks: ["priority", "remove-agent"], by: {} });
-    expect((await person.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
-    expect(person.sent.at(-1)).toMatchObject({ path: `/api/inbox/m/${FAR}/threads/msg_far/remove-agent`, body: { session: "ses_hooks", by: {} } });
+    // A `by` that claims the person, or names no one, is a command's all the same: refused there too.
+    for (const by of [{ person: true }, {}] as Record<string, string | true>[]) {
+      const posing = world(threads, { farMarks: ["priority", "remove-agent"], by });
+      expect((await posing.run(["remove-agent", "msg_far", "ses_hooks"])).stderr).toStartWith("update_needed: ");
+      expect(posing.sent.filter((s) => s.body)).toEqual([]);
+    }
     // One that records it takes the agent's.
     const current = world(threads, { farMarks: ["priority", "remove-agent", "command-by"] });
     expect((await current.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
   });
 
-  test("the person's rename at a terminal is theirs, not an agent's; every rename carries the name it saw", async () => {
+  test("a shell's rename carries who ran it and the name it saw", async () => {
     const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
-    const w = world(threads, { by: {} });
+    const w = world(threads, { by: { terminal: true } });
     expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
-    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", by: {} });
+    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", agent: { session: null, host: null }, by: { terminal: true } });
   });
 
-  test("a change to a linked computer that is away says first that it waits, and its JSON never says it is done", async () => {
+  test("a change to a linked computer that is asleep says first that it waits, and its JSON never says it is done", async () => {
     const w = world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "away" });
     const r = await w.run(["pin", "msg_far1"], true);
     expect(r.code).toBe(0);
@@ -136,23 +138,23 @@ describe("threads by command", () => {
     expect(json).toMatchObject({ waiting_for: "Mini", undo: "plannotator inbox threads unpin msg_far1", thread: { pinned: false } });
     expect(json.ok).toBeUndefined();
     const text = await w.run(["pin", "msg_far1"]);
-    expect(text.stdout.startsWith("Waiting for Mini: ")).toBe(true);
+    expect(text.stdout.startsWith("Waits and goes when Mini is back.")).toBe(true);
     expect(text.stdout).not.toContain("Pinned");
   });
 
-  test("a delete of a linked computer's thread while it is away is refused, not said to be done", async () => {
+  test("a delete of a linked computer's thread while it is asleep is refused, not said to be done", async () => {
     const w = world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "away" });
     const r = await w.run(["delete", "msg_far1"]);
     expect([r.code, r.stdout]).toEqual([1, ""]);
-    expect(r.stderr).toContain("machine_offline: Mini is away, so nothing was deleted and nothing waits for later.");
+    expect(r.stderr).toContain("machine_offline: Nothing was deleted: it does not wait for Mini. Run this again when Mini is back: plannotator inbox threads delete msg_far1.");
   });
 
   test("a change on a linked thread gone there says it is gone; an older Inbox there says it is older", async () => {
     const gone = await world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "gone" }).run(["pin", "msg_far1"]);
     expect([gone.code, gone.stderr.split(":")[0]]).toEqual([1, "gone"]);
     const older = await world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "older" }).run(["pin", "msg_far1"]);
-    expect([older.code, older.stderr.split(":")[0]]).toEqual([1, "not_yet_linked"]);
-    expect(older.stderr).toContain("older");
+    expect([older.code, older.stderr.split(":")[0]]).toEqual([1, "update_needed"]);
+    expect(older.stderr).toContain("run this again then: plannotator inbox threads pin msg_far1");
   });
 
   test("a change that would change nothing sends nothing and prints no undo, here and on a linked computer", async () => {
@@ -163,9 +165,11 @@ describe("threads by command", () => {
       ];
       const w = world(threads);
       for (const argv of [["unarchive", "msg_open"], ["unpin", "msg_open"], ["unsnooze", "msg_open"], ["untag", "msg_open", "release"], ["priority", "msg_open", "off"], ["read", "msg_open", "--undo"], ["pin", "msg_pinned"], ["tag", "msg_pinned", "Release"], ["priority", "msg_pinned", "on"], ["read", "msg_pinned"]]) {
-        const r = await w.run(argv, true);
+        // With a name, `priority` writes an item of the ranking; the mark that can be there already is the person's.
+        const at = argv[0] === "priority" ? world(threads, { by: null }) : w;
+        const r = await at.run(argv, true);
         expect([argv.join(" "), r.code, JSON.parse(r.stdout).undo, JSON.parse(r.stdout).changed]).toEqual([argv.join(" "), 0, null, false]);
-        expect((await w.run(argv)).stdout).toMatch(/ is (already|not) /);
+        expect((await at.run(argv)).stdout).toMatch(/ is (already|not) /);
       }
       expect(w.sent.filter((s) => s.body !== null)).toEqual([]);
     }
@@ -215,4 +219,39 @@ describe("threads by command", () => {
     }
     expect(w.sent.some((s) => s.path.endsWith("/snooze"))).toBe(false);
   });
+});
+
+test("with the Priority ranking on, an agent's priority is sent as its item, and never to a computer that would keep it as the person's", async () => {
+  const command = rankedPriority(THREAD_COMMANDS.find((c) => c.verb === "priority")!);
+  const sent: unknown[] = [];
+  const run = (word: string, marks: string[]) => {
+    const ref = { row: { thread_id: "msg_far1", subject: "Release", project: { name: "api" }, questions: {}, section: "quiet" }, tags: [], computer: { id: FAR, name: "Mini", self: false, marks } };
+    const ctx = { self: "plannotator", again: "again", by: { host: "codex" }, post: async (_ref: unknown, body: unknown) => (sent.push(body), {}) };
+    return command.run({ refs: [ref], words: [word], flags: new Map([["--urgency", "high"], ["--blocks", "docs; deploy"]]) } as never, ctx as never);
+  };
+  await run("on", ["priority-items", "ranking"]);
+  await run("off", ["priority-items", "ranking"]);
+  expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"] } }, { item: true, priority: false }]);
+  await expect(run("off", ["priority", "command-by"])).rejects.toThrow();
+  expect(sent).toHaveLength(2);
+});
+
+test("a re-rank by command on an older linked computer sends every field, and nothing when its item cannot be read", async () => {
+  const command = rankedPriority(THREAD_COMMANDS.find((c) => c.verb === "priority")!);
+  const sent: any[] = [];
+  const was = { thread_id: "msg_far1", why: "Codex waits", urgency: "high", blocks: ["docs"], blocked_by: ["the audit"], by: { session: "ses_b" } };
+  const run = (word: string, marks: string[], list: () => Record<string, unknown>, flags: [string, string][] = [["--urgency", "urgent"]]) => {
+    const ref = { row: { thread_id: "msg_far1", subject: "Release", project: { name: "api" }, questions: {}, section: "quiet" }, tags: [], computer: { id: FAR, name: "Mini", self: false, marks, version: "0.29.51" } };
+    const ctx = { self: "plannotator", again: "again", by: { host: "codex", session: "ses_a" }, tool: async () => list(), post: async (_ref: unknown, body: any) => (sent.push(body.priority), {}) };
+    return command.run({ refs: [ref], words: [word], flags: new Map(flags) } as never, ctx as never);
+  };
+  const older = ["priority", "priority-items"];
+  await run("on", older, () => ({ priority: [was] }));
+  await run("on", older, () => ({ priority: [], not_read: ["ibx_other"] }));
+  await run("on", [...older, "ranking"], () => ({ priority: [was] }));
+  expect(sent).toEqual([{ why: "Codex waits", urgency: "urgent", blocks: ["docs"], blocked_by: ["the audit"] }, { urgency: "urgent" }, { urgency: "urgent" }]);
+
+  for (const unread of [() => ({ priority: [], not_read: [FAR] }), () => { throw new Error("asleep"); }]) await expect(run("on", older, unread)).rejects.toMatchObject({ refusal: { code: "update_needed" } });
+  await expect(run("off", older, () => ({ priority: [was] }))).rejects.toMatchObject({ refusal: { code: "priority_not_yours" } });
+  expect(sent).toHaveLength(3);
 });

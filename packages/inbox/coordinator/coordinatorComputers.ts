@@ -14,34 +14,54 @@ import { inboxUrl } from '../inboxUrl';
 export type Computers = CoordinatorComputersWire['computers'];
 const READ_AGAIN_MS = 10_000;
 
+/** The window's held copy of each computer's last answer (by the coordinator's machine): a card drawn again starts from it. */
+const held = new Map<string, Computers>();
+const keyOf = (machine: string | null) => machine ?? '';
+
+/** One read of `/coordinators/projects`, kept in the held copy. Null when it could not be read. */
+export async function readComputers(machine: string | null, signal?: AbortSignal): Promise<Computers | null> {
+  const url = inboxUrl('/coordinators/projects', machine ? `machine=${encodeURIComponent(machine)}` : undefined);
+  const wire = await get<CoordinatorComputersWire>(url, signal).catch(() => null);
+  if (signal?.aborted || !Array.isArray(wire?.computers)) return null;
+  held.set(keyOf(machine), wire.computers);
+  for (const heard of listeners) heard(machine, wire.computers);
+  return wire.computers;
+}
+
+/** Every card on screen takes a read any of them asked for (a full-permissions press reads again at once). */
+const listeners = new Set<(machine: string | null, computers: Computers) => void>();
+
+export const heldComputers = (machine: string | null): Computers | undefined => held.get(keyOf(machine));
+
 /** Read while `active`, and again every few seconds: a computer that wakes shows its projects. `machine`: the coordinator's, when it is linked. */
 export function useCoordinatorComputers(active: boolean, machine: string | null = null): Computers {
   const [readFor, setReadFor] = useState<{ machine: string | null; computers: Computers } | null>(null);
   useEffect(() => {
     if (!active) return;
+    const heard = (from: string | null, computers: Computers) => from === machine && setReadFor({ machine, computers });
+    listeners.add(heard);
     const controller = new AbortController();
-    const url = inboxUrl('/coordinators/projects', machine ? `machine=${encodeURIComponent(machine)}` : undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       let delay = READ_AGAIN_MS;
       if (document.visibilityState !== 'hidden') {
-        const wire = await get<CoordinatorComputersWire>(url, controller.signal).catch(() => null);
+        const computers = await readComputers(machine, controller.signal);
         if (controller.signal.aborted) return;
-        if (Array.isArray(wire?.computers)) {
-          setReadFor({ machine, computers: wire.computers });
+        if (computers) {
           // A computer with a cold launch check returns projects straight away. Pick up its first answer promptly.
-          if (wire.computers.some((one) => one.workersPending)) delay = 600;
+          if (computers.some((one) => one.workersPending)) delay = 600;
         }
       }
       timer = setTimeout(read, delay);
     };
     void read();
     return () => {
+      listeners.delete(heard);
       controller.abort();
       clearTimeout(timer);
     };
   }, [active, machine]);
-  return readFor?.machine === machine ? readFor.computers : [];
+  return (readFor?.machine === machine ? readFor.computers : active ? heldComputers(machine) : undefined) ?? [];
 }
 
 /**

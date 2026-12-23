@@ -38,11 +38,7 @@ type ThemeProviderState = {
   darkTheme: string;
   setHalfTheme: (half: ThemeHalf, theme: string) => void;
   availableThemes: ThemeInfo[];
-  /**
-   * Whether this provider owns the document's favicon. Published so the Settings
-   * UI can hide the favicon control on hosts that did not opt in: a knob that
-   * changes nothing is worse than no knob.
-   */
+  /** Whether this provider owns the document's favicon (the `manageFavicon` prop). */
   manageFavicon: boolean;
 };
 
@@ -174,10 +170,9 @@ interface ThemeProviderProps {
    * OFF by default, and deliberately so: `@plannotator/ui` is installed into
    * host applications with their own branding, and a mounted provider must not
    * silently replace a host page's favicon with Plannotator's. Plannotator's own
-   * apps pass `manageFavicon`; hosts opt in only if they want the same feature.
-   *
-   * The value also gates the Settings favicon control (see ThemeTab), so a host
-   * that leaves it off never renders a switch that would do nothing.
+   * apps pass `manageFavicon`; hosts opt in only if they want the same icon.
+   * There is one favicon (core/favicon.ts, Tater sitting), so there is nothing
+   * to choose.
    */
   manageFavicon?: boolean;
 }
@@ -211,17 +206,15 @@ export function ThemeProvider({
   const storePair = useConfigValue('themePair');
   const pair = pendingSeed.current ?? storePair;
   const mode = pair.mode;
-  const faviconStyle = useConfigValue('faviconStyle');
-
   useEffect(() => {
     if (!manageFavicon) return;
     if (typeof document === 'undefined') return;
-    // Loaded only where the app owns the favicon: the icons' bytes stay out of a
+    // Loaded only where the app owns the favicon: the icon's bytes stay out of a
     // host's bundle (the guides.show viewer has a size budget). The page's first
-    // frame already shows the chosen icon from the server's /favicon.ico. Glass
-    // is a data URL of its .ico with its sizes, so the tab keeps the 16 or 32 frame.
+    // frame already shows it from the server's /favicon.ico. A data URL of the
+    // .ico with its sizes, so the tab keeps the 16 or 32 frame.
     let cancelled = false;
-    void import('@plannotator/core/favicon').then(({ faviconDataUrl, faviconLinkType }) => {
+    void import('@plannotator/core/favicon').then(({ FAVICON_ICO_DATA_URL, FAVICON_ICO_SIZES }) => {
       if (cancelled) return;
       let link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
       if (!link) {
@@ -229,15 +222,14 @@ export function ThemeProvider({
         link.rel = 'icon';
         document.head.appendChild(link);
       }
-      const { type, sizes } = faviconLinkType(faviconStyle);
-      link.type = type;
-      link.setAttribute('sizes', sizes);
-      link.href = faviconDataUrl(faviconStyle);
+      link.type = 'image/x-icon';
+      link.setAttribute('sizes', FAVICON_ICO_SIZES);
+      link.href = FAVICON_ICO_DATA_URL;
     });
     return () => {
       cancelled = true;
     };
-  }, [faviconStyle, manageFavicon]);
+  }, [manageFavicon]);
 
   // Hand the resolved pair to the store as a SEED, not a user choice: seeding
   // writes memory + cookies only. Routing it through set() would queue a

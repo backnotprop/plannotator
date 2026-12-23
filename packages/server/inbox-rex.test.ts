@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { startFakeRex, type FakeRex } from "../../tests/helpers/fake-rex";
 import { createInboxRex, inboxAppBundleOf, inboxRexLine, inboxRexSocketOk, inboxRexSocketPath, inboxRexStatusOf, INBOX_REX_FRESH_MS, INBOX_REX_MARK_STALE_MS, INBOX_REX_SLOW_BACKOFF_MS, type InboxRex } from "./inbox-rex";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 /** Every method the Inbox may call: view (ids and labels), a session's tabs and focus, a pane's status records and process ids (`block.method` `program_status`, `process`), a new session or tab with its command, focus, Stop's close of a pane. */
 const ALLOWED = new Set(["target.resolve", "client.list", "client.perform", "session.attach", "session.attach_all", "session.create", "session.new_window", "session.focus_block", "session.view", "block.method", "block.close"]);

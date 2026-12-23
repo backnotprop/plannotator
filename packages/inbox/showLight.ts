@@ -32,11 +32,15 @@ const GO_MS = 1200;
 interface Run {
   stop: () => void;
   go: (edge: ListEdge) => void;
+  /** The rows the reader has not seen yet. */
+  left: () => readonly string[];
+  /** Lights rows drawn elsewhere, this run going on. */
+  also: (ids: ReadonlySet<string>, after: number) => void;
 }
 
 type SetLit = (change: (lit: ReadonlySet<string>) => ReadonlySet<string>) => void;
 
-function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | null, setLit: SetLit, setUnseen: (rows: readonly UnseenRow[]) => void): Run {
+function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | null, setLit: SetLit, setUnseen: (rows: readonly UnseenRow[]) => void, pillShows: boolean): Run {
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const later = (fn: () => void, ms: number) => {
     const timer = setTimeout(() => {
@@ -50,10 +54,11 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     setLit((lit) => new Set([...lit, ...rows]));
     later(() => setLit((lit) => new Set([...lit].filter((id) => !rows.includes(id)))), SHOW_LIT_MS);
   };
+  const also = (rows: ReadonlySet<string>, wait: number) => void later(() => turnOn([...rows]), wait);
   // No list to measure in (a compose send's own row, lit where it is drawn): every row at once.
   if (!body) {
     later(() => turnOn([...ids]), after);
-    return { stop: () => timers.forEach(clearTimeout), go: () => {} };
+    return { stop: () => timers.forEach(clearTimeout), go: () => {}, left: () => [], also };
   }
 
   const find = (id: string) => [...body.querySelectorAll<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`)].find((el) => el.getClientRects().length > 0) ?? null;
@@ -101,6 +106,7 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     redraw?.disconnect();
   };
   const begin = () => {
+    if (started) return;
     for (const id of ids) {
       const el = find(id);
       if (el) waiting.set(id, { el, edge: 'bottom' });
@@ -118,8 +124,11 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     if (revealListRows(body, ids, () => !stopped && begin())) begin();
   }, after);
   const go = (edge: ListEdge) => {
-    // The pill shows only once the rows are measured (`unseen` is published from then), so there is nothing to go to before.
-    if (!started) return;
+    // The pill shows only once the rows are measured, but an earlier run's can be pressed while this run's rows still slide.
+    if (!started) {
+      if (!pillShows || !revealListRows(body, ids, () => !stopped && begin())) return;
+      begin();
+    }
     // The nearest of the rows past that edge; focus follows the reader there.
     const rows = [...waiting.values()].filter((row) => row.edge === edge).map((row) => ({ el: row.el, top: row.el.getBoundingClientRect().top }));
     rows.sort((a, b) => (edge === 'bottom' ? a.top - b.top : b.top - a.top));
@@ -146,6 +155,8 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
       unwatch();
     },
     go,
+    left: () => (started ? [...waiting.keys()] : [...ids]),
+    also,
   };
 }
 
@@ -172,10 +183,13 @@ export function useShowLight(): {
   useEffect(() => cancel, [cancel]);
   const light = useCallback(
     (ids: ReadonlySet<string>, after: number, body?: HTMLElement | null) => {
+      const left = run.current?.left() ?? [];
+      if (!body && left.length > 0) return run.current!.also(ids, after);
       cancel();
       setLit(NONE);
-      setUnseen(NO_ROWS);
-      run.current = startRun(ids, after, body ?? null, setLit, (rows) => setUnseen(rows.length === 0 ? NO_ROWS : rows));
+      if (left.length === 0) setUnseen(NO_ROWS);
+      // Rows an earlier Show or Refresh brought in and the reader has not reached stay behind the pill.
+      run.current = startRun(new Set([...left, ...ids]), after, body ?? null, setLit, (rows) => setUnseen(rows.length === 0 ? NO_ROWS : rows), left.length > 0);
     },
     [cancel],
   );

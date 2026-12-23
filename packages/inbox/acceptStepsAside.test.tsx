@@ -132,44 +132,36 @@ test.skipIf(!hasDom)('the Undo goes once the answer changes again, and once the 
   expect(undo()).toBeNull();
 });
 
-// Skip on a card closes it at once (the store's skip_now): its foot offers Undo while no reply has told the agent.
+// Skip on a card closes the question at once (the store's skip_now); the card stays usable while no reply has told the agent.
 const SKIP_BODY = ':::question\nShip harbor today?\n\n- [ ] Yes\n- [ ] No\n:::';
 const SKIP_KEY = parseInboxQuestionBlocks(SKIP_BODY)[0]!.key;
-let reopened = 0;
-/** For a `late` card: the closed card draws now (its save came after another one ahead in the line). */
-let drawSkip: () => void = () => {};
+const picked: (QuestionAnswer | null)[] = [];
 
-type SkipProps = { skippedAtFirst?: boolean; toldBy?: string | null; late?: boolean; stopped?: string | null };
-function SkipCard({ skippedAtFirst = false, toldBy = null, late = false, stopped = null }: SkipProps) {
-  const [skipped, setSkipped] = useState(skippedAtFirst);
-  const [pressed, setPressed] = useState(skippedAtFirst);
-  drawSkip = () => setSkipped(true);
-  const answer: QuestionAnswer = { v: 1, key: SKIP_KEY, kind: 'single', prompt: 'Ship harbor today?', selected: [], skipped: true };
+type SkipProps = { skippedAtFirst?: boolean; toldBy?: string | null; stopped?: string | null };
+function SkipCard({ skippedAtFirst = false, toldBy = null, stopped = null }: SkipProps) {
+  const skip: QuestionAnswer = { v: 1, key: SKIP_KEY, kind: 'single', prompt: 'Ship harbor today?', selected: [], skipped: true };
+  const [answer, setAnswer] = useState<QuestionAnswer | null>(skippedAtFirst ? skip : null);
   // The window draws the press at once: the question reads closed and skipped, with no reply (or the one that told it).
-  const question = { key: SKIP_KEY, state: skipped ? 'sent' : 'open', answer: skipped ? answer : null, sent_reply_id: skipped ? toldBy : null, stopped } as InboxQuestion;
+  const question = { key: SKIP_KEY, state: answer?.skipped ? 'sent' : 'open', answer, sent_reply_id: answer ? toldBy : null, stopped } as InboxQuestion;
   return (
     <MessageBody
       message={{ ...MESSAGE, body: SKIP_BODY, questions: [question] }}
       projectRoot="/work/web"
       onOpenAttachment={() => {}}
       readOnly={false}
-      answers={pressed ? new Map([[SKIP_KEY, answer]]) : new Map()}
-      onPick={(_key, picked) => {
-        setPressed(!!picked?.skipped);
-        if (!late) setSkipped(!!picked?.skipped);
+      answers={answer ? new Map([[SKIP_KEY, answer]]) : new Map()}
+      onPick={(_key, next) => {
+        picked.push(next);
+        setAnswer(next);
       }}
-      onReopenSkip={() => {
-        reopened += 1;
-        setSkipped(false);
-        setPressed(false);
-      }}
-      footerFor={() => (skipped ? 'Skipped · 9:42 AM' : null)}
+      skipStays
+      footerFor={() => (answer?.skipped ? 'Skipped · 9:42 AM' : null)}
     />
   );
 }
 
 async function mountSkip(props: SkipProps = {}) {
-  reopened = 0;
+  picked.length = 0;
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -179,44 +171,27 @@ async function mountSkip(props: SkipProps = {}) {
   });
 }
 
-test.skipIf(!hasDom)('Skip on a card: focus lands on its Undo; Undo opens the question again and focus lands on its first choice', async () => {
+test.skipIf(!hasDom)('Skip on a card leaves it usable: focus stays on the button, now Unskip, and Add note is there', async () => {
   await mountSkip();
+  await act(async () => button('Skip')!.focus());
   await click(button('Skip')!);
-  expect(button('Skip')).toBeUndefined();
-  expectFocusOn(undo(), 'the skipped card’s Undo');
-  await click(undo()!);
-  expect(reopened).toBe(1);
-  expectFocusOn(host!.querySelector('input[data-question-control]'), 'the card’s first choice');
+  expectFocusOn(button('Unskip')!, 'the button pressed');
+  expect(button('Add note')).toBeDefined();
+  await click(button('Unskip')!);
+  expect(picked.at(-1)).toBeNull();
+  expect(button('Skip')).toBeDefined();
 });
 
-test.skipIf(!hasDom)('a skip that draws late, after the person went to type elsewhere, leaves focus where they put it', async () => {
-  await mountSkip({ late: true });
-  await click(button('Skip')!);
-  const reply = document.createElement('textarea');
-  host!.after(reply);
-  await act(async () => reply.focus());
-  await act(async () => drawSkip());
-  expect(undo()?.textContent).toBe('Undo');
-  expectFocusOn(reply, 'the reply box the person is typing in');
-  reply.remove();
-});
-
-test.skipIf(!hasDom)('Skip on a Stopped card (no Undo): focus lands on the card itself, not the page', async () => {
+test.skipIf(!hasDom)('Skip on a Stopped card goes to its agent at once: the card locks and focus lands on it, not the page', async () => {
   await mountSkip({ stopped: 'Stopped: waiting on the deploy' });
   await click(button('Skip')!);
-  expect(undo()).toBeNull();
+  expect(button('Unskip')).toBeUndefined();
   expectFocusOn(host!.querySelector('[data-question-key]'), 'the skipped card');
 });
 
-test.skipIf(!hasDom)('Undo shows on a skip no reply carried, never on one a reply already told the agent', async () => {
-  await mountSkip({ skippedAtFirst: true });
-  expect(undo()?.textContent).toBe('Undo');
-  // The locked card's choices read disabled; its Undo does not (a click reaches it, as a screen reader says).
-  expect(host!.querySelector('[role="radiogroup"]')?.getAttribute('aria-disabled')).toBe('true');
-  expect(undo()!.closest('[aria-disabled="true"]')).toBeNull();
-  act(() => root?.unmount());
-  host?.remove();
+test.skipIf(!hasDom)('a skip a reply already told the agent of is locked', async () => {
   await mountSkip({ skippedAtFirst: true, toldBy: 'msg_01M7REPLYREPLYREPLYREPLYRE' });
   expect(host!.querySelector('.ib-qfoot-st')?.textContent).toBe('Skipped · 9:42 AM');
-  expect(undo()).toBeNull();
+  expect(button('Unskip')).toBeUndefined();
+  expect(button('Add note')).toBeUndefined();
 });

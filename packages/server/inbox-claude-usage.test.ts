@@ -35,6 +35,10 @@ describe("parseClaudeUsage", () => {
   test("no login and an API key are told apart by initialize's account", () => {
     expect(parseClaudeUsage(noLogin).usageStatus).toBe("no_credentials");
     expect(parseClaudeUsage(apiKey).usageStatus).toBe("api_key");
+    // Bedrock, Vertex and the rest have no Claude login to ask for, and no plan.
+    const bedrock = noLogin.replace('"apiProvider":"firstParty"', '"apiProvider":"bedrock"');
+    expect(bedrock).not.toBe(noLogin);
+    expect(parseClaudeUsage(bedrock)).toMatchObject({ usageStatus: "no_plan", usageError: null });
   });
 
   test("a window whose reset has passed shows no figure; no answer at all is a failed read", () => {
@@ -111,7 +115,7 @@ describe("createClaudeUsage", () => {
   test("`keepMs`: only a folder not read in that time runs; a failed run later leaves the last good figures in `last`", async () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(30, 60));
-    const usage = createClaudeUsage({ on: () => true, environment: t.environment, dataDir: t.dataDir, cacheMs: 0 });
+    const usage = createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 0 });
     await usage.read();
     t.account("work", "Work", signedIn(80, 10));
     expect(usage.readAt()).toBeNull();
@@ -130,7 +134,7 @@ describe("createClaudeUsage", () => {
     writeFileSync(join(t.bin, "answer"), signedIn(30, 60));
     const work = t.account("work", "Work", signedIn(80, 10));
     t.account("spare", "Spare", noLogin);
-    const read = await createClaudeUsage({ on: () => true, environment: t.environment, dataDir: t.dataDir }).read();
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read();
     expect(read.state).toBe("accounts");
     if (read.state !== "accounts") return;
     expect(read.accounts.map((a) => [a.alias, a.active, a.usageStatus, a.usage?.fiveHour?.pct ?? null, a.plan, a.email])).toEqual([
@@ -152,7 +156,7 @@ describe("createClaudeUsage", () => {
     const saved = (account: string, organization: string) => JSON.stringify({ oauthAccount: { accountUuid: account, organizationUuid: organization, emailAddress: "someone@example.test" } });
     const rows = async (t: ReturnType<typeof setup>, env: Record<string, string> = {}) => {
       const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: t.home, env: { ...t.environment.env, ...env } });
-      const read = await createClaudeUsage({ on: () => true, environment, dataDir: t.dataDir }).read();
+      const read = await createClaudeUsage({ environment, dataDir: t.dataDir }).read();
       expect(JSON.stringify(read)).not.toMatch(/acct-|org-|example/);
       return read.state === "accounts" ? read.accounts.map((a) => a.login) : [];
     };
@@ -180,7 +184,7 @@ describe("createClaudeUsage", () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(11, 11));
     t.account("main", "Main too", signedIn(77, 77));
-    const read = await createClaudeUsage({ on: () => true, environment: t.environment, dataDir: t.dataDir }).read();
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read();
     expect(read.state === "accounts" && read.accounts.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([
       ["Main", 11],
       ["Main too", 77],
@@ -197,7 +201,7 @@ describe("createClaudeUsage", () => {
     writeFileSync(join(t.bin, "claude"), script);
     const env = { ...t.environment.env, CLAUDE_CODE_OAUTH_TOKEN: "stand-in", ANTHROPIC_API_KEY: "stand-in", ANTHROPIC_AUTH_TOKEN: "stand-in" };
     const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: t.home, env });
-    await createClaudeUsage({ on: () => true, environment, dataDir: t.dataDir }).read();
+    await createClaudeUsage({ environment, dataDir: t.dataDir }).read();
     const vars = readFileSync(join(t.bin, "vars.log"), "utf8").trim().split("\n").sort();
     expect(vars).toEqual([`${claudeAccountDir(t.dataDir, "work")}:`, "main:oauthkeyauth"].sort());
   });
@@ -206,7 +210,7 @@ describe("createClaudeUsage", () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(10, 10));
     writeFileSync(join(t.bin, "delay"), "0.2");
-    const usage = createClaudeUsage({ on: () => true, environment: t.environment, dataDir: t.dataDir, cacheMs: 1_500 });
+    const usage = createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 1_500 });
     await Promise.all([usage.read(), usage.read(), usage.read({ fresh: true })]);
     expect(t.calls()).toHaveLength(1);
     await usage.read({ fresh: true });
@@ -220,7 +224,7 @@ describe("createClaudeUsage", () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(55, 5));
     writeFileSync(join(t.bin, "delay"), "0.6");
-    const usage = createClaudeUsage({ on: () => true, environment: t.environment, dataDir: t.dataDir, timeoutMs: 100, hardLimitMs: 10_000 });
+    const usage = createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, timeoutMs: 100, hardLimitMs: 10_000 });
     const first = await usage.read();
     expect(first.state === "accounts" && first.accounts[0]).toMatchObject({ usageStatus: null, usageError: "timeout", usageAgeSeconds: null });
     await Bun.sleep(800);
@@ -233,33 +237,14 @@ describe("createClaudeUsage", () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(30, 10));
     rmSync(t.environment.homeDir, { recursive: true });
-    const read = await createClaudeUsage({ on: () => true, environment: t.environment, dataDir: t.dataDir, cacheMs: 0 }).read();
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 0 }).read();
     expect(read.state === "accounts" ? read.accounts[0]!.usage?.fiveHour?.pct : null).toBe(30);
-  });
-
-  test("off: no way in looks for Claude Code, runs it, or opens a file, with accounts there and a reading kept from before", async () => {
-    const t = setup();
-    writeFileSync(join(t.bin, "answer"), signedIn(30, 60));
-    t.account("work", "Work", signedIn(80, 10));
-    let on = true;
-    const touched: string[] = [];
-    const environment = new Proxy(t.environment, { get: (target, key, self) => (on || touched.push(String(key)), Reflect.get(target, key, self)) });
-    const usage = createClaudeUsage({ on: () => on, environment, dataDir: t.dataDir, cacheMs: 0 });
-    await usage.read();
-    const before = t.calls().length;
-    on = false;
-    for (const options of [{}, { fresh: true }, { keepMs: 0 }]) expect(await usage.read(options)).toEqual({ state: "off" });
-    expect(usage.last()).toBeNull();
-    // Nothing is due, so a coordinator's `usage` asks for no read.
-    expect(Date.now() - usage.readAt()!).toBeLessThan(1_000);
-    expect(touched).toEqual([]);
-    expect(t.calls()).toHaveLength(before);
   });
 
   test("no claude on the PATH is not installed, and runs nothing", async () => {
     const t = setup();
     rmSync(join(t.bin, "claude"));
-    expect(await createClaudeUsage({ on: () => true, environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed", tool: "claude" });
+    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed", tool: "claude" });
   });
 });
 
@@ -277,7 +262,7 @@ describe("GET /api/inbox/accounts", () => {
     else process.env.PLANNOTATOR_TEST_SANDBOX = savedSandbox;
   });
 
-  test("off until experimental.accounts is on, then Claude Code's own read, and off again at once", async () => {
+  test("Claude Code's own read is on as installed, even where Several accounts was turned off before", async () => {
     const { startInboxServer } = await import("./inbox");
     const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-route-")));
     const bin = join(root, "bin");
@@ -299,11 +284,8 @@ describe("GET /api/inbox/accounts", () => {
     });
     stops.unshift(() => server.stop());
     const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/accounts?fresh=1`)).json()) as { state: string; accounts?: { alias: string; usage: { fiveHour: { pct: number } | null } | null }[] };
-    expect(await read()).toEqual({ state: "off" });
-    writeFileSync(join(dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
-    expect((await read()).accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ experimental: { accounts: false } }));
-    expect(await read()).toEqual({ state: "off" });
+    expect((await read()).accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
     expect(readFileSync(join(bin, "runs"), "utf8")).toBe("x");
   });
 
@@ -317,7 +299,7 @@ describe("GET /api/inbox/accounts", () => {
     chmodSync(join(bin, "claude"), 0o755);
     writeFileSync(join(bin, "answer"), signedIn(90, 20));
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
-    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,accounts";
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
     // Never the Codex in this computer's apps.
     process.env.PLANNOTATOR_TEST_SANDBOX = "1";
     const server = await startInboxServer({
@@ -360,9 +342,10 @@ describe("GET /api/inbox/accounts", () => {
     expect(await runs()).toBe(1);
     expect(first.text).not.toContain("linked");
     writeFileSync(join(dataDir, "inbox", "cloud-accounts.json"), JSON.stringify({ conductor: { last4: "1234", store: "file", account: null } }));
-    // The hidden switch `cloud-agents` (inbox-cloud-agents-switch.test.ts): off, not a word of it.
+    // The switch `cloud-agents` (inbox-cloud-agents-switch.test.ts): off, not a word of it.
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,-cloud-agents,accounts";
     expect((await usage()).text).not.toContain("linked");
-    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,cloud-agents,accounts";
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,accounts";
     const linked = (await usage()).text;
     expect(linked).toContain("\nConductor: linked;");
     expect(linked).not.toContain("boat");

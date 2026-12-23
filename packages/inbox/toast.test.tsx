@@ -23,20 +23,9 @@ const questions = (over: Partial<InboxListRow['questions']> = {}) => ({ open: 1,
 const row = (over: Partial<Before> = {}): Before => ({ subject: 'Invoice list layout', author, questions: questions(), resolved_at: null, ...over });
 
 describe('markReadToast: the approved words', () => {
-  test('the open thread: Marked read (Read on a phone), and where it goes', () => {
-    expect(markReadToast(row(), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', warn: false });
+  test('the open thread: Marked read (Read on a phone), and where an archived one goes', () => {
+    expect(markReadToast(row(), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: false });
     expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Goes back to Archived', warn: false });
-  });
-
-  test("the open thread while its routine's run goes: it stays in New until the run ends, so no move is promised", () => {
-    expect(markReadToast(row({ scheduled_running: true }), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: false });
-    // An archived thread's run leaves it archived: it still goes back there.
-    expect(markReadToast(row({ scheduled_running: true, resolved_at: '2026-10-14T00:00:00Z' }), 'open').detail).toBe('Goes back to Archived');
-  });
-
-  test('a row with no thread open: where it went, and the subject that says which', () => {
-    expect(markReadToast(row(), 'list')).toEqual({ lead: 'Moved to Quiet', detail: '“Invoice list layout”', warn: false });
-    expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'list')).toEqual({ lead: 'Back in Archived', detail: '“Invoice list layout”', warn: false });
   });
 
   test('a row while another thread is open: the subject, never words that read as the open thread', () => {
@@ -60,7 +49,7 @@ describe('markReadToast: the approved words', () => {
   });
 
   test('an agent stopped or held up on it: a warning, in the open thread or from a row', () => {
-    for (const place of ['open', 'list'] as const) {
+    for (const place of ['open'] as const) {
       expect(markReadToast(row({ questions: questions({ stopped: true }) }), place)).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Claude Code was stopped', phoneDetail: 'Stopped · Claude Code', warn: true });
       const held = markReadToast(row({ questions: questions({ holds_up: ['the deploy', 'the release'] }) }), place);
       expect(held).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Held up 2 things', warn: true });
@@ -69,13 +58,13 @@ describe('markReadToast: the approved words', () => {
 });
 
 test('toastSpeech: the live region reads the lead and the detail as sentences, and says how to undo', () => {
-  expect(toastSpeech({ lead: 'Marked read', detail: 'Moves to Quiet' })).toBe('Marked read. Moves to Quiet.');
-  expect(toastSpeech({ lead: 'Moved to Quiet', detail: '“Invoice list layout”' })).toBe('Moved to Quiet. “Invoice list layout”');
+  expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived' })).toBe('Marked read. Goes back to Archived.');
+  expect(toastSpeech({ lead: 'Marked read', detail: '“Invoice list layout”' })).toBe('Marked read. “Invoice list layout”');
   expect(toastSpeech({ lead: 'Archived' })).toBe('Archived.');
   // An error's own message keeps its punctuation.
   expect(toastSpeech({ lead: 'The thread did not change.' })).toBe('The thread did not change.');
   const undo = () => {};
-  expect(toastSpeech({ lead: 'Marked read', detail: 'Moves to Quiet', onUndo: undo })).toBe('Marked read. Moves to Quiet. Press Z to undo.');
+  expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived', onUndo: undo })).toBe('Marked read. Goes back to Archived. Press Z to undo.');
   expect(toastSpeech({ lead: 'Archived', onUndo: undo }, true)).toBe('Archived. Undo is available.');
   // A toast kept short for one line can say more to a screen reader.
   expect(toastSpeech({ lead: 'Sent to Pi', detail: 'in ledger', speech: 'Sent to Pi in ledger. It takes it as its next turn.' })).toBe('Sent to Pi in ledger. It takes it as its next turn.');
@@ -226,7 +215,7 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
     let dismissed = 0;
     let undone = 0;
     const holds: boolean[] = [];
-    const toast = show({ icon: 'check', lead: 'Marked read', detail: 'Moves to Quiet', onUndo: () => undone++ }, phone, undefined, () => dismissed++, (held) => holds.push(held));
+    const toast = show({ icon: 'check', lead: 'Marked read', detail: 'Goes back to Archived', onUndo: () => undone++ }, phone, undefined, () => dismissed++, (held) => holds.push(held));
     boxAt(toast, 460, 840, 400, 40);
     return { toast, holds, count: () => ({ dismissed, undone }) };
   };
@@ -286,7 +275,7 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
 
 test.skipIf(!hasDom)('a desktop toast stays where it is whatever opens: a thread, a file beside it, a full-screen file', async () => {
   const win = windowWith(false);
-  const toast = show({ icon: 'check', lead: 'Moved to Quiet', detail: '“Invoice list layout”', onUndo: () => {} }, false, win);
+  const toast = show({ icon: 'check', lead: 'Marked read', detail: '“Invoice list layout”', onUndo: () => {} }, false, win);
   const placed = () => ({ style: toast.getAttribute('style'), className: toast.className });
   const first = placed();
   // Nothing measured onto it: the window's bottom center comes from inbox.css alone.
@@ -358,7 +347,7 @@ test.skipIf(!hasDom)('a narrow desktop window (the phone layout, a mouse) keeps 
   phoneWindow(false);
   setKeyHints(true); // Show keys on buttons (off by default)
   let replied = 0;
-  const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
+  const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Goes back to Archived', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
   expect(toast.classList.contains('ib-toast-phone')).toBe(true);
   expect(buttons(toast)).toEqual(['Reply', 'Undo', '']);
   const undo = toast.querySelector('[data-toast-undo]')!;
