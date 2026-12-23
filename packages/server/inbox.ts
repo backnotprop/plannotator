@@ -326,7 +326,7 @@ import { computerName as thisComputerName } from "./computer-name";
 import { resolveBrowserIntent } from "@plannotator/shared/browser-intent";
 import { isRemoteSessionEnv } from "@plannotator/shared/remote-session";
 import { approveHeadNow, mergePull } from "@plannotator/shared/inbox-pull-merge";
-import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, projectUnresolved, type InboxGitRunner } from "./inbox-project-root";
+import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, projectUnresolved, type InboxGitRunner, type InboxProjectRoot } from "./inbox-project-root";
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
 import { isRegisteredThemeId, pageWithCustomThemes } from "@plannotator/shared/theme-files";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
@@ -2605,8 +2605,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * nothing): resolveProject's lookup without its creation, plus the project
    * an Inbox from before worktrees folded kept for the worktree itself.
    */
-  const findProjects = async (path: string): Promise<{ projects: InboxProject[]; unresolved: boolean }> => {
-    const { root, folder, settled, waits, worktree } = await projectRoots.resolve(path);
+  const findProjects = async (path: string, known?: InboxProjectRoot): Promise<{ projects: InboxProject[]; unresolved: boolean }> => {
+    const { root, folder, settled, waits, worktree } = known ?? (await projectRoots.resolve(path));
     const projects: InboxProject[] = [];
     const existing = store.projectByRoot(root);
     if (existing) projects.push(existing);

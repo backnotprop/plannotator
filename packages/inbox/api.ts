@@ -650,11 +650,7 @@ function forwardedTo(path: string): string | null {
   return /^\/api\/inbox\/m\/(ibx_[0-9A-HJKMNP-TV-Z]{26})\//.exec(path)?.[1] ?? null;
 }
 
-/**
- * Every id in another machine's answer belongs to that machine (ids are ULIDs or UUIDs, one record each): an
- * `id` or `…_id` field long enough to be one. Remembered, so the routes of its messages, files and comments go
- * there too (inboxUrl.ts).
- */
+/** Routed record ids let the window send later reads and writes to the machine that owns them (inboxUrl.ts). */
 const ROUTED_ID_KEYS = new Set(['id', 'thread_id', 'message_id', 'attachment_id', 'annotation_id', 'project_id', 'upload_id', 'markup_id']);
 
 export function idsIn(value: unknown, out: Set<string> = new Set(), depth = 0, onlyLocal = false): Set<string> {
@@ -663,11 +659,15 @@ export function idsIn(value: unknown, out: Set<string> = new Set(), depth = 0, o
     for (const item of value) idsIn(item, out, depth + 1, onlyLocal);
     return out;
   }
-  // In this Inbox's own answer, a record another machine sent (a merged row or project, an outbox entry) is that
-  // machine's: its ids are not this Inbox's.
-  const owner = (value as { machine?: unknown }).machine;
+  // A merged row, project or outbox entry from a linked machine cannot establish local ownership.
+  const { machine: owner, id } = value as { machine?: unknown; id?: unknown };
   if (onlyLocal && typeof owner === 'string' && owner !== selfMachineId()) return out;
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    // Draft mentions and questions asked for a worker can point to another machine's thread.
+    if (key === 'mentions' || key === 'stand_in') continue;
+    // A coordinator owns its chat, a Combine its result. Their workers and input threads can live elsewhere.
+    if (typeof id === 'string' && key === 'threads' && id.startsWith('cmb_')) continue;
+    if (typeof id === 'string' && id.startsWith('coo_') && typeof item === 'object' && key !== 'files') continue;
     if (typeof item === 'string') {
       if (ROUTED_ID_KEYS.has(key) && /^[A-Za-z0-9_-]{16,80}$/.test(item) && !item.startsWith('ibx_')) out.add(item);
       else if (key === 'path') {
