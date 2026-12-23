@@ -12,7 +12,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { because, eventCauses, noteListRead, recordCauses, type InboxReadCause } from './readCauses'; import { perfFirstList, perfListBack, perfRecordHeard, perfRefreshPress, perfUntilNextFrame } from './perfMarks';
+import { because, eventCauses, listAsked, recordCauses, type InboxReadCause } from './readCauses'; import { perfFirstList, perfListBack, perfRecordHeard, perfRefreshPress, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -882,7 +882,7 @@ function Inbox() {
   }, [armSlide, sortedWhole, settleHeldRead, lateLook]);
   const landing = useRefreshLanding(shownRef, routeRef, () => listBody(rootRef.current));
   const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean; pressed?: boolean }) => {
-    noteListRead(); try {
+    listAsked(); try {
       const machinesMark = machineViewsGate.mark();
       const { next, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings', pressed: refresh?.pressed });
       const failedBefore = listReadFailure.current !== null;
