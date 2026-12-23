@@ -768,7 +768,7 @@ test('a row above the view that grows by itself moves no row they see', async ()
   const grown = await page.evaluate(async (above) => {
     const row = document.querySelector<HTMLElement>(`.ib-listcol .ib-group [data-item="${above}"]`)!;
     const was = row.getBoundingClientRect().height;
-    row.style.paddingBottom = '20px';
+    row.style.minHeight = `${was + 20}px`;
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     return row.getBoundingClientRect().height - was;
   }, above.at(-1)!);
