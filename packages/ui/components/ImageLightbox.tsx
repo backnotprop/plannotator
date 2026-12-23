@@ -379,7 +379,12 @@ export const ImageLightbox: React.FC<{
     const measure = () => {
       const card = document.querySelector<HTMLElement>('[data-comment-popover]');
       const overlay = overlayRef.current;
-      if (card && overlay) setFoot(Math.max(0, Math.round(overlay.getBoundingClientRect().bottom - card.getBoundingClientRect().top)));
+      if (!card || !overlay) return;
+      // Only a box docked at the foot takes room; the full-screen writer covers the image anyway.
+      if (!card.hasAttribute('data-docked')) return setFoot(0);
+      const { bottom, height } = overlay.getBoundingClientRect();
+      // A box as tall as the screen covers the image whatever it does: the image keeps a strip.
+      setFoot(Math.round(Math.max(0, Math.min(bottom - card.getBoundingClientRect().top, height - 240))));
     };
     let frame = requestAnimationFrame(function wait() {
       const card = document.querySelector<HTMLElement>('[data-comment-popover]');
