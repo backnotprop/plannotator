@@ -42,7 +42,6 @@ import {
   SHEET_BLOCK_ID,
   type SheetAnchor,
   type SheetAnchorTarget,
-  type SheetPlace,
   type SheetRange,
 } from '@plannotator/core/sheet-anchor';
 import { cn } from '../../lib/utils';
@@ -155,8 +154,8 @@ function indexSheet(data: SheetData): IndexedSheet {
   };
 }
 
-/** What tells an unsent comment's cells apart, by the anchor its host keeps: never saved, so never on the comment itself. */
-const placesOf = new WeakMap<SheetAnchor, SheetPlace>();
+/** The unsent words a host keeps as a comment, by its anchor: what tells their cells apart is never saved. */
+const unsentOf = new WeakMap<SheetAnchor, ShelvedSheetDraft>();
 
 const indexed = new WeakMap<SheetWorkbookModel, IndexedSheet[]>();
 function indexedSheets(model: SheetWorkbookModel): IndexedSheet[] {
@@ -717,11 +716,18 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     const at = index === -1 ? null : locateSheetAnchor(anchor, on.map((s) => s.target), place);
     return at !== null && formatRange(coverMerges(at, on[index]!.data.merges)) === formatRange(at) ? { index, range: at } : null;
   };
+  /** Where new words on `anchor` are kept: words of a cell now gone may still wait under the same text and address. */
+  const freeKey = (anchor: SheetAnchor): string => {
+    let key = draftKeyOf(anchor);
+    while (hasCommentDraft(key)) key += '+';
+    return key;
+  };
   /** The words waiting under `from`, now under what they are on at their new place. */
   const moveWords = (from: string, anchor: SheetAnchor): string => {
-    const to = draftKeyOf(anchor);
+    if (from.startsWith(draftKeyOf(anchor))) return from;
+    const to = freeKey(anchor);
     const words = commentBoxDrafts.get(from);
-    if (from === to || words === undefined || hasCommentDraft(to)) return hasCommentDraft(from) ? from : to;
+    if (words === undefined) return to;
     commentBoxDrafts.set(to, words);
     commentBoxDrafts.delete(from);
     return to;
@@ -774,7 +780,7 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
       return place !== null && place.index === index && formatRange(place.range) === fresh.anchor.range;
     };
     const waiting = open !== null && !open.lost && here(open) ? open : shelved().reverse().find(here);
-    setBox({ ...fresh, draftKey: moveWords(waiting?.draftKey ?? draftKeyOf(fresh.anchor), fresh.anchor), id: (boxId.current += 1), lost: false, scope: draftScope });
+    setBox({ ...fresh, draftKey: waiting === undefined ? freeKey(fresh.anchor) : moveWords(waiting.draftKey, fresh.anchor), id: (boxId.current += 1), lost: false, scope: draftScope });
   };
 
   // The file as it is now. Changed while open: the same sheet and place stay on screen, and a comment being written
@@ -806,8 +812,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   };
 
   /** The comment the box adds. */
-  const commentOn = ({ anchor, originalText, place }: ShelvedSheetDraft, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => {
-    placesOf.set(anchor, place);
+  const commentOn = ({ draftKey, anchor, originalText, place }: ShelvedSheetDraft, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => {
+    unsentOf.set(anchor, { draftKey, anchor, originalText, place });
     return {
     id: newAnnotationId(),
     blockId: SHEET_BLOCK_ID,
@@ -842,8 +848,11 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   reopen.current = (annotation) => {
     const anchor = parseSheetAnchor(annotation.sheetAnchor);
     if (latest.current.sheets.length === 0 || anchor === null) return 'not-drawn';
-    const place = placesOf.get(annotation.sheetAnchor!) ?? { names: null, rows: null, heads: [] };
-    const draft = { draftKey: draftKeyOf(anchor), anchor, originalText: annotation.originalText, place };
+    const kept = unsentOf.get(annotation.sheetAnchor!);
+    const draft =
+      kept?.draftKey.startsWith(draftKeyOf(anchor)) === true
+        ? kept
+        : { draftKey: draftKeyOf(anchor), anchor, originalText: annotation.originalText, place: kept?.place ?? { names: null, rows: null, heads: [] } };
     restoreCommentDraft(draft.draftKey, annotation.text ?? '', annotation.images ?? []);
     if (latest.current.box !== null || dragging.current) {
       sheetDrafts.put(draftScope, draft);
