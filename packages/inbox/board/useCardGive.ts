@@ -25,6 +25,7 @@ export const keptWords = (cause: unknown, otherwise: string): string =>
 /** Giving a card, from the opened card, a small card's Try again and New card alike. How it goes is kept with the card's id (gives.ts), so every one of them says so. */
 export function useCardGive(input: {
   machines: readonly MachineView[];
+  self: string | null;
   initiatives: readonly InboxInitiative[];
   rowOf: (threadId: string) => InboxListRow | null;
   stateOf: (card: InboxCardWire) => CardState | null;
@@ -34,11 +35,11 @@ export function useCardGive(input: {
   const places = useMemo<GivePlaces>(() => {
     const self = machines.find((m) => m.self) ?? null;
     return {
-      self: self?.id ?? null,
+      self: input.self,
       machineName: (id) => (id === null ? (self?.name ?? 'This computer') : (machines.find((m) => m.id === id)?.name ?? 'the other computer')),
       takes: (machine) => machine === null || inboxMarksHave(machines.find((m) => m.id === machine)?.marks, 'card-take'),
     };
-  }, [machines]);
+  }, [machines, input.self]);
 
   const give: GiveNow = async (card, agent, trust = null) => {
     if (givesNow().get(card.id)?.why === null) return { card: null, words: '' };

@@ -237,7 +237,7 @@ export function BoardPage(props: BoardPageProps) {
   const open = cardById(allCards, props.openCard);
   const machines = props.machines?.all ?? NO_VIEWS;
   const states = useCardStates({ rowOf: props.rowOf, now, machines: props.machines, sessions });
-  const gives = useCardGive({ machines, initiatives, rowOf: props.rowOf, stateOf: states.of, onChanged: props.onChanged });
+  const gives = useCardGive({ machines, self: props.machines?.self ?? null, initiatives, rowOf: props.rowOf, stateOf: states.of, onChanged: props.onChanged });
   /** Give to… on a small card, or a Try again with no agent to try: the card opens with its list open. */
   const [giveAsk, setGiveAsk] = useState<{ id: string; n: number } | null>(null);
   const openGive = (card: InboxCardWire) => {

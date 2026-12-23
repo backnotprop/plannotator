@@ -23,7 +23,7 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
-const { setInboxAgents } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
+const { setInboxAgents, setInboxAgentsRead } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
 const { machinesModel } = (hasDom ? await import('./machines') : {}) as typeof import('./machines');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
@@ -475,21 +475,42 @@ test.if(hasDom)('"Needs you": a card before In review whose thread waits on the 
   expect(drawn.moves).toEqual([]);
 });
 
-test.skipIf(!hasDom)('with no computer linked, a card says its agent was stopped, then that it ended', async () => {
-  scriptFetch();
-  const agents = (of: object[]) => act(() => setInboxAgents([{ machine: 'ibx_here', total: of.length, ended_today: 0, agents: of }]));
-  const codex = { id: 'lch_1', session: 'ses_codex', host: 'codex', state: 'idle', launch: { id: 'lch_1', thread_id: 'msg_1', started: true, run: 'stopped', stopped: 'you' } };
-  agents([codex]);
-  draw({
-    machines: machinesModel([{ id: 'ibx_here', name: 'Here', self: true, state: 'online' }] as unknown as Parameters<typeof machinesModel>[0]),
-    model: { serverSession: 's', cursor: 1, cards: [card('crd_1', { column: 'in_progress', agent: CODEX, said: 'Working on it' })], dropped_unseen: 0, seen_seq: LOOK },
+/** The list and the machines as the server sends them while no computer is linked: both name this one. */
+const HERE = { id: 'ibx_here', name: 'Here', self: true, state: 'online', since: OLD, reason: null, version: null, address: null, both_ways: true };
+const LAUNCH = { id: 'lch_1', thread_id: 'msg_1', started: true, run: null, scratch: null };
+const TAKEN = { column: 'in_progress', agent: CODEX, sent: { at: OLD, to: CODEX, thread_id: 'msg_1' }, threads: ['msg_1'], picked_up: true } as Partial<InboxCardWire>;
+const ONE_COMPUTER: [string, Partial<InboxCardWire>, object | null, string | null][] = [
+  ['not picked up', { ...TAKEN, picked_up: false }, { state: 'idle' }, 'Not picked up yet'],
+  ['working', TAKEN, { state: 'working', launch: { ...LAUNCH, run: 'working' } }, 'Picked up'],
+  ['resting', { ...TAKEN, said: 'Halfway' }, { state: 'idle', launch: LAUNCH }, 'Halfway'],
+  ['idle after a restart', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped' } }, 'Picked up'],
+  ['stopped by the person', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'you' } }, 'You stopped Codex'],
+  ['stopped by another', TAKEN, { state: 'idle', launch: { ...LAUNCH, run: 'stopped', stopped: 'other' } }, 'Codex stopped'],
+  ['ended', TAKEN, { state: 'ended' }, 'Its agent ended'],
+  ['gone from the list', TAKEN, null, 'Its agent ended'],
+  ['could not be sent', { ...TAKEN, sent: null, column: 'todo', unsent: { why: null } } as never, { state: 'idle' }, 'Could not be sent'],
+  ['no agent', { column: 'in_progress', agent: null, created_by: PERSON }, null, 'No agent'],
+  ['asks, its agent gone', { ...TAKEN, column: 'in_review', you: 'Merge it' }, null, 'Needs you: Merge it'],
+  ['done, its agent gone', { ...TAKEN, column: 'done' }, null, null],
+];
+for (const [name, over, agent, words] of ONE_COMPUTER) {
+  test.skipIf(!hasDom)(`no computer linked: ${name}`, () => {
+    scriptFetch();
+    const agents = agent ? [{ id: 'lch_1', session: 'ses_codex', host: 'codex', waiting: 0, live: true, ...agent }] : [];
+    act(() => setInboxAgentsRead({ agents: [{ machine: HERE.id, total: agents.length, ended_today: 0, agents }] } as unknown as Parameters<typeof setInboxAgentsRead>[0]));
+    try {
+      draw({
+        machines: machinesModel([HERE] as unknown as Parameters<typeof machinesModel>[0]),
+        model: { serverSession: 's', cursor: 1, cards: [card('crd_1', over)], dropped_unseen: 0, seen_seq: LOOK },
+      });
+      const shown = document.querySelector('.ib-bcard')!.textContent!;
+      if (words) expect(shown).toContain(words);
+      else expect(shown).not.toMatch(/ended|stopped|Needs you|No agent/);
+    } finally {
+      act(() => setInboxAgents(null));
+    }
   });
-  const line = () => document.querySelector('.ib-bcard')!.textContent;
-  expect(line()).toContain('You stopped Codex');
-  agents([]);
-  expect(line()).toContain('Its agent ended');
-  act(() => setInboxAgents(null));
-});
+}
 
 /** An IntersectionObserver that sees every card it is given (happy-dom never scrolls). */
 function seeEveryCard() {

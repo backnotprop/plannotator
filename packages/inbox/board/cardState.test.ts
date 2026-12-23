@@ -17,7 +17,8 @@ const CLAUDE = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Cl
 const card = (over: Partial<InboxCardWire> = {}) =>
   ({ id: 'crd_1', title: 'x', column: 'in_progress', agent: CLAUDE, created_by: CLAUDE, heard_by: PERSON, heard_at: ago(60_000), moved_at: ago(60_000), moved_by: PERSON, said: null, you: null, threads: ['msg_1'], sent: { at: ago(60_000), to: CLAUDE, thread_id: 'msg_1' }, prs: [], refs: [], ...over }) as unknown as InboxCardWire;
 const agent = (over: Partial<InboxAgent> = {}) => ({ id: 'agt', session: 'ses_a', host: 'claude-code', state: 'working', live: true, ...over }) as InboxAgent;
-const group = (agents: InboxAgent[], total = agents.length, machine?: string) => ({ agents, total, ...(machine ? { machine } : {}) }) as InboxAgentsGroup;
+/** As the server lists them: this computer's group names it too, linked or not. */
+const group = (agents: InboxAgent[], total = agents.length, machine = 'ibx_self') => ({ agents, total, machine }) as InboxAgentsGroup;
 const state = (one: InboxCardWire, groups: InboxAgentsGroup[] | null, more: { row?: Partial<InboxListRow>; asleep?: boolean; why?: string | null; idle?: boolean } = {}) =>
   cardState(one, {
     rowOf: () => (more.row ?? null) as InboxListRow | null,
