@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
-import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { fakeBoat, FAKE_BOAT_KEY, loseInput } from "../../tests/helpers/fake-boat";
 import { claudeConversation, claudeConversationsCompared, claudeWorld } from "../../tests/helpers/fake-claude-stream";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { boatFleet } from "./inbox-boat-fleet";
@@ -236,6 +236,18 @@ const idleCodex = async () => {
   return { t, machine: [...t.boat.machines.keys()][0]! };
 };
 const deliveryOf = (t: Awaited<ReturnType<typeof setup>>, words: string) => t.store.threadMessageIds(t.first.id).map((id) => t.store.message(id)!).find((m) => m.body === words)!.delivery ?? null;
+
+test("Codex's input file gone from the machine: the next reply goes on in the same conversation, once", async () => {
+  const { t, machine } = await idleCodex();
+  const before = t.thread();
+  loseInput(t.boat.machines.get(machine)!.home);
+  await t.reply("Are you there?");
+  await t.idle();
+  expect(deliveryOf(t, "Are you there?")).not.toBeNull();
+  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual([t.store.message(t.first.id)!.launch!.session_ref]);
+  expect(t.fake.turnTexts().filter((text) => text.includes("Are you there?"))).toHaveLength(1);
+  expect(t.thread()).toHaveLength(before.length + 1);
+}, 20_000);
 
 test("a reply to Codex as its machine falls asleep is delivered only once Codex has it, and once", async () => {
   const { t, machine } = await idleCodex();

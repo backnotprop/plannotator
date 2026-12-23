@@ -9,7 +9,7 @@ import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
-import { FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { FAKE_BOAT_KEY, loseInput } from "../../tests/helpers/fake-boat";
 import { boatCall } from "./inbox-boat-machine";
 import type { LaunchBoatWork } from "./inbox-launch-boat";
 import { claudeBoatArgv, claudeStreamSteps } from "./inbox-launch-claude-boat";
@@ -174,6 +174,20 @@ for (const kept of [true, false]) {
     expect(timesTold(w, "Are you there?")).toBe(1);
   }, 60_000);
 }
+
+test("its input file gone from the machine: the next reply goes on in the same conversation, once", async () => {
+  const { w, first, machine } = await idleAgent();
+  const before = threadOf(w, first.id);
+  loseInput(w.boat.machines.get(machine)!.home);
+  reply(w, first.id, "Are you there?");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(startsOn(w, "--session-id")).toHaveLength(1);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  // The person reads their reply and its answer, nothing else.
+  expect(threadOf(w, first.id)).toHaveLength(before.length + 2);
+}, 60_000);
 
 test("this computer was off and boat put the agent to sleep in the middle of its turn: back, the turn goes on", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });

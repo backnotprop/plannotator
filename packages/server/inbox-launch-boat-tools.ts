@@ -62,9 +62,14 @@ const FILE_MS = 10 * 60_000;
 export const NO_ANSWER =
   "The Inbox on the person's computer did not answer. That computer may be asleep, offline or restarting. This call may not have arrived: go on with your work and try it again later. Before you send a message again, check with read_thread that it is not there already.";
 
+/** What it hears when its call could not be sent (as `NO_ANSWER`: plain words). */
+export const NO_CHANNEL =
+  "This call was not sent: the connection from this machine to the Inbox is gone, so your Inbox tools do not work now. Go on with your work, and put what the person needs to know in your answer.";
+
 /**
  * The MCP server on the machine (its one argument: the machine's home). It finds its channel (the `chan` FIFO of the
- * process its agent is: the pid files of inbox-boat-process.ts name the runners, and one of them is its ancestor),
+ * process its agent is: the runner of inbox-boat-process.ts is its ancestor and holds it open as fd 4, so a lost file
+ * does not matter; without /proc the pid files name the runners),
  * sends each line in base64 parts with the call's id (`<id> <n> <part>`, then `<id> . <count>`), waits for
  * `$ANSWERS/<id>` and prints it. A notification has no answer. A call still without one is sent again every 20
  * seconds; the Inbox answers each id once. After 90 seconds with no answer (15 minutes once `.working.<id>` says the
@@ -79,6 +84,7 @@ chan=""; t=0
 while [ -z "$chan" ] && [ $t -lt 50 ]; do
   a=$$
   while [ -z "$chan" ] && [ -n "$a" ] && [ "$a" -gt 1 ]; do
+    [ -p "/proc/$a/fd/4" ] && grep -qa 'mkfifo "[$]d/chan"' "/proc/$a/cmdline" && { chan="/proc/$a/fd/4"; break; }
     for f in "$home"/proc/*/pid; do
       [ -f "$f" ] || continue
       read -r p run < "$f" || continue
@@ -90,13 +96,16 @@ while [ -z "$chan" ] && [ $t -lt 50 ]; do
 done
 [ -n "$chan" ] || { echo "plannotator: no Inbox channel for this process" >&2; exit 1; }
 send() {
+  [ -p "$chan" ] || return 1
   n=0
   while IFS= read -r part; do
-    printf '\\036PLNB %s %s %s\\n' "$1" "$n" "$part" > "$chan" || return 1
+    printf '\\036PLNB %s %s %s\\n' "$1" "$n" "$part" 2>/dev/null > "$chan" || return 1
     n=$((n+1))
   done < "$ans/.$1.b64"
-  printf '\\036PLNB %s . %s\\n' "$1" "$n" > "$chan"
+  printf '\\036PLNB %s . %s\\n' "$1" "$n" 2>/dev/null > "$chan"
 }
+# The call $1 answered with the error $2.
+no() { out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "$2"; }
 # The JSON-RPC id of a message: its top-level "id", as it was written.
 rid() {
   printf '%s' "$1" | awk 'BEGIN { q = sprintf("%c", 34); b = sprintf("%c", 92); w = sprintf(" %c%c%c", 9, 10, 13) }
@@ -140,8 +149,9 @@ out() {
 call() {
   id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')
   printf '%s' "$1" | base64 | tr -d '\\n' | fold -w ${PART} > "$ans/.$id.b64"; echo >> "$ans/.$id.b64"
-  send "$id"
+  send "$id"; sent=$?
   case "$1" in *'"method":"notifications/'*) rm -f "$ans/.$id.b64"; return 0;; esac
+  [ $sent -eq 0 ] || { rm -f "$ans/.$id.b64"; no "$1" "${NO_CHANNEL}"; return 0; }
   # t counts tenths of a second: sent again every 20 s; with no answer after 90 s (15 min once the Inbox said it is
   # working on it, for a large file) the agent hears so, rather than waiting on its own limit (Claude Code's is 30 min).
   t=0; again=\${PLANNOTATOR_BOAT_RESEND:-200}; r=$again
@@ -152,7 +162,7 @@ call() {
     # An answer that came during the last wait is taken, not given up.
     if [ $t -ge $g ] && [ ! -f "$ans/$id" ]; then
       rm -f "$ans/.$id.b64" "$ans/.working.$id"
-      out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "${NO_ANSWER}"
+      no "$1" "${NO_ANSWER}"
       return 0
     fi
   done
