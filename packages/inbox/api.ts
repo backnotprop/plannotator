@@ -1346,7 +1346,7 @@ export const inboxApi = {
       idempotency_key: string;
       words: string;
       /** The picks this reply sends (`message_id`: another message of the same session; `answer`: sent with no draft saved, absent: the saved pick). */
-      questions: { message_id?: string; key: string; revision: number; answer?: QuestionAnswer }[];
+      questions: { message_id?: string; key: string; revision: number | null; answer?: QuestionAnswer }[];
       feedback?: string;
       annotation_ids?: string[];
       /** The file on screen, on the reply a Send from full screen's floating box writes its words on. */

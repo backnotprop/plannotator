@@ -73,7 +73,7 @@ export function pickAs(q: InboxQuestion | null | undefined, before: QuestionAnsw
 
 /** What Undo on a card's Skip saves: the question opens again, keeping the note the person wrote with the skip. */
 export function unskipAnswer(answer: QuestionAnswer | null | undefined): QuestionAnswer | null {
-  if (!answer?.note?.trim()) return null;
+  if (!answer?.note?.trim() && !answer?.unread?.includes('note')) return null;
   const { skipped: _s, by_reply: _b, ...rest } = answer;
   return rest;
 }

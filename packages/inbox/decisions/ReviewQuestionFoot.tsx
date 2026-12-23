@@ -24,13 +24,13 @@ export function ReviewQuestionFoot({ question, permission, disabled, staged, cha
   const answer = question.answer;
   const choice = kind === 'single' || kind === 'multi';
   const base: QuestionAnswer | null = kind === 'unknown' || kind === 'action' ? null
-    : { v: 1, key: question.key, kind, prompt: question.prompt, selected: [] };
+    : { v: 1, key: question.key, kind, prompt: question.prompt, selected: [], ...(answer?.unread ? { unread: answer.unread } : {}) };
   const selected = question.choices.filter(c => c.recommended).map(c => c.label);
   const suggested = question.suggested_text;
   const recommendation = !answer && base && (selected.length || suggested)
     ? { ...base, selected, ...(!selected.length && suggested ? (choice ? { other: suggested } : { text: suggested }) : {}) }
     : undefined;
-  const hasChoice = !!answer?.selected.length;
+  const hasChoice = !!answer?.selected.length || !!answer?.unread?.includes('selected');
   const words = (kind === 'text' ? answer?.text : hasChoice ? answer?.note : answer?.other) ?? '';
   return <div className="ib-look-foot" data-decision-nav="">
     <button type="button" className="ib-co-btn" data-decision-later="" onClick={later} disabled={disabled || recording}>Later</button>

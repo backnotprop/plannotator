@@ -5,7 +5,8 @@
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentState } from '@plannotator/core/inbox-attachments';
 import type { InboxAuthor, InboxDecision, InboxMessage, InboxMessageWire, InboxQuestion, InboxQuestionState, InboxStepsWire, InboxThread } from '@plannotator/core/inbox-types';
 import { INBOX_STEP_STATUSES, readInboxQuestionKind } from '@plannotator/core/inbox-types';
-import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
+import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { QUESTION_ANSWER_FIELDS } from '@plannotator/core/question-block';
 import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
 import type { AttachmentsModel, InboxEvent } from './api';
 import { object, readableRow } from './listReadable';
@@ -24,13 +25,6 @@ const time = always(text, EPOCH);
 const count = always(number, 0);
 const texts = list<string>(text);
 const some = always(texts, []);
-
-/**
- * A question whose answer, or what a write of it needs, cannot be read. No reader takes it for one that waits on the
- * person, so its card is locked and nothing is written back over what the Inbox holds; the next good read opens it.
- */
-export const UNREAD_STATE = 'unread' as InboxQuestionState;
-const STATES: readonly InboxQuestionState[] = ['open', 'picked', 'sent', 'closed', 'superseded', 'answered_in_reply'];
 
 const agent = record<Agent>({
   kind: always(text, 'agent'), host: words, session: words, name: words, machine: text, machine_name: text,
@@ -60,10 +54,19 @@ const file = record<InboxAttachmentState>({
 
 type Answer = Of<InboxQuestion, 'answer'>;
 const KINDS = ['single', 'multi', 'text'] as const;
-const answer = record<Answer>({
-  v: always((value) => (value === 1 ? 1 : undefined), 1), key: line, kind: always(oneOf(...KINDS), 'text'), prompt: line, selected: always(list<string>((value) => (value === '' ? undefined : text(value))), []), other: text, text, note: text, skipped: flag, by_reply: flag, sourceLine: number,
+const answerOf = record<Answer>({
+  v: always((value) => (value === 1 ? 1 : undefined), 1), key: line, kind: always(oneOf(...KINDS), 'text'), prompt: line, selected: always(list<string>((value) => (value === '' ? undefined : text(value))), []), other: text, text, note: text, skipped: flag, by_reply: flag, sourceLine: number, unread: list(text),
   images: list(record<NonNullable<Answer['images']>[number]>({ path: needed(text), name: line, kind: text })),
 });
+/** What of it does not read is named in `unread`, so a save leaves the stored one alone. */
+const answer: Read<Answer> = (value) => {
+  const lost = new Set<string>();
+  const read = answerOf(value, (field) => lost.add(field));
+  const unread = QUESTION_ANSWER_FIELDS.filter((field) => lost.has(field));
+  if (!read || unread.length === 0) return read;
+  // Half of what is ticked says less than none: the next save would write it over the rest.
+  return { ...read, ...(lost.has('selected') ? { selected: [] } : {}), unread };
+};
 
 type Scenarios = Of<InboxQuestion, 'scenarios'>;
 type Looks = Of<InboxQuestion, 'looks'>[number];
@@ -77,7 +80,7 @@ const questionOf = record<InboxQuestion>({
     image: record<Of<InboxQuestion['choices'][number], 'image'>>({ alt: line, src: needed(text) }), pros: texts, cons: texts, prototype, stands_for: text,
   })), []),
   recommendation: words, suggested_text: words, stopped: words, holds_up: some, asked_by_agent_id: words, orphaned: always(flag, false),
-  state: always(oneOf(...STATES), UNREAD_STATE),
+  state: always(text, 'open'),
   answer: nullable(answer), revision: count, sent_revision: count,
   picked_by: nullable(record<Of<InboxQuestion, 'picked_by'>>({ id: line, name: words })), picked_at: words, sent_reply_id: words, message_id: line,
   superseded_by: nullable(record<Of<InboxQuestion, 'superseded_by'>>({ message_id: needed(text), key: words, reason: text })),
@@ -104,31 +107,35 @@ const questionOf = record<InboxQuestion>({
   }),
 });
 
+/**
+ * No field that cannot be read closes a card: the person can always answer. An answer of which nothing reads is there
+ * all the same, all of it `unread`.
+ */
 export function readableQuestion(value: unknown): InboxQuestion | undefined {
   const bad = new Set<keyof InboxQuestion>();
   let read = questionOf(value, (field) => bad.add(field));
-  if (read && (readInboxQuestionKind(read.kind) === 'unknown' && read.answer)) bad.add('kind');
-  if (read && bad.has('kind')) read = { ...read, kind: read.answer?.kind ?? (read.choices.length > 0 ? 'single' : 'text') };
-  // The answer repeats its question's key; the question's own is the one that counts.
-  if (read?.answer && !bad.has('answer') && read.answer.key !== read.key) read = { ...read, answer: { ...read.answer, key: read.key } };
-  const state = object(value)?.state;
-  // A state a newer Inbox writes is no damage: the card reads as it stands and takes no answer. Only an answer that has
-  // not gone keeps UNREAD_STATE, which says so.
-  if (read?.state === UNREAD_STATE && text(state) && state && !(bad.has('answer') || bad.has('revision') || bad.has('sent_revision') || (read.answer && read.revision > read.sent_revision))) return { ...read, state: state as InboxQuestionState };
-  if (!read || read.state === UNREAD_STATE) return read;
-  const holds = read.kind === 'action' ? read.state === 'picked' && !read.action_result : read.state === 'picked' && !read.answer;
-  const opens = read.state === 'open' || read.state === 'picked' || inboxSkipUntold(read);
-  const whole = object(value)!;
-  const said = whole.answer;
-  // Nothing is held for an open question never answered: a write of it names revision 0, and the Inbox refuses a stale one.
-  const lost = bad.has('kind') || (read.answer !== null && read.answer.kind !== read.kind) || (bad.has('answer') && said != null) || (bad.has('revision') && read.answer !== null) || (bad.has('choices') && whole.choices !== undefined && read.answer !== null) || (bad.has('action_result') && read.state === 'picked');
-  if (opens && (holds || lost)) return { ...read, state: UNREAD_STATE, answer: read.answer ?? (said == null && read.state === 'open' ? null : unsaid(read)) };
-  // Answered, with an answer that says nothing here: it still reads as answered.
-  return !read.answer && said != null ? { ...read, answer: unsaid(read) } : read;
+  if (!read) return undefined;
+  // A kind a newer Inbox writes stays as it is; its answer, when there is one, says how to take another.
+  if (bad.has('kind') || !read.kind || (read.answer && readInboxQuestionKind(read.kind) === 'unknown')) read = { ...read, kind: read.answer?.kind ?? (read.choices.length > 0 ? 'single' : 'text') };
+  const { kind, key, prompt } = read;
+  const said = object(value)!.answer;
+  if (!read.answer && kind !== 'action' && (said != null || object(value)!.state === 'picked')) read = { ...read, answer: { v: 1, key, kind: kind as Answer['kind'], prompt, selected: [], unread: QUESTION_ANSWER_FIELDS } };
+  if (read.answer && (KINDS as readonly string[]).includes(kind) && (read.answer.key !== key || read.answer.kind !== kind)) read = { ...read, answer: { ...read.answer, key, kind: kind as Answer['kind'] } };
+  if (read.answer && bad.has('revision')) read = { ...read, answer: { ...read.answer, unread: [...(read.answer.unread ?? []), 'revision'] } };
+  if (bad.has('state') || !read.state) read = { ...read, state: stateOf(read) };
+  return read;
 }
-/** Stands for a question whose record names none: its card is found by no key, and takes no answer. */
-const NAMELESS = questionOf({ key: '' })!;
-const unsaid = ({ key, kind, prompt }: InboxQuestion): Answer => ({ v: 1, key, kind: kind as Answer['kind'], prompt, selected: [] });
+const keyed = (one: unknown) => /^[qa]-/.test(String(object(one)?.key));
+
+/** The state the rest of the record says, where its own cannot be read. */
+function stateOf(q: InboxQuestion): InboxQuestionState {
+  if (q.superseded_by) return 'superseded';
+  if (q.set_aside_at) return 'closed';
+  if (q.answered_in_reply) return 'answered_in_reply';
+  if (q.kind === 'action') return q.action_result ? (q.sent_reply_id ? 'sent' : 'picked') : 'open';
+  if (!q.answer) return 'open';
+  return q.sent_reply_id || (q.sent_revision > 0 && q.sent_revision === q.revision) ? 'sent' : 'picked';
+}
 
 const guideSource = record<Of<Message<'guide'>, 'source'>>({
   kind: needed(text), repo: text, branch: text, base: text, git_ref: text, head_sha: text,
@@ -160,7 +167,7 @@ type Plan = Message<'plan_result'>;
 type PageAction = Message<'page_actions'>['actions'][number];
 
 const messageFields = record<InboxMessageWire>({
-  questions: list((one) => readableQuestion(one) ?? NAMELESS), actions: list(readableQuestion), seq: number, sent_annotations: number,
+  questions: list(readableQuestion), actions: list(readableQuestion), seq: number, sent_annotations: number,
   id: needed(text), project_id: line, thread_id: line, reply_to: words, author: always(author, NOBODY), subject: words, body: line, created_at: time, resolved_at: words,
   moved_to: orNull(record<Message<'moved_to'>>({ thread_id: needed(text), subject: words, open: flag, name: orNull(text) })),
   removed: orNull(list(record<Message<'removed'>[number]>({ host: words, session: needed(text), name: orNull(text), at: time, by: lineBy, after: line }))),
@@ -265,11 +272,24 @@ export function readableThread(threadId: string, model: ThreadModel): ThreadMode
   return thread === said && row === model.row ? model : { ...model, thread, ...(row === model.row ? {} : { row }) };
 }
 
-/** A message that asks, whose questions did not arrive as a list, is no message without questions. */
+/** A question whose record names no key, or none at all: found by its place in the message, which says the rest. */
 function messageOf(value: unknown): InboxMessageWire | undefined {
   const read = messageFields(value);
-  if (!read || read.questions?.length || read.author.kind !== 'agent' || !read.body.includes(':::question')) return read;
-  return Array.isArray(object(value)!.questions) ? read : { ...read, questions: [NAMELESS] };
+  const said = object(value)?.questions;
+  if (read?.author.kind !== 'agent' || !read.body.includes(':::question') || (Array.isArray(said) && said.length > 0 && said.every(keyed))) return read;
+  const known = new Map((read.questions ?? []).filter(keyed).map((one) => [one.key, one]));
+  const asked = parseInboxQuestionBlocks(read.body);
+  const missing = asked.filter(({ key }) => !known.has(key));
+  if (missing.length === 0) return read;
+  const nameless = (Array.isArray(said) ? said : []).filter((one) => !keyed(one));
+  for (const { key, kind, prompt, parsed } of missing) {
+    const at = nameless.length === missing.length ? nameless[missing.findIndex((one) => one.key === key)] : nameless.find((one) => object(one)?.prompt === prompt);
+    // With no record at all, whether it was answered is unknown too.
+    const one = readableQuestion({ ...(object(at) ?? { state: 'open', answer: false, choices: parsed.choices }), key, kind, prompt, position: asked.findIndex((q) => q.key === key), message_id: read.id });
+    if (one) known.set(key, one);
+  }
+  const first = asked.flatMap(({ key }) => known.get(key) ?? []);
+  return { ...read, questions: [...first, ...[...known.values()].filter((one) => !first.includes(one))] };
 }
 
 /** A write's answer: the questions it changed. */
@@ -283,17 +303,17 @@ export const readableDecisions = (value: InboxDecision[]): InboxDecision[] =>
     return !question ? undefined : question === said!.question ? (one as InboxDecision) : { ...(one as InboxDecision), question };
   })(value) ?? [];
 
-/** The marks of a comment whose fields this window cannot read, kept as the Inbox wrote them for the next save of it. */
-const unreadMarks = new Map<string, Record<string, unknown>>();
+/** The marks of a comment whose fields this window cannot read: as the Inbox wrote each, and as it is drawn. */
+const unreadMarks = new Map<string, Record<string, { said: unknown; shown: unknown }>>();
 const MARKS = { text, originalText: text, author: text, source: text, type: text, blockId: text, images: list(record<{ path: string; name: string }>({ path: needed(text), name: line })), mentions: texts, filePath: text, suggestedCode: text, originalCode: text, conventionalLabel: text } as const;
 
 function marksOf(id: string, said: Record<string, unknown>): Record<string, unknown> {
-  const lost: Record<string, unknown> = {};
+  const lost: Record<string, { said: unknown; shown: unknown }> = {};
   const next = { ...said };
   for (const [field, read] of Object.entries(MARKS)) {
     const one = said[field] == null ? said[field] : read(said[field]);
     if (one === said[field]) continue;
-    lost[field] = said[field];
+    lost[field] = { said: said[field], shown: one };
     if (one === undefined) delete next[field];
     else next[field] = one;
   }
@@ -305,10 +325,13 @@ function marksOf(id: string, said: Record<string, unknown>): Record<string, unkn
   return { originalText: '', ...next, id };
 }
 
-/** A comment as it is saved: a field this window could not read goes back as it was. */
+/** A comment as it is saved: a field this window could not read goes back as it was, unless the person changed it. */
 export function withUnreadMarks<T extends object>(annotation: T): T {
   const lost = unreadMarks.get((annotation as { id?: string }).id ?? '');
-  return lost ? { ...annotation, ...lost } : annotation;
+  if (!lost) return annotation;
+  const now = annotation as Record<string, unknown>;
+  const kept = Object.entries(lost).filter(([field, { shown }]) => JSON.stringify(now[field] ?? '') === JSON.stringify(shown ?? ''));
+  return { ...annotation, ...Object.fromEntries(kept.map(([field, { said }]) => [field, said])) };
 }
 
 const commentOf = record<InboxAnnotationRecord>({

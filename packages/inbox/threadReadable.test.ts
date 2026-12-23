@@ -1,12 +1,15 @@
 import { afterEach, expect, test } from 'bun:test';
+import { inboxPickBody } from '@plannotator/core/inbox-answers';
+import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { pressedAnswer, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
 import { sentAnswersOf } from './sentReply';
 import { inboxApi } from './api';
-import { readableEvent, readableFiles, readableThread, withUnreadMarks } from './threadReadable';
+import { readableFiles, readableThread, withUnreadMarks } from './threadReadable';
 import { sendTargetsOf } from './sendTargets';
 import { failedReadLine } from './components/ThreadWait';
 import { errorText, INBOX_UNREACHABLE } from './toastError';
-import type { AttachmentsModel, InboxEvent } from './api';
+import type { AttachmentsModel } from './api';
 
 const AT = '2026-12-22T10:00:00.000Z';
 const ID = 'msg_01M6TW00000000000000000001';
@@ -63,49 +66,77 @@ test('a question that was answered stays answered, whatever of its answer cannot
 
 const PICK = { v: 1, key: 'q1', kind: 'single', prompt: 'Which berth?', selected: ['Berth 2'] };
 
-test('a saved pick that cannot be read whole takes no write and no Send, and still shows as a draft', async () => {
-  const pick = { state: 'picked', revision: 3, sent_revision: 0, picked_at: AT, answer: PICK };
-  const from = (change: object) => opened(made(({ question, message }) => {
-    message.author = { kind: 'agent', host: 'pi', session: 'ses_a', name: null };
-    Object.assign(question, pick, change);
-  }));
-  const good = await from({});
-  expect(good.thread.messages[0]!.questions![0]!.state).toBe('picked');
-  expect(sendTargetsOf(good.thread).flatMap((one) => one.questions)).toHaveLength(1);
-  for (const change of [
-    ...[undefined, null, 5, {}, [], { ...PICK, selected: undefined }, { ...PICK, selected: ['Berth 2', 5] }, { ...PICK, note: {} }, { ...PICK, other: 5 }, { ...PICK, images: [null] }].map((answer) => ({ answer })),
-    ...[undefined, null, {}, 'x'].map((revision) => ({ revision })), ...[undefined, 5, {}, 'garbage'].map((state) => ({ state })), { kind: {} }, { kind: 'garbage' }, { answer: { ...PICK, kind: 'garbage' } }, { choices: [{ label: 5 }] },
-  ]) {
-    const { thread } = await from(change);
-    const asked = thread.messages[0]!.questions![0]!;
-    expect([asked.state === 'open' || asked.state === 'picked', asked.answer !== null]).toEqual([false, true]);
-    expect(sendTargetsOf(thread).flatMap((one) => one.questions)).toEqual([]);
+const AGENT = { kind: 'agent', host: 'pi', session: 'ses_a', name: null };
+const PICKED = { state: 'picked', revision: 3, sent_revision: 0, picked_at: AT, answer: PICK };
+const asked = async (change: object, more: object = {}) =>
+  (await opened(made(({ question, message }) => {
+    Object.assign(message, { author: AGENT }, more);
+    Object.assign(question, PICKED, change);
+  }))).thread;
+
+test('a pick that cannot be read whole stays a draft that Send takes, and only a press on a choice writes what is ticked', async () => {
+  const body = (answer: QuestionAnswer) => inboxPickBody('q1', 3, answer).questions[0]!;
+  for (const answer of [5, {}, [], { ...PICK, selected: undefined }, { ...PICK, selected: ['Berth 2', 5] }]) {
+    const thread = await asked({ answer });
+    const read = thread.messages[0]!.questions![0]!;
+    expect([read.state, sendTargetsOf(thread).flatMap((one) => one.questions).length]).toEqual(['picked', 1]);
+    const noted = body({ ...read.answer!, note: 'By noon.' });
+    expect([noted.answer!.note, 'selected' in noted.answer!, noted.keep!.includes('selected')]).toEqual(['By noon.', false, true]);
+    const filed = body({ ...read.answer!, images: [{ path: 'upl_a/quay.png', name: 'quay.png' }] });
+    expect(['selected' in filed.answer!, filed.keep!.includes('selected')]).toEqual([false, true]);
+    const pressed = body({ ...read.answer!, selected: ['Berth 1'] });
+    expect([pressed.answer!.selected, pressed.keep?.includes('selected') ?? false]).toEqual([['Berth 1'], false]);
+    // Pick any: unticking the last one says "none", which is not "could not be read".
+    expect(body(pressedAnswer({ ...read.answer!, kind: 'multi' })).answer!.selected).toEqual([]);
   }
-  const live = readableEvent({ seq: 9, kind: 'question', id: 'q', thread_id: ID, question: { ...good.thread.messages[0]!.questions![0]!, answer: { ...PICK, selected: 5 } } } as unknown as InboxEvent);
-  expect(live?.kind === 'question' && live.question.state).not.toBe('picked');
+  for (const [field, value] of [['note', {}], ['other', 5], ['text', []], ['images', 5]] as const) {
+    const read = (await asked({ kind: 'multi', answer: { ...PICK, kind: 'multi', [field]: value } })).messages[0]!.questions![0]!;
+    expect(body(read.answer!)).toMatchObject({ answer: { selected: PICK.selected }, keep: [field] });
+  }
+  expect(body(PICK as QuestionAnswer)).toEqual({ key: 'q1', revision: 3, answer: PICK as QuestionAnswer });
+});
+
+test('a pick whose state or revision cannot be read is still a pick, and an open question still takes one', async () => {
+  for (const state of [undefined, null, 5, {}, '']) {
+    const thread = await asked({ state });
+    expect(thread.messages[0]!.questions![0]!.state).toBe('picked');
+    expect(sendTargetsOf(thread).flatMap((one) => one.questions)).toEqual([{ key: 'q1', revision: 3 }]);
+    expect((await asked({ state, answer: null, revision: 0 })).messages[0]!.questions![0]!.state).toBe('open');
+    expect((await asked({ state, sent_revision: 3 })).messages[0]!.questions![0]!.state).toBe('sent');
+  }
+  for (const kind of [undefined, 5, '', 'garbage']) expect((await asked({ kind })).messages[0]!.questions![0]!.kind).toBe('single');
+  for (const revision of [undefined, null, {}, 'x']) expect(sendTargetsOf(await asked({ revision })).flatMap((one) => one.questions)).toEqual([{ key: 'q1', revision: null }]);
+  for (const field of ['revision', 'kind', 'choices', 'sent_revision', 'picked_at']) expect((await asked({ state: 'open', answer: null, revision: 0, [field]: {} })).messages[0]!.questions![0]!.state).toBe('open');
 });
 
 test('a question in a state this window does not know reads as it stands and takes no answer', async () => {
-  const from = async (change: object) => {
-    const { thread } = await opened(made(({ message, question }) => {
-      message.author = { kind: 'agent', host: 'pi', session: 'ses_a', name: null };
-      Object.assign(question, { state: 'later', picked_at: AT, ...change });
-    }));
+  for (const change of [{ revision: 0, answer: null }, { sent_revision: 3 }, {}]) {
+    const thread = await asked({ state: 'later', ...change });
     expect(sendTargetsOf(thread).flatMap((one) => one.questions)).toEqual([]);
-    return thread.messages[0]!.questions![0]!;
-  };
-  expect(await from({ revision: 0, sent_revision: 0, answer: null })).toMatchObject({ state: 'later', answer: null });
-  expect(await from({ revision: 3, sent_revision: 3, answer: PICK })).toMatchObject({ state: 'later', answer: PICK });
-  expect(await from({ revision: 3, sent_revision: 0, answer: PICK })).toMatchObject({ state: 'unread', answer: PICK });
+    expect(thread.messages[0]!.questions![0]).toMatchObject({ state: 'later', answer: 'answer' in change ? null : PICK });
+  }
 });
 
-test('a question whose record cannot be told leaves one behind that takes no answer', async () => {
-  const from = (questions: unknown, body = ':::question\nWhich berth?\n:::') => opened(made(({ message }) => Object.assign(message, { author: { kind: 'agent', host: 'pi', session: 'ses_a', name: null }, body, questions })));
-  for (const questions of [undefined, null, 5, {}, [null], [{ state: 'picked', answer: PICK }], [{ key: 5, state: 'open' }]]) {
-    const { thread } = await from(questions);
-    expect(thread.messages[0]!.questions!.map(({ key, state }) => [key, state === 'open' || state === 'picked'])).toEqual([['', false]]);
+test('a question whose record names no key is found by its place in the message', async () => {
+  const body = ':::question\nWhich berth?\n\n- [ ] Berth 1\n- [ ] Berth 2\n:::';
+  const { key } = parseInboxQuestionBlocks(body)[0]!;
+  for (const [questions, state] of [[undefined, 'open'], [null, 'open'], [5, 'open'], [{}, 'open'], [[null], 'open'], [[{ ...PICKED, key: undefined }], 'picked'], [[{ ...PICKED, key: 5 }], 'picked'], [[{ ...PICKED, key: 'garbage' }], 'picked']] as const) {
+    const thread = await asked({}, { body, questions });
+    const read = thread.messages[0]!.questions!;
+    expect(read.map((one) => [one.key, one.state])).toEqual([[key, state]]);
+    // Whether it was answered cannot be told: a note says so instead of clearing a pick.
+    expect(inboxPickBody(key, 0, { ...read[0]!.answer!, note: 'By noon.' }).questions[0]!.keep ?? []).toEqual(state === 'open' ? expect.arrayContaining(['selected']) : []);
   }
-  expect((await from(undefined, 'The quay plan is ready.')).thread.messages[0]!.questions ?? []).toEqual([]);
+});
+
+test('a message that reads whole is the same object, whatever its words say of questions', async () => {
+  const said = ['```\n:::question\nShip?\n:::\n```', '> :::question\n> Ship?\n> :::', 'Write `:::question` on a line of its own.'];
+  for (const body of said) {
+    const model = made(({ message }) => void Object.assign(message, { author: AGENT, body, questions: undefined }));
+    delete (model.thread.messages[0] as { questions?: unknown }).questions;
+    const read = readableThread(ID, model);
+    expect(read!.thread.messages[0]).toBe(model.thread.messages[0]!);
+  }
 });
 
 test('an answer goes by its question, whatever key it repeats', async () => {
@@ -123,13 +154,16 @@ test('an attachment that cannot be read costs that attachment, not the others', 
   expect(thread.messages[0]!.attachments!.map(({ id, name }) => [id, typeof name])).toEqual([['att_a', 'string'], ['att_b', 'string']]);
 });
 
-test('a comment with a mark that cannot be read is saved again with that mark as the Inbox wrote it', () => {
+test('a comment with a mark that cannot be read is saved again with that mark as the Inbox wrote it, unless the person changed it', () => {
   const images = [{ path: 'upl_a/quay.png', name: 'quay.png' }, { path: 5 }];
   const { annotations } = readableFiles({ serverSession: 's', attachments: [], annotations: [{ id: 'ann_a', annotation: { id: 'ann_a', text: 'Wider.', originalText: 'berth', images }, removed_at: null, sent_reply_id: null }] } as unknown as AttachmentsModel);
   expect(annotations[0]!.annotation.images).toEqual([images[0]]);
   const [unnamed] = readableFiles({ serverSession: 's', attachments: [], annotations: [{ id: 'ann_b', annotation: {} }] } as unknown as AttachmentsModel).annotations;
   expect(unnamed!.annotation).toMatchObject({ id: 'ann_b', originalText: '' });
   expect(withUnreadMarks({ ...annotations[0]!.annotation, text: 'Much wider.' })).toMatchObject({ text: 'Much wider.', images });
+  const [wordless] = readableFiles({ serverSession: 's', attachments: [], annotations: [{ id: 'ann_c', annotation: { id: 'ann_c', text: 5, originalText: 'berth' } }] } as unknown as AttachmentsModel).annotations;
+  expect(withUnreadMarks({ ...wordless!.annotation, text: 'Typed now.' }).text).toBe('Typed now.');
+  expect(withUnreadMarks(wordless!.annotation).text as unknown).toBe(5);
 });
 
 test('a read that is no thread says so once', async () => {

@@ -198,7 +198,7 @@ test.skipIf(!hasDom)('a skip sent before the archive keeps its Skipped tag', asy
 
 test.skipIf(!hasDom)('an answered question whose answer cannot be read says Answered and takes no other answer', async () => {
   const sent = thread(false, 'sent-unread');
-  for (const q of sent.messages[0]!.questions!) q.state = 'sent';
+  for (const q of sent.messages[0]!.questions!) Object.assign(q, { state: 'sent', answer: { ...q.answer!, note: 'Only on weekdays.', unread: ['selected'] } });
   const el = await render(sent);
   const shown = card(el);
   expect(shown.text).toContain('Answered');

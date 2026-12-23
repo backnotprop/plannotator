@@ -8,7 +8,6 @@ import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-ty
 import { whenTime } from '../format';
 import { endedElsewhere } from '../parts/endedElsewhere';
 import { reaskedIn } from '../reask';
-import { UNREAD_STATE } from '../threadReadable';
 
 /** `sending`: the thread's own reply on its way (its `sent_reply_id`) reads "Sending…". */
 export function questionFooter(messages: readonly InboxMessageWire[], message: InboxMessageWire, q: InboxQuestion, sending: (replyId: string | null) => boolean = () => false): string | null {
@@ -22,7 +21,7 @@ export function questionFooter(messages: readonly InboxMessageWire[], message: I
     if (q.answer?.skipped) return (at ?? q.picked_at) ? `Skipped · ${whenTime((at ?? q.picked_at)!)}` : 'Skipped';
     return at ? `Sent ${whenTime(at)}` : 'Sent';
   }
-  if ((q.state === 'picked' || (q.state === UNREAD_STATE && q.answer)) && q.picked_at) return `${q.answer?.skipped ? 'Skipped' : 'Picked'} ${whenTime(q.picked_at)} · in your draft`;
+  if (q.state === 'picked' && q.picked_at) return `${q.answer?.skipped ? 'Skipped' : 'Picked'} ${whenTime(q.picked_at)} · in your draft`;
   // Re-ask: the person asked the agent for it again; it stays open until the agent replaces it.
   const reaskedBy = reaskedIn(messages, message.id, q);
   if (reaskedBy) return `Asked again ${whenTime(reaskedBy.created_at)}`;
