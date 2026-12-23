@@ -23,6 +23,7 @@ import { Type } from "@earendil-works/pi-ai";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
+	MessageEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { BUNDLED_DIAGRAM_SKILL_PATH, bundledSkillPaths } from "./bundled-skill.ts";
 import { applyManagedEnv } from "./generated/config.ts";
@@ -33,7 +34,7 @@ import {
 	parseChecklist,
 	renderCompletedChecklist,
 } from "./generated/checklist.ts";
-import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
+import { loadConfig, resolveAgentTool, resolveAutoReload, resolveReviewWait, resolveUseJina } from "./generated/config.ts";
 import { samePlanText } from "./generated/storage.ts";
 import { setupAutoReload } from "./auto-reload.ts";
 import { detectPiHost, setPiHost } from "./pi-host.ts";
@@ -87,6 +88,7 @@ import { getServerPorts, isRemoteSession, isSshDetectedRemote } from "./server/n
 import { sessionOpenedMessage } from "./session-opened.ts";
 import {
 	claimSessionEventBus,
+	newSessionEventId,
 	openSessionEvent,
 	releaseSessionEventBus,
 	sessionEndOf,
@@ -96,6 +98,7 @@ import {
 } from "./session-events.ts";
 import { checklistWindow } from "./checklist-window.ts";
 import { isBrowserSessionStoppedError } from "./browser-session-error.ts";
+import type { CodeReviewDecision } from "./plannotator-browser.ts";
 import { classifyAnnotateOutcome } from "./annotate-outcome.ts";
 import { classifyReviewOutcome } from "./review-outcome.ts";
 import { createPiSessionBridgeHub, PI_INBOX_BRIEFING_CUSTOM_TYPE } from "./pi-session-bridge.ts";
@@ -334,7 +337,7 @@ function trySendUserMessageToDifferentCurrentSession(
 function sendUserMessageWithCurrentSessionFallback(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
-	content: Parameters<ExtensionAPI["sendUserMessage"]>[0],
+	content: string,
 	options: Parameters<ExtensionAPI["sendUserMessage"]>[1],
 	errorMessage: string,
 	origin: PiSessionIdentity,
@@ -459,6 +462,100 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	const piHost = detectPiHost(pi);
 	setPiHost(piHost);
 	const agentToolEnabled = resolveAgentTool(loadConfig(), process.env, piHost);
+	const reviewWaitEnabled = agentToolEnabled && resolveReviewWait(loadConfig(), process.env);
+	const REVIEW_WAIT_ENTRY = "plannotator-review-wait";
+	type ReviewWaitState = "waiting" | "approved" | "changes-requested" | "unapproved" | "released";
+	let activeReviewWait: { controller: AbortController; userSpoke: boolean } | undefined;
+	let reviewHold: { reviewId: string; notified: boolean } | undefined;
+	let pendingReviewRestore: { userSpoke: boolean } | undefined;
+	let mandatoryReviewBatch: { owner: string; reviewId?: string; admitted: boolean } | undefined;
+
+	function recordReviewWait(reviewId: string, state: ReviewWaitState): void {
+		pi.appendEntry(REVIEW_WAIT_ENTRY, { reviewId, state });
+	}
+
+	function clearReviewWait(): void {
+		activeReviewWait?.controller.abort();
+		activeReviewWait = undefined;
+		reviewHold = undefined;
+		mandatoryReviewBatch = undefined;
+		pendingReviewRestore = undefined;
+	}
+
+	async function restoreReviewWait(ctx: ExtensionContext): Promise<void> {
+		if (!reviewWaitEnabled) return;
+		clearReviewWait();
+		const restore = { userSpoke: false };
+		pendingReviewRestore = restore;
+		let entries: Awaited<ReturnType<typeof ctx.sessionManager.getBranch>>;
+		try {
+			entries = await ctx.sessionManager.getBranch();
+			if (pendingReviewRestore !== restore) return;
+		} finally {
+			if (pendingReviewRestore === restore) pendingReviewRestore = undefined;
+		}
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const entry = entries[i];
+			if (entry?.type !== "custom" || entry.customType !== REVIEW_WAIT_ENTRY) continue;
+			const data = entry.data as { reviewId: string; state: ReviewWaitState } | undefined;
+			if (data?.state === "waiting" || data?.state === "unapproved") {
+				if (restore.userSpoke) {
+					recordReviewWait(data.reviewId, "released");
+					return;
+				}
+				if (data.state === "waiting") recordReviewWait(data.reviewId, "unapproved");
+				reviewHold = { reviewId: data.reviewId, notified: false };
+			}
+			break;
+		}
+	}
+
+	if (reviewWaitEnabled) {
+		const observeReviewBatch = ({ message }: Pick<MessageEndEvent, "message">, ctx: ExtensionContext) => {
+			if (message.role !== "assistant") return;
+			const owner = ownerOf(ctx);
+			const host = ctx as ExtensionContext & { agent?: { kind: string } };
+			if (!owner || (piHost === "oh-my-pi" && host.agent?.kind !== "main")) return;
+			mandatoryReviewBatch = undefined;
+			// Cursor can execute tools while streaming, before OMP exposes the final batch.
+			if (piHost === "oh-my-pi" && String(message.provider) === "cursor") return;
+			const calls = message.content.filter(block => block.type === "toolCall");
+			const reviews = calls.filter(call => call.name === PLANNOTATOR_TOOL_NAME && call.arguments.action === "review" && call.arguments.gate === true);
+			if (!reviews.length) return;
+			const id = reviews[0]?.id;
+			const reviewId = reviews.length === 1 && id && calls.filter(call => call.id === id).length === 1 ? id : undefined;
+			mandatoryReviewBatch = { owner, reviewId, admitted: false };
+		};
+		// OMP preflights before message_end; Pi delivers message_end before any tool call.
+		if (piHost === "oh-my-pi") {
+			(pi as ExtensionAPI & { on(event: "assistant_message", handler: typeof observeReviewBatch): void }).on("assistant_message", observeReviewBatch);
+		} else {
+			pi.on("message_end", observeReviewBatch);
+		}
+		pi.on("turn_end", (_event, ctx) => {
+			const host = ctx as ExtensionContext & { agent?: { kind: string } };
+			if (mandatoryReviewBatch?.owner === ownerOf(ctx) && (piHost !== "oh-my-pi" || host.agent?.kind === "main")) {
+				mandatoryReviewBatch = undefined;
+			}
+		});
+		pi.on("input", (event) => {
+			if (event.source !== "interactive" && event.source !== "rpc") return;
+			if (activeReviewWait) activeReviewWait.userSpoke = true;
+			if (pendingReviewRestore) pendingReviewRestore.userSpoke = true;
+			if (reviewHold) {
+				recordReviewWait(reviewHold.reviewId, "released");
+				reviewHold = undefined;
+			}
+		});
+		pi.on("context", (_event, ctx) => {
+			if (!reviewHold) return;
+			if (!reviewHold.notified) {
+				reviewHold.notified = true;
+				ctx.ui.notify(`Code review ${reviewHold.reviewId} ended without approval; Plannotator stopped an automatic continuation. Send a message to continue.`, "warning");
+			}
+			ctx.abort();
+		});
+	}
 	const currentPiSession = registerCurrentPiSession(pi);
 	// "Ask this session": Ask AI answered by this Pi session (review, annotate,
 	// last, plan review). Listeners register once here; each command binds a bridge to its ctx.
@@ -539,7 +636,9 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		// was replaced (/reload, /resume): see session-events.ts.
 		claimSessionEventBus(pi);
 		currentPiSession.update(ctx);
+		const restored = restoreReviewWait(ctx);
 		settleAgentToolActivation(ctx);
+		return restored;
 	});
 
 	/**
@@ -575,6 +674,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		// instance is still live, so its session-closed event goes out on this
 		// session's bus.
 		stopPendingPlanReview();
+		clearReviewWait();
 		sessionAlive = false;
 		releaseSessionEventBus(pi);
 		currentPiSession.clear();
@@ -1059,16 +1159,31 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		return review;
 	}
 
-	async function launchCodeReview(ctx: ExtensionContext, args: string | string[]): Promise<LaunchResult> {
+	type DeliverCodeReview = (
+		result: CodeReviewDecision,
+		review: PiOpenReview,
+		publish?: typeof sendUserMessageWithCurrentSessionFallback,
+	) => Promise<void>;
+	type CodeReviewLaunchResult = LaunchResult & {
+		wait?: { session: BrowserDecisionSession<CodeReviewDecision>; events: SessionEventHandle; deliver: DeliverCodeReview };
+	};
+
+	async function launchCodeReview(
+		ctx: ExtensionContext,
+		args: string | string[],
+		options?: { wait: true; signal: AbortSignal },
+	): Promise<CodeReviewLaunchResult> {
 		if (!reviewBrowserHtmlAvailable()) {
 			return { ok: false, error: "Code review UI not available. Run 'bun run build' in the pi-extension directory." };
 		}
 
 		currentPiSession.update(ctx);
 		const origin = getPiSessionIdentity(ctx);
+		let browser: BrowserDecisionSession<CodeReviewDecision> | undefined;
 
 		try {
 			const { formatIgnoredReviewWords, parseReviewArgs, resolveReviewTarget, withReviewDirectory } = await importFresh(() => import("./generated/review-args.ts"));
+			options?.signal.throwIfAborted();
 			const reviewArgs = parseReviewArgs(args);
 			// Argument-shape failures refuse to start a session (same contract
 			// as the CLI's exit 1), surfaced through Pi's notifier.
@@ -1078,7 +1193,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			const reviewTarget = resolveReviewTarget(reviewArgs, ctx.cwd);
 			const ignoredNotice = formatIgnoredReviewWords(reviewTarget);
 			if (ignoredNotice) ctx.ui.notify(`Plannotator: ${ignoredNotice}`, "info");
-			const session = await startCodeReview(ctx, {
+			const session = browser = await startCodeReview(ctx, {
 				sessionBridge: sessionBridgeFor(ctx, origin),
 				cwd: reviewTarget.directory,
 				includeReviewDirectory: !!reviewTarget.directory,
@@ -1099,7 +1214,9 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				gitRemoteCheck: reviewArgs.gitRemoteCheck,
 				guide: reviewArgs.guide,
 				announcedInTurn: true,
+				signal: options?.signal,
 			});
+			options?.signal.throwIfAborted();
 			ctx.ui.notify(sessionOpenedMessage("Code review opened", session.url), "info");
 			const subject = reviewArgs.patchFile
 				? `patch ${basename(reviewArgs.patchFile)}`
@@ -1112,7 +1229,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				send: "Plannotator code review feedback could not be sent",
 				session: "Plannotator code review session failed",
 			};
-			const review = trackReview(ctx, origin, "review", { subject, ...(target ? { target } : {}) }, session, errors, async (result, tracked) => {
+			const deliver: DeliverCodeReview = async (result, tracked, publish = sendUserMessageWithCurrentSessionFallback) => {
 				// The server names what the decision is about NOW: an in-place PR
 				// switch or a worktree diff moves it from what was opened.
 				if (result.target) {
@@ -1131,7 +1248,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					// send the approved-with-notes framing (non-blocking guidance).
 					const { composeReviewApprovedMessage } = await loadPlannotatorPrompts();
 					const label = result.feedback ? `Approved with notes${commentCountSuffix(result.annotations)}` : "Approved";
-					sendUserMessageWithCurrentSessionFallback(
+					publish(
 						pi,
 						ctx,
 						withDecisionHeading(tracked, label, composeReviewApprovedMessage("pi", result.feedback, loadConfig())),
@@ -1157,7 +1274,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				const label = result.platform === true
 					? PLANNOTATOR_OUTCOME_REVIEW_POSTED
 					: `Changes requested${commentCountSuffix(result.annotations)}`;
-				sendUserMessageWithCurrentSessionFallback(
+				publish(
 					pi,
 					ctx,
 					withDecisionHeading(tracked, label, reviewFeedback),
@@ -1166,9 +1283,17 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					origin,
 					() => sessionAlive,
 				);
-			});
+			};
+			const names = { subject, ...(target ? { target } : {}) };
+			if (options?.wait) {
+				const review = openReviews.add({ kind: "review", ...names, url: session.url, owner: ownerOf(ctx), hostControl: session.hostControl });
+				preloadDecisionPrompts();
+				return { ok: true, review, wait: { session, events: announceSessionOpened(review), deliver } };
+			}
+			const review = trackReview(ctx, origin, "review", names, session, errors, deliver);
 			return { ok: true, review };
 		} catch (err) {
+			browser?.stop();
 			return { ok: false, error: launchFailureText("Failed to start code review UI", err) };
 		}
 	}
@@ -1746,9 +1871,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	//
 	// The shared contract (packages/shared/plannotator-tool.ts): name,
 	// description, schema, validation, argument mapping and result text all
-	// come from it, never a copy. Opening returns at once (terminate: the
-	// turn ends) and the decision arrives later as a followUp message, the
-	// same launch the slash commands use.
+	// come from it, never a copy. By default opening returns at once and the
+	// decision arrives later as a followUp. Code review can opt in to waiting.
 	//
 	// Registered only when the switch is on (PLANNOTATOR_AGENT_TOOL /
 	// `agentTool`, read once here: Pi builds a new extension instance for every
@@ -1761,7 +1885,9 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	if (agentToolEnabled) pi.registerTool({
 		name: PLANNOTATOR_TOOL_NAME,
 		label: "Plannotator",
-		description: PLANNOTATOR_TOOL_DESCRIPTION,
+		description: reviewWaitEnabled
+			? PLANNOTATOR_TOOL_DESCRIPTION.replace("and return at once", "and return at once except when code review waits for your decision")
+			: PLANNOTATOR_TOOL_DESCRIPTION,
 		// The shared JSON Schema as is: Pi validates plain JSON Schema tool
 		// parameters (no TypeBox Kind needed) since 0.79.1, the peer floor.
 		parameters: PLANNOTATOR_TOOL_INPUT_SCHEMA as any,
@@ -1771,8 +1897,10 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		// Not a literal key: Pi before 0.99 does not declare it (and ignores it).
 		...NOT_ACTIVE_ON_REGISTRATION,
 
-		async execute(toolCallId, params, signal, _onUpdate, ctx) {
-			const text = await runPlannotatorTool(params, ctx, signal, toolCallId);
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
+			const text = await runPlannotatorTool(params, ctx, signal, toolCallId, (url) => {
+				onUpdate?.({ content: [{ type: "text", text: `Waiting for your decision: ${url}` }], details: { url } });
+			});
 			return { content: [{ type: "text", text: text.text }], details: text.details, ...(text.terminate ? { terminate: true } : {}) };
 		},
 	});
@@ -1786,6 +1914,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
 		toolCallId: string,
+		onReviewWaiting: (url: string) => void,
 	): Promise<{ text: string; details: Record<string, unknown>; terminate?: boolean }> {
 		const parsed = parsePlannotatorToolInput(params);
 		if (!parsed.ok) throw new Error(parsed.error);
@@ -1823,6 +1952,20 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		const gate = call.gate === true;
 		let launched: LaunchResult;
 		if (call.action === "review") {
+			if (reviewWaitEnabled) {
+				if (gate) {
+					const batch = mandatoryReviewBatch;
+					if (!batch?.admitted || batch.owner !== owner || batch.reviewId !== toolCallId) {
+						throw new Error("Plannotator could not verify admission for this mandatory review. Retry with one direct review call.");
+					}
+					batch.admitted = false;
+					const host = ctx as ExtensionContext & { getAsyncJobSnapshot?: () => { running: readonly unknown[] } | null };
+					if (host.getAsyncJobSnapshot?.()?.running.length) {
+						throw new Error("Plannotator cannot open a mandatory review while this session has running background work. Finish it and retry.");
+					}
+				}
+				return runWaitingCodeReview(ctx, plannotatorToolArgs(call), signal, onReviewWaiting, gate);
+			}
 			launched = await launchCodeReview(ctx, plannotatorToolArgs(call));
 		} else if (call.action === "last") {
 			launched = await launchLastMessage(ctx, false, { skipToolCallId: toolCallId });
@@ -1852,6 +1995,101 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		return {
 			text: plannotatorToolOpenedText(review.subject, review.url, gate, review.id, review.target),
 			details: { action: call.action, session: review.id, url: review.url },
+			terminate: true,
+		};
+	}
+
+	function finishWaitingReview(
+		review: PiOpenReview,
+		wait: NonNullable<CodeReviewLaunchResult["wait"]>,
+		decision: CodeReviewDecision | undefined,
+		stop: boolean,
+		cancelled: boolean,
+	): void {
+		try {
+			if (stop) wait.session.stop();
+		} finally {
+			openReviews.remove(review);
+			wait.events.close(!cancelled && decision ? sessionEndOf(decision) : sessionEndOfError(cancelled));
+		}
+	}
+
+	async function runWaitingCodeReview(
+		ctx: ExtensionContext,
+		args: string[],
+		signal: AbortSignal | undefined,
+		onWaiting: (url: string) => void,
+		mandatory: boolean,
+	): Promise<{ text: string; details: Record<string, unknown>; terminate?: boolean }> {
+		if (activeReviewWait) throw new Error("Plannotator is already waiting for a code review in this session.");
+		const pending = { controller: new AbortController(), userSpoke: false };
+		activeReviewWait = pending;
+		const cancelled = signal ? AbortSignal.any([signal, pending.controller.signal]) : pending.controller.signal;
+		let onAbort: (() => void) | undefined;
+		let reviewId: string | undefined;
+		let url: string | undefined;
+		let decision: CodeReviewDecision | undefined;
+		let text: string | undefined;
+		let ownsWait = false;
+		try {
+			const aborted = new Promise<undefined>((resolve) => {
+				onAbort = () => resolve(undefined);
+				cancelled.addEventListener("abort", onAbort, { once: true });
+				if (cancelled.aborted) onAbort();
+			});
+			const launching = launchCodeReview(ctx, args, { wait: true, signal: cancelled }).then((result) => {
+				// The tool can return on Esc even if an asynchronous launcher has not unwound yet.
+				if (cancelled.aborted && result.ok && result.wait) {
+					finishWaitingReview(result.review, result.wait, undefined, true, true);
+					return undefined;
+				}
+				return result;
+			});
+			const launched = await Promise.race([launching, aborted]);
+			if (launched && !launched.ok && !cancelled.aborted) ctx.ui.notify(launched.error, "error");
+			if (launched?.ok && launched.wait) {
+				const { review, wait } = launched;
+				reviewId = review.id;
+				url = review.url;
+				try {
+					if (!cancelled.aborted) {
+						recordReviewWait(review.id, "waiting");
+						onWaiting(url);
+						decision = await Promise.race([wait.session.waitForDecision(), aborted]);
+						if (decision && !cancelled.aborted && !decision.closedBy && !decision.exit && !decision.platform && (decision.approved || decision.feedback)) {
+							await wait.deliver(decision, review, (_pi, _ctx, message) => { text = message; });
+						}
+					}
+				} finally {
+					finishWaitingReview(review, wait, decision, !text || cancelled.aborted, cancelled.aborted);
+				}
+			}
+		} catch (error) {
+			text = undefined;
+			if (!cancelled.aborted && activeReviewWait === pending) {
+				reportBackgroundError(ctx, "Plannotator code review session failed", error, getPiSessionIdentity(ctx));
+			}
+		} finally {
+			if (onAbort) cancelled.removeEventListener("abort", onAbort);
+			ownsWait = activeReviewWait === pending;
+			if (ownsWait) activeReviewWait = undefined;
+		}
+		reviewId ??= newSessionEventId();
+		const details = { action: "review", session: reviewId, ...(url ? { url } : {}) };
+		if (ownsWait) {
+			if (text && !cancelled.aborted) {
+				recordReviewWait(reviewId, decision?.approved ? "approved" : "changes-requested");
+				if (mandatory && !decision?.approved) text += "\n\nAddress the requested changes, then open a renewed mandatory review. This is not approval.";
+				return { text, details };
+			}
+			recordReviewWait(reviewId, "unapproved");
+			if (pending.userSpoke) recordReviewWait(reviewId, "released");
+			else reviewHold = { reviewId, notified: false };
+			if (!signal?.aborted) ctx.abort();
+		}
+		return {
+			text: "Review closed without a decision. Nothing was approved; the turn ends and control returns to the user.",
+			details,
 			terminate: true,
 		};
 	}
@@ -2311,6 +2549,24 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 	// Gate writes during planning — only markdown files inside cwd.
 	pi.on("tool_call", async (event, ctx) => {
+		const batch = mandatoryReviewBatch;
+		if (batch && batch.owner === ownerOf(ctx)) {
+			const nested = "parentToolCallId" in event && event.parentToolCallId !== undefined;
+			if (!nested && event.toolCallId === batch.reviewId && event.toolName === PLANNOTATOR_TOOL_NAME) {
+				const parsed = parsePlannotatorToolInput(event.input);
+				batch.admitted = parsed.ok && parsed.input.action === "review" && parsed.input.gate === true;
+				if (!batch.admitted) return { block: true, reason: "Plannotator: mandatory review arguments changed before dispatch; retry the review." };
+			} else {
+				// Neither host exposes a trustworthy write set for arbitrary tools.
+				// Preserve native file reads; do not treat extension/MCP hints as isolation.
+				const builtin = pi.getAllTools?.().some(tool => tool.name === event.toolName && tool.sourceInfo?.source === "builtin");
+				const path = "path" in event.input ? event.input.path : undefined;
+				const localRead = event.toolName === "read" && typeof path === "string" && !/[:?]/.test(path) && !/^www\./i.test(path);
+				if (!builtin || !(localRead || event.toolName === "grep" || event.toolName === "glob" || event.toolName === "find")) {
+					return { block: true, reason: "Plannotator: cannot establish this call is safe alongside a mandatory review. Retry it separately after the decision." };
+				}
+			}
+		}
 		if (phase !== "planning") return;
 		if (event.toolName !== "write" && event.toolName !== "edit") return;
 
@@ -2767,6 +3023,7 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 	// Oh My Pi reuses the extension when replacing the active session. The
 	// new branch owns its own phase; an open decision belongs to its opener.
 	if (piHost === "oh-my-pi") pi.on("session_switch" as "session_start", async (_event, ctx) => {
+		const restored = restoreReviewWait(ctx);
 		planSessionGeneration++;
 		stopPendingPlanReview();
 		lastSubmittedPath = null;
@@ -2776,6 +3033,7 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 		todoProvider = undefined;
 		todoProviderDisabled = false;
 		loadSessionConfig(ctx);
+		await restored;
 		await resyncPhaseFromSession(ctx, { phaseWhenUnrecorded: "idle", warnOnPlanning: true });
 	});
 
@@ -2797,6 +3055,7 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 	// that was delivered on the abandoned branch. Re-derive everything from the
 	// new path; a path with no plannotator state at all means idle.
 	pi.on("session_tree", async (_event, ctx) => {
+		await restoreReviewWait(ctx);
 		await resyncPhaseFromSession(ctx, {
 			phaseWhenUnrecorded: "idle",
 			warnOnPlanning: false,
