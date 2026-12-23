@@ -88,6 +88,7 @@ import { isRemoteSession } from "@plannotator/server/remote";
 import { assertTestHome } from "@plannotator/server/test-home-guard";
 import { agentSpec, createAgentEnvironment, formatConnectReport, inboxConnectDisabled } from "@plannotator/server/inbox-agents";
 import { withoutRexPane } from "@plannotator/server/inbox-launch-env";
+import { LOGIN_START_ENV, loginStartEnv, loginStartOf, retryLoginStart, type LoginStart } from "@plannotator/server/inbox-login-start";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, inboxNoteBodyWith, inboxNotesDisabled, markNotesAsked, noteRulesConfig, sharedNoteRules } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, INBOX_T3_THREAD_ENV, isT3ThreadId, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
@@ -126,6 +127,8 @@ const LOCK_HELD_ENV = "PLANNOTATOR_INBOX_LOCK_HELD";
  * this marker; see runInboxCommand).
  */
 const DETACHED_ENV = "PLANNOTATOR_INBOX_DETACHED";
+/** Set where this start, and so every Restart of it, is one at login (inbox-login-start.ts). Scrubbed: what the Inbox opens is not. */
+let loginStart: LoginStart | null = null;
 /** How long a starter waits for a detached Inbox to answer its health check. */
 const START_TIMEOUT_MS = 20_000;
 const RETURN_WAIT_MAX_MS = 5 * 60_000;
@@ -146,7 +149,7 @@ export function selfCommand(): string[] {
  * login session, its own systemd scope too: inbox-own-scope.ts), output to
  * inbox/inbox.log. Answers the pid it spawned.
  */
-function spawnDetachedInbox(dataDir: string, tailscale: boolean, self: string[] = selfCommand()): number | undefined {
+function spawnDetachedInbox(dataDir: string, tailscale: boolean, self: string[] = selfCommand(), env: Readonly<Record<string, string | undefined>> = process.env): number | undefined {
   const dir = inboxDir(dataDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = openSync(join(dir, INBOX_LOG_FILE), "a", 0o600);
@@ -159,7 +162,7 @@ function spawnDetachedInbox(dataDir: string, tailscale: boolean, self: string[] 
     cwd: dir,
     windowsHide: true,
     stdio: ["ignore", log, log],
-    env: detachedInboxEnv(process.env, dataDir),
+    env: detachedInboxEnv(env, dataDir),
   });
   child.unref();
   closeSync(log);
@@ -275,7 +278,8 @@ async function startDetachedInbox(dataDir: string, release: (() => void) | null,
   let child: number | undefined;
   if (release) {
     try {
-      const pid = (child = spawnDetachedInbox(dataDir, tailscale, own.command));
+      const env = loginStart ? await loginStartEnv(process.env, loginStart) : process.env;
+      const pid = (child = spawnDetachedInbox(dataDir, tailscale, own.command, env));
       trace.step("spawned", pid !== undefined ? { child: pid } : {});
     } catch (error) {
       release();
@@ -501,8 +505,17 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
       process.exit(1);
     }
+    if (loginStart && !loginStart.read) process.stderr.write("Inbox: your login shell did not answer in time; no ping and no sharing until it is read.\n");
+    const retried =
+      loginStart && !loginStart.read
+        ? retryLoginStart(process.env, loginStart).then((next) => {
+            loginStart = next;
+            process.stderr.write("Inbox: your login shell is read; its settings are in force.\n");
+          })
+        : undefined;
     inbox = await startInboxServer({
       dataDir,
+      ...(loginStart ? { loginShell: { read: loginStart.read, ...(retried ? { retried } : {}) } } : {}),
       version: getCliVersion() ?? "dev",
       htmlContent,
       // Live sites (packages/server/inbox-live.ts): the live bridge's sources, as annotate's live sessions get them.
@@ -938,6 +951,8 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   // first Inbox and a person's run never does; so it counts as detached too.
   const detached = process.env[DETACHED_ENV] === "1" || process.env[LOCK_HELD_ENV] === "1";
   delete process.env[DETACHED_ENV];
+  loginStart = loginStartOf(process.env[LOGIN_START_ENV]);
+  delete process.env[LOGIN_START_ENV];
   // PLANNOTATOR_INBOX_CONNECT=0 in this shell skips it, also on an Inbox an agent started; --no-connect skips it
   // for this run only (Plannotator Desktop: agents connect one at a time, when the person asks).
   const connect = !detached && !args.includes("--no-connect") && !inboxConnectDisabled(process.env);

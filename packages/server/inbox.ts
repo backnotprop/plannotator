@@ -310,7 +310,7 @@ import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, removeInboxLoginItem } from "./inbox-scheduled-login";
-import { refreshStartAtLogin, setStartAtLogin, startsAtLogin } from "./inbox-start-at-login";
+import { setStartAtLogin, startsAtLogin } from "./inbox-start-at-login";
 import { isManagedBinary, managedBinaryPath } from "./auto-update";
 import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
@@ -878,6 +878,8 @@ export interface InboxServerOptions {
   feedbackUrl?: string;
   /** Tests: the debug log on or off. Default: `PLANNOTATOR_INBOX_DEBUG=1` or the config's `inboxDebug`. */
   debug?: boolean;
+  /** Started at login (inbox-login-start.ts): whether the person's shell was read, and the later read when it was not. For the debug log. */
+  loginShell?: { read: boolean; retried?: Promise<unknown> };
   /** Tests: how long a window's record outlives its last event stream (default `WINDOW_GRACE_MS`). */
   windowGraceMs?: number;
   /** Tests: the clock (epoch ms) send_message's "not read since" line reads (packages/server/inbox-session-reads.ts). Default: the wall clock. */
@@ -4585,7 +4587,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!binaryPath || (platform !== "darwin" && platform !== "linux")) return null;
     if (platform === "linux" && !existsSync(join(env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`, "systemd"))) return null;
     const home = env.PLANNOTATOR_TEST_SANDBOX || env.NODE_ENV === "test" ? join(dataDir, "agents-home") : homedir();
-    return { platform, home, dataDir, program: isManagedBinary(binaryPath) ? managedBinaryPath() : binaryPath, env };
+    return { platform, home, dataDir, program: isManagedBinary(binaryPath) ? managedBinaryPath() : binaryPath };
   };
   const startAtLoginWire = () => {
     const options = startAtLoginOptions();
@@ -7672,12 +7674,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       for (const listener of capabilityListeners) listener("scheduled_threads");
     },
   });
-  try {
-    const atLogin = startAtLoginOptions();
-    if (atLogin) refreshStartAtLogin(atLogin);
-  } catch (error) {
-    process.stderr.write(`Inbox: the start-at-login item was not updated (${(error as { code?: unknown })?.code ?? "error"}).\n`);
-  }
   // The start-at-login item an older version added with Routines goes, quietly (inbox-scheduled-login.ts). An Inbox
   // under a test (the sandbox, or bun test's NODE_ENV) looks under its own home and runs nothing.
   void removeInboxLoginItem({
@@ -9735,6 +9731,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const debugLog = (options.debug ?? resolveInboxDebug(loadConfig(), process.env)) ? createInboxDebugLog(join(dataDir, "inbox")) : null;
   // Read only with the log on: from source, its table is built as it loads.
   const routeName = debugLog ? (await import("./inbox-route-names")).inboxRouteName : debugRoute;
+  if (options.loginShell) {
+    debugLog?.note("login_shell", { read: options.loginShell.read });
+    void options.loginShell.retried?.then(() => debugLog?.note("login_shell", { read: true }));
+  }
   if (debugLog) t3Routes.note = (route) => debugLog.note("t3_route", { ...route });
 
   /**
