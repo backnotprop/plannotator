@@ -372,6 +372,8 @@ export interface LaunchPermissionContext {
    */
   sessionIdle?: (launchId: string) => boolean | null;
   onChange: () => void;
+  /** A session's turn is over and it can take its next one. */
+  turnOver?: () => void;
   now?: () => number;
   log?: (line: string) => void;
   /** The person's rule lines, and how a command they allowed is added to them (inbox-permission-scope.ts). */
@@ -589,6 +591,8 @@ export interface LaunchHost {
   processEnded?(ref: string): boolean;
   /** An earlier Inbox's exit cut a turn of the launch's session short: its next `resume` tells it to go on (ACP agents). */
   turnCut?(launch: InboxLaunchRecord): boolean;
+  /** Its last turn was cut short and nothing goes on with it by itself. */
+  turnLost?(launch: InboxLaunchRecord): boolean;
   /** Its permission transport, made once. */
   permissions(context: LaunchPermissionContext): LaunchHostPermissions;
   /**

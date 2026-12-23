@@ -24,6 +24,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { join, resolve } from 'node:path';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { noonZone } from './noon-zone';
 import { expectWordsColumnsPlain } from './row-words-plain';
 import { turnedOnCases } from './inbox-turned-on.cases';
 
@@ -110,7 +111,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
   expect(url).toMatch(/^http:\/\/localhost:\d+\/$/);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const context = await browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
   const page = await context.newPage();
   const errors: string[] = [];

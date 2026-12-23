@@ -5239,9 +5239,11 @@ export interface InboxAgent {
    * run line's state (`run`, null: no line) and the name of the scratch folder its Delete removes (`scratch`, null in
    * a project), absent from an older Inbox. `adopted`: the Inbox only resumed it (the saved line's Resume), a session
    * it did not start: no Delete for it, as for an agent it did not launch. `turn_error`: its `failed` line is a turn
-   * that ended in an error, not a failed start (its session runs on: Stop as at rest). Additive.
+   * that ended in an error, not a failed start (its session runs on: Stop as at rest).
+   * `stopped`: who stopped its session; absent for one whose `run` only reads stopped (idle since an Inbox restart, or
+   * maybe still running). Additive.
    */
-  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; turn_error?: true; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
+  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; turn_error?: true; stopped?: 'you' | 'other'; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
   /** `claude-code`, `codex`, `pi`, ... (`InboxAuthor.host`); null when nothing said. */
   host: string | null;
   /** The app it runs in when not its host's own (`INBOX_OH_MY_PI_RUNTIME`): its name is that app's (`inboxHostName`). Additive. */
@@ -5454,6 +5456,16 @@ export interface InboxAgentsGroup {
   boats?: string[];
   /** Other place badges past the cap, keyed by badge. Boat retains its original field for older readers. */
   places?: { "conductor-app"?: string[]; conductor?: string[] };
+  /**
+   * The sessions of its unfinished Board cards' agents that this machine knows ended. A card's agent that is in neither
+   * this nor `agents` may still work (heard only through tool calls): nothing is said of it. Absent when none. Additive.
+   */
+  cards_ended?: string[];
+}
+
+export function inboxCardsEndedChecked({ cards_ended: raw }: { cards_ended?: unknown }): Pick<InboxAgentsGroup, "cards_ended"> {
+  const ids = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string" && id !== "" && id.length <= 200) : [];
+  return ids.length ? { cards_ended: ids } : {};
 }
 
 /** Only session and launch ids, including those from an older linked machine that only sends boat ids. */
