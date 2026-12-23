@@ -1,4 +1,4 @@
-import type { InboxMessage, InboxSlashOutcome } from "@plannotator/core/inbox-types";
+import { splitPullThreadDetails, type InboxMessage, type InboxSlashOutcome } from "@plannotator/core/inbox-types";
 import { splitInboxSkillsBlock, withoutInboxSkill, withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxWakeCommand, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { listsInboxSkill } from "./inbox-routine-grants";
@@ -23,8 +23,9 @@ function personWords(reply: InboxMessage, command: InboxReplyCommand): string {
   if (command.ack_of || command.moved || command.tidy || command.handed_away || command.notice || command.note) return "";
   // Worded as something else than the person's words to this session: never run there.
   if (command.reask || command.handoff || command.subagent) return "";
-  // A reply keeps them apart (`own_words`); a New message is its words and the skills block.
-  return (reply.own_words ?? (reply.reply_to ? "" : withoutInboxSkillsBlock(reply.body))).trim();
+  // A reply keeps them apart (`own_words`); a New message is its words and the skills block, a PR's thread also its details.
+  const sent = reply.own_words ?? (reply.reply_to ? "" : withoutInboxSkillsBlock(reply.body));
+  return (splitPullThreadDetails(sent)?.words ?? sent).trim();
 }
 
 /**

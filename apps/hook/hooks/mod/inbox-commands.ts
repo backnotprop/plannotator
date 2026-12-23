@@ -65,6 +65,15 @@ export class InboxSlashCommands {
     for (const run of this.runs.values()) if (run.turnId === null && text.includes(run.marker)) run.turnId = turnId
   }
 
+  /** The session ends or its plugins reload: a command whose turn is still going never runs here, and its thread says so. */
+  stop(): void {
+    for (const [id, run] of [...this.runs]) {
+      if (run.turnId === null) continue
+      this.runs.delete(id)
+      this.ended(id, { name: run.slash.name, ran: false })
+    }
+  }
+
   /** A main-loop turn ended: the command it announced runs, no longer held (`aborted`: a toast instead). */
   turnEnded(turnId: string, aborted: boolean): void {
     const entry = [...this.runs].find(([, held]) => held.turnId === turnId)

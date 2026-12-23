@@ -1903,6 +1903,7 @@ export class InboxLink {
     this.disposed = true
     this.timer?.cancel()
     this.timer = null
+    this.slashCommands.stop()
     if (this.leader) void this.host.writeFile(this.leasePath, JSON.stringify({ owner: null, at: 0, touchedAt: 0 })).catch(() => undefined)
     this.leader = false
   }
