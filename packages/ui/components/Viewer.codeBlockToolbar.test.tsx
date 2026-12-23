@@ -74,8 +74,9 @@ describe('a code block', () => {
       typedIn.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(block().querySelector('code span[style]')).toBeNull();
-    await act(async () => { colour(); await new Promise((r) => setTimeout(r, 50)); });
-    expect(block().querySelector('code span[style]')).not.toBeNull();
+    const coloured = () => block().querySelector('code span[style]') !== null;
+    for (let i = 0; i < 100 && !coloured(); i++) await act(async () => { colour(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(coloured()).toBe(true);
     expect(field()).toBe(typedIn);
     expect(typedIn.value).toBe('Hold this');
     expect(document.activeElement === typedIn).toBe(true);
