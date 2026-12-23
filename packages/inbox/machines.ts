@@ -6,7 +6,9 @@
  * linked: every label, line and filter needs a linked machine. Pure.
  */
 
-import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { cutAtWord, plainLabel } from '@plannotator/core/inbox-folding';
+import { refusalWords } from './apiError';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { projectMachineLabels, windowProjectNames } from './projectLabels';
@@ -267,11 +269,23 @@ export function deliveredRefusal(refusal: unknown): boolean {
   return code === 'agent_has_it' || code === 'already_delivered';
 }
 
+/** A question's or action item's words as a line quotes them: plain, cut to one line. */
+export const quotedPrompt = (prompt: string): string => cutAtWord(plainLabel(prompt), 60);
+
+/** The words of the question or action item a refused write was about; undefined when `messages` lacks it. */
+function askedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = []): string | undefined {
+  const key = (entry.answer as { key?: unknown } | null)?.key;
+  const message = messages.find((m) => m.id === outboxTarget(entry)?.id);
+  const asked = [...(message?.questions ?? []), ...(message?.actions ?? [])].find((q) => q.key === key);
+  return asked && quotedPrompt(asked.prompt);
+}
+
 /**
  * What a thread says about a held write: waiting ("Sending to MacBook…", "Will send when MacBook is back"), or
- * why it did not land. Null once it landed (the reply is then in the thread itself).
+ * why it did not land. Null once it landed (the reply is then in the thread itself). `messages`: the thread's, so a
+ * refusal about a question or action item says its own words.
  */
-export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null): { tone: 'waiting' | 'failed'; text: string } | null {
+export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null, messages?: readonly InboxMessageWire[]): { tone: 'waiting' | 'failed'; text: string } | null {
   const name = machine?.name ?? 'the other machine';
   if (outboxPending(entry)) {
     // Online or still connecting: on its way. Asleep or out of date: it waits for the machine.
@@ -289,8 +303,10 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
       // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
       // Any other write refused with those codes (a move to another session) keeps its words.
       if (deliveredRefusal(entry.answer) && /^messages\/[^/]+\/(take-back|send-now)$/.test(entry.route)) return null;
-      const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
-      return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
+      const { error, code } = (entry.answer && typeof entry.answer === 'object' ? entry.answer : {}) as { error?: unknown; code?: unknown };
+      const refused = `${name} refused it`;
+      const why = typeof error === 'string' && error ? refusalWords(typeof code === 'string' ? code : '', error, refused, askedWords(entry, messages)) : refused;
+      return { tone: 'failed', text: `Not delivered: ${why.replace(/\.$/, '')}.` };
     }
     case 'not_delivered':
       return { tone: 'failed', text: `Not delivered: ${name} was unlinked before it went.` };

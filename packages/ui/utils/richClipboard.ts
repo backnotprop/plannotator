@@ -113,6 +113,13 @@ function appendSanitizedNode(source: Node, target: Node): void {
   if (!(source instanceof Element)) return;
   if (DROP_WITH_CONTENT.has(source.tagName.toUpperCase()) || source.matches(DROP_SELECTORS)) return;
 
+  // A typeset formula holds its words several times over: its TeX stands for it.
+  const tex = source.getAttribute('data-math-tex');
+  if (tex !== null) {
+    target.appendChild(document.createTextNode(tex));
+    return;
+  }
+
   const tag = source.tagName.toLowerCase();
   if (!ALLOWED_TAGS.has(tag)) {
     source.childNodes.forEach((child) => appendSanitizedNode(child, target));
@@ -184,12 +191,46 @@ export function selectionRangeToHtml(range: Range): string | null {
   return html.length <= MAX_RICH_CLIPBOARD_OUTPUT_LENGTH ? html : null;
 }
 
-/** The button's source for a live range, built at press time. Never throws. */
+/**
+ * Clipboard HTML as the words a person sees: the browser's own text of it
+ * (paragraphs apart, code as laid out, tabs between table cells), with the list
+ * markers, which that leaves out. Words from one list item alone get no marker.
+ */
+function visibleTextOfHtml(html: string): string {
+  const box = document.createElement('div');
+  box.style.whiteSpace = 'normal';
+  box.innerHTML = html;
+  const items = Array.from(box.querySelectorAll('li')).filter((item) => item.textContent?.trim());
+  if (items.length > 1 || (items[0] && items[0].textContent !== box.textContent)) {
+    for (const item of items) {
+      const marker = document.createElement('span');
+      marker.style.whiteSpace = 'pre';
+      let depth = -1;
+      for (let list = item.closest('ul, ol'); list; list = list.parentElement?.closest('ul, ol') ?? null) depth++;
+      marker.textContent = '  '.repeat(Math.max(depth, 0)) + (item.parentElement?.tagName === 'OL' ? `${item.value}. ` : '- ');
+      let at: Element = item;
+      while (at.firstElementChild && at.firstChild === at.firstElementChild && /^(DIV|P)$/.test(at.firstElementChild.tagName)) at = at.firstElementChild;
+      at.prepend(marker);
+    }
+  }
+  // In a shadow root the page's own CSS neither slows this nor changes the words (an uppercase heading).
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;top:0;left:-9999px;width:1000px;contain:content';
+  host.attachShadow({ mode: 'open' }).appendChild(box);
+  document.body.appendChild(host);
+  try {
+    return box.innerText;
+  } finally {
+    host.remove();
+  }
+}
+
+/** A live range's rendered HTML with its words as shown beside it (`text` when they cannot be read), built when it is copied. Never throws. */
 export function richCopySourceFromRange(range: Range, text: string): RichCopySource {
   try {
     const html = selectionRangeToHtml(range);
     if (html === null) return { tooLarge: true, text };
-    return html ? { html, text } : null;
+    return html ? { html, text: visibleTextOfHtml(html) || text } : null;
   } catch {
     return null;
   }

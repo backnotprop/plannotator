@@ -12,12 +12,14 @@
 import { useEffect, useRef } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
+import { because, owedCauses, type InboxReadCause } from '../readCauses';
 import { setSidebarUnsaved } from '../sidebarLayout';
 import { cloudAgentsOnOf, setCloudAgentsSwitch } from '../cloud/cloudAgentsOn';
 import { setSubagentsSwitch } from '../data/subagents';
 import { setCoordinatorSwitch, useCoordinatorListIds } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
+const againCauses = owedCauses();
 let reader: (() => unknown) | null = null;
 let isOn = false;
 let shown = 0;
@@ -48,7 +50,7 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   // Adoption or release can also change which agents fit under the sidebar cap.
   const previous = useRef(managed);
   useEffect(() => {
-    if (coordinatorShown > 0 || previous.current !== managed) listAgain();
+    if (coordinatorShown > 0 || previous.current !== managed) listAgain('coordinator');
     previous.current = managed;
   }, [managed]);
   return on;
@@ -77,18 +79,24 @@ function askGrid(): void {
   if (ask === listGridAsked()) return;
   setListGrid(ask);
   // At once: the page that asked shows its counts only from this read.
-  if (ask) reader?.();
+  if (!ask || !reader) return;
+  because('grid');
+  reader();
 }
 
 /** One list read for a burst of events. */
-function listAgain(): void {
-  if (timer || !reader) return;
+function listAgain(cause: InboxReadCause): void {
+  if (!reader) return;
+  againCauses.add(cause);
+  if (timer) return;
   timer = setTimeout(() => {
     timer = null;
-    reader?.();
+    if (!reader) return;
+    againCauses.due();
+    reader();
   }, AGAIN_MS);
 }
 
 export function gridHeard(event: 'grid-seen' | 'thread-pulls'): void {
-  if (isOn && (event === 'grid-seen' || shown > 0)) listAgain();
+  if (isOn && (event === 'grid-seen' || shown > 0)) listAgain(event);
 }

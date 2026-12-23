@@ -243,6 +243,9 @@ test('a thread that jumps leaves a line: how far, what moved and whether input c
   const lines = logOf(world.dataDir);
   if (process.env.PLANNOTATOR_E2E_SHOW_LOG) console.log(lines.filter((l) => l.ev === 'shift' || l.ev === 'slow_ui' || l.ev === 'stall').map((l) => JSON.stringify(l)).join('\n'));
   const jumps = windowEv(lines, 'shift').filter((l) => Number(l.px) >= 100 && (l.els as Line[]).some((el) => el.at === 'ib-message' || el.at === 'ib-body'));
+  // The reloaded page's unfinished minute, written as it closed.
+  const closed = windowEv(lines, 'page_hide')[0]!.page;
+  expect(windowEv(lines, 'list_reads').some((l) => l.page === closed && Object.keys(l.lists as object).some((causes) => causes.split('+').includes('first')))).toBe(true);
   if (browserName === 'webkit') {
     expect(windowEv(lines, 'shift')).toEqual([]);
     return;

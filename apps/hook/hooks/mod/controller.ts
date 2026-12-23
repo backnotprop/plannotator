@@ -72,6 +72,7 @@ import {
   isOlderCliBundleRefusal,
   isOlderCliTailscaleRefusal,
   parsePlannotatorToolInput,
+  preparePlannotatorToolPatchFile,
   plannotatorDecisionSubject,
   plannotatorDistinctSubjects,
   plannotatorSameTarget,
@@ -499,6 +500,8 @@ export class PlannotatorMod {
       ...(session.inboxWake === false ? { wake: false } : {}),
       ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
       turns: this.turns,
+      // onTurnStart tells every main turn's words and whether it is the mod's own: a wake is delivered once its turn starts.
+      turnStarts: true,
       ...(this.autoReload ? { reload: this.autoReload } : {}),
       ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
       ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
@@ -1152,6 +1155,14 @@ export class PlannotatorMod {
     const parsed = parsePlannotatorToolInput(input, { tailscale: true })
     if (!parsed.ok) return { deny: parsed.error }
     const call = parsed.input
+    if (call.options?.patchFile) {
+      const error = await preparePlannotatorToolPatchFile(call, async (path) => {
+        const cwd = isAbsolutePath(path) ? undefined : await this.session.cwd?.()
+        const file = cwd ? `${cwd.replace(/[\\/]$/, '')}/${path}` : path
+        return isAbsolutePath(file) && await this.host.fileSize(file) !== null ? file : null
+      })
+      if (error) return { deny: error }
+    }
     switch (call.action) {
       case 'list':
         return { text: await this.listText() }
@@ -1167,7 +1178,9 @@ export class PlannotatorMod {
     const targets = plannotatorToolTargets(call)
     // A list of files is one review of all of them (a bundle), named as such.
     const bundle = Array.isArray(call.target)
-    const subject = bundle ? plannotatorBundleSubject(targets) : subjectFor(action, targets)
+    const subject = call.options?.patchFile
+      ? `patch ${call.options.patchFile.split(/[\\/]/).at(-1)}`
+      : bundle ? plannotatorBundleSubject(targets) : subjectFor(action, targets)
     const tailscale = call.tailscale === true || call.cloudflareAccess === true
     const unavailable = call.cloudflareAccess === true ? PLANNOTATOR_TOOL_CLOUDFLARE_ACCESS_UNAVAILABLE_TEXT : PLANNOTATOR_TOOL_TAILSCALE_UNAVAILABLE_TEXT
     const opened = await this.open(action, plannotatorToolArgs(call), subject, {
@@ -2101,10 +2114,11 @@ export class PlannotatorMod {
     // Auto reload does not wait for subagents either.
     if (agentId) return
     this.host.debug(`turn.start ${turnId}: ${JSON.stringify(text.slice(0, 160))}`)
-    this.inbox?.onMainTurnStart()
+    const drop = this.turns.onTurnStart(turnId, text)
+    // A taken Inbox wake is delivered by its turn: one of the mod's own (inbox-taken-wake.ts).
+    this.inbox?.onMainTurnStart({ text, ours: this.turns.isOwnPlainTurn(turnId) })
     this.autoReload?.onInputMoved()
     this.inputMoved()
-    const drop = this.turns.onTurnStart(turnId, text)
     if (drop) await this.host.abortTurn(drop).catch(() => undefined)
     this.pushBridgeStatus()
   }

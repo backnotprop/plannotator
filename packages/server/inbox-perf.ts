@@ -213,6 +213,12 @@ export function perfPhase<T>(name: string, fn: () => T): T {
   }
 }
 
+/** Adds to the current request's route in the stall lines (an MCP call's tool: every one has the same path). */
+export function nameTimedRoute(name: string): void {
+  const timed = phases.getStore();
+  if (timed) timed.route = `${timed.route} ${name}`;
+}
+
 /** Header-safe: `rows;dur=12.3, json;dur=1.2, app;dur=14.0`. Repeated phases are summed. */
 export function serverTimingHeader(list: readonly Phase[], total: number): string {
   const sums = new Map<string, number>();

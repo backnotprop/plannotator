@@ -1,3 +1,4 @@
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView } from '../api';
 import { Icon } from '../icons';
 import { outboxLine } from '../machines';
@@ -9,11 +10,11 @@ import { outboxLine } from '../machines';
  * Shown in the thread, and in its place while the thread cannot open (that machine asleep), so a held answer is
  * never out of sight.
  */
-export function HeldWrites({ entries, machine, onDismiss }: { entries: readonly OutboxView[]; machine: Pick<MachineView, 'name' | 'state'> | null; onDismiss?: (key: string) => void }) {
+export function HeldWrites({ entries, machine, messages, onDismiss }: { entries: readonly OutboxView[]; messages?: readonly InboxMessageWire[]; machine: Pick<MachineView, 'name' | 'state'> | null; onDismiss?: (key: string) => void }) {
   return (
     <>
       {entries.map((entry) => {
-        const line = outboxLine(entry, machine);
+        const line = outboxLine(entry, machine, messages);
         if (!line) return null;
         const state = <OutboxStateLine line={line} machine={machine} onDismiss={onDismiss ? () => onDismiss(entry.key) : undefined} />;
         if (!entry.words) return <div key={entry.key} data-outbox={entry.key} data-outbox-state={entry.state}>{state}</div>;

@@ -846,6 +846,12 @@
         "message": {
           "$ref": "#/$defs/InboxMessageWire"
         },
+        "approval_waits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "thread_id": {
           "type": "string"
         },
@@ -3612,6 +3618,7 @@
         "inbox_off",
         "link",
         "next_turn",
+        "no_turn",
         "reads",
         "sending_now",
         "stopped",
@@ -6168,6 +6175,16 @@
         "seq": {
           "type": "integer"
         },
+        "approval_waits": {
+          "type": "boolean",
+          "const": true
+        },
+        "no_turn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "sent_annotations": {
           "type": "number"
         },
@@ -7530,6 +7547,10 @@
               "type": "null"
             }
           ]
+        },
+        "boat": {
+          "type": "boolean",
+          "const": true
         },
         "window": {
           "anyOf": [
@@ -8953,6 +8974,12 @@
             }
           ]
         },
+        "lost": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "another_session": {
           "type": "boolean"
         },
@@ -9317,6 +9344,10 @@
             "codex"
           ],
           "x-open": true
+        },
+        "usage_limit_boat": {
+          "type": "boolean",
+          "const": true
         },
         "no_retry": {
           "type": "boolean",
@@ -10538,6 +10569,9 @@
           ]
         },
         "wakes": {
+          "type": "boolean"
+        },
+        "ended": {
           "type": "boolean"
         },
         "delivery": {

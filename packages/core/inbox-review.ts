@@ -285,6 +285,7 @@ export interface InboxApprovalThreadMessage {
   author: { kind: string };
   attachments?: readonly { id: string; path: string; name: string; needs_approval?: true }[] | null;
   attachment_verdict?: InboxAttachmentVerdictRecord;
+  supersedes?: readonly string[];
 }
 
 /** One file an agent asked to approve, with the person's latest verdict on it and whether a newer version was sent since. */
@@ -296,6 +297,8 @@ export interface InboxApprovalFact {
   verdict: InboxAttachmentVerdictRecord | null;
   /** The agent sent the same file again with `approval` in a later message: this one no longer waits. */
   newer: boolean;
+  /** The later message that took the request back: its `supersedes` names this file's message whole. */
+  withdrawn_by: string | null;
 }
 
 /** Every file of the thread an agent asked to approve, in thread order (`messages` in thread order). */
@@ -314,15 +317,16 @@ export function inboxApprovalFacts(messages: readonly InboxApprovalThreadMessage
         path: file.path,
         verdict: verdicts.at(-1)?.attachment_verdict ?? null,
         newer: later.some((m) => m.author.kind === 'agent' && (m.attachments ?? []).some((a) => a.needs_approval === true && a.path === file.path)),
+        withdrawn_by: later.find((m) => isAgentAuthor(m.author) && m.supersedes?.includes(message.id))?.id ?? null,
       });
     }
   });
   return out;
 }
 
-/** A file waits on the person: no verdict on it, and no newer version sent. */
+/** A file waits on the person: no verdict on it, no newer version sent, and not taken back. */
 export function inboxApprovalWaits(fact: InboxApprovalFact): boolean {
-  return fact.verdict === null && !fact.newer;
+  return fact.verdict === null && !fact.newer && fact.withdrawn_by === null;
 }
 
 /**
@@ -345,6 +349,11 @@ export const INBOX_APPROVAL_CHANGED_TEXT = 'The file changed since you opened it
 /** The send result's line when the agent sends a newer version of a file the person approved before. */
 export function inboxApprovalEarlierSendLine(name: string): string {
   return `The person approved an earlier version of ${name}; this one waits for their yes.`;
+}
+
+/** The send result's line when the message took back what its `supersedes` named (`withdrawn_by`). */
+export function inboxApprovalWithdrawnLine(name: string): string {
+  return `${name} no longer waits for approval.`;
 }
 
 /** read_thread's line for a file that waits for approval, or one whose approval is out of date. */
