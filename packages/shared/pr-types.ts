@@ -332,6 +332,12 @@ export function parsePRReviewAction(value: unknown): PRReviewAction | null {
   return value === "approve" || value === "comment" || value === "request_changes" ? value : null;
 }
 
+/** What `/api/pr-action` answers (403) in a review opened with `--agent-only`. */
+export const AGENT_ONLY_REFUSAL = {
+  error: "This review was opened with --agent-only, so nothing is posted to the pull request. Send it to the agent instead.",
+  code: "agent_only",
+} as const;
+
 /**
  * A comment on a whole file rather than a line (#1599). GitHub posts it as a
  * file-level review thread, GitLab as a file discussion; Bitbucket folds it into the body.

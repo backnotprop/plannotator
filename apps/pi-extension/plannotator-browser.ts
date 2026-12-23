@@ -163,6 +163,8 @@ type CodeReviewOptions = {
 	gitRemoteCheck?: boolean;
 	/** `--guide <id>`: the page opens on that saved guide (checked by the server at start). */
 	guide?: string;
+	/** `--agent-only`: a PR review is never posted to the platform. */
+	agentOnly?: boolean;
 	/** The caller shows the URL in its own in-turn message (`sessionOpenedMessage`). */
 	announcedInTurn?: boolean;
 };
@@ -904,6 +906,7 @@ async function createCodeReviewBrowserSession(
 		initialBaseExplicit,
 		openStatePinned: openStateFromFlags,
 		gitRemoteCheck: options.gitRemoteCheck,
+		agentOnly: options.agentOnly,
 		initialFingerprint,
 		initialFileIdentities,
 		prMetadata,

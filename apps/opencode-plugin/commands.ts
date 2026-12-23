@@ -297,6 +297,7 @@ export async function handleReviewCommand(
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,

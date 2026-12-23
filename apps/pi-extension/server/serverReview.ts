@@ -47,6 +47,7 @@ export type {
 } from "../generated/review-core.ts";
 
 import {
+	AGENT_ONLY_REFUSAL,
 	getDisplayRepo,
 	getMRLabel,
 	getMRNumberLabel,
@@ -431,6 +432,8 @@ export async function startReviewServer(options: {
 	prMetadata?: PRMetadata;
 	/** Platform review writer override used by isolated runtime tests. */
 	prReviewSubmitter?: typeof submitPRReview;
+	/** `review --agent-only`: never post this PR review to the platform; `/api/diff` tells the page. */
+	agentOnly?: boolean;
 	/** In-place PR switch fetcher override used by isolated runtime tests. */
 	prFetcher?: typeof fetchPR;
 	/**
@@ -2693,6 +2696,7 @@ export async function startReviewServer(options: {
 				...(isPRMode && {
 					prMetadata: prMeta,
 					platformUser,
+					...(options.agentOnly && { agentOnly: true }),
 					prStackInfo,
 					prStackTree,
 					prDiffScope: servedPRDiffScope,
@@ -3570,6 +3574,10 @@ export async function startReviewServer(options: {
 		} else if (url.pathname === "/api/pr-action" && req.method === "POST") {
 			if (!isPRMode || !prMeta || !prRef) {
 				json(res, { error: "Not in PR mode" }, 400);
+				return;
+			}
+			if (options.agentOnly) {
+				json(res, AGENT_ONLY_REFUSAL, 403);
 				return;
 			}
 			try {

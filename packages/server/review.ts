@@ -186,6 +186,7 @@ import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, lo
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "@plannotator/shared/feedback-archive";
 import { type PRMetadata, type PRRef, type PRReviewFileComment, type PRStackTree, type PRListItem, fetchPR, fetchPRFileContent, fetchPRFileBytes, fetchPRTree, fetchPRContext, submitPRReview, parseFileLevelComments, parsePRReviewAction, fetchPRViewedFiles, markPRFilesViewed, fetchPRStack, fetchPRList, getPRUser, parsePRUrl, prRefFromMetadata, isSameProject, getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, prCommandRuntime } from "./pr";
+import { AGENT_ONLY_REFUSAL } from "@plannotator/shared/pr-types";
 import {
   PR_CONTEXT_HEARTBEAT_COMMENT,
   PR_CONTEXT_HEARTBEAT_INTERVAL_MS,
@@ -356,6 +357,8 @@ export interface ReviewServerOptions {
   prMetadata?: PRMetadata;
   /** Platform review writer override used by isolated runtime tests. */
   prReviewSubmitter?: typeof submitPRReview;
+  /** `review --agent-only`: never post this PR review to the platform; `/api/diff` tells the page. */
+  agentOnly?: boolean;
   /** In-place PR switch fetcher override used by isolated runtime tests. */
   prFetcher?: typeof fetchPR;
   /**
@@ -2703,6 +2706,7 @@ export async function startReviewServer(
               ...(isPRMode && {
                 prMetadata,
                 platformUser,
+                ...(options.agentOnly && { agentOnly: true }),
                 prStackInfo,
                 prStackTree,
                 prDiffScope: servedPRDiffScope,
@@ -4521,6 +4525,7 @@ export async function startReviewServer(
             if (!isPRMode || !prMetadata) {
               return Response.json({ error: "Not in PR mode" }, { status: 400 });
             }
+            if (options.agentOnly) return Response.json(AGENT_ONLY_REFUSAL, { status: 403 });
             try {
               const body = (await req.json()) as {
                 action: unknown;

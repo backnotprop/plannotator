@@ -27,7 +27,7 @@
  *  - Compact/touch must offer a visible positive decision row at zero and it
  *    must post (E16-review: touch has no Mod+Enter).
  */
-import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { expectFocusOn } from "../../tests/helpers/focus";
@@ -148,6 +148,8 @@ let advertiseApprovalNotes = false;
 let prDiffExtras: Record<string, unknown> | null = null;
 /** Set: /api/pr-action answers with this error, as the server does when the forge refuses. */
 let prActionRefusal: string | null = null;
+/** What /api/live/state answers: the running Inbox's review threads. Null: no Inbox. */
+let liveState: Record<string, unknown> | null = null;
 /** What /api/ai/capabilities answers; Ask AI is off unless a test says so. */
 let aiCapabilities: Record<string, unknown> = { available: false, providers: [] };
 
@@ -245,6 +247,8 @@ function makeFetch(): typeof fetch {
       return Response.json({ ok: true, submission: { status: "complete" } });
     }
     if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: true });
+    if (url.pathname === "/api/live/state" && liveState) return Response.json(liveState);
+    if (url.pathname === "/api/live/agents") return Response.json({ agents: [], launched_by: null });
     if (url.pathname === "/api/ai/capabilities") return Response.json(aiCapabilities);
     if (url.pathname === "/api/draft") return Response.json({ error: "Not found" }, { status: 404 });
     if (url.pathname === "/api/feedback") {
@@ -366,6 +370,7 @@ afterEach(async () => {
   advertiseApprovalNotes = false;
   prDiffExtras = null;
   prActionRefusal = null;
+  liveState = null;
   aiCapabilities = { available: false, providers: [] };
   seededExternalAnnotations = [];
   memory.clear();
@@ -783,6 +788,98 @@ describe.if(hasDom)("review decision control (agent mode)", () => {
     expect(submissions[0]!.feedback).toBe("");
     expect(submissions[0]!.annotations).toEqual([]);
   });
+});
+
+// `review --agent-only`: a saved "platform" choice, the destination menu, the
+// compact switch or double-tap Alt must never send this review to the forge.
+describe.if(hasDom)("review decision control (--agent-only PR session)", () => {
+  const seedAgentOnly = () => {
+    seedFirstRunSeen();
+    memory.set("plannotator-review-dest", "platform");
+  };
+  const doubleTapAlt = async () => {
+    for (let i = 0; i < 2; i += 1) {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", altKey: true, bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", bubbles: true }));
+      });
+    }
+    await settle();
+  };
+  const destinationButton = () =>
+    document.querySelector('button[title="Sending to agent session"], button[title^="Posting to"]');
+
+  /** Whether the Threads tab, holding one thread, offers to post it to the pull request. */
+  const threadsOfferPost = async () => {
+    const tab = () => document.querySelector<HTMLElement>('[data-review-sidebar-tab="threads"]');
+    if (!tab()) await act(async () => document.querySelector<HTMLButtonElement>('[data-review-panel-toggle]')!.click());
+    await act(async () => tab()!.click());
+    await settle();
+    expect(document.querySelector('[data-live-row="c1"]')).not.toBeNull();
+    return document.querySelector("[data-live-post-all]") !== null;
+  };
+
+  beforeEach(() => {
+    liveState = {
+      inbox: true, review: null, launched_by: null, thread: null,
+      messages: [{
+        id: "c1", project_id: "p", thread_id: "root", reply_to: null, author: { kind: "person" }, subject: null, body: "Rename it.",
+        created_at: "2026-11-14T05:00:00.000Z", resolved_at: null, idempotency_key: null,
+        review_anchor: { file: "src/parse.ts", side: "new", line_start: 1, line_end: 1, code: ["b"], context_before: [], context_after: [] },
+      }],
+    };
+  });
+
+  test("no destination choice, the saved one is kept but unused, and Approve goes to the agent", async () => {
+    seedPlatformSession();
+    prDiffExtras = { ...prDiffExtras, agentOnly: true };
+    await mount(() => caretButton(), seedAgentOnly);
+    expect(destinationButton()).toBeNull();
+    expect(await threadsOfferPost()).toBe(false);
+    await doubleTapAlt();
+
+    await act(async () => primaryButton()!.click());
+    await settle();
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({ endpoint: "feedback", approved: true });
+    expect(submissions[0]!.platform).toBeUndefined();
+    expect(memory.get("plannotator-review-dest")).toBe("platform");
+  });
+
+  // The control: the same gesture and lookups find the choice without the option.
+  test("without it the menu shows and double-tap Alt switches the destination", async () => {
+    seedPlatformSession();
+    await mount(() => caretButton(), seedAgentOnly);
+    expect(destinationButton()?.getAttribute("title")).toBe("Posting to GitHub PR");
+    expect(await threadsOfferPost()).toBe(true);
+    await doubleTapAlt();
+    expect(destinationButton()?.getAttribute("title")).toBe("Sending to agent session");
+    expect(memory.get("plannotator-review-dest")).toBe("agent");
+  });
+
+  for (const agentOnly of [true, false]) {
+    test(`the compact menu ${agentOnly ? "hides" : "shows"} the destination switch ${agentOnly ? "with" : "without"} it`, async () => {
+      // SAFETY: implements the MediaQueryList surface the shell hooks consume;
+      // coarse-pointer matches put the app in its compact touch layout.
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes("pointer: coarse"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => true,
+      })) as unknown as typeof window.matchMedia;
+      seedPlatformSession();
+      if (agentOnly) prDiffExtras = { ...prDiffExtras, agentOnly: true };
+      await mount(() => document.querySelector('button[aria-label="Options"]'), seedAgentOnly);
+      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click());
+      await settle();
+      expect(Array.from(document.querySelectorAll("button")).some((el) => el.textContent?.trim() === "Exit review")).toBe(true);
+      expect(document.querySelector('[aria-label="Review destination"]') === null).toBe(agentOnly);
+    });
+  }
 });
 
 // PR6 (§3.4): platform mode adopts the control's SHAPE. Every action must

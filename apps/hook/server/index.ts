@@ -2055,6 +2055,7 @@ if (args[0] === "sessions") {
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     // `--guide <id>`: checked at start; only the reader's URL carries it.
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -3158,6 +3159,7 @@ if (args[0] === "sessions") {
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,

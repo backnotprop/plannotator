@@ -1092,10 +1092,13 @@ const ReviewApp: React.FC = () => {
     handleLoadFullDiff,
     handlePRSwitch,
   } = usePRStack(prStackCallbacksRef);
-  const [reviewDestination, setReviewDestination] = useState<'agent' | 'platform'>(() => {
+  const [chosenDestination, setReviewDestination] = useState<'agent' | 'platform'>(() => {
     const stored = storage.getItem('plannotator-review-dest');
     return stored === 'agent' ? 'agent' : 'platform'; // 'github' (legacy) → 'platform'
   });
+  // `review --agent-only`: the saved choice is neither used nor changed.
+  const [agentOnly, setAgentOnly] = useState(false);
+  const reviewDestination = agentOnly ? 'agent' : chosenDestination;
   const [showDestinationMenu, setShowDestinationMenu] = useState(false);
   // One-time spotlight pointing first-time PR reviewers at the destination
   // switcher. Renders only after the first-run dialog chain has fully cleared.
@@ -3085,6 +3088,7 @@ const ReviewApp: React.FC = () => {
         prPatchIncomplete?: boolean;
         prPatchUpgradeAvailable?: boolean;
         platformUser?: string;
+        agentOnly?: boolean;
         viewedFiles?: string[];
         error?: string;
         isWSL?: boolean;
@@ -3190,6 +3194,7 @@ const ReviewApp: React.FC = () => {
           }),
         });
         if (data.platformUser) setPlatformUser(data.platformUser);
+        if (data.agentOnly) setAgentOnly(true);
         // Initialize viewed files from GitHub's state (set before draft restore so draft takes precedence)
         if (data.viewedFiles && data.viewedFiles.length > 0) {
           setViewedFiles(new Set(data.viewedFiles));
@@ -3620,7 +3625,7 @@ const ReviewApp: React.FC = () => {
       });
     }
   }, [deleteExternalAnnotation, externalAnnotations, deleteRestoredContextNote, reviewHistory]);
-  const livePR = useMemo(() => (prMetadata ? { forge: getPlatformLabel(prMetadata), platform: prMetadata.platform, threads: prContext?.reviewThreads ?? null, load: () => void fetchPRContext() } : null), [prMetadata, prContext, fetchPRContext]);
+  const livePR = useMemo(() => (prMetadata ? { forge: getPlatformLabel(prMetadata), platform: prMetadata.platform, canPost: !agentOnly, threads: prContext?.reviewThreads ?? null, load: () => void fetchPRContext() } : null), [prMetadata, agentOnly, prContext, fetchPRContext]);
   const revealLiveLines = useCallback((filePath: string, start: number, end: number, side: 'old' | 'new') => {
     handleScrollToAILines(filePath, start, end, side);
     window.setTimeout(() => setPendingSelection((current) => (current && current.start === start && current.end === end ? null : current)), 900);
@@ -5771,7 +5776,7 @@ const ReviewApp: React.FC = () => {
   // replaces counted any two Alt releases.
   useReviewEditorDoubleTap({
     handlers: {
-      toggleDestination: prMetadata ? () => {
+      toggleDestination: prMetadata && !agentOnly ? () => {
         setReviewDestination(prev => {
           const next = prev === 'platform' ? 'agent' : 'platform';
           storage.setItem('plannotator-review-dest', next);
@@ -6004,7 +6009,7 @@ const ReviewApp: React.FC = () => {
   );
 
   const compactReviewDestination: CompactReviewDestination | undefined =
-    isCompactTouchLayout && origin && prMetadata
+    isCompactTouchLayout && origin && prMetadata && !agentOnly
       ? {
           value: reviewDestination,
           platform: prMetadata.platform,
@@ -6365,7 +6370,7 @@ const ReviewApp: React.FC = () => {
             {!isCompactTouchLayout && (origin ? (
               <>
                 {/* Destination dropdown (PR mode only) */}
-                {prMetadata && (
+                {prMetadata && !agentOnly && (
                   <div className="relative">
                     <button
                       data-pn-touch-target={isCompactTouchLayout || undefined}
