@@ -91,7 +91,7 @@ export function PicturesLightbox(props: LightboxPictures & { onClose: () => void
   // One in the Trash or removed takes no comments, as in the file viewer.
   const marks = useMarksVersion();
   const pictures = useMemo(() => props.pictures.map((p) => (p.file && fileAwayOf(p.file.id) ? { ...p, file: undefined } : p)), [props.pictures, marks]); // eslint-disable-line react-hooks/exhaustive-deps
-  const files = useMemo(() => pictures.flatMap((p) => p.file ?? []), [pictures]);
+  const files = useMemo(() => [...new Map(pictures.flatMap((p) => (p.file ? [[pictureKey(p.file), p.file] as const] : []))).values()], [pictures]);
   return files.length > 0 ? <Commented {...props} pictures={pictures} files={files} /> : <Lightbox {...props} pictures={pictures} />;
 }
 

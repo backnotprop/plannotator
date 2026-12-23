@@ -14,6 +14,7 @@ import { farMachine } from '../decisions/farThread';
 import { agentName, whenTime } from '../format';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
+import { NOT_SAVED, editUnsaved, removeUnsaved, useThreadComments, type ShownComment } from '../unsavedComments';
 import { commentsWithQuestion } from './passedUpComments';
 import { choiceSetOfPicture } from '../optionSets';
 
@@ -21,7 +22,7 @@ const NONE: readonly InboxAnnotationRecord[] = [];
 
 export interface PassedUpComments {
   /** The thread's waiting comments, whichever message they are on. */
-  records: readonly InboxAnnotationRecord[];
+  records: readonly ShownComment[];
   /** The question's words take comments, and show those made. */
   body: NonNullable<MessageBodyProps['comments']>;
   /** "N comments" beside Send: those that go with it, and their list. */
@@ -39,7 +40,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
 }): PassedUpComments {
   // Read again when the thread is: a Send from its pane or another device took some.
   const { model, saveRecord, removeComment } = useThreadAttachments(thread.thread_id, thread, 0);
-  const records = model?.annotations ?? NONE;
+  const records = useThreadComments(thread.thread_id, model?.annotations ?? NONE);
   const files = useMemo(() => [...(model?.attachments ?? []), ...(model?.inline_images ?? [])], [model]);
   const going = useMemo(() => commentsWithQuestion(records, thread, message.id, q.key), [records, thread, message.id, q.key]);
   const onWords = useMemo(
@@ -67,6 +68,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
     }
   };
   const edit = async (record: InboxAnnotationRecord, text: string) => {
+    if (editUnsaved(record.id, { text })) return;
     try {
       const next = { ...annotationOf(record), text };
       const saved = record.message
@@ -82,7 +84,9 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
   };
   const remove = async (id: string): Promise<boolean> => {
     try {
-      return await removeComment(id);
+      const gone = await (removeUnsaved(id) ?? removeComment(id));
+      if (!gone) setLine('The comment was not removed.');
+      return gone;
     } catch (cause) {
       held.say(cause, 'The comment was not removed.');
       return false;
@@ -102,7 +106,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
 
   return {
     records,
-    line,
+    line: line ?? (records.some((record) => record.unsaved === 'failed') ? NOT_SAVED : null),
     body: {
       annotations: onWords,
       onSave: save,

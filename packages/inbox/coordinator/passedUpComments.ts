@@ -40,7 +40,7 @@ function shownBy(q: InboxQuestion, message: InboxMessageWire, thread: InboxThrea
 }
 
 /** Those of the thread's waiting comments that go with this question's Send, in the order they were made. */
-export function commentsWithQuestion(records: readonly InboxAnnotationRecord[], thread: InboxThread, messageId: string, key: string): InboxAnnotationRecord[] {
+export function commentsWithQuestion<R extends InboxAnnotationRecord>(records: readonly R[], thread: InboxThread, messageId: string, key: string): R[] {
   const message = thread.messages.find((m) => m.id === messageId);
   const q = message?.questions?.find((x) => x.key === key);
   if (!message || !q || records.length === 0) return [];

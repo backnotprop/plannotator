@@ -6,7 +6,7 @@ import { getIdentity } from '../utils/identity';
 import { THUMBS_UP_LABEL } from '../utils/quickLabels';
 import { hashDraftScope } from '../utils/draftScopeHash';
 import { AnnotationPanel } from './AnnotationPanel';
-import { CommentPopover, restoreCommentDraft, type CommentAskAIHandler } from './CommentPopover';
+import { CommentPopover, type CommentAskAIHandler } from './CommentPopover';
 import { ImagePeek, type ImagePeekHandle, type ImagePeekRow } from './ImagePeek';
 import { ImageCommentTools, RegionBoxLayer, regionOf, type RegionBoxItem } from './ImageRegions';
 import { ImageZoomStage, type ImageZoomStageHandle, type WheelHintGate, type ZoomDraw, type ZoomMode } from './ImageZoomStage';
@@ -31,8 +31,8 @@ export interface LightboxRegionComments {
   annotations: readonly Annotation[];
   /** Whether new boxes may be drawn (false on a read-only document: boxes and the drawer only). */
   canCreate: boolean;
-  /** Answering false (a host that saves it over the network): it was not kept, and its words come back in the comment box. */
-  onAdd: (annotation: Annotation) => void | Promise<boolean>;
+  /** The host keeps it from here on, a failed save's too. */
+  onAdd: (annotation: Annotation) => void;
   onDelete?: (id: string) => void;
   onEdit?: (id: string, updates: Partial<Annotation>) => void;
   /** Open on this comment: its image, zoomed to its box, its card selected (a card picked in the document's panel). */
@@ -44,6 +44,8 @@ export interface LightboxRegionComments {
   wholeImage?: (writtenSrc: string) => readonly Annotation[];
   /** A line under the image about the comments (one waiting for another computer, or not saved). Additive: absent, none. */
   notice?: React.ReactNode;
+  /** The host's foot under a comment's card in the drawer. Additive: absent, none. */
+  cardFoot?: (id: string) => React.ReactNode;
 }
 
 /** The image a region draft is kept for: its src as written, or a hash of a data URL (which can be megabytes long). */
@@ -467,17 +469,7 @@ export const ImageLightbox: React.FC<{
       ...(quick ? { isQuickLabel: true } : {}),
       imageRegion: region,
     };
-    const box = pending;
-    const draftKey = regionDraftKey(imageRegionDraftScope(current.writtenSrc), box);
-    const at = index;
-    const kept = regions.onAdd(annotation);
-    if (kept) {
-      void kept.then((ok) => {
-        if (ok) return;
-        restoreCommentDraft(draftKey, text, attachments);
-        if (indexRef.current === at) setPending((now) => now ?? box);
-      });
-    }
+    regions.onAdd(annotation);
     setPending(null);
     setAnnounced(`Comment ${n} saved.`);
   };
@@ -887,6 +879,7 @@ export const ImageLightbox: React.FC<{
             if (id === selectedId) setSelectedId(null);
           }}
           onEdit={regions!.onEdit}
+          renderCardFooter={regions!.cardFoot && ((annotation) => regions!.cardFoot!(annotation.id))}
           readOnly={!regions!.onDelete}
           imageRegionSrc={thumbFor}
           mentionSource={regions!.mentionSource}

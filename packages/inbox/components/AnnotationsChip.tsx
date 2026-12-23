@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { annotationOf, pictureMarks, recordQuote, recordTag } from '../attachments';
 import { plural } from '../format';
+import { saveAgain, waitingWords, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
 import { useConfigValue } from '@plannotator/ui/config';
 import { isCommentSubmitKey, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -22,7 +23,7 @@ export interface CommentEdit {
 }
 
 export interface AnnotationsListProps {
-  records: readonly InboxAnnotationRecord[];
+  records: readonly ShownComment[];
   /** All of the thread's waiting comments, where `records` are some of them (attachments.ts `pictureMarks`). */
   all?: readonly InboxAnnotationRecord[];
   attachments: readonly InboxAttachmentState[];
@@ -240,9 +241,16 @@ export function AnnotationsList({
                   Unanchored
                 </span>
               )}
+              {record.unsaved === 'failed' && <span className="ib-mini" data-comment-not-saved="" title={record.why}>Not saved</span>}
+              {record.unsaved === 'held' && <span className="ib-mini">{waitingWords(record)}</span>}
               {!isEditing && (
                 <>
                   <span className="ib-sp" />
+                  {record.unsaved === 'failed' && (
+                    <button type="button" className="ib-aa" data-comment-try-again="" onClick={() => saveAgain(record.id)}>
+                      Try again
+                    </button>
+                  )}
                   <button type="button" className="ib-aa" onClick={() => onEditing({ id: record.id, text: annotation.text ?? '' })}>
                     Edit
                   </button>

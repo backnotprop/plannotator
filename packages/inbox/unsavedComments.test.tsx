@@ -1,0 +1,190 @@
+/**
+ * A picture's comments on their way to the thread's computer (unsavedComments.ts), in the real lightbox. What regresses:
+ * one picture shown twice draws every comment twice; a save that fails loses the person's words, or trying again makes a
+ * second comment; an edit or a removal made while the comment saves is dropped; a comment held for a linked computer is
+ * not on the picture when it is opened again.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { OutboxView } from './api';
+import { clearHeldComments } from './heldComments';
+import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { publishWindowOutbox } from './windowOutbox';
+
+const hasDom = typeof document !== 'undefined';
+const { PicturesLightbox } = (hasDom ? await import('./choicePictures') : {}) as typeof import('./choicePictures');
+
+const THREAD = 'msg_01KUNSAVED00000000000001';
+const LAPTOP = `ibx_01K${'0'.repeat(22)}S`;
+const FILE = { id: 'att_01KUNSAVED00000000000IMG', message_id: THREAD, path: '/work/shop/new.png', named_path: null, name: 'new.png', kind: 'image', sent_sha256: 'a'.repeat(64), size: 9, sent_at: '2026-12-20T10:00:00.000Z', sent_mtime: '2026-12-20T10:00:00.000Z', media_type: 'image/png', current: { sha256: 'a'.repeat(64), size: 9, mtime: '2026-12-20T10:00:00.000Z' }, changed_since_sent: false, unavailable: null };
+const file = { id: FILE.id, name: FILE.name, ref: 'new.png', threadId: THREAD };
+const shownTwice = [{ name: 'A · Left', src: '/new.png', file }, { name: 'B · Right', src: '/new.png', file: { ...file } }];
+
+type Answer = 'saved' | 'lost' | 'landed, no answer' | 'held';
+type Save = { annotation: { id: string; text: string; imageRegion: object }; key?: string; answer: (how: Answer) => Promise<void> };
+let saves: Save[] = [];
+let store = new Map<string, Save['annotation']>();
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+const realFetch = globalThis.fetch;
+
+const record = (annotation: Save['annotation']) => ({ id: annotation.id, project_id: 'prj_a', thread_id: THREAD, message_id: THREAD, attachment_id: FILE.id, path: FILE.path, version: 'current', annotation, created_at: FILE.sent_at, updated_at: FILE.sent_at, removed_at: null, sent_reply_id: null });
+const entry = (save: Save, state: OutboxView['state']) =>
+  ({ key: save.key ?? 'k', machine: LAPTOP, route: 'annotations', thread: THREAD, state, queued_at: FILE.sent_at, settled_at: null, status: null, answer: state === 'refused' ? { error: 'That file is gone on Laptop.' } : null, notice: state === 'refused' ? { kind: 'refused', at: FILE.sent_at } : null, dismissed: false }) as unknown as OutboxView;
+
+beforeEach(() => {
+  if (!hasDom) return;
+  saves = [];
+  store = new Map();
+  clearHeldComments();
+  resetMachineRoutes();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST' && url.includes('/remove')) {
+      const id = decodeURIComponent(url.split('/annotations/')[1]!.split('/')[0]!);
+      const gone = store.get(id);
+      if (!gone) return Response.json({ error: 'No annotation.', code: 'annotation_not_found' }, { status: 404 });
+      store.delete(id);
+      return Response.json({ annotation: { ...record(gone), removed_at: FILE.sent_at } });
+    }
+    if (init?.method === 'POST' && url.split('?')[0]!.endsWith('/annotations')) {
+      const body = JSON.parse(String(init.body)) as { annotation: Save['annotation']; idempotency_key?: string };
+      return new Promise<Response>((resolve, reject) => {
+        const save: Save = {
+          annotation: body.annotation,
+          key: body.idempotency_key,
+          answer: async (how) => {
+            if (how === 'saved' || how === 'landed, no answer') store.set(body.annotation.id, body.annotation);
+            if (how === 'saved') resolve(Response.json({ annotation: record(body.annotation) }));
+            else if (how === 'held') resolve(Response.json({ outbox: entry(save, 'queued'), machine: { id: LAPTOP, name: 'Laptop', state: 'online' } }, { status: 202, headers: { 'X-Plannotator-Outbox': 'queued' } }));
+            else reject(new TypeError('Failed to fetch'));
+            await settle();
+          },
+        };
+        saves.push(save);
+      });
+    }
+    if (url.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], inline_images: [FILE], annotations: [...store.values()].map(record) });
+    return Response.json({});
+  }) as typeof fetch;
+});
+
+afterEach(async () => {
+  if (!hasDom) return;
+  await close();
+  publishWindowOutbox(undefined);
+  clearHeldComments();
+  resetMachineRoutes();
+  globalThis.fetch = realFetch;
+});
+
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 25))));
+const one = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const click = async (target: HTMLElement) => {
+  await act(async () => target.click());
+  await settle();
+};
+async function close() {
+  await act(async () => root?.unmount());
+  host?.remove();
+  root = host = null;
+}
+/** The lightbox on the picture, its Comment tool on. happy-dom lays nothing out: the stage's box and the picture's size are given. */
+async function open(pictures = shownTwice.slice(0, 1)) {
+  host = document.body.appendChild(document.createElement('div'));
+  await act(async () => (root = createRoot(host!)).render(<PicturesLightbox pictures={pictures} index={0} onClose={() => {}} />));
+  await settle();
+  const stage = one('[data-lightbox-stage]');
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  const img = one<HTMLImageElement>('[data-lightbox-image]');
+  Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 2000 });
+  Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 1000 });
+  await act(async () => void img.dispatchEvent(new Event('load')));
+  await click(one('[data-region-tool]'));
+}
+async function write(area: HTMLTextAreaElement, words: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, words);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  area.focus();
+  await act(async () => void area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true })));
+  await settle();
+}
+async function pin(x: number, y: number, words: string) {
+  for (const type of ['pointerdown', 'pointerup']) await act(async () => void one('[data-lightbox-stage]').dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX: x, clientY: y, button: 0, pointerType: 'mouse', bubbles: true, cancelable: true })));
+  await settle();
+  await write(one('[data-comment-popover] textarea'), words);
+}
+const markers = () => [...document.querySelectorAll('[data-region-box]')].map((el) => el.textContent);
+const drawer = async () => {
+  if (!document.querySelector('[data-region-drawer]')) await click(one('[data-region-count]'));
+  return one('[data-region-drawer]');
+};
+const card = async (words: string) => [...(await drawer()).querySelectorAll<HTMLElement>('[data-annotation-id]')].find((el) => el.textContent!.includes(words))!;
+
+test.skipIf(!hasDom)('one picture shown for two choices draws each of its comments once', async () => {
+  await open(shownTwice);
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('saved');
+  await pin(400, 300, 'Second');
+  await saves[1]!.answer('saved');
+  expect(markers()).toEqual(['1', '2']);
+});
+
+test.skipIf(!hasDom)('two saves that fail keep both comments where they were; trying again is the same comment, one that had landed too', async () => {
+  await open();
+  await pin(200, 200, 'First');
+  await pin(400, 300, 'Second');
+  await saves[0]!.answer('landed, no answer');
+  await close();
+  await saves[1]!.answer('lost');
+  await open();
+  expect(markers()).toEqual(['1', '2']);
+  expect((await card('Second')).textContent).toContain('Not saved');
+  await click((await card('Second')).querySelector<HTMLElement>('[data-comment-try-again]')!);
+  expect(saves[2]!.annotation).toEqual(saves[1]!.annotation);
+  await saves[2]!.answer('saved');
+  expect(markers()).toEqual(['1', '2']);
+  expect([...store.values()].map((a) => a.text).sort()).toEqual(['First', 'Second']);
+  expect(document.querySelector('[data-comment-not-saved]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a comment a linked computer refuses keeps its words, on the picture', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  await open();
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('held');
+  await act(async () => publishWindowOutbox(new Map([[saves[0]!.key!, entry(saves[0]!, 'refused')]])));
+  await settle();
+  expect(markers()).toEqual(['1']);
+  expect((await card('First')).textContent).toContain('Not saved');
+});
+
+test.skipIf(!hasDom)('an edit and a removal made while the comment saves are applied once it lands', async () => {
+  await open();
+  await pin(200, 200, 'First');
+  await pin(400, 300, 'Second');
+  await click((await card('First')).querySelector<HTMLElement>('button[title*="Edit" i], button[aria-label*="Edit" i]')!);
+  await write((await card('First')).querySelector('textarea') ?? one('[data-region-drawer] textarea'), 'First, changed');
+  await click((await card('Second')).querySelector<HTMLElement>('button[title*="Delete" i], button[aria-label*="Delete" i]')!);
+  expect(markers()).toEqual(['1']);
+  await saves[1]!.answer('saved');
+  await saves[0]!.answer('saved');
+  await saves[2]?.answer('saved');
+  expect([...store.values()].map((a) => a.text)).toEqual(['First, changed']);
+  expect(markers()).toEqual(['1']);
+});
+
+test.skipIf(!hasDom)('a comment held for a linked computer is on the picture when it is opened again', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  await open();
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('held');
+  await close();
+  await open();
+  expect(markers()).toEqual(['1']);
+});

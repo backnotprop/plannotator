@@ -87,6 +87,7 @@ import {
 } from './model';
 import { EndScreen, agentLabel, chipSend } from './EndScreen';
 import { watchCommentWrites } from '../commentSaves';
+import { hasNotSaved, saveUnsavedOf } from '../unsavedComments';
 import { carriedComments, type CarriedComments } from '../coordinator/passedUpComments';
 import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
 import { skipCloses } from '../data/actions/picks';
@@ -617,14 +618,16 @@ export function DecisionMode(props: DecisionModeProps) {
       // others waiting in the thread, or a reply's words, send from the thread.
       const none: CarriedComments = { records: [], input: {} };
       let carried: CarriedComments[] = targets.map(() => none);
-      if (comments > 0) {
+      const unsaved = hasNotSaved(first.thread.id);
+      if (comments > 0 || unsaved) {
         const watch = watchCommentWrites();
+        saveUnsavedOf(first.thread.id);
         const writes = await watch.settled();
         watch.stop();
         carried = await Promise.all(targets.map((target) => carriedComments(thread, target.message.id, target.questions.map((q) => q.key), writes)));
       }
       // Review sends only the visible question. Its chat draft remains in the mounted composer.
-      if ((reply && first.thread.id !== propsRef.current.embedded?.chat) || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
+      if ((reply && first.thread.id !== propsRef.current.embedded?.chat) || (unsaved && hasNotSaved(first.thread.id)) || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
         setSend(key, { kind: 'draft' });
         return 'draft';
       }

@@ -108,6 +108,10 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
   return { model, failed, load, patch, saveRecord, dropRecord, removeComment };
 }
 
+/** A comment saved (or gone) where no pane made the write: every place showing its thread shows it. */
+export const saveShownRecord = (record: InboxAnnotationRecord): void => placesOf(record.thread_id).forEach((place) => place.change((list) => [...list.filter((r) => r.id !== record.id), record]));
+export const dropShownRecord = (threadId: string, id: string): void => placesOf(threadId).forEach((place) => place.change((list) => list.filter((r) => r.id !== id)));
+
 type FileCarrier = InboxThread['messages'][number];
 // A verdict on a file the agent asked to approve changes where that file stands (its tile, its header): read again.
 const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0 || !!m.attachment_verdict;

@@ -192,6 +192,42 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
   });
 }
 
+test('a pin whose save fails stays on the picture and in the list, and the next Send takes it', async ({ browser }) => {
+  const sent = await send('not-saved');
+  const { page, errors } = await open(browser, laptop, sent.thread_id);
+  await openLightbox(page);
+  await tool(page).click();
+  await pin(page, 765, 462);
+  await words(page).fill('Say what the button does: “Pay for two tickets”.');
+  await words(page).press('ControlOrMeta+Enter');
+  await expect(pins(lightbox(page))).toHaveCount(1);
+  const saves = (url: URL) => url.pathname.endsWith('/annotations');
+  await page.route(saves, (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()));
+  await pin(page, 1260, 296);
+  await words(page).fill('Show the fee before the total.');
+  await words(page).press('ControlOrMeta+Enter');
+  await lightbox(page).locator('[data-region-count]').click();
+  await expect(lightbox(page).locator('[data-comment-not-saved]')).toHaveCount(1);
+  await expect(pins(lightbox(page))).toHaveText(['1', '2']);
+  await shot(page, '7-not-saved');
+  for (let i = 0; i < 4 && (await lightbox(page).count()) > 0; i++) await page.keyboard.press('Escape');
+  await expect(lightbox(page)).toHaveCount(0);
+
+  const pane = page.locator('section.ib-pane');
+  await pane.locator('[data-draft-comments]').first().click();
+  await expect(page.locator('[data-comments-list] [data-comment-not-saved]')).toHaveCount(1);
+  await shot(page, '8-not-saved-in-the-list');
+  await page.keyboard.press('Escape');
+  await page.unroute(saves);
+  await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).first().click();
+  const body = (await claude.nextReply(sent.thread_id, 30)).body as string;
+  near(body, 'Pin 1', 'Say what the button does: “Pay for two tickets”.', 765, 462);
+  near(body, 'Pin 2', 'Show the fee before the total.', 1260, 296);
+  await expect(pane.locator('[data-draft-comments]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await page.context().close();
+});
+
 test('a picture choice the Inbox did not keep has no Comment tool, the kept one beside it has', async ({ browser }) => {
   // The one outside place a window may load pictures from (WINDOW_CSP); this one is answered by the test.
   const remote = 'https://plannotator.ai/assets/hosted/checkout.png';

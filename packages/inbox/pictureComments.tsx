@@ -1,17 +1,18 @@
 /**
  * Comments on a picture in the lightbox (choicePictures.tsx `PicturesLightbox`): the file viewer's own held comments on
  * that picture's file (data/queries/files.ts), so one made in either shows in both and goes with the thread's next Send.
+ * Until the thread's computer has one, unsavedComments.ts keeps it.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { inboxApi } from './api';
 import { annotationOf, imageCommentAnnotation } from './attachments';
-import { useHeldWrite } from './components/heldWrite';
+import { HeldLine, useHeldWrite } from './components/heldWrite';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
 import { machineOf } from './inboxUrl';
+import { NOT_SAVED, editUnsaved, removeUnsaved, saveAgain, saveComment, useThreadComments, waitingWords, type ShownComment } from './unsavedComments';
 
 /** The file the Inbox kept of a picture that takes comments, and its thread. */
 export interface PictureFile {
@@ -38,12 +39,10 @@ function versionOf(file: PictureFile, now: InboxAttachmentState | undefined): st
 /** `files`: one thread's. */
 export function usePictureComments(files: readonly PictureFile[]): LightboxRegionComments {
   const threadId = files[0]!.threadId;
-  const { model: read, saveRecord, dropRecord, removeComment } = useThreadAttachments(threadId, null, 0);
+  const { model: read, dropRecord, removeComment } = useThreadAttachments(threadId, null, 0);
   const [before] = useState(() => shownThreadFiles(threadId));
   const model = read ?? before;
-  const records = model?.annotations ?? NONE;
-  /** Comments on their way to the thread's computer: shown as made until it has them or refuses. */
-  const [going, setGoing] = useState<readonly { annotation: Annotation; key: string }[]>([]);
+  const records = useThreadComments(threadId, model?.annotations ?? NONE);
   const [line, setLine] = useState<string | null>(null);
   const home = machineOf(threadId);
   const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: threadId, shown: [] });
@@ -56,86 +55,99 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     });
   }, [files, model?.attachments, model?.inline_images]);
 
-  const { annotations, wholes } = useMemo(() => {
+  const { annotations, wholes, waiting } = useMemo(() => {
     const annotations: Annotation[] = [];
     const wholes = new Map<string, Annotation[]>();
+    const waiting = new Map<string, ShownComment>();
     for (const { key, state, version, file } of places) {
-      const mine = records.filter((r) => (state ? r.path === state.path : r.attachment_id === file.id) && r.version === version).map(annotationOf);
-      for (const one of [...mine, ...going.filter((g) => g.key === key && !mine.some((m) => m.id === g.annotation.id)).map((g) => g.annotation)]) {
+      for (const record of records) {
+        if (!(state && record.path ? record.path === state.path : record.attachment_id === file.id) || record.version !== version) continue;
+        const one = annotationOf(record);
+        if (record.unsaved) waiting.set(record.id, record);
         if (one.imageRegion) annotations.push({ ...one, imageRegion: { ...one.imageRegion, src: key } });
         else wholes.set(key, [...(wholes.get(key) ?? []), one]);
       }
     }
-    return { annotations, wholes };
-  }, [places, records, going]);
+    return { annotations, wholes, waiting };
+  }, [places, records]);
 
-  const settled = (id: string) => setGoing((list) => list.filter((one) => one.annotation.id !== id));
+  const placeOf = ({ file, state, version }: (typeof places)[number]) => ({ thread: threadId, attachment: file.id, version, path: state?.path ?? '', message: state?.message_id ?? '' });
 
-  const add = async (drawn: Annotation): Promise<boolean> => {
+  const add = (drawn: Annotation) => {
     const place = places.find((one) => one.key === drawn.imageRegion?.src);
-    if (!place || !drawn.imageRegion) return false;
-    const { file, key, state, version } = place;
-    const annotation: Annotation = {
+    if (!place || !drawn.imageRegion) return;
+    const { file } = place;
+    setLine(null);
+    saveComment(placeOf(place), {
       ...imageCommentAnnotation({ id: drawn.id, name: file.name, text: drawn.text ?? '', createdA: drawn.createdA }),
       ...(drawn.isQuickLabel ? { isQuickLabel: true } : {}),
       imageRegion: { ...drawn.imageRegion, src: file.ref ?? file.name },
-    };
-    setGoing((list) => [...list, { annotation, key }]);
-    try {
-      saveRecord((await inboxApi.saveAnnotation(file.id, version, annotation, { key: annotation.id, message: state?.message_id })).annotation);
-      settled(annotation.id);
-      setLine(null);
-      return true;
-    } catch (cause) {
-      const waits = held.say(cause, 'The comment was not saved.', {
-        delivered: (answer) => {
-          const record = (answer as { annotation?: InboxAnnotationRecord } | undefined)?.annotation;
-          if (record) saveRecord(record);
-          settled(annotation.id);
-        },
-        lost: () => settled(annotation.id),
-      });
-      if (!waits) settled(annotation.id);
-      return waits;
-    }
+    });
   };
 
-  const edit = async (id: string, updates: Partial<Annotation>) => {
+  const edit = (id: string, updates: Partial<Annotation>) => {
+    if (editUnsaved(id, updates)) return;
     const record = records.find((r) => r.id === id);
     if (!record) return;
-    const next = { ...annotationOf(record), ...updates };
-    try {
-      saveRecord((await inboxApi.saveAnnotation(record.attachment_id, record.version, next)).annotation);
-      setLine(null);
-    } catch (cause) {
-      held.say(cause, 'The comment was not saved.', { delivered: () => saveRecord({ ...record, annotation: next as unknown as InboxAnnotationRecord['annotation'] }) });
-    }
+    setLine(null);
+    saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates });
   };
 
   const remove = async (id: string) => {
+    setLine(null);
     try {
-      await removeComment(id);
-      setLine(null);
+      if ((await (removeUnsaved(id) ?? removeComment(id))) === false) setLine(NOT_REMOVED);
     } catch (cause) {
-      held.say(cause, 'The comment was not removed.', { delivered: () => dropRecord(id) });
+      held.say(cause, NOT_REMOVED, { delivered: () => dropRecord(id) });
     }
   };
+
+  const failed = [...waiting.values()].filter((record) => record.unsaved === 'failed');
+  const machine = home ? farMachine(home) : null;
+  const pill = 'rounded-md bg-popover px-3 py-1.5 text-[13px] text-popover-foreground shadow-sm';
 
   return {
     annotations,
     canCreate: true,
     onAdd: add,
-    onEdit: (id, updates) => void edit(id, updates),
+    onEdit: edit,
     onDelete: (id) => void remove(id),
     wholeImage: (key) => wholes.get(key) ?? NO_COMMENTS,
+    cardFoot: (id) => unsavedFoot(records, id),
     notice: (
       <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[4] flex justify-center px-4 max-md:bottom-20" data-picture-comment-line="">
-        {held.view(line, (text) => (
-          <span role="alert" className="rounded-md bg-popover px-3 py-1.5 text-[13px] text-destructive shadow-sm">{text}</span>
-        ), 'rounded-md bg-popover px-3 py-1.5 text-[13px] text-popover-foreground shadow-sm')}
+        {held.view(line, (text) => <span role="alert" className="rounded-md bg-popover px-3 py-1.5 text-[13px] text-destructive shadow-sm">{text}</span>, pill)}
+        {!line && failed.length > 0 && (
+          <span role="alert" className={`${pill} pointer-events-auto flex items-center gap-2`}>
+            {failed.length === 1 ? (failed[0]!.why ?? NOT_SAVED) : `${failed.length} comments were not saved.`}
+            <TryAgain onClick={() => failed.forEach((record) => saveAgain(record.id))} />
+          </span>
+        )}
+        {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
+          <div role="status" className={pill} data-held-line=""><HeldLine text="" machine={machine} /></div>
+        )}
       </div>
     ),
   };
+}
+
+const NOT_REMOVED = 'The comment was not removed.';
+
+function TryAgain({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="font-medium text-foreground underline-offset-2 hover:underline [@media(pointer:coarse)]:min-h-11" data-comment-try-again="" onClick={onClick}>Try again</button>;
+}
+
+/** Under a comment's card: that it waits for the linked computer, or was not saved. */
+export function unsavedFoot(records: readonly ShownComment[], id: string): ReactNode {
+  const record = records.find((r) => r.id === id);
+  if (record?.unsaved === 'held') return <span className="text-[12px] text-muted-foreground">{waitingWords(record)}</span>;
+  if (record?.unsaved !== 'failed') return undefined;
+  return (
+    <span className="flex items-center gap-2 text-[12px] text-muted-foreground" data-comment-not-saved="" title={record.why}>
+      Not saved
+      <TryAgain onClick={() => saveAgain(record.id)} />
+    </span>
+  );
 }
 
 const NO_COMMENTS: readonly Annotation[] = [];

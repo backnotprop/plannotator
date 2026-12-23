@@ -11,6 +11,7 @@ import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/qu
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi } from '../api';
 import { failedCommentWrite, watchCommentWrites } from '../commentSaves';
+import { saveUnsavedOf } from '../unsavedComments';
 import { useInboxQueryClient } from '../data/client';
 import { keepSavedQuestions, skipCloses, unskipAnswer, usePickSave } from '../data/actions/picks';
 import { rereadThreadFiles } from '../data/queries/files';
@@ -197,6 +198,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     setSending(true);
     // A comment still on its way when Send was pressed goes with it.
     const comments = watchCommentWrites();
+    saveUnsavedOf(threadId);
     // A skip its agent was not told of: sent now, so it opens again as a draft and goes.
     const skipped = act.current.answerOf(id, card);
     if (skipped?.skipped && isClosed(id, card)) {
