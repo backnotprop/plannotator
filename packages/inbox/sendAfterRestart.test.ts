@@ -1,14 +1,20 @@
 /** A keyed send refused because the Inbox restarted under the page: it goes once more only when the page takes the new run. */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from '@plannotator/core/server-session';
 import { adoptPageSession, apiPost, inboxApi, pageServerSession, resetPageSessionForTests, setPageSession } from './api';
 import { WITHIN } from './apiWrite';
+import { sendGridNudge } from './grid/gridNudge';
+import { groupWrites } from './groupWrites';
+import { machinesModel } from './machines';
 import { adoptRestartedInbox, resetTakenForTests, type RestartHealth } from './sessionAdopt';
 import { resetUsageCountsForTests } from './usageApi';
 
 const realFetch = globalThis.fetch;
 let accepts = 'run-two';
 let sent: Record<string, unknown>[] = [];
+/** What the Inbox kept: the message replied to and the reply's key. */
+let saved: [string, unknown][] = [];
 
 beforeEach(() => {
   resetUsageCountsForTests();
@@ -17,12 +23,14 @@ beforeEach(() => {
   setPageSession('run-one');
   accepts = 'run-two';
   sent = [];
+  saved = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!/\/(reply|picks|annotations)$/.test(String(input))) return Response.json({});
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     sent.push(body);
     if (body.serverSession !== accepts) return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
-    return Response.json({ reply: null, questions: [], replayed: false });
+    saved.push([String(input).split('/').at(-2)!, body.idempotency_key]);
+    return Response.json({ reply: { id: 'msg_new' }, questions: [], replayed: false });
   }) as typeof fetch;
 });
 afterEach(() => {
@@ -59,6 +67,37 @@ test('a refused reply goes once more, the same words under the same key, once th
     ['run-one', 'k1', 'Ship it.'],
     ['run-two', 'k1', 'Ship it.'],
   ]);
+});
+
+test('words to several threads, some refused by the restart: each thread gets them exactly once', async () => {
+  const self = 'ibx_01JDSTVD10000000000000000S';
+  const rows = ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+    thread_id: `msg_${id}`, machine: self, resolved_at: null,
+    grid_nudge: { to: `msg_${id}2`, seq: 9, agent: { host: 'codex', session: `ses_${id}` }, last: null, taken: 0 },
+  }) as unknown as InboxListRow);
+  // The first two land before the restart.
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    accepts = saved.length < 2 ? 'run-one' : 'run-two';
+    return answer(input, init);
+  }) as typeof fetch;
+  const results = groupWrites('tell', rows, machinesModel([{ id: self, name: 'Here', self: true, state: 'online' }] as never), 'Use the new URL.');
+  while (sent.length < 3) await Bun.sleep(1);
+  await Bun.sleep(5);
+  expect(saved).toHaveLength(2);
+  await comesBack();
+  expect((await results).map((one) => one.state)).toEqual(['sent', 'sent', 'sent', 'sent', 'sent']);
+  expect(saved.map(([message]) => message).sort()).toEqual(['msg_a2', 'msg_b2', 'msg_c2', 'msg_d2', 'msg_e2']);
+  expect(new Set(saved.map(([, key]) => key)).size).toBe(5);
+});
+
+test('a Nudge refused by the restart goes once more', async () => {
+  const nudged = sendGridNudge({ machine: null }, { to: 'msg_A', thread: 'msg_A', quietFrom: 1_000, turn: 1, taken: 0, seq: 9 } as unknown as Parameters<typeof sendGridNudge>[1], 'Still on it?', 0);
+  await refusedOnce();
+  await comesBack();
+  expect((await nudged)?.reply?.id).toBe('msg_new');
+  expect(sent.map((body) => body.serverSession)).toEqual(['run-one', 'run-two']);
+  expect(saved).toHaveLength(1);
 });
 
 test.each([
