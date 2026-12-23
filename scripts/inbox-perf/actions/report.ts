@@ -54,20 +54,21 @@ export function report(text: string): string {
           for (const s of l.seen!.loading) if (s.ms > 0) add(`loading ${s.name}`, s.ms, `loading shown: ${s.name}`);
         }
         for (const k of kinds.values()) if (k.n.size > 1 || good[i]!.length < 3) jumps.push(`- ${action.says}, ${builds[i]}, ${k.n.size} of ${good[i]!.length}, at or for ${ms(k.at)} ms: ${k.text}`);
-        const reads = new Map<string, { n: number; kb: number[]; to: number[]; again: number; same: number; before: number }>();
+        const reads = new Map<string, { n: number; kb: number[]; to: number[]; again: number; same: number; dropped: number; before: number }>();
         for (const l of good[i]!) for (const a of l.asked!) {
           const path = `${a.method} ${a.path.replace(/(msg|att|prj|crd)_[0-9A-Z]{26}/g, "$1")}`;
-          const held = reads.get(path) ?? { n: 0, kb: [], to: [], again: 0, same: 0, before: 0 };
+          const held = reads.get(path) ?? { n: 0, kb: [], to: [], again: 0, same: 0, dropped: 0, before: 0 };
           held.n += 1;
           held.kb.push(a.kb);
           held.to.push(a.to);
           held.again += Number(a.again);
           held.same += Number(a.same);
+          held.dropped += Number(a.dropped);
           held.before += Number(a.to > 0 && a.to <= l.seen!.contentMs);
           reads.set(path, held);
         }
         const n = good[i]!.length;
-        if (reads.size) asked.push(`- ${action.says}, ${builds[i]}: ${[...reads].sort((a, b) => b[1].kb.reduce((x, y) => x + y, 0) - a[1].kb.reduce((x, y) => x + y, 0)).slice(0, 12).map(([path, r]) => `${path} ×${(r.n / n).toFixed(1)} (${Math.round(at(r.kb, 0.5))} KB, back at ${Math.round(at(r.to, 0.5))} ms${r.before ? `, ${r.before} of ${r.n} before the content` : ""}${r.again ? `, ${r.again} asked twice` : ""}${r.same ? `, ${r.same} unchanged` : ""})`).join("; ")}`);
+        if (reads.size) asked.push(`- ${action.says}, ${builds[i]}: ${[...reads].sort((a, b) => b[1].kb.reduce((x, y) => x + y, 0) - a[1].kb.reduce((x, y) => x + y, 0)).slice(0, 12).map(([path, r]) => `${path} ×${(r.n / n).toFixed(1)} (${Math.round(at(r.kb, 0.5))} KB, back at ${Math.round(at(r.to, 0.5))} ms${r.before ? `, ${r.before} of ${r.n} before the content` : ""}${r.again ? `, ${r.again} asked twice` : ""}${r.same ? `, ${r.same} unchanged` : ""}${r.dropped ? `, ${r.dropped} given up` : ""})`).join("; ")}`);
       });
     }
     out.push("", "### Moved, empty, loading or failed", "", ...(jumps.length ? jumps : ["Nothing."]), "", "### Asked for", "", ...asked);

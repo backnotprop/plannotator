@@ -7,7 +7,7 @@ import { recorder, type Recorded } from "./recorder.ts";
 import { ACTIONS, type Action } from "./table.ts";
 import type { Threads } from "./world.ts";
 
-export interface Asked { method: string; path: string; from: number; to: number; kb: number; status: number; again: boolean; same: boolean }
+export interface Asked { method: string; path: string; from: number; to: number; kb: number; status: number; again: boolean; same: boolean; dropped: boolean }
 export interface Line { build: string; engine: string; size: string; slow: number; round: number; action: string; error?: string; seen?: Recorded; asked?: Asked[] }
 interface Job { builds: { label: string; origin: string }[]; threads: Threads; project: string; engine: "chromium" | "webkit"; size: "computer" | "phone"; slow: number; round: number; out: string; only?: string[]; trace?: string; delay?: { path: string; ms: number }; prove?: boolean }
 
@@ -242,11 +242,14 @@ export class World {
       const response = await Promise.race([request.response().catch(() => null), sleep(3_000).then(() => null)]);
       const body = response ? await Promise.race([response.body().catch(() => null), sleep(3_000).then(() => null)]) : null;
       const timing = request.timing();
+      const dropped = request.failure() !== null;
+      // Chromium keeps no body this big for its tools: its size is still known.
+      const size = body?.length || (dropped || !response ? 0 : await Promise.race([request.sizes().then((s) => s.responseBodySize, () => 0), sleep(3_000).then(() => 0)]));
       const path = url.pathname.replace(/^\/api\/inbox/, "");
       const id = `${request.method()} ${path}`;
       const hash = body ? createHash("sha1").update(body).digest("hex") : "";
       const held = `${id}?${[...url.searchParams].filter(([k]) => !/^(since|known|t|_)/.test(k)).join("&")}`;
-      out.push({ method: request.method(), path, from: timing.startTime - epoch, to: timing.responseEnd >= 0 ? timing.startTime + timing.responseEnd - epoch : -1, kb: (body?.length ?? 0) / 1024, status: response?.status() ?? 0, again: paths.has(id), same: response?.status() === 304 || (hash !== "" && this.bodies.get(held) === hash) });
+      out.push({ method: request.method(), path, from: timing.startTime - epoch, to: timing.responseEnd >= 0 ? timing.startTime + timing.responseEnd - epoch : -1, kb: size / 1024, status: response?.status() ?? 0, again: paths.has(id), same: response?.status() === 304 || (hash !== "" && this.bodies.get(held) === hash), dropped });
       paths.add(id);
       if (hash) this.bodies.set(held, hash);
     }
