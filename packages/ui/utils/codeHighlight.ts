@@ -295,7 +295,7 @@ function notifyHighlightSwap(el: HTMLElement): void {
 //     markup: before the frame for a fence near, in idle time for the rest.
 //
 // A swap replaces the text nodes, so it waits while the person selects or
-// presses in the fence. A host that does not turn this on keeps the
+// presses in the fence, or has a comment open on it (`holdHighlight`). A host that does not turn this on keeps the
 // synchronous highlight.
 
 let deferOffscreen = false;
@@ -402,7 +402,19 @@ function writeInterim(el: HTMLElement, fence: Fence): void {
 
 /** What the person is pressing: a swap under the pointer would move where the selection they start begins. */
 let pressed: Node | null = null;
+/** Fences with something open on their text, once per holder. */
+const holds = new Set<{ el: Node }>();
+/** Keep the fence `el` as it is until the returned release: what is open on its marks would move with them. */
+export function holdHighlight(el: Node): () => void {
+  const hold = { el };
+  holds.add(hold);
+  return () => {
+    if (holds.delete(hold) && pending.size > 0) highlightNear();
+  };
+}
+
 function inUse(el: HTMLElement): boolean {
+  for (const hold of holds) if (hold.el === el) return true;
   if (pressed && el.contains(pressed)) return true;
   const selection = document.getSelection();
   return !!selection && !selection.isCollapsed && selection.rangeCount > 0 && selection.getRangeAt(0).intersectsNode(el);

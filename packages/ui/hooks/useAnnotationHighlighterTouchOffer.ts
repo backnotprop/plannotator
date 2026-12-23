@@ -1027,6 +1027,7 @@ export function useAnnotationHighlighterTouchOffer({
       setQuickLabelPicker((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
       setToolbarState((prev) => (prev?.source?.id === id ? { ...prev, element: first } : prev));
     },
+    commentPopover?.anchorEl ?? quickLabelPicker?.anchorEl ?? toolbarState?.element ?? null,
   );
   // A selection made with a finger that has come to rest, offered and not painted (see the Mobile bridge below).
   const [touchOffer, setTouchOffer] = useState<TouchOfferView | null>(null);

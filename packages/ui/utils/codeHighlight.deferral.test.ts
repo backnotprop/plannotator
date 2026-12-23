@@ -15,6 +15,7 @@ import {
   applyHighlight,
   ensureHighlight,
   flushPendingHighlights,
+  holdHighlight,
   isHighlightPending,
   setCodeHighlightWorker,
   setDeferOffscreenCodeHighlight,
@@ -377,6 +378,22 @@ describe.if(hasDom)('deferOffscreenCodeHighlight', () => {
     expect(highlighted(other)).toBe(true);
     selection.removeAllRanges();
     document.dispatchEvent(new Event('selectionchange'));
+    expect(highlighted(el)).toBe(true);
+  });
+
+  test('a comment open on plain text stays where it is: the colours come once the last one closes', async () => {
+    const worker = heldWorker();
+    setDeferOffscreenCodeHighlight(true);
+    const el = fence(50);
+    applyHighlight(el, 'const held = 1;', LANG, THEME);
+    layoutNotice();
+    const closeToolbar = holdHighlight(el);
+    const closeBox = holdHighlight(el);
+    await worker.answer('const held = 1;');
+    runIdle();
+    closeToolbar();
+    expect(highlighted(el)).toBe(false);
+    closeBox();
     expect(highlighted(el)).toBe(true);
   });
 

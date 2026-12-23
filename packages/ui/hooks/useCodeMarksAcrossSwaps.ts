@@ -8,11 +8,13 @@
  * it on REMOVE, and after each swap paints back the ones `keeps` still wants:
  * the selection waiting in the comment box, a draft mark, a saved annotation.
  * `onRepainted` hands the host the new first mark, to re-anchor what it
- * placed on the old one (the comment box, the toolbar).
+ * placed on the old one (the comment box, the toolbar). While one of those is
+ * open on a fence (`openOn`, the mark it stands on), waiting colours stay away:
+ * they would split the mark, and what stands on it would move.
  */
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type Highlighter from '@plannotator/web-highlighter';
-import { onCodeHighlightSwap } from '../utils/codeHighlight';
+import { CODE_BLOCK_CLASS, holdHighlight, onCodeHighlightSwap } from '../utils/codeHighlight';
 import { measureCodeMarks, repaintCodeMark, type CodeMark } from '../utils/pendingCodeMark';
 
 export interface CodeMarksAcrossSwaps {
@@ -25,6 +27,7 @@ export function useCodeMarksAcrossSwaps(
   highlighterRef: RefObject<Highlighter | null>,
   keeps: (id: string) => boolean,
   onRepainted: (id: string, first: HTMLElement) => void,
+  openOn: HTMLElement | null,
 ): CodeMarksAcrossSwaps {
   // Per highlight id, its part in each `<code>` it covers.
   const marksRef = useRef(new Map<string, CodeMark[]>());
@@ -44,6 +47,9 @@ export function useCodeMarksAcrossSwaps(
       if (doms) onRepaintedRef.current(mark.id, doms[0]!);
     }
   }), [containerRef, highlighterRef]);
+
+  const openFence = openOn?.closest(`.${CODE_BLOCK_CLASS}`) ?? null;
+  useEffect(() => (openFence ? holdHighlight(openFence) : undefined), [openFence]);
 
   const remember = useCallback((highlighter: Highlighter, ids: readonly (string | undefined)[]) => {
     for (const id of ids) {

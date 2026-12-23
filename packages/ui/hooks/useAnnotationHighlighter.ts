@@ -1123,6 +1123,7 @@ export function useAnnotationHighlighter({
       setQuickLabelPicker((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
       setToolbarState((prev) => (prev?.source?.id === id ? { ...prev, element: first } : prev));
     },
+    commentPopover?.anchorEl ?? quickLabelPicker?.anchorEl ?? toolbarState?.element ?? null,
   );
 
   // Ctrl+C / Cmd+C while the highlight stands in for the selection: the
