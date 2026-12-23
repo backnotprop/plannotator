@@ -186,14 +186,16 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   const id = line.id;
   const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
   const { through, poster } = useWorkerLook(host, id, held?.thread, !!target, active);
+  const swarm = !!(held?.thread.swarm || held?.run?.own);
   const launched = !!(held?.run || held?.thread.swarm || held?.thread.messages.some((m) => m.launch));
   useEffect(() => {
     if (!visible) return;
     return host.stepsBus.subscribe((change) => {
-      if (change === 'presence' && launched) noteDeliveriesReads('launched');
-      if (change === '*' || (change === 'presence' && launched)) retry();
+      const moved = launched && (typeof change === 'object' ? swarm || change.runs.has(id) : change === 'presence');
+      if (moved) noteDeliveriesReads('launched');
+      if (change === '*' || moved) retry();
     });
-  }, [visible, launched, host.stepsBus, retry]);
+  }, [visible, launched, swarm, id, host.stepsBus, retry]);
   if (!held) return notice;
   const thread = held.thread;
   const steps = threadStepsRead(id, host.settings?.steps);

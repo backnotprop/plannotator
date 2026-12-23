@@ -25,7 +25,7 @@
 
 import { randomBytes } from "node:crypto";
 import { perfPhase } from "./inbox-perf";
-import { inboxListDeltaShape, inboxListRowsById, type InboxListDelta, type InboxListDeltaModel } from "@plannotator/core/inbox-list-delta";
+import { INBOX_LIST_DELTA_LISTS, inboxListDeltaShape, inboxListRowsById, inboxListVersionOf, type InboxListDeltaOrder, type InboxListDelta, type InboxListDeltaModel } from "@plannotator/core/inbox-list-delta";
 
 /** Kinds of list read remembered at once (the window asks one; the rest is a bound). */
 const MAX_KINDS = 8;
@@ -44,6 +44,8 @@ interface Kind {
   fields: Map<string, { hash: number | bigint; at: number }>;
   /** Each entry of a field that is a record by id; `hash` null: gone since `at`. */
   maps: Map<string, Map<string, { hash: number | bigint | null; at: number }>>;
+  /** The order of the sections and of each other list of rows. */
+  orders: Map<InboxListDeltaOrder, { hash: number | bigint; at: number }>;
 }
 
 /**
@@ -74,7 +76,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       kinds.set(key, kind);
       return kind;
     }
-    kind = { id: ++kindIds, from: version + 1, rows: new Map(), fields: new Map(), maps: new Map() };
+    kind = { id: ++kindIds, from: version + 1, rows: new Map(), fields: new Map(), maps: new Map(), orders: new Map() };
     kinds.set(key, kind);
     while (kinds.size > MAX_KINDS) kinds.delete(kinds.keys().next().value!);
     return kind;
@@ -82,10 +84,9 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
 
   /** `run.kind.version` → the version, when it is this run's and this kind's. */
   const versionOf = (since: string | null, kind: Kind): number | null => {
-    const match = since ? /^([0-9a-f]+)\.(\d+)\.(\d+)$/.exec(since) : null;
-    if (!match || match[1] !== run || Number(match[2]) !== kind.id) return null;
-    const at = Number(match[3]);
-    return at >= kind.from && at <= version ? at : null;
+    const named = inboxListVersionOf(since);
+    if (!named || named.run !== run || named.kind !== kind.id) return null;
+    return named.n >= kind.from && named.n <= version ? named.n : null;
   };
 
   /**
@@ -93,7 +94,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
    * `model`: the model, or only what changed since `since`. Every answer
    * carries `list_version`, the version to name next time.
    */
-  const answer = <M extends InboxListDeltaModel>(key: string, model: M, since: string | null, options: { same?: boolean; maps?: readonly string[] } = {}): InboxListAnswer<M> => {
+  const answer = <M extends InboxListDeltaModel>(key: string, model: M, since: string | null, options: { same?: boolean; order?: boolean; maps?: readonly string[] } = {}): InboxListAnswer<M> => {
     const kind = kindOf(key);
     const now = ++version;
     const listVersion = `${run}.${kind.id}.${now}`;
@@ -123,6 +124,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       kind.rows.clear();
       kind.fields.clear();
       kind.maps.clear();
+      kind.orders.clear();
       kind.from = now + 1;
       return { ...model, list_version: listVersion };
     }
@@ -169,6 +171,19 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       else if (base !== null && held!.at <= base) unchanged.push(name);
     }
     for (const name of kind.fields.keys()) if ((model as Record<string, unknown>)[name] === undefined) kind.fields.delete(name);
+    const shape = inboxListDeltaShape(model);
+    const orderSame: InboxListDeltaOrder[] = [];
+    for (const name of ["sections", ...INBOX_LIST_DELTA_LISTS] as const) {
+      const ids = name === "sections" ? shape.sections : shape.lists[name];
+      if (!ids) {
+        kind.orders.delete(name);
+        continue;
+      }
+      const h = hash(JSON.stringify(ids));
+      const held = kind.orders.get(name);
+      if (!held || held.hash !== h) kind.orders.set(name, { hash: h, at: now });
+      else if (options.order && base !== null && held.at <= base) orderSame.push(name);
+    }
     if (base === null || (changed.length > MIN_CHANGED_FOR_FULL && changed.length > rows.size * MAX_CHANGED_SHARE)) {
       return { ...model, list_version: listVersion };
     }
@@ -176,10 +191,17 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     // Only for a window that asks (`same`), so an older page never loses a field it reads.
     const same = options.same ? unchanged : [];
     for (const name of same) delete (rest as Record<string, unknown>)[name];
-    return { ...rest, ...entries, list_version: listVersion, delta: { since: since!, rows: changed, ...inboxListDeltaShape(model), ...(same.length > 0 ? { same } : {}), ...(options.maps?.length ? { maps } : {}) } } as InboxListAnswer<M>;
+    for (const name of orderSame) {
+      if (name === "sections") delete (shape as Partial<typeof shape>).sections;
+      else delete shape.lists[name];
+    }
+    return { ...rest, ...entries, list_version: listVersion, delta: { since: since!, rows: changed, ...shape, ...(orderSame.length > 0 ? { order_same: orderSame } : {}), ...(same.length > 0 ? { same } : {}), ...(options.maps?.length ? { maps } : {}) } } as InboxListAnswer<M>;
   };
 
-  return { answer };
+  /** The version now for kind `key`: every list of that kind already given is at it or before. */
+  const mark = (key: string): string => `${run}.${kindOf(key).id}.${version}`;
+
+  return { answer, mark };
 }
 
 export type InboxListVersions = ReturnType<typeof createInboxListVersions>;

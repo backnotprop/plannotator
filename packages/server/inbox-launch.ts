@@ -4505,16 +4505,18 @@ ${result.text}`);
       return out;
     },
 
+    /** Each launch's run line now, as a string that changes when the line would, and its thread. */
+    lines(): { thread_id: string; line: string }[] {
+      return inOnePass(() =>
+        roots().map((root) => {
+          const line = runOfRoot(root);
+          return { thread_id: root.thread_id, line: `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}${line.silent ? "~" : ""}` : "-"}` };
+        }),
+      );
+    },
     /** Changes when any launched thread's line would: part of the windows' delivery signature. */
     signature(): string {
-      return inOnePass(() =>
-        roots()
-          .map((root) => {
-            const line = runOfRoot(root);
-            return `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}${line.silent ? "~" : ""}` : "-"}`;
-          })
-          .join(","),
-      );
+      return api.lines().map(({ line }) => line).join(",");
     },
 
     /**

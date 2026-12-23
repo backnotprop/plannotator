@@ -39,10 +39,10 @@ export function takeListRead(held: ListModel | null, next: ListModel, cursor: Li
   return 'new';
 }
 
-/** `pressed`: a refresh whose press drew the list held already, so a read with nothing new is `same` though it adopts. */
-export async function readListTaking(client: QueryClient, held: () => ListModel | null, cursor: () => ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean; pressed?: boolean }): Promise<{ next: ListModel; held: ListModel | null; taken: 'older' | 'same' | 'new' }> {
+/** `given`: a list the event stream brought, taken with no read. `pressed`: a refresh whose press drew the list held already, so a read with nothing new is `same` though it adopts. */
+export async function readListTaking(client: QueryClient, held: () => ListModel | null, cursor: () => ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean; pressed?: boolean; given?: ListModel }): Promise<{ next: ListModel; held: ListModel | null; taken: 'older' | 'same' | 'new' }> {
   for (let again = false; ; again = true) {
-    const next = await throughDraftChanges(client, readList, applyDraftList);
+    const next = options.given ?? (await throughDraftChanges(client, readList, applyDraftList));
     // The page's first rows come with the settings drawn (firstRows.ts).
     if (!options.firstDone) await firstRowsMayDraw();
     const now = held();

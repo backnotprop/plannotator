@@ -1,10 +1,13 @@
 // No imports here: apps/inbox/vite.config.ts loads this file in Node (build/inbox-first-list.ts), which cannot resolve the window's modules.
 /**
- * Shared by the window and the packed document's first read. Empty since requests a whole list.
- * same=1 allows a delta to omit unchanged fields, apart=1 separates agents beyond the first 40.
+ * The query of the window's list read, which its event stream names too (`list=`), so both are of one list.
+ * same=1 allows a delta to omit unchanged fields, order=1 an unchanged order, apart=1 separates agents beyond the first 40.
  */
+export const listQuery = (grid: boolean): string => `archived=exclude&snoozed=exclude&machines=1${grid ? '&grid=1' : ''}&same=1&apart=1&order=1`;
+
+/** Shared by the window and the packed document's first read. Empty since requests a whole list. */
 export function listPath(since: string, grid: boolean): string {
-  return `/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1${grid ? '&grid=1' : ''}&same=1&apart=1&since=${encodeURIComponent(since)}`;
+  return `/api/inbox/threads?${listQuery(grid)}&since=${encodeURIComponent(since)}`;
 }
 
 /** The window's settings read (api.ts `inboxApi.settings`), started with the page (build/inbox-first-list.ts). */

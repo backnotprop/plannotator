@@ -19,6 +19,21 @@ import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection } fro
 export const INBOX_LIST_DELTA_LISTS = ["snoozed", "pins", "coordinator_rows"] as const;
 export type InboxListDeltaList = (typeof INBOX_LIST_DELTA_LISTS)[number];
 
+export type InboxListDeltaOrder = "sections" | InboxListDeltaList;
+
+/** `run.kind.n`: `n` rises with every answer of one run, whatever its kind. */
+export function inboxListVersionOf(version: string | null | undefined): { run: string; kind: number; n: number } | null {
+  const match = version ? /^([0-9a-f]+)\.(\d+)\.(\d+)$/.exec(version) : null;
+  return match ? { run: match[1]!, kind: Number(match[2]), n: Number(match[3]) } : null;
+}
+
+/**
+ * The list on `event: deliveries` (`list=` on the stream): a delta answer from `since`, the stream's frame before it, or
+ * only the versions when the change is too big or the list is another's. It fits every list from `since` up to its own
+ * version: what changed after `since` covers what changed after any later one.
+ */
+export type InboxListFrame<M extends InboxListDeltaModel = InboxListDeltaModel> = { list_version: string } & (Partial<Omit<M, keyof InboxListDeltaModel>> & { delta?: InboxListDelta });
+
 /** A section in a delta: its id and label, and its rows by thread id, in order. */
 export type InboxListDeltaSection = Omit<InboxListSection, "threads"> & { threads: string[] };
 
@@ -28,9 +43,14 @@ export interface InboxListDelta {
   since: string;
   /** Every row that is new or different since then (each thread once). */
   rows: InboxListRow[];
-  sections: InboxListDeltaSection[];
+  sections?: InboxListDeltaSection[];
   /** `snoozed` and `pins` by thread id, in order; absent when the full model has no such list. */
   lists: Partial<Record<InboxListDeltaList, string[]>>;
+  /**
+   * `sections` and the lists of rows left out because their order is as the list at `since` has it (1,600 ids are
+   * most of a small change). Only to a read that asks (`order=1`).
+   */
+  order_same?: InboxListDeltaOrder[];
   /**
    * The model's other fields left out because they are as the list at `since` has them (the
    * session labels, the tags, the agents...): taken from that list. Only to a read that asks (`same=1`).
@@ -115,7 +135,7 @@ export function inboxListRowsById(model: InboxListDeltaModel, same: (a: InboxLis
 }
 
 /** The order of a model, by thread id: what a delta carries besides the changed rows. */
-export function inboxListDeltaShape(model: InboxListDeltaModel): Pick<InboxListDelta, "sections" | "lists"> {
+export function inboxListDeltaShape(model: InboxListDeltaModel): Required<Pick<InboxListDelta, "sections" | "lists">> {
   const lists: InboxListDelta["lists"] = {};
   for (const list of INBOX_LIST_DELTA_LISTS) {
     const rows = model[list];
@@ -156,9 +176,14 @@ export function applyInboxListDelta<M extends InboxListDeltaModel>(base: M, answ
     for (const id of gone) delete map[id];
     (rest as Record<string, unknown>)[name] = map;
   }
-  const model = { ...kept, ...rest, sections: delta.sections.map((section) => ({ ...section, threads: take(section.threads) })) } as Record<string, unknown>;
+  const same = new Set(delta.order_same);
+  const order = same.size > 0 ? inboxListDeltaShape(base) : null;
+  const sections = same.has("sections") ? order!.sections : delta.sections;
+  if (!sections) return null;
+  const model = { ...kept, ...rest, sections: sections.map((section) => ({ ...section, threads: take(section.threads) })) } as Record<string, unknown>;
   for (const list of INBOX_LIST_DELTA_LISTS) {
-    const ids = delta.lists[list];
+    const ids = same.has(list) ? order!.lists[list] : delta.lists[list];
+    if (same.has(list) && !ids) return null;
     if (ids) model[list] = take(ids);
   }
   return missing ? null : (model as unknown as M);

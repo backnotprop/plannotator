@@ -16,9 +16,12 @@
  * keeps the newest by cursor, and of two with the same cursor the one whose
  * read started later, `listReadOrder`: a pin or a deletion moves no cursor). Each answer is put together with the list it
  * was asked against, so two reads out at once land right in either order.
+ *
+ * A frame of the event stream can carry the change itself (`take`). Both write through here, and of two lists of one
+ * kind the one the server made later wins: a read that lands after a newer frame gives the list held.
  */
 
-import { applyInboxListDelta, type InboxListDelta, type InboxListDeltaModel } from '@plannotator/core/inbox-list-delta';
+import { applyInboxListDelta, inboxListVersionOf, type InboxListDelta, type InboxListDeltaModel, type InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import { readableList } from './listReadable';
 
 /** What a list read answers: the whole model, or (`delta`) the model without its rows and what changed. */
@@ -27,6 +30,11 @@ export type ListReadAnswer<M> = M | (Omit<M, keyof InboxListDeltaModel> & { delt
 export interface ListReader<M> {
   /** The list as it is now: a read that starts after this call (shared with the other calls of this tick). */
   read: () => Promise<M>;
+  /**
+   * The list on a frame: the model it makes; `held` when the list held is as new; null when it does not fit (a frame
+   * was missed, another run's or kind's list, too big to carry): the caller reads once.
+   */
+  take: (frame: InboxListFrame) => M | 'held' | null;
   /** Forget the lists held: the next read is a whole one, and a read already out keeps nothing when it lands. */
   reset: () => void;
 }
@@ -77,9 +85,24 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
     while (kept.size > KEPT_LISTS) kept.delete(kept.keys().next().value!);
   };
 
+  /** The list as the window draws it: the same object for the same list, so its place among the reads stays with it. */
+  const drawn = new WeakMap<object, M>();
+  const shown = (asGiven: M): M => {
+    let model = drawn.get(asGiven);
+    if (!model) drawn.set(asGiven, (model = readableList(asGiven)));
+    return model;
+  };
+
+  /** `version` against the list held: how much later the server made it; null: not two of one run and kind. */
+  const after = (version: string | undefined): number | null => {
+    const theirs = inboxListVersionOf(version);
+    const mine = inboxListVersionOf(held?.version);
+    return theirs && mine && theirs.run === mine.run && theirs.kind === mine.kind ? theirs.n - mine.n : null;
+  };
+
   const once = async (asked: number): Promise<M> => {
     const mine = ++started;
-    const order = ++reads;
+    let order = ++reads;
     const answer = await fetchList(held?.version ?? '');
     const current = asked === era;
     let model: M | null;
@@ -93,13 +116,18 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
         return once(asked);
       }
     } else model = answer as M;
+    const newer = current ? after(model.list_version) : null;
+    const newest = newer !== null && newer < 0 ? kept.get(held!.version) : undefined;
+    if (newest) return shown(newest);
+    // Made after the frames taken while it was out: the newest list, though it was asked for before them.
+    if (newer !== null && newer > 0) order = ++reads;
     // Kept as the server gave it: a change is put together with every row the server counts, a left out one too.
     const asGiven = model;
-    model = readableList(asGiven);
+    model = shown(asGiven);
     readOrder.set(model, order);
     if (current && typeof model.list_version === 'string') {
       keep(model.list_version, asGiven);
-      if (!held || mine > held.started) held = { version: model.list_version, started: mine };
+      if (!held || (newer === null ? mine > held.started : newer > 0)) held = { version: model.list_version, started: mine };
     }
     return model;
   };
@@ -116,8 +144,24 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
     return mine;
   };
 
+  const take = (frame: InboxListFrame): M | 'held' | null => {
+    const newer = after(frame.list_version);
+    if (newer === null) return null;
+    if (newer <= 0) return 'held';
+    const base = kept.get(held!.version);
+    if (!frame.delta || !base || after(frame.delta.since)! > 0) return null;
+    const asGiven = applyInboxListDelta<M>(base, frame as Parameters<typeof applyInboxListDelta<M>>[1]);
+    if (!asGiven) return null;
+    keep(frame.list_version, asGiven);
+    held = { version: frame.list_version, started: ++started };
+    const model = shown(asGiven);
+    readOrder.set(model, ++reads);
+    return model;
+  };
+
   return {
     read,
+    take,
     reset: () => {
       era += 1;
       kept.clear();

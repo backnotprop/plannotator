@@ -173,10 +173,14 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
       owe(onMachine(machines));
       return readAll(shown().filter(onMachine(machines)));
     },
-    /** The live sessions moved: a launched thread on screen reads its run line again, a swarm's thread its members' states. */
-    launched: () => {
-      owe(isLaunched);
-      const launched = shown().filter(isLaunched);
+    /**
+     * The live sessions moved: a launched thread on screen reads its run line again, a swarm's thread its members' states.
+     * `runs`: the threads whose run line moved, when the Inbox names them; a swarm's and an own start's are not among them.
+     */
+    launched: (runs?: ReadonlySet<string>) => {
+      const moved = (id: string) => isLaunched(id) && (!runs || runs.has(id) || !!reads.readOf(id).loaded?.swarm || !!ownStart?.(id));
+      owe(moved);
+      const launched = shown().filter(moved);
       noteDeliveriesReads('launched', launched.length);
       return readAll(launched);
     },

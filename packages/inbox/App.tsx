@@ -883,10 +883,10 @@ function Inbox() {
     settleHeldRead();
   }, [armSlide, sortedWhole, settleHeldRead, lateLook]);
   const landing = useRefreshLanding(shownRef, routeRef, () => listBody(rootRef.current));
-  const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean; pressed?: boolean }) => {
-    listAsked(); try {
+  const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean; pressed?: boolean; /** The list a frame brought (`takeList`): taken as a read's answer is, with no read. */ given?: ListModel }) => {
+    if (!refresh?.given) listAsked(); try {
       const machinesMark = machineViewsGate.mark();
-      const { next, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings', pressed: refresh?.pressed });
+      const { next, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings', pressed: refresh?.pressed, given: refresh?.given });
       const failedBefore = listReadFailure.current !== null;
       listReadFailure.current = null;
       // A read that lands after a newer one (a slow answer on a bad network, a catch-up's): the newer list stays.
@@ -1670,12 +1670,16 @@ function Inbox() {
         // delivery can still change (queued, sending, saved, not delivered), so its glyph follows.
         onDeliveries: (change) => {
           // A launched thread's run line moves with the same signature: one on screen is read again.
-          void shownReads.launched();
-          // Whether a thread's agent can answer Ask AI moves with them.
-          emitAskChange(null);
+          const carried = change?.carried;
+          void shownReads.launched(carried?.runs);
+          // Whether a thread's agent can answer Ask AI moves with them; an Inbox that carries the change says it as that thread's `ask`.
+          if (!carried) emitAskChange(null);
           // So does each steps list's presence (the in-progress mark turns only while its session works): read
           // again only where a list shows.
-          stepsBus.emit('presence');
+          stepsBus.emit(carried ?? 'presence');
+          const list = change?.list ? inboxApi.takeList(change.list) : null;
+          if (list === 'held') return;
+          if (list) return void refreshList(false, false, { given: list });
           // A session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
           if (!deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) return;
           listAfterEvents(80, 'deliveries');

@@ -32,7 +32,7 @@ import { learnDefaultRefHost } from './defaultRefHost';
 import { learnWhatsNewSeen } from './whatsNewSeen';
 import type { ReplyViewing } from './replyViewing';
 import type { InboxLaunchSettings } from './launchSettingsModel';
-import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
+import { inboxAgentsTogether, type InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
 // The read envelopes live in core, so the native app's contract reads them without the window.
 export type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
@@ -1109,6 +1109,13 @@ const listReader = createListReader<ListModel>((since) =>
   listReadSent(getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS)),
 );
 
+/** A list as the window takes it, from a read or a frame. */
+function listRead(read: ListModel): ListModel {
+  const model = read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read;
+  learnMachines(model);
+  return model;
+}
+
 /** Tests only: the next list read is a whole one. */
 export function resetListReads(): void {
   listReader.reset();
@@ -1144,11 +1151,12 @@ export const inboxApi = {
   // runs here again with this window's clock, which is the one the person reads the time on.
   // Only the rows changed since the list this window holds, and one read for calls close together (listRead.ts).
   list: () =>
-    listReader.read().then((read) => {
-      const model = read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read;
-      learnMachines(model);
-      return model;
-    }),
+    listReader.read().then(listRead),
+  /** The list an event's frame carries (listRead.ts `take`); `held`: the window has it already; null: it must read. */
+  takeList: (frame: InboxListFrame) => {
+    const taken = listReader.take(frame);
+    return taken === null || taken === 'held' ? taken : listRead(taken);
+  },
   /** `machines`: the list's Archived group, every linked machine's too (each of its rows with `machine`). */
   archived: (input: { project?: string | null; offset?: number; limit?: number; machines?: boolean } = {}) => {
     const query = new URLSearchParams(Object.entries({ project: input.project ?? '', offset: input.offset ? String(input.offset) : '', limit: input.limit ? String(input.limit) : '', machines: input.machines ? '1' : '' }).filter(([, v]) => v));
