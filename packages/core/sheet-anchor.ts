@@ -419,6 +419,8 @@ function nameOf(sheet: SheetAnchorTarget, along: 'row' | 'col', at: number): str
   for (let i = 1; i <= end; i += 1) {
     const text = along === 'row' ? sheet.text(at, i) : sheet.text(i, at);
     if (text === '') continue;
+    // A row number, or a number in a name, may be given to another row.
+    if (along === 'row' && /\d/u.test(text)) return null;
     for (const cell of sheet.find?.(sheetFingerprint(text)) ?? []) {
       if (along === 'row' ? cell.col === i && cell.row !== at : cell.row === i && cell.col !== at) return null;
     }
