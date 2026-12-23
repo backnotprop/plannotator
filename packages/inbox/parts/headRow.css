@@ -46,15 +46,15 @@
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm:has(> .ib-who-field) { flex-basis: 200px; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore { flex: none; width: 36px; height: 28px; margin: 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore::after { content: ''; position: absolute; inset: -14px -4px -2px; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 1; flex: none; margin-inline-start: auto; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 1; flex: 0 1 auto; margin-inline-start: auto; white-space: normal; text-align: end; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { order: 2; flex: 0 0 calc(100% - var(--ib-mark-24) - 10px); margin-inline: calc(var(--ib-mark-24) + 10px) 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta:not(:has(> :not([data-quiet]))) { position: absolute; }
   /* The count has a line of its own, its clip under the name: one that comes or grows never moves the words before it.
-     Its 44 px reach down, clear of the name and ⋯. */
+     Its tap reaches down, clear of the name and ⋯. */
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-fl-files { flex: 0 0 100%; min-width: 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-fl-files > .ib-to-sep { display: none; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-hcount { flex-wrap: wrap; max-width: calc(100% + 6px); height: auto; min-height: 22px; margin-inline-start: -6px; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-hcount::after { inset: 0 -2px -20px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-hcount { flex-wrap: wrap; max-width: calc(100% + 6px); height: auto; min-height: 22px; margin: -2px 0 3px -6px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-hcount::after { inset: -2px -2px -20px; }
   /* A name is cut at its own end with "…", folded or open, and starts beside the mark, written right to left too; the
      label after it gives way first. */
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline > .ib-fl-nm > bdi:not(.ib-fl-agent), .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline .ib-who-btn > bdi { display: block; overflow: hidden; text-overflow: ellipsis; text-align: left; }
