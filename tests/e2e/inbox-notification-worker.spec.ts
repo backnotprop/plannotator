@@ -113,6 +113,20 @@ test('the window registers its worker at /sw.js, and a notice the page cannot ra
   // never new (notify.ts `isNewAgentThread`).
   await expect(page.getByRole('heading', { name: 'No agent has written yet', exact: true })).toBeVisible();
 
+  // A browser just installed can answer that a notice is shown and hold none: wait until it holds one.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        await registration.showNotification('ready', { tag: 'ready' });
+        const held = await registration.getNotifications({ tag: 'ready' });
+        for (const notice of held) notice.close();
+        return held.length;
+      }),
+    )
+    .toBe(1);
+  await expect.poll(shown).toEqual([]);
+
   // A new thread that asks nothing raises a thread notice (a question goes to the decision notice instead).
   const sent = await claude.send({ project_path: project, body: DEMO_MESSAGES.news });
   threadId = sent.thread_id;
