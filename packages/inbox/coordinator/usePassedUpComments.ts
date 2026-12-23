@@ -14,7 +14,7 @@ import { farMachine } from '../decisions/farThread';
 import { agentName, whenTime } from '../format';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
-import { NOT_SAVED, editUnsaved, removeUnsaved, useThreadComments, type ShownComment } from '../unsavedComments';
+import { notSavedWords, editUnsaved, removeUnsaved, useThreadComments, type ShownComment } from '../unsavedComments';
 import { commentsWithQuestion } from './passedUpComments';
 import { choiceSetOfPicture } from '../optionSets';
 
@@ -31,10 +31,12 @@ export interface PassedUpComments {
   line: string | null;
 }
 
-export function usePassedUpComments({ thread, message, q, card, openFile }: {
+export function usePassedUpComments({ thread, message, q, also, card, openFile }: {
   thread: InboxThread;
   message: InboxMessageWire;
   q: InboxQuestion;
+  /** The other questions the card's Send answers. */
+  also?: readonly InboxQuestion[];
   card: RefObject<HTMLElement | null>;
   openFile?: (file: { id: string; name: string }, focus: string | null, set: string | null) => void;
 }): PassedUpComments {
@@ -42,7 +44,12 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
   const { model, saveRecord, removeComment } = useThreadAttachments(thread.thread_id, thread, 0);
   const records = useThreadComments(thread.thread_id, model?.annotations ?? NONE);
   const files = useMemo(() => [...(model?.attachments ?? []), ...(model?.inline_images ?? [])], [model]);
-  const going = useMemo(() => commentsWithQuestion(records, thread, message.id, q.key), [records, thread, message.id, q.key]);
+  const keys = [q.key, ...(also ?? []).map((x) => x.key)].join('\n');
+  const going = useMemo(() => {
+    const ids = new Set(keys.split('\n').flatMap((key) => commentsWithQuestion(records, thread, message.id, key).map((record) => record.id)));
+    return records.filter((record) => ids.has(record.id));
+  }, [records, thread, message.id, keys]);
+  const notSaved = going.find((record) => record.unsaved === 'failed');
   const onWords = useMemo(
     () => records.filter((record) => record.message && record.message_id === message.id && questionOfComment(annotationOf(record), message.body)?.question.key === q.key).map(annotationOf),
     [records, message.id, message.body, q.key],
@@ -106,7 +113,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
 
   return {
     records,
-    line: line ?? (records.some((record) => record.unsaved === 'failed') ? NOT_SAVED : null),
+    line: line ?? (notSaved ? notSavedWords(notSaved) : null),
     body: {
       annotations: onWords,
       onSave: save,

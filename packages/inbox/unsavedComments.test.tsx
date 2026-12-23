@@ -11,6 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { OutboxView } from './api';
 import { clearHeldComments } from './heldComments';
+import { removeUnsaved } from './unsavedComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { publishWindowOutbox } from './windowOutbox';
 
@@ -23,9 +24,11 @@ const FILE = { id: 'att_01KUNSAVED00000000000IMG', message_id: THREAD, path: '/w
 const file = { id: FILE.id, name: FILE.name, ref: 'new.png', threadId: THREAD };
 const shownTwice = [{ name: 'A · Left', src: '/new.png', file }, { name: 'B · Right', src: '/new.png', file: { ...file } }];
 
-type Answer = 'saved' | 'lost' | 'landed, no answer' | 'held';
+type Answer = 'saved' | 'sent already' | 'lost' | 'landed, no answer' | 'held';
 type Save = { annotation: { id: string; text: string; imageRegion: object }; key?: string; answer: (how: Answer) => Promise<void> };
 let saves: Save[] = [];
+/** The linked computer is away: a removal is held too. */
+let away = false;
 let store = new Map<string, Save['annotation']>();
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -38,12 +41,14 @@ const entry = (save: Save, state: OutboxView['state']) =>
 beforeEach(() => {
   if (!hasDom) return;
   saves = [];
+  away = false;
   store = new Map();
   clearHeldComments();
   resetMachineRoutes();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === 'POST' && url.includes('/remove')) {
+      if (away) return Response.json({ outbox: { ...entry({} as Save, 'queued'), key: 'removal' }, machine: { id: LAPTOP, name: 'Laptop', state: 'offline' } }, { status: 202 });
       const id = decodeURIComponent(url.split('/annotations/')[1]!.split('/')[0]!);
       const gone = store.get(id);
       if (!gone) return Response.json({ error: 'No annotation.', code: 'annotation_not_found' }, { status: 404 });
@@ -59,6 +64,7 @@ beforeEach(() => {
           answer: async (how) => {
             if (how === 'saved' || how === 'landed, no answer') store.set(body.annotation.id, body.annotation);
             if (how === 'saved') resolve(Response.json({ annotation: record(body.annotation) }));
+            else if (how === 'sent already') resolve(Response.json({ error: 'This annotation was already sent or removed.', code: 'annotation_closed' }, { status: 409 }));
             else if (how === 'held') resolve(Response.json({ outbox: entry(save, 'queued'), machine: { id: LAPTOP, name: 'Laptop', state: 'online' } }, { status: 202, headers: { 'X-Plannotator-Outbox': 'queued' } }));
             else reject(new TypeError('Failed to fetch'));
             await settle();
@@ -187,4 +193,32 @@ test.skipIf(!hasDom)('a comment held for a linked computer is on the picture whe
   await close();
   await open();
   expect(markers()).toEqual(['1']);
+});
+
+test.skipIf(!hasDom)('a removal held for a linked computer that is away answers at once', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  away = true;
+  await open();
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('held');
+  let gone: boolean | null = null;
+  void removeUnsaved(saves[0]!.annotation.id)!.then((answer) => (gone = answer));
+  await settle();
+  expect(gone as boolean | null).toBe(true);
+  expect(markers()).toEqual([]);
+});
+
+test.skipIf(!hasDom)('a comment another window sent meanwhile is finished; words changed since stay, said to be sent already', async () => {
+  await open();
+  await pin(200, 200, 'First');
+  await pin(400, 300, 'Second');
+  await saves[0]!.answer('lost');
+  await saves[1]!.answer('lost');
+  await click((await card('First')).querySelector<HTMLElement>('[data-comment-try-again]')!);
+  await saves[2]!.answer('sent already');
+  expect(markers()).toEqual(['1']);
+  await click((await card('Second')).querySelector<HTMLElement>('button[title*="Edit" i], button[aria-label*="Edit" i]')!);
+  await write((await card('Second')).querySelector('textarea') ?? one('[data-region-drawer] textarea'), 'Second, changed');
+  await saves[3]!.answer('sent already');
+  expect((await card('Second, changed')).textContent).toContain('Already sent');
 });

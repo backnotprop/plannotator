@@ -21,7 +21,8 @@ import { buildDecisionSpec, type DecisionActionId } from '@plannotator/ui/utils/
 import { inboxApi, InboxApiError, type AttachmentView } from '../api';
 import { attachmentFeedback } from '../attachments';
 import { commentPictureUploads } from '../commentPictureFiles';
-import { threadFilesStale } from '../data/queries/files';
+import { shownThreadFiles, threadFilesStale } from '../data/queries/files';
+import { notSavedWords, removeUnsaved, saveFirst, unsavedOf, waitingWords, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { outboxLine } from '../machines';
@@ -34,7 +35,7 @@ export function approvalDigest(attachment: InboxAttachmentState, version: 'curre
 }
 
 /** The person's comments on this file that wait for a Send: they ride the verdict. */
-export function approvalComments(records: readonly InboxAnnotationRecord[], attachment: Pick<InboxAttachmentState, 'id'>): InboxAnnotationRecord[] {
+export function approvalComments<R extends InboxAnnotationRecord>(records: readonly R[], attachment: Pick<InboxAttachmentState, 'id'>): R[] {
   return records.filter((record) => record.attachment_id === attachment.id && !record.guide && !record.message && !record.live);
 }
 
@@ -58,7 +59,7 @@ interface ApprovalProps {
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
   view: AttachmentView | null;
-  records: readonly InboxAnnotationRecord[];
+  records: readonly ShownComment[];
   projectRoot: string;
   readOnly: boolean;
   /** Full screen's bar: the primary only. */
@@ -94,11 +95,21 @@ export function AttachmentApproval({ attachment, version, view, records, project
     async (id: DecisionActionId, note?: string) => {
       if (sending || !digest) return;
       const plan = verdictOf(id, comments.length > 0);
-      const carried = plan.withComments && !plan.discard ? comments : [];
+      let carried: readonly InboxAnnotationRecord[] = plan.withComments && !plan.discard ? comments : [];
       setSending(true);
       setError(null);
       try {
-        if (plan.discard) for (const record of comments) await inboxApi.removeAnnotation(record.id);
+        if (plan.discard) {
+          for (const record of comments) if ((await (removeUnsaved(record.id) ?? inboxApi.removeAnnotation(record.id))) === false) throw new Error('The comment was not removed.');
+        } else if (carried.length > 0 && comments.some((record) => record.unsaved)) {
+          const thread = comments[0]!.thread_id;
+          const ofFile = (all: readonly ShownComment[]) => approvalComments(all, attachment);
+          const blocked = await saveFirst(thread, ofFile);
+          if (blocked) return setError(notSavedWords(blocked));
+          // Held for the linked computer: the verdict is about it, so it waits for it.
+          if (ofFile(unsavedOf(thread)).length > 0) return setError(waitingWords(comments[0]!));
+          carried = approvalComments(shownThreadFiles(thread)?.annotations ?? comments, attachment);
+        }
         const words = [inboxAttachmentVerdictWords(plan.verdict, attachment.name, carried.length), note?.trim() ?? ''].filter((part) => part !== '').join('\n\n');
         const texts = new Map(view ? [[`${attachment.id}\0${view.version}`, view.text] as const] : []);
         const feedback = carried.length > 0 ? attachmentFeedback(carried, [attachment], texts, projectRoot) : '';

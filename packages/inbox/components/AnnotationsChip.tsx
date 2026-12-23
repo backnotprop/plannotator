@@ -241,12 +241,12 @@ export function AnnotationsList({
                   Unanchored
                 </span>
               )}
-              {record.unsaved === 'failed' && <span className="ib-mini" data-comment-not-saved="" title={record.why}>Not saved</span>}
+              {record.unsaved === 'failed' && <span className="ib-mini" data-comment-not-saved="" title={record.why}>{record.closed ? 'Already sent' : 'Not saved'}</span>}
               {record.unsaved === 'held' && <span className="ib-mini">{waitingWords(record)}</span>}
               {!isEditing && (
                 <>
                   <span className="ib-sp" />
-                  {record.unsaved === 'failed' && (
+                  {record.unsaved === 'failed' && !record.closed && (
                     <button type="button" className="ib-aa" data-comment-try-again="" onClick={() => saveAgain(record.id)}>
                       Try again
                     </button>

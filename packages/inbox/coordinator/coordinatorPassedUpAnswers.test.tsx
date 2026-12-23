@@ -526,3 +526,43 @@ test.skipIf(!hasDom)('"Only questions" stays while its last passed-up question i
   await until(() => w.state(0).state === 'sent');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
 });
+
+test.skipIf(!hasDom)("a comment that cannot be saved stops only the card it belongs to, which says so until it is removed", async () => {
+  const { clearHeldComments } = await import('../heldComments');
+  const { keepNotSaved, removeUnsaved } = await import('../unsavedComments');
+  clearHeldComments();
+  stops.push(clearHeldComments);
+  const w = await world(2, { chatAsks: false });
+  const inner = globalThis.fetch;
+  const picture = { id: 'att_01KBZ0000000000000000000PC', name: 'new.png', kind: 'image' };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input).endsWith('/annotations')) return new Response('{}', { status: 500 });
+    const answer = await inner(input, init);
+    if (!/threads\/[^/?]+(\?|$)/.test(String(input))) return answer;
+    // Each worker's thread showed a picture in a message before the question.
+    const model = await answer.json();
+    const first = model.thread.messages[0];
+    model.thread.messages.unshift({ ...first, id: 'msg_01KBZ0000000000000000000PC', body: 'A picture.', questions: [], inline_images: [picture] });
+    return Response.json(model);
+  }) as typeof fetch;
+  const note = (i: number, id: string, message: string) =>
+    keepNotSaved({ thread: w.asked[i]!.thread_id, attachment: picture.id, version: 'current', path: '/work/ledger/new.png', message }, { id, type: 'COMMENT', text: 'Too dark.', originalText: '', blockId: 'image', startOffset: 0, endOffset: 0, createdA: 1 } as never, null);
+  await act(async () => (note(0, 'elsewhere', 'msg_01KBZ0000000000000000000PC'), note(1, 'here', w.asked[1]!.id)));
+  await w.open();
+  await w.pick(0, 0);
+  await w.pick(1, 0);
+  await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
+  await w.press(0);
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0).state).toBe('sent');
+
+  await w.press(1);
+  await settle(80);
+  expect(w.state(1).state).toBe('picked');
+  const line = () => w.card(1)?.querySelector('.ib-co-pu-to')?.textContent ?? '';
+  expect(line()).toBe('The comment was not saved.');
+  await act(async () => void (await removeUnsaved('here')));
+  await w.press(1);
+  await until(() => w.state(1).state === 'sent');
+  expect(w.state(1).state).toBe('sent');
+});

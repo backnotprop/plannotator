@@ -195,9 +195,8 @@ import { useLateVoice } from '../thread/useLateVoice';
 import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
-import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
-import { NOT_SAVED, editUnsaved, removeUnsaved, saveUnsavedOf, savedOnly, useThreadComments } from '../unsavedComments';
-import { heldWords } from '../api';
+import { failedCommentWrite, noteLeftBehind, watchCommentWrites, withCommentWrites, withLeftBehind } from '../commentSaves';
+import { notSavedWords, editUnsaved, removeUnsaved, ownWrites, saveFirst, savedOnly, unsavedOf, useThreadComments, waitingWords } from '../unsavedComments';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf, messageAnswersOf } from '../thread/draftAnswers';
 import { optionPick, optionSetOpener } from '../thread/optionSetOpener';
@@ -3039,7 +3038,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     /** Opens the line of saves again once this Send's replies have left. */
     let releasePicks: (() => void) | null = null;
     const commentWrites = watchCommentWrites();
-    saveUnsavedOf(sendThread);
+    const savedFirst = saveFirst(sendThread, (all) => all);
     try {
       // A Done or a note under an action item still on its way (a note saves on leaving its field): answered first.
       await actionSavesSettled();
@@ -3143,7 +3142,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // the Send, so the reply never goes without a comment the person made (or with one they removed).
       const writes = await commentWrites.settled();
       const ours = new Set([current.thread_id, ...current.messages.map((m) => m.id), ...allFiles.map((a) => a.id), ...records.map((r) => r.id)]);
-      const failed = failedCommentWrite(writes, ours);
+      const blocked = await savedFirst;
+      if (blocked) return fail(notSavedWords(blocked));
+      const failed = failedCommentWrite(ownWrites(writes, current.thread_id), ours);
       if (failed) {
         fail(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
         return;
@@ -3165,7 +3166,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // A comment on another session's message rides a reply to that message (routeSendAnnotations).
       const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0 || shipping !== null || !!handingTo, planMessageOf(planMark, current.messages));
       if (targets.length === 0) {
-        setError(machine && records.some((r) => r.unsaved) ? heldWords(machine) : 'Write a reply or pick an answer first.');
+        setError(unsavedOf(current.thread_id).length > 0 ? waitingWords(current) : 'Write a reply or pick an answer first.');
         return;
       }
       /** One request of this Send: its target, the key it keeps across retries, its comments, and where it goes. */
@@ -3256,6 +3257,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // The tiles this Send carries, by the uploads its requests carry: a file pasted while it is in flight stays.
       sentUploads = requests.flatMap((r) => r.input.uploads ?? []);
       total = requests.length;
+      noteLeftBehind(requests.at(-1)!.input.idempotency_key, unsavedOf(current.thread_id).length);
       drawing.carries(requests.at(-1)!.input.idempotency_key, preview.answers.length ? pendingReply(here() ? threadRef.current : current, drawnWords, new Map(), [], authors.nameOf, undefined, undefined, previewTo) : undefined);
       /** The reply that handed the thread over (approval "inbox-tag-handoff"), for the toast's Undo. */
       let handedReply: InboxMessageWire | null = null;
@@ -3532,7 +3534,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     ? null
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
-      : waitTogether(deliveredNow, waitingAlso, recipientConnection);
+      : waitTogether(deliveredNow && { ...deliveredNow, text: withLeftBehind(last.idempotency_key, deliveredNow.text) }, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -3784,7 +3786,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    */
   const composerShown = !!file && shownFull && !resolved;
   const recovery = !box.open && voice.view.kept && !lateMiss;
-  const lineError = error ?? (records.some((r) => r.unsaved === 'failed') ? NOT_SAVED : null) ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
+  const notSaved = records.find((r) => r.unsaved === 'failed');
+  const lineError = error ?? (notSaved ? notSavedWords(notSaved) : null) ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
   const lateMissActions = (recovery || lateMiss) && (
     <VoiceRecoveryActions threadId={thread.thread_id} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
   );

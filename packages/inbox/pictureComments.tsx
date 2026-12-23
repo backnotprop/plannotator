@@ -91,7 +91,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     const record = records.find((r) => r.id === id);
     if (!record) return;
     setLine(null);
-    saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates });
+    saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates }, true);
   };
 
   const remove = async (id: string) => {
@@ -121,7 +121,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
         {!line && failed.length > 0 && (
           <span role="alert" className={`${pill} pointer-events-auto flex items-center gap-2`}>
             {failed.length === 1 ? (failed[0]!.why ?? NOT_SAVED) : `${failed.length} comments were not saved.`}
-            <TryAgain onClick={() => failed.forEach((record) => saveAgain(record.id))} />
+            {failed.some((record) => !record.closed) && <TryAgain onClick={() => failed.forEach((record) => !record.closed && saveAgain(record.id))} />}
           </span>
         )}
         {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
@@ -145,8 +145,8 @@ export function unsavedFoot(records: readonly ShownComment[], id: string): React
   if (record?.unsaved !== 'failed') return undefined;
   return (
     <span className="flex items-center gap-2 text-[12px] text-muted-foreground" data-comment-not-saved="" title={record.why}>
-      Not saved
-      <TryAgain onClick={() => saveAgain(record.id)} />
+      {record.closed ? 'Already sent' : 'Not saved'}
+      {!record.closed && <TryAgain onClick={() => saveAgain(record.id)} />}
     </span>
   );
 }

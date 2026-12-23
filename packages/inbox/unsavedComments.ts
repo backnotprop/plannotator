@@ -4,11 +4,13 @@
  * a reload in this tab keeps them), and every place that shows the thread's comments shows them among the saved ones
  * (`useThreadComments`). Each keeps one annotation id for its life: the store there keeps one comment per id, so trying
  * again after a save that did land changes nothing. An edit or a removal made meanwhile goes once the save has ended.
+ * One not saved holds back only the Send it belongs to (`saveFirst`), where the person sees it and can remove it.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { idsIn, inboxApi, InboxApiError, InboxHeldError, type OutboxView } from './api';
+import type { CommentWrite } from './commentSaves';
 import { annotationOf } from './attachments';
 import { dropShownRecord, saveShownRecord, shownThreadFiles, threadFilesStale } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
@@ -21,13 +23,16 @@ import { useWindowOutbox } from './windowOutbox';
 type Unsaved = HeldComment & { way: CommentWay };
 export type CommentPlace = Pick<CommentWay, 'thread' | 'attachment' | 'version' | 'path' | 'message'>;
 /** A thread's comment as it is shown: one the thread's computer has, or one on its way there (`unsaved`). */
-export type ShownComment = InboxAnnotationRecord & { unsaved?: CommentWay['state']; why?: string };
+export type ShownComment = InboxAnnotationRecord & { unsaved?: CommentWay['state']; why?: string; closed?: boolean };
 
 export const NOT_SAVED = 'The comment was not saved.';
+const ALREADY_SENT = 'This comment was already sent.';
 
 const nameOf = (thread: string) => `thread:${thread}`;
 /** The writes this window waits on: one kept as `saving` without its write here was cut off by a reload. */
 const flying = new Set<string>();
+/** The comments whose saves are this file's: what became of them is asked here, not of their writes (`ownWrites`). */
+const owned = new Set<string>();
 const heldAt = new Map<string, number>();
 const removals = new Map<string, ((gone: boolean) => void)[]>();
 
@@ -45,9 +50,13 @@ const keep = (one: Unsaved, way: Partial<CommentWay>, annotation: Annotation = o
 const forget = (one: Unsaved, gone = true) => {
   heldAt.delete(one.key);
   settleHeldComment(nameOf(one.way.thread), one.key, false);
-  for (const tell of removals.get(one.key) ?? []) tell(gone);
-  removals.delete(one.key);
+  answer(one.key, gone);
 };
+const answer = (id: string, gone: boolean) => {
+  for (const tell of removals.get(id) ?? []) tell(gone);
+  removals.delete(id);
+};
+const isClosed = (cause: unknown) => cause instanceof InboxApiError && cause.code === 'annotation_closed';
 const whyOf = (cause: unknown) => (cause instanceof InboxApiError ? cause.message : NOT_SAVED);
 
 /** What the person did while the write that just ended was on its way. True when there was something. */
@@ -59,9 +68,10 @@ function carryOn(one: Unsaved): boolean {
 }
 
 async function send(one: Unsaved): Promise<void> {
-  const { key: id, annotation } = keep(one, { state: 'saving', again: false, why: undefined, write: undefined });
+  const { key: id, annotation } = keep(one, { state: 'saving', again: false, why: undefined, closed: undefined, write: undefined });
   const { attachment, version, message, thread } = one.way;
   rememberMachine([id], machineOf(thread));
+  owned.add(id);
   flying.add(id);
   let cause: unknown = null;
   let record: InboxAnnotationRecord | null = null;
@@ -81,6 +91,10 @@ async function send(one: Unsaved): Promise<void> {
     const waits = keep(now, { state: 'held', write: cause.outbox.key });
     carryOn(waits);
   } else if (now.way.gone) void takeOff(now);
+  else if (isClosed(cause) && !now.way.edited) {
+    forget(now);
+    threadFilesStale.emit();
+  } else if (isClosed(cause)) keep(now, { state: 'failed', again: false, closed: true, why: ALREADY_SENT });
   else keep(now, { state: 'failed', again: false, why: whyOf(cause) });
 }
 
@@ -95,10 +109,11 @@ async function takeOff(one: Unsaved): Promise<void> {
       flying.delete(id);
       heldAt.set(id, performance.now());
       keep(one, { state: 'held', gone: true, write: cause.outbox.key });
+      answer(id, true);
       return;
     }
     const there = shownThreadFiles(one.way.thread)?.annotations.some((record) => record.id === id);
-    gone = !there || (cause instanceof InboxApiError && (cause.code === 'annotation_not_found' || cause.code === 'annotation_closed'));
+    gone = !there || isClosed(cause) || (cause instanceof InboxApiError && cause.code === 'annotation_not_found');
   }
   flying.delete(id);
   if (gone) dropShownRecord(one.way.thread, id);
@@ -106,12 +121,13 @@ async function takeOff(one: Unsaved): Promise<void> {
 }
 
 /** Save a comment no box holds. It is shown from now on, and tells how it goes by itself. */
-export function saveComment(place: CommentPlace, annotation: Annotation): void {
-  void send({ annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way: { ...place, state: 'saving' } });
+export function saveComment(place: CommentPlace, annotation: Annotation, edited = false): void {
+  void send({ annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way: { ...place, state: 'saving', edited } });
 }
 
 /** Keep a comment whose save failed after its box had closed. */
 export function keepNotSaved(place: CommentPlace, annotation: Annotation, cause: unknown): void {
+  owned.add(annotation.id);
   keepHeldComment(nameOf(place.thread), { annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way: { ...place, state: 'failed', why: whyOf(cause) } });
 }
 
@@ -120,8 +136,8 @@ export function editUnsaved(id: string, updates: Partial<Annotation>): boolean {
   const one = find(id);
   if (!one) return false;
   const next = { ...one.annotation, ...updates };
-  if (one.way.state === 'saving') keep(one, { again: true }, next);
-  else void send({ ...one, annotation: next });
+  if (one.way.state === 'saving') keep(one, { again: true, edited: true }, next);
+  else void send({ ...one, annotation: next, way: { ...one.way, edited: true } });
   return true;
 }
 
@@ -140,12 +156,34 @@ export function saveAgain(id: string): void {
   if (one?.way.state === 'failed') void send(one);
 }
 
-/** A Send is pressed: the thread's comments that were not saved are tried again, and it waits for them as for any write. */
-export function saveUnsavedOf(thread: string): void {
-  for (const one of unsavedIn(thread)) if (one.way.state === 'failed') void send(one);
+/** The thread's comments that are on their way or not saved, as they are shown. */
+export const unsavedOf = (thread: string): ShownComment[] =>
+  unsavedIn(thread).filter((one) => !one.way.gone).map((one) => shownAs(one, shownThreadFiles(thread)?.annotations.find((record) => record.id === one.key)));
+
+/**
+ * A Send or a verdict is pressed. `goes`: which of the thread's comments belong to it. Those not saved are tried again,
+ * those still saving waited for; the answer is the first that is still not saved (the Send stops), or null. Any other
+ * comment of the thread waits there, as a saved one does.
+ */
+export async function saveFirst(thread: string, goes: (records: readonly ShownComment[]) => readonly ShownComment[]): Promise<ShownComment | null> {
+  for (const record of goes(unsavedOf(thread))) if (record.unsaved === 'failed' && !record.closed) saveAgain(record.id);
+  while (goes(unsavedOf(thread)).some((record) => record.unsaved === 'saving')) {
+    await new Promise<void>((done) => {
+      const stop = onHeldCommentsChange(() => {
+        stop();
+        done();
+      });
+    });
+  }
+  return goes(unsavedOf(thread)).find((record) => record.unsaved === 'failed') ?? null;
 }
 
-export const hasNotSaved = (thread: string): boolean => unsavedIn(thread).some((one) => one.way.state === 'failed');
+/** Why such a comment stops a Send. */
+export const notSavedWords = (record: ShownComment): string => (record.closed ? ALREADY_SENT : NOT_SAVED);
+
+/** The writes a Send judges by itself: a comment kept here is judged by `saveFirst`, a removal only while the comment is still there. */
+export const ownWrites = (writes: readonly CommentWrite[], thread: string): CommentWrite[] =>
+  writes.filter((write) => write.kind !== 'failed' || write.id === null || !owned.has(write.id) || (write.remove && !!shownThreadFiles(thread)?.annotations.some((record) => record.id === write.id)));
 
 function settleHeld(thread: string, entries: ReadonlyMap<string, OutboxView>): void {
   const asked = outboxReadAskedAt(entries) ?? -Infinity;
@@ -199,13 +237,17 @@ function shownAs({ annotation, at, way }: Unsaved, was: InboxAnnotationRecord | 
     annotation: annotation as unknown as InboxAnnotationRecord['annotation'],
     unsaved: way.state,
     ...(way.why ? { why: way.why } : {}),
+    ...(way.closed ? { closed: true } : {}),
   } as ShownComment;
 }
 
-/** What a comment held for its linked computer says: "Sending to Laptop…". */
-export function waitingWords(record: ShownComment): string {
+/** What a comment held for its linked computer says: "Will be saved when Laptop is back". */
+export function waitingWords(record: Pick<ShownComment, 'thread_id'>): string {
   const home = machineOf(record.thread_id);
-  return outboxLine({ state: 'queued' } as OutboxView, home ? farMachine(home) : null)!.text;
+  const machine = home ? farMachine(home) : null;
+  const name = machine?.name ?? 'the other machine';
+  if (!machine || machine.state === 'online' || machine.state === 'connecting') return `Saving to ${name}…`;
+  return `Will be saved when ${name} is ${machine.state === 'needs_update' ? 'updated' : 'back'}`;
 }
 
 /** Those a reply can name: the thread's computer has them. */

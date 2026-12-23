@@ -7,6 +7,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { Annotation } from '@plannotator/ui/types';
+import { clearHeldComments } from './heldComments';
+import { keepNotSaved, useThreadComments } from './unsavedComments';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 
@@ -139,4 +142,35 @@ test.skipIf(!hasDom)('an approved file reads a quiet Approved; a read-only windo
     await render(header(attachment, [], attachment.approval === 'waiting'));
     expect(host!.innerHTML).toBe('');
   }
+});
+
+test.skipIf(!hasDom)('a comment on the file that was not saved is saved before the verdict that carries it; still not saved, it stops the verdict', async () => {
+  const file = spec({ approval: 'waiting' });
+  const thread = 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ';
+  const made = comment(file).annotation as unknown as Annotation;
+  const posts: { url: string; body: Record<string, any> }[] = [];
+  let down = true;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    posts.push({ url: String(url), body });
+    if (String(url).endsWith('/annotations')) return down ? new Response('{}', { status: 500 }) : Response.json({ annotation: { ...comment(file), id: made.id } });
+    return Response.json({ reply: { id: 'msg_reply' }, questions: [], replayed: false });
+  }) as typeof fetch;
+  clearHeldComments();
+  keepNotSaved({ thread, attachment: file.id, version: 'current', path: file.path, message: file.message_id }, made, null);
+  const none: InboxAnnotationRecord[] = [];
+  const Header = () => header(file, useThreadComments(thread, none));
+  await render(<Header />);
+  const press = () => act(async () => {
+    host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await press();
+  expect(posts.map((post) => post.url.split('/').pop())).toEqual(['annotations']);
+  expect(host!.querySelector('[data-approval-error]')?.textContent).toBe('The comment was not saved.');
+  down = false;
+  await press();
+  expect(posts.map((post) => post.url.split('/').pop())).toEqual(['annotations', 'annotations', 'reply']);
+  expect(posts[2]!.body.annotation_ids).toEqual([made.id]);
+  clearHeldComments();
 });

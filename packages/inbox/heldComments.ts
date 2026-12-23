@@ -32,6 +32,10 @@ export interface CommentWay {
   message: string;
   /** The outbox key of its last write, while held for a linked computer. */
   write?: string;
+  /** The person changed a comment that was saved, or whose save had been tried. */
+  edited?: boolean;
+  /** Sent already (from another window, say): no save changes it any more. */
+  closed?: boolean;
   /** Edited since the write on its way was sent. */
   again?: boolean;
   /** Removed by the person: off the picture, and removed there once its save ends. */

@@ -101,3 +101,15 @@ export function withCommentWrites(records: readonly InboxAnnotationRecord[], wri
   }
   return [...byId.values()];
 }
+
+/** Replies that went while comments of theirs were still held for their linked computer: how many, by idempotency key. */
+const leftBehind = new Map<string, number>();
+export function noteLeftBehind(key: string, count: number): void {
+  if (count > 0) leftBehind.set(key, count);
+  else leftBehind.delete(key);
+}
+/** The line that reports a reply, with the comments it went without. */
+export function withLeftBehind(key: string | null | undefined, text: string): string {
+  const count = key ? leftBehind.get(key) : undefined;
+  return count ? `${text.replace(/\.$/, '')} · ${count === 1 ? '1 comment waits' : `${count} comments wait`} for your next reply` : text;
+}
