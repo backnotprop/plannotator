@@ -73,16 +73,14 @@
  * is an answer: every folder is its own project, as before.
  */
 
-import { existsSync, statSync, type Dirent } from "node:fs";
-import { lstat, opendir, readFile, stat } from "node:fs/promises";
+import { existsSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { labelPath } from "@plannotator/core/inbox-project-labels";
 import { extractDirName, extractRepoName } from "@plannotator/core/project";
-import { askFolders, guardedFs } from "@plannotator/shared/inbox/folder-guard";
+import { askFolders, folderHeld, folderUnansweredText } from "@plannotator/shared/inbox/folder-asks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-
-const { realpathSync, readdirSync, realpath } = guardedFs("project-root");
 
 /** One git run for a project root never takes longer than this. */
 export const INBOX_PROJECT_ROOT_GIT_TIMEOUT_MS = 3_000;
@@ -233,9 +231,10 @@ export function folderHoldsOtherWork(folder: string, inner: string): boolean {
   const path = relative(folder, inner);
   if (path === "" || path.startsWith("..") || isAbsolute(path)) return true;
   const onPath = path.split(sep)[0];
+  if (folderHeld(folder)) return true;
   let entries: Dirent[];
   try {
-    entries = readdirSync(folder);
+    entries = readdirSync(folder, { withFileTypes: true });
   } catch {
     return true;
   }
@@ -305,6 +304,8 @@ async function ask(git: InboxGitRunner, args: readonly string[], cwd: string): P
   // One path per line; a path may hold spaces, so only the line ends go.
   const lines = result.stdout.split("\n").map((line) => line.replace(/\r$/, ""));
   if (lines[lines.length - 1] === "") lines.pop();
+  // A worktree elsewhere may name its repository in a folder that hasn't answered: as when git itself did not.
+  if (await askFolders(lines.map((line) => resolve(cwd, line)))) return { kind: "unavailable" };
   return { kind: "answer", lines };
 }
 
@@ -727,8 +728,7 @@ export function createInboxProjectRoots(
   const run = (folder: string): Promise<InboxProjectRoot> => {
     const inFlight = pending.get(folder);
     if (inFlight) return inFlight;
-    const job = askFolders([folder], "background")
-      .then((open): Promise<Resolved> | Resolved => (open ? resolveFolder(folder, rule4) : { root: folder, worktree: null, settled: false }))
+    const job = resolveFolder(folder, rule4)
       .then((resolved) => {
         const value = rootFor(folder, resolved);
         // Unsettled (git could not answer): used this once; a stale entry stays.
@@ -750,15 +750,14 @@ export function createInboxProjectRoots(
   return {
     home,
     async resolve(path) {
-      await askFolders([path]);
+      if (await askFolders([path])) throw new InboxError("validation_error", folderUnansweredText("project_path", path), { field: "project_path" });
       return rootOfFolder(folderOf(path, home));
     },
     async resolveNamed(path) {
       const at = now();
       let kept = named.get(path);
       if (!kept || at < kept.at || at - kept.at >= INBOX_PROJECT_NAMED_PATH_TTL_MS) {
-        // A poll, not a call: a folder nobody opened yet is not asked for, and is looked at again by the next poll.
-        if (!(await askFolders([path], "background"))) throw new InboxError("project_unresolved", "This folder has not been opened yet.");
+        if (await askFolders([path])) throw new InboxError("project_unresolved", folderUnansweredText("project_path", path));
         try {
           kept = { at, folder: folderOf(path, home) };
         } catch (error) {

@@ -26,11 +26,11 @@
  */
 
 import { createHash } from "node:crypto";
-import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
-import { lstat, open, readFile, type FileHandle } from "node:fs/promises";
+import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { lstat, open, readFile, realpath, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { getPlannotatorDataDir } from "../data-dir";
-import { askFolders, guardedFs } from "./folder-guard";
+import { folderHeld } from "./folder-asks";
 import { inboxOwnSecretRefusal } from "./own-secrets";
 import { isShapeProjectPath } from "@plannotator/core/shape";
 import { isNetworkPath } from "./network-paths";
@@ -52,8 +52,6 @@ import { InboxError } from "./schema";
 import { INBOX_BLOB_COPY_RE, inboxBlobCopiesDir, inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
 import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
-
-const { realpathSync, realpath } = guardedFs("attachments");
 
 export const BLOBS_DIR = "blobs";
 
@@ -356,7 +354,6 @@ export async function recordInboxAttachments(
   paths: readonly unknown[],
   options: { base: string; at: string; maxBytes?: { bytes: number; refusal: () => Error } },
 ): Promise<InboxAttachment[]> {
-  await askFolders(paths.map((path) => (typeof path === "string" ? resolve(options.base, path) : null)));
   const checked: { named: string; real: string; stat: Stats; field: string }[] = [];
   // This store's data folder, and the one this process uses (the same one but in tests).
   const guarded = [dirname(inboxDirPath), getPlannotatorDataDir()];
@@ -538,7 +535,6 @@ function checkedStat(attachment: InboxAttachment, stat: Stats): CurrentCheck {
  * of files lists them without stopping the Inbox for each.
  */
 export async function checkCurrentAsync(attachment: InboxAttachment): Promise<CurrentCheck> {
-  await askFolders([attachment.path, attachment.named_path]);
   const settle = <T>(read: Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> => read.then((value) => ({ ok: true as const, value }), () => ({ ok: false as const }));
   const [real, target, stat] = await Promise.all([
     settle(realpath(attachment.path)),
@@ -598,7 +594,6 @@ export type InboxProjectFile = { ok: true; path: string; kind: InboxAttachmentKi
  */
 export async function checkInboxProjectFile(places: readonly InboxProjectFilePlace[]): Promise<InboxProjectFile> {
   let refused = false;
-  await askFolders(places.map((place) => place.root));
   for (const { root, relative } of places) {
     if (!isShapeProjectPath(relative) || inboxAttachmentNameRefusal(relative)) {
       refused = true;
@@ -607,8 +602,8 @@ export async function checkInboxProjectFile(places: readonly InboxProjectFilePla
     let real: string;
     let realRoot: string;
     try {
-      realRoot = realpathSync(root);
-      real = realpathSync(join(realRoot, relative));
+      realRoot = await realpath(root);
+      real = await realpath(join(realRoot, relative));
     } catch {
       continue;
     }
@@ -670,7 +665,6 @@ export async function checkInboxReadableFile(
     }
     let real: string;
     try {
-      await askFolders([named]);
       real = await realpath(named);
     } catch {
       continue;
@@ -790,6 +784,8 @@ function primeCurrentInfo(attachment: InboxAttachment, stat: Stats, result: Curr
  * so a growing log is not re-read on every listing.
  */
 export async function inboxAttachmentCurrentInfo(attachment: InboxAttachment, options: { hash?: "always" | "small" } = {}): Promise<CurrentResult> {
+  // Its folder hasn't answered: nothing is known of the file now, so it is as it was sent.
+  if (folderHeld(attachment.path)) return { ok: true, sha256: attachment.sent_sha256, size: attachment.size, mtime: attachment.sent_mtime };
   const check = await checkCurrentAsync(attachment);
   if (!check.ok) return check;
   const key = cacheKey(attachment, check.stat);
@@ -906,7 +902,7 @@ export async function openInboxAttachmentVersion(
   options: { hash?: "always" | "none" } = {},
 ): Promise<InboxAttachmentOpen> {
   const fail = (code: InboxAttachmentUnavailable["code"], message: string): InboxAttachmentOpen => ({ ok: false, code, message });
-  if (version === "sent") {
+  if (version === "sent" || folderHeld(attachment.path)) {
     let handle: FileHandle;
     try {
       handle = await open(inboxBlobPath(inboxDirPath, attachment.sent_sha256), OPEN_FLAGS);

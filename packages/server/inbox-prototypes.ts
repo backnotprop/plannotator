@@ -15,15 +15,13 @@
  * question and the option, before anything is written. Bun-only, like the
  * rest of the Inbox.
  */
+import { realpathSync } from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 import { prototypeTargets, type PrototypeAppTarget, type PrototypeTarget } from "@plannotator/core/inbox-questions";
 import type { InboxAttachment, InboxLiveSiteRef } from "@plannotator/core/inbox-types";
-import { guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { prototypePlace } from "./inbox-live";
 import { isWebPrototype } from "./inbox-web-prototypes";
-
-const { realpathSync } = guardedFs("prototypes");
 
 /** A path's realpath when it exists, else the path as resolved. */
 function real(path: string): string {

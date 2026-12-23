@@ -107,8 +107,8 @@ import { INBOX_SCRATCH_PICK, inboxScratchCandidate, inboxScratchSlug } from "@pl
 import { loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/config";
 import { terminalWindowArgv } from "./inbox-launch-terminal-window";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { askFolders, folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { askFolders } from "@plannotator/shared/inbox/folder-guard";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
 import { createAgentEnvironmentFor, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
@@ -512,8 +512,8 @@ export function createInboxLaunch(options: {
   version?: string;
   /** The machine's system and drive folders (`folderPlacesFor`; tests name their own). */
   folderPlaces?: FolderPlaces;
-  /** The folders in home macOS asks about: read off this process until they answered (inbox-folder-gate.ts). */
-  folderGate?: InboxFolderGate;
+  /** The folders macOS asks the person about (inbox-folder-gate.ts): a start waits for its own. */
+  folderGate?: InboxFolderGate | null;
   /** How long a read of a folder outside home may take (`FOLDER_READ_TIMEOUT_MS`; tests shorten it). */
   folderReadTimeoutMs?: number;
   /** macOS's folder dialog ("Choose in Finder…"): the folder picked, or null when the person cancelled (tests stand in). */
@@ -578,7 +578,7 @@ export function createInboxLaunch(options: {
   /**
    * Folders outside home (approval "inbox-launch-any-folder"): any folder but a system or hidden one, so a folder on
    * another drive works. Read off this process with a short timeout (`inbox-folder-reader.ts`), so a drive that
-   * doesn't answer never freezes the Inbox; folders in home are read here, once the ones macOS asks about have answered.
+   * doesn't answer never freezes the Inbox; folders in home are read here, as always.
    */
   const places = options.folderPlaces ?? folderPlacesFor(options.platform);
   const drives = createDriveList({ platform: options.platform });
@@ -587,23 +587,11 @@ export function createInboxLaunch(options: {
   /** A typed folder, read where it is: in process in home, off it outside home (a slow drive answers `slow` with its name). */
   const resolveFolderAnywhere = async (typed: string): Promise<{ ok: true; value: HomeFolder } | { ok: false; slow: string }> => {
     if (outsideHome(options.homeDir, typed)) return reader.resolve(typed);
-    const path = pathInHome(typed);
-    const slow = await options.folderGate?.slow(path);
-    if (slow) return { ok: false, slow };
-    return options.folderGate?.closed(path) ? reader.resolve(typed) : { ok: true, value: resolveFolder(typed) };
+    const slow = await askFolders([pathInHome(typed)]);
+    return slow ? { ok: false, slow } : { ok: true, value: resolveFolder(typed) };
   };
   /** A typed folder in home as a path (`~/code`, `code`). */
   const pathInHome = (typed: string): string => resolve(options.homeDir, typed.trim().replace(/^~\/*/, ""));
-  /** A folder in home that is, or whose list would look into, one that hasn't answered: home itself, or one with links. */
-  const looksIntoClosed = (gate: InboxFolderGate, path: string): boolean => {
-    if (gate.closed(path)) return true;
-    try {
-      const atHome = realOrSelf(path) === realOrSelf(options.homeDir);
-      return readdirSync(path, { withFileTypes: true }).some((entry) => (atHome || entry.isSymbolicLink()) && gate.closed(join(path, entry.name)));
-    } catch {
-      return false;
-    }
-  };
   /** A refused listing's answer: the same words here and through a linked machine's forward. */
   const refusedListing = (refused: HomeFolderRefusal): Response =>
     refused === "hidden"
@@ -1109,12 +1097,10 @@ export function createInboxLaunch(options: {
   /** The folders of this computer's projects that are there, in home, not on a network drive: where To's check looks for a plugin turned on. */
   const offerProjects = async (): Promise<string[]> => {
     const mounted = options.platform === "win32" ? [] : await drives.list();
-    const roots = store
+    return store
       .listProjects()
-      .filter((p) => !outsideHome(options.homeDir, p.root) && !onNetworkDrive(p.root, mounted) && isFolder(p.root))
+      .filter((p) => !outsideHome(options.homeDir, p.root) && !folderHeld(p.root) && !onNetworkDrive(p.root, mounted) && isFolder(p.root))
       .map((p) => p.root);
-    const open = await Promise.all(roots.map((root) => askFolders([root], "background")));
-    return roots.filter((_, i) => open[i]);
   };
   /** New message's check of `host` (kept in `offer`: waited on only for its first answer). */
   const offerCheck = async (host: LaunchHost): Promise<LaunchAvailability> => {
@@ -1563,6 +1549,7 @@ export function createInboxLaunch(options: {
   const startedFor = (launch: InboxLaunchRecord, memo: { startedAt: number }): number => {
     // Started under an earlier Inbox, whose process for it ended with it (its host says so): nothing is starting now.
     if (memo.startedAt < bootAt && launch.session_ref && !inboxLaunchInRex(launch) && !starting.has(launch.id) && hostOf(launch)?.processEnded?.(launch.session_ref) === true) return memo.startedAt - INBOX_RUN_START_GRACE_MS;
+    if (folderWaits.has(launch.id)) return now();
     const seat = launch.boat ? (options.boatSeating?.(launch.id) ?? null) : null;
     return seat === "seating" ? now() : Math.max(memo.startedAt, seat ?? 0);
   };
@@ -1907,6 +1894,17 @@ export function createInboxLaunch(options: {
     }
   };
 
+  /** Launches whose folder hasn't answered: nothing of them runs, and what the person wrote to them stays here. */
+  const folderWaits = new Set<string>();
+  /** Every start and restart waits here for its folder, however long that takes. True when it had to: is it still wanted? */
+  const folderAnswered = async (launch: InboxLaunchRecord, off: () => boolean): Promise<true> => {
+    folderWaits.add(launch.id);
+    await options.folderGate?.answered(launch.folder, off).finally(() => folderWaits.delete(launch.id));
+    memoOf(launch).startedAt = now();
+    if (!off()) setTimeout(() => options.lookAgain?.(), 0);
+    return true;
+  };
+
   /** Start (or start again after a failed start) the agent for a launched root: in Rex when it asked for Rex and Rex is here, else in the background. */
   const run = async (root: InboxMessage, host: LaunchHost, again: boolean): Promise<void> => {
     const launch = root.launch!;
@@ -1926,6 +1924,14 @@ export function createInboxLaunch(options: {
     starting.add(launch.id);
     startsNow(root);
     try {
+      const off = () => closed || !!store.message(root.id)?.launch?.deleted_at || (!!launch.adopted_session && !savedResumeStands(root.id, launch.id));
+      if (folderHeld(launch.folder) && (await folderAnswered(launch, off)) && off()) {
+        if (store.message(root.id)?.launch?.deleted_at) {
+          await removeScratch(host, launch);
+          await removeLaunchDir(launch.id);
+        }
+        return;
+      }
       // The person's login env, read for this start (after the Send answered). This start never uses an older one; the
       // read also reaches the hosts' `loginRead` (OpenCode keeps it in memory for its model lists only).
       const login = await readLogin();
@@ -2261,8 +2267,10 @@ ${result.text}`);
     const inRex = inboxLaunchInRex(launch) && !!host.rexCommand;
     // Stopped, deleted or the Inbox closed while that check read the processes: nothing starts.
     const calledOff = () => closed || stopping.has(launch.id) || memo.stoppedAt !== null || deleting.has(launch.id) || !!store.message(root.id)?.launch?.deleted_at;
-    void (launch.adopted_session && !inRex ? adoptHeld(launch, host) : Promise.resolve(null))
-      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : launch.adopted_session && !inRex && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : host.resume(launch)))
+    const adopts = () => (launch.adopted_session && !inRex ? adoptHeld(launch, host) : null);
+    const waited = folderHeld(launch.folder) ? folderAnswered(launch, calledOff) : null;
+    void (waited ? waited.then(() => (calledOff() ? null : adopts())) : Promise.resolve(adopts()))
+      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : (waited || (launch.adopted_session && !inRex)) && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : host.resume(launch)))
       // A host whose resume throws is a failed restart, never an unhandled rejection (it would end the Inbox).
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
@@ -2427,6 +2435,7 @@ ${result.text}`);
     const launch = root.launch;
     if (!launch || launch.limit_pause?.phase === "waiting") return;
     const host = hostOf(launch);
+    if (folderWaits.has(launch.id)) return;
     // A clone that failed or was cancelled: the person's reply clones again (E7: "Your reply starts it again"), once per reply.
     if (host && !launch.deleted_at && launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled") && root.to && !starting.has(launch.id)) {
       const memo = memoOf(launch);
@@ -2753,14 +2762,9 @@ ${result.text}`);
       if (!off.ok) return slowAnswer(off.slow);
       listed = off.value;
     } else {
-      const path = pathInHome(typed);
-      const slow = await options.folderGate?.slow(path);
+      const slow = await askFolders([pathInHome(typed)]);
       if (slow) return slowAnswer(slow);
-      if (options.folderGate && looksIntoClosed(options.folderGate, path)) {
-        const off = await reader.list(typed, true);
-        if (!off.ok) return slowAnswer(basename(path));
-        listed = off.value;
-      } else listed = listHomeFolders(options.homeDir, typed, places);
+      listed = listHomeFolders(options.homeDir, typed, places);
     }
     if ("refused" in listed) return refusedListing(listed.refused);
     return json(listed);
@@ -3579,8 +3583,8 @@ ${result.text}`);
         const there = await reader.resolve(chosen.root);
         if (!there.ok) throw new InboxError("folder_unavailable", `${there.slow} isn't responding. Nothing was sent.`, { field: "to.launch" });
       }
-      const asking = chosen && !outsideHome(options.homeDir, chosen.root) ? await options.folderGate?.slow(chosen.root) : null;
-      if (asking) throw new InboxError("folder_unavailable", `${asking} isn't responding. Nothing was sent.`, { field: "to.launch" });
+      const waits = await askFolders([chosen?.root]);
+      if (waits) throw new InboxError("folder_unavailable", `${waits} isn't responding. Nothing was sent.`, { field: "to.launch" });
       if (chosen && !isFolder(chosen.root)) {
         throw new InboxError("folder_missing", `${options.displayFolder(chosen.root)} isn't there any more. Pick another project. Nothing was sent.`, { field: "to.launch" });
       }
@@ -4014,7 +4018,7 @@ ${result.text}`);
       if (launch.deleted_at || stopping.has(launch.id) || deleting.has(launch.id)) return "hold";
       if (launch.limit_pause?.phase === "waiting" && (!item || !supersedesWait(root, store.message(item) ?? undefined))) return "hold";
       if (launch.limit_pause?.phase === "sending" && !launch.limit_pause.items.some(m => m.id === item)) return "hold";
-      if (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id)) return "hold";
+      if (folderWaits.has(launch.id) || (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id))) return "hold";
       const controller = new AbortController();
       const call = host.deliver(launch, text, controller.signal, item, how).catch((error: unknown): LaunchHostDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
       const one = { controller, done: call };

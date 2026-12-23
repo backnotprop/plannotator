@@ -1,225 +1,131 @@
 /**
- * The folders this process may read itself, and when (packages/shared/inbox/folder-guard.ts).
- *
- * - The folders macOS asks about in home (Documents, Desktop, Downloads, iCloud Drive, each CloudStorage account): the
- *   first read of each, every time the Inbox starts, is a child's. Its yes holds until the Inbox stops; its no for
- *   `FOLDER_NO_KEEP_MS`. A child past the time limit is left to wait for the person's answer, one per folder, so no
- *   second dialog comes and a late yes counts.
- * - Another disk (`/Volumes/…` on macOS, a network drive on Linux) can stop answering at any time, so its yes holds only
- *   `FOLDER_DISK_KEEP_MS`, and a child it holds is killed. The folder browser and a Send to one read it wholly in the
- *   child (`createFolderReader`).
- *
- * The folders that said yes are kept on disk for one thing only: background work may ask a child about those again.
+ * Asks for the folders macOS asks the person about, so the Inbox's own thread never waits for that answer
+ * (packages/shared/inbox/folder-asks.ts). A child of this same binary reads one entry of the folder: macOS shows its
+ * dialog for that, and a read here after any answer, yes or no, returns at once. One child per folder, left waiting for
+ * as long as the person takes, so there is never a second dialog. Other disks are not asked for.
  */
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import type { FolderAsk, FolderGuard } from "@plannotator/shared/inbox/folder-guard";
-import { driveOf, FOLDER_READ_TIMEOUT_MS, spawnFolderChild } from "./inbox-folder-reader";
-import { syncSection } from "./inbox-perf";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { bodyFileLinks } from "./inbox-links-not-found";
+import { INBOX_WORKING_FOLDER_META_KEY } from "@plannotator/shared/inbox/connection";
+import { askFolders, folderUnansweredText, type FolderGate } from "@plannotator/shared/inbox/folder-asks";
+import { inboxMessageShownFileRefsInOrder } from "@plannotator/shared/inbox/message-images";
+import { FOLDER_READ_TIMEOUT_MS, spawnFolderChild } from "./inbox-folder-reader";
 
-export const FOLDER_NO_KEEP_MS = 10 * 60_000;
-export const FOLDER_DISK_KEEP_MS = 30_000;
-const FOLDER_DISK_SLOW_MS = 10_000;
-
-const HOME_FOLDERS = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"];
+const ASKED = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"];
 const CLOUD_STORAGE = "Library/CloudStorage";
 const DATA_VOLUME = "/System/Volumes/Data";
 const LINKS_MAX = 40;
 
-/** `gone`: it isn't there. `failed`: the child itself did not run. */
-export type FolderAnswer = "yes" | "no" | "gone" | "failed";
-/** One read of a folder off this process, and its end. */
+/** One read of a folder off this process, until it ends. */
 export interface FolderProbe {
-  answer: Promise<FolderAnswer>;
-  kill: () => void;
+  answered: Promise<unknown>;
+  kill(): void;
 }
 
-interface Folder {
-  root: string;
-  disk: boolean;
-}
-interface Known {
-  answer: "yes" | "no";
-  until: number;
+export interface InboxFolderGate extends FolderGate {
+  /** Resolves when the folder of `path` answered, however long that takes, or `off` gives up. */
+  answered(path: string, off: () => boolean): Promise<void>;
+  stop(): void;
 }
 
 const under = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
 
-export interface InboxFolderGate extends FolderGuard {
-  /** The guarded folder of `path` that didn't answer in time, by its name; null when it answered (or needs no asking). */
-  slow(path: string): Promise<string | null>;
-  stop(): void;
-}
-
 export function createInboxFolderGate(options: {
   home: string;
-  dataDir: string;
-  platform?: string;
-  /** Network drives mounted now (Linux). */
-  networkDrives?: () => Promise<readonly string[]>;
   probe?: (root: string) => FolderProbe;
   timeoutMs?: number;
-  now?: () => number;
-  /** A folder that had not said yes since this start did. */
-  onOpened?: (root: string) => void;
+  /** A folder something was told to wait for has answered. */
+  onAnswered?: (root: string) => void;
 }): InboxFolderGate {
-  const platform = options.platform ?? process.platform;
-  const mac = platform === "darwin";
   const timeoutMs = options.timeoutMs ?? FOLDER_READ_TIMEOUT_MS;
-  const now = options.now ?? Date.now;
-  const probe = options.probe ?? probeFolder;
-  const file = join(options.dataDir, "inbox", "folders-answered.json");
-  const fold = (path: string) => (mac ? path.toLowerCase() : path);
   const homes = [...new Set([options.home, realOr(options.home)])];
-  // The Inbox's own files: it could not have started without them.
-  const data = [...new Set([options.dataDir, realOr(options.dataDir)])];
-  const known = new Map<string, Known>();
-  const asking = new Map<string, { answer: Promise<void>; since: number; probe: FolderProbe }>();
-  let network: readonly string[] = [];
-  let before: Set<string> | null = null;
+  const answered = new Set<string>();
+  const asking = new Map<string, { since: number; probe: FolderProbe; done: Promise<void>; told: boolean }>();
 
-  const saidYes = (): Set<string> => {
-    if (before) return before;
-    try {
-      const saved = JSON.parse(readFileSync(file, "utf8")) as { folders?: unknown };
-      before = new Set(Array.isArray(saved.folders) ? saved.folders.filter((one): one is string => typeof one === "string") : []);
-    } catch {
-      before = new Set();
-    }
-    return before;
-  };
-  const keep = (root: string, yes: boolean) => {
-    const all = saidYes();
-    if (all.has(root) === yes) return;
-    if (yes) all.add(root);
-    else all.delete(root);
-    try {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(file, JSON.stringify({ v: 1, folders: [...all] }), { mode: 0o600 });
-    } catch {
-      // Only background work after the next start misses it.
-    }
+  /** The folder macOS asks about that `path` is in, as written. */
+  const at = (written: string): string | null => {
+    const path = under(written, DATA_VOLUME) ? written.slice(DATA_VOLUME.length) || "/" : written;
+    const low = path.toLowerCase();
+    const home = homes.find((one) => under(low, one.toLowerCase()));
+    if (!home) return null;
+    const inside = low.slice(home.length + 1);
+    const name = ASKED.find((one) => under(inside, one.toLowerCase()));
+    if (name) return join(homes[0]!, name);
+    const cloud = `${CLOUD_STORAGE.toLowerCase()}/`;
+    const account = inside.startsWith(cloud) ? path.slice(home.length + 1 + cloud.length).split("/")[0] : "";
+    return account ? join(homes[0]!, CLOUD_STORAGE, account) : null;
   };
 
-  /** The guarded folder `path` is in as written, or null. */
-  const guardedAt = (written: string): Folder | null => {
-    const path = mac && under(written, DATA_VOLUME) ? written.slice(DATA_VOLUME.length) || "/" : written;
-    if (mac) {
-      for (const home of homes) {
-        if (!under(fold(path), fold(home))) continue;
-        const inside = path.slice(home.length + 1);
-        for (const name of HOME_FOLDERS) if (under(fold(inside), fold(name))) return { root: join(home, name), disk: false };
-        const [cloud, account] = [inside.slice(0, CLOUD_STORAGE.length), inside.slice(CLOUD_STORAGE.length + 1).split("/")[0]];
-        return account && fold(cloud) === fold(CLOUD_STORAGE) ? { root: join(home, CLOUD_STORAGE, account), disk: false } : null;
-      }
-    }
-    const disk = mac ? (/^\/Volumes\/[^/]+/i.exec(path)?.[0] ?? null) : (network.find((drive) => under(path, drive)) ?? null);
-    return disk && !homes.some((home) => under(home, disk)) ? { root: disk, disk: true } : null;
-  };
-
-  /** The same with every link on the way followed, by `lstat` and `readlink`, which open nothing; it stops at a guarded folder. */
-  const guardedOf = (path: string): Folder | null => {
-    if (!isAbsolute(path) || (!mac && network.length === 0) || data.some((dir) => under(path, dir))) return null;
+  /** The same with every link on the way followed, by `lstat` and `readlink`, which open nothing. */
+  const through = (path: string): string | null => {
+    if (!isAbsolute(path)) return null;
     let parts = resolve(path).split("/").filter(Boolean);
-    let at = "/";
-    for (let links = 0; parts.length > 0; ) {
-      const next = join(at, parts.shift()!);
-      const found = guardedAt(next);
+    let here = "/";
+    for (let links = 0; parts.length > 0 && links <= LINKS_MAX; ) {
+      const next = join(here, parts.shift()!);
+      const found = at(next);
       if (found) return found;
       try {
         if (lstatSync(next).isSymbolicLink()) {
-          if (++links > LINKS_MAX) return null;
+          links += 1;
           const target = readlinkSync(next);
           parts = [...target.split("/").filter(Boolean), ...parts];
-          if (isAbsolute(target)) at = "/";
+          if (isAbsolute(target)) here = "/";
           continue;
         }
       } catch {
-        return guardedAt(join(next, ...parts));
+        return at(join(next, ...parts));
       }
-      at = next;
+      here = next;
     }
     return null;
   };
 
-  const isOpen = (folder: Folder) => {
-    const said = known.get(folder.root);
-    return said?.answer === "yes" && said.until > now();
-  };
-
-  const start = (folder: Folder) => {
-    const reading = probe(folder.root);
-    const entry = {
-      since: now(),
-      probe: reading,
-      answer: reading.answer
-        .catch((): FolderAnswer => "failed")
-        .then((answer) => {
-          if (asking.get(folder.root) !== entry) return;
-          asking.delete(folder.root);
-          const first = known.get(folder.root)?.answer !== "yes";
-          // A folder that isn't there has nothing to ask about: the caller's own read says so.
-          if (answer === "no" || answer === "failed") known.set(folder.root, { answer: "no", until: now() + (folder.disk || answer === "failed" ? FOLDER_DISK_SLOW_MS : FOLDER_NO_KEEP_MS) });
-          else known.set(folder.root, { answer: "yes", until: folder.disk || answer === "gone" ? now() + FOLDER_DISK_KEEP_MS : Infinity });
-          if (answer === "yes" || answer === "no") keep(folder.root, answer === "yes");
-          if (answer === "yes" && first) options.onOpened?.(folder.root);
-        }),
-    };
-    asking.set(folder.root, entry);
+  const start = (root: string) => {
+    const running = asking.get(root);
+    if (running) return running;
+    const probe = (options.probe ?? probeFolder)(root);
+    const entry = { since: Date.now(), probe, told: false, done: Promise.resolve() };
+    entry.done = probe.answered
+      .catch(() => {})
+      .then(() => {
+        if (asking.get(root) !== entry) return;
+        asking.delete(root);
+        answered.add(root);
+        if (entry.told) options.onAnswered?.(root);
+      });
+    asking.set(root, entry);
     return entry;
   };
 
-  const askOne = async (folder: Folder, why: FolderAsk, again = false): Promise<boolean> => {
-    if (isOpen(folder)) return true;
-    if (why === "background" && !saidYes().has(folder.root)) return false;
-    const said = known.get(folder.root);
-    if (!again && said?.answer === "no" && said.until > now()) return false;
-    const running = asking.get(folder.root);
-    // Already waited for as long as anyone waits: the answer opens the folder when it comes.
-    if (running && !again && now() - running.since >= timeoutMs) return false;
-    const { answer, probe: child } = running ?? start(folder);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = await Promise.race([answer.then(() => false), new Promise<boolean>((done) => (timer = setTimeout(() => done(true), timeoutMs)))]);
-    clearTimeout(timer);
-    if (late && folder.disk && asking.get(folder.root)?.probe === child) {
-      asking.delete(folder.root);
-      known.set(folder.root, { answer: "no", until: now() + FOLDER_DISK_SLOW_MS });
-      child.kill();
-    }
-    return isOpen(folder);
-  };
-
-  if (!mac) void options.networkDrives?.().then((drives) => (network = drives), () => {});
-
-  const foldersOf = async (paths: readonly string[]): Promise<Folder[]> => {
-    if (!mac && options.networkDrives) network = await options.networkDrives().catch(() => network);
-    const found = new Map<string, Folder>();
-    for (const path of paths) {
-      const folder = guardedOf(path);
-      if (folder) found.set(folder.root, folder);
-    }
-    return [...found.values()];
-  };
-
   return {
-    closed(path) {
-      const folder = guardedOf(path);
-      return folder !== null && !isOpen(folder);
+    async ask(path) {
+      const root = through(path);
+      if (!root || answered.has(root)) return null;
+      const entry = start(root);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<true>((done) => (timer = setTimeout(() => done(true), Math.max(0, entry.since + timeoutMs - Date.now()))));
+      const waits = await Promise.race([entry.done.then(() => false), late]);
+      clearTimeout(timer);
+      if (!waits) return null;
+      entry.told = true;
+      return basename(root) === "Mobile Documents" ? "iCloud Drive" : basename(root);
     },
-    async ask(paths, why) {
-      const answers = await Promise.all((await foldersOf(paths)).map((folder) => askOne(folder, why)));
-      return answers.every(Boolean);
+    held(path) {
+      const root = at(path);
+      if (!root || answered.has(root)) return false;
+      start(root).told = true;
+      return true;
     },
-    async slow(path) {
-      for (const folder of await foldersOf([path])) {
-        if ((await askOne(folder, "call", true)) || known.get(folder.root)?.answer === "no") continue;
-        return folder.disk ? driveOf(folder.root).name : basename(folder.root) === "Mobile Documents" ? "iCloud Drive" : basename(folder.root);
-      }
-      return null;
+    async answered(path, off) {
+      const root = through(path);
+      if (!root || answered.has(root)) return;
+      const { done } = start(root);
+      while (!off() && asking.has(root)) await Promise.race([done, Bun.sleep(1_000)]);
     },
-    timed: syncSection,
     stop() {
-      for (const { probe: child } of asking.values()) child.kill();
+      for (const { probe } of asking.values()) probe.kill();
       asking.clear();
     },
   };
@@ -233,11 +139,48 @@ function realOr(path: string): string {
   }
 }
 
-/** One entry of the folder read by a child of this same binary: enough for macOS to ask, or for a dead disk to hold. */
+/** One entry of the folder, read by a child. A refused read is an answer too, and a child that can't run asks nothing: both read here, as ever. */
 function probeFolder(root: string): FolderProbe {
-  const child = spawnFolderChild(
-    `const{opendirSync}=require("node:fs");let r="yes";try{const d=opendirSync(${JSON.stringify(root)});d.readSync();d.closeSync()}catch(e){r=e.code==="ENOENT"||e.code==="ENOTDIR"?"gone":"no"}process.stdout.write(r)`,
+  let child: ReturnType<typeof spawnFolderChild>;
+  try {
+    child = spawnFolderChild(`try{const d=require("node:fs").opendirSync(${JSON.stringify(root)});d.readSync();d.closeSync()}catch{}`);
+  } catch {
+    return { answered: Promise.resolve(), kill: () => {} };
+  }
+  return { answered: child.exited, kill: () => child.kill("SIGKILL") };
+}
+
+/**
+ * An agent's tool call that names a path whose folder hasn't answered: refused whole, before anything of it runs or is
+ * saved. Null: go ahead. `replyRoot`: the project folder a reply's relative paths start at when the call names none.
+ */
+export async function unansweredToolCall(body: unknown, replyRoot: (replyTo: string) => string | null): Promise<object | null> {
+  const call = body as { id?: unknown; method?: unknown; params?: { arguments?: Record<string, unknown>; _meta?: Record<string, unknown> } } | null | undefined;
+  if (call?.method !== "tools/call" || call.id === undefined) return null;
+  const args = call.params?.arguments ?? {};
+  const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  const working = text(call.params?._meta?.[INBOX_WORKING_FOLDER_META_KEY]);
+  const project = text(args.project_path);
+  const replyTo = text(args.reply_to);
+  const base = [working, project].find((path) => path && isAbsolute(path)) ?? (replyTo && replyRoot(replyTo));
+  const words = text(args.body) ?? "";
+  const named: [string, unknown][] = [
+    ["project_path", project],
+    ["project_path", base],
+    ...list(args.attachments).map((path, i): [string, unknown] => [`attachments[${i}]`, path]),
+    ["approval", args.approval],
+    ...list(args.key).map((path): [string, unknown] => ["key", path]),
+    ...list(args.archive).map((path): [string, unknown] => ["archive", path]),
+    ...[...inboxMessageShownFileRefsInOrder(words), ...bodyFileLinks(words).map((link) => link.path)].map((path): [string, unknown] => ["body", path]),
+  ];
+  const waits = await Promise.all(
+    named.map(async ([field, value]) => {
+      const path = text(value);
+      const full = path && (isAbsolute(path) ? path : base ? resolve(base, path) : null);
+      return full && (await askFolders([full])) ? folderUnansweredText(field, full) : null;
+    }),
   );
-  const answer = Promise.all([new Response(child.stdout).text(), child.exited]).then(([out]): FolderAnswer => (out === "yes" || out === "gone" || out === "no" ? out : "failed"));
-  return { answer, kill: () => child.kill("SIGKILL") };
+  const refused = waits.find((line) => line !== null);
+  return refused ? { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: `validation_error: ${refused}` }], isError: true } } : null;
 }

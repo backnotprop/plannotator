@@ -19,7 +19,7 @@
  */
 
 import { INBOX_REPO_TTL_MS, type InboxProjectRepo } from "@plannotator/core/inbox-types";
-import { askFolders } from "@plannotator/shared/inbox/folder-guard";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { parseRemoteHost, parseRemoteUrl } from "@plannotator/shared/repo";
 import { runtime } from "./git";
 
@@ -103,7 +103,7 @@ export function createInboxRepoCache(options: {
     if (running >= maxConcurrent) await new Promise<void>((resolve) => waiting.push(resolve));
     else running++;
     try {
-      return (await askFolders([root], "background")) ? await read(root) : null;
+      return await read(root);
     } finally {
       const next = waiting.shift();
       if (next) next();
@@ -114,9 +114,11 @@ export function createInboxRepoCache(options: {
   const refresh = (root: string): Promise<InboxProjectRepo | null> => {
     const inFlight = pending.get(root);
     if (inFlight) return inFlight;
-    const job = limited(root)
-      .catch(() => null)
+    const job = askFolders([root])
+      .then((waits) => (waits ? undefined : limited(root).catch(() => null)))
       .then((read) => {
+        // Its folder hasn't answered: what was known stays.
+        if (read === undefined) return entries.get(root)?.repo ?? null;
         // `origin` stays here: the repository is what windows and links are given.
         const { origin = null, ...rest } = read ?? {};
         const repo = read ? (rest as InboxProjectRepo) : null;

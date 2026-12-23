@@ -11,6 +11,7 @@
  *   stands (`approval`).
  * - `approvalSendLine` / `approvalReadLines`: what the agent reads about it.
  */
+import { folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -106,6 +107,7 @@ export function approvalSendLine(store: InboxStore, messageId: string): string {
 
 /** The approved bytes are not the file's now (a file over 8 MB, or one that cannot be read, is not judged). Synchronous: read_thread's far door answers at once. */
 function changedSinceApproved(file: InboxAttachment, sha256: string): boolean {
+  if (folderHeld(file.path)) return false;
   try {
     if (statSync(file.path).size > APPROVED_HASH_MAX_BYTES) return false;
     return createHash("sha256").update(readFileSync(file.path)).digest("hex") !== sha256;

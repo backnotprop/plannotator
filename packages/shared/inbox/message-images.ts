@@ -36,18 +36,16 @@
  *     the magic bytes (code review's sniffer), never taken from the name.
  */
 
-import { closeSync, constants, fstatSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isDotenvFileName } from "@plannotator/core/annotatable";
-import { askFolders, guardedFs } from "./folder-guard";
+import { askFolders } from "./folder-asks";
 import { inboxOwnSecretRefusal } from "./own-secrets";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS, isReviewImagePath } from "../diff-paths";
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
-
-const { openSync, realpathSync } = guardedFs("pictures");
 
 /** The longest `path` the route takes. */
 export const INBOX_MESSAGE_IMAGE_PATH_MAX = 2048;
@@ -489,12 +487,10 @@ function isOnDisk(path: string): boolean {
   }
 }
 
-/** Every path `locateInboxMessageImage` may look at. */
-export function inboxMessageImagePaths(input: Pick<InboxMessageImageInput, "root" | "base" | "path">): string[] {
-  const { root, base, path: src } = input;
-  if (typeof src !== "string" || src === "" || hasScheme(src)) return [];
-  const starts = base ? [base, root] : [root];
-  return [...starts, ...pathCandidates(src).flatMap((path) => starts.map((start) => resolve(start, path)))];
+/** Whether a folder the picture may be in hasn't answered, asked before `locateInboxMessageImage` looks. */
+export async function inboxMessageImageWaits({ root, base, path }: InboxMessageImageInput): Promise<boolean> {
+  if (typeof path !== "string" || hasScheme(path)) return false;
+  return (await askFolders([root, base, ...pathCandidates(path).map((each) => resolve(base ?? root, each))])) !== null;
 }
 
 /** Rule 4's last part: the bytes read are an image (not an LFS pointer), within the pixel cap. */
@@ -530,7 +526,7 @@ export function readInboxMessageImage(input: InboxMessageImageInput): InboxMessa
  * holds the event loop (inline-images.ts). Never throws.
  */
 export async function readInboxMessageImageAsync(input: InboxMessageImageInput): Promise<InboxMessageImageResult> {
-  await askFolders(inboxMessageImagePaths(input));
+  if (await inboxMessageImageWaits(input)) return failRead(403, "image_unreadable", UNREADABLE);
   const located = locateInboxMessageImage(input);
   if (!located.ok) return located;
   const read = await readImageFileAsync(located.real);
@@ -551,9 +547,9 @@ const HIDDEN_ANYWHERE = "That image is a .env file, or in a hidden folder.";
 export async function readInboxPictureAsync(named: string, refused: (path: string) => boolean): Promise<InboxMessageImageResult> {
   if (!isAbsolute(named) || /[\u0000-\u001f\u007f]/.test(named)) return refuse(400, "validation_error", "path: not a usable image path.");
   if (refused(named)) return refuse(403, "image_hidden", HIDDEN_ANYWHERE);
+  if (await askFolders([named])) return failRead(403, "image_unreadable", UNREADABLE);
   let real: string;
   try {
-    await askFolders([named]);
     real = realpathSync(named);
   } catch (error) {
     if (isPermissionError(error)) return failRead(403, "image_unreadable", UNREADABLE);

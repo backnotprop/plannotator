@@ -12,16 +12,14 @@
  * Only a message that is the question alone is held back: one with more to say is posted as always.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { asksToShip, lookApproved, sameQuestion, touchesScreen } from "@plannotator/core/inbox-asked-before";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import type { InboxQuestion } from "@plannotator/core/inbox-types";
 import type { InboxThreadPull } from "@plannotator/core/inbox-types";
-import { askFolders, guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { RefRunner } from "./ref-cards";
-
-const { readFileSync } = guardedFs("asked-before");
 
 export interface AskedBefore {
   text: string;
@@ -99,7 +97,6 @@ export async function askedBefore(deps: AskedBeforeDeps, threadId: string | null
     return pictured && q.state === "sent" && !!q.picked_at && lookApproved(q.answer, labels((c) => c.recommended), labels((c) => !!c.image));
   });
   if (!approvedLook) return null;
-  await askFolders([...body.matchAll(PICTURE)].map((m) => resolve(base, m[1]!)));
   const shown = pictureHashes(body, base);
   if (shown === null) return null;
   const approved = new Set([...(approvedLook.message.inline_images ?? []), ...(approvedLook.message.attachments ?? [])].map((a) => a.sent_sha256));

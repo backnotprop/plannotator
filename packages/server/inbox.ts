@@ -55,7 +55,10 @@ import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-lis
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { freemem, homedir, totalmem } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { addFolderGate, folderHeld } from "@plannotator/shared/inbox/folder-asks";
+import { createInboxFolderGate, unansweredToolCall } from "./inbox-folder-gate";
+import { inboxMcpToolLabel } from "./inbox-mcp-tool-names";
 import { timingSafeEqual } from "node:crypto";
 import { type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { inboxSidebarOff, inboxSidebarState, saveInboxSidebar } from "./inbox-sidebar-save";
@@ -202,9 +205,6 @@ import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
 import { firstThreadWindow } from "./inbox-thread-window";
-import { createInboxFolderGate } from "./inbox-folder-gate";
-import { createDriveList } from "./inbox-drives";
-import { inboxMcpToolLabel } from "./inbox-mcp-tool-names";
 import { inboxTimerStats, nameTimedRoute, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { compareRanked } from "@plannotator/shared/inbox/priority";
@@ -347,7 +347,6 @@ import { createCodexAccounts } from "./inbox-codex-accounts";
 import { INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
-import { addFolderGuard, folderClosed } from "@plannotator/shared/inbox/folder-guard";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore, noteInboxRequest } from "./inbox-image-copies";
 import { startInboxCompaction } from "./inbox-compact";
@@ -822,8 +821,8 @@ export interface InboxServerOptions {
    */
   binaryPath?: string | null;
   healthTickMs?: number;
-  /** The folders that can ask or hang (inbox-folder-gate.ts), and the read a child does (tests stand in for macOS). */
-  folderGate?: Partial<Pick<Parameters<typeof createInboxFolderGate>[0], "home" | "platform" | "probe" | "timeoutMs">>;
+  /** The folders macOS asks about, and the child that asks (tests stand in for macOS). */
+  folderGate?: Partial<Pick<Parameters<typeof createInboxFolderGate>[0], "home" | "probe" | "timeoutMs">>;
   /** Called after the stop route was used, once the server has stopped. */
   onStopRequested?: () => void;
   /**
@@ -2539,19 +2538,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     cachedFile: (pull, path) => pulls.cachedFile(pull, path),
   };
 
-  const mounted = createDriveList({ platform: process.platform });
-  const folderGate = createInboxFolderGate({
-    home: process.env.PLANNOTATOR_TEST_SANDBOX ? join(dataDir, "agents-home") : homedir(),
-    dataDir,
-    networkDrives: async () => (await mounted.list()).filter((drive) => drive.network).map((drive) => drive.path),
-    ...options.folderGate,
-    // Read as null while the folder was closed, and kept as that for a while.
-    onOpened: (root) => {
-      const inside = store.allProjects().filter((project) => project.root === root || project.root.startsWith(`${root}/`));
-      for (const project of inside) void repos.refresh(project.root).then(learnGitlabRemote);
-    },
-  });
-  const releaseFolderGate = addFolderGuard(folderGate);
+  const folderGate =
+    process.platform === "darwin" || options.folderGate
+      ? createInboxFolderGate({
+          home: process.env.PLANNOTATOR_TEST_SANDBOX ? join(dataDir, "agents-home") : homedir(),
+          ...options.folderGate,
+          onAnswered: (root) => {
+            for (const project of store.allProjects()) if (project.root === root || project.root.startsWith(`${root}/`)) void repos.refresh(project.root).then(learnGitlabRemote);
+            // The open threads read their files again: they were shown as sent meanwhile.
+            for (const listener of artifactPinListeners) listener();
+          },
+        })
+      : null;
+  const removeFolderGate = folderGate && addFolderGate(folderGate);
+  // Asked once now, in the background: later calls and reads find them answered.
+  for (const project of store.allProjects()) folderHeld(project.root);
   // Where a path an agent named files its messages: its repository (a linked
   // worktree folds into its main repository's project) or the folder, cached
   // per folder (packages/server/inbox-project-root.ts). One cache for sends
@@ -2562,13 +2563,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // The projects a guess (git past its time limit) may file into (inbox-project-root.ts `guessableProjects`).
   const repositoryProjects = () => guessableProjects(store.allProjects(), projectRoots.home);
-  /** A folder a session's poll names. One that hasn't been opened since the start is told by the projects already known, unread. */
-  const namedProjectRoot = (path: string) =>
-    projectRoots.resolveNamed(path).catch((error) => {
-      const held = folderClosed(path) ? (store.projectByRoot(resolvePath(path)) ?? nearestProjectHolding(repositoryProjects(), resolvePath(path))) : null;
-      if (!held) throw error;
-      return { root: held.root, name: held.name, folder: path, worktree: null, settled: false };
-    });
   // Images messages show that have no captured file yet: copied in the background after a read of their thread (inbox-message-images.ts).
   const imageCapture = createInboxImageCapture(store);
   const projectLocks = new Map<string, Promise<InboxProject>>();
@@ -6777,7 +6771,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     serverSession,
     // The root, and the linked worktree a session works in (the To list tells two alike sessions apart by it).
-    resolveRoot: namedProjectRoot,
+    resolveRoot: (path) =>
+      projectRoots.resolveNamed(path).catch((error) => {
+        const known = folderHeld(path) ? (store.projectByRoot(path) ?? nearestProjectHolding(repositoryProjects(), path)) : null;
+        if (!known) throw error;
+        return { root: known.root, worktree: null };
+      }),
     outdatedOf: (host, plugin, folder) => {
       if (host === "claude-code") return claudeVerdicts.get({ loaded: plugin, folder });
       if (host === "pi") return piSessionOutdated(plugin, version, { pinned: piPinned() });
@@ -7539,9 +7538,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     dataDir,
     serverSession,
+    folderGate,
     // The sandbox's own home: Trust folder writes to `<home>/.claude.json`, so a test never reaches the real one.
     homeDir: process.env.PLANNOTATOR_TEST_SANDBOX ? join(dataDir, "agents-home") : homedir(),
-    folderGate,
     platform: process.platform,
     // A sandboxed test Inbox finds agents only on the PATH its test names (PLANNOTATOR_TEST_LAUNCH_PATH: the fakes), never the person's.
     loginEnv,
@@ -9884,7 +9883,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const began = Date.now();
         debugLog?.note("mcp_start", { tool });
         try {
-          return await syncSection(`mcp:${tool}`, () => handler.fetch(call));
+          const refused = await unansweredToolCall(body, (id) => store.project(store.message(id)?.project_id ?? "")?.root ?? null);
+          return refused ? json(refused) : await syncSection(`mcp:${tool}`, () => handler.fetch(call));
         } finally {
           debugLog?.note("mcp_end", { tool, ms: Date.now() - began });
         }
@@ -9950,7 +9950,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const asked = (await req.json().catch(() => null)) as { folder?: unknown; command?: unknown } | null;
         if (typeof asked?.folder !== "string" || !isAbsolute(asked.folder) || typeof asked.command !== "string") return json({ covered: false });
-        const named = await namedProjectRoot(asked.folder).catch(() => null);
+        const named = await projectRoots.resolveNamed(asked.folder).catch(() => null);
         const repo = named ? (store.projectByRoot(named.root)?.name ?? null) : null;
         return json({ covered: !!repo && permissionCovered(asked.command, repo, rememberedLines()) });
       }
@@ -12542,11 +12542,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             { id: project.id, root: project.root },
             { ...pictureSources(rowsState().rows ?? [], url.searchParams), repo: () => repos.get(project.root) ?? repos.refresh(project.root) },
           );
-          if (!picture) return new Response(null, { status: 204, headers: { "cache-control": "private, max-age=300" } });
+          if (!picture) return new Response(null, { status: 204, headers: { "cache-control": folderHeld(project.root) ? "no-store" : "private, max-age=300" } });
           return new Response(picture.body, {
             headers: {
               "content-type": picture.type,
-              "cache-control": "private, max-age=3600",
+              "cache-control": folderHeld(project.root) ? "no-store" : "private, max-age=3600",
               "x-content-type-options": "nosniff",
               // An SVG opened as a page runs nothing, and downloads instead of showing (an <img> ignores both).
               "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
@@ -13546,8 +13546,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     clearTimeout(lazyAssetWarm);
     clearTimeout(usagePrepare);
     stopImageCopies();
-    folderGate.stop();
-    releaseFolderGate();
+    folderGate?.stop();
+    removeFolderGate?.();
     stopCompaction();
     stopLoopWatch?.();
     releasePerfPhases?.();

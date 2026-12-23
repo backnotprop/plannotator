@@ -35,15 +35,13 @@ const server = await startInboxServer({
   binaryPath: null,
   folderGate: {
     home,
-    platform: "darwin",
     timeoutMs: 500,
     probe: () => {
       let stopped = false;
-      const answer = (async () => {
+      const answered = (async () => {
         while (!stopped && real.existsSync(hold)) await Bun.sleep(20);
-        return stopped ? ("no" as const) : ("yes" as const);
       })();
-      return { answer, kill: () => void (stopped = true) };
+      return { answered, kill: () => void (stopped = true) };
     },
   },
 });

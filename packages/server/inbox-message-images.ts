@@ -33,8 +33,8 @@ import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
  */
 export const isCloudContent = (message: InboxMessage): boolean => isInboxCloudAuthor(message.author) || isInboxAssistantRelay(message);
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
-import { askFolders } from "@plannotator/shared/inbox/folder-guard";
-import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageImagePaths, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
+import { folderHeld } from "@plannotator/shared/inbox/folder-asks";
+import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
 import { inboxPersonTypedText } from "@plannotator/shared/inbox/person-pictures";
 import { openInboxMessageMedia } from "@plannotator/shared/inbox/message-media";
@@ -94,7 +94,7 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const image = src ? message.inline_images?.find((each) => each.ref === src) : undefined;
   const kept = image ? storedCopyResponse(req, url, store.dir, image, !inboxPictureFromUpload(store.dir, image)) : null;
   if (kept) return kept;
-  const fromContent = src ? await messagePictureFromContent(store.dir, message, src) : null;
+  const fromContent = image && folderHeld(image.path) ? await capturedPicture(store.dir, image) : src ? await messagePictureFromContent(store.dir, message, src) : null;
   if (fromContent) return inboxImageResponse(req, fromContent, url, store.dir);
 
   const input = {
@@ -442,13 +442,6 @@ export function createInboxImageCapture(
           if (!project) break;
           const latest = store.message(message.id);
           if (!latest || stopped) break;
-          const places = { root: project.root, base: latest.base_path ?? null };
-          const readable: string[] = [];
-          for (const ref of group) {
-            if (await askFolders(inboxMessageImagePaths({ ...places, path: ref }), "background")) readable.push(ref);
-            else tried(message.id, ref, "folder_closed", began);
-          }
-          if (readable.length === 0) continue;
           const captured = await capture(store.dir, {
             body: inboxMessagePictureBody(latest),
             root: project.root,
@@ -456,7 +449,7 @@ export function createInboxImageCapture(
             anywhere: latest.author.kind === "agent",
             sentAt: latest.created_at,
             capturedOnOpenAt: new Date().toISOString(),
-            refs: readable,
+            refs: group,
             max: MESSAGE_BATCH,
             stage: true,
             attached: latest.attachments,

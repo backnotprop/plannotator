@@ -42,6 +42,7 @@
  */
 
 import { inboxFileTrashState, inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { commandByOf } from "./inbox-command-by";
 import { isWindowRequest } from "./inbox-cross-site";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -694,6 +695,12 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   return async function handle(req: Request, path: string, via: "local" | "tailnet"): Promise<Response | null> {
     if (path === INBOX_OPEN_IN_CODE_PATH) return codeRoute(req);
     // A file a message names: read only, and attached when commented on.
+    if (path === INBOX_OPEN_IN_VIEW_PATH || path === INBOX_OPEN_IN_RAW_PATH || path === INBOX_OPEN_IN_FILE_PATH) {
+      const params = new URL(req.url).searchParams;
+      const sender = store.message(params.get("message") ?? "");
+      const waits = await askFolders([params.get("path"), sender?.base_path, sender && store.project(sender.project_id)?.root]);
+      if (waits) return json({ error: `${waits} isn't responding.`, code: "folder_slow" }, 504);
+    }
     if (path === INBOX_OPEN_IN_VIEW_PATH) return viewRoute(req);
     if (path === INBOX_OPEN_IN_RAW_PATH) return rawRoute(req);
     if (path === INBOX_OPEN_IN_ATTACH_PATH) return attachRoute(req);

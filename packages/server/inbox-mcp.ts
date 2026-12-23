@@ -12,6 +12,7 @@
  */
 
 import type { CoordinatorStandIn, StandInForgotten } from "./inbox-coordinator-stand-in";
+import { realpathSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
@@ -35,7 +36,6 @@ import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NA
 import { INBOX_LOOK_WORDS, readInboxLook } from "@plannotator/core/inbox-looks";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
 import { inboxBodyWithStyle, INBOX_BODY_GUIDE, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY, inboxStopNoticeReply, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_PEEK_META_KEY, INBOX_REPLY_TO_CHECK, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_SUBAGENT_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
-import { askFolders, guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
 import { inboxMcpInstructions, inboxMcpTierOf, type InboxMcpClient, type InboxMcpReminder } from "./inbox-mcp-instructions";
 import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-antigravity-link";
@@ -726,8 +726,6 @@ export type AgentSendInput = {
   agent_machine?: { id: string; name: string | null };
 };
 
-const { realpathSync } = guardedFs("send");
-
 /** The project a send lands in: reply_to's, else the one at project_path. */
 export async function sendProject(
   context: InboxMcpContext,
@@ -815,7 +813,6 @@ async function sendBasePath(context: InboxMcpContext, projectPath: string | unde
   if (!projectPath || !isAbsolute(projectPath)) return null;
   let real: string;
   try {
-    await askFolders([projectPath]);
     real = realpathSync(projectPath);
   } catch {
     return null;

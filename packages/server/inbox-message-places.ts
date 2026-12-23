@@ -6,16 +6,13 @@
  * load inbox-guides.ts under Node. Keep this module's imports to node:, core and small shared modules
  * (tests/inbox-send-node-imports.test.ts holds that).
  */
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { inboxAttachmentNameRefusal } from "@plannotator/core/inbox-types";
 import { isShapeProjectPath } from "@plannotator/core/shape";
 import type { InboxProjectFilePlace } from "@plannotator/shared/inbox/attachments";
-import { guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import { isLinkedWorktree } from "@plannotator/shared/linked-worktree";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-
-const { realpathSync } = guardedFs("message-places");
 
 /**
  * The checkout a folder lies in: the nearest folder up with a `.git`, from a folder that may be gone (a branch switch

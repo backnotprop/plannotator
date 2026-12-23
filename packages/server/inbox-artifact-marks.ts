@@ -16,6 +16,7 @@ import { inboxSentPathOf, type InboxArtifactMarkBook, type InboxMarkCaller } fro
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_SEND_HOLD_MS } from "@plannotator/shared/inbox/attachments";
 import { commandByOf } from "./inbox-command-by";
+import { askFolders, folderUnansweredText } from "@plannotator/shared/inbox/folder-asks";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 
 export const INBOX_ARTIFACT_MARKS_PATH = "/api/inbox/artifact-marks";
@@ -73,7 +74,9 @@ export function createInboxArtifactMarks(options: {
     if (typeof body.thread_id !== "string") throw new InboxError("validation_error", "thread_id: the thread's id (msg_).", { field: "thread_id" });
     // A command's list (`plannotator inbox artifacts key|archive|unarchive`): paths as sent, or att_ ids.
     if (Array.isArray(body.files)) {
-      const files = body.files.filter((f): f is string => typeof f === "string").map((f) => inboxSentPathOf(f, null));
+      const typed = body.files.filter((f): f is string => typeof f === "string");
+      for (const file of typed) if (await askFolders([file])) throw new InboxError("validation_error", folderUnansweredText("files", file), { field: "files" });
+      const files = typed.map((f) => inboxSentPathOf(f, null));
       const archived = flag(body, "archived");
       if (body.key_list === true) {
         if (caller.kind !== "agent") throw new InboxError("not_allowed", "Key artifacts are set by the agent that sent them.");
