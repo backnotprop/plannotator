@@ -106,6 +106,13 @@ describe('Bun /api/pr-action submission contract', () => {
           expect(response.status).toBe(403);
           expect(await response.json()).toMatchObject({ code: 'agent_only' });
         }
+        // A tab of an earlier session still gets its reload prompt.
+        const stale = await fetch(`${url}/api/pr-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'comment', body: '', fileComments: [], serverSession: 'earlier' }),
+        });
+        expect(stale.status).toBe(409);
         expect(submitted).toBe(0);
         expect(await (await fetch(`${url}/api/diff`)).json()).toMatchObject({ agentOnly: true, prMetadata: { iid: 7 } });
       },

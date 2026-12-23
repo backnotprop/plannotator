@@ -4525,7 +4525,6 @@ export async function startReviewServer(
             if (!isPRMode || !prMetadata) {
               return Response.json({ error: "Not in PR mode" }, { status: 400 });
             }
-            if (options.agentOnly) return Response.json(AGENT_ONLY_REFUSAL, { status: 403 });
             try {
               const body = (await req.json()) as {
                 action: unknown;
@@ -4539,6 +4538,7 @@ export async function startReviewServer(
               if (checkServerSession(body, serverSession) === "mismatch") {
                 return Response.json(serverSessionMismatchBody(), { status: 409 });
               }
+              if (options.agentOnly) return Response.json(AGENT_ONLY_REFUSAL, { status: 403 });
               const action = parsePRReviewAction(body.action);
               if (!action) {
                 return Response.json(

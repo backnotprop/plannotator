@@ -3576,16 +3576,16 @@ export async function startReviewServer(options: {
 				json(res, { error: "Not in PR mode" }, 400);
 				return;
 			}
-			if (options.agentOnly) {
-				json(res, AGENT_ONLY_REFUSAL, 403);
-				return;
-			}
 			try {
 				const body = await parseBody(req);
 				// Stale-tab guard: a tab of an earlier session on this port must
 				// not post a review to the platform as if it were this one's.
 				if (checkServerSession(body, serverSession) === "mismatch") {
 					json(res, serverSessionMismatchBody(), 409);
+					return;
+				}
+				if (options.agentOnly) {
+					json(res, AGENT_ONLY_REFUSAL, 403);
 					return;
 				}
 				const action = parsePRReviewAction(body.action);

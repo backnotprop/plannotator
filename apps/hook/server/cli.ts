@@ -1215,7 +1215,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "  --local       For PR review, prepare a local checkout for full file access (default)",
     "  --no-local    For PR review, skip the local checkout (diff only)",
     "  --agent-only  For PR review, send the review back to you only: the page offers no",
-    "                way to post it to the pull request, and the server refuses to",
+    "                way to post it to the pull request, and the server refuses to post it",
     "  --patch-file  Display a static unified diff from a file, or use - for stdin",
     "  --no-git-remote-check",
     "                Never contact the git remote this session: no ls-remote for the",
