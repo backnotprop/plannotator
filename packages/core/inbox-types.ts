@@ -2161,6 +2161,8 @@ export interface InboxRun {
   turn_error?: true;
   /** With `turn_error`: the turn stopped on a usage limit of this agent's plan, on the thread's machine, so a banked reset helps. Additive. */
   usage_limit?: "codex" | "claude-code";
+  /** In place of `usage_limit`: the limit is the login's on boat. A window from before it never names an account of its computer's. */
+  usage_limit_boat?: true;
   /** `failed` with nothing the Inbox can start again (an agent T3 Code runs, that never reached the Inbox): no Try again. */
   no_retry?: true;
   /** `stopped` in the background: a reply waits, as the Inbox just started and its old process may still run. Rex's is `rex.held`. Additive. */
@@ -2887,6 +2889,8 @@ export interface InboxPlanLimit {
   plan: "codex" | "claude";
   /** `InboxAccount.login`. Null: not known. */
   login: string | null;
+  /** The login's on boat, not one of this computer's. */
+  boat?: true;
   window: "five_hour" | "week" | "other" | null;
   /** It limits one model family alone. Absent: every model. */
   model?: string;

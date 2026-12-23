@@ -7,6 +7,7 @@ import type { PlanReading } from "./inbox-plan-limits";
 import type { LaunchTurnError } from "./inbox-launch-host";
 
 type Host = InboxLimitPause["host"];
+const BOAT_SLACK_MS = 30_000;
 export interface LimitReading {
   at: number;
   login?: string;
@@ -55,13 +56,14 @@ export function claudeRoom(account: InboxAccount | undefined, at: number): Limit
 export function limitRow(launch: InboxLaunchRecord, now: number): InboxPlanLimit | undefined {
   const pause = launch.limit_pause;
   const plan = launch.agent === "codex" ? "codex" : "claude";
+  const boat = launch.boat ? { boat: true as const } : {};
   if (launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at) return;
   if (pause) {
     if (pause.phase === "cancelled") return;
-    return { state: "waiting", used_percent: null, model: pause.model, plan, login: pause.login ?? null, window: pause.window ?? null, back_at: pause.resets_at, at: pause.since, wave: pause.wave };
+    return { state: "waiting", used_percent: null, model: pause.model, plan, login: pause.login ?? null, ...boat, window: pause.window ?? null, back_at: pause.resets_at, at: pause.since, wave: pause.wave };
   }
   const done = launch.limit_resumed;
-  if (done && now - Date.parse(done.at) < 86_400_000) return { state: "went_on", used_percent: null, plan, login: done.login, window: null, back_at: null, at: done.at, wave: done.wave, by: done.by };
+  if (done && now - Date.parse(done.at) < 86_400_000) return { state: "went_on", used_percent: null, plan, login: done.login, ...boat, window: null, back_at: null, at: done.at, wave: done.wave, by: done.by };
 }
 
 /** Match only messages delivered to this session for this turn, including coordinator starts and tells.
@@ -96,7 +98,9 @@ export function createLimitWaits(deps: {
   const resetAt = new Map<Host, number>();
   const due = new Map<Host, number>();
   const pending = new Set<Host>();
-  const waves = new Map<Host, string>();
+  /** An agent on boat has that login, not this computer's: it waits for its own time, apart from the ones here. */
+  const groupOf = (launch: InboxLaunchRecord, host: Host) => (launch.boat ? "boat" : host);
+  const waves = new Map<Host | "boat", string>();
   let next = 0;
   const save = (root: InboxMessage, pause: InboxLimitPause | null, resumed?: InboxLaunchRecord["limit_resumed"]) => {
     store.settleLaunch(root.id, { limit_pause: pause, resumed });
@@ -111,14 +115,14 @@ export function createLimitWaits(deps: {
   function pause(root: InboxMessage, session: string, error: LaunchTurnError): boolean {
     const launch = root.launch!;
     const host = launch.agent;
-    if (!error.limit || !error.item || !error.key || (host !== "claude-code" && host !== "codex") || launch.boat || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || root.resolved_at || root.id !== root.thread_id) return false;
+    if (!error.limit || !error.item || !error.key || (host !== "claude-code" && (host !== "codex" || launch.boat)) || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || root.resolved_at || root.id !== root.thread_id) return false;
     const id = launch.id + "/" + error.key;
     if (launch.limit_pause?.id === id) return !launch.limit_pause.manual;
     if (launch.limit_resumed?.id === id) return true;
     const pending = launch.limit_pause;
     // A host can take the retry and hit a second limit before the next sweep.
     // Replace the wait only when the entire batch has actually been taken again.
-    if (pending?.phase === "sending" && (!pending.items.some(item => item.id === error.item) || pending.items.some(item => {
+    if (pending?.phase === "sending" && ((!launch.boat && !pending.items.some(item => item.id === error.item)) || pending.items.some(item => {
       const delivery = store.message(item.id)?.delivery;
       return delivery?.session !== session || delivery.at === item.at;
     }))) return false;
@@ -127,13 +131,14 @@ export function createLimitWaits(deps: {
     if (items.some(i => Date.parse(i.at) > error.at + 1000)) return false;
     const model = host === "claude-code" ? /\b(opus|sonnet|haiku|fable)\b/i.exec(error.text)?.[1]?.toLowerCase() : undefined;
     // A new refusal invalidates any earlier evidence of room.
-    readings.delete(host);
+    if (!launch.boat) readings.delete(host);
     const prior = launch.limit_resumed;
     // Only an immediate refusal of the retry counts. A long turn can exhaust a new window.
     const quick = error.at - Date.parse(items.at(-1)!.at) <= 60_000;
     const retries = !quick ? 0 : pending?.phase === "sending" ? (pending.retries ?? 0) + 1 : prior?.item === error.item ? prior.retries ?? 1 : 0;
-    const manual = retries >= 2;
-    const resets_at = host === "claude-code" ? claudeLimitClock(error.text, error.at) : null;
+    const resets_at = error.resets_at !== undefined ? error.resets_at : host === "claude-code" ? claudeLimitClock(error.text, error.at) : null;
+    // On boat Try again is how a changed login is taken up: early presses don't cost the return at a time that is known.
+    const manual = retries >= 2 && !(launch.boat && Date.parse(resets_at ?? "") > error.at + 60_000);
     save(root, { id, host, session, items, retries, manual, phase: manual ? "cancelled" : "waiting", model, since: new Date(error.at).toISOString(), resets_at });
     return !manual;
   }
@@ -154,18 +159,18 @@ export function createLimitWaits(deps: {
 
   let recovering = true;
   function sweep(roots: readonly InboxMessage[], launches: readonly InboxMessage[], force = false) {
-    const active = new Set<Host>();
+    const active = new Set<Host | "boat">();
     // A restart between two deliveries must not split the group, even when delivery
     // one has already been acknowledged and no launch is still in the sending phase.
     if (recovering && !force) for (const root of roots) {
       const wait = root.launch!.limit_pause;
-      if (!wait || wait.phase !== "waiting" || waves.has(wait.host)) continue;
+      if (!wait || wait.phase !== "waiting" || waves.has(groupOf(root.launch!, wait.host))) continue;
       let last = Date.parse(wait.since);
       for (const launch of launches) {
         const done = launch.launch?.limit_resumed;
-        if (!done || done.host !== wait.host || done.login !== (wait.login ?? null) || Date.parse(done.at) < last) continue;
+        if (!done || done.host !== wait.host || !launch.launch!.boat !== !root.launch!.boat || done.login !== (wait.login ?? null) || Date.parse(done.at) < last) continue;
         last = Date.parse(done.at);
-        waves.set(wait.host, done.wave);
+        waves.set(groupOf(root.launch!, wait.host), done.wave);
         next = Math.max(next, last + 1500);
       }
     }
@@ -174,7 +179,7 @@ export function createLimitWaits(deps: {
     for (const root of roots) {
       const previous = root.launch!.limit_pause;
       if (!previous?.wave || !previous.sent_at || previous.phase !== "sending") continue;
-      waves.set(previous.host, previous.wave);
+      waves.set(groupOf(root.launch!, previous.host), previous.wave);
       next = Math.max(next, Date.parse(previous.sent_at) + 1500);
     }
     for (const root of roots) {
@@ -186,7 +191,8 @@ export function createLimitWaits(deps: {
         save(root, { ...wait, phase: "cancelled" });
         continue;
       }
-      active.add(host);
+      const group = groupOf(launch, host);
+      active.add(group);
       if (wait.phase === "sending") {
         // A crash between claiming a batch and requeueing its last item: finish just the untouched items.
         const remaining = items.filter(i => store.message(i.id)?.delivery?.at === i.at);
@@ -210,17 +216,19 @@ export function createLimitWaits(deps: {
         cancel(root, true);
         continue;
       }
+      // On boat a little after it: the clocks there differ, and nothing read here would say that there is room.
+      const elapsed = Number.isFinite(back) && now() >= (launch.boat ? Math.max(back, Date.parse(wait.since)) + BOAT_SLACK_MS : back);
+      if (launch.boat && !force && !elapsed) continue;
       if (back > now() && back < (due.get(host) ?? 0)) due.set(host, back);
-      if (!force) refresh(host, back);
-      const cached = readings.get(host);
-      const signal = deps.latest?.(host, wait.login);
+      if (!force && !launch.boat) refresh(host, back);
+      const cached = launch.boat ? undefined : readings.get(host);
+      const signal = launch.boat ? null : deps.latest?.(host, wait.login);
       const latestRead = signal && (!cached || signal.at > cached.at) ? signal : cached;
-      const elapsed = Number.isFinite(back) && now() >= back;
       if (!force && latestRead?.login && wait.login && wait.login !== latestRead.login) continue;
       // A known end is a wake in its own right, especially Claude with the accounts switch off.
       // A newer reading showing another full window always wins over that timer.
       const timed = elapsed && (!latestRead || latestRead.at < back);
-      const pressed = resetAt.get(host) ?? 0;
+      const pressed = launch.boat ? 0 : (resetAt.get(host) ?? 0);
       const confirmed = pressed > Date.parse(wait.since);
       const receiptOnly = confirmed && (!latestRead || latestRead.at < pressed || (latestRead.reset && !latestRead.windows.length));
       if (!force && !timed && !receiptOnly) {
@@ -247,8 +255,8 @@ export function createLimitWaits(deps: {
       // Interactive Claude owns its continuation. Do not requeue its prompt behind its back.
       if ((host === "claude-code" && inboxLaunchInRex(launch) && !(force && elapsed)) || deps.blocked(root)) continue;
       // Persist the claim first. Stop, a simultaneous clock tick and two reset answers cannot queue it twice.
-      const wave = waves.get(host) ?? randomUUID();
-      waves.set(host, wave);
+      const wave = waves.get(group) ?? randomUUID();
+      waves.set(group, wave);
       next = now() + 1500;
       const sending: InboxLimitPause = { ...wait, login: latestRead?.login ?? wait.login, phase: "sending", wave, sent_at: new Date(now()).toISOString(), by: !timed && confirmed ? "reset" : elapsed ? "time" : "unknown" };
       save(root, sending);
@@ -256,6 +264,7 @@ export function createLimitWaits(deps: {
       deps.wake();
     }
     if (force) return;
+    if (!active.has("boat")) waves.delete("boat");
     for (const host of ["codex", "claude-code"] as const) if (!active.has(host)) {
       waves.delete(host);
       resetAt.delete(host);
