@@ -1,6 +1,6 @@
 /** When this process may read a folder macOS asks about, or one on another disk (inbox-folder-gate.ts). */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInboxFolderGate, FOLDER_DISK_KEEP_MS, type FolderAnswer } from "./inbox-folder-gate";
@@ -92,5 +92,7 @@ test("the real child opens a folder that is there, and refuses one that can't be
   expect(gate.closed(documents)).toBe(false);
   const locked = join(home, "Downloads");
   mkdirSync(locked, { mode: 0o000 });
-  expect(await gate.ask([locked], "call")).toBe(process.getuid?.() === 0);
+  const opened = await gate.ask([locked], "call");
+  chmodSync(locked, 0o700);
+  expect(opened).toBe(process.getuid?.() === 0);
 });
