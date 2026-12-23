@@ -25,6 +25,15 @@ irm https://plannotator.ai/install.ps1 | iex
 Codex hooks on native Windows are experimental. The Windows installer does not enable them automatically; it prints
 the manual setup steps (`[features] hooks = true` plus the `Stop` hook) for users who want to try them.
 
+**Codex plugin:** the plugin adds the skills only and needs the `plannotator` command installed first with the installer above, which also sets up plan review for Codex.
+
+```bash
+codex plugin marketplace add backnotprop/plannotator
+codex plugin add plannotator@plannotator
+```
+
+From a local checkout, pass its path to `codex plugin marketplace add` instead.
+
 ## Enable Codex hooks
 
 The installer handles this automatically on macOS, Linux, and WSL. If you are setting it up manually, Codex hooks
