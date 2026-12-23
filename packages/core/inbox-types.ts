@@ -5418,6 +5418,8 @@ export interface InboxAgentsGroup {
   total: number;
   /** How many of `total` ended today (each `ended`). */
   ended_today: number;
+  /** A linked machine's, on the merged view: another number once its live sessions may have moved. Additive. */
+  sessions_rev?: number;
   /**
    * A linked machine's faces and given names for its agents, as kept there (`inbox/agent-faces.json`; approval
    * "inbox-linked-marks"): in that machine's group on the merged view, and in its own group when a linked machine reads

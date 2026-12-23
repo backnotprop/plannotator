@@ -8,6 +8,7 @@
  * - the dialog's picture is no larger than the card's, or a caption stops bringing its picture up;
  * - focus does not come back to Enlarge, or Tab leaves the dialog;
  * - an answer made in another window while the dialog is open leaves it showing an open card;
+ * - a question replaced while enlarged leaves focus nowhere on Close; a file's question has no Enlarge, or its pick is lost;
  * - on a phone the picture is not on top of the choices, or the sheet is not the whole screen.
  *
  * Build the binary first (see inbox.spec.ts), then
@@ -152,7 +153,7 @@ async function open(browser: Browser, width: number, height: number, id = thread
 test('the card grows into the dialog: the picture large, a pick and a note there are the card\'s, through a reload', async ({ browser }) => {
   const page = await open(browser, 1900, 1100);
   try {
-    await expect(enlarge(page)).toHaveText('Enlarge');
+    await expect(enlarge(page)).toHaveAccessibleName('Enlarge');
     await card(page).scrollIntoViewIfNeeded();
     await shot(page, 'p1-card');
     if (shots) {
@@ -459,6 +460,59 @@ test('a question answered and sent from another window while the dialog is open:
   } finally {
     await page.context().close();
     await other.context().close();
+  }
+});
+
+test('a question replaced while it is enlarged: Close puts focus on the new card; withdrawn, on the old one', async ({ browser }) => {
+  const ask = (prompt: string) => [':::question', prompt, '', '- [ ] Monday', '- [ ] Friday', ':::'].join('\n');
+  const sent = await claude.send({ project_path: project, subject: 'Harbor 2.4: the day', thread: 'enlarge-replaced', body: ask('Which day does Harbor 2.4 go out?') });
+  const page = await open(browser, 1900, 1100, sent.thread_id as string);
+  try {
+    await enlarge(page).click();
+    await expect(dialog(page)).toBeVisible();
+    const next = await claude.send({ project_path: project, thread: 'enlarge-replaced', body: ask('Which day does Harbor 2.4 go out, now the crane is booked?'), supersedes: [sent.message_id as string] });
+    await expect(dialog(page)).toContainText('Replaced', { timeout: 20_000 });
+    await expect(card(page)).toContainText('now the crane is booked');
+    await dialog(page).locator('[data-question-enlarged-close]').click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(enlarge(page)).toBeFocused();
+    await enlarge(page).click();
+    await expect(dialog(page)).toBeVisible();
+    await claude.send({ project_path: project, thread: 'enlarge-replaced', body: 'The crane firm picked the day.', supersedes: [next.message_id as string] });
+    await expect(dialog(page)).toContainText('No longer applies', { timeout: 20_000 });
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(page.locator('section.ib-pane fieldset[data-question-state="superseded"]').last()).toBeFocused();
+  } finally {
+    await page.context().close();
+  }
+});
+
+test('a question inside an attached file enlarges: a pick there is the file card\'s, and focus comes back', async ({ browser }) => {
+  writeFileSync(join(project, 'rollout.md'), ['---', 'questions: ask', '---', '# Rollout', '', 'Harbor goes first, then fern-api.', '', ':::question', 'Who watches the first hour?', '', '- [ ] Bob Tully', '- [ ] Charlie Dunn', '', 'Recommended: Bob Tully', ':::', '', ':::question', 'Keep the old header for a week?', '', '- [ ] Keep it', '- [ ] Drop it', ':::', ''].join('\n'));
+  const sent = await claude.send({ project_path: project, subject: 'The rollout plan', thread: 'enlarge-file', body: 'The plan is in [rollout.md](rollout.md).', attachments: ['rollout.md'] });
+  const context = await browser.newContext({ viewport: { width: 1900, height: 1100 }, colorScheme: 'dark', deviceScaleFactor: shots ? 2 : 1 });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${sent.thread_id}`);
+    await page.locator('section.ib-pane').getByText('rollout.md').first().click();
+    const inFile = page.locator('.ib-docscroll fieldset.question-block', { hasText: 'Who watches the first hour?' });
+    await expect(inFile).toBeVisible({ timeout: 30_000 });
+    await shot(page, 'p13-file-card');
+    await inFile.locator('[data-question-enlarge]').click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page).locator('fieldset')).toHaveCount(1);
+    await expect(dialog(page).locator('[data-question-enlarge]')).toHaveCount(0);
+    await expect(dialog(page)).not.toContainText('Harbor goes first');
+    await dialog(page).locator('label[data-question-option]', { hasText: 'Charlie Dunn' }).click();
+    await expect(dialog(page).locator('[data-question-mark="picked"]')).toHaveCount(1);
+    await shot(page, 'p14-file-dialog');
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(inFile.locator('[data-question-control]').nth(1)).toBeChecked();
+    await expect(inFile.locator('[data-question-enlarge]')).toBeFocused();
+  } finally {
+    await context.close();
   }
 });
 
