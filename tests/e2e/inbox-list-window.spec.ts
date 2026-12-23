@@ -349,8 +349,6 @@ test('at the very top a new row comes into view, however often Refresh is presse
   };
   try {
     await open();
-    // The live stream opens a moment after the list, later in WebKit.
-    await page.waitForTimeout(2_000);
     // A thread that comes back by itself, with nothing pressed.
     const first = (await body().locator('[data-row]').first().getAttribute('data-row'))!;
     await snooze(first, new Date(Date.now() + 86_400_000).toISOString());
