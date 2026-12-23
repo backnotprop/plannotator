@@ -104,7 +104,7 @@ export function coordinatorLimitNews(threads: readonly CoordinatorThreadIn[], ke
       return was.state === limit.state && was.window === (limit.window ?? "") && was.model === (limit.model ?? "") && (Number.isFinite(end) && was.end !== null ? Math.abs(was.end - end) < SAME_END_MS : now - item.at < NO_END_MS);
     };
     // Wherever it was filed: by then the login was known. Only a stop begun after it is measured by it.
-    const wentOn = Math.max(...kept.filter((item) => item.thread.startsWith(`limit:${any.plan}:`) && item.thread.startsWith(`limit:${any.plan}:boat:`) === !!any.boat && partsOf(item).state === "went_on").map((item) => item.at), Number.NEGATIVE_INFINITY);
+    const wentOn = Math.max(...kept.filter((item) => item.thread.startsWith(`limit:${any.plan}:`) && partsOf(item).state === "went_on").map((item) => item.at), Number.NEGATIVE_INFINITY);
     const sameStop = (limit: InboxPlanLimit, at: number) => (item: CoordinatorItem) => {
       const was = partsOf(item);
       // They went on in between: stopped again.

@@ -641,10 +641,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     if (!ctx.boat) return { ok: false, text: "boat is not linked. Link it in Settings → Cloud agents, then try again." };
     let child: LaunchChild;
     let missing: string[] | undefined;
+    let refused: string[] = [];
     const was = procs.get(session);
     try {
       const seat = await ctx.boat.open(launch);
-      const refused = resume ? refusedItems(launch.id, was) : [];
+      refused = resume ? refusedItems(launch.id, was) : [];
       if (refused.length > 0) {
         // Claude Code itself said there is none: its first message was refused before one was kept.
         if (NO_CONVERSATION.test(was?.stderr ?? "")) resume = false;
@@ -656,7 +657,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     } catch (error) {
       return { ok: false, text: error instanceof Error ? error.message : String(error), later: true };
     }
-    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(was?.unanswered ? { unanswered: was.unanswered } : {}), ...(missing?.length ? { missing } : {}) };
+    const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(refused.length > 0 ? { unanswered: refused } : {}), ...(missing?.length ? { missing } : {}) };
     procs.set(session, p);
     follow(p);
     // A refusal comes at once (a flag, a session id in use, no such session to resume).

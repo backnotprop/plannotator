@@ -494,6 +494,8 @@ for (const keeps of [true, false]) {
     const first = w.begin("Fix the build.");
     const run = await refusedByLimit(w, first.id);
     expect(run).toMatchObject({ usage_limit_boat: true, limit_wait: { resets_at: new Date(resetsAt * 1000).toISOString() } });
+    // A window from before `usage_limit_boat` never reads it as its own computer's login.
+    expect(run.usage_limit).toBeUndefined();
     await until("left to sleep", () => [...w.boat.machines.values()][0]!.ttlSeconds === 600);
     w.set({});
     ahead = 50 * 60_000;
@@ -504,7 +506,8 @@ for (const keeps of [true, false]) {
     await idle(w, first.id);
     expect(threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).map((m) => m.body.split(" (")[0])).toEqual(["Done: Fix the build."]);
     expect(inConversation(w, first.id, "Fix the build.")).toBe(1);
-    expect(w.stream.starts()).toHaveLength(2);
+    // Not kept, there is no conversation: Claude Code says so to the first try, and it begins.
+    expect(w.stream.starts()).toHaveLength(keeps ? 2 : 3);
     expect(threadOf(w, first.id).some((m) => m.body.includes("limit"))).toBe(false);
   }, 60_000);
 }

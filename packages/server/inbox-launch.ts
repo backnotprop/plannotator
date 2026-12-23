@@ -3214,9 +3214,9 @@ ${result.text}`);
     const pause = launch.limit_pause;
     if (pause && pause.phase !== "cancelled") {
       const live = liveOf(host, root, memoOf(launch));
-      const waits = launch.boat && !live && pause.phase === "sending" ? personPending(pause.session).at(-1) : undefined;
-      if (waits) respawn(root, host, waits.id);
       if ((live ? !live.busy : launch.boat) && pause.phase === "waiting" && !personPending(pause.session).some(m => supersedesWait(root, m))) limits.retry(root);
+      const waits = launch.boat && !live && store.message(root.id)?.launch?.limit_pause?.phase === "sending" ? personPending(pause.session).at(-1) : undefined;
+      if (waits) respawn(root, host, waits.id);
       return runOfRoot(store.message(root.id)!);
     }
     // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
