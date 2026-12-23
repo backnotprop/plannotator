@@ -371,8 +371,8 @@ describe("nothing runs that the Inbox doesn't know of", () => {
 
   // /proc shows the file the reader holds; a Mac has only its name.
   const linux = test.skipIf(process.platform !== "linux");
-  const echoAt = async (path?: string) => {
-    const { boat, fleet, calls } = await world({ path });
+  const echoAt = async (path?: string, beginsAfterS?: number) => {
+    const { boat, fleet, calls } = await world({ path, beginsAfterS });
     const machine = await fleet.up(null, "agent");
     const { h, on } = heard();
     const p = await startBoatProcess(calls, machine, { argv: ECHO }, on);
@@ -412,6 +412,17 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     await until(() => h.out.includes("got three"));
     expect(h.out).toBe("hello \ngot one\ngot two\ngot three\n");
   });
+
+  for (const [startS, tailS] of [[1.5, 0.3], [0, 2]] as const)
+    linux(`a start ${startS} s late and its reader ${tailS} s after it: the first write waits, and goes in once`, async () => {
+      const bin = mkdtempSync(join(tmpdir(), "boat-tail-"));
+      ends.push(() => rmSync(bin, { recursive: true, force: true }));
+      writeFileSync(join(bin, "tail"), `#!/bin/sh\nsleep ${tailS}\nexec ${Bun.which("tail")} "$@"\n`);
+      chmodSync(join(bin, "tail"), 0o755);
+      const { h } = await echoAt(`${bin}:${process.env.PATH}`, startS);
+      expect(h.out).toBe("hello \ngot one\n");
+      expect(h.exit).toBeNull();
+    });
 
   linux("nobody reads its input any more and it goes on: a write is refused, and it is ended and lost", async () => {
     const { boat, fleet, calls } = await world();
