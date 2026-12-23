@@ -470,7 +470,8 @@ describe("what an earlier start left never blocks the next, and never costs anot
     const { calls, machine, proc, running } = await machineWith({ path: `${bin}:${process.env.PATH}` });
     const { h, on } = heard();
     await startBoatProcess(calls, machine, { argv: ECHO }, on);
-    await until(() => existsSync(proc) && readdirSync(proc).some((name) => existsSync(join(proc, name, "reader"))));
+    await until(() => existsSync(proc) && readdirSync(proc).some((name) => existsSync(join(proc, name, "in"))));
+    await Bun.sleep(200);
     await endBoatProcesses(calls, machine);
     expect(readdirSync(proc)).toEqual([]);
     await until(() => running() === 0);

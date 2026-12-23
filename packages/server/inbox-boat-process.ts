@@ -47,11 +47,11 @@ boot() { boot=; read -r boot 2>/dev/null < /proc/sys/kernel/random/boot_id; born
 const RUN = `d="${DIR}/$1"; shift
 mkdir "$d/go" 2>/dev/null || exit 143
 ${BORN}
-exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d"); r=$!
-mkfifo "$d/chan"; cat < "$d/chan" >&2 & c=$!
-exec 4<>"$d/chan"
+mkfifo "$d/chan"; exec 4<>"$d/chan"
+exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d" 4>&-)
+trap '{ kill -TERM -- -$! || kill $!; kill $r $c; } 2>/dev/null; exit 143' TERM; r=$!
+cat < "$d/chan" >&2 3<&- 4>&- & c=$!
 set -m
-trap '{ kill -TERM -- -$!; kill $r $c; } 2>/dev/null; exit 143' TERM
 "$@" <&3 3<&- 2>&4 4>&- &
 p=$!; exec 3<&- 4>&- 2>/dev/null
 boot; { echo "$boot"; born $p; echo "$born"; born $$; echo "$born"; } > "$d/born"
