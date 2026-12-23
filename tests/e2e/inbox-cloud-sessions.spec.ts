@@ -3,13 +3,14 @@
  * leaves this computer. What breaks if one fails: a session that calls in is not its own agent, a reply is sent to
  * another session or twice, or a message to the pairing starts more than one session.
  *
- * The relay is not reachable here, so the setup steps are filled in with the text `inboxCloudSetup` makes.
+ * The relay here only answers 404, so the setup steps are filled in with the text `inboxCloudSetup` makes.
  * Pictures (dark, 1900 wide, sidebar closed) go to .local/proof/cloud-sessions/.
  */
 import { expect, test } from './inbox-test';
 import type { Page } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { join, resolve } from 'node:path';
 import { inboxCloudSetup } from '../../packages/core/inbox-cloud';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -24,6 +25,7 @@ let root = '';
 let env: Record<string, string> = {};
 let url = '';
 let pairing = '';
+let relay: Server | null = null;
 
 /** What the stand-in `claude` was run with: one line a run, `start` or `send <id>`. */
 const runs = () => (existsSync(join(root, 'runs')) ? readFileSync(join(root, 'runs'), 'utf8').trim().split('\n').filter(Boolean) : []);
@@ -75,14 +77,25 @@ esac
 `,
   );
   chmodSync(join(bin, 'claude'), 0o755);
-  env = { PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' };
+  symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
+  relay = createServer((_req, res) => {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end('{"error":"Not found","code":"not_found"}');
+  });
+  await new Promise<void>((done) => relay!.listen(0, '127.0.0.1', done));
+  const address = relay.address();
+  const relayUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+  env = { PATH: [bin, '/usr/bin', '/bin'].join(':'), HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: relayUrl };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   url = started.stdout.trim();
   await fetch(`${new URL(url).origin}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
 });
 
-test.afterAll(() => removeInboxScratch());
+test.afterAll(async () => {
+  await new Promise((done) => (relay ? relay.close(done) : done(undefined)));
+  await removeInboxScratch();
+});
 
 test('pair an environment; its sessions are agents; a reply wakes the one it is for, once; a message to the pairing starts one session', async ({ browser }) => {
   test.setTimeout(240_000);
@@ -131,8 +144,9 @@ test('pair an environment; its sessions are agents; a reply wakes the one it is 
   const pane = page.locator('section.ib-pane');
   await expect(pane.locator('.question-block')).toBeVisible();
   await shot(page, '05-thread');
-  await pane.locator('[data-reply-button]').first().click();
-  await pane.getByRole('textbox').last().fill('Poll, with a limit of 5 seconds.');
+  const box = pane.locator('.ib-pfoot').getByRole('textbox').first();
+  if (!(await box.isVisible())) await pane.locator('[data-reply-button]').first().click();
+  await box.fill('Poll, with a limit of 5 seconds.');
   await pane.locator('[data-reply-send]').first().click();
   const wake = pane.locator('[data-cloud-wake]');
   await expect(wake).toHaveAttribute('data-cloud-wake', 'started', { timeout: 60_000 });
@@ -140,7 +154,8 @@ test('pair an environment; its sessions are agents; a reply wakes the one it is 
   await shot(page, '06-thread-answered');
   expect(runs()).toEqual(['send cse_01Alpha000001']);
 
-  await page.locator('[data-open-compose]').first().click();
+  await page.goto(url);
+  await page.locator('[data-open-compose]:visible').first().click();
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('.ib-cp-tobtn');
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
