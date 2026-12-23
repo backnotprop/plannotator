@@ -491,12 +491,28 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       rows = new ResizeObserver((entries) => {
         if (entries.some(({ target }) => target.isConnected && Math.abs(target.getBoundingClientRect().height - (heights.get(idOfEl(target)!) ?? 0)) > 0.01)) changed();
       });
+      // A line above the rows that comes, goes or grows by itself (the notifications ask) commits no list: it is held here.
+      const pushed = () => {
+        if (settling || committing || !placed.length || !root.clientHeight) return;
+        const { group, top } = placed[0]!;
+        if (group.mark?.isConnected && Math.abs(group.mark.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop + owed - top) > 0.5) changed();
+      };
+      const lines = new ResizeObserver(pushed);
+      const watchLines = () => {
+        lines.disconnect();
+        for (let el = root.querySelector(':scope > [data-list-lead]')?.previousElementSibling; el; el = el.previousElementSibling) lines.observe(el);
+      };
+      const lineCame = new MutationObserver(() => (watchLines(), pushed()));
+      lineCame.observe(root, { childList: true });
+      watchLines();
       return () => {
         root.removeEventListener('scroll', onScroll);
         for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) root.removeEventListener(type, touch);
         root.removeEventListener('wheel', wheel);
         root.removeEventListener('focusin', onFocus);
         size.disconnect();
+        lines.disconnect();
+        lineCame.disconnect();
         rows?.disconnect();
         rows = null;
         watched = new Set();
