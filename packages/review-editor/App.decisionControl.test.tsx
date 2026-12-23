@@ -1251,11 +1251,11 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     if (!check()) throw new Error(`timed out waiting for ${what}`);
   }
 
-  async function mountAgentPR(): Promise<void> {
+  async function mountAgentPR(description = "Adds a widget parser."): Promise<void> {
     seedPlatformSession();
     memory.set("plannotator-review-dest", "agent");
     prContext = {
-      body: "Adds a widget parser.", state: "OPEN", isDraft: false, labels: [], reviewDecision: "",
+      body: description, state: "OPEN", isDraft: false, labels: [], reviewDecision: "",
       mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviews: [], checks: [], linkedIssues: [],
       reviewThreads: [{
         id: "PRRT_1", isResolved: false, isOutdated: false, path: "src/parse.ts", line: 1, startLine: null, diffSide: "RIGHT",
@@ -1267,7 +1267,7 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     await waitFor(() => button("Annotate"), "the PR's comment card");
   }
 
-  async function restoreNotes(): Promise<void> {
+  async function restoreNotes(description?: string): Promise<void> {
     const otherPR = "https://github.com/acme/widgets/pull/8";
     savedDraft = {
       codeAnnotations: [],
@@ -1276,7 +1276,7 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
       draftGeneration: 1,
       ts: Date.now(),
     };
-    await mountAgentPR();
+    await mountAgentPR(description);
     await waitFor(() => button("Restore"), "the draft banner");
     await act(async () => button("Restore")!.click());
     await settle();
@@ -1295,6 +1295,15 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     expect(body.feedback).toContain("Say which parser.");
     expect(body.feedback).toContain("Answer this one.");
     expect(body.feedback).not.toContain("Written on PR 8.");
+  });
+
+  test("a restored description note is posted as an item when the PR no longer has a description", async () => {
+    await restoreNotes("");
+    await act(async () => primaryButton()!.click());
+    await settle();
+
+    expect(submissions[0]!.descriptionAnnotations).toEqual([DESCRIPTION_NOTE]);
+    expect(submissions[0]!.feedback).not.toContain("Say which parser.");
   });
 
   test("Approve with notes posts the items; Discard & approve posts none", async () => {

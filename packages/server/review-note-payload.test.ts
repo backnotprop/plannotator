@@ -150,7 +150,7 @@ for (const runtime of runtimes) {
 
     test("PR description and PR comment notes reach the decision as their own lists, or not at all", async () => {
       const descriptionAnnotations = [{ id: "d1", type: "COMMENT", text: "Why?", originalText: "a parser", createdA: 1 }];
-      const commentAnnotations = [{ id: "n1", commentId: "IC_1", commentAuthor: "ada", commentBody: "Null?", text: "Answer it.", createdAt: 2 }];
+      const commentAnnotations = [{ id: "n1", commentId: "IC_1", commentUrl: "https://github.com/acme/widgets/pull/7#issuecomment-1", commentAuthor: "ada", commentBody: "Null?", text: "Answer it.", createdAt: 2 }];
       const decide = async (extra: Record<string, unknown>) => {
         useTempDataDir();
         const server = await runtime.start();
