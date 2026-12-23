@@ -772,6 +772,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 /* The pills' left edge sits 8 px inside the bands', their stars over the rows' marks. As much quiet above them
    as under them, counting the 9 px over the band's words. */
 .ib-stars { flex: none; position: relative; min-width: 0; margin: 0 10px; padding: 12px 6px 4px 8px; }
+/* Under the filter row (ViewSwitchBar.tsx), whose words have room of their own below them. */
+.ib-vsw + .ib-stars:not([data-phone]) { padding-block: 7px 9px; }
 .ib-stars-l { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; position: relative; }
 .ib-star-i { position: relative; flex: none; display: flex; min-width: 0; max-width: 100%; }
 /* Behind "+N" (or "+N" itself while every pill fits): kept for its width, out of the layout and out of reach. */
@@ -13266,7 +13268,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-lflt-menu > * { flex: none; }
 /* Clear filters takes the right end of the title's line, which is always there, so the first pick moves no row under
    the pointer. It stays last in the markup, so a menu opened by key still starts on its first row. */
-.ib-pm.ib-lflt-menu > .ib-pm-title { display: block; position: sticky; top: 0; z-index: 1; padding: 0 8px; line-height: 32px; font-size: var(--ib-fs-12, 12px); font-weight: 550; color: var(--muted-foreground); background: var(--popover); }
+.ib-pm.ib-lflt-menu > .ib-pm-title { display: block; position: sticky; top: -4px; z-index: 1; margin-top: -4px; padding: 4px 8px 0; line-height: 32px; font-size: var(--ib-fs-12, 12px); font-weight: 550; color: var(--muted-foreground); background: var(--popover); }
 .ib-pm.ib-lflt-menu > .ib-lflt-reset { order: -1; position: sticky; top: 0; z-index: 2; align-self: flex-end; width: auto; margin: 0 0 -32px; gap: 6px; }
 /* A long section's find field in the filter menu (ListFilterSections.tsx, listFilterSearch.ts), under the section's
    heading: the To picker's field (.ib-cp-filter) at a menu's size. Filter by typing's field (.ib-tflt) is the same. */
@@ -13344,7 +13346,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .pn-inbox .ib-lflt { width: 44px; height: 44px; border-radius: 8px; color: var(--foreground); }
   .pn-inbox .ib-lflt:hover, .pn-inbox .ib-lflt[data-popup-open] { background: none; }
   .ib-pm-pos[data-phone] .ib-pm.ib-lflt-menu { max-height: 72vh; scroll-padding-top: 0; }
-  .ib-pm-pos[data-phone] .ib-lflt-menu > .ib-pm-title { position: relative; padding: 0 12px; line-height: 44px; font-size: var(--ib-fs-13, 13px); }
+  .ib-pm-pos[data-phone] .ib-lflt-menu > .ib-pm-title { position: relative; top: 0; margin-top: 0; padding: 0 12px; line-height: 44px; font-size: var(--ib-fs-13, 13px); }
   .ib-pm-pos[data-phone] .ib-lflt-menu > .ib-lflt-reset { position: relative; height: 44px; margin-bottom: -44px; }
   /* The phone's sheet: each long section's field a thumb's height, 16px so iOS does not zoom; its rows five and a half
      (48 px each, the cut placed as on a desktop), scrolling with momentum and handing on to the sheet at their ends. */
