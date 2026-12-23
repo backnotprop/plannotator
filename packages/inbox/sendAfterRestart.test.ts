@@ -1,7 +1,8 @@
 /** A keyed send refused because the Inbox restarted under the page: it goes once more only when the page takes the new run. */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from '@plannotator/core/server-session';
-import { adoptPageSession, inboxApi, pageServerSession, resetPageSessionForTests, setPageSession } from './api';
+import { adoptPageSession, apiPost, inboxApi, pageServerSession, resetPageSessionForTests, setPageSession } from './api';
+import { WITHIN } from './apiWrite';
 import { adoptRestartedInbox, resetTakenForTests, type RestartHealth } from './sessionAdopt';
 import { resetUsageCountsForTests } from './usageApi';
 
@@ -17,7 +18,7 @@ beforeEach(() => {
   accepts = 'run-two';
   sent = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!/\/(reply|picks)$/.test(String(input))) return Response.json({});
+    if (!/\/(reply|picks|annotations)$/.test(String(input))) return Response.json({});
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     sent.push(body);
     if (body.serverSession !== accepts) return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
@@ -88,5 +89,13 @@ test('a pick has no key, and a later pick may already have gone: it is never sen
   await refusedOnce();
   await comesBack();
   expect(await picked).toBe(INBOX_SERVER_SESSION_MISMATCH_ERROR);
+  expect(sent).toHaveLength(1);
+});
+
+test('a comment with a key of its own is not a send: it is never sent again', async () => {
+  const commented = apiPost('/api/inbox/annotations', { idempotency_key: 'k2', text: 'Rename this.' }, WITHIN).then(() => 'sent', (cause: Error) => cause.message);
+  await refusedOnce();
+  await comesBack();
+  expect(await commented).toBe(INBOX_SERVER_SESSION_MISMATCH_ERROR);
   expect(sent).toHaveLength(1);
 });
