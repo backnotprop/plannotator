@@ -23,7 +23,7 @@ const STATUS_ONLY = /\banswered \d+|\bHTTP \d{3}\b/i;
 /** The line for a refusal with no words fit to show, when the caller gave none of its own. */
 export const NOT_SAVED = "That didn't save.";
 
-/** `gone`: the words for an artifact no longer there. `plain` (pin and Trash toasts): words carrying an id or a path give way to the fallback; off, a path the person needs (where a damaged chat was set aside) shows. */
+/** `gone`: the words for an artifact no longer there. `plain` (pin and Trash toasts): words carrying an id or a path give way to the fallback. */
 export type ErrorWords = { gone?: string; plain?: boolean };
 
 /** The words for `cause`, or `fallback` (else `NOT_SAVED`) when it has none fit to show. */

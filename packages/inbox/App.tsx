@@ -33,6 +33,7 @@ import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
 import { applyStreamRecord, staleMachineRecord } from './data/apply/stream';
+import { rereadFilesSentElsewhere } from './data/queries/files';
 import { hearMachines } from './data/machineStates';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
@@ -1554,6 +1555,7 @@ function Inbox() {
           // Into the held threads, in place (data/apply/stream.ts): the open thread is read again only for what a record
           // cannot carry. One the window cannot place, or a project's, marks every held thread stale.
           const stream = applyStreamRecord(queryClient, event);
+          rereadFilesSentElsewhere(event, null);
           const applied = stream.kind === 'applied' || stream.kind === 'none';
           if (event) takeRecordList(event);
           // Any other record may be a message that tags a thread (the person's own send too): the next `#`
@@ -1729,6 +1731,7 @@ function Inbox() {
           if (frame.live && frame.record) observeEvent(frame.record);
           staleMachineRecord(queryClient, frame.machine, frame.seq, frame.record);
           shownReads.machineFrame(frame.machine, frame.record);
+          rereadFilesSentElsewhere(frame.record, frame.machine);
         },
         onMachines: (next) => {
           machineViewsGate.frame(next);

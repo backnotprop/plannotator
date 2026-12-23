@@ -4608,7 +4608,7 @@ export class InboxStore {
       if (record.removed_at !== null || record.sent_reply_id === null) continue;
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
-    const approvals = new Set(this.approvalFacts(threadId).filter((fact) => this.approvalOpen(fact)).map((fact) => fact.message_id));
+    const approvals = new Set(this.approvalWaitIds(threadId));
     return {
       ...thread,
       archive_seq: this.archiveSeq(threadId),
@@ -4648,6 +4648,17 @@ export class InboxStore {
   approvalTrashed(fact: InboxApprovalFact): boolean {
     const threadId = this.messageThread(fact.message_id);
     return !!threadId && inboxFileTrashState(this, threadId, fact.attachment_id) !== null;
+  }
+
+  /**
+   * The messages whose file waits (`approvalOpen`): the thread's read and every message record on the event stream say
+   * it from here. A thread with none reads no message (a catch-up asks for every message's thread).
+   */
+  approvalWaitIds(threadId: string): string[] {
+    if (!this.messageIndexes.threadMarks.get(threadId)?.approvalAsks) return [];
+    const kept = this.keptFacts.get(threadId);
+    if (kept && !kept.row.questions.approvals) return [];
+    return [...new Set(this.approvalFacts(threadId).filter((fact) => this.approvalOpen(fact)).map((fact) => fact.message_id))];
   }
 
   /** The files that wait on the person's verdict (`approvalOpen`). */
@@ -15009,7 +15020,7 @@ export class InboxStore {
     if (input.restore) {
       if (byAgent) throw new InboxError("card_person_only", "Only the person restores a cancelled card.");
       if (card.column !== "dropped") {
-        throw new InboxError("validation_error", `Card ${id} is in ${INBOX_CARD_COLUMN_LABELS[card.column]}, not Cancelled: nothing to restore.`);
+        throw new InboxError("validation_error", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}, not Cancelled: nothing to restore.`);
       }
       column = card.aside_from ?? "backlog";
     } else if (given(input.column)) {
@@ -15269,7 +15280,7 @@ export class InboxStore {
     // A retry of the same send, after an answer that was lost, changes nothing.
     if (isInboxCardSentWaiting(card) && this.cardMessage(card)?.id === message) return card;
     if (!isInboxCardGivable(card)) {
-      throw new InboxError("validation_error", `Card ${id} is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`, { field: "op" });
+      throw new InboxError("validation_error", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`, { field: "op" });
     }
     const at = this.stamp();
     const moves = card.column !== "in_progress";

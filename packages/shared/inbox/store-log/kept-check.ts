@@ -190,7 +190,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
     files: Object.fromEntries([...indexes.files].sort(([a], [b]) => a.localeCompare(b))),
     marks: threads.map((id) => {
       const m = indexes.threadMarks.get(id);
-      return [id, m?.artifacts ?? 0, m?.lookShows ?? 0, m?.lookCounts ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id), m?.permissionAsks ?? 0];
+      return [id, m?.artifacts ?? 0, m?.lookShows ?? 0, m?.lookCounts ?? 0, m?.reviews ?? 0, m?.images ?? 0, store.threadLastAt(id), store.threadFirstAgentAt(id), m?.permissionAsks ?? 0, m?.approvalAsks ?? 0];
     }),
     agentHosts: [...store.agentHostsLastAt()].sort(([a], [b]) => a.localeCompare(b)),
     usageDays: indexes.usageDays.snapshot(),
@@ -305,6 +305,7 @@ function scanMarks(threadId: string, thread: readonly InboxMessage[]): unknown[]
     Date.parse(thread.at(-1)?.created_at ?? ""),
     firstAgent ? Date.parse(firstAgent.created_at) : null,
     count((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session)),
+    count((m) => m.author.kind === "agent" && !!m.attachments?.some((f) => f.needs_approval)),
   ];
 }
 
