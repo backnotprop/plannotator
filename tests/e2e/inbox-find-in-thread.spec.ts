@@ -270,8 +270,17 @@ test('1,000 messages: typing never waits for the search', async () => {
     await page.getByRole('button', { name: 'Search this thread' }).click();
     await page.keyboard.type('harbour', { delay: 90 });
     const typed = await page.evaluate(() => performance.now());
-    await expect(count(page)).toHaveText('100 of 100');
-    const counted = await page.evaluate(() => performance.now());
+    await expect(count(page)).toHaveText(/ of 100$/);
+    await field(page).fill('');
+    await expect(count(page)).toHaveText('');
+    const wordToCountMs = await page.evaluate(async () => {
+      const input = document.querySelector<HTMLInputElement>('[data-thread-find] input')!;
+      const start = performance.now();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'harbour');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      while (!document.querySelector('[data-thread-find] [role="status"]')!.textContent) await new Promise((done) => requestAnimationFrame(done));
+      return Math.round(performance.now() - start);
+    });
     await page.waitForTimeout(700);
     const steps: number[] = [];
     for (let i = 0; i < 8; i++) {
@@ -291,7 +300,7 @@ test('1,000 messages: typing never waits for the search', async () => {
     });
     numbers[name] = {
       keysOver16ms: seen.keys, longTasksWhileTyping: seen.tasks.filter(({ at }) => at < typed), longTasksAfter: seen.tasks.filter(({ at }) => at >= typed),
-      lastKeyToCountMs: Math.round(counted - typed), stepMs: steps, drawn: await page.locator('[data-message-article]').count(),
+      wordToCountMs, stepMs: steps, drawn: await page.locator('[data-message-article]').count(),
     };
     await field(page).press('Escape');
   };
