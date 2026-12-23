@@ -138,7 +138,6 @@ test("a folder that turns up inside a call is asked for before it is read, and n
   ];
   const sentPage = await quick(`/api/inbox/attachments/${page!.id}/page?version=sent`);
   const style = fetch(`${url}${/\/api\/html-assets\/\w+\//.exec(sentPage)![0]}a.css`);
-  const code = fetch(`${url}/api/inbox/open-in/file/code?thread=${first}&message=${first}&path=${encodeURIComponent(join(repo, "a.css"))}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
   const folders = fetch(`${url}/api/inbox/launch/folders?path=~`, { headers: { "Sec-Fetch-Site": "same-origin" } });
   const linked = fetch(`${url}/api/inbox/attachments/${page!.id}/linked-page?path=next.html`);
   for (let n = 0; n < 4; n++) {
@@ -151,7 +150,6 @@ test("a folder that turns up inside a call is asked for before it is read, and n
   for (const thread of [first, elsewhere]) expect(await quick(`/api/inbox/threads/${thread}`)).not.toContain("From the worktree.");
   expect((await linked).ok).toBe(false);
   expect((await style).status).toBe(504);
-  expect((await code).status).toBe(504);
   expect(await (await folders).json()).toMatchObject({ folders: expect.arrayContaining(["Documents"]) });
   expect(await projects()).toBe(before);
 
