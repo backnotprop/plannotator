@@ -367,7 +367,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
-import { createT3CodexThreads, createT3Turns, t3SessionBusyOf, t3TurnsHomeOf } from "./inbox-t3-turns";
+import { createT3CodexThreads, createT3Turns, t3SessionBusyOf, t3ThreadRuns, t3TurnsHomeOf } from "./inbox-t3-turns";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
@@ -8884,8 +8884,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const cancelled = store.coordinatorCancelled(threadId);
     if (cancelled.some((m) => m.id === reply_to || m.to?.session === session || launch.appWriterOf(m.id) === session || (inApp(m.launch) && m.launch?.agent === host && onlyHere && !inApp(own) && !inApp(store.coordinatorSwitchWaiting(threadId)?.launch)))) return true;
     if (store.coordinatorSwitchWaiting(threadId)?.to?.session === session) return false;
-    // In T3 Code and Orca the chat's own agent writes under a session of its own: there only one that works elsewhere is another.
-    if (inApp(own) && onlyHere) return false;
+    if (inApp(own)) {
+      // The chat's own agent writes under a session of its own there: until it has written, or answers its switch, a newcomer may be it.
+      const heard = !store.coordinatorSwitchWaiting(threadId) && store.threadsWrittenBy(owner.host ?? "", owner.session).has(threadId);
+      const answersSwitch = !!reply_to && reply_to === store.coordinatorSwitchOf(threadId)?.id;
+      if (onlyHere && (!heard || answersSwitch)) return false;
+      // Its T3 thread went on with another agent (Codex to Claude, or back).
+      const t3Thread = inboxLaunchInT3(own) ? own.session_ref : null;
+      const t3Home = t3Thread ? t3TurnsHomeOf(agentEnvironment) : null;
+      if (t3Thread && (session === t3Thread || (t3Home && t3ThreadRuns(t3Home, t3Thread, session)))) return false;
+    }
     return thereInThread(live, launch, threadId).askerLive(owner.session);
   });
   // Stop coordinator while a new agent starts: that start is cancelled (inbox-coordinator-switch.ts `settle`).
