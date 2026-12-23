@@ -419,6 +419,7 @@ const AgentRow = memo(
     a.onStop === b.onStop &&
     a.onDelete === b.onDelete &&
     a.onShowInRex === b.onShowInRex &&
+    a.onCloudMove === b.onCloudMove &&
     a.announce === b.announce &&
     a.picks === b.picks,
 );
@@ -587,7 +588,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                 </div>
               )}
               <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>
-              {(folded ? [] : rows).map((entry) => {
+              {(folded ? [] : rows).flatMap((entry) => {
                 const machine = rowMachine(entry);
                 const away = machine ? isAway(machine) : false;
                 // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
