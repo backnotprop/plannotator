@@ -1054,9 +1054,13 @@ test('rows brought in above the view stay behind the pill until the person goes 
     for (const n of [1, 2, 3]) {
       await agent.send({ project_path: project, subject: `Pilot ${n}`, body: `Ready.\n\n${QUESTION}` });
       await expect(bar).toHaveCount(1);
+      const read = page.waitForRequest((req) => req.method() === 'GET' && new URL(req.url()).pathname === '/api/inbox/threads');
       await page.locator('.ib-side [data-inbox-nav]').click();
       await expect(bar).toHaveCount(0);
       await expect(pill).toHaveText(`${n} new`);
+      // What arrives while Refresh still reads comes in with it, with no notice.
+      await (await (await read).response())?.finished();
+      await rested();
     }
     await pill.click();
     await expect(body().getByText('Pilot 1', { exact: true })).toBeInViewport();
