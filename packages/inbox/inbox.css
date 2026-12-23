@@ -772,8 +772,6 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 /* The pills' left edge sits 8 px inside the bands', their stars over the rows' marks. As much quiet above them
    as under them, counting the 9 px over the band's words. */
 .ib-stars { flex: none; position: relative; min-width: 0; margin: 0 10px; padding: 12px 6px 4px 8px; }
-/* Under the filter row (ViewSwitchBar.tsx), whose words have room of their own below them. */
-.ib-vsw + .ib-stars:not([data-phone]) { padding-block: 7px 9px; }
 .ib-stars-l { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; position: relative; }
 .ib-star-i { position: relative; flex: none; display: flex; min-width: 0; max-width: 100%; }
 /* Behind "+N" (or "+N" itself while every pill fits): kept for its width, out of the layout and out of reach. */
