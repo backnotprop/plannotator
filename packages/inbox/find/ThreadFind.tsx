@@ -179,8 +179,8 @@ export function ThreadFind({ pane, floating = false, onClose }: { pane: FindPane
 
   const step = (by: 1 | -1) => {
     if (ids.length === 0) return;
-    // Enter before the thread has moved goes to the hit the count already names.
-    const id = soon.current && at ? at : ids[(Math.max(n, 0) + by + ids.length) % ids.length]!;
+    // Enter before the thread has moved goes to the hit the count names, unless that one is in view already.
+    const id = soon.current && at && !from.current.includes(at) ? at : ids[(Math.max(n, 0) + by + ids.length) % ids.length]!;
     from.current = [id];
     go(id);
   };

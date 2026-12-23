@@ -105,8 +105,6 @@ async function dress(c: BrowserContext): Promise<void> {
 
 const shot = (p: Page, name: string) => p.screenshot({ path: join(proof, `${name}.png`) });
 
-test.describe.configure({ mode: 'serial' });
-
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   test.setTimeout(420_000);
   mkdirSync(proof, { recursive: true });
@@ -125,7 +123,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 });
 
 test.afterAll(async () => {
-  writeFileSync(join(proof, 'numbers.json'), JSON.stringify(numbers, null, 2));
+  if (Object.keys(numbers).length > 0) writeFileSync(join(proof, 'numbers.json'), JSON.stringify(numbers, null, 2));
   await Promise.all(agents.map((agent) => agent.close().catch(() => {})));
   await context?.close();
   await removeInboxScratch();
