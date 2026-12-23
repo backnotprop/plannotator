@@ -117,6 +117,12 @@ async function select(page: Page, surface: Surface): Promise<void> {
 
 const box = (page: Page) => page.locator('[data-comment-popover] textarea');
 
+/** No announcement or first choice lies over the page. */
+async function nothingNew(page: Page, url: string): Promise<void> {
+  const seen = ['announce-tui-herdr-seen', 'announce-inbox-seen', 'announce-ask-session-seen', 'announce-agent-tool-seen'].map((name) => [name, '1']);
+  await page.context().addCookies([...seen, ['plan-look-choice-resolved', 'true'], ['permission-mode-configured', 'true']].map(([name, value]) => ({ name: `plannotator-${name}`, value: value!, url: new URL(url).origin })));
+}
+
 /** Opens the surface and drags across the words. `held`: the comment box's code waits for the returned function. */
 async function selectWords(page: Page, surface: Surface, held: boolean): Promise<() => void> {
   let arrive = () => {};
@@ -130,8 +136,7 @@ async function selectWords(page: Page, surface: Surface, held: boolean): Promise
       await route.continue();
     });
   }
-  const seen = ['announce-tui-herdr-seen', 'announce-inbox-seen', 'announce-ask-session-seen', 'announce-agent-tool-seen'].map((name) => [name, '1']);
-  await page.context().addCookies([...seen, ['plan-look-choice-resolved', 'true'], ['permission-mode-configured', 'true']].map(([name, value]) => ({ name: `plannotator-${name}`, value: value!, url: new URL(urls[surface]).origin })));
+  await nothingNew(page, urls[surface]);
   await page.goto(urls[surface]);
   if (surface === 'file') await page.locator('.ib-att-t').first().click();
   if (inbox) await expect.poll(() => asked, { message: "the comment box's code is asked for" }).toBeGreaterThan(0);
@@ -247,6 +252,8 @@ for (const [speed, type] of Object.entries(SPEEDS)) {
     await page.keyboard.type(TYPED, { delay: 45 });
     await expect(box(page)).toHaveValue(TYPED);
     await page.waitForTimeout(400);
+    // A press on words still selected would drag them: a click beside them first.
+    await page.mouse.click(900, 500);
     await selectHeading(page);
     await type(page, NEXT);
     await expect(box(page)).toBeFocused();
@@ -301,7 +308,7 @@ for (const [speed, type] of Object.entries(SPEEDS)) {
 
 for (const [speed, type] of Object.entries(SPEEDS)) {
   test(`plan diff, a block's box still open: another block pressed and typed on with ${speed} has its own`, async ({ page }) => {
-    await page.context().addCookies(['plan-look-choice-resolved', 'permission-mode-configured'].map((name) => ({ name: `plannotator-${name}`, value: 'true', url: new URL(urls.diff).origin })));
+    await nothingNew(page, urls.diff);
     await page.goto(urls.diff);
     await page.locator('article[data-print-region="article"]').getByRole('button', { name: /^\+\d+\s*\/\s*-\d+/ }).click();
     await expect(page.getByTitle('Back to plan view')).toBeVisible();
