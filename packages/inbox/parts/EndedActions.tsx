@@ -1,4 +1,3 @@
-import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 
 export function EndedActions({ sendElsewhere, onArchive }: { sendElsewhere: (() => void) | null; onArchive: () => void }) {
@@ -34,9 +33,6 @@ export function DeliveredLine({ text }: { text: string | null }) {
     </div>
   );
 }
-
-/** The message that gave a card to an agent, withdrawn while its thread holds later ones. A coordinator's `passed_on` reply names no session. */
-export const startWithdrawn = (message: InboxMessageWire): boolean => !!message.passed_on && !!message.to && !message.delivery && !message.taken_back_at;
 
 export function WithdrawnLine() {
   return (
