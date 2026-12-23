@@ -82,6 +82,7 @@ export const ACTIONS: Action[] = [
   { id: "press-fold", says: "Fold a message, in the 3.6 MB thread with every message open", group: "press", from: "heavy", ready: async (w) => { await w.expandAll(); await w.countOpen(); }, press: click("section.ib-pane .ib-message[data-open] [data-fold-head]"), done: "document.querySelectorAll('section.ib-pane .ib-message[data-open]').length < window.__open" },
   { id: "press-menu", says: "The ⋯ menu, in the 3.6 MB thread with every message open", group: "press", from: "heavy", ready: (w) => w.expandAll(), press: click("section.ib-pane [data-thread-more]"), done: shown("[data-thread-menu]") },
   { id: "back-long-all", says: "Back from 120 messages, every one open", group: "back", from: "long", ready: (w) => w.expandAll(), press: back, done: listShown },
+  { id: "back-talk-all", says: "Back from 456 short messages, every one open", group: "back", from: "talk", ready: (w) => w.expandAll(), press: back, done: listShown },
   { id: "back-coordinator", says: "Back to the Inbox from a coordinator's chat", group: "back", from: "coordinator", on: "computer", press: click(".ib-side [data-inbox-nav]"), done: listShown },
   { id: "back-many", says: "Back after 12 opens", group: "back", from: "list", ready: (w) => w.openMany(12), press: back, done: listShown },
   { id: "back-news", says: "Back with 12 threads' news waiting", group: "back", from: "long", ready: (w) => w.news(12), press: back, done: listShown },

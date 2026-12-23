@@ -11,7 +11,7 @@ import { InboxStore } from "../../../packages/shared/inbox/store";
 import { png } from "../../../tests/e2e/phone-touch";
 import type { PerfManifest } from "../seed";
 
-export const KINDS = ["short", "long", "heavy", "code", "pictures", "files", "questions", "coordinator", "spare1", "spare2", "spare3", "spare4", "spare5", "spare6", "open100", "open300", "open1000"] as const;
+export const KINDS = ["short", "long", "heavy", "code", "pictures", "files", "questions", "coordinator", "spare1", "spare2", "spare3", "spare4", "spare5", "spare6", "open100", "open300", "open1000", "talk"] as const;
 export type Kind = (typeof KINDS)[number];
 export type Threads = Record<Kind, string>;
 
@@ -79,6 +79,8 @@ export async function addThreads(manifest: PerfManifest): Promise<Threads> {
   // The same messages in three lengths: how a cost grows with what is open.
   const sized: Record<string, string> = {};
   for (const n of [1000, 300, 100]) sized[`open${n}`] = await thread(`open${n}`, `Export rewrite, ${n} steps`, n, step);
+  // As most real threads are: many short messages, hardly any code.
+  const talk = await thread("talk", "The release, talked through", 456, plain);
   const spares: string[] = [];
   for (let i = 0; i < 6; i++) spares.push(await thread(`spare${i + 1}`, `Queue ${i + 1}: ${text(5, i)}`, 5, plain));
   const coordinator = await thread("coordinator", "Release desk", 400, (i) => (i % 5 === 2 ? `${plain(i)}\n\n${table(5)}` : plain(i)));
@@ -95,5 +97,5 @@ export async function addThreads(manifest: PerfManifest): Promise<Threads> {
   const id = (n: string) => `coo_01KBZ0000000000000000000A${n}`;
   const managed = store.listRows().filter((row) => row.thread_id !== coordinator).slice(20, 80).map((row) => ({ thread_id: row.thread_id, how: "adopted", from_message_id: null, added_at: new Date().toISOString() }));
   writeFileSync(join(manifest.dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: [{ id: id("B"), thread_id: coordinator, created_at: new Date().toISOString(), name: "Release desk", managed }] }));
-  return { short, long, heavy, code: codeId, pictures, files, questions, coordinator, ...sized, ...Object.fromEntries(spares.map((s, i) => [`spare${i + 1}`, s])) } as Threads;
+  return { short, long, heavy, code: codeId, pictures, files, questions, coordinator, talk, ...sized, ...Object.fromEntries(spares.map((s, i) => [`spare${i + 1}`, s])) } as Threads;
 }
