@@ -8793,8 +8793,8 @@ dialog.ib-dlg.ib-bi { width: min(560px, calc(100vw - 32px)); }
 .ib-bi-c .ib-bi-none { width: 10px; height: 10px; }
 .ib-bi-bars { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ib-bi-bars b { display: block; height: 4px; border-radius: 2px; background: var(--bi-bar); }
-.ib-bi-bars b + b { height: 3px; background: var(--bi-bar2); position: relative; }
-.ib-bi-c.ib-bi-you .ib-bi-bars b + b { background: var(--bi-amber); }
+.ib-bi-bars > b:where(:not(:first-of-type)) { height: 3px; background: var(--bi-bar2); position: relative; }
+.ib-bi-c.ib-bi-you .ib-bi-bars > b:where(:not(:first-of-type)) { background: var(--bi-amber); }
 .ib-bi-amb { position: absolute; inset: 0; border-radius: inherit; background: var(--bi-amber); opacity: 0; }
 .ib-bi-walk { position: absolute; left: var(--p); top: 0; width: calc((100% - 4 * var(--g)) / 5 - 2 * var(--p)); z-index: 2; box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 60%, transparent), 0 6px 14px -6px oklch(0 0 0 / 0.45); animation: ib-bi-walk var(--bi-dur) infinite both; will-change: transform, opacity; }
 .ib-bi-walk .ib-bi-amb { animation: ib-bi-amb var(--bi-dur) infinite both; }
@@ -8919,7 +8919,7 @@ dialog.ib-dlg.ib-bro.ib-gm h2 code { font-family: var(--font-mono); font-size: 0
 @media (prefers-reduced-motion: reduce) {
   .ib-gm .ib-gm-art .caret { animation: none; }
 }
-.ib-gm .ib-bi-text p + p { margin-top: 8px; }
+.ib-gm .ib-bi-text > p:where(:not(:first-of-type)) { margin-top: 8px; }
 @media (max-width: 560px) {
   dialog.ib-dlg.ib-bro.ib-gm h2 { font-size: var(--ib-fs-29, 29px); padding: 22px 22px 0; }
   .ib-gm .ib-gm-art { margin: 16px 20px 0; }
@@ -11134,7 +11134,6 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-cp-rvnum { flex: none; color: var(--muted-foreground); }
 .ib-cp-rvread { padding: 2px 10px 8px; font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-cp-rvread p { margin: 0; color: var(--muted-foreground); }
-.ib-cp-rvread p + p { margin-top: 4px; }
 .ib-cp-rvread svg { display: inline; margin-right: 6px; vertical-align: -2px; }
 .ib-cp-rvread b { color: var(--foreground); font-weight: 600; }
 .ib-cp-rvreadok svg { color: var(--success); }

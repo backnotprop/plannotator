@@ -999,6 +999,8 @@ export interface InboxDeliveryPresence {
    * delivered): the row says it was not delivered, and it may move to another session. Absent: never.
    */
   stuck?(session: string, itemId: string): boolean;
+  /** Whether Claude Code took an item and started no turn for it (`taken_no_turn`): the row says it was not delivered. Absent: never. */
+  noTurn?(session: string, itemId: string): boolean;
   /** The server's wait before an item goes into a busy session's turn by itself (`INBOX_AUTO_SEND_AFTER_MS`). Absent: never. */
   autoSendAfterMs?: number;
   /**
@@ -1600,6 +1602,8 @@ export class InboxStore {
   // Only a missing owner delivery or a missing tag delivery can still wake a session.
   // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
   private readonly deliveryCandidates = new Map<string, InboxMessage>();
+  /** Their ids by thread, so a row reads only its own. */
+  private readonly candidatesByThread = new Map<string, Set<string>>();
   /** Each delivery candidate's owner by reply (the session of the agent message it answers), read once: a poll reads no thread. */
   private readonly candidateAsked = new Map<string, string | null>();
   /** Messages taken back (the start's check of sent answers reads only these). */
@@ -2584,10 +2588,15 @@ export class InboxStore {
     this.candidateAsked.delete(record.id);
     if ((isPersonAuthor(record.author) && !record.delivery) || record.tags?.some((tag) => !tag.delivery)) {
       this.deliveryCandidates.set(record.id, record);
+      const inThread = this.candidatesByThread.get(record.thread_id);
+      if (inThread) inThread.add(record.id);
+      else this.candidatesByThread.set(record.thread_id, new Set([record.id]));
       const asked = record.reply_to ? this.messages.peek(record.reply_to) : undefined;
       if (asked) this.candidateAsked.set(record.id, asked.author.kind === "agent" ? (asked.author.session ?? null) : null);
     } else if (!first) {
       this.deliveryCandidates.delete(record.id);
+      const inThread = this.candidatesByThread.get(record.thread_id);
+      if (inThread?.delete(record.id) && inThread.size === 0) this.candidatesByThread.delete(record.thread_id);
     }
     if (record.taken_back_at) this.takenBackIds.add(record.id);
     else if (!first) this.takenBackIds.delete(record.id);
@@ -4611,6 +4620,8 @@ export class InboxStore {
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
     const approvals = new Set(this.approvalWaitIds(threadId));
+    const lost = new Map<string, string[]>();
+    for (const { message, session } of this.lostReplies(threadId, lastNonNote(thread.messages)?.id ?? null)) lost.set(message.id, [...(lost.get(message.id) ?? []), session]);
     return {
       ...thread,
       archive_seq: this.archiveSeq(threadId),
@@ -4620,6 +4631,7 @@ export class InboxStore {
           ...message,
           ...(seq === undefined ? {} : { seq }),
           ...(approvals.has(message.id) ? { approval_waits: true as const } : {}),
+          ...(lost.has(message.id) ? { no_turn: lost.get(message.id)! } : {}),
           ...(isPersonAuthor(message.author) ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(isPersonAuthor(message.author) && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
@@ -5183,7 +5195,7 @@ export class InboxStore {
         if (!call) {
           const ask = askAgain(fn, args);
           memo.calls.set(key, (call = { ask, answer: JSON.stringify(answer) ?? "undefined", threads: new Set() }));
-          if (name === "uncertain" || name === "stuck") this.deliveryAlerts.set(key, ask);
+          if (name === "uncertain" || name === "stuck" || name === "noTurn") this.deliveryAlerts.set(key, ask);
         }
         const id = thread();
         call.threads.add(id);
@@ -5202,6 +5214,7 @@ export class InboxStore {
       uncertain: noted("uncertain", bound(presence.uncertain)),
       handed: noted("handed", handedIn(this.handover)),
       stuck: noted("stuck", bound(presence.stuck)),
+      noTurn: noted("noTurn", bound(presence.noTurn)),
       autoSendAfterMs: memo.autoSendAfterMs,
       waitOf: noted("waitOf", bound(presence.waitOf)),
     };
@@ -5216,6 +5229,29 @@ export class InboxStore {
     const startedTo = root.started_by_person && root.to ? root.to : null;
     if (inboxTagsOnly(last, askedBy)) return null;
     return last.to ?? (startedTo && last.reply_to && !otherSessionThan(askedBy, startedTo) ? startedTo : null);
+  }
+
+  /**
+   * The thread's messages Claude Code took for a session and never ran, oldest first, each with that session. Not while
+   * the thread's last message (`lastId`) still waits for it too: they go in together, and that one's line speaks for both.
+   */
+  private lostReplies(threadId: string, lastId: string | null): { message: InboxMessage; session: string; host: string | null }[] {
+    const noTurn = this.deliveryPresence?.noTurn;
+    const ids = this.candidatesByThread.get(threadId);
+    if (!noTurn || !ids) return [];
+    const last = lastId === null ? undefined : this.deliveryCandidates.get(lastId);
+    const found: { message: InboxMessage; session: string; host: string | null }[] = [];
+    for (const id of ids) {
+      const message = this.deliveryCandidates.get(id);
+      if (!message || message.thread_id !== threadId || !isPersonAuthor(message.author) || isInboxNote(message)) continue;
+      const waits = (one: InboxMessage, session: string) => this.pendingFor(one, session, { tags: true });
+      for (const session of new Set([message.to?.session ?? this.askedSession(message), ...(message.tags ?? []).map((tag) => tag.session)])) {
+        if (!session || !waits(message, session) || (last && waits(last, session)) || !noTurn(session, id)) continue;
+        const asked = message.to || !message.reply_to ? null : this.messages.get(message.reply_to)?.author;
+        found.push({ message, session, host: tagOf(message, session)?.host ?? message.to?.host ?? (asked?.kind === "agent" ? asked.host : null) });
+      }
+    }
+    return found.length < 2 ? found : found.sort((a, b) => (this.messageSeq.get(a.message.id) ?? 0) - (this.messageSeq.get(b.message.id) ?? 0));
   }
 
   /**
@@ -5238,6 +5274,7 @@ export class InboxStore {
     const askerLive = (session: string): boolean => (presence ? presence.askerLive(session) : true);
     const uncertain = (session: string | null, itemId: string): boolean => !!session && presence?.uncertain?.(session, itemId) === true;
     const stuck = (session: string | null, itemId: string): boolean => !!session && presence?.stuck?.(session, itemId) === true;
+    const noTurn = (session: string | null, itemId: string): boolean => !!session && presence?.noTurn?.(session, itemId) === true;
     const handed = (session: string | null, itemId: string): boolean => !!session && (presence?.handed ?? ((s: string, id: string) => this.handover.handedTo(s).includes(id)))(session, itemId);
     // How long it waited on a busy session, and whether it goes in by itself (approval "inbox-busy-agent-reply"):
     // the server's clock while it waits, the item's own record once the Inbox marked it.
@@ -5263,6 +5300,11 @@ export class InboxStore {
       ...(decision.autoAfterMin !== undefined ? { auto_after_min: decision.autoAfterMin } : {}),
       ...(decision.turnEnded ? { turn_ended: true } : {}),
     });
+
+    // One that Claude Code never ran, whatever came after it: the row says so.
+    const all = this.lostReplies(root.id, lastReal.id);
+    const [lost] = all;
+    if (lost) return { kind: lost.message.reply_to ? "reply" : "message", state: "undelivered", reason: "no_turn", send_now: false, message_id: lost.message.id, at: null, host: lost.host, name: null, lost: all.map((one) => `${one.message.id} ${one.session}`) };
 
     if (isPersonAuthor(lastReal.author)) {
       // Only its tags get it (`inboxTagsOnly`): no owner's delivery to show.
@@ -5292,6 +5334,7 @@ export class InboxStore {
         const decision = inboxDeliveryState({
           delivered: !!last.delivery,
           stuck: !last.delivery && stuck(lastTo.session, last.id),
+          noTurn: !last.delivery && noTurn(lastTo.session, last.id),
           handed: !last.delivery && handed(lastTo.session, last.id) && !uncertain(lastTo.session, last.id),
           waitsOnT3: t3Wait !== null,
           undelivered: !last.delivery && !askerLive(lastTo.session),
@@ -5329,6 +5372,7 @@ export class InboxStore {
       const decision = inboxDeliveryState({
         delivered: !!deliveredAt,
         stuck: replyWaiting && stuck(replySession, last.id),
+        noTurn: replyWaiting && noTurn(replySession, last.id),
         handed: replyWaiting && handed(replySession, last.id) && !uncertain(replySession, last.id),
         waitsOnT3: t3Wait !== null,
         undelivered: false,
@@ -11138,7 +11182,10 @@ export class InboxStore {
         this.records.forget("question", id);
       }
     }
-    for (const { id: threadId } of threads) this.forgetThread(threadId);
+    for (const { id: threadId } of threads) {
+      this.forgetThread(threadId);
+      this.candidatesByThread.delete(threadId);
+    }
     for (const { id } of messages) {
       for (const kept of [this.messageQuestions, this.deliveryCandidates, this.candidateAsked, this.takenBackIds, this.tidyWakes, this.resolvedSeq, this.unarchivedSeq, this.readdressed, this.openPageRows, this.launchedRootIds, this.shipItRoots, this.firstSessionAt, this.firstAddressed, this.latestAgentOwners, this.personTagsByMessage, this.ghostParents, this.routedRoots]) kept.delete(id);
     }
@@ -11489,6 +11536,7 @@ export class InboxStore {
     this.dontAskByReply.clear();
     this.oddQuestionMessages.clear();
     this.deliveryCandidates.clear();
+    this.candidatesByThread.clear();
     this.candidateAsked.clear();
     this.takenBackIds.clear();
     this.questionsOpenOrPicked.clear();
@@ -12860,6 +12908,20 @@ export class InboxStore {
     const again: InboxMessage = { ...rest, sent_again_to: session, deliver_now_at: null, deliver_now_by: null, wait_started_at: null };
     this.appendMessage(again, at);
     return again;
+  }
+
+  /**
+   * Try again on an item `session` waits for that Claude Code took and never ran (`no_turn` in its claim): its claims
+   * are removed (`claimants`: every session its conversation went on under), so it goes in there as a new one.
+   */
+  sendNotRun(messageId: string, session: string, claimants: readonly string[]): void {
+    const message = this.messages.get(messageId);
+    const tag = message && !this.isOwner(message, session) ? tagOf(message, session) : null;
+    if (!message || message.taken_back_at || (tag ? tag.delivery : message.delivery || !this.isOwner(message, session))) return;
+    for (const one of claimants) for (const claim of inboxClaimDirs(this.dir, message.id, one)) rmSync(claim, { recursive: true, force: true });
+    const waits = { deliver_now_at: null, deliver_now_by: null, wait_started_at: null };
+    const at = this.stamp();
+    this.appendMessage(tag ? { ...message, tags: message.tags!.map((t) => (t.session === session ? { ...t, ...waits } : t)) } : { ...message, ...waits }, at);
   }
 
   /** Whether a message of this session came through a waking connection: only such a session can be called ended. */

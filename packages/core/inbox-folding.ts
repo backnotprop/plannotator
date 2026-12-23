@@ -147,7 +147,7 @@ export function planFolds(messages: readonly InboxMessageWire[], fresh: Readonly
     early = [];
   };
   messages.forEach((message, index) => {
-    const pick = holdsUnsentPick(message) || message.approval_waits === true || holdsRunCard(message) || startWithdrawn(message);
+    const pick = holdsUnsentPick(message) || message.approval_waits === true || message.no_turn !== undefined || holdsRunCard(message) || startWithdrawn(message);
     if (many && index >= firstNew && index < newestFrom) {
       flush();
       if (pick) {
