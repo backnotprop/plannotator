@@ -24,6 +24,7 @@ import type { BandMenuAction } from '../markAllRead';
 import { ListDrops, RowDragHelp, THREAD_DRAG_HELP_ID, useRowsDraggable } from './listDrops';
 import { canRenameThread } from '../data/actions/renameThread';
 import { startThreadRename } from '../thread/threadRename';
+import { focusRow, inList, listRowOrder } from '../listRows';
 export { useRowDragA11y } from './listDrops';
 
 export interface ThreadRowMenuProps {
@@ -156,7 +157,6 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     if (band !== null) return body.current?.querySelector<HTMLElement>(`.ib-group[data-section-id="${CSS.escape(band)}"] > button.ib-band`) ?? null;
     return body.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`) ?? null;
   };
-  const rowOrder = () => [...(body.current?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!);
   const bandOrder = () => [...(body.current?.querySelectorAll('.ib-group[data-section-id] > button.ib-band') ?? [])].map((el) => bandMenuId(el.parentElement!.getAttribute('data-section-id')!));
   const firstBand = () => body.current?.querySelector<HTMLElement>('button.ib-band') ?? null;
   const bands = props.bands;
@@ -170,9 +170,14 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
       return band !== null ? (bands?.actionsOf(band).length ?? 0) > 0 : !!props.rowOf(id) && !props.rowOf(id)!.later;
     },
     buttonFor,
+    listed: (id) => (bandOf(id) !== null ? buttonFor(id) !== null : inList(body.current, id)),
+    focusItem: (id) => {
+      if (bandOf(id) !== null) buttonFor(id)?.focus({ preventScroll: true });
+      else if (body.current) focusRow(body.current, id);
+    },
     // A row that left the rows on screen: the row now in its slot, else the first band. A band that left: the band now
     // in its slot.
-    slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : rowOrder(), fallback: firstBand }),
+    slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : listRowOrder(body.current), fallback: firstBand }),
     // What a write (Mark read, Mark unread, Archive, Remove from) changes on a row: once it differs, the write has landed.
     stateOf: (id) => {
       const band = bandOf(id);
@@ -300,8 +305,12 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
           // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; Priority
           // moves it even then, as a snooze does (App.tsx `movePriorityRow`).
           if (action === 'priority-add' || action === 'priority-remove') menu.follow(target.thread_id, true);
-          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx).
-          else if (action === 'rename') startThreadRename(target.thread_id);
+          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx);
+          // the menu's close leaves that focus to the field (as the thread's ⋯ menu does), never back on the row.
+          else if (action === 'rename') {
+            menu.keepFocus();
+            startThreadRename(target.thread_id);
+          }
           else if (action !== 'copy-thread' && action !== 'copy-link' && action !== 'copy-id' && action !== 'pin' && action !== 'unpin') menu.follow(target.thread_id);
           props.onAction(target, action);
         }}

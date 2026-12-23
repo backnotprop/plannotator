@@ -151,9 +151,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   const [draft, setDraft] = useState<DraftView | null>(request.draft ?? null);
   const [typed] = useState(() => unsentReview(box?.pick));
-  const [body, setBody] = useState((request.draft?.ship_it ? '/ship ' : '') + (request.draft?.body ?? request.body ?? (request.card ? `${request.card.title}\n\n` : box ? typed.body : '')));
-  // The Board card this thread is for (Create thread), kept on its draft so a draft sent later still links it.
-  const card = request.card ?? request.draft?.card ?? null;
+  const [body, setBody] = useState((request.draft?.ship_it ? '/ship ' : '') + (request.draft?.body ?? request.body ?? (box ? typed.body : '')));
+  // The Board card a draft's thread is for: sent later, it still links it.
+  const card = request.draft?.card ?? null;
   // The pull requests this thread is for (Launch an agent), kept on its draft: To offers only their projects' agents.
   const [reviewKind, setReviewKind] = useState<ReviewKind>(box?.pick ? 'pr' : box?.branch || box?.project ? 'local' : typed.kind);
   // A pull request link: what the picker's search holds while it looks like one, or the one chosen from it.
@@ -179,7 +179,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const linkOnly = linkFound && !linkListed && !linkThread ? linkFound : null;
   const boxPull = !box || reviewKind !== 'pr' ? null : linkChosen ? (linkListed && !linkThread ? linkListed : null) : reviewPick;
   const pulls = request.pulls ?? request.draft?.pulls ?? (boxPull ? { keys: handoffKeys(boxPull.stack), projects: [...boxPull.projects], ask_line: pullHandoffAskLine(boxPull.stack, { kind: 'guide' }) } : null);
-  // The Board chip: a draft's own choice, else this browser's last one. Never in Create thread (the card is the Board's already), and shown only while the Board is on; a draft keeps its choice while the Board is off.
+  // The Board chip: a draft's own choice, else this browser's last one. Never for a draft that has a card (it is the Board's already), and shown only while the Board is on; a draft keeps its choice while the Board is off.
   const [boardOn, setBoardOn] = useState(() => (request.draft ? request.draft.board_request === true : composeBoardChoice()));
   const boardChip = props.board === true && !card && !box && !co.on;
   const shipIt = useShipCompose(!box && !co.on, setBody); // `/ship` (compose/shipCompose.ts): the new thread starts shipping.
@@ -606,13 +606,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const imeHold = useImeCancelHold();
 
   // Nothing written: no words, no files, no typed thread name. An empty compose is never kept as a draft.
-  // A Board card's Create thread starts with the card's title: left as it was, that is nothing written either.
-  const cardStart = request.card && !request.draft ? `${request.card.title}\n\n` : null;
-  const untouched = cardStart !== null && body === cardStart && files.files.length === 0 && threadName.trim() === '';
-  const empty = untouched || (body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
+  const empty = body.trim() === '' && files.files.length === 0 && threadName.trim() === '';
   const saved = draftSnapshot(draft);
   const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
-  const dirty = !untouched && (isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
+  const dirty = isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading;
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
   const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
   const projectName = current?.name ?? null;

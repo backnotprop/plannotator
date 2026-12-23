@@ -51,6 +51,13 @@ export interface InlineScan {
   mathClose(at: number): number;
   /** `/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?!\w)/` at `at`. */
   underscoreEmphasis(at: number): RegExpMatchArray | null;
+  /**
+   * `/^\*(?![\s*])([\s\S]*?[^\s*])\*(?!\*(?!\*))` at `at`, except that a `*` inside a code span never closes it. As
+   * on GitHub, the opener is not followed by white space and the closer does not follow white space, so globs
+   * (`*.log and *.tmp`) and products (`a * b`) stay literal. A closing run of exactly two asterisks is a bold's, so
+   * `*a **b** c*` closes at the end.
+   */
+  asteriskItalic(at: number): RegExpMatchArray | null;
   /** The first hard line break at or after `from` (`/ {2,}\n|\\\n/`): where it starts and its length, or null. */
   hardBreak(from: number): { index: number; length: number } | null;
   /**
@@ -86,6 +93,53 @@ export function inlineScan(text: string): InlineScan {
   const longEmphasisClose = forwardFinder((from) => {
     for (let at = text.indexOf("_", from); at >= 0; at = text.indexOf("_", at + 1)) {
       if (!/[_\s]/.test(text[at - 1]!) && !/[\p{L}\p{M}\p{N}_]/u.test(text[at + 1] ?? "")) return at;
+    }
+    return -1;
+  });
+  // Which characters sit inside a code span, read left to right as the loop reads them: a backslash escapes the
+  // character after it outside a span, and a run of backticks opens a span closed by the next run of the same width
+  // (InlineMarkdown's matchCodeSpan). Built on the first asterisk italic.
+  let codeMask: Uint8Array | null = null;
+  const inCode = () => {
+    if (codeMask) return codeMask;
+    const mask = new Uint8Array(n);
+    // Every maximal run of backticks, by width, in order; with one pointer per width that only moves forward.
+    const runsByWidth = new Map<number, number[]>();
+    for (let i = 0; i < n; ) {
+      if (text[i] !== "`") { i++; continue; }
+      let j = i;
+      while (j < n && text[j] === "`") j++;
+      const list = runsByWidth.get(j - i) ?? [];
+      list.push(i);
+      runsByWidth.set(j - i, list);
+      i = j;
+    }
+    const pointer = new Map<number, number>();
+    for (let i = 0; i < n; ) {
+      if (text[i] === "\\" && i + 1 < n) { i += 2; continue; }
+      if (text[i] !== "`") { i++; continue; }
+      let width = 0;
+      while (text[i + width] === "`") width++;
+      const list = runsByWidth.get(width) ?? [];
+      let p = pointer.get(width) ?? 0;
+      while (p < list.length && list[p]! < i + width) p++;
+      pointer.set(width, p);
+      if (p === list.length) { i += width; continue; }
+      const end = list[p]! + width;
+      mask.fill(1, i, end);
+      i = end;
+    }
+    return (codeMask = mask);
+  };
+  // A `*` that can close a one-asterisk italic: the first `*` of a run after a character that is not white space,
+  // outside code spans. A run of exactly two is left to a bold inside the italic (`*a **b** c*`); a longer run closes
+  // the italic and opens a bold (`*italic***bold**`).
+  const italicClose = forwardFinder((from) => {
+    for (let at = text.indexOf("*", from); at >= 0; at = text.indexOf("*", at + 1)) {
+      const before = text[at - 1]!;
+      if (before === "*" || /\s/.test(before) || inCode()[at]) continue;
+      if (text[at + 1] === "*" && text[at + 2] !== "*") continue;
+      return at;
     }
     return -1;
   });
@@ -241,6 +295,14 @@ export function inlineScan(text: string): InlineScan {
       if (close >= 0) return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
       if (text[at + 2] === "_" && !/[\p{L}\p{M}\p{N}_]/u.test(text[at + 3] ?? "")) return asMatch([text.slice(at, at + 3), text[at + 1]]);
       return null;
+    },
+    asteriskItalic(at) {
+      if (text[at] !== "*") return null;
+      const first = text[at + 1];
+      if (first === undefined || /[\s*]/.test(first)) return null;
+      const close = italicClose(at + 2);
+      if (close < 0) return null;
+      return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
     },
     mathClose(at) {
       return mathCloser(at + 2);

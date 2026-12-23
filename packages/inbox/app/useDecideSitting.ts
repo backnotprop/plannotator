@@ -11,6 +11,7 @@ import { decideEntryShown } from '../decisions/entry';
 import { batchTouches, threadDecisions, type DecisionWatch } from '../decisions/model';
 import { readWithRetries } from '../decisions/readRetry';
 import { viewerGone } from './decideViewer';
+import { because } from '../readCauses';
 
 /** A sitting waiting on its thread's decisions: tries, and the wait before the next (longer each time), as the sitting's thread read. */
 export const SITTING_DECISIONS_TRIES = 3;
@@ -162,7 +163,7 @@ export function useDecideSitting({
   /** The sitting ended: focus back on what opened it, else on the thread's open-questions button. */
   const closeDecide = () => {
     setDecide(null);
-    void refreshList(true);
+    because('own-act'); void refreshList(true);
     const opener = decideOpener.current;
     // Sending can move the worker into a closed group and unmount its button.
     const dock = workerDock.current;

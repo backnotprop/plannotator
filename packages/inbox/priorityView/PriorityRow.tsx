@@ -3,7 +3,7 @@
  * right end the arrow that opens its details in the list. The rest is a list row's: a `data-thread-id` button in a
  * `.ib-rw[data-row]` (a click opens the thread; keys, the row menu, hover actions, a phone's swipe and long press find it).
  */
-import { useId, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useId, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople, IconPin } from '@pierre/icons';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { LeadLine } from '../components/LeadLine';
@@ -160,8 +160,16 @@ function Details({ id, info }: { id: string; info: PriorityInfo }) {
   );
 }
 
+export const OpenReasons = createContext<Set<string> | null>(null);
+
 export function PriorityRow({ row, info, phone, picking, picked, ...props }: PriorityRowProps) {
-  const [open, setOpen] = useState(false);
+  // The list's, so a row scrolled away and back is still open.
+  const opened = useContext(OpenReasons);
+  const [open, setOpen] = useState(() => opened?.has(row.thread_id) === true);
+  const toggle = () => {
+    opened?.[open ? 'delete' : 'add'](row.thread_id);
+    setOpen(!open);
+  };
   const badge = rowHasBadge(row);
   const [kbd, focus] = useKeyboardFocus(badge && !phone);
   const wordsId = useId();
@@ -205,7 +213,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
   const after: ReactNode = (
     <>
       {!picking && (
-        <button type="button" className="ib-rk-open" aria-expanded={open} aria-controls={open ? detailsId : undefined} aria-label={`Why it is here: ${titleOf(row)}`} onClick={() => setOpen(!open)} data-priority-open="">
+        <button type="button" className="ib-rk-open" aria-expanded={open} aria-controls={open ? detailsId : undefined} aria-label={`Why it is here: ${titleOf(row)}`} onClick={toggle} data-priority-open="">
           <IconChevronSm size={16} aria-hidden />
         </button>
       )}

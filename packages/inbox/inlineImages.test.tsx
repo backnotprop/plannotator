@@ -296,6 +296,16 @@ test.skipIf(!hasDom)('a picture with no alt text is "this picture"; a long one t
   expect(host!.querySelector<HTMLImageElement>('img[alt="strip"]')!.hasAttribute('data-ib-cut')).toBe(false);
 });
 
+test.skipIf(!hasDom)("a question's Shows picture opens in the lightbox over the card's pictures, in the kept files", async () => {
+  await render([':::question', 'Which page?', 'Shows: ![B](design/b.png)', 'Shows: ![C](design/c.png)', '- [ ] Yes', '- [ ] No', ':::'].join('\n'), [B, C], []);
+  await act(async () => void host!.querySelector<HTMLImageElement>('[data-question-seen-open] img')!.dispatchEvent(new Event('load')));
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-question-seen-open]')!.click());
+  expect(lightbox()!.getAttribute('aria-label')).toBe('B, image 1 of 2');
+  expect(lightbox()!.querySelector('img')!.getAttribute('src')).toContain(B.id);
+  await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+  expect(lightbox()!.getAttribute('aria-label')).toBe('C, image 2 of 2');
+});
+
 test.skipIf(!hasDom)("a question's picture choices are left alone: no box of the message rule, no Show all", async () => {
   const body = [':::question', 'Which page?', '', '- [ ] A — ![A](shots/page.png) the long one', '- [ ] B — ![B](shots/window.png) the wide one', ':::'].join('\n');
   await render(body, [PAGE_SHOT, WINDOW_SHOT], []);
@@ -431,10 +441,10 @@ test.skipIf(!hasDom)('two copies of one raw clip both stay the same players acro
   expect(videos).toHaveLength(2);
   expect(host!.querySelector('span[data-inline-media][data-inline-media-src]')!.hasAttribute('src')).toBe(false);
   await redraw(body('Clip'), [{ ...B, width: 3200 }], []);
-  expect([...host!.querySelectorAll('video[data-inline-media]')]).toEqual(videos);
+  expect([...host!.querySelectorAll('video[data-inline-media]')].map((el, i) => el === videos[i])).toEqual([true, true]);
   expect(host!.querySelector('span[data-inline-media-src]')!.textContent).toBe('decoy');
   await redraw(body('Renamed'), [{ ...B, width: 3200 }], []);
-  expect([...host!.querySelectorAll('video[data-inline-media]')]).toEqual(videos);
+  expect([...host!.querySelectorAll('video[data-inline-media]')].map((el, i) => el === videos[i])).toEqual([true, true]);
   expect(videos[0]!.getAttribute('aria-label')).toBe('Renamed');
 });
 

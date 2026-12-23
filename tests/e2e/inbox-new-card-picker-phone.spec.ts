@@ -1,7 +1,7 @@
 /**
- * On a phone, the Board's New card opens its agent list over the whole screen, with Back at the top. The regression:
- * the rule that places the list above To on a computer also held on a phone, so the list stood 54 px up and Back was
- * off the screen. Chromium and WebKit. PLANNOTATOR_PICKER_SHOTS: also writes a picture, 390 wide.
+ * On a phone, the Board's New card gives the card from the same sheet New message's To opens, whole and in reach; a tap
+ * on a row makes the card and gives it. The regression: the list stood off the screen. Chromium and WebKit.
+ * PLANNOTATOR_PICKER_SHOTS: also writes a picture, 390 wide.
  */
 import { devices, expect, test } from './inbox-test';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { binary, computer, poll, press, read, stopComputers } from './linked-com
 
 const shots = process.env.PLANNOTATOR_PICKER_SHOTS;
 
-test('a phone: New card\'s agent list fills the screen, and Back is on it and closes it', async ({ browser, browserName }) => {
+test('a phone: New card\'s agent list is a sheet on the screen, and a tap gives the card', async ({ browser, browserName }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const { defaultBrowserType: _ignored, ...iphone } = devices['iPhone 13'] as (typeof devices)['iPhone 13'] & { defaultBrowserType?: string };
   const context = await browser.newContext({ ...iphone, viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
@@ -25,19 +25,21 @@ test('a phone: New card\'s agent list fills the screen, and Back is on it and cl
     await page.goto(`${new URL(studio.url).origin}/#board`);
     await page.locator('[data-board-new]').first().click();
     const dialog = page.locator('dialog[data-dialog="new-card"]');
-    await dialog.locator('[data-new-card-mode="send"]').click();
-    const list = dialog.locator('[data-compose-picker]');
-    await expect(list).toBeVisible();
+    await dialog.locator('[data-new-card-title]').fill('Sort by customer');
+    await dialog.locator('[data-card-give]').tap();
+    const sheet = page.locator('[data-compose-to-sheet]');
+    const row = sheet.locator('[data-compose-session="ses-studio-1"]');
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await page.waitForTimeout(500);
     if (shots) {
       mkdirSync(shots, { recursive: true });
       await page.screenshot({ path: join(shots, `${browserName}.png`) });
     }
-    const back = list.getByRole('button', { name: 'Back' });
-    expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
-    await expect(back).toBeInViewport({ ratio: 1 });
-    await back.click();
-    await expect(list).toHaveCount(0);
-    await expect(dialog.locator('button[data-compose-to]')).toBeFocused();
+    await expect(sheet).toBeInViewport({ ratio: 1 });
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await row.tap();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.ib-bcard', { hasText: 'Sort by customer' })).toContainText('Not picked up yet');
   } finally {
     await context.close();
     await stopComputers();

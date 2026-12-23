@@ -27,10 +27,8 @@ async function openNewCard(page: Page, c: Computer, title: string): Promise<void
   await page.goto(`${new URL(c.url).origin}/#board`);
   await page.locator('[data-board-new]').first().click();
   await dialog(page).locator('[data-new-card-title]').fill(title);
-  await dialog(page).locator('[data-new-card-mode="send"]').click();
-  // It opens by itself when an agent runs here; only linked ones, still on their way, are opened by hand.
+  await dialog(page).locator('[data-card-give]').click();
   const list = dialog(page).locator('[data-compose-picker]');
-  await list.waitFor({ timeout: 3_000 }).catch(() => dialog(page).locator('button[data-compose-to]').click());
   await expect(list).toBeVisible();
 }
 
@@ -79,16 +77,15 @@ test('New card reaches an agent running on a linked computer, both ways, with st
       const machine = dialog(page).locator(`[data-compose-switch="${to.id}"]`);
       if (await machine.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await machine.click();
       const listed = await row(page, one).waitFor({ timeout: 5_000 }).then(() => true, () => false);
-      const startsNothing = (await dialog(page).locator('[data-compose-start-machine]').count()) === 0;
+      const starts = (await dialog(page).locator('[data-compose-start-machine]').count()) > 0;
       if (pictured) await picture('new-card');
       let made: unknown = null;
       if (listed) {
         await row(page, one).click();
-        if (pictured) await picture('new-card-picked');
-        await dialog(page).locator('button[data-new-card-add]').click();
         await expect(dialog(page)).toHaveCount(0);
         await expect(page.locator('.ib-bcard', { hasText: title })).toHaveCount(1);
         if (pictured) await picture('board-after');
+        await expect.poll(async () => (await cards(to)).find((c) => c.title === title)?.threads.length ?? 0, { timeout: 20_000 }).toBe(1);
         const [there] = (await cards(to)).filter((c) => c.title === title);
         const message = there ? JSON.stringify(await read(to, `/api/inbox/threads/${there.threads[0]}`)) : '';
         made = {
@@ -98,8 +95,8 @@ test('New card reaches an agent running on a linked computer, both ways, with st
           told: message.includes(title) && message.includes(one.session),
         };
       }
-      seen[title] = { listed, startsNothing, made };
-      expected[title] = { listed: true, startsNothing: true, made: { there: 1, here: 0, column: 'todo', told: true } };
+      seen[title] = { listed, starts, made };
+      expected[title] = { listed: true, starts: on, made: { there: 1, here: 0, column: 'in_progress', told: true } };
     }
     expect(seen).toEqual(expected);
 

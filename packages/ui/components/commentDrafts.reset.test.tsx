@@ -174,7 +174,7 @@ async function openRegionTool(): Promise<HTMLElement> {
   Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 2000 });
   Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 1000 });
   await act(async () => { img.dispatchEvent(new Event('load')); });
-  const region = document.querySelector<HTMLButtonElement>('[data-region-tool="region"]')!;
+  const region = document.querySelector<HTMLButtonElement>('[data-region-tool]')!;
   await act(async () => region.click());
   return stage;
 }

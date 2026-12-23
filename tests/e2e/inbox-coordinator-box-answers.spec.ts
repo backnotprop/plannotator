@@ -6,13 +6,15 @@
  *
  *  1. A short answer stands whole beside a long question, on a computer and a phone.
  *  2. A pick keeps focus on its choice; a pick and a Send move neither the field nor the slim pill around it.
- *  3. Past three answers the rest stand behind "5 more"; the group is named for a screen reader.
- *  4. Laptop's window on Studio's coordinator shows the same plate.
+ *  3. Eight answers are one line, as tall as one answer; it opens on all eight, scrolling in itself, and all eight go.
+ *  4. Laptop's window on Studio's coordinator shows the same plate, and Enlarge at a card's top opens and gives focus back.
+ *  5. Opened with no name on the line (one agent) and with one, the line stays where it was, inside the box, in Chromium
+ *     and WebKit, down to a 320 px phone.
  *
  * Temp HOME and PLANNOTATOR_DATA_DIR for each Inbox, NO_BROWSER: the person's Inbox is never touched. Build the
  * binary first (see inbox.spec.ts).
  */
-import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -98,6 +100,7 @@ async function open(browser: Browser, phone = false): Promise<Page> {
 const paneOf = (page: Page) => page.locator('section.ib-pane[data-co-chat]').first();
 const fieldOf = (pane: Locator) => pane.locator('.ib-pfoot .ib-rbox textarea').first();
 const rowsOf = (pane: Locator) => pane.locator('.ib-pfoot [data-reply-answer]');
+const lineOf = (pane: Locator) => pane.locator('.ib-pfoot [data-reply-answers] .ib-ranswers-line');
 const fieldTop = async (pane: Locator) => Math.round((await fieldOf(pane).boundingBox())!.y * 10) / 10;
 
 async function chatIn(browser: Browser, here: Machine, phone = false): Promise<{ page: Page; pane: Locator }> {
@@ -219,22 +222,36 @@ test('a pick keeps focus on its choice, and neither it nor Send moves the field 
   await page.context().close();
 });
 
-test('past three answers the rest stand behind one line, and the group says how many go', async ({ browser }) => {
+test('many answers are one line that opens on every one of them, and Send takes them all', async ({ browser }) => {
   test.setTimeout(150_000);
   await clear(browser);
   await ask(studio, EIGHT.map(([q, a]) => [q, [a, 'Not yet']]));
   const { page, pane } = await chatIn(browser, studio);
-  for (const [, a] of EIGHT) await pick(page, pane, a);
+  const plate = pane.locator('.ib-pfoot .ib-chat-context');
+  const height = async () => Math.round((await plate.boundingBox())!.height);
+  await pick(page, pane, EIGHT[0]![1]);
+  const one = await height();
+  for (const [, a] of EIGHT.slice(1)) await pick(page, pane, a);
   const group = pane.locator('.ib-pfoot [data-reply-answers]');
   await expect(group).toHaveAttribute('aria-label', '8 answers ready to send');
-  await expect(rowsOf(pane)).toHaveCount(3);
-  const more = pane.locator('.ib-pfoot [data-reply-answers-more]');
-  await expect(more).toHaveText('5 more');
-  await more.click();
-  await expect(rowsOf(pane)).toHaveCount(8);
-  await expect(more).toHaveText('Show fewer');
-  await more.click();
-  await expect(rowsOf(pane)).toHaveCount(3);
+  const line = lineOf(pane);
+  await expect(line).toHaveText('8 answers');
+  await expect(rowsOf(pane).filter({ visible: true })).toHaveCount(0);
+  expect(await height()).toBe(one);
+  const field = await fieldTop(pane);
+  await line.focus();
+  await page.keyboard.press('Enter');
+  await expect(rowsOf(pane).filter({ visible: true })).toHaveCount(8);
+  await expect(line).toBeFocused();
+  expect(await fieldTop(pane)).toBe(field);
+  expect(await height()).toBeLessThan(200);
+  await rowsOf(pane).last().scrollIntoViewIfNeeded();
+  await expect(rowsOf(pane).last()).toBeInViewport();
+  await line.click();
+  await expect(rowsOf(pane).filter({ visible: true })).toHaveCount(0);
+  await pane.locator('.ib-pfoot .ib-chat-main').click();
+  await expect(rowsOf(pane)).toHaveCount(0, { timeout: 20_000 });
+  for (const [q] of EIGHT) await expect(pane.locator('fieldset', { hasText: q }).locator('[data-question-mark="answered"]')).toHaveCount(1, { timeout: 20_000 });
   await page.context().close();
 });
 
@@ -247,13 +264,62 @@ test('Laptop’s window on Studio’s coordinator shows the same plate', async (
   await pick(desk.page, desk.pane, 'Keep the name');
   await expect(rowsOf(desk.pane)).toHaveCount(2);
   await desk.page.context().close();
-  const { pane } = await chatIn(browser, laptop);
-  await expect(rowsOf(pane)).toHaveCount(2, { timeout: 30_000 });
+  const { page, pane } = await chatIn(browser, laptop);
+  await expect(lineOf(pane)).toHaveText('2 answers', { timeout: 30_000 });
   const look = await pane.locator('.ib-pfoot .ib-rbox').evaluate((box) => {
     const plate = box.querySelector('.ib-chat-context')!.getBoundingClientRect();
     const pill = box.querySelector('.ib-chatbar')!;
     return { box: getComputedStyle(box).backgroundColor, pill: getComputedStyle(pill).borderRadius, gap: Math.round(pill.getBoundingClientRect().top - plate.bottom) };
   });
   expect(look).toEqual({ box: 'rgba(0, 0, 0, 0)', pill: '26px', gap: 6 });
+  await lineOf(pane).click();
   expect(await answersWhole(pane)).toEqual([{ words: 'Pin it', cut: false }, { words: 'Keep the name', cut: false }]);
+  const enlarge = pane.locator('fieldset', { hasText: 'Rename the berth planner page?' }).getByRole('button', { name: 'Enlarge' });
+  await enlarge.click();
+  await expect(page.locator('[data-question-enlarged][data-shown] fieldset')).toContainText('Rename the berth planner page?');
+  const middles = await page.locator('[data-question-enlarged] [role="dialog"]').evaluate((d) => ['[data-question-mark] > svg', '[data-question-enlarged-close]'].map((q) => { const r = d.querySelector(q)!.getBoundingClientRect(); return r.left + r.width / 2; }));
+  expect(Math.abs(middles[0]! - middles[1]!)).toBeLessThan(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-question-enlarged]')).toHaveCount(0);
+  await expect(enlarge).toBeFocused();
+});
+
+test('opened, the line stays where it was and inside the box: one agent and no name, then two, in Chromium and WebKit', async ({ browser }) => {
+  test.setTimeout(240_000);
+  await clear(browser);
+  await ask(studio, [['Move the pilot roster to Tuesday?', ['Move it', 'Leave it there']], ['Print the tide table in colour?', ['In colour', 'Black and white']]]);
+  const first = await chatIn(browser, studio);
+  await pick(first.page, first.pane, 'Move it');
+  await pick(first.page, first.pane, 'In colour');
+  await expect(rowsOf(first.pane)).toHaveCount(2);
+  await first.page.context().close();
+  const apple = await webkit.launch({ args: [] });
+  try {
+    for (const named of [false, true]) {
+      if (named) await tell(studio, { reply_to: studio.chat, agent_session: 'ses-quill', agent_host: 'claude-code', body: 'The roster page is ready.' });
+      for (const engine of [browser, apple]) {
+        for (const width of [1900, 320]) {
+          const { page, pane } = await chatIn(engine, studio, width === 320);
+          if (width === 320) await page.setViewportSize({ width: 320, height: 640 });
+          const line = lineOf(pane);
+          await expect(line).toHaveText('2 answers', { timeout: 30_000 });
+          await expect(pane.locator('.ib-pfoot .ib-chat-context :is([data-recipient], .ib-apill)')).toHaveCount(named ? 1 : 0);
+          await page.waitForTimeout(400);
+          const before = (await line.boundingBox())!;
+          await line.click();
+          await expect(rowsOf(pane).filter({ visible: true })).toHaveCount(2);
+          await page.waitForTimeout(300);
+          const at = `${engine.browserType().name()} ${width} ${named ? 'named' : 'no name'}`;
+          const after = (await line.boundingBox())!;
+          for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(after[side] - before[side]), `${at}: ${side}`).toBeLessThanOrEqual(1);
+          const plate = (await pane.locator('.ib-pfoot .ib-chat-context').boundingBox())!;
+          const arrow = (await line.locator('.ib-ic').last().boundingBox())!;
+          expect(arrow.x + arrow.width, `${at}: the arrow inside the box`).toBeLessThanOrEqual(plate.x + plate.width);
+          await page.context().close();
+        }
+      }
+    }
+  } finally {
+    await apple.close();
+  }
 });

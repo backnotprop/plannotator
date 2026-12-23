@@ -13,9 +13,9 @@ import { useThreadAttachments } from '../data/queries/files';
 import type { HeldThread } from '../data/apply/record';
 import { PrototypeWindow } from '../components/prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from '../components/prototypeOptions';
-import { pressedQuestion, questionPrototypePages, type PrototypePress } from '../prototypes';
+import { pressedPages, pressedQuestion, type PrototypePress } from '../prototypes';
 import { choiceLetters } from '../optionSets';
-import { emptyAnswerFor } from '../thread/helpers';
+import { chooseOption } from '../thread/pictureChoices';
 import { readWithRetries } from './readRetry';
 
 /** How long one read of a thread not held may take. */
@@ -67,11 +67,11 @@ export function DecisionPrototype({
   const allFiles = useMemo(() => [...(files?.attachments ?? []), ...(files?.inline_images ?? [])], [files]);
   const message = thread?.messages.find((m) => m.id === proto.messageId);
   const q = message && pressedQuestion(message.questions, proto);
-  const shown = q ?? proto.question;
-  if (!thread || !message || !shown) return null;
+  const drawn = thread && message && pressedPages(q, proto, message, thread.project.root);
+  if (!thread || !message || !drawn) return null;
+  const { shown, pages, shared } = drawn;
   const letters = choiceLetters(shown.choices.map((c) => c.label));
-  const { pages, shared } = questionPrototypePages(shown, message, thread.project.root);
-  const options: PrototypeOption[] = shown.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: 'recommended' in c && c.recommended === true, page: pages[i] ?? null }));
+  const options: PrototypeOption[] = shown.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: 'recommended' in c && c.recommended === true, page: pages[i] ?? null, pickable: q?.choices.some((x) => x.label === c.label) }));
   if (!options.some((o) => o.page)) return null;
   const locked = !q || !isAgentAuthor(message.author) || !inboxStillAnswerable(q);
   return (
@@ -87,11 +87,8 @@ export function DecisionPrototype({
       attachments={allFiles}
       onSaved={(record) => patch((list) => [...list.filter((r) => r.id !== record.id), record])}
       onPick={(label) => {
-        if (!q) return;
-        const base = answers ?? emptyAnswerFor(message, { key: q.key, prompt: q.prompt, question: q });
-        // Pick one: the option alone (no Other); pick any: added to what is ticked. Never a skip.
-        const { other, skipped: _skipped, ...rest } = base;
-        onPick(q.kind === 'multi' ? { ...rest, ...(other ? { other } : {}), selected: [...new Set([...base.selected, label])] } : { ...rest, selected: [label] });
+        const next = q && chooseOption(message, q, answers ?? undefined, label);
+        if (next) onPick(next);
       }}
       onClose={onClose}
     />

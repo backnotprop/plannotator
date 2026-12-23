@@ -43,6 +43,7 @@ import { FIXTURE_V1_LOCAL } from '../../packages/core/guide-format-fixtures';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -166,7 +167,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     thread: 'ledger-migration',
     body: ['Two calls.', '', ':::question', 'Run the dry run on Friday?', 'Holds up: the dry run; the audit; the close.', '', '- [ ] Yes', '- [ ] No', ':::', '', ':::question', 'Keep the old ledger?', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n'),
   });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const context = await browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -515,8 +516,8 @@ test('beside an open thread: the agents\' tiles, the project and the time on lin
 });
 
 // The owner, 2026-12-05: a row showing just its title "needs to fit on two lines", never a third line for its counts,
-// and the list not "weird and staggered". Its off-screen estimate is its height, so scrolling never jumps.
-test('beside an open thread with Grey line "None": every row two lines and one height, the marks at the end of the title\'s line, the estimate its height', async () => {
+// and the list not "weird and staggered".
+test('beside an open thread with Grey line "None": every row two lines and one height, the marks at the end of the title\'s line', async () => {
   const { page } = world;
   const health = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
   const rows = async (look: string[]) => {
@@ -528,21 +529,20 @@ test('beside an open thread with Grey line "None": every row two lines and one h
     await page.goto('about:blank');
     await page.goto(`${world.url}#thread=${world.stopped}`);
     await expect.poll(() => page.evaluate(`document.querySelectorAll('.ib-lbody .ib-nrow').length > 4 && document.querySelectorAll('.ib-lbody .ib-nrow .ib-pv').length === 0`)).toBe(true);
-    // The rows skip paint until laid out (content-visibility): give the browser a frame or two.
+    // Give the browser a frame or two.
     await page.waitForTimeout(600);
     const drawn = (await page.evaluate(`[...document.querySelectorAll('.ib-lbody .ib-rw:has(> .ib-nrow)')].filter((rw) => rw.getBoundingClientRect().height > 0).map((rw) => {
       const r = rw.querySelector(':scope > .ib-nrow');
       const title = r.querySelector(':scope > .ib-l2 > .ib-title');
       const count = r.querySelector('.ib-qn');
       const box = (el) => (el ? el.getBoundingClientRect().toJSON() : null);
-      return { id: r.dataset.threadId, height: rw.getBoundingClientRect().height, estimate: parseFloat(getComputedStyle(rw).containIntrinsicHeight.replace('auto', '')), line3: !!r.querySelector(':scope > .ib-l3'), title: box(title), titleLines: title ? Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight)) : 0, count: box(count), countLine: count ? count.closest('.ib-lend, .ib-l1, .ib-l2, .ib-l3')?.className.split(' ')[0] : null };
-    })`)) as { id: string; height: number; estimate: number; line3: boolean; title: DOMRect | null; titleLines: number; count: DOMRect | null; countLine: string | null }[];
+      return { id: r.dataset.threadId, height: rw.getBoundingClientRect().height, line3: !!r.querySelector(':scope > .ib-l3'), title: box(title), titleLines: title ? Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight)) : 0, count: box(count), countLine: count ? count.closest('.ib-lend, .ib-l1, .ib-l2, .ib-l3')?.className.split(' ')[0] : null };
+    })`)) as { id: string; height: number; line3: boolean; title: DOMRect | null; titleLines: number; count: DOMRect | null; countLine: string | null }[];
     expect(drawn.length).toBeGreaterThanOrEqual(5);
     expect(new Set(drawn.map((r) => Math.round(r.height * 10) / 10)).size, `one height: ${JSON.stringify(drawn.map((r) => [r.id, r.height]))}`).toBe(1);
     for (const r of drawn) {
       expect(r.line3, `row ${r.id}: a line 3`).toBe(false);
       expect(r.titleLines, `row ${r.id}: the title on one line`).toBe(1);
-      expect(Math.abs(r.estimate - r.height), `row ${r.id}: the estimate ${r.estimate} for a ${r.height} px row`).toBeLessThanOrEqual(1);
       if (!r.count) continue;
       // ?N ends the title's line: right of the title, level with it.
       expect(r.countLine, `row ${r.id}`).toBe('ib-lend');
@@ -566,7 +566,7 @@ test('an iPhone (WebKit): the marks only, no card; three lines, the agents\' til
       await page.goto(world.url);
       const row = page.locator(`.ib-mrow[data-thread-id="${world.holding}"]`);
       await expect(row.locator('.ib-qn[data-wait-step="hold"] .ib-sr')).toHaveText('Holding up work: 1 question');
-      // The rows skip paint until laid out (content-visibility): give WebKit a frame or two.
+    // Give the browser a frame or two.
       await page.waitForTimeout(600);
       const rows = await page.evaluate(`[...document.querySelectorAll('.ib-mrow')].map((r) => ({ id: r.getAttribute('data-thread-id'), lines: [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.className), top: (${topLines.toString()})(r), l3: (${lineThree.toString()})(r.querySelector(':scope > .ib-m3')) }))`) as { id: string; lines: string[]; top: ReturnType<typeof topLines>; l3: ReturnType<typeof lineThree> }[];
       expect(rows.length).toBeGreaterThanOrEqual(5);
@@ -603,7 +603,7 @@ test('an iPhone (WebKit): the marks only, no card; three lines, the agents\' til
       await page.goto(world.url);
       await expect(page.locator(`.ib-mrow[data-thread-id="${world.stopped}"] .ib-qn`)).toHaveAttribute('data-wait-step', 'stop');
       await expect(page.locator(`.ib-mrow[data-thread-id="${world.stopped}"]`)).toBeVisible();
-      // The rows skip paint until laid out (content-visibility): give WebKit a frame or two.
+    // Give the browser a frame or two.
       await page.waitForTimeout(600);
       await page.screenshot({ path: join(proofDir, `iphone-${scheme}.png`) });
       await context.close();
@@ -694,7 +694,7 @@ test('a small phone (320, 360): the preview gives way first; ?N stays whole; the
       await row.scrollIntoViewIfNeeded();
       await expect(row.locator('.ib-m3 > [data-guide-mark]')).toBeVisible();
       await expect(row.locator('.ib-qn')).toHaveAttribute('data-wait-step', 'hold');
-      // The rows skip paint until laid out (content-visibility): give WebKit a frame or two.
+    // Give the browser a frame or two.
       await page.waitForTimeout(600);
       const l3 = (await page.evaluate(`(${lineThree.toString()})(document.querySelector('.ib-mrow[data-thread-id="${world.guided}"] .ib-m3'))`)) as ReturnType<typeof lineThree>;
       expectLineThree(l3, `${world.guided} at ${width}`);

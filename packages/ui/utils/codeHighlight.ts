@@ -25,7 +25,7 @@
  */
 
 import { connectCustomSyntaxThemes, type CustomSyntaxPierre } from './customSyntaxThemes';
-import { themedLinesToHtml, tokenStyle, type ThemedTokenish } from './codeHighlightHtml';
+import { escapeHtml, themedLinesToHtml, tokenizeInFull, tokenStyle, type ThemedTokenish } from './codeHighlightHtml';
 
 type PierreModule = typeof import('@pierre/diffs');
 
@@ -118,18 +118,6 @@ export function highlightToHtml(code: string, lang: string, theme: string): stri
   return themedLinesToHtml(lines, code);
 }
 
-/**
- * Shiki's time budget for one line (its default). A line that runs over it is
- * cut short: the rest of the line is one token in the plain colour, and the
- * lines after it start from the wrong state. A grammar compiles its regexes as
- * its first fence is tokenized; in JavaScriptCore (Safari) that takes most of a
- * second for TypeScript, which used to cut the first line of a page's first
- * TypeScript fence short, so it coloured differently from every later fence.
- */
-const TOKENIZE_TIME_LIMIT_MS = 500;
-/** Passes over a fence at most, while each one takes the budget. */
-const TOKENIZE_PASSES = 3;
-
 /** Shiki's tokens for `code`, or null when the pair is not attached (or the tokenizer threw). */
 function themedLines(code: string, lang: string, theme: string): ThemedTokenish[][] | null {
   const mod = pierre;
@@ -143,15 +131,7 @@ function themedLines(code: string, lang: string, theme: string): ThemedTokenish[
     return null;
   }
   try {
-    // A pass that took the budget may have had a line cut short. Each pass compiles what it reached, so the
-    // next one gets further; a line that is slow for its own sake stays cut short, as before, after the last.
-    let tokens: ThemedTokenish[][] = [];
-    for (let pass = 0; pass < TOKENIZE_PASSES; pass++) {
-      const started = performance.now();
-      tokens = highlighter.codeToTokens(code, { lang, theme, tokenizeTimeLimit: TOKENIZE_TIME_LIMIT_MS }).tokens as ThemedTokenish[][];
-      if (performance.now() - started < TOKENIZE_TIME_LIMIT_MS - 10) break;
-    }
-    return tokens;
+    return tokenizeInFull((tokenizeTimeLimit) => highlighter.codeToTokens(code, { lang, theme, tokenizeTimeLimit }).tokens as ThemedTokenish[][]);
   } catch {
     ready.delete(pairKey(lang, theme));
     return null;
@@ -303,17 +283,20 @@ function notifyHighlightSwap(el: HTMLElement): void {
 // near the screen, and is highlighted before the frame that first draws it:
 //
 //   - A ResizeObserver watches each waiting fence. Its first notice comes
-//     after layout and before paint, so a fence on screen when it is drawn
-//     (or when it stops being hidden) is highlighted before that paint.
-//   - A scroll anywhere (capture) runs before the frame that shows the new
-//     place, so a fence scrolled into view is highlighted before it shows.
-//   - The rest are highlighted in idle time, nearest first, a slice at a time,
-//     so they are done soon after the thread opens and print, find and copy
-//     see finished fences.
+//     after layout and before paint, a scroll anywhere (capture) before the
+//     frame that shows the new place: both look for the fences near.
+//   - Markup already made is written then, so a fence that was coloured once
+//     is never seen plain again.
+//   - With a worker (`setCodeHighlightWorker`) no tokens are made on the page:
+//     a fence near is asked for at once and shows its plain text until the
+//     answer. The rest are asked for a few at a time, nearest first, so one
+//     that comes near never waits behind a long queue.
+//   - Without one, or for a fence it answers null for, the page makes the
+//     markup: before the frame for a fence near, in idle time for the rest.
 //
-// Nothing changes how a fence looks: the plain text is what every fence shows
-// today until its grammar is attached, and a fence on screen is never drawn
-// plain. A host that does not turn it on keeps the synchronous highlight.
+// A swap replaces the text nodes, so it waits while the person selects or
+// presses in the fence, or has a comment open on it (`holdHighlight`). A host that does not turn this on keeps the
+// synchronous highlight.
 
 let deferOffscreen = false;
 
@@ -326,10 +309,8 @@ export function setDeferOffscreenCodeHighlight(on: boolean): void {
 /**
  * A maker of a fence's markup off the main thread (a host's Web Worker): the
  * same characters `highlightToHtml` gives (`./codeHighlightHtml` from the same
- * tokens), or null when it cannot make them. Used only for fences waiting off
- * screen: their tokens are made there, and only the markup is written here. A
- * fence that comes near before its markup is back is highlighted here, as
- * without a worker.
+ * tokens). A waiting fence stays plain until it answers, so it must always
+ * answer: null when it cannot, and the page highlights the fence.
  */
 export interface CodeHighlightWorker {
   html(code: string, lang: string, theme: string): Promise<string | null>;
@@ -353,8 +334,98 @@ interface PendingHighlight {
   asked?: boolean;
 }
 
-/** Fences drawn plain, waiting to come near the screen (or for idle time). */
+/** Fences drawn plain, waiting for the worker, to come near the screen or for idle time. */
 const pending = new Map<HTMLElement, PendingHighlight>();
+/** Sent to the worker and not answered yet. */
+const asking = new Set<PendingHighlight>();
+/** Fences away from the view are asked for while fewer than this are being made. */
+const ASK_AHEAD = 4;
+
+type Fence = Pick<PendingHighlight, 'code' | 'lang' | 'theme'>;
+/** Markup already made. The least recently used goes first, past either limit. */
+const made = new Map<string, string>();
+const MADE_FENCES = 200;
+const MADE_CHARS = 2_000_000;
+let madeChars = 0;
+const madeKey = ({ code, lang, theme }: Fence) => `${theme}\n${lang}\n${code}`;
+
+function forgetMade(key: string): void {
+  const html = made.get(key);
+  if (html === undefined) return;
+  made.delete(key);
+  madeChars -= key.length + html.length;
+}
+
+function keepMade(fence: Fence, html: string): void {
+  const key = madeKey(fence);
+  forgetMade(key);
+  if (key.length + html.length > MADE_CHARS) return;
+  made.set(key, html);
+  madeChars += key.length + html.length;
+  for (const oldest of made.keys()) {
+    if (made.size <= MADE_FENCES && madeChars <= MADE_CHARS) break;
+    forgetMade(oldest);
+  }
+}
+
+function findMade(fence: Fence): string | undefined {
+  const key = madeKey(fence);
+  const html = made.get(key);
+  if (html !== undefined) {
+    made.delete(key);
+    made.set(key, html);
+  }
+  return html;
+}
+
+/** The fence whose colours an element last showed. */
+const coloured = new WeakMap<HTMLElement, Fence>();
+
+/**
+ * What `el` shows until `fence` is highlighted: its text, in the colours the element already has for the text that
+ * did not change (a new theme, an answer still being written).
+ */
+function writeInterim(el: HTMLElement, fence: Fence): void {
+  const before = coloured.get(el);
+  const html = before?.lang === fence.lang ? made.get(madeKey(before)) : undefined;
+  if (!before || html === undefined) {
+    el.textContent = fence.code;
+    return;
+  }
+  const text = before.code.split('\n');
+  const colours = html.split('\n');
+  el.innerHTML = fence.code
+    .split('\n')
+    .map((line, i) => (text[i] && line.startsWith(text[i]!) ? colours[i]! + escapeHtml(line.slice(text[i]!.length)) : escapeHtml(line)))
+    .join('\n');
+}
+
+/** `fence` gets no colours: `el` shows its text, not the ones `writeInterim` left. */
+function writeUncoloured(el: HTMLElement, fence: Fence): void {
+  if (!coloured.delete(el)) return;
+  el.textContent = fence.code;
+  notifyHighlightSwap(el);
+}
+
+/** What the person is pressing: a swap under the pointer would move where the selection they start begins. */
+let pressed: Node | null = null;
+/** Fences with something open on their text, once per holder. */
+const holds = new Set<{ el: Node }>();
+/** Keep the fence `el` as it is until the returned release: what is open on its marks would move with them. */
+export function holdHighlight(el: Node): () => void {
+  const hold = { el };
+  holds.add(hold);
+  return () => {
+    if (holds.delete(hold) && pending.size > 0) highlightNear();
+  };
+}
+
+function inUse(el: HTMLElement): boolean {
+  for (const hold of holds) if (hold.el === el) return true;
+  if (pressed && el.contains(pressed)) return true;
+  const selection = document.getSelection();
+  return !!selection && !selection.isCollapsed && selection.rangeCount > 0 && selection.getRangeAt(0).intersectsNode(el);
+}
 let sizes: ResizeObserver | null = null;
 let watching = false;
 let backlog: { cancel: () => void } | null = null;
@@ -392,10 +463,33 @@ function forgetPending(el: HTMLElement): void {
 function highlightPending(el: HTMLElement, job: PendingHighlight): void {
   forgetPending(el);
   if (renderSeq.get(el) !== job.seq || !el.isConnected) return;
-  const html = typeof job.html === 'string' ? job.html : highlightToHtml(job.code, job.lang, job.theme);
-  if (html === null) return;
+  let html = job.html ?? null;
+  if (html === null) {
+    html = highlightToHtml(job.code, job.lang, job.theme);
+    if (html === null) return writeUncoloured(el, job);
+    keepMade(job, html);
+  }
+  writeColoured(el, job, html);
+}
+
+function writeColoured(el: HTMLElement, fence: Fence, html: string): void {
   el.innerHTML = html;
+  coloured.set(el, fence);
   notifyHighlightSwap(el);
+}
+
+function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {
+  if (job.asked) return;
+  job.asked = true;
+  asking.add(job);
+  const landed = (html: string | null) => {
+    asking.delete(job);
+    job.html = html;
+    if (html !== null) keepMade(job, html);
+    if (pending.get(el) === job) highlightNear();
+    scheduleBacklog();
+  };
+  worker.html(job.code, job.lang, job.theme).then(landed, () => landed(null));
 }
 
 /**
@@ -414,8 +508,9 @@ function highlightNear(): void {
     }
     const distance = distanceFromView(el, height);
     if (distance === null) continue;
-    if (distance <= reach) due.push([el, job]);
-    else farther = true;
+    if (distance > reach) farther = true;
+    else if (highlightWorker && job.html === undefined) ask(highlightWorker, el, job);
+    else if (!inUse(el)) due.push([el, job]);
   }
   for (const [el, job] of due) highlightPending(el, job);
   if (farther) scheduleBacklog();
@@ -426,18 +521,23 @@ function highlightNear(): void {
 function drainBacklog(): boolean {
   const height = viewHeight();
   const order: [HTMLElement, PendingHighlight, number][] = [];
+  const ahead: [HTMLElement, PendingHighlight, number][] = [];
   for (const [el, job] of pending) {
     if (!el.isConnected) {
       forgetPending(el);
       continue;
     }
-    // A fence not drawn now (inside a hidden part) waits for its ResizeObserver notice, and one whose markup the
-    // worker is still making waits for it (its arrival asks for another slice).
-    if (job.asked && job.html === undefined) continue;
     const distance = distanceFromView(el, height);
-    if (distance !== null) order.push([el, job, distance]);
+    // The worker makes a fence not drawn now (inside a hidden part) too; its ResizeObserver notice writes it.
+    if (highlightWorker && job.html === undefined) {
+      if (!job.asked) ahead.push([el, job, distance ?? Infinity]);
+    } else if (distance !== null && !inUse(el)) order.push([el, job, distance]);
   }
-  order.sort((a, b) => a[2] - b[2]);
+  const nearest = (a: { 2: number }, b: { 2: number }) => (a[2] === b[2] ? 0 : a[2] - b[2]);
+  order.sort(nearest);
+  if (highlightWorker) {
+    for (const [el, job] of ahead.sort(nearest).slice(0, Math.max(0, ASK_AHEAD - asking.size))) ask(highlightWorker, el, job);
+  }
   const end = performance.now() + BACKLOG_SLICE_MS;
   let done = 0;
   for (const [el, job] of order) {
@@ -467,6 +567,14 @@ function scheduleBacklog(): void {
 }
 
 const onViewMoved = () => highlightNear();
+const onPress = (event: Event) => {
+  pressed = event.target as Node | null;
+};
+const onRelease = () => {
+  pressed = null;
+  // After the release has made its selection.
+  setTimeout(highlightNear);
+};
 const onBeforePrint = () => flushPendingHighlights();
 
 /** Listen while fences wait, stop when none is left. Reads no layout (it runs once per fence as fences mount). */
@@ -475,6 +583,10 @@ function settle(): void {
     watching = true;
     document.addEventListener('scroll', onViewMoved, { capture: true, passive: true });
     window.addEventListener('resize', onViewMoved);
+    document.addEventListener('selectionchange', onViewMoved);
+    document.addEventListener('pointerdown', onPress, true);
+    document.addEventListener('pointerup', onRelease, true);
+    document.addEventListener('pointercancel', onRelease, true);
     window.addEventListener('beforeprint', onBeforePrint);
   } else if (pending.size === 0) {
     backlog?.cancel();
@@ -483,6 +595,11 @@ function settle(): void {
       watching = false;
       document.removeEventListener('scroll', onViewMoved, { capture: true });
       window.removeEventListener('resize', onViewMoved);
+      document.removeEventListener('selectionchange', onViewMoved);
+      document.removeEventListener('pointerdown', onPress, true);
+      document.removeEventListener('pointerup', onRelease, true);
+      document.removeEventListener('pointercancel', onRelease, true);
+      pressed = null;
       window.removeEventListener('beforeprint', onBeforePrint);
     }
   }
@@ -491,15 +608,8 @@ function settle(): void {
 function waitForView(el: HTMLElement, job: PendingHighlight): void {
   sizes ??= new ResizeObserver(() => highlightNear());
   pending.set(el, job);
-  const worker = highlightWorker;
-  if (worker) {
-    job.asked = true;
-    const landed = (html: string | null) => {
-      job.html = html;
-      if (pending.get(el) === job) scheduleBacklog();
-    };
-    worker.html(job.code, job.lang, job.theme).then(landed, () => landed(null));
-  }
+  job.html = findMade(job);
+  if (highlightWorker) scheduleBacklog();
   // Observed again, so its first notice (after the next layout, before that paint) decides whether it is near.
   sizes.unobserve(el);
   sizes.observe(el);
@@ -531,7 +641,8 @@ export function isHighlightPending(el: HTMLElement): boolean {
  * highlighted markup when the grammar is attached. When the grammar is already
  * attached the highlighted markup is written straight away with no intermediate
  * plain state. With `deferOffscreenCodeHighlight` on, a fence away from the
- * view stays plain until it comes near, and is highlighted before it shows.
+ * view stays plain until it comes near, and one the worker makes until its
+ * answer; markup made before is there from the first paint.
  */
 export function applyHighlight(
   el: HTMLElement,
@@ -554,13 +665,18 @@ export function applyHighlight(
   if (canDefer()) {
     // What it waited to show is not what it shows now (a new theme waits for its own attach first).
     if (pending.has(el)) forgetPending(el);
-    el.textContent = code;
-    notifyHighlightSwap(el);
     const job = { code, lang: grammar, theme, seq };
+    const before = coloured.get(el);
+    const html = before && madeKey(before) === madeKey(job) ? findMade(job) : undefined;
+    if (html !== undefined) return writeColoured(el, job, html);
+    writeInterim(el, job);
+    notifyHighlightSwap(el);
     if (pierre && ready.has(pairKey(grammar, theme))) waitForView(el, job);
     else
       void ensureHighlight(grammar, theme).then((ok) => {
-        if (ok && renderSeq.get(el) === seq && el.isConnected) waitForView(el, job);
+        if (renderSeq.get(el) !== seq || !el.isConnected) return;
+        if (ok) waitForView(el, job);
+        else writeUncoloured(el, job);
       });
     return;
   }
@@ -590,6 +706,9 @@ export function __resetCodeHighlightCacheForTests(): void {
   backlog?.cancel();
   backlog = null;
   if (watching && typeof window !== 'undefined') settle();
+  asking.clear();
+  made.clear();
+  madeChars = 0;
   ready.clear();
   rejected.clear();
   inflight.clear();

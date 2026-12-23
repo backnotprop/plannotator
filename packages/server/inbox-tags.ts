@@ -26,6 +26,13 @@ import { FAR_WOKEN_HOSTS } from "./inbox-far-host-wakes";
 import { syncSection } from "./inbox-perf";
 import type { createInboxLiveSessions } from "./inbox-sessions";
 
+/** A plain `@` (an Ask), not Add or Hand off: it never stops a reply. */
+export const isPlainTag = (item: unknown): boolean => ["ask", null, undefined].includes((item as { mode?: string | null } | null)?.mode);
+
+/** Add and Hand off need a running agent; `names`: the ones that ended. */
+export const endedTagRefusal = (names: readonly string[], sessions: readonly string[]): InboxError =>
+  new InboxError("session_not_live", `${names.join(" and ")} ${names.length > 1 ? "are" : "is"} not running any more: nothing was sent. Remove the tag, or tag another agent.`, { sessions });
+
 /** One session the person may tag, as the window reads it. */
 export interface InboxTaggableSession {
   session: string;

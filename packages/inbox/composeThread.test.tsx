@@ -155,6 +155,18 @@ test.skipIf(!hasDom)('the session stopped before it took it: Not delivered, and 
   expectFocusOn(el.querySelector(`[data-message-article="${ROOT_ID}"] [data-delivery]`), "the message's delivery line");
 });
 
+test.skipIf(!hasDom)('withdrawn from an agent that ended: nothing says it still gets it or offers to move it', async () => {
+  askerLive = false;
+  const el = await render(started({ passed_on: true }));
+  expect([...el.querySelectorAll('[data-delivery]')].map((line) => line.textContent)).toEqual(['Taken back. Claude Code never got it.']);
+  expect(el.querySelector('[data-readdress-open]')).toBeNull();
+
+  const later = { ...started().messages[0]!, id: 'msg_01M4XXVG0ZCPSD10B1KPG7DPMC', reply_to: ROOT_ID, body: 'And the tests.', created_at: '2026-10-14T15:06:00.000Z' };
+  const both = started({ passed_on: true });
+  const two = await render({ ...both, messages: [...both.messages, later] });
+  expect([...two.querySelectorAll('[data-delivery]')].map((line) => line.getAttribute('data-delivery'))).toEqual(['withdrawn', 'undelivered']);
+});
+
 test.skipIf(!hasDom)('delivered: the line says so, and nothing offers to move it', async () => {
   askerLive = false;
   const el = await render(started({ delivery: { state: 'delivered', host: 'claude-code', session: 'ses_gone', at: '2026-10-14T15:05:00.000Z' } }));

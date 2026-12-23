@@ -92,9 +92,11 @@ export class InboxWriteTimeout extends Error {
 
 /** What a write passes to `post` to be given up this way. */
 export const WITHIN = { within: true } as const;
+/** A keyed send: refused only for the Inbox's restart, it goes once more (sessionAdopt.ts `takenAfterRefusal`). */
+export const SEND = { ...WITHIN, resend: true } as const;
 
 /** A write's limit by where it goes: one that starts an agent session waits `LAUNCH_IDLE_MS` (its key makes Send again safe: the Inbox answers it again and starts nothing). */
-export const withinFor = (to: object | undefined): { within: true | 'launch' } => (to && 'launch' in to ? { within: 'launch' } : WITHIN);
+export const withinFor = (to: object | undefined): { within: true | 'launch'; resend: true } => (to && 'launch' in to ? { within: 'launch', resend: true } : SEND);
 
 /** The fetch a `post` makes: `fetchWithin` with the limit `within` names, or plain `fetch` with none. */
 export const fetchFor = (within: boolean | 'launch' | undefined): typeof fetchWithin =>

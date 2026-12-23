@@ -136,8 +136,13 @@ export function PhoneReplyRecipient({
       {/* Escape, the scrim or a drag down with a row's menu or rename field open: that closes first, the sheet stays. */}
       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
+          {ended && (
+            <p className="ib-rpick-held" data-recipient-held="" dir="auto">
+              {REPLY_BOX_WORDS.recipientHeld(names.get(first!.session)?.name ?? first!.label)}
+            </p>
+          )}
           {many?.head?.(true)}
-          {fold.rows.map((row, at) => [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
+          {fold.rows.flatMap((row, at) => [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
           {fold.count > 0 && fold.at >= fold.rows.length && foldLine}
           {onTagAnother && (
             <>

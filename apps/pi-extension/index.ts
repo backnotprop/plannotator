@@ -35,8 +35,9 @@ import {
 } from "./generated/checklist.ts";
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
 import { samePlanText } from "./generated/storage.ts";
+import { resolvePlanAutoApprove } from "./generated/config.ts";
 import { setupAutoReload } from "./auto-reload.ts";
-import { detectPiHost, setPiHost } from "./pi-host.ts";
+import { detectPiHost, inboxHelpForHost, setPiHost } from "./pi-host.ts";
 import { warnRuntimeTlsOnce } from "./runtime-tls.ts";
 import { importFresh, isPlannotatorUpdatedError, launchFailureText } from "./package-version.ts";
 import { readImprovementHook } from "./generated/improvement-hooks.ts";
@@ -108,6 +109,7 @@ import {
 	PLANNOTATOR_TOOL_INPUT_SCHEMA,
 	PLANNOTATOR_TOOL_NAME,
 	parsePlannotatorToolInput,
+	preparePlannotatorToolPatchFile,
 	plannotatorBundleSubject,
 	plannotatorDecisionHeading,
 	plannotatorDecisionSubject,
@@ -239,6 +241,9 @@ Plannotator plan mode has ended. Disregard all earlier Plannotator planning or e
 function getPlanReviewAvailabilityWarning(options: { hasUI: boolean; hasPlanHtml: boolean }): string | null {
 	const { hasUI, hasPlanHtml } = options;
 	if (hasUI && hasPlanHtml) return null;
+	if (!resolvePlanAutoApprove(loadConfig(), process.env)) {
+		return "Plannotator: interactive plan review is unavailable. Plans cannot be approved in this session.";
+	}
 	if (!hasUI && !hasPlanHtml) {
 		return "Plannotator: interactive plan review is unavailable in this session (no UI support and missing built assets). Plans will auto-approve on exit_plan_mode.";
 	}
@@ -1731,7 +1736,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					if (inboxBriefingQueued || (anyInboxStartedOff() && inboxStartedOff(ctx.sessionManager.getSessionId()))) return;
 					inboxBriefingQueued = true;
 					pi.sendMessage(
-						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxCommandBriefing(), display: false },
+						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxHelpForHost(inboxCommandBriefing(), piHost), display: false },
 						{ deliverAs: "nextTurn" },
 					);
 				} else ctx.ui.notify(opened.error, "error");
@@ -1790,6 +1795,13 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		const parsed = parsePlannotatorToolInput(params);
 		if (!parsed.ok) throw new Error(parsed.error);
 		const call = parsed.input;
+		if (call.options?.patchFile) {
+			const error = await preparePlannotatorToolPatchFile(call, path => {
+				const file = resolve(ctx.cwd, path);
+				return statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
+			});
+			if (error) throw new Error(error);
+		}
 		const owner = ownerOf(ctx);
 		switch (call.action) {
 			case "list":
@@ -2024,11 +2036,20 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				};
 			}
 
+			const canReviewPlan = ctx.hasUI && planBrowserHtmlAvailable();
+			if (!canReviewPlan && !resolvePlanAutoApprove(loadConfig(), process.env)) {
+				return {
+					content: [{ type: "text", text: "Plannotator could not open plan review in this session (no interactive UI or missing review assets). The plan is NOT approved. Stay in plan mode and ask the user to review it from an interactive session." }],
+					details: { approved: false },
+					terminate: true,
+				};
+			}
+
 			lastSubmittedPath = inputPath;
 			checklistItems = parseChecklist(planContent);
 
 			// Non-interactive or no HTML: auto-approve
-			if (!ctx.hasUI || !planBrowserHtmlAvailable()) {
+			if (!canReviewPlan) {
 				if (resolveExecutionMode(plannotatorConfig) === "external") {
 					await handoffApprovedPlan(ctx, inputPath, planContent);
 					return {

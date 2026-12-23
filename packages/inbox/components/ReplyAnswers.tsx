@@ -35,14 +35,13 @@ export function draftAnswerWords(answer: QuestionAnswer): string {
 }
 
 /**
- * A coordinator's box on a phone (the owner: "Input is absolutely abismal on mobile too"): two or more rows stand
- * behind one line that opens them, its arrow at the right end, so they never take the room to type. Pressing it
- * leaves the field's focus (and so the keyboard) where it is.
+ * A coordinator's box: two or more rows stand behind one line that opens them, its arrow at the right end, so they never
+ * cover the chat. The list opens over the line (chatBox.css), which stays under the pointer. Pressing it leaves the
+ * field's focus (and so a phone's keyboard) where it is.
  */
-function useRowsLine(compact: boolean | undefined, count: number, words: string) {
+function useRowsLine(folds: boolean, words: string) {
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const folds = !!compact && count > 1;
   return {
     listId: folds ? listId : undefined,
     hidden: folds && !open ? true : undefined,
@@ -63,15 +62,12 @@ function useRowsLine(compact: boolean | undefined, count: number, words: string)
  * A pick made while the box is open shows at once. A row takes the person to
  * its card. The answers are never written into the words: the Send carries
  * them under "Answers to your questions".
+ *
+ * `chat`: a coordinator's box, on the line of who it goes to: one answer is its row, more are "4 answers".
  */
-export function ReplyAnswers({ answers, onJump, compact, chat }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean; chat?: boolean }) {
+export function ReplyAnswers({ answers, onJump, chat }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; chat?: boolean }) {
   const headingId = useId();
-  const rows = useRowsLine(compact, answers.length, `${plural(answers.length, 'answer')} go with this reply`);
-  // A coordinator's box on a computer: past three, the rest stand behind one line under them.
-  const [all, setAll] = useState(false);
-  const foldId = useId();
-  const cut = chat && !compact && answers.length > 3 ? 3 : 0;
-  const shown = cut && !all ? new Set(answers.slice(0, cut).map((a) => a.id)) : null;
+  const rows = useRowsLine(!!chat && answers.length > 1, plural(answers.length, 'answer'));
   // Answers to several messages go as one reply each, and each message numbers its own
   // questions (Q1 twice): the rows are grouped under the message they answer.
   // A file's questions (issue #2828) are a group of their own in their message's reply.
@@ -114,24 +110,18 @@ export function ReplyAnswers({ answers, onJump, compact, chat }: { answers: read
         </p>
       )}
       {rows.line}
-      <ul className="ib-ranswers-l" id={rows.listId ?? (cut ? foldId : undefined)} hidden={rows.hidden}>
+      <ul className="ib-ranswers-l" id={rows.listId} hidden={rows.hidden}>
         {several
           ? groups.map((g) => (
               <Fragment key={g.id}>
                 <li className="ib-ranswers-g" data-reply-answers-group={g.messageId} aria-hidden="true">
                   {g.name}
                 </li>
-                {g.rows.filter((a) => !shown || shown.has(a.id)).map(row)}
+                {g.rows.map(row)}
               </Fragment>
             ))
-          : answers.filter((a) => !shown || shown.has(a.id)).map(row)}
+          : answers.map(row)}
       </ul>
-      {cut > 0 && (
-        <button type="button" className="ib-ranswers-line" data-reply-answers-more="" aria-expanded={all} aria-controls={foldId} onMouseDown={(e) => e.preventDefault()} onClick={() => setAll(!all)}>
-          <span>{all ? 'Show fewer' : `${answers.length - cut} more`}</span>
-          <Icon name={all ? 'fold' : 'unfold'} size={14} />
-        </button>
-      )}
     </div>
   );
 }
@@ -167,7 +157,7 @@ export function actionRowWords(a: Pick<ActionRow, 'outcome' | 'note' | 'seen'>):
 
 export function ReplyActions({ actions, onJump, compact }: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }) {
   const headingId = useId();
-  const rows = useRowsLine(compact, actions.length, `${plural(actions.length, 'action item')} go with this reply`);
+  const rows = useRowsLine(!!compact && actions.length > 1, plural(actions.length, 'action item'));
   if (actions.length === 0) return null;
   const heading = actions.length === 1 ? 'Your action item goes with this reply' : `Your ${plural(actions.length, 'action item')} go with this reply`;
   const inner = (a: ActionRow) => (
