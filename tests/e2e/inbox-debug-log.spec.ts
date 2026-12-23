@@ -9,6 +9,8 @@
  * - the reply landed and its answer was lost: the server ended it with a 200, and the window has no end;
  * - a pick hung: the open request is the pick, and no reply was ever started.
  *
+ * And what is felt but is no stall: a thread that jumps leaves a `shift` line in Chromium.
+ *
  * Off (the default) writes no file and keeps nothing in the page. Set PLANNOTATOR_E2E_SHOW_LOG=1 to print the lines.
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-debug-log.spec.ts`.
@@ -170,6 +172,14 @@ const logOf = (dataDir: string): Line[] => {
 
 const windowEv = (lines: Line[], ev: string, route?: string) => lines.filter((l) => l.side === 'window' && l.ev === ev && (route === undefined || l.route === route));
 
+/** Something 120 px tall comes in above the thread's first message. */
+const pushDown = (page: Page) =>
+  page.evaluate(() => {
+    const block = document.createElement('div');
+    block.style.height = '120px';
+    document.querySelector('section.ib-pane .ib-message')!.before(block);
+  });
+
 /** Lines that say an answer came. */
 const answered = (lines: Line[]) => lines.filter((l) => l.ev === 'req_head' || l.ev === 'req_end');
 
@@ -210,6 +220,31 @@ test('a healthy Send on this computer: press, the reply on both sides, clear, wi
   expect(order).toEqual(['send_press', 'req_start', 'req_head', 'req_end', 'send_clear']);
   // The reload revalidates the cached page (304), so its HTTP version comes on the first answer over the network.
   expect(windowEv(lines, 'page_load').at(-1)?.protocol ?? windowEv(lines, 'protocol').at(-1)?.protocol).toBeTruthy();
+});
+
+test('a thread that jumps leaves a line: how far, what moved and whether input came just before; WebKit, which reports no shifts, writes none', async ({ browser, browserName }) => {
+  const world = await inbox('shift', true);
+  const { page } = await open(browser, world, world.url);
+  await page.reload();
+  await expect(page.locator('fieldset[data-question-key]')).toHaveCount(9);
+  await page.waitForTimeout(2_000);
+  await pushDown(page);
+  await page.waitForTimeout(2_000);
+  await page.locator('section.ib-pane .ib-message').first().click({ position: { x: 4, y: 4 } });
+  await pushDown(page);
+  await page.waitForTimeout(1_500);
+  const settled = Date.now();
+  await expect.poll(() => windowEv(logOf(world.dataDir), 'mem').some((l) => Number(l.t) > settled), { timeout: 45_000 }).toBe(true);
+  const lines = logOf(world.dataDir);
+  if (process.env.PLANNOTATOR_E2E_SHOW_LOG) console.log(lines.filter((l) => l.ev === 'shift' || l.ev === 'slow_ui' || l.ev === 'stall').map((l) => JSON.stringify(l)).join('\n'));
+  const jumps = windowEv(lines, 'shift').filter((l) => Number(l.px) >= 100 && (l.els as Line[]).some((el) => el.at === 'ib-message' || el.at === 'ib-body'));
+  if (browserName === 'webkit') {
+    expect(windowEv(lines, 'shift')).toEqual([]);
+    return;
+  }
+  expect(jumps.length).toBeGreaterThanOrEqual(2);
+  expect(jumps.some((l) => l.score_input === undefined && Number(l.score) > 0)).toBe(true);
+  expect(jumps.some((l) => Number(l.score_input) > 0)).toBe(true);
 });
 
 test('the reply never arrived: after a refresh the file shows the window started it and the server never saw it', async ({ browser }) => {
