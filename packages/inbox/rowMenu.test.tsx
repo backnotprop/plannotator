@@ -24,6 +24,7 @@ import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
+import { tallList } from '../../tests/helpers/tall-list';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -108,8 +109,10 @@ afterAll(async () => {
   dir = null;
 });
 
+let shortList = () => {};
 beforeEach(() => {
   if (!hasDom) return;
+  shortList = tallList();
   ids = worlds.shift()!;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -149,6 +152,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  shortList();
   setSystemTime();
   act(() => root?.unmount());
   host?.remove();
