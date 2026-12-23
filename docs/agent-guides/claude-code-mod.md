@@ -688,8 +688,8 @@ review --gate` is accepted by the shared `parseReviewArgs` (`gate: true`) and
 changes nothing in the CLI, whose approval is printed anyway.
 **The platform post is marked explicitly, never inferred from zero
 annotations:** the review editor puts only code comments in `annotations`, while
-PR description comments, PR comment notes and VS Code editor comments ride only
-in the feedback markdown, so a review made only of those has an empty
+PR description comments, PR comment notes and VS Code editor comments reach
+the agent in the feedback markdown, so a review made only of those has an empty
 `annotations` and is ordinary feedback (delivered, `noop: false`,
 `annotationCount: 0`, and given the request-changes suffix). The platform path's
 status post sends `platform: true` in its `/api/feedback` body; both review
