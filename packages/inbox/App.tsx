@@ -695,7 +695,7 @@ function Inbox() {
     },
     openList: () => {
       writeRoute({ page: 'inbox', project: null, thread: null });
-      void refreshList(true);
+      because('notification'); void refreshList(true);
     },
   });
   const { observe: observeEvent, flush: flushNotifications, setReach: setNotifyReach, windowReport, reportWindow } = notifications;
@@ -2193,7 +2193,7 @@ function Inbox() {
     // "inbox-list-view", R7), but the thread the person just started is their own action: it goes into Sent now
     // (held.ts addOwnThreads), the other rows sliding to make room, never behind "N new".
     const at = routeRef.current;
-    void refreshList(false).then((next) => {
+    because('own-act'); void refreshList(false).then((next) => {
       if (!next) return;
       // The new row may only be drawn by this read: the light starts in the commit that carries it. A person who went elsewhere meanwhile gets none.
       const cur = routeRef.current;
@@ -2226,7 +2226,7 @@ function Inbox() {
   const composeJoined = (joined: ComposeJoined) => {
     if (joined.draftId) setDrafts((current) => current.filter((d) => d.id !== joined.draftId));
     closeCompose(joined.draftId ? draftNeighbour(joined.draftId) : null);
-    void refreshList(false);
+    because('own-act'); void refreshList(false);
     if (joined.draftId) void refreshDrafts();
     go({ page: 'inbox', project: routeRef.current.page === 'inbox' ? routeRef.current.project : null, thread: joined.threadId });
     showToast({ icon: 'check', lead: `Sent to ${joined.agent}`, detail: `in ${joined.threadName}`, speech: `Sent to ${joined.agent} in the thread ${joined.threadName}.` }, 5000);
@@ -2404,7 +2404,7 @@ function Inbox() {
    */
   const afterWrite = async (written: readonly string[] = []) => {
     if (shownReads.shown().length > 0) await shownReads.all();
-    const next = await refreshList(false);
+    because('own-act'); const next = await refreshList(false);
     if (!next || written.length === 0) return;
     const groups = listGroups(next);
     const rows = new Map(groups.flatMap((section) => section.threads).map((row) => [row.thread_id, row] as const));
@@ -2919,7 +2919,7 @@ function Inbox() {
     }
     // A new pin is seen: pinning while Pinned is closed opens it (owner's call, direction C).
     if (pinned) setSidebarSectionOpen('pinned', true);
-    await refreshList(false).finally(unpatch);
+    because('own-act'); await refreshList(false).finally(unpatch);
     const subject = row.subject ?? '(no subject)';
     if (pinned) {
       say(`Starred “${subject}”`);
@@ -2947,7 +2947,7 @@ function Inbox() {
       return;
     }
     setSidebarSectionOpen('pinned', true);
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     dismissToast();
     say(`Starred “${subject}” again.`);
   };
@@ -2975,7 +2975,7 @@ function Inbox() {
       showError(cause);
       return;
     }
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     // The list's pills run sideways: their menu says Move left and Move right for the same two moves.
     say(pills ? (action === 'up' ? 'Moved left.' : 'Moved right.') : action === 'up' ? 'Moved up.' : 'Moved down.');
   };
@@ -3363,7 +3363,7 @@ function Inbox() {
       setUpdateDetails((current) =>
         current ? { ...current, auto_update: { ...current.auto_update, on: saved.updates.auto_update.on }, check: { ...current.check, on: saved.updates.update_check.on } } : current,
       );
-      void refreshList(false);
+      because('own-act'); void refreshList(false);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'The setting was not saved.';
       setSettingsError(message);
@@ -4038,7 +4038,7 @@ function Inbox() {
     dispatchTourRaw({ type: 'goto', step: 1, realAnswer: tourReal });
     setTourArrivals({ count: 0, thread: null });
     // Notifications resume: the list the tour hid is read again, and what it brings is known, not news.
-    void refreshList(false).then((next) => next && flushNotifications(next));
+    because('own-act'); void refreshList(false).then((next) => next && flushNotifications(next));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tourOn]);
   const startTour = () => {

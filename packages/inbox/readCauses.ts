@@ -3,7 +3,7 @@
  * It only counts: no read starts, waits or joins another because of it.
  *
  * A caller names the cause right before it calls `refreshList` (`because`), which takes it in the same step
- * (`listAsked`; a call nobody named is `own-act`, something done in this window). Calls that share one request
+ * (`listAsked`; a call nobody named is `unnamed`, a gap to close). Calls that share one request
  * (listRead.ts) are all on it: the request takes what was asked when it goes out (`listReadSent`). What gathers behind
  * a timer waits in its own `owedCauses` until that timer's read starts. A request nobody asked for is `again`: the
  * reader's own second try.
@@ -25,7 +25,7 @@ export function because(...causes: InboxReadCause[]): void {
   for (const cause of causes) named.add(cause);
 }
 
-function owedCauses() {
+export function owedCauses() {
   const owed = new Set<InboxReadCause>();
   return {
     add: (cause: InboxReadCause): void => void owed.add(cause),
@@ -42,18 +42,25 @@ export const eventCauses = owedCauses();
 /** The records that share one pause, and the looks that join it. */
 export const recordCauses = owedCauses();
 
+function write(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (typeof window !== 'undefined') window.removeEventListener('pagehide', write, true);
+  const n = Object.values(lists).reduce((sum, count) => sum + count, 0);
+  debugNote('list_reads', { n, lists, launched: others.launched || undefined, steps: others.steps || undefined });
+  lists = {};
+  others = { launched: 0, steps: 0 };
+}
+
 function counted(): void {
-  timer ??= setTimeout(() => {
-    timer = null;
-    const n = Object.values(lists).reduce((sum, count) => sum + count, 0);
-    debugNote('list_reads', { n, lists, launched: others.launched || undefined, steps: others.steps || undefined });
-    lists = {};
-    others = { launched: 0, steps: 0 };
-  }, READ_COUNT_MS);
+  if (timer) return;
+  timer = setTimeout(write, READ_COUNT_MS);
+  // Capture: before the log's own `pagehide` listener, which saves what was noted.
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', write, true);
 }
 
 export function listAsked(): void {
-  if (named.size === 0) asked.add('own-act');
+  if (named.size === 0) asked.add('unnamed');
   for (const cause of named) asked.add(cause);
   named.clear();
 }

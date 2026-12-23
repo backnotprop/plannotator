@@ -238,7 +238,7 @@ function cleanReads(value: unknown): Record<string, unknown>[] | undefined {
 /** What can start a list read (packages/inbox/readCauses.ts). */
 const READ_CAUSES = [
   "first", "record", "own-save", "deliveries", "agents", "pins", "tags", "faces", "hidden-pulls", "thread-pulls", "drafts", "snoozes", "priority", "linked", "reconnect",
-  "catch-up", "link-retry", "look", "notification", "manual", "own-act", "again",
+  "catch-up", "link-retry", "look", "notification", "manual", "grid", "grid-seen", "coordinator", "own-act", "again", "unnamed",
 ] as const;
 export type InboxReadCause = (typeof READ_CAUSES)[number];
 const CAUSES: ReadonlySet<string> = new Set(READ_CAUSES);
