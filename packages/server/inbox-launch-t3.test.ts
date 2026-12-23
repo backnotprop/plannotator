@@ -369,8 +369,7 @@ describe("an agent that runs in T3 Code", () => {
     await Bun.sleep(100);
     expect(t.launch.runOfMessage(root.id)).toBeNull();
     t.t3!.setRunStatus("completed");
-    t.clock.now += 61_000;
-    expect(await until("the line", () => t.launch.runOfMessage(root.id))).toMatchObject({ state: "failed", t3: { started: true } });
+    expect(await until("the line", () => ((t.clock.now += 61_000), t.launch.runOfMessage(root.id)))).toMatchObject({ state: "failed", t3: { started: true } });
   });
 });
 

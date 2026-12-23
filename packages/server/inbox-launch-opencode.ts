@@ -13,6 +13,11 @@ import { runFolder } from "./inbox-claude-usage";
 import { OPENCODE_USAGE_ARGS } from "./inbox-opencode-usage";
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
+import { powerShellInFolder, powerShellLiteral, powerShellOnceEnded, powerShellQuote, powerShellWithEnv } from "./inbox-launch-windows";
+import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
+import { windowsCommandLineOf } from "./inbox-launch-windows-processes";
+import { windowsProcessStartedAt } from "./inbox-windows-process";
+import { killWindowsProcessTree } from "@plannotator/ai/providers/command-path";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure, type LaunchTurnError } from "./inbox-launch-host";
 import { createOpenCodePermissions, OPENCODE, OPENCODE_NAME, type OpenCodePermissionAsked } from "./inbox-launch-opencode-permission";
@@ -119,7 +124,11 @@ function openCodeTerminalRun(bin: string, session: string, dataDir: string | nul
   return `PLANNOTATOR_INBOX_TOOL=1 ${OPENCODE_LAUNCH_SESSION_ENV}=${shellQuote(session)} ${dataDir ? `PLANNOTATOR_DATA_DIR=${shellQuote(dataDir)} ` : ""}${bin} --standalone${auto ? " --auto" : ""} --session ${shellQuote(session)}`;
 }
 
-export function openCodeAttachCommand(bin: string, folder: string, session: string, dataDir: string | null = null): string {
+export function openCodeAttachCommand(bin: string, folder: string, session: string, dataDir: string | null = null, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    const env = { PLANNOTATOR_INBOX_TOOL: "'1'", [OPENCODE_LAUNCH_SESSION_ENV]: powerShellLiteral(session), ...(dataDir ? { PLANNOTATOR_DATA_DIR: powerShellLiteral(dataDir) } : {}) };
+    return powerShellInFolder(folder, powerShellWithEnv(env, `${bin} --standalone --session ${powerShellQuote(session)}`));
+  }
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} && ${openCodeTerminalRun(bin, session, dataDir)}`)}`;
 }
 
@@ -128,7 +137,11 @@ export function openCodeAttachCommand(bin: string, folder: string, session: stri
  * password comes from the server's 0600 file, never the command line; the shell's pid, kept by `exec`, says a
  * watcher is there, so the server is not stopped under it.
  */
-export function openCodeWatchCommand(bin: string, folder: string, session: string, url: string, secretFile: string, watcherPrefix: string): string {
+export function openCodeWatchCommand(bin: string, folder: string, session: string, url: string, secretFile: string, watcherPrefix: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    const run = `$mark = ${powerShellLiteral(`${watcherPrefix}.`)} + $PID; try { [IO.File]::WriteAllText($mark, [string]$PID); ${bin} --server ${powerShellLiteral(url)} --session ${powerShellQuote(session)} } finally { Remove-Item -LiteralPath $mark -ErrorAction SilentlyContinue }`;
+    return powerShellInFolder(folder, powerShellWithEnv({ OPENCODE_PASSWORD: `[IO.File]::ReadAllText(${powerShellLiteral(secretFile)})` }, run));
+  }
   // One file per Terminal, named by its pid and moved into place whole.
   const mark = `${shellQuote(`${watcherPrefix}.`)}$$`;
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} && . ${shellQuote(secretFile)} && echo $$ > ${mark}.tmp && mv ${mark}.tmp ${mark} && exec ${bin} --server ${shellQuote(url)} --session ${shellQuote(session)}`)}`;
@@ -467,6 +480,7 @@ const pidAlive = (pid: number) => {
 };
 
 const signal = (pid: number, name: NodeJS.Signals) => {
+  if (killWindowsProcessTree(pid)) return;
   try {
     process.kill(pid, name);
   } catch {}
@@ -525,6 +539,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const pluginMs = options.pluginMs ?? PLUGIN_MS;
   const listMs = options.listMs ?? OPENCODE_LIST_RUN_MS;
   const dataDirArg = launchDataDirArg(ctx);
+  const windows = ctx.platform === "win32";
   const cacheHome = () => ctx.shell()?.XDG_CACHE_HOME ?? ctx.ownEnv().XDG_CACHE_HOME ?? join(ctx.homeDir, ".cache");
   const binOf = (e: AgentEnvironment): string | null => e.which("opencode2") ?? (openCodeGeneration(e) === "2" ? e.which("opencode") : null);
 
@@ -698,13 +713,14 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const ownChild = (argv: string[], o: BootOptions): Spawned => {
     const env: LaunchEnv = o.env;
     const proc = Bun.spawn(argv, { cwd: o.cwd, env, stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
-    return { proc, exited: proc.exited, stderr: proc.stderr as ReadableStream<Uint8Array> };
+    return { proc: { pid: proc.pid, kill: (name) => killLaunchChild(proc, ctx.platform, name) }, exited: proc.exited, stderr: proc.stderr as ReadableStream<Uint8Array> };
   };
   const boot = async (o: BootOptions): Promise<SpawnResult> => {
     const port = await freePort();
     let spawned: Spawned;
     try {
-      const argv = [o.path, "serve", "--hostname", "127.0.0.1", "--port", String(port)];
+      const { which } = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env: o.env });
+      const argv = launchCliArgv([o.path, "serve", "--hostname", "127.0.0.1", "--port", String(port)], ctx.platform, which);
       spawned = o.spawn ? o.spawn(argv) : ownChild(argv, o);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
@@ -831,9 +847,9 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     }
   };
   /** Whether `pid` is OpenCode's screen on `server` (a pid another program took since is not). */
-  const watchesServer = (pid: number, server: OpenCodeServer): boolean => {
+  const watchesServer = (pid: number, server: OpenCodeServer, seenAt: number): boolean => {
     if (!pidAlive(pid)) return false;
-    if (process.platform === "win32") return true;
+    if (process.platform === "win32") return (windowsProcessStartedAt(pid) || 0) <= seenAt;
     try {
       const env: LaunchEnv = { PATH: "/usr/bin:/bin" };
       const command = Bun.spawnSync(["/bin/ps", "-o", "command=", "-p", String(pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true }).stdout.toString();
@@ -871,7 +887,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
           soon.shift();
         }
         const pid = Number(/\.(\d+)$/.exec(name)?.[1]);
-        if (!server.exited && pid > 0 && watchesServer(pid, server)) live++;
+        if (!server.exited && pid > 0 && watchesServer(pid, server, statSync(file).mtimeMs)) live++;
         else rmSync(file, { force: true });
       }
     } catch {}
@@ -928,7 +944,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     records.set(server, record);
     writeRecords();
     try {
-      writeFileSync(openCodeSecretFile(record.watchFile), `export OPENCODE_PASSWORD=${shellQuote(record.password)}\n`, { mode: 0o600 });
+      writeFileSync(openCodeSecretFile(record.watchFile), windows ? record.password : `export OPENCODE_PASSWORD=${shellQuote(record.password)}\n`, { mode: 0o600 });
     } catch {}
     void server.ended.then((code) => {
       clearTimeout(idleTimers.get(server));
@@ -957,7 +973,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const watchCommand = (s: OpenCodeServer, opens = false) => {
     const server = s.shared!;
     if (opens) opening.set(server, [...(opening.get(server) ?? []).filter((until) => until > Date.now()), Date.now() + WATCHER_OPENING_MS]);
-    return openCodeWatchCommand(binName, s.folder, s.session!, server.url, openCodeSecretFile(server.watchFile!), openCodeWatcherPrefix(server.watchFile!, s.session!));
+    return openCodeWatchCommand(binName, s.folder, s.session!, server.url, openCodeSecretFile(server.watchFile!), openCodeWatcherPrefix(server.watchFile!, s.session!), ctx.platform);
   };
   const makeCurrent = (server: OpenCodeServer) => {
     const old = shared;
@@ -986,13 +1002,14 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       if (Date.now() > until) break;
       await Bun.sleep(500);
     }
-    if (!pidAlive(record.pid) || process.platform === "win32") return "not ours";
+    if (!pidAlive(record.pid)) return "not ours";
     const port = new URL(record.url).port;
+    const servesIt = (command: string) => (/\bserve\b/.test(command) && command.includes(`--port ${port}`) ? "hung" : "not ours");
+    if (process.platform === "win32") return servesIt((await windowsCommandLineOf(record.pid)) ?? "");
     const env: LaunchEnv = { PATH: "/usr/bin:/bin" };
     try {
       const ps = Bun.spawn(["/bin/ps", "-o", "command=", "-p", String(record.pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true });
-      const command = (await new Response(ps.stdout).text()).trim();
-      return /\bserve\b/.test(command) && command.includes(`--port ${port}`) ? "hung" : "not ours";
+      return servesIt((await new Response(ps.stdout).text()).trim());
     } catch {
       return "not ours";
     }
@@ -1493,7 +1510,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const found = binOf(await ctx.environment());
       if (found) binName = basename(found);
       // Full permissions: OpenCode's own `--auto` allows what its rules do not deny, as the Inbox does for its background server.
-      const command = `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDirArg(), launch.full_permissions === true)}`;
+      const dataDir = dataDirArg();
+      const command = ctx.platform === "win32"
+        ? powerShellInFolder(launch.folder, `$env:PLANNOTATOR_INBOX_TOOL = '1'; $env:${OPENCODE_LAUNCH_SESSION_ENV} = ${powerShellLiteral(session)}; ${dataDir ? `$env:PLANNOTATOR_DATA_DIR = ${powerShellLiteral(dataDir)}; ` : ""}${binName.replace(/\.(?:exe|cmd|ps1)$/i, "")} --standalone${launch.full_permissions === true ? " --auto" : ""} --session ${powerShellQuote(session)}`)
+        : `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDir, launch.full_permissions === true)}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },
@@ -1578,19 +1598,21 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const s = session ? running(session) : undefined;
       if (s?.shared) return watchCommand(s);
       if (!session || s || spawning.has(session)) return null;
-      return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
+      return openCodeAttachCommand(binName, launch.folder, session, dataDirArg(), ctx.platform);
     },
     terminal(launch: InboxLaunchRecord): string {
       const session = launch.session_ref;
-      if (!session) return `cd ${shellQuote(launch.folder)} && ${binName}`;
+      if (!session) return windows ? powerShellInFolder(launch.folder, binName) : `cd ${shellQuote(launch.folder)} && ${binName}`;
       const watching = running(session);
       // On the shared server the Inbox goes on: Terminal watches beside it, nothing is handed over.
       if (watching?.shared) return watchCommand(watching, true);
       const mark = spawning.get(session);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const s = running(session);
-      if (!s) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
+      const attach = openCodeAttachCommand(binName, launch.folder, session, dataDirArg(), ctx.platform);
+      if (!s) return attach;
       void end(s, "handoff");
+      if (windows) return powerShellOnceEnded(s.proc.pid, attach);
       return openCodeHandoffCommand(binName, launch.folder, session, s.proc.pid, dataDirArg());
     },
 

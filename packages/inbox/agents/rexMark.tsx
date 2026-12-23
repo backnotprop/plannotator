@@ -383,6 +383,8 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
         data-rx-arrive={how.arrive || undefined}
         data-rx-out={how.out ?? undefined}
         data-rx-pop={!how.out && pop ? pop : undefined}
+        // Left on, the pop would play again when the mark's row moves in the page.
+        onAnimationEnd={pop ? (event) => event.animationName.startsWith('rex-pop') && setPop('') : undefined}
         style={{ width: ld, height: ld, left: (d - ld) / 2, top: (d - ld) / 2 }}
       >
         <span className="ib-rxm-jump">

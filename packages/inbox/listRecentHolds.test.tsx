@@ -170,7 +170,7 @@ describe.skipIf(!hasDom)('Recent activity while the list holds', () => {
       expect(rowIds()).toEqual(['charlie', 'bob', 'ada']);
       expect(rowTimes()).toEqual([ago(20), ago(40), ago(60)].map((at) => shortTime(at)));
       draw(listed, { epoch: 1, keep: null }, null, { phone, on: false });
-      // Smart groups again (Quiet folded): every row drawn shows its own time.
+      // The list again: every row drawn shows its own time.
       expect(rowTimes().length).toBeGreaterThan(0);
       expect(new Set(rowTimes())).toEqual(new Set([shortTime(LAST)]));
     }

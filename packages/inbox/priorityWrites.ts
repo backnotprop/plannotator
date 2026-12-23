@@ -2,12 +2,11 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { InboxListRow, InboxListSection, InboxPriorityBefore } from '@plannotator/core/inbox-types';
 import { inboxApi, type ListModel } from './api';
 import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } from './held';
-import { priorityBackIn } from './priority';
 import type { InboxToastModel } from './components/Toast';
+import { waitsInPriority } from './priority';
 
 interface PriorityHost {
   rowOf: (threadId: string) => InboxListRow | undefined;
-  threadRow: () => InboxListRow | null;
   showError: (cause: unknown) => void;
   showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
   dismissToast: () => void;
@@ -19,13 +18,14 @@ interface PriorityHost {
   routeRef: { readonly current: { thread?: string | null } };
   latestRef: { readonly current: ListModel | null };
   listCovered: () => boolean;
+  /** Priority's order, sorted whole, while that view shows; any other list keeps its rows' places. */
+  sortPriority: () => void;
 }
 
-export function priorityWrites({ rowOf, threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered }: PriorityHost) {
+export function priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority }: PriorityHost) {
   const setPriority = async (row: Pick<InboxListRow, 'thread_id' | 'subject'>, on: boolean) => {
     const threadId = row.thread_id;
     const subject = row.subject ?? '(no subject)';
-    const backIn = priorityBackIn(rowOf(threadId) ?? (threadRow()?.thread_id === threadId ? threadRow() : null));
     let before: InboxPriorityBefore;
     try {
       ({ before } = await inboxApi.priority(threadId, on));
@@ -35,6 +35,7 @@ export function priorityWrites({ rowOf, threadRow, showError, showToast, dismiss
     }
     await afterWrite([threadId]);
     const drawnBefore = movePriorityRow(threadId);
+    sortPriority();
     if (on) {
       showToast({
         icon: 'check',
@@ -45,11 +46,13 @@ export function priorityWrites({ rowOf, threadRow, showError, showToast, dismiss
       });
       return;
     }
+    const now = rowOf(threadId);
+    const stays = now !== undefined && waitsInPriority(now);
     showToast({
       icon: 'check',
-      lead: 'Removed from Priority',
-      ...(backIn ? { detail: backIn } : {}),
-      speech: `Removed “${subject}” from Priority.${backIn ? ` ${backIn}.` : ''}`,
+      lead: stays ? 'Back in its usual place' : 'Removed from Priority',
+      detail: `“${subject}”`,
+      speech: stays ? `“${subject}” is back in its usual place.` : `Removed “${subject}” from Priority.`,
       onUndo: () => void undoPriority(threadId, before, drawnBefore, 'Back in Priority.'),
     });
   };
@@ -71,6 +74,7 @@ export function priorityWrites({ rowOf, threadRow, showError, showToast, dismiss
       return;
     }
     await afterWrite([threadId]);
+    sortPriority();
     const now = rowOf(threadId);
     if (drawnBefore && now && !(routeRef.current.thread && listCovered()) && drawnSection(drawnBefore, threadId) !== null) {
       armSlide();

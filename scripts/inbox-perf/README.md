@@ -13,6 +13,7 @@ bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/seed-medium
 | small | 200 | 2,000 | 5 | 4 |
 | medium | 1,000 | 10,000 | 40 | 8 |
 | large | 2,000 | 20,000 | 150 | 12 |
+| steady | 1,500 | 15,000 | 120 | 12 |
 | busy | 2,000 | 20,000 | 120 | 12 |
 | huge | 5,000 | 60,000 | 400 | 20 |
 | lopsided | 1,750 | 48,000 | 550 | 80 |
@@ -81,6 +82,17 @@ bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --f
 `--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions. Results: `scripts/inbox-bench/results/2026-12-21-list-read.md`.
 
 `--window` then opens a real window on the checkout's built page under the same load (`loop-window.ts`): five presses of Refresh, each with an agent's new thread held back, and four first opens of the 400-message thread.
+
+`--updates` stops the load's own writers instead (the polls and the two reading windows go on) and times one real window (`loop-updates.ts`) on updates that come alone, on messages with two questions, on bursts of 40 in 0.8 s and on steady writing. `wait` is a record heard to the next list read's start, `ms` is the window's own `pn:record-refresh`, `reads` its list reads, `gap*` the time between records under 500 ms apart. It fails when the last record is left unread. Results: `scripts/inbox-bench/results/2026-12-22-lone-update.md`.
+
+### The list after one change
+
+`list-rows.ts` makes one change at a time (nothing, a turn, a message, a read, a pin, a PR) and prints the median ms of the list read's `rows` phase after each kind, and the mean of one look of the coordinators' watch. Three coordinators hold 100 threads each; `--record` is their record's size in KB, as months of use make it. Give both revisions the same machine and take turns. Results: `scripts/inbox-bench/results/2026-12-22-list-rows.md`.
+
+```sh
+bun scripts/inbox-perf/seed.ts --preset steady --launched 0.3 --out /tmp/inbox-perf/steady
+bun scripts/inbox-perf/list-rows.ts --root /tmp/inbox-perf/steady --repo <checkout> --label main
+```
 
 ### The delivery timer
 

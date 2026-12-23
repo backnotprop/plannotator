@@ -49,9 +49,11 @@ import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { acpRememberCall, acpTrackOpen } from "./inbox-launch-acp-call";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
+import { findLaunchCli } from "./inbox-launch-cli-lookup";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { postTurnWords } from "./inbox-turn-words";
 import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchHostDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -174,7 +176,7 @@ export interface AcpAgentSpec {
   notePrefix: string;
   shellNames: readonly string[];
   /** The program's absolute path on `env`'s PATH (never in `folder`), or null. */
-  find(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string, which?: (command: string) => string | null): string | null;
+  find(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string): string | null;
   /** The argv that runs the ACP server; `full`: the launch was started with full permissions (`full_permissions`). */
   argv(path: string, full: boolean): string[];
   /**
@@ -224,9 +226,9 @@ export interface AcpAgentSpec {
   /** A notification for the session that is not a tool call (a title it gave itself). */
   onUpdate?(p: AcpProcess, update: AcpRpc): void;
   /** Copy attach command; Open in Terminal while process `pid` runs; Open in Terminal before there is a session. */
-  attachCommand(folder: string, ref: string): string;
-  handoffCommand(folder: string, ref: string, pid: number): string;
-  freshCommand(folder: string): string;
+  attachCommand(folder: string, ref: string, platform: NodeJS.Platform): string;
+  handoffCommand(folder: string, ref: string, pid: number, platform: NodeJS.Platform): string;
+  freshCommand(folder: string, platform: NodeJS.Platform): string;
   /** The words after "<name> stopped.": it ended on its own, it went to Terminal, this Inbox never ran it. */
   stopped: { itself(code: number | null): string; handoff: string; restarted: string };
   /** Its approvals on the thread's card, answered on the process that asked. */
@@ -245,7 +247,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   const requestMs = options.requestMs ?? REQUEST_MS;
   const interruptMs = options.interruptMs ?? INTERRUPT_MS;
   const { name, program } = spec;
-  const programIn = (e: Awaited<ReturnType<LaunchHostContext["environment"]>>, folder?: string): string | null => spec.find(e.platform, e.env, folder, (command) => e.which(command));
+  const programIn = (e: Awaited<ReturnType<LaunchHostContext["environment"]>>, folder?: string): string | null => spec.find(e.platform, e.env, folder);
 
   /** The running (or last) process of each session, by the agent's session id. */
   const procs = new Map<string, AcpProcess>();
@@ -312,6 +314,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         rejectRpc(new AcpRpcError(`${name} is not running`));
       });
     });
+
+  const kill = (p: AcpProcess, signal: NodeJS.Signals) => {
+    if (!p.exited) killLaunchChild(p.proc, ctx.platform, signal);
+  };
 
   /** One note from the session in the launch's thread (a failed turn). */
   const note = (p: AcpProcess, body: string, key: string, turnError = false) => {
@@ -531,7 +537,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     let proc: ReturnType<typeof Bun.spawn>;
     const startedAt = Date.now();
     try {
-      proc = Bun.spawn(spec.argv(path, full), { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      proc = Bun.spawn(launchCliArgv(spec.argv(path, full), ctx.platform, (command) => findLaunchCli(command, ctx.platform, env, launch.folder)), { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: acpCause(text), output: text };
@@ -572,7 +578,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
           }
           if (buffer.length > LINE_MAX) {
             buffer = "";
-            proc.kill("SIGTERM");
+            kill(p, "SIGTERM");
           }
         }
       } catch {
@@ -593,11 +599,11 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const endedItself = p.exited;
       if (!p.exited) {
         closeChildInput(p.proc.stdin as ChildInput);
-        p.proc.kill("SIGTERM");
+        kill(p, "SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
       // A process that ignores SIGTERM is not left running behind a failed start.
-      if (!p.exited) p.proc.kill("SIGKILL");
+      kill(p, "SIGKILL");
       if (ref && procs.get(ref) === p) procs.delete(ref);
       const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
       return { ok: false, cancelled: false, missing: false, text: acpCause(said && !why ? said : why || said || "It exited before it answered"), output: `${program}\n${p.stderr.trim().slice(-2000)}` };
@@ -676,11 +682,11 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     closeChildInput(p.proc.stdin as ChildInput);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
-    p.proc.kill("SIGTERM");
+    kill(p, "SIGTERM");
     return Promise.race([
       p.ended,
       Bun.sleep(2_000).then(() => {
-        p.proc.kill("SIGKILL");
+        kill(p, "SIGKILL");
         return null;
       }),
     ]);
@@ -839,7 +845,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     attach(launch: InboxLaunchRecord): string | null {
       const ref = launch.session_ref;
       if (!ref || running(ref) || spawning.has(ref)) return null;
-      return spec.attachCommand(launch.folder, ref);
+      return spec.attachCommand(launch.folder, ref, ctx.platform);
     },
     /**
      * Open in Terminal: the agent's own resume on the session. With the Inbox's process running, it ends first (its
@@ -850,28 +856,27 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       // The session is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
       clearAcpTurn(ctx.launchDir(launch.id));
       if (ref) goOn.delete(ref);
-      if (!ref) return spec.freshCommand(launch.folder);
+      if (!ref) return spec.freshCommand(launch.folder, ctx.platform);
       const mark = spawning.get(ref);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const p = running(ref);
-      if (!p) return spec.attachCommand(launch.folder, ref);
+      if (!p) return spec.attachCommand(launch.folder, ref, ctx.platform);
       void end(p, "handoff");
-      return spec.handoffCommand(launch.folder, ref, p.proc.pid);
+      return spec.handoffCommand(launch.folder, ref, p.proc.pid, ctx.platform);
     },
 
     /**
      * An earlier Inbox closed (or died) during a turn of the launch's session: its next `resume` tells it to go on. Read
      * once, at the Inbox's start (the record goes as it is read, so a failed pickup is not tried again by a later start;
      * Try again and the person's reply still continue it here). Stop and Open in Terminal forget it. A turn the pickup
-     * itself started is never picked up by itself again: if it was cut too, it waits for the person's reply. Not on
-     * Windows, where the old process cannot be waited for: the person's reply continues it there, as before. The thread's
+     * itself started is never picked up by itself again: if it was cut too, it waits for the person's reply. The thread's
      * note waits for the pickup's outcome; an Inbox that ends before it leaves the next one to say only that it stopped.
      */
     turnCut(launch: InboxLaunchRecord): boolean {
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || ctx.platform === "win32") return false;
+      if (!ref || !record) return false;
       if (record.goOn) {
         if (record.unsaid) cutNote(launch, record, "");
         return false;
@@ -919,7 +924,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         p.ending ??= "close";
         closeChildInput(p.proc.stdin as ChildInput);
         const timer = setTimeout(() => {
-          if (!p.exited) p.proc.kill("SIGTERM");
+          kill(p, "SIGTERM");
         }, 2_000);
         (timer as { unref?: () => void }).unref?.();
       }

@@ -362,6 +362,20 @@ test.skipIf(!hasDom)('with the pointer on the list no row moves when an agent st
   expect(order()).toEqual(['ses_c', 'ses_a', 'ses_b']);
 });
 
+test.skipIf(!hasDom)('an agent moving to the top keeps every row in the page, and the focus in one it passed', () => {
+  const listed = (waits: boolean) => [{ ...group([agent('ses_a'), agent('ses_b'), agent('ses_c', waits ? { status_mark: { state: 'blocked', where: 'inbox' } } : {})]), status_marks: true }];
+  const row = (id: string) => surface()!.querySelector<HTMLElement>(`[data-sidebar-agent="${id}"]`)!;
+  const ids = ['ses_a', 'ses_b', 'ses_c'];
+  setInboxAgents(listed(false));
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null) })} />);
+  const before = ids.map(row);
+  act(() => row('ses_b').querySelector<HTMLElement>('.ib-proj')!.focus());
+  act(() => setInboxAgents(listed(true)));
+  expect([...surface()!.querySelectorAll<HTMLElement>('[data-sidebar-agent]')].map((el) => el.dataset.sidebarAgent)).toEqual(['ses_c', 'ses_a', 'ses_b']);
+  expect(ids.filter((id, i) => row(id) === before[i])).toEqual(ids);
+  expectFocusOn(row('ses_b').querySelector<HTMLElement>('.ib-proj'));
+});
+
 /** The list held by a resting pointer, and an agent that has just started waiting (held below the others). */
 function heldWithAWaitingAgent() {
   const listed = (waits: boolean) => [{ ...group([agent('ses_a'), agent('ses_b'), agent('ses_c', waits ? { status_mark: { state: 'blocked', where: 'inbox' } } : {})]), status_marks: true }];
@@ -811,7 +825,7 @@ test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Clo
       {...sidebarProps({
         machines,
         onMessageAgent: noop,
-        agentNewMessage: { linked: true },
+        agentNewMessage: true,
         onAgentRename: async () => true,
         onAgentStop: (a, machine) => stopped.push([a.id, machine]),
       })}

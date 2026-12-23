@@ -329,8 +329,8 @@ export interface ThreadMoreLaunch {
 export function ThreadMore(
   props: CopyMenuHost & {
     pin?: { pinned: boolean; onToggle: () => void };
-    /** Add to Priority (`on` false) or Remove from Priority; absent where the thread's row offers neither. */
-    priority?: { on: boolean; onToggle: () => void };
+    /** Add to Priority (`on` false) or Remove from Priority (`label`: its words, priority.ts); absent where the thread's row offers neither. */
+    priority?: { on: boolean; label: string; onToggle: () => void };
     /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
     canMarkRead?: boolean;
@@ -486,9 +486,9 @@ export function ThreadMore(
     </Menu.Item>
   );
   const priorityItem = priority && (
-    <Menu.Item className="ib-pmi" label={priority.on ? 'Remove from Priority' : 'Add to Priority'} onClick={priority.onToggle} data-thread-priority-item="">
+    <Menu.Item className="ib-pmi" label={priority.label} onClick={priority.onToggle} data-thread-priority-item="">
       <Icon name={priority.on ? 'toBottom' : 'toTop'} size={15} />
-      {priority.on ? 'Remove from Priority' : 'Add to Priority'}
+      {priority.label}
     </Menu.Item>
   );
   const leadItems = !!(markRead || markUnread || snooze);

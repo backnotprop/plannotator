@@ -2,22 +2,22 @@
  * The Inbox list at 1,500 threads, at desktop size: every row stays mounted. Opening a thread changes the
  * visible rows from wide to three lines. Skipped rows can keep their previous layout until a jump or scroll. Proved against the compiled binary with one seeded store and one window shared by every test.
  *
- * The world: 1,200 threads waiting on a question ("Waiting on you"), 300 unseen updates ("New since you looked") and
- * 30 read ones (Quiet, folded, so not drawn), written straight into a scratch data dir with the store (as
+ * The world: 1,200 threads waiting on a question above 300 unseen updates, written straight into a scratch data dir with the store (as
  * scripts/inbox-large-store.ts does), each named after the place its row is drawn in ("Row 0420: …"). 1,500 rows
  * drawn. The binary runs with every sandbox switch on and the debug log on, for the window's `pn:` timings.
  *
  * It fails when, on the 1,500 rows:
  *  - a row is not in the document, so find in page misses it (the text of a row 1,400 down, far out of view);
+ *  - an element added beside the list or under it, as a thread's pane is, restyles its rows;
  *  - J and K on the list do not walk past the first screen to a row far down and back, or J and K with a thread
  *    open do not step the open thread there and back;
- *  - End does not focus the last row of the last open group (folded Quiet is not drawn), or Home the first;
+ *  - End does not focus the last row, or Home the first;
  *  - Shift and a click across about 600 rows does not pick exactly those threads;
  *  - opening a thread 1,000 rows down does not keep focus on its row, or going back does not hand focus back to it;
  *  - beside an open thread a row in view is still in the wide shape, or after Back one is still in the three-line one;
  *  - the row opened 1,000 rows down does not stay where it was in the list as the rows take three lines, or Back
  *    does not bring it back to that place (holdView.ts `useBesideHold`);
- *  - the "N new" pill does not count the new rows Show brought in below the view.
+ *  - the "N new" pill does not count the new rows Show brought in above the view.
  *
  * End and J with a thread open are recorded separately. J may move focus without scrolling.
  *
@@ -46,8 +46,6 @@ const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/
 
 const WAITING = 1200;
 const NEW = 300;
-const QUIET = 30;
-/** Rows drawn: Quiet is folded. */
 const ROWS = WAITING + NEW;
 const QUESTION = ':::question\nShip this step now?\n- Yes\n- Next week\n:::';
 const PROJECTS = ['harbor', 'fern-api', 'quill-docs', 'ledger'];
@@ -59,8 +57,7 @@ const SLOWED_MS = 90_000;
 const subjectOf = (place: number) => `Row ${String(place).padStart(4, '0')}: check the berth tables`;
 
 /**
- * The store, written before the Inbox starts (one writer). Returns the thread ids in the order the list draws them:
- * each section newest first, Waiting on you above New since you looked.
+ * The store, written before the Inbox starts (one writer). Returns the thread ids in the order the list draws them: newest first.
  */
 function seedScaleWorld(dataDir: string): string[] {
   refuseRealDataDir(dataDir, 'tests/e2e/inbox-list-scale.spec.ts');
@@ -68,11 +65,7 @@ function seedScaleWorld(dataDir: string): string[] {
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const projects = PROJECTS.map((name, i) => store.ensureProject({ name, root: `/src/${i}/${name}` }));
   const author = (n: string): Extract<InboxAuthor, { kind: 'agent' }> => ({ kind: 'agent', host: 'claude-code', session: `ses_scale_${n}`, name: null });
-  for (let q = 0; q < QUIET; q++) {
-    const sent = store.sendMessage({ project_id: projects[q % 4]!.id, author: author(`q${q}`), subject: `Quiet ${q}: tide tables settled`, body: 'Done. Nothing to answer.', reply_to: null, thread: null });
-    store.markSeen(sent.message.id);
-  }
-  // From the last place up, so the place a row is drawn in is its name: the newest first in each section.
+  // From the last place up, so the place a row is drawn in is its name.
   const order: string[] = new Array(ROWS);
   for (let place = ROWS - 1; place >= 0; place--) {
     const waiting = place < WAITING;
@@ -230,15 +223,43 @@ test('every one of the 1,500 rows is in the document in the list’s order, so f
   await expect(row(1400)).not.toBeInViewport();
   expect(await body().evaluate((el, words) => el.textContent?.includes(words) ?? false, subjectOf(1400))).toBe(true);
   await expect(row(1400)).toContainText(subjectOf(1400));
-  // Quiet is folded: its band is drawn, its rows are not.
-  await expect(page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band')).toHaveCount(1);
-  await expect(page.locator('.ib-lbody [data-section-id="quiet"] [data-thread-id]')).toHaveCount(0);
 });
 
 // Before any thread opens. Home and End go to the first and last row that has a box (listKeys.ts `listStops`
 // keeps rows with client rects), and a button under content-visibility can have none until laid out.
 // End with the thread open is also recorded in the J and K test.
-test('End focuses the last row of the last open group, past folded Quiet; Home the first row', async () => {
+test('what opens beside the list or under it restyles none of its 1,500 rows', async () => {
+  // Elements, not time. A pane added beside the list restyled three for every row while Tailwind's `space-y-*` rules
+  // asked each element whether it is a last child (build/inbox-page-marks.ts `askParentFirst`).
+  const cdp = await context.newCDPSession(page);
+  const restyled = async (host: string): Promise<number> => {
+    const events: { name: string; args?: { elementCount?: number } }[] = [];
+    const collect = (e: { value: unknown[] }) => events.push(...(e.value as typeof events));
+    cdp.on('Tracing.dataCollected', collect);
+    await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline'] } });
+    await page.evaluate(async (host) => {
+      const added = document.createElement('div');
+      document.querySelector(host)!.append(added);
+      void document.body.offsetHeight;
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      added.remove();
+      void document.body.offsetHeight;
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    }, host);
+    const over = new Promise((done) => cdp.once('Tracing.tracingComplete', done));
+    await cdp.send('Tracing.end');
+    await over;
+    cdp.off('Tracing.dataCollected', collect);
+    return events.reduce((n, e) => n + (e.name === 'UpdateLayoutTree' ? (e.args?.elementCount ?? 0) : 0), 0);
+  };
+  const counts: Record<string, number> = {};
+  for (const host of ['.ib-main', '.ib-listcol', '.pn-inbox']) counts[host] = await restyled(host);
+  console.log(`beside the list, restyled: ${JSON.stringify(counts)}`);
+  for (const [host, n] of Object.entries(counts)) expect(n, `elements restyled by one empty element added to ${host} and taken out`).toBeLessThan(ROWS / 5);
+  await cdp.detach();
+});
+
+test('End focuses the last row; Home the first', async () => {
   await row(0).focus();
   await page.keyboard.press('End');
   await expect(row(ROWS - 1)).toBeFocused();
@@ -496,10 +517,8 @@ test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Esc
   }
 });
 
-test('Show brings in new threads below the view, and the "N new" pill counts them', async () => {
-  await body().evaluate((el) => {
-    el.scrollTop = 0;
-  });
+test('Show brings in new threads above the view, and the "N new" pill counts them', async () => {
+  await middle(900);
   const project = scratchProject(join(world.root, 'src'), 'harbor-live');
   agent = await SimAgent.connect({ binary, env: world.env, name: 'Claude Code', host: 'claude-code' });
   const fresh: string[] = [];
@@ -511,13 +530,14 @@ test('Show brings in new threads below the view, and the "N new" pill counts the
   const bar = page.locator('[data-inbox-notice]');
   await expect(bar).toContainText(/^3 new threads/);
   await expect(page.locator('[data-list-new-pill]')).toHaveAttribute('data-off', '');
+  const from = await offsetIn(row(900));
   await bar.click();
   await expect(bar).toHaveCount(0);
-  // They land at the top of New since you looked, 1,200 rows down: below the view, so the pill counts all three.
+  // They land first, 900 rows up: above the view, so the pill counts all three.
   for (const id of fresh) await expect(page.locator(`.ib-lbody [data-thread-id="${id}"]`)).not.toBeInViewport();
   const pill = page.locator('[data-list-new-pill]');
   await expect(pill).not.toHaveAttribute('data-off', '');
   await expect(pill).toHaveText('3 new');
-  await expect(pill.locator('..')).toHaveAttribute('data-edge', 'bottom');
-  expect((await view()).scrollTop).toBe(0);
+  await expect(pill.locator('..')).toHaveAttribute('data-edge', 'top');
+  expect(Math.abs((await offsetIn(row(900))) - from)).toBeLessThanOrEqual(8);
 });

@@ -274,7 +274,7 @@ for (const vp of VIEWPORTS) {
       };
       await looksGood();
       await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(1);
-      await expect(page.locator('[data-inbox-live]')).toContainText(`Goes to ${AGENT} in 10 seconds and moves to Quiet.`);
+      await expect(page.locator('[data-inbox-live]')).toContainText(`Goes to ${AGENT} in 10 seconds.`);
       await expect(toast).toHaveCount(0);
       await looksGood();
       await expect(pane(page).locator('[data-ack-pill]')).toHaveCount(0);

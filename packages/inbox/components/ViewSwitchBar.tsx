@@ -1,7 +1,7 @@
 /**
  * The views' row (listViewSwitch.ts; approval "inbox-list-filters-always", 2026-12-18): quiet words directly above the
- * list, in line with the rows' left edge. New (the plain list, lit while no view is on), a hairline, then Recent, Not
- * seen and Needs you, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
+ * list, in line with the rows' left edge. New (the plain list, lit while no view is on), a hairline, then Priority,
+ * Recent and Not seen, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
  * a view's tooltip (Tip) says what it keeps and how many, and its name keeps the exact count for a screen reader. The
  * one on has full ink and its bold; pressing it again, or New, gives back the plain list. Names keep room for their
  * bold, so nothing moves on a pick. Hidden by the menu's "Filter row" and while picking rows. `data-view-switch` is on
@@ -12,7 +12,7 @@ import { Tip } from './Tip';
 import { Icon } from '../icons';
 import { formatCount } from '../format';
 import { RECENT_ACTIVITY_HOURS } from '../listFilterRecent';
-import { LIST_VIEWS, NEEDS_YOU_LABEL, anyViewOn, switchListView, useViewChipsShown, useViewCounts, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { LIST_VIEWS, PRIORITY_LABEL, anyViewOn, switchListView, useViewChipsShown, useNotSeenCount, useViewsOn, type ListViewKey } from '../listViewSwitch';
 import type { ListFilterSource } from './ListFilter';
 
 /** A name that keeps its bold width (recentView.css `.ib-vsw-t`): drawn twice, the bold copy hidden and flat. */
@@ -28,7 +28,7 @@ const TIP_GAP = 4;
 const TIPS: Record<ListViewKey, string> = {
   recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'with news you haven’t opened',
-  needsYou: 'waiting on you',
+  priority: 'waiting on you, ranked',
   sent: 'you sent in, by your last message',
 };
 /** A view's tooltip: what it keeps, led by how many where the row once drew a number. */
@@ -44,11 +44,11 @@ export function ViewSwitchBar({ source, picking, ...refresh }: { source: ListFil
 }
 
 function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource; on: ReturnType<typeof useViewsOn> } & Refresh) {
-  const counts = useViewCounts(source);
+  const unseen = useNotSeenCount(source);
   const views: { key: ListViewKey; label: string; count: number | null }[] = [
+    { key: 'priority', label: PRIORITY_LABEL, count: null },
     { key: 'recent', label: LIST_VIEWS[0]!.short, count: null },
-    { key: 'notSeen', label: LIST_VIEWS[1]!.short, count: counts.notSeen },
-    { key: 'needsYou', label: NEEDS_YOU_LABEL, count: counts.needsYou },
+    { key: 'notSeen', label: LIST_VIEWS[1]!.short, count: unseen },
     ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[2]!.label, count: null }] : []),
   ];
   const plain = !anyViewOn(on);

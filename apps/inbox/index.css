@@ -35,6 +35,7 @@
 @source "../../packages/inbox/grid/**/*.tsx";
 /* Swarm: New message's other agents, a swarm thread's summary row, Ghost button and ghost pane (packages/inbox/swarm/). */
 @source "../../packages/inbox/swarm/**/*.tsx";
+@source "../../packages/inbox/priorityView/**/*.tsx";
 /* Super threads: a row's look, the sidebar group, a thread's top line and the dialog (packages/inbox/super/). */
 @source "../../packages/inbox/super/**/*.tsx";
 /* The thread pane, "Work and decisions": its header button, the pane and its tabs (packages/inbox/threadPane/). */
@@ -99,6 +100,7 @@
 @import "../../packages/inbox/grid/grid.css";
 @import "../../packages/inbox/grid/grid-motion.css";
 /* Swarm (packages/inbox/swarm/): its pieces, and the Swarm badge with its motion. */
+@import "../../packages/inbox/priorityView/priorityView.css";
 @import "../../packages/inbox/swarm/swarm.css";
 @import "../../packages/inbox/swarm/swarmBadge.css";
 @import "../../packages/inbox/swarm/swarmPlan.css";
@@ -154,6 +156,7 @@
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
 @import "../../packages/inbox/phoneComposer.css";
+@import "../../packages/inbox/boardGive.css";
 /* A touch tablet's bar under the open file (packages/inbox/touchStepBar.ts). */
 @import "../../packages/inbox/touchStepBar.css";
 @import "../../packages/inbox/scheduled/scheduled.css";

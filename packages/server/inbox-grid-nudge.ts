@@ -35,6 +35,9 @@ export { gridNudgeNeverStale, gridNudgeOfThread };
 /** Movement this close after a stretch's start is that start (the window's clock arithmetic, a ms rounding). */
 const MOVED_SLACK_MS = 5_000;
 
+/** Each PR's owner by the list it was read from: the store gives another array once any PR's record changes (`allThreadPulls`). */
+const ownersByList = new WeakMap<readonly { thread_id: string; pull: string; added_at: string }[], ReadonlyMap<string, string>>();
+
 type StretchRow = Pick<InboxListRow, "thread_id" | "created_at" | "last_agent_at" | "sent">;
 
 /**
@@ -47,11 +50,14 @@ export function gridStretchReader(
   pulls: readonly { thread_id: string; pull: string; added_at: string; state: GridPullIn["state"] }[],
   live: (key: string) => { checks_at?: string | null } | undefined,
   steps: readonly { thread_id: string; updated_at: string; steps: readonly { at: string }[] }[] | null,
-): (row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => number {
-  const owners = gridPullOwners(pulls.map((pull) => ({ thread: pull.thread_id, key: pull.pull, added_at: pull.added_at })));
+): ((row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => number) & { owns(pull: { thread_id: string; pull: string }): boolean } {
+  let owners = ownersByList.get(pulls);
+  if (!owners) ownersByList.set(pulls, (owners = gridPullOwners(pulls.map((pull) => ({ thread: pull.thread_id, key: pull.pull, added_at: pull.added_at })))));
+  const ownerOf = owners;
+  const owns = (pull: { thread_id: string; pull: string }) => (ownerOf.get(pull.pull) ?? pull.thread_id) === pull.thread_id;
   const byThread = new Map<string, { added_at: string; state: GridPullIn["state"]; checks_at: string | null }[]>();
   for (const pull of pulls) {
-    if ((owners.get(pull.pull) ?? pull.thread_id) !== pull.thread_id) continue;
+    if (!owns(pull)) continue;
     const list = byThread.get(pull.thread_id) ?? [];
     list.push({ added_at: pull.added_at, state: pull.state, checks_at: gridPullInPlay(pull.state) ? (live(pull.pull)?.checks_at ?? null) : null });
     byThread.set(pull.thread_id, list);
@@ -63,10 +69,11 @@ export function gridStretchReader(
     const was = latest.get(list.thread_id);
     if (!was || list.updated_at > was.updated_at) latest.set(list.thread_id, { updated_at: list.updated_at, at: list.steps.reduce((last, step) => (step.at > last ? step.at : last), list.steps[0]!.at) });
   }
-  return (row, last, now) => {
+  const read = (row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => {
     const { moved, plan } = gridStretch({ created_at: row.created_at, last_agent_at: row.last_agent_at ?? null, sent: row.sent ?? null, pulls: byThread.get(row.thread_id) ?? [], steps_at: latest.get(row.thread_id)?.at ?? null, nudge: last }, now);
     return plan ?? moved;
   };
+  return Object.assign(read, { owns });
 }
 
 /** `409 nudge_sent`'s sentence, in this one place (the owner's words, 2026-12-01). */
@@ -149,9 +156,9 @@ export function gridNudgeHeld<E extends { key: string }>(pending: readonly E[], 
 }
 
 /** The reader the list's Grid decoration calls per row, kept for the server's life (its cache). */
-export function gridNudgeReader(store: GridNudgeStore): (row: InboxListRow) => InboxGridNudgeRow | undefined {
+export function gridNudgeReader(store: GridNudgeStore): ((row: InboxListRow) => InboxGridNudgeRow | undefined) & { has(threadId: string): boolean } {
   const cache = new Map<string, { version: string; value: InboxGridNudgeRow | undefined }>();
-  return (row) => {
+  const read = (row: InboxListRow) => {
     const kept = cache.get(row.thread_id);
     if (!kept && gridNudgeNeverStale(row)) return undefined;
     const version = store.threadVersion(row.thread_id);
@@ -160,4 +167,6 @@ export function gridNudgeReader(store: GridNudgeStore): (row: InboxListRow) => I
     cache.set(row.thread_id, { version, value });
     return value;
   };
+  /** Read before: from then on a row that waits on the person carries it too. */
+  return Object.assign(read, { has: (threadId: string) => cache.has(threadId) });
 }

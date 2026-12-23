@@ -511,6 +511,7 @@ test.skipIf(!hasDom)('no accounts in a list: the command that signs in, to copy'
 
 test.skipIf(!hasDom)('not installed: the mock\'s line in this machine\'s block, the install command to copy; once installed, Refresh finds it', async () => {
   const el = await open('not_installed');
+  await until(() => machineName(el) !== 'This machine', "this machine's name");
   const missing = machineOf(el)!.querySelector('[data-accounts-missing]')!;
   expect(missing.querySelector('div')?.textContent).toBe(`Claude Code isn't installed on ${machineName(el)}.`);
   // Pinned on purpose: the command a person runs, from Claude Code's docs.

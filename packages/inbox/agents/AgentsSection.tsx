@@ -77,10 +77,9 @@ export interface AgentsSectionProps {
   /** A live agent with no thread in the window, and the menu's New message…: New message to it. */
   onMessageAgent: (session: string, opener: HTMLElement) => void;
   /**
-   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). `linked`: To lists linked
-   * machines' agents (launch is on here). Absent: not offered.
+   * The menu's New message… (`onMessageAgent`), on an agent To takes (agentNewMessage.ts). Absent: not offered.
    */
-  newMessage?: { linked: boolean };
+  newMessage?: boolean;
   /** Add agent: New message with a new session chosen. */
   onAddAgent: (opener: HTMLElement) => void;
   /** Add machine: Settings → Machines, where a machine is linked. Absent on an Inbox that cannot link. */
@@ -422,6 +421,7 @@ const AgentRow = memo(
     a.onStop === b.onStop &&
     a.onDelete === b.onDelete &&
     a.onShowInRex === b.onShowInRex &&
+    a.onCloudMove === b.onCloudMove &&
     a.announce === b.announce &&
     a.picks === b.picks,
 );
@@ -436,7 +436,7 @@ function RexShowNote({ session }: { session: string }) {
   ) : null;
 }
 
-function CloudGroupRows({ entries, machines, drawRow }: { entries: readonly AgentEntry[]; machines: MachinesModel; drawRow: (entry: AgentEntry) => ReactNode }) {
+function CloudGroupRows({ entries, machines, drawRow }: { entries: readonly AgentEntry[]; machines: MachinesModel; drawRow: (entry: AgentEntry) => ReactNode[] }) {
   const { environments, others } = cloudEnvironmentGroups(entries);
   const machineName = (id: string) => machines.all.find((view) => view.id === id)?.name ?? null;
   const folds = useCloudEnvironmentFolds();
@@ -476,13 +476,13 @@ function CloudGroupRows({ entries, machines, drawRow }: { entries: readonly Agen
                       {group.repo}
                     </div>
                   )}
-                  {group.entries.map(({ entry, name }) => drawRow(name === entry.name ? entry : { ...entry, name }))}
+                  {group.entries.flatMap(({ entry, name }) => drawRow(name === entry.name ? entry : { ...entry, name }))}
                 </div>
               ))}
           </div>
         );
       })}
-      {others.map(drawRow)}
+      {others.flatMap(drawRow)}
     </>
   );
 }
@@ -623,7 +623,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                     opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
                     onOpen={onOpen}
                     phone={props.phone === true}
-                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
+                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine) ? onNewMessage : undefined}
                     onRename={names ? onRename : undefined}
                     onStop={onStop}
                     onDelete={onDelete}
@@ -674,7 +674,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                 </div>
               )}
               <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>
-                {folded ? null : group.cloud ? <CloudGroupRows entries={rows} machines={props.machines} drawRow={drawRow} /> : rows.map(drawRow)}
+                {folded ? null : group.cloud ? <CloudGroupRows entries={rows} machines={props.machines} drawRow={drawRow} /> : rows.flatMap(drawRow)}
               </div>
             </div>
           );

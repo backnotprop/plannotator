@@ -106,7 +106,7 @@ describe("the list's memo", () => {
     expect(updated).toBe(fresh(dir));
   });
 
-  test("a look, a draft and a discard work out only their own thread's row again; an edit of the thread works out every row", () => {
+  test("a look, a draft, a discard and an edit work out only their own thread's row again; a project's name works out every row", () => {
     const dir = dataDir();
     const store = InboxStore.open(dir);
     const project = store.ensureProject({ name: "shop", root: join(dir, "shop") });
@@ -119,8 +119,9 @@ describe("the list's memo", () => {
       ["the same look again", 1, () => store.markSeen(ids[2]!)],
       ["a draft", 1, () => store.saveReplyDraft(ids[1]!, { body: "Later", base: null })],
       ["its discard", 1, () => store.deleteReplyDraft(ids[1]!)],
-      ["a rename", 5, () => store.renameThread(ids[3]!, "Totals")],
-      ["a rename, then a look", 6, () => { store.renameThread(ids[3]!, "Cards"); store.markSeen(ids[4]!); }],
+      ["a rename", 1, () => store.renameThread(ids[3]!, "Totals")],
+      ["a rename, then a look", 3, () => { store.renameThread(ids[3]!, "Cards"); store.markSeen(ids[4]!); }],
+      ["the project renamed", 5, () => store.renameProject(project.id, "Store")],
     ];
     for (const [name, expected, change] of changes) {
       builds.count = 0;

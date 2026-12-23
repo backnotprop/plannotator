@@ -75,14 +75,14 @@ async function rowOn(id: string): Promise<Row | undefined> {
   return (list.sections ?? []).flatMap((s) => s.threads ?? []).find((r) => r.thread_id === id);
 }
 
-async function page(browser: Browser, view: 'grouped' | 'list' = 'grouped'): Promise<Page> {
+async function page(browser: Browser): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
-  await context.addInitScript((v) => {
-    for (const [k, val] of [['plannotator-inbox-sidebar-open', 'false'], ['plannotator-inbox-list-view', v], ['plannotator-theme', 'dark']]) {
+  await context.addInitScript(() => {
+    for (const [k, val] of [['plannotator-inbox-sidebar-open', 'false'], ['plannotator-theme', 'dark']]) {
       document.cookie = `${k}=${val}; path=/`;
       try { localStorage.setItem(k!, val!); } catch {}
     }
-  }, view);
+  });
   contexts.push(context);
   return context.newPage();
 }
@@ -193,21 +193,19 @@ test('2. kept on screen 15 s: read; a click in it: read at once; opened from the
 });
 
 test('3. Last sent and Recent activity hold the linked thread the person wrote in', async ({ browser }) => {
-  for (const view of ['list', 'grouped'] as const) {
-    for (const pick of ['sent', 'recent'] as const) {
-      const p = await page(browser, view);
-      await p.goto(desk.url);
-      await expect(p.locator('[data-list-filter]').first()).toBeVisible({ timeout: 30_000 });
-      await p.screenshot({ path: join(shots, `3-${view}-before-${pick}.png`) });
-      await p.locator('[data-list-filter]').first().click();
-      await p.locator(`[data-list-filter-${pick}]`).click();
-      await expect(listRow(p, ids.linked)).toBeVisible();
-      const order = await p.evaluate(() => [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((e) => e.getAttribute('data-thread-id')));
-      // Written in last: the local thread, then the linked one.
-      expect(order.indexOf(ids.local)).toBeLessThan(order.indexOf(ids.linked));
-      expect(order.indexOf(ids.linked)).toBeGreaterThanOrEqual(0);
-      await p.screenshot({ path: join(shots, `3-${view}-${pick}.png`) });
-      await p.context().close();
-    }
+  for (const pick of ['sent', 'recent'] as const) {
+    const p = await page(browser);
+    await p.goto(desk.url);
+    await expect(p.locator('[data-list-filter]').first()).toBeVisible({ timeout: 30_000 });
+    await p.screenshot({ path: join(shots, `3-before-${pick}.png`) });
+    await p.locator('[data-list-filter]').first().click();
+    await p.locator(`[data-list-filter-${pick}]`).click();
+    await expect(listRow(p, ids.linked)).toBeVisible();
+    const order = await p.evaluate(() => [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((e) => e.getAttribute('data-thread-id')));
+    // Written in last: the local thread, then the linked one.
+    expect(order.indexOf(ids.local)).toBeLessThan(order.indexOf(ids.linked));
+    expect(order.indexOf(ids.linked)).toBeGreaterThanOrEqual(0);
+    await p.screenshot({ path: join(shots, `3-${pick}.png`) });
+    await p.context().close();
   }
 });

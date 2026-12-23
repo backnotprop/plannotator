@@ -4,7 +4,7 @@
  * (the author's host) differs.
  */
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_CONDUCTOR_HOST } from "@plannotator/core/inbox-types";
@@ -17,6 +17,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { changesNotOnOrigin } from "./inbox-launch-boat-work";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { windowPress } from "../../tests/helpers/window-press";
 import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -54,7 +55,7 @@ type Fake = ReturnType<typeof fakeConductor>;
 async function inbox(options: { fake?: Fake; root?: string; local?: boolean; logs?: string[] } = {}) {
   const fresh = !options.root;
   const root = options.root ?? realpathSync(mkdtempSync(join(tmpdir(), "launch-conductor-")));
-  if (fresh) cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  if (fresh) cleanup.push(() => removeOnceFree(root));
   const { home, dataDir, folder } = fresh ? place(root) : { home: join(root, "home"), dataDir: join(root, "data"), folder: join(root, "project") };
   const fake = options.fake ?? fakeConductor();
   const codex = options.local ? installFakeCodexLaunch(join(root, "fake")) : null;
@@ -62,7 +63,7 @@ async function inbox(options: { fake?: Fake; root?: string; local?: boolean; log
     cleanup.push(() => {
       for (const start of codex.starts()) if (codex.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
     });
-  const path = codex ? `${codex.bin}:/usr/bin:/bin` : "/usr/bin:/bin";
+  const path = fakeProgramPath(...(codex ? [codex.bin] : []));
   const api = createConductorApi({ key: async () => FAKE_CONDUCTOR_KEY, fetch: fake.fetch, origin: fake.origin, wait: () => Bun.sleep(1) });
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "project", root: folder });
@@ -101,7 +102,7 @@ async function inbox(options: { fake?: Fake; root?: string; local?: boolean; log
     : null;
   if (codexWake) cleanup.push(() => codexWake.stop());
   const look = () => (launch.sweep(true), void wake.sweep(), void codexWake?.sweep());
-  return { root, store, fake, codex, api, launch, project, folder, dataDir, look };
+  return { root, store, fake, codex, api, launch, wake, project, folder, dataDir, look };
 }
 
 type Box = Awaited<ReturnType<typeof inbox>>;
@@ -177,7 +178,7 @@ async function conversation(b: Box, answer: (root: string, text: string) => void
   return { first, seen, thread: threadOf(b, first.id) };
 }
 
-test("a whole conversation reads the same in Conductor as here, word for word; only the icon differs", async () => {
+test.skipIf(process.platform === "win32")("a whole conversation reads the same in Conductor as here, word for word; only the icon differs", async () => {
   const here = await inbox({ local: true });
   const a = await conversation(
     here,
@@ -398,7 +399,7 @@ test("Conductor's transcript may give the Inbox's messages ids of its own: still
 }, 30_000);
 
 const sh = (cwd: string, script: string) => {
-  const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "Dana", GIT_AUTHOR_EMAIL: "dana@example.invalid", GIT_COMMITTER_NAME: "Dana", GIT_COMMITTER_EMAIL: "dana@example.invalid" } });
+  const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Dana", GIT_AUTHOR_EMAIL: "dana@example.invalid", GIT_COMMITTER_NAME: "Dana", GIT_COMMITTER_EMAIL: "dana@example.invalid" } });
   if (run.exitCode !== 0) throw new Error(`${script}\n${run.stderr.toString()}`);
   return run.stdout.toString().trim();
 };
@@ -683,4 +684,27 @@ test("New message open in several windows asks Conductor for its models once, al
   off = false;
   await b.launch.threadsGone();
   expect(await models()).toContain("codex:gpt-6.2-sol");
+}, 30_000);
+
+test("replies waiting for the turn to end still go after a restart when the person typed in Conductor meanwhile", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  b.fake.setTurn((text) => (text.includes("SLOW") ? { reply: "Done: SLOW", ms: 2_000 } : { reply: `Done: ${text}`, ms: 30 }));
+  t.reply("SLOW");
+  await until("the turn runs", () => (b.look(), [...b.fake.sessions.values()].some((s) => s.status === "working")));
+  // To the agent's own message: a plain reply, which the thread's read mark can settle.
+  const answered = b.store.threadMessageIds(t.first.id).findLast((id) => b.store.message(id)!.author.kind === "agent")!;
+  for (const words of ["FIRST", "NEXT"]) b.store.sendReply(answered, { idempotency_key: words, words });
+  b.look();
+  b.fake.type(t.session, "typed there");
+  await until("typed shows", () => (b.look(), threadOf(b, t.first.id).some((m) => m.body === "typed there")));
+  b.wake.stop();
+  b.launch.stop();
+  const sent = b.fake.userTexts(t.session).filter((text) => /FIRST|NEXT/.test(text));
+  const again = await inbox({ root: b.root, fake: b.fake });
+  await until("both went", () => (again.look(), ["FIRST", "NEXT"].every((word) => b.fake.userTexts(t.session).some((text) => text.includes(word)))));
+  expect(sent.length).toBeLessThan(2);
+  await Bun.sleep(200);
+  expect(b.fake.userTexts(t.session).filter((text) => text.includes("FIRST"))).toHaveLength(1);
+  expect(b.fake.userTexts(t.session).filter((text) => text.includes("NEXT"))).toHaveLength(1);
 }, 30_000);

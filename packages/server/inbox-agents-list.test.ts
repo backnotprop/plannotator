@@ -8,6 +8,7 @@
  * In-process: the live sessions over a temp store with a test clock, the pure listing and two linked scratch Inboxes.
  * The forward of another machine's agents (its PeerLink) is in inbox-peer-link.test.ts.
  */
+import { inboxCardStartBody, inboxCardStartTitle } from "@plannotator/core/inbox-types";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -430,6 +431,67 @@ function fromStore(store: InboxStore): Pick<InboxAgentsEvidence, "firstThreadOf"
   };
 }
 
+describe("which card agents the Inbox knows ended (`cards_ended`): an agent it only hears through tools may still work", () => {
+  const HOUR = 60 * 60_000;
+  /** Two runs of one Inbox over one store; the second is past its start's grace. */
+  function runs() {
+    const { store, project } = storeWith();
+    const clock = { t: Date.parse("2026-11-09T12:00:00.000Z") };
+    const status = new Map<string, "alive" | "dead">();
+    const start = () => createInboxLiveSessions({ store, serverSession: "srv", resolveRoot: async (path) => path, now: () => clock.t, wakeOnlyStatus: (session) => status.get(session) ?? null });
+    const wrote = (session: string, host: string, wakes: boolean) => store.sendMessage({ project_id: project.id, author: { kind: "agent", host, session, name: null }, subject: session, body: "On it", ...(wakes ? { wakes: true } : {}) });
+    return { clock, status, start, wrote };
+  }
+
+  test("a session it followed and that is gone ended, across an Inbox restart too; one that calls a tool again did not", async () => {
+    const { clock, start, wrote } = runs();
+    wrote("ses-mod", "claude-code", true);
+    const live = start();
+    await poll(live, "ses-mod");
+    expect(live.cardAgentEnded("ses-mod", "claude-code")).toBe(false);
+    clock.t += HOUR;
+    expect(live.cardAgentEnded("ses-mod", "claude-code")).toBe(true);
+    live.seenOverMcp("ses-mod");
+    clock.t += HOUR;
+    expect(live.cardAgentEnded("ses-mod", "claude-code")).toBe(false);
+    const next = start();
+    expect(next.cardAgentEnded("ses-mod", "claude-code")).toBe(false);
+    clock.t += HOUR;
+    expect(next.cardAgentEnded("ses-mod", "claude-code")).toBe(true);
+  });
+
+  test("one heard only through its tools never did, however long ago; one the Inbox wakes, only once its host says it is gone", () => {
+    const { clock, status, start, wrote } = runs();
+    wrote("ses-tools", "claude-code", false);
+    wrote("ses-codex", "codex", true);
+    const live = start();
+    for (const session of ["ses-tools", "ses-codex"]) live.seenOverMcp(session);
+    clock.t += 30 * 24 * HOUR;
+    const next = start();
+    clock.t += HOUR;
+    for (const inbox of [live, next]) expect([inbox.cardAgentEnded("ses-tools", "claude-code"), inbox.cardAgentEnded("ses-codex", "codex")]).toEqual([false, false]);
+    status.set("ses-codex", "alive");
+    expect(next.cardAgentEnded("ses-codex", "codex")).toBe(false);
+    status.set("ses-codex", "dead");
+    expect(next.cardAgentEnded("ses-codex", "codex")).toBe(true);
+  });
+
+  test("the list names them, a launch done with its archived thread too, never a live one; a linked machine's come through", () => {
+    const launch = { launch_id: "lch_old", session: "ses-old", thread_id: "msg_old", host: "codex", project_id: "prj_ledger", started_at: "2026-11-09T08:00:00.000Z", started: true, run: null, scratch: null };
+    const session = { host: "claude-code", root: "/work/ledger", startedAt: 1, lastSeen: 2, busy: null, label: null };
+    const group = inboxAgentsGroup(
+      evidence({
+        sessions: [{ ...session, session: "ses-live", live: true }, { ...session, session: "ses-gone", live: false }],
+        launches: [launch],
+        archived: new Set(["msg_old"]),
+        cardSessions: [{ session: "ses-live", ended: true }, { session: "ses-gone", ended: true }, { session: "ses-old", ended: false }, { session: "ses-tools", ended: false }],
+      }),
+    );
+    expect(group.cards_ended).toEqual(["ses-gone", "ses-old"]);
+    expect(inboxPeerAgentsGroup([group], "ibx_far")!.cards_ended).toEqual(["ses-gone", "ses-old"]);
+  });
+});
+
 describe("names the list gives the window: the host's title, and the thread each agent got first", () => {
   const agentAuthor = (session: string) => ({ kind: "agent" as const, host: "claude-code", session, name: null });
   const liveOne = (session: string, over: Record<string, unknown> = {}) => ({ session, host: "claude-code", root: "/work/ledger", startedAt: 1, firstSeen: 1, lastSeen: 2, live: true, busy: false, label: null, title: null, ...over });
@@ -467,6 +529,17 @@ describe("names the list gives the window: the host's title, and the thread each
     expect(byId("ses-pi").first_thread).toEqual({ id: opened.thread_id, name: "Queue timeouts" });
     expect(byId("lch_1").first_thread).toEqual({ id: opened.thread_id, name: "Queue timeouts" });
     expect(byId("ses-new").first_thread?.name).toBe("Ledger sync");
+  });
+
+  test("a session started for a Board card has the card's title; one that ran already is never called by a card's thread, kept name or not", () => {
+    const { store, project } = storeWith();
+    const give = (title: string, session: string) => store.startPersonThread({ project_id: project.id, body: inboxCardStartBody({ id: "crd_1", title, notes: "Three at most." }), to: { host: "claude-code", session }, idempotency_key: title }).message;
+    const [made, ran] = [give("Cap the retries", "ses-new"), give("Name the slow endpoint", "ses-ran")];
+    const launches = [{ launch_id: "lch_1", session: "ses-new", thread_id: made.thread_id, host: "claude-code", project_id: project.id, started_at: "2026-11-09T09:30:00.000Z", started: true, run: null, scratch: null }];
+    const kept = createInboxFirstSeen(null);
+    const names = (over: Partial<InboxAgentsEvidence>) => inboxAgentsGroup(evidence({ sessions: [liveOne("ses-ran"), liveOne("ses-new")], launches, ...fromStore(store), kept, ...over })).agents.map((agent) => [agent.session, agent.first_thread?.name]).sort();
+    expect(names({})).toEqual([["ses-new", made.subject!], ["ses-ran", ran.subject!]]);
+    expect(names({ cardTitleOf: (id) => inboxCardStartTitle(store.message(id)?.body ?? "") })).toEqual([["ses-new", "Cap the retries"], ["ses-ran", undefined]]);
   });
 
   test("the first thread's name is kept as it first read: renaming or deleting that thread later neither renames the row nor moves it", () => {

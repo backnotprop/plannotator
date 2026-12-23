@@ -1088,7 +1088,7 @@ export const AGENTS: Agent[] = [
         fix: 'Use the same `PLANNOTATOR_DATA_DIR` for the sign-in and the Inbox and the hook.',
         src: 'packages/t3-code/README.md (data directory)',
       },
-      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox, and not on Windows. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command, or Windows)' },
+      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command)' },
       {
         symptom: 'Your reply says `Waiting for T3 Code`',
         fix: 'In a Claude thread, T3 stopped the thread’s Claude and no sign-in can put your reply in. Run the sign-in the line shows. If it says T3 isn’t answering, open T3. The reply goes in by itself after that.',
@@ -1108,7 +1108,7 @@ export const AGENTS: Agent[] = [
       },
       { text: 'Plannotator doesn’t review plans in T3: T3 shows its own plan card.', src: 'packages/t3-code/README.md:70' },
       { text: 'The review hook adds about 320 ms to each Bash call in any Agent SDK session.', src: 'packages/t3-code/README.md:17' },
-      { text: 'No Send now. No row in Settings → Agents yet. Not on Windows yet.', src: 'packages/inbox/components/AgentsSettings.tsx (no t3 row); scripts/install.ps1 (no T3 flag)' },
+      { text: 'No Send now. No row in Settings → Agents yet. On Windows the installer has no T3 option yet.', src: 'packages/inbox/components/AgentsSettings.tsx (no t3 row); scripts/install.ps1 (no T3 flag)' },
       { text: 'Tested on T3 Nightly 0.0.46.', src: 'packages/t3-code/README.md' },
     ],
     examples: ['Ask Claude in a T3 thread to run `plannotator review`. Your comments go back to that thread.'],
@@ -1130,7 +1130,7 @@ export const AGENTS: Agent[] = [
       start: {
         level: 'yes',
         label: 'Yes',
-        detail: 'Pick New Antigravity session in a new message, on macOS or Linux. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
+        detail: 'Pick New Antigravity session in a new message. agy 1.5.9 or newer and signed in. The Inbox runs that session, so it pauses when the Inbox stops and your next reply continues it.',
         src: 'packages/server/inbox-launch-antigravity.ts:1-19,226-237 (on unless PLANNOTATOR_ANTIGRAVITY_LAUNCH is off); packages/core/inbox-antigravity.ts:50 (1.5.9)',
       },
       permissions: launchedOnly(

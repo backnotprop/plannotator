@@ -151,7 +151,7 @@ describe.if(hasDom)('Settings → Rows', () => {
     expect([...more.querySelectorAll('[data-rows-control]')].map((row) => row.getAttribute('data-rows-control'))).toEqual(ROWS_MORE_CONTROLS.map((c) => c.id));
     await press(el, '[data-rows-more]');
     expect([more.hidden, el.querySelector('[data-rows-more]')!.getAttribute('aria-expanded')]).toEqual([false, 'true']);
-    expect([el.querySelector<HTMLButtonElement>('[data-rows-undo]')!.disabled, el.querySelector<HTMLButtonElement>('[data-rows-reset]')!.disabled, said(el), el.querySelector('[data-rows-undo-last]')]).toEqual([true, true, '', null]);
+    expect([el.querySelector<HTMLButtonElement>('[data-rows-undo]')!.disabled, el.querySelector<HTMLButtonElement>('[data-rows-reset]')!.disabled, said(el), !!el.querySelector('[data-rows-undo-last]')]).toEqual([true, true, '', false]);
     // Pull requests and Project name read "shown"; Agent icons, each agent's own (today's look).
     expect(['project', 'pulls'].map((c) => sw(el, c).getAttribute('aria-checked'))).toEqual(['true', 'true']);
     expect(chosen(el, 'agents')).toEqual(["Each agent's own"]);
@@ -245,7 +245,7 @@ describe.if(hasDom)('Settings → Rows', () => {
     await flip(el, 'pulls');
     expect(said(el)).toBe('Changed: Pull requests → off');
     await press(el, '[data-rows-undo-last]');
-    expect([on(), said(el), el.querySelector('[data-rows-undo-last]')]).toEqual([rowsFromLook(ROWS_PRESETS[1]!.look), 'Undid: Pull requests → off', null]);
+    expect([on(), said(el), !!el.querySelector('[data-rows-undo-last]')]).toEqual([rowsFromLook(ROWS_PRESETS[1]!.look), 'Undid: Pull requests → off', false]);
     await press(el, '[data-rows-undo]');
     expect(on()).toEqual(['compact', 'smallNames']);
     await press(el, '[data-rows-undo]');
@@ -305,7 +305,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   test('"Your list" is the person\'s own rows; with none, labelled examples; a phone pins two rows', () => {
     const list = (el: HTMLElement) => el.querySelector('[data-rows-preview]')!;
     let el = render(false, OWN);
-    expect([list(el).getAttribute('data-rows-source'), list(el).querySelectorAll('[data-thread-id]').length, list(el).textContent!.includes('my-own-project'), el.querySelector('.ib-rws-empty')]).toEqual(['own', 4, true, null]);
+    expect([list(el).getAttribute('data-rows-source'), list(el).querySelectorAll('[data-thread-id]').length, list(el).textContent!.includes('my-own-project'), !!el.querySelector('.ib-rws-empty')]).toEqual(['own', 4, true, false]);
     expect([list(el).hasAttribute('inert'), list(el).querySelector('section')!.getAttribute('aria-hidden')]).toEqual([true, 'true']);
     act(() => root!.unmount());
     el = render(false, []);

@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { InboxCardWire } from '@plannotator/core/inbox-types';
-import { formatCount } from '../format';
 import { BoardCard, type CardCommon } from './BoardCard';
 import { useBoardLayout } from './boardColumns';
 import { LanePickBox } from './cardPick';
+import { stateRank } from './cardState';
+import { LaneCount } from './LaneCount';
 import { boardLanes, laneWindowStart, lanesThatFit } from './model';
 import { laneEmptyLine } from './PhoneBoard';
 import { StatusMark } from './StatusMark';
@@ -53,7 +54,7 @@ export function Lanes({
     const lane = el.querySelectorAll<HTMLElement>('[data-lane]')[start];
     if (lane) el.scrollLeft = lane.offsetLeft - el.querySelector<HTMLElement>('[data-lane]')!.offsetLeft;
   }, [openLane, common.openId, fit]);
-  const lanes = boardLanes(cards, common.now, layout);
+  const lanes = boardLanes(cards, common.now, layout, (card) => stateRank(common.stateOf(card)));
   return (
     <div
       className="ib-blanes"
@@ -72,7 +73,7 @@ export function Lanes({
                 <span className="ib-lane-l" dir="auto">
                   {lane.label}
                 </span>
-                <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
+                <LaneCount lane={lane} stateOf={common.stateOf} />
               </h2>
             </Tip>
           </div>

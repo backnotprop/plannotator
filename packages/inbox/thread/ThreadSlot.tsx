@@ -22,19 +22,19 @@ import { VISIT_PANE } from '../panes/coordinatorPane';
 import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
-import { priorityAction } from '../priority';
+import { priorityAction, priorityRemoveLabel } from '../priority';
 import { threadLink } from '../rowMenu';
 import { threadBoardCard } from '../steps/model';
 import { openTakenBack } from '../takenBackCompose';
 import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
+import { withReviewTies } from './reviewTies';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { projectPlusOn } from '../compose/model'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
-export type { ThreadSlotProps } from './slotHost';
+import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
@@ -140,9 +140,9 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           }
           // No list beside it either: the list's "Reconnecting…" line (and its Reload) is at the thread's foot instead.
           footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
-          thread={thread}
+          thread={withReviewTies(thread, settings?.code_review?.on)}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
-          onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener), linked: projectPlusOn(settings?.launch?.enabled) }}
+          onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener) }}
           codeReview={settings?.code_review?.on === true}
           pullReview={
             host.pullReviewOf
@@ -192,7 +192,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
           priority={(() => {
             const action = host.openThreadRow && machineTakes(host.openThreadRow, machines, 'priority') ? priorityAction(host.openThreadRow) : null;
-            return action ? { on: action === 'priority-remove', onToggle: () => void host.setPriority(thread, action === 'priority-add') } : undefined;
+            return action ? { on: action === 'priority-remove', label: action === 'priority-remove' ? priorityRemoveLabel(host.openThreadRow!) : 'Add to Priority', onToggle: () => void host.setPriority(thread, action === 'priority-add') } : undefined;
           })()}
           onSnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? (until) => void host.snooze(thread, until) : undefined}
           onUnsnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? () => void host.unsnooze(thread) : undefined}

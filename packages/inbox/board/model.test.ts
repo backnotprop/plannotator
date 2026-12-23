@@ -14,7 +14,7 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxCardWire, InboxInitiative } from '@plannotator/core/inbox-types';
-import { boardCounts, boardFilterHash, boardLookOf, boardProjectNames, boardInitiativeOf, cardsInInitiative, initiativeCounts, liveInitiatives, newCardInitiative, boardLanes, boardViewOf, boardProjects, cardAge, cardsInProject, newCardProject, cardFoot, cardLine, cardMenuItems, cardMenuToast, cardMessageBody, cardUndoStillApplies, cardShowsUnread, columnChoices, historyWords, messageKey, refState, sentTo, shortRef, unseenDrops, waitingThread, youLinkLabel, youThread, type CardMenuItem } from './model';
+import { boardCounts, boardFilterHash, boardLookOf, boardProjectNames, boardInitiativeOf, cardsInInitiative, initiativeCounts, liveInitiatives, newCardInitiative, boardLanes, boardViewOf, boardProjects, cardAge, cardsInProject, newCardProject, cardMenuItems, cardMenuToast, cardUndoStillApplies, cardShowsUnread, columnChoices, historyWords, messageKey, refState, shortRef, unseenDrops, waitingThread, youThread, type CardMenuItem } from './model';
 
 const CLAUDE: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 's1', name: 'Claude Code' };
 const PERSON: InboxAuthor = { kind: 'person' };
@@ -45,17 +45,11 @@ function card(id: string, over: Partial<InboxCardWire> = {}): InboxCardWire {
   } as InboxCardWire;
 }
 
-test('the five lanes in order, only In review on the person; a card the person sent sits on top of Todo until it moves', () => {
-  const sent = card('sent', { column: 'todo', agent: CLAUDE, sent: { at: '2026-10-20T11:00:00.000Z', to: CLAUDE, thread_id: 'msg_1' }, moved_at: '2026-10-20T10:00:00.000Z' });
-  const lanes = boardLanes([card('a', { column: 'todo' }), card('b', { column: 'in_progress' }), sent, card('c', { column: 'done' }), card('d')], Date.parse('2026-10-21T10:00:00.000Z'));
-  expect(lanes.map((lane) => lane.column)).toEqual(['backlog', 'todo', 'in_progress', 'in_review', 'done']);
+test('the five lanes in order, only In review on the person; In progress puts first what waits on the person', () => {
+  const lanes = boardLanes([card('a', { column: 'todo' }), card('b', { column: 'in_progress' }), card('gone', { column: 'in_progress' }), card('c', { column: 'done' }), card('d')], Date.parse('2026-10-21T10:00:00.000Z'), undefined, (c) => (c.id === 'gone' ? 0 : 3));
   expect(lanes.map((lane) => lane.label)).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done']);
   expect(lanes.filter((lane) => lane.onYou).map((lane) => lane.column)).toEqual(['in_review']);
-  expect(lanes[1].cards.map((c) => c.id)).toEqual(['sent', 'a']);
-  expect(lanes[0].cards.map((c) => c.id)).toEqual(['d']);
-  expect(sentTo(sent)).toBe('Claude Code');
-  // Once the agent moves it, it is just a card.
-  expect(sentTo({ ...sent, column: 'in_progress', moved_at: '2026-10-20T12:00:00.000Z' })).toBeNull();
+  expect(lanes[2]!.cards.map((c) => c.id)).toEqual(['gone', 'b']);
 });
 
 test('the Done lane holds the last seven days from when a card moved to Done; older ones only on All done', () => {
@@ -93,13 +87,6 @@ test('"Waiting on you" comes from a linked thread the Inbox lists as waiting on 
 test('the header counts only what its two links hold: Done and Cancelled', () => {
   const counts = boardCounts([card('a'), card('b', { column: 'in_review' }), card('c', { column: 'in_progress' }), card('d', { column: 'done' }), card('e', { column: 'todo' }), card('f', { column: 'dropped' })]);
   expect(counts).toEqual({ done: 1, dropped: 1 });
-});
-
-test('the second line: "You: …" only in In review; the agent’s word elsewhere; the person’s notes when nobody spoke', () => {
-  expect(cardLine(card('a', { column: 'in_review', you: 'Pick a dialog', said: 'two options' }))).toEqual({ you: true, text: 'Pick a dialog' });
-  expect(cardLine(card('b', { column: 'in_progress', said: 'PR open' }))).toEqual({ you: false, text: 'PR open' });
-  expect(cardLine(card('c', { agent: null, notes: '\nMaybe one page.\nMore later.' }))).toEqual({ you: false, text: 'Maybe one page.' });
-  expect(cardLine(card('d'))).toBeNull();
 });
 
 test('unread: an agent wrote in a line after the look the visit began with, and the person has not opened or moved it', () => {
@@ -150,23 +137,20 @@ test("the Board's project names: a linked machine's carry its name; one name on 
   expect(boardProjectNames(projects.slice(0, 1), new Map())).toEqual(new Map([['prj_a', 'web']]));
 });
 
-test('a card message names the card; a message key replays the same words and not changed ones', () => {
-  expect(cardMessageBody('Roadmap', 'One page.', 'crd_1')).toBe('One page.\n\n(This is “Roadmap” on my Board, card crd_1. It is yours now: move it there as the work goes.)');
-  expect(cardMessageBody('Roadmap', null, null)).toContain('(This is “Roadmap” on my Board. It is yours now');
+test('a message key replays the same words and not changed ones', () => {
   expect(messageKey('k', 'ses_a', 'hello')).toBe(messageKey('k', 'ses_a', 'hello'));
   expect(messageKey('k', 'ses_a', 'hello')).not.toBe(messageKey('k', 'ses_a', 'hello!'));
   expect(messageKey('k', 'ses_a', 'hello')).not.toBe(messageKey('k', 'ses_b', 'hello'));
 });
 
-test('history reads like the mock: short refs, and a Start in the card’s own thread says so', () => {
+test('history reads like the mock: short refs, and who it was given to', () => {
   expect(shortRef('acme/widgets#2018')).toBe('#2018');
   expect(shortRef('g/p!7')).toBe('!7');
   expect(historyWords({ at: 'x', by: CLAUDE, kind: 'linked_ref', ref: 'acme/widgets#2018', ref_kind: 'pr' })).toMatchObject({ before: 'Linked ', bold: '#2018', after: '' });
   expect(historyWords({ at: 'x', by: PERSON, kind: 'unlinked_ref', ref: 'acme/widgets#2018', ref_kind: 'pr' })).toMatchObject({ before: 'Removed ', bold: '#2018', after: '' });
   // A kind from a newer Inbox (a linked machine's card) reads as a plain line instead of breaking the history.
   expect(historyWords({ at: 'x', by: CLAUDE, kind: 'archived_later' } as unknown as Parameters<typeof historyWords>[0])).toEqual({ before: 'Changed by Claude Code', bold: null, after: '', quote: null });
-  expect(historyWords({ at: 'x', by: PERSON, kind: 'sent', to: CLAUDE, thread_id: 'msg_1', existing_thread: true }).after).toBe(' in the card’s thread');
-  expect(historyWords({ at: 'x', by: PERSON, kind: 'sent', to: CLAUDE, thread_id: 'msg_1', existing_thread: false }).after).toBe(' in a new thread');
+  expect(historyWords({ at: 'x', by: PERSON, kind: 'sent', to: CLAUDE, thread_id: 'msg_1', existing_thread: true })).toMatchObject({ before: 'You gave it to ', bold: 'Claude Code' });
   // The Inbox's own move to Done says so, naming the PRs that merged.
   expect(historyWords({ at: 'x', by: PERSON, kind: 'auto_shipped', prs: ['https://github.com/acme/widgets/pull/12'] })).toMatchObject({ before: 'Done automatically: ', bold: '#12', after: ' merged' });
   expect(historyWords({ at: 'x', by: PERSON, kind: 'auto_shipped', prs: ['https://github.com/acme/widgets/pull/12', 'https://gitlab.com/g/p/-/merge_requests/3'] }).bold).toBe('#12, !3');
@@ -180,14 +164,7 @@ test('an agent’s drops show until the person has looked, newest first', () => 
   expect(unseenDrops([older, newer, seen, theirs]).map((c) => c.id)).toEqual(['newer', 'older']);
 });
 
-test('the opened card’s foot: Send for a card nobody was asked about, Start for an agent’s card not started, Restore when cancelled, Mark done otherwise', () => {
-  expect(cardFoot(card('mine', { agent: null })).primary).toBe('send');
-  expect(cardFoot(card('theirs')).primary).toBe('start');
-  expect(cardFoot(card('asked', { column: 'todo' })).primary).toBe('start');
-  expect(cardFoot(card('sent', { column: 'todo', sent: { at: '2026-10-20T11:00:00.000Z', to: CLAUDE, thread_id: 'msg_1' } })).primary).toBe('ship');
-  expect(cardFoot(card('built', { column: 'in_progress' }))).toEqual({ primary: 'ship', drop: true });
-  expect(cardFoot(card('gone', { column: 'dropped' }))).toEqual({ primary: 'restore', drop: false });
-  expect(cardFoot(card('done', { column: 'done' })).primary).toBeNull();
+test('the column menu checks the card’s own column', () => {
   expect(columnChoices(card('x', { column: 'in_progress' })).filter((c) => c.current).map((c) => c.column)).toEqual(['in_progress']);
   expect(columnChoices(card('x')).map((c) => c.column)).toEqual(['backlog', 'todo', 'in_progress', 'in_review', 'done']);
 });
@@ -274,8 +251,6 @@ test('"You: …" goes to the thread where the person makes the call: the sent th
   expect(youThread(card('d2', { threads: ['msg_old'], sent: { ...sent, thread_id: 'msg_new' } }), rowOf)).toBe('msg_old');
   // No thread: none (the card opens instead).
   expect(youThread(card('e'), rowOf)).toBeNull();
-  // The link's name holds its visible words as shown, case and all (WCAG 2.5.3: a voice user says what they see).
-  for (const you of ['Merge #14', 'PR #14: look', 'Pick one of three dialogs']) expect(youLinkLabel(you).startsWith(`You: ${you}`)).toBe(true);
 });
 
 test("the project filter keeps only that project's cards, in every column; none keeps every card", () => {

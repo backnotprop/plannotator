@@ -402,7 +402,8 @@ test("an Inbox killed right after the work went in: it does not go in again over
   await until("it is here", () => existsSync(came) && readdirSync(came).some((name) => name.endsWith(".json")));
   cpSync(came, join(t.root, "kept-came"), { recursive: true });
   renameSync(`${t.here}-unplugged`, t.here);
-  await until("it is in", () => read(join(t.here, "a.txt")) === "agent\n" && !readdirSync(came).some((name) => name.endsWith(".json")));
+  // git takes a file away before it writes the new one: a missing one is looked for again.
+  await until("it is in", () => existsSync(join(t.here, "a.txt")) && read(join(t.here, "a.txt")) === "agent\n" && !readdirSync(came).some((name) => name.endsWith(".json")));
   sh(t.here, "printf 'person\\n' > a.txt && rm new.txt && git commit -qam 'person: mine'");
   cpSync(join(t.root, "kept-came"), came, { recursive: true });
   const next = createBoatLanding({ wait: () => Bun.sleep(5) });
