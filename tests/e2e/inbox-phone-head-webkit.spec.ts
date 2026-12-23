@@ -64,7 +64,9 @@ const faults = (page: Page) => page.evaluate(() => {
       for (const b of parts.slice(i + 1)) {
         const x = Math.min(r.right, b.r.right) - Math.max(r.left, b.r.left);
         const y = Math.min(r.bottom, b.r.bottom) - Math.max(r.top, b.r.top);
-        if (x > 0.5 && y > 0.5) out.push(`${said}: ${s} over ${b.s}`);
+        // The name, ⋯ and the time keep 8 px between them on a line.
+        const apart = [s, b.s].every((p) => ['.ib-fl-nm', '.ib-mmore svg', '[data-full-when]'].includes(p)) ? -7.5 : 0.5;
+        if (x > apart && y > 0.5) out.push(`${said}: ${s} on ${b.s}`);
       }
     });
     const name = head.querySelector('.ib-fl-nm')!.getBoundingClientRect();

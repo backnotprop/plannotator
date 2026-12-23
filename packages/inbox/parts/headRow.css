@@ -41,14 +41,14 @@
  */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; height: auto; min-height: 44px; padding-block: 6px; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: 1 1 6em; min-width: 0; max-width: none; margin-inline-start: 10px; line-height: 24px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm { flex: 1 1 6em; min-width: 0; max-width: none; margin-inline-start: 10px; line-height: max(24px, 1.3em); }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody[data-session-labels] .ib-fline.ib-is-open > .ib-fl-nm { max-width: none; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm:has(> .ib-who-field) { flex-basis: 200px; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-message-reply] { display: none; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore { flex: none; width: 44px; height: 28px; margin: 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore::after { content: ''; position: absolute; inset: -14px 0 -2px; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 0; flex: none; margin-inline-start: auto; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { order: 1; flex: 0 0 calc(100% - var(--ib-mark-24) - 10px); margin-inline: calc(var(--ib-mark-24) + 10px) 0; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 1; flex: none; margin-inline-start: auto; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { order: 2; flex: 0 0 calc(100% - var(--ib-mark-24) - 10px); margin-inline: calc(var(--ib-mark-24) + 10px) 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta:not(:has(> :not([data-quiet]))) { position: absolute; }
   /* A name written right to left is cut at its own end, and still starts beside the mark. */
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm > bdi, .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-who-btn > bdi { display: block; overflow: hidden; text-overflow: ellipsis; text-align: left; }
