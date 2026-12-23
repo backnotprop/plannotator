@@ -134,7 +134,8 @@ beforeEach(() => {
     const path = String(input);
     const method = init?.method ?? 'GET';
     const body = init?.body ? String(init.body) : undefined;
-    if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
+    // The window's own report that a run line came or went: it goes out on a timer, at any moment.
+    if (method === 'POST' && !path.endsWith('/machines/steps-watch')) posted.push({ path, body: body ? JSON.parse(body) : {} });
     // A Mark read held on its way (a slow network), for the test that Mark unread waits for it.
     if (method === 'POST' && holdReads && path.endsWith('/read')) await holdReads;
     if (method === 'POST') arrived.push(path);
