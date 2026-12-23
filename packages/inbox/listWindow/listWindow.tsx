@@ -15,6 +15,7 @@ import { holdOf, sharedShift, type Hold, type RowTops } from './hold';
 const FIRST = 60;
 const AROUND = 30;
 const GUESS = 50;
+const LATE_KEY_MS = 50;
 const SCROLLING_MS = 150;
 const END_PX = 1;
 /** Heights kept past the rows the list has, for rows a filter hides for a while. */
@@ -481,12 +482,18 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         for (const type of ['touchend', 'touchcancel']) e.target!.addEventListener(type, lift, { passive: true });
       };
       // The browser scrolls by itself while the page draws: a page key's rows are drawn before it starts.
+      let held = false;
       const onKey = (e: KeyboardEvent) => {
         const on = e.target as Element;
         const down = e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey);
         if (!(down || e.key === 'PageUp' || e.key === ' ') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !root.clientHeight) return;
         if (!(root.contains(on) || on === document.body) || on.closest(e.key === ' ' ? 'button, a, input, textarea, [contenteditable]' : 'input, textarea, [contenteditable]')) return;
-        aim = Math.max(0, Math.min(lastTop(root) + owed, (aim ?? S(root)) + (down ? 1 : -1) * root.clientHeight));
+        // A held key repeats faster than a slow machine draws: late repeats are dropped, or the list would go on after the key is up.
+        if (e.repeat && performance.now() - e.timeStamp > LATE_KEY_MS) return e.preventDefault();
+        // Held, it is drawn one page earlier still, so the browser has painted it by then.
+        const pages = e.repeat && !held ? 2 : 1;
+        held = e.repeat;
+        aim = Math.max(0, Math.min(lastTop(root) + owed, (aim ?? S(root)) + (down ? pages : -pages) * root.clientHeight));
         if (phase !== 'finger') glide();
         drawNow(root, 'scroll', 0);
       };
