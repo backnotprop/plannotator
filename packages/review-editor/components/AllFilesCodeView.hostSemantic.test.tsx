@@ -811,7 +811,7 @@ describe('AllFilesCodeView semantic notes that land after the person started rea
     expect([engaged.swapped('a.ts'), engaged.swapped('b.ts')]).toEqual([false, true]);
     const header = await headerOf('a.ts');
     const offered = header.querySelector<HTMLButtonElement>('[data-semantic-note="off"]');
-    expect([offered?.textContent, offered?.dataset.semanticNote, header.querySelector('.line-through')]).toEqual(['sem1', 'off', null]);
+    expect([offered?.textContent, offered?.dataset.semanticNote, !!header.querySelector('.line-through')]).toEqual(['sem1', 'off', false]);
     await flip(header);
     expect(engaged.swapped('a.ts')).toBe(true);
     expect(document.querySelector('[data-semantic-file-popover] [role="switch"]')?.isConnected).toBe(true);
