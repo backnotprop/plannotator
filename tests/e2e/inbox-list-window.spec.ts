@@ -179,6 +179,11 @@ const finger = (on: Page, type: 'touchstart' | 'touchend') =>
     const down = type === 'touchstart' ? [touch] : [];
     target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: down, targetTouches: down, changedTouches: [touch] }));
   }, type);
+/** A row drawn just below the view. */
+const below = () => body().evaluate((el) => {
+  const end = el.getBoundingClientRect().bottom;
+  return [...el.querySelectorAll('.ib-group [data-item]')].filter((row) => row.getBoundingClientRect().top > end)[2]!.getAttribute('data-item')!;
+});
 /** Safari's bounce past the top: until it ends the page hears scroll after scroll at a position under 0. */
 const bounce = (on: Page, going: boolean) =>
   on.evaluate((going) => {
@@ -461,7 +466,7 @@ test('a change while the list bounces past its top leaves it at its top', async 
   await open();
   await rested();
   const top = await firstTop(page);
-  const far = (await body().evaluate((el) => [...el.querySelectorAll('.ib-group [data-row]')].at(-3)!.getAttribute('data-row')))!;
+  const far = await below();
   await bounce(page, true);
   await page.waitForTimeout(100);
   await leave(page, [far]);
@@ -513,14 +518,21 @@ test('random steps: never a blank, never more than a few screens, and the row be
       return row ? { id: row.getAttribute('data-row')!, top: row.getBoundingClientRect().top - box.top } : null;
     });
   const topOf = (id: string) => body().evaluate((el, id) => (el.querySelector(`[data-row="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top, id);
+  const ALL = ['scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end'];
   const done: Record<string, number> = {};
   const trail: string[] = [];
   try {
     await open();
     await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
     await rested();
-    for (let step = 0; step < 60; step++) {
-      const does = ['scroll', 'scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end'][Math.floor(random() * 10)]!;
+    for (let step = 0; step < 100; step++) {
+      let does = ['scroll', 'scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end'][Math.floor(random() * 10)]!;
+      // After 60, only what chance left out.
+      if (step >= 60) {
+        const left = ALL.find((one) => !done[one]);
+        if (!left) break;
+        does = left === 'show' && (await bar.count()) === 0 ? 'news' : left === 'back' && (await pane.count()) === 0 ? 'open' : left !== 'back' && left !== 'show' && (await pane.count()) > 0 ? 'back' : left;
+      }
       const share = random();
       await page.evaluate(() => void ((window as unknown as { __frames: unknown[] }).__frames.length = 0));
       let from = await reading();
@@ -540,9 +552,10 @@ test('random steps: never a blank, never more than a few screens, and the row be
         holds = true;
       } else if (does === 'open') {
         if (!from || (await pane.count()) > 0) continue;
+        // At the very top the list stays there, as long as the row stays in view.
+        holds = (await body().evaluate((el) => el.scrollTop)) > 0;
         await body().locator(`[data-thread-id="${from.id}"]`).click();
         await expect(pane, at).toHaveCount(1);
-        holds = true;
       } else if (does === 'end') {
         if ((await pane.count()) > 0) continue;
         for (let i = 0; i < 2; i++) {
@@ -566,7 +579,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
         await body().evaluate((el) => void (el.scrollTop = 0));
         await rested();
         from = (await reading())!;
-        const far = (await body().evaluate((el) => [...el.querySelectorAll('.ib-group [data-row]')].at(-3)!.getAttribute('data-row')))!;
+        const far = await below();
         await bounce(page, true);
         await page.waitForTimeout(100);
         await leave(page, [far]);
@@ -593,7 +606,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
       const tops = seen.map((f) => Math.round(f.top)).filter((top, i, all) => top !== all[i - 1]);
       if (holds && from) expect(Math.abs((await topOf(from.id)) - from.top), `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`).toBeLessThanOrEqual(HELD_PX);
     }
-    for (const does of ['scroll', 'news', 'show', 'open', 'back', 'resize', 'finger', 'bounce', 'end']) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
+    for (const does of ALL) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);
   } finally {
     await agent.close().catch(() => {});
     await page.setViewportSize({ width: 1900, height: 1000 });

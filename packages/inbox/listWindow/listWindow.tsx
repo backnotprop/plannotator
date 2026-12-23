@@ -162,8 +162,10 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const top = root.scrollTop;
     return { top, S: S(root), view: root.clientHeight, atTop: top <= 0 && !owed, atEnd: top > 0 && top >= lastTop(root) - END_PX };
   };
-  /** The person scrolled. */
-  const moved = (root: HTMLElement) => {
+  /** The person scrolled, heard by its event or found first by a render. They win: a change under way lets go of what it held. */
+  const hear = (root: HTMLElement) => {
+    if (change?.covered || !scrolled(root)) return;
+    change = null;
     if (phase !== 'finger') phase = 'moving';
     clearTimeout(idle);
     idle = setTimeout(rest, SCROLLING_MS);
@@ -181,8 +183,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   };
   const begin = (from: Change['from']): Change => {
     const root = body.current;
-    // A scroll just made is not heard yet.
-    if (root && reader && scrolled(root)) moved(root);
+    if (root && reader) hear(root);
     return { from, at: reader, rows: reader ? rowsAt(reader.S, reader.view) : [], hold: null, passes: 0, fresh: from !== 'frame', covered: false, turning: false };
   };
   const write = (root: HTMLElement, top: number) => {
@@ -288,8 +289,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   const settle = () => {
     const root = body.current;
     if (!root?.clientHeight || groups.size === 0) return;
-    // The person scrolled since this change began: they win, it lets go of what it held.
-    if (change && !change.covered && scrolled(root)) change = null;
+    if (change?.at) hear(root);
     // A change still waiting for its rows' final shape takes the next one in, and what it holds stays.
     const one = (change ??= begin('change'));
     if (now.open) lastOpen = now.open;
@@ -323,8 +323,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   };
   /** Draws for a scroll or a later frame: rows come in, none changes. */
   const drawNow = (root: HTMLElement, from: 'scroll' | 'frame', least?: number) => {
+    const next = begin(from);
     const waiting = change;
-    change = begin(from);
+    change = next;
     flushSync(() => void draw(root, least));
     change = waiting;
   };
@@ -379,7 +380,12 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     },
     set: (next: WindowNow) => void (now = next),
     /** While React renders, before the page changes: where the rows in view are. */
-    before: () => void (placed.length && (change ??= begin('change'))),
+    before() {
+      const root = body.current;
+      if (!placed.length || !root) return;
+      hear(root);
+      change ??= begin('change');
+    },
     /** Said just before news the person asked for or did not (Show, straight in, Refresh under the mouse): at the very top the rows in view stay too. */
     keepRows: () => void (keepsRows = true),
     /** The rows of an order that will be in view once every row has the shape of `now`: as tall as that shape last was, the opened row where it is. */
@@ -445,11 +451,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     attach(root: HTMLElement) {
       windows.set(root, this);
       const onScroll = () => {
-        // A render may have read this position before its event came: rows are drawn for it all the same.
-        if (scrolled(root)) {
-          moved(root);
-          change = null;
-        }
+        hear(root);
+        // Also for a position a render heard before its event came.
         if (root.clientHeight) drawNow(root, 'scroll', LEAST);
         if (wants(root)) soon();
       };
