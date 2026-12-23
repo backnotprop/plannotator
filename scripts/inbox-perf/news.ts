@@ -174,6 +174,9 @@ const open = async (view: string, thread: string) => {
   await win("clear", { url: origin });
   await win("goto", { url: view === "thread" ? `${origin}/#thread=${thread}` : `${origin}/` });
   await win("wait", { code: `!!document.querySelector(".ib-lbody [data-thread-id]")`, ms: 45_000 });
+  const at = await win<{ href: string; proto: string; first: number }>("eval", { code: `(() => { const n = performance.getEntriesByType("navigation")[0]; return { href: location.origin, proto: n.nextHopProtocol, first: n.responseStart - n.requestStart }; })()` });
+  say(`at ${JSON.stringify(at)}, asked for ${origin}`);
+  if (at.href !== origin) throw new Error("the window is not at the address it was sent to");
   if (has("--agents-in-view")) {
     await win("wait", { code: `(() => { const s = document.querySelector("[data-agents-section]"); if (!s || !s.innerText.trim()) return false; s.scrollIntoView({ block: "start" }); const b = s.getBoundingClientRect(); return b.top >= 0 && b.top < innerHeight - 300; })()`, ms: 20_000 });
     // At a list this long the section is held still under a pointer: none is there.

@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: holes, args: "--agents 1,5 --views list --far 5 --far-workers" }
-          - { name: holes-release, args: "--agents 1,5 --views list --far 5 --far-workers", ref: v0.29.52 }
+          - { name: tls-h2, args: "--agents 0,5,20 --seconds 90 --tls .local/tls --rtt 6" }
+          - { name: tls-h1, args: "--agents 0,5,20 --seconds 90 --tls .local/tls --rtt 6 --h1" }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
