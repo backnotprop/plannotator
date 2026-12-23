@@ -34,6 +34,8 @@ export interface DecisionSavesDeps {
   pick: (save: DecisionPick) => Promise<{ questions: InboxQuestion[] }>;
   /** The newest revision the window holds for question `<message id>/<key>` (the held thread, the projection). */
   known: (id: string) => number;
+  /** The thread question `<message id>/<key>` is in. */
+  threadOf: (id: string) => string;
   /** The answers given and not saved yet, each time they change (drawn over the saved ones). */
   onPending: (pending: ReadonlyMap<string, QuestionAnswer | null>) => void;
   /** A save landed: its message's questions as the Inbox holds them. */
@@ -150,7 +152,7 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
         deps.onSaved(id, outcome.saved.questions);
         return true;
       } catch (cause) {
-        if (!newer(id)) void typedBack(cause, messageId, [answer?.other, answer?.note]);
+        if (!newer(id)) void typedBack(cause, { threadId: deps.threadOf(id), messageId }, [answer?.other, answer?.note]);
         if (cause instanceof InboxHeldError) {
           // Held for the computer the thread lives on: it applies there, and the next answer goes on top of it.
           kept = true;

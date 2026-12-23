@@ -2854,12 +2854,12 @@ function Inbox() {
    * under the marked row saves quietly. Resolves the message's action items as
    * saved, or null when it was refused.
    */
-  const markAction = async (messageId: string, key: string, mark: ActionMark | null): Promise<InboxQuestion[] | null> => {
+  const markAction = async (messageId: string, key: string, mark: ActionMark | null, threadId: string): Promise<InboxQuestion[] | null> => {
     let actions: InboxQuestion[];
     try {
       ({ actions } = await inboxApi.markAction(messageId, key, mark, true));
     } catch (cause) {
-      void typedBack(cause, messageId, [mark?.note]);
+      void typedBack(cause, { threadId, messageId }, [mark?.note]);
       // A note typed while the item was sent elsewhere or replaced: the thread redraws it as it is now.
       if (!isMootNoteRefusal(mark, cause)) showError(cause);
       await afterWrite();

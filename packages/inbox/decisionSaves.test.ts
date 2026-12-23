@@ -28,6 +28,7 @@ function harness(respond: (save: DecisionPick, n: number) => Promise<{ questions
       calls.push(save);
       return respond(save, calls.length);
     },
+    threadOf: () => 'msg_thread',
     known: () => 1,
     onPending: (next) => (pending = next),
     onSaved: () => {},
@@ -173,6 +174,7 @@ test('a held pick says it waits (not that it failed), and the Send it precedes i
       calls.push(save);
       throw heldBy('k1');
     },
+    threadOf: () => 'msg_thread',
     known: () => 1,
     onPending: () => {},
     onSaved: () => {},

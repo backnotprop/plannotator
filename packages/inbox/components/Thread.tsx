@@ -374,7 +374,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Action items: Done / Can't do it into the reply draft, or taken back, through the window or, without it, straight to the server.
   const markAction = async (messageId: string, key: string, mark: ActionMark | null): Promise<boolean> => {
     let actions: InboxQuestion[] | null = null;
-    if (onAction) actions = await onAction(messageId, key, mark);
+    if (onAction) actions = await onAction(messageId, key, mark, thread.thread_id);
     else {
       try {
         ({ actions } = await inboxApi.markAction(messageId, key, mark, true));
@@ -2392,7 +2392,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    * `knownAtPick`: the question as drawn when the person answered, for a save that runs after the pane moved to
    * another thread (the thread closing saves the words waiting there).
    */
-  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean; card?: 'skip' | 'reopen' } = {}) => async (): Promise<boolean> => {
+  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean; card?: 'skip' | 'reopen' } = {}, threadId = threadRef.current.thread_id) => async (): Promise<boolean> => {
       const id = `${messageId}/${key}`;
       // Read when the save starts, never when the answer changed: the save running now raises the revision.
       const known = questionById(id) ?? knownAtPick;
@@ -2444,7 +2444,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         return true;
       } catch (cause) {
         const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
-        if (!newer) void typedBack(cause, messageId, [answer?.other, answer?.note]);
+        if (!newer) void typedBack(cause, { threadId, messageId }, [answer?.other, answer?.note]);
         if (cause instanceof InboxHeldError) {
           kept = true;
           // Queued picks on one question apply there in order: the next one goes with the revision this one makes.
