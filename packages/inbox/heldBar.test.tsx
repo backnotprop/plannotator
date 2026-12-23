@@ -7,7 +7,7 @@
  *    cut, the whole sentence is the tooltip.
  *  - In a project or filter view, news elsewhere is a second line whose Show all is its own press.
  *  - The bar's arrival while the list is scrolled down moves no row: the rows on screen are where they were
- *    (holdView.ts, `HoldViewOnBar`); at the very top it takes its place above the rows.
+ *    (listWindow.tsx `settle`); at the very top it takes its place above the rows.
  *
  * The page's real `.ib-notice` rules are loaded. happy-dom has no layout: a test gives the parts the sizes and
  * places that make them cut, and the list's rows the places a browser would give them.
@@ -237,15 +237,18 @@ function layOut(body: HTMLElement): { scrollTop: () => number } {
   const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
   Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => void (top = v) });
   body.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 380, width: 380, height: 400, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 400 });
   const rect = Element.prototype.getBoundingClientRect;
   const rects = Element.prototype.getClientRects;
-  // A row and its box (`.ib-rw`, the box the list measures it by: holdView.ts `rowBox`) are in the same place.
+  // A row and its box (`.ib-rw`, the box the list measures it by) are in the same place.
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const id = this.getAttribute('data-thread-id') ?? this.getAttribute('data-row');
-    if (id === null || !body.contains(this)) return rect.call(this);
+    const group = this.matches('.ib-group');
+    if ((id === null && !group) || !body.contains(this)) return rect.call(this);
     const bar = body.querySelector('[data-held-bar]');
-    const y = (bar ? (bar.getAttribute('data-lines') === '2' ? 96 : 50) : 0) + Number(id.slice(1)) * 80 - top;
-    return { top: y, bottom: y + 80, left: 0, right: 380, width: 380, height: 80, x: 0, y, toJSON() {} } as DOMRect;
+    const y = (bar ? (bar.getAttribute('data-lines') === '2' ? 96 : 50) : 0) + (group ? 0 : Number(id!.slice(1)) * 80) - top;
+    const height = group ? 960 : 80;
+    return { top: y, bottom: y + height, left: 0, right: 380, width: 380, height, x: 0, y, toJSON() {} } as DOMRect;
   };
   Element.prototype.getClientRects = function (this: Element) {
     return (this.hasAttribute('data-thread-id') || this.hasAttribute('data-row') ? [this.getBoundingClientRect()] : rects.call(this)) as unknown as DOMRectList;

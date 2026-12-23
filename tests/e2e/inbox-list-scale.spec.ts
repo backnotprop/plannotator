@@ -1,13 +1,13 @@
 /**
- * The Inbox list at 1,500 threads, at desktop size: every row stays mounted. Opening a thread changes the
- * visible rows from wide to three lines. Skipped rows can keep their previous layout until a jump or scroll. Proved against the compiled binary with one seeded store and one window shared by every test.
+ * The Inbox list at 1,500 threads, at desktop size: only the rows on screen and a little past them are drawn. Opening a thread changes the
+ * visible rows from wide to three lines. Proved against the compiled binary with one seeded store and one window shared by every test.
  *
  * The world: 1,200 threads waiting on a question above 300 unseen updates, written straight into a scratch data dir with the store (as
  * scripts/inbox-large-store.ts does), each named after the place its row is drawn in ("Row 0420: …"). 1,500 rows
  * drawn. The binary runs with every sandbox switch on and the debug log on, for the window's `pn:` timings.
  *
  * It fails when, on the 1,500 rows:
- *  - a row is not in the document, so find in page misses it (the text of a row 1,400 down, far out of view);
+ *  - it draws more than a few screens of rows, or a scroll to a place far down does not show the rows of that place;
  *  - an element added beside the list or under it, as a thread's pane is, restyles its rows;
  *  - J and K on the list do not walk past the first screen to a row far down and back, or J and K with a thread
  *    open do not step the open thread there and back;
@@ -16,7 +16,7 @@
  *  - opening a thread 1,000 rows down does not keep focus on its row, or going back does not hand focus back to it;
  *  - beside an open thread a row in view is still in the wide shape, or after Back one is still in the three-line one;
  *  - the row opened 1,000 rows down does not stay where it was in the list as the rows take three lines, or Back
- *    does not bring it back to that place (holdView.ts `useBesideHold`);
+ *    does not bring it back to that place (listWindow.tsx `settle`);
  *  - the "N new" pill does not count the new rows Show brought in above the view.
  *
  * End and J with a thread open are recorded separately. J may move focus without scrolling.
@@ -143,7 +143,7 @@ test.beforeAll(async ({ browser }) => {
   await context.addInitScript({ content: RECORDER });
   page = await context.newPage();
   await page.goto(url);
-  await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(ROWS, { timeout: 60_000 });
+  await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 60_000 });
 });
 
 test.afterAll(async () => {
@@ -195,20 +195,21 @@ function shapesInView(): Promise<{ wide: number; narrow: number }> {
 }
 
 /**
- * Scroll the list so the row at `place` is in the middle of it. Rows never drawn take an estimated height
- * (content-visibility: auto), so the rows the jump draws can move the target: it is scrolled again, a frame
- * apart, until it holds still in the middle.
+ * Scroll the list so the row at `place` is in the middle of it: near its share of the list first, which draws it, then
+ * by where it is, a frame apart, until it holds still.
  */
 async function middle(place: number): Promise<void> {
-  await body().evaluate(async (el, id) => {
-    const target = el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!;
+  await body().evaluate(async (el, { id, share }) => {
+    if (!el.querySelector(`[data-thread-id="${id}"]`)) el.scrollTop = share * el.scrollHeight - el.clientHeight / 2;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     for (let tries = 0; tries < 20; tries++) {
+      const target = el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!;
       const off = target.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 2;
       if (Math.abs(off) < 2 && tries > 0) return;
       el.scrollTop += off;
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     }
-  }, world.order[place]!);
+  }, { id: world.order[place]!, share: place / ROWS });
   await expect(row(place)).toBeInViewport();
 }
 
@@ -216,19 +217,21 @@ async function pressTimes(key: string, times: number): Promise<void> {
   for (let n = 0; n < times; n++) await page.keyboard.press(key);
 }
 
-test('every one of the 1,500 rows is in the document in the list’s order, so find in page reaches a row far out of view', async () => {
-  const drawn = await body().evaluate((el) => [...el.querySelectorAll('[data-thread-id]')].map((r) => r.getAttribute('data-thread-id')));
-  expect(drawn).toEqual(world.order);
-  // The Cmd+F stand-in: a row 1,400 down, far below the view, has its words in the list's text.
-  await expect(row(1400)).not.toBeInViewport();
-  expect(await body().evaluate((el, words) => el.textContent?.includes(words) ?? false, subjectOf(1400))).toBe(true);
+test('the list draws a few screens of its 1,500 rows, in order, and a row 1,400 down once scrolled to', async () => {
+  const drawn = await body().evaluate((el) => [...el.querySelectorAll('[data-thread-id]')].map((r) => r.getAttribute('data-thread-id')!));
+  expect(drawn.length).toBeLessThan(120);
+  const places = drawn.map((id) => world.order.indexOf(id));
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+  await expect(row(1400)).toHaveCount(0);
+  await middle(1400);
   await expect(row(1400)).toContainText(subjectOf(1400));
+  await body().evaluate((el) => void (el.scrollTop = 0));
+  await expect(row(0)).toBeInViewport();
 });
 
-// Before any thread opens. Home and End go to the first and last row that has a box (listKeys.ts `listStops`
-// keeps rows with client rects), and a button under content-visibility can have none until laid out.
+// Before any thread opens. Home and End go to the first and last row that has a box (listKeys.ts).
 // End with the thread open is also recorded in the J and K test.
-test('what opens beside the list or under it restyles none of its 1,500 rows', async () => {
+test('what opens beside the list or under it restyles few elements', async () => {
   // Elements, not time. A pane added beside the list restyled three for every row while Tailwind's `space-y-*` rules
   // asked each element whether it is a last child (build/inbox-page-marks.ts `askParentFirst`).
   const cdp = await context.newCDPSession(page);
@@ -255,7 +258,7 @@ test('what opens beside the list or under it restyles none of its 1,500 rows', a
   const counts: Record<string, number> = {};
   for (const host of ['.ib-main', '.ib-listcol', '.pn-inbox']) counts[host] = await restyled(host);
   console.log(`beside the list, restyled: ${JSON.stringify(counts)}`);
-  for (const [host, n] of Object.entries(counts)) expect(n, `elements restyled by one empty element added to ${host} and taken out`).toBeLessThan(ROWS / 5);
+  for (const [host, n] of Object.entries(counts)) expect(n, `elements restyled by one empty element added to ${host} and taken out`).toBeLessThan(300);
   await cdp.detach();
 });
 
