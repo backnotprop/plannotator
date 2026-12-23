@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom';
 import { floatingNotice, lazyPart, type Misfits, type StandsIn } from './lazyPart';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { commentBoxDrafts } from '../utils/commentDraftStore';
+import { useTypedLength } from '../utils/typedOpening';
 
 // What the Viewer takes from ./ImageLightbox and ./CommentPopover besides the parts.
 export { collectDocumentImages } from './lightboxImages';
@@ -89,7 +90,7 @@ export function lazyCommentPopover(load: () => Promise<Pick<CommentPopoverModule
   const Chunk = lazy(async () => {
     const { CommentPopover: Box } = await load();
     while (composed) await composed;
-    function Loaded({ held, ...props }: CommentPopoverProps & { held: HeldKeys }) {
+    function Loaded({ held, typedToOpen, ...props }: CommentPopoverProps & { held: HeldKeys; typedToOpen: number }) {
       // Open the box one synchronous render after the holder has given the
       // focus back, so the box sees the element the person was on.
       const [ready, setReady] = useState(held.sink === null);
@@ -98,19 +99,20 @@ export function lazyCommentPopover(load: () => Promise<Pick<CommentPopoverModule
       }, [ready]);
       if (!ready) return null;
       const typed = held.sink && held.draftKey === props.draftKey ? held.sink.value : '';
-      return <Box {...props} initialText={typed ? (props.initialText ?? '') + typed : props.initialText} />;
+      return <Box {...props} initialText={typed ? (props.initialText ?? '') + typed : props.initialText} typedLength={typedToOpen + typed.length} />;
     }
     return { default: Loaded };
   });
   return function CommentPopover(props: CommentPopoverProps) {
     const held = useRef<HeldKeys>({ draftKey: undefined, opener: null, sink: null }).current;
+    const typedToOpen = useTypedLength(props.draftKey, props.initialText);
     // Only an opening that takes the keyboard (type-to-comment, a global
     // comment) holds keys; a touch opening leaves the focus where it is.
     const holds = props.autoFocus !== false && ((props.initialText ?? '').length > 0 || !!props.isGlobal);
     return (
       <LazyBlockBoundary fallback={floatingNotice}>
         <React.Suspense fallback={holds ? <KeyHolder held={held} draftKey={props.draftKey} /> : null}>
-          <Chunk {...props} held={held} />
+          <Chunk {...props} held={held} typedToOpen={typedToOpen} />
         </React.Suspense>
       </LazyBlockBoundary>
     );

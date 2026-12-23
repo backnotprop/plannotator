@@ -6,6 +6,7 @@ import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
 import { CommentCardToolsContext } from './CommentCardTools';
 import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
+import { useTypedLength } from '../utils/typedOpening';
 import { useDraggable } from '../hooks/useDraggable';
 import { SparklesIcon } from './SparklesIcon';
 import { PlanIcon } from './inbox-thread/planIcons';
@@ -82,6 +83,8 @@ interface CommentPopoverProps {
   isGlobal: boolean;
   /** Pre-filled text (for type-to-comment) */
   initialText?: string;
+  /** How many of `initialText`'s last letters were typed while the box loaded or to open it (`lazyCommentPopover` counts them; a caller leaves it out). */
+  typedLength?: number;
   /**
    * Called on submit with comment text and optional images. The third
    * argument carries the mention ids the body still tags, and is passed ONLY
@@ -444,6 +447,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   contextText,
   isGlobal,
   initialText = '',
+  typedLength,
   onSubmit,
   onQuickLookGood,
   onDraftChange,
@@ -499,7 +503,14 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const forcedDialog = dialogIsForced && !prefersExpandedComposer;
   const [openedAt, setOpenedAt] = useState(commentDraftEpoch);
   const [initialDraft] = useState(() => (draftKey ? draftStore.get(draftKey) : undefined));
-  const [text, setText] = useState(initialDraft?.text ?? initialText);
+  const typedToOpen = useTypedLength(draftKey, initialText);
+  const typed = typedLength ?? typedToOpen;
+  // A draft stays whole, and what was typed to open the box goes after it.
+  const opening = (draft: { text: string } | undefined) => {
+    const before = draft?.text ?? initialText.slice(0, initialText.length - typed);
+    return { typedAt: before.length, text: before + initialText.slice(initialText.length - typed) };
+  };
+  const [text, setText] = useState(() => opening(initialDraft).text);
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
   const [picturesPending, setPicturesPending] = useState(false);
   const hostDraft = useHostCommentDraft(isGlobal ? draftKey : undefined, text, allowImages ? images : [], (draft) => {
@@ -591,18 +602,27 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   }, [card, cardDocked, cardExpanded, anchorEl, anchorRect]);
 
 
-  const seededRef = useRef({ draftKey, initialText });
+  const openedRef = useRef<{ draftKey?: string; initialText: string; allowImages: boolean; typed: number; typedAt: number } | null>(null);
   useEffect(() => {
-    const was = seededRef.current;
-    seededRef.current = { draftKey, initialText };
-    // More of the first keys arrived for this same comment (an HTML page's frame sends them one by one): they go
-    // before what was typed here since.
-    if (draftKey && was.draftKey === draftKey && was.initialText && initialText && was.initialText !== initialText) {
-      setText((now) => (now.startsWith(was.initialText) ? initialText + now.slice(was.initialText.length) : now));
+    const was = openedRef.current;
+    if (!was) {
+      openedRef.current = { draftKey, initialText, allowImages, typed, typedAt: opening(initialDraft).typedAt };
       return;
     }
+    const same = was.draftKey === draftKey;
     const nextDraft = draftKey ? draftStore.get(draftKey) : undefined;
-    setText(nextDraft?.text ?? initialText);
+    // More of the first letters arrived for this same comment (an HTML page's frame sends them one by one): they go
+    // before what was typed here since.
+    if (same && was.typed > 0 && typed > 0 && was.initialText !== initialText) {
+      setText((now) => now.slice(0, was.typedAt) + initialText.slice(initialText.length - typed) + now.slice(was.typedAt + was.typed));
+      openedRef.current = { ...was, initialText, allowImages, typed };
+      return;
+    }
+    if (!same || was.initialText !== initialText) {
+      const next = opening(nextDraft);
+      setText(next.text);
+      openedRef.current = { draftKey, initialText, allowImages, typed, typedAt: next.typedAt };
+    } else openedRef.current = { ...was, allowImages };
     setImages(allowImages ? nextDraft?.images ?? [] : []);
   }, [draftKey, initialText, allowImages]);
 

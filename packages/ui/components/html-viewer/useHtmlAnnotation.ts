@@ -1,8 +1,8 @@
 import { guestPortOf, isGuestFrame, listenBridgeMessages } from "./guestFrame";
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type RefObject } from "react";
-import { flushSync } from "react-dom";
 import { AnnotationType, type Annotation, type EditorMode, type HostDraft, type HtmlAnnotationTarget, type HtmlElementAnchor, type HtmlElementContext, type ImageAttachment } from "../../types";
 import { THUMBS_UP_LABEL, type QuickLabel } from "../../utils/quickLabels";
+import { openTyped } from "../../utils/typedOpening";
 import { getIdentity } from "../../utils/identity";
 import type {
   ToolbarState,
@@ -30,7 +30,9 @@ import {
 
 const PREFIX = "plannotator-bridge-";
 /** How long after the first letter a key the frame sends still belongs to the comment it opened. */
-const LATE_KEY_MS = 1000;
+const LATE_KEY_MS = 500;
+/** How many: a fast hand's worth. */
+const LATE_KEYS = 8;
 
 /** Outcome of comparing a bridge `ready` message's stamp with this parent. */
 export interface BridgeProtocolVerdict {
@@ -1309,13 +1311,14 @@ export function useHtmlAnnotation({
         // pre-filled with the typed char.
         const key = message.key;
         const text = pendingTextRef.current;
-        if (!key || !text) return;
+        if (!key || key.length !== 1 || !text) return;
         if (!toolbarStateRef.current) {
           // Pressed in the frame before the focus had left it: it comes before anything typed on this side.
           const typed = typedRef.current;
-          if (!typed || !commentPopoverRef.current || Date.now() - typed.at > LATE_KEY_MS) return;
+          if (!typed || !commentPopoverRef.current || typed.frame.length > LATE_KEYS || Date.now() - typed.at > LATE_KEY_MS) return;
           typed.frame += key;
-          setCommentPopover((open) => (open ? { ...open, initialText: typed.frame + typed.page } : open));
+          const initialText = typed.frame + typed.page;
+          openTyped(initialText, () => setCommentPopover((open) => (open ? { ...open, initialText } : open)));
           return;
         }
         const anchor = anchorRef.current ?? getOrCreateAnchor();
@@ -1324,7 +1327,7 @@ export function useHtmlAnnotation({
         iframeRef.current?.blur();
         typedRef.current = { frame: key, page: "", at: Date.now() };
         // At once: a message's state waits for a later task, and the keys until then would land on the page.
-        flushSync(() => {
+        openTyped(key, () => {
           setToolbarState(null);
           setCommentPopover({
             anchorEl: anchor,

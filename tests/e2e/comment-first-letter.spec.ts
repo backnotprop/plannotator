@@ -5,6 +5,7 @@
  *    Inbox): a hidden field took the focus inside the key press, so the browser typed the letter there too.
  *  - The next letters were lost ("Hld this"): the box took the focus a task or two after the first key, and a key
  *    pressed before that landed on the page.
+ *  - A comment not sent yet on the same words lost the first letter ("it breaks" and "Hold" gave "it breaksold").
  *
  * Runs the compiled binary: the Inbox (a message, with the box's code in, and held back until the typing is done; and
  * an attached file), annotate (Markdown, and an HTML page, whose keys reach the page from its frame) and plan review.
@@ -73,6 +74,28 @@ test.afterAll(async () => {
   await removeInboxScratch();
 });
 
+/** Drags across the words until the toolbar is there. */
+async function select(page: Page, surface: Surface): Promise<void> {
+  const within: Record<Surface, () => Page | Frame | ReturnType<Page['locator']> | ReturnType<Page['frameLocator']>> = {
+    message: () => page.locator('[data-message-id]'),
+    file: () => page.locator('[data-attachment-pane]'),
+    annotate: () => page.locator('article'),
+    plan: () => page.locator('article'),
+    html: () => page.frameLocator('iframe').first(),
+  };
+  const words = within[surface]().getByText(WORDS).first();
+  await expect(words).toBeVisible();
+  // The page's own scripts may still be settling under a first drag.
+  await expect(async () => {
+    const rect = (await words.boundingBox())!;
+    await page.mouse.move(rect.x + 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 120, rect.y + rect.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.locator('.annotation-toolbar')).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
 const box = (page: Page) => page.locator('[data-comment-popover] textarea');
 
 /** Opens the surface and drags across the words. `held`: the comment box's code waits for the returned function. */
@@ -92,28 +115,10 @@ async function selectWords(page: Page, surface: Surface, held: boolean): Promise
   await page.context().addCookies([...seen, ['plan-look-choice-resolved', 'true'], ['permission-mode-configured', 'true']].map(([name, value]) => ({ name: `plannotator-${name}`, value: value!, url: new URL(urls[surface]).origin })));
   await page.goto(urls[surface]);
   if (surface === 'file') await page.locator('.ib-att-t').first().click();
-  const within: Record<Surface, () => Page | Frame | ReturnType<Page['locator']> | ReturnType<Page['frameLocator']>> = {
-    message: () => page.locator('[data-message-id]'),
-    file: () => page.locator('[data-attachment-pane]'),
-    annotate: () => page.locator('article'),
-    plan: () => page.locator('article'),
-    html: () => page.frameLocator('iframe').first(),
-  };
-  const words = within[surface]().getByText(WORDS).first();
-  await expect(words).toBeVisible();
   if (inbox) await expect.poll(() => asked, { message: "the comment box's code is asked for" }).toBeGreaterThan(0);
   if (inbox && !held) await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => /\/CommentPopover-/.test(e.name) && (e as PerformanceResourceTiming).responseEnd > 0));
   await page.waitForTimeout(500);
-  const toolbar = page.locator('.annotation-toolbar');
-  // The page's own scripts may still be settling under a first drag.
-  await expect(async () => {
-    const rect = (await words.boundingBox())!;
-    await page.mouse.move(rect.x + 2, rect.y + rect.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(rect.x + 120, rect.y + rect.height / 2, { steps: 6 });
-    await page.mouse.up();
-    await expect(toolbar).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 20_000 });
+  await select(page, surface);
   return arrive;
 }
 
@@ -135,6 +140,24 @@ for (const [surface, held] of CASES) {
       await expect(box(page)).toBeFocused();
       await page.keyboard.type(' too');
       await expect(box(page)).toHaveValue(`${TYPED} too`);
+    });
+  }
+}
+
+// The draft starts with the letter typed: a box that looks for its first letters by their text finds the draft's.
+const DRAFT = 'Hold it';
+for (const surface of ['message', 'file', 'annotate', 'html', 'plan'] as const) {
+  for (const [speed, type] of Object.entries(SPEEDS)) {
+    test(`${surface}, a comment not sent yet on the same words: typed with ${speed}, every letter goes after it`, async ({ page }) => {
+      await selectWords(page, surface, false);
+      await page.keyboard.press('x');
+      await box(page).fill(DRAFT);
+      await page.keyboard.press('Escape');
+      await expect(box(page)).toHaveCount(0);
+      await select(page, surface);
+      await type(page, TYPED);
+      await expect(box(page)).toBeFocused();
+      await expect(box(page)).toHaveValue(`${DRAFT}${TYPED}`);
     });
   }
 }
