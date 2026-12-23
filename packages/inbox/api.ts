@@ -1964,7 +1964,8 @@ export type InboxNoteResult = { ok: true; agent: InboxNoteAgentId; action: strin
 export type InboxEvent =
   | { seq: number; kind: 'project'; id: string; project: InboxProject }
   /** `first`: the message's first line, not a later rewrite of it (a look, an archive, an Unarchive). Absent from an older Inbox. */
-  | { seq: number; kind: 'message'; id: string; first?: boolean; message: InboxMessage }
+  /** `approval_waits`: every message of its thread whose file waits for approval as of this record; absent while none does. */
+  | { seq: number; kind: 'message'; id: string; first?: boolean; message: InboxMessage; approval_waits?: string[] }
   /** `thread_id`: its message's thread (null when that message is gone); absent from an older Inbox. */
   | { seq: number; kind: 'question'; id: string; thread_id?: string | null; question: InboxQuestion }
   | { seq: number; kind: 'annotation'; id: string; annotation: InboxAnnotationRecord }
