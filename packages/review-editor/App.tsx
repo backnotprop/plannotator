@@ -55,7 +55,7 @@ import {
 } from './utils/pendingExternalTab';
 import { PRPlatformIcon } from '@plannotator/ui/components/PRPlatformIcon';
 import { RepoIcon } from '@plannotator/ui/components/RepoIcon';
-import { getPlatformLabel, getMRLabel, getMRNumberLabel, getDisplayRepo, getPRNumber, getPRPlatformCapabilities, prBlobPermalink, findPRCommentUrl, readPRNoteLists } from '@plannotator/shared/pr-types';
+import { getPlatformLabel, getMRLabel, getMRNumberLabel, getDisplayRepo, getPRNumber, getPRPlatformCapabilities, prBlobPermalink, readPRNoteLists } from '@plannotator/shared/pr-types';
 import type { CallFlowAdvert, CallFlowNode } from '@plannotator/shared/call-flow-types';
 import { configStore, useConfigValue, setReviewPanelView } from '@plannotator/ui/config';
 import { repoLabel } from '@plannotator/ui/utils/repoLabel';
@@ -4714,11 +4714,11 @@ const ReviewApp: React.FC = () => {
   }, [askAI]);
 
   // --- PR comment annotations (button-driven notes attached to a whole comment) ---
-  const handleAddCommentAnnotation = useCallback((commentId: string, commentAuthor: string, commentBody: string, text: string, options?: { id?: string; artifact?: ArtifactAnnotationMeta }) => {
+  const handleAddCommentAnnotation = useCallback((commentId: string, commentAuthor: string, commentBody: string, text: string, options?: { id?: string; commentUrl?: string; artifact?: ArtifactAnnotationMeta }) => {
     const ann: CommentAnnotation = {
       id: options?.id ?? crypto.randomUUID(),
       commentId,
-      commentUrl: prContext ? findPRCommentUrl(prContext, commentId) : undefined,
+      commentUrl: options?.commentUrl,
       commentAuthor,
       commentBody,
       text,
@@ -4739,7 +4739,7 @@ const ReviewApp: React.FC = () => {
       beforeSelection,
       afterSelection: ann.id,
     });
-  }, [prMetadata?.url, prContext, reviewHistory]);
+  }, [prMetadata?.url, reviewHistory]);
 
   const handleSelectCommentAnnotation = useCallback((id: string | null) => {
     setSelectedCommentAnnotationId(prev => {
@@ -5189,7 +5189,7 @@ const ReviewApp: React.FC = () => {
       : exportReviewFeedback([], prMetadata, feedbackDiffContext, prReviewScopeLabel);
   }, [allAnnotations, prMetadata, feedbackDiffContext, prReviewScopeLabel, visibleEditorAnnotations, visibleDescriptionAnnotations, prContext?.body, visibleCommentAnnotations]);
 
-  // The notes `feedbackMarkdown` carries as text, as data.
+  // The PR description and PR comment notes as items, for a receiver that handles each on its own.
   const prNotes = useMemo(() => readPRNoteLists({
     descriptionAnnotations: visibleDescriptionAnnotations,
     commentAnnotations: visibleCommentAnnotations,

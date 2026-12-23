@@ -14,7 +14,7 @@ import { proxiesGitHubImages } from '../utils/prImage';
 import { Avatar } from './Avatar';
 import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
 
-type AnnotateFn = (commentId: string, author: string, body: string, anchorEl: HTMLElement) => void;
+type AnnotateFn = (commentId: string, author: string, body: string, anchorEl: HTMLElement, url?: string) => void;
 
 const HIDE_BOTS_KEY = 'plannotator-pr-hide-bots';
 
@@ -147,9 +147,9 @@ export const PRCommentsTab: React.FC<PRCommentsTabProps> = React.memo(({ context
   // Comment annotation: the "Annotate" button on a card opens one comment box.
   const { onAddCommentAnnotation, onAskAIForComment, commentScrollTarget, prMetadata } = useReviewState();
   const authenticatedImages = proxiesGitHubImages(prMetadata);
-  const [annotating, setAnnotating] = useState<{ commentId: string; author: string; body: string; anchorEl: HTMLElement } | null>(null);
-  const handleAnnotate = useCallback<AnnotateFn>((commentId, author, body, anchorEl) => {
-    setAnnotating({ commentId, author, body, anchorEl });
+  const [annotating, setAnnotating] = useState<{ commentId: string; author: string; body: string; anchorEl: HTMLElement; url?: string } | null>(null);
+  const handleAnnotate = useCallback<AnnotateFn>((commentId, author, body, anchorEl, url) => {
+    setAnnotating({ commentId, author, body, anchorEl, url });
   }, []);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -562,7 +562,7 @@ export const PRCommentsTab: React.FC<PRCommentsTabProps> = React.memo(({ context
           isGlobal={false}
           allowImages={false}
           onSubmit={(text) => {
-            onAddCommentAnnotation(annotating.commentId, annotating.author, annotating.body, text);
+            onAddCommentAnnotation(annotating.commentId, annotating.author, annotating.body, text, { commentUrl: annotating.url || undefined });
             setAnnotating(null);
           }}
           onClose={() => setAnnotating(null)}
@@ -758,7 +758,7 @@ function PRCommentLinkActions({ url, body, commentId, author, onAnnotate, platfo
       {onAnnotate && commentId && (
         <button
           type="button"
-          onClick={(e) => { e.stopPropagation(); onAnnotate(commentId, author || 'unknown', body, e.currentTarget); }}
+          onClick={(e) => { e.stopPropagation(); onAnnotate(commentId, author || 'unknown', body, e.currentTarget, url); }}
           className="mr-auto flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground px-1.5 py-0.5 rounded hover:bg-muted/30 transition-colors"
         >
           <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

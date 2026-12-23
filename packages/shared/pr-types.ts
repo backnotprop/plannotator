@@ -377,15 +377,6 @@ export function readPRNoteLists(value: { descriptionAnnotations?: unknown; comme
   };
 }
 
-/** The platform link of a PR comment, a review or a thread (its first comment's), when there is one. */
-export function findPRCommentUrl(context: PRContext, commentId: string): string | undefined {
-  const entry =
-    [...context.comments, ...context.reviews, ...context.reviewThreads.flatMap((thread) => thread.comments)]
-      .find((comment) => comment.id === commentId) ??
-    context.reviewThreads.find((thread) => thread.id === commentId)?.comments[0];
-  return entry?.url || undefined;
-}
-
 /** One inline comment that GitLab did not accept, paired with its safe error text. */
 export interface PRReviewCommentFailure {
   comment: PRReviewFileComment;

@@ -1242,6 +1242,7 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     text: "Answer this one.", createdAt: 2, prUrl: PR_METADATA.url,
   };
   const COMMENT_URL = `${PR_METADATA.url}#issuecomment-1`;
+  const THREAD_URL = `${PR_METADATA.url}#discussion_r1`;
 
   const button = (label: string) =>
     Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((el) => el.textContent?.trim() === label);
@@ -1255,7 +1256,11 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     memory.set("plannotator-review-dest", "agent");
     prContext = {
       body: "Adds a widget parser.", state: "OPEN", isDraft: false, labels: [], reviewDecision: "",
-      mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviews: [], reviewThreads: [], checks: [], linkedIssues: [],
+      mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviews: [], checks: [], linkedIssues: [],
+      reviewThreads: [{
+        id: "PRRT_1", isResolved: false, isOutdated: false, path: "src/parse.ts", line: 1, startLine: null, diffSide: "RIGHT",
+        comments: [{ id: "PRRC_1", author: "sam-okafor", body: "Rename b.", createdAt: "2026-01-02T00:00:00Z", url: THREAD_URL }],
+      }],
       comments: [{ id: "IC_1", author: "ada-novak", body: "Is null handled?", createdAt: "2026-01-01T00:00:00Z", url: COMMENT_URL }],
     };
     await mountReview();
@@ -1266,8 +1271,8 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     const otherPR = "https://github.com/acme/widgets/pull/8";
     savedDraft = {
       codeAnnotations: [],
-      descriptionAnnotations: [DESCRIPTION_NOTE, { ...DESCRIPTION_NOTE, id: "desc-other", prUrl: otherPR }],
-      commentAnnotations: [COMMENT_NOTE, { ...COMMENT_NOTE, id: "note-other", prUrl: otherPR }],
+      descriptionAnnotations: [DESCRIPTION_NOTE, { ...DESCRIPTION_NOTE, id: "desc-other", text: "Written on PR 8.", prUrl: otherPR }],
+      commentAnnotations: [COMMENT_NOTE, { ...COMMENT_NOTE, id: "note-other", text: "Written on PR 8.", prUrl: otherPR }],
       draftGeneration: 1,
       ts: Date.now(),
     };
@@ -1289,6 +1294,7 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     expect(body.annotations).toEqual([]);
     expect(body.feedback).toContain("Say which parser.");
     expect(body.feedback).toContain("Answer this one.");
+    expect(body.feedback).not.toContain("Written on PR 8.");
   });
 
   test("Approve with notes posts the items; Discard & approve posts none", async () => {
@@ -1312,9 +1318,14 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     expect("commentAnnotations" in submissions[1]!).toBe(false);
   });
 
-  test("a note made on a PR comment names the comment it is on, with its link", async () => {
+  test.each([
+    ["comment", "IC_1", COMMENT_URL, "ada-novak"],
+    ["thread", "PRRT_1", THREAD_URL, "sam-okafor"],
+  ])("a note made on a PR %s names what it is on, with its link", async (_kind, commentId, commentUrl, commentAuthor) => {
     await mountAgentPR();
-    await act(async () => button("Annotate")!.click());
+    const card = document.querySelector(`[data-comment-id="${commentId}"]`)!;
+    const annotate = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((el) => el.textContent?.trim() === "Annotate");
+    await act(async () => annotate!.click());
     await settle();
     const input = document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea");
     if (!input) throw new Error("the comment composer did not open");
@@ -1333,9 +1344,9 @@ describe.if(hasDom)("PR description and PR comment notes in the posted body", ()
     expect(body.commentAnnotations).toHaveLength(1);
     expect(body.commentAnnotations![0]).toMatchObject({
       text: "Add a test for it.",
-      commentId: "IC_1",
-      commentUrl: COMMENT_URL,
-      commentAuthor: "ada-novak",
+      commentId,
+      commentUrl,
+      commentAuthor,
       prUrl: PR_METADATA.url,
     });
     expect(body.commentAnnotations![0]!.id).toBeTruthy();
