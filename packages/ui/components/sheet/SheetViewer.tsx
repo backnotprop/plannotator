@@ -31,6 +31,7 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayou
 import {
   cellName,
   formatRange,
+  locateSheetAnchor,
   parseSheetAnchor,
   rangeBounds,
   sheetAnchorRestores,
@@ -48,9 +49,11 @@ import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlight
 import type { MentionSource } from '../../utils/mentions';
 import { hasPrimaryCoarsePointer } from '../../hooks/useViewportEnvironment';
 import { loadSheetParser, sheetsOn } from '../../utils/sheet';
-import { CommentPopover, restoreCommentDraft } from '../CommentPopover';
+import { CommentPopover, hasCommentDraft, restoreCommentDraft } from '../CommentPopover';
+import { commentBoxDrafts } from '../../utils/commentDraftStore';
+import { sheetDrafts, type ShelvedSheetDraft } from '../../utils/commentDraftShelf';
 import { cellAlign, cellCss, GRID_HEIGHT_MAX, numberFillText, scrollScale, SheetAxis, textCss } from './sheetGrid';
-import { cellBlank, cellKey, cellText, readCell } from './sheetCells';
+import { cellBlank, cellKey, cellsShowing, cellText, readCell } from './sheetCells';
 import type { SheetCell, SheetData, SheetFallbackReason, SheetMerge, SheetParseResult, SheetWorkbookModel } from './sheetModel';
 
 export interface SheetViewerProps {
@@ -73,6 +76,8 @@ export interface SheetViewerProps {
   draftScope?: string;
   /** The workbook is drawn: a comment the host kept can open on it now (`SheetViewerHandle.reopenComment`). */
   onReady?: () => void;
+  /** The unsent words (a closed box) whose cells are not in the workbook any more: nothing on the grid opens them. */
+  onUnsent?: (unsent: readonly UnsentSheetComment[]) => void;
   /** Every sheet comment as `attempted`, the ones that land on no cell as `unanchored`. */
   onRestoreReport?: (report: AnnotationRestoreReport) => void;
   readOnly?: boolean;
@@ -138,7 +143,7 @@ function indexSheet(data: SheetData): IndexedSheet {
   return {
     data,
     mergeAt,
-    target: { name: data.name, rows: data.rows, cols: data.cols, text: (r, c) => cellText(data.cells, r, c) },
+    target: { name: data.name, rows: data.rows, cols: data.cols, text: (r, c) => cellText(data.cells, r, c), find: (text) => cellsShowing(data.cells, text) },
     rows,
     cols,
     rowAxis: new SheetAxis(rows, layout.rowPx, layout.rowSizes),
@@ -146,6 +151,13 @@ function indexSheet(data: SheetData): IndexedSheet {
     freezeRows: Math.min(layout.freezeRows, rows),
     freezeCols: Math.min(layout.freezeCols, cols),
   };
+}
+
+const indexed = new WeakMap<SheetWorkbookModel, IndexedSheet[]>();
+function indexedSheets(model: SheetWorkbookModel): IndexedSheet[] {
+  let sheets = indexed.get(model);
+  if (sheets === undefined) indexed.set(model, (sheets = model.sheets.map(indexSheet)));
+  return sheets;
 }
 
 /** The range grown until no merge crosses its edge. */
@@ -464,10 +476,31 @@ export interface SheetViewerHandle {
   /** The comment being written, as its submit would add it, with empty words; null when no comment box is open. */
   peekComment(): Annotation | null;
   /**
-   * Open the comment box on a kept comment's cells, with its words. False, with `onMissing`: its value is not there any
-   * more, or another comment is being written; false alone: the workbook is not drawn yet (`onReady`).
+   * Open the comment box on a kept comment, with its words: on its cells, wherever they are now, else on none, saying
+   * so. `kept`: another comment is being written, so its words wait as a closed box's do. `not-drawn`: ask again on
+   * `onReady`.
    */
-  reopenComment(annotation: Annotation, onMissing?: () => void): boolean;
+  reopenComment(annotation: Annotation): 'opened' | 'kept' | 'not-drawn';
+  /** Open the box of an `onUnsent` comment again. */
+  finishUnsent(key: string): void;
+  /** Throw an `onUnsent` comment's words away. */
+  discardUnsent(key: string): void;
+}
+
+/** A comment not sent whose cells are gone: what it was on, and its words. */
+export interface UnsentSheetComment {
+  readonly key: string;
+  /** `Deals!B3 = Beta`, as it was. */
+  readonly on: string;
+  readonly text: string;
+  readonly images: readonly ImageAttachment[];
+}
+
+/** The open comment box: what it is on, fixed as it opens. `lost`: its cells are not in the workbook any more. */
+interface OpenBox extends ShelvedSheetDraft {
+  /** One per opening: the same box while its cells move. */
+  readonly id: number;
+  readonly lost: boolean;
 }
 
 interface Selection {
@@ -490,26 +523,37 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   allowImages = false,
   draftScope = 'file',
   onReady,
+  onUnsent,
 }, ref) {
   const [result, setResult] = useState<SheetParseResult | null>(null);
   const [active, setActive] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [writing, setComposing] = useState(false);
+  /** The selection as of the last press or move, before it is drawn. */
+  const picked = useRef<Selection | null>(null);
+  const pick = (next: Selection | null) => {
+    picked.current = next;
+    setSelection(next);
+  };
+  const [box, setBox] = useState<OpenBox | null>(null);
   /** The read is taking long enough to say so: most are done before words could be read. */
   const [slow, setSlow] = useState(false);
 
+  /** A read of the changed file that failed under an open box: shown once the box closes. */
+  const [failed, setFailed] = useState<SheetParseResult | null>(null);
+  useEffect(() => {
+    if (failed === null || box !== null) return;
+    setFailed(null);
+    setResult(failed);
+  }, [box, failed]);
+  const show = useRef<(next: SheetParseResult) => void>(() => {});
   useEffect(() => {
     let live = true;
     const stop = new AbortController();
-    setResult(null);
     setSlow(false);
     const slowly = setTimeout(() => setSlow(true), 300);
+    // The sheets on screen stay until the changed file's are read.
     const settle = (next: SheetParseResult) => {
-      if (!live) return;
-      setResult(next);
-      setActive(next.ok ? next.model.active : 0);
-      setSelection(null);
-      setComposing(false);
+      if (live) show.current(next);
     };
     if (!sheetsOn()) settle({ ok: false, reason: 'no-reader' });
     else {
@@ -524,7 +568,7 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     };
   }, [data]);
 
-  const sheets = useMemo(() => (result?.ok ? result.model.sheets.map(indexSheet) : []), [result]);
+  const sheets = useMemo(() => (result?.ok ? indexedSheets(result.model) : []), [result]);
   const sheet = sheets[active] ?? sheets[0];
 
   // The sheet comments, numbered in the annotations' order.
@@ -604,23 +648,24 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     return () => observer.disconnect();
   }, [measure, sheet]);
 
-  // The box belongs to the cells it was opened on: never drawn on, or read from, another sheet.
-  const composing = writing && selection?.sheet === active;
   /** The selection's mark: what the comment box is placed by. */
   const [selectionEl, setSelectionEl] = useState<HTMLDivElement | null>(null);
+  /** The bar over the grid: what the box is placed by when no mark is drawn. */
+  const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const dragging = useRef(false);
   const canComment = !readOnly && onAddAnnotation !== undefined;
 
   // With nothing picked yet, the sheet's first cell is, as in Excel.
-  const range = useMemo(() => {
-    if (sheet === undefined) return null;
+  const rangeOf = (on: IndexedSheet, index: number, at: Selection | null): SheetRange => {
     const first = { r: 1, c: 1 };
-    while (first.r < sheet.rows && sheet.rowAxis.hidden(first.r)) first.r += 1;
-    while (first.c < sheet.cols && sheet.colAxis.hidden(first.c)) first.c += 1;
-    const { a, b } = selection?.sheet === active ? selection : { a: first, b: first };
+    while (first.r < on.rows && on.rowAxis.hidden(first.r)) first.r += 1;
+    while (first.c < on.cols && on.colAxis.hidden(first.c)) first.c += 1;
+    const { a, b } = at?.sheet === index ? at : { a: first, b: first };
     const raw = { top: Math.min(a.r, b.r), left: Math.min(a.c, b.c), bottom: Math.max(a.r, b.r), right: Math.max(a.c, b.c) };
-    return coverMerges(raw, sheet.data.merges);
-  }, [active, selection, sheet]);
+    return coverMerges(raw, on.data.merges);
+  };
+  // A box whose cells are gone marks none.
+  const range = useMemo(() => (sheet === undefined || box?.lost ? null : rangeOf(sheet, active, selection)), [active, box?.lost, selection, sheet]);
 
   const cellFrom = (target: EventTarget | null): { r: number; c: number } | null => {
     const el = (target as Element | null)?.closest?.('[data-sheet-r]');
@@ -636,98 +681,204 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     if (at === null) return;
     event.preventDefault();
     dragging.current = true;
-    setComposing(false);
-    setSelection({ sheet: active, a: at, b: at });
+    setBox(null);
+    pick({ sheet: active, a: at, b: at });
   };
   const onMouseOver = (event: MouseEvent) => {
     if (!dragging.current) return;
     const at = cellFrom(event.target);
-    if (at !== null) setSelection((s) => (s === null ? s : { ...s, b: at }));
+    if (at !== null && picked.current !== null) pick({ ...picked.current, b: at });
   };
   useEffect(() => {
     const up = () => {
       if (!dragging.current) return;
       dragging.current = false;
-      if (canComment) setComposing(true);
+      if (canComment) openPicked.current();
     };
     document.addEventListener('mouseup', up);
     return () => document.removeEventListener('mouseup', up);
   }, [canComment]);
 
-  const cancel = useCallback(() => setComposing(false), []);
+  const cancel = useCallback(() => setBox(null), []);
 
   /** Where the box's unsent words on what `anchor` names are kept. */
   const draftKeyOf = useCallback((anchor: SheetAnchor) => `sheet:${draftScope}:${JSON.stringify(anchor)}`, [draftScope]);
 
-  /** The comment on `range` of `on`, as the box adds it. */
-  const commentOn = (on: IndexedSheet, at: SheetRange, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => {
-    const { anchor, originalText } = anchorFor(on, at);
-    return {
-      id: newAnnotationId(),
-      blockId: SHEET_BLOCK_ID,
-      startOffset: 0,
-      endOffset: 0,
-      type: AnnotationType.COMMENT,
-      text,
-      originalText,
-      createdA: Date.now(),
-      sheetAnchor: anchor,
-      ...(images && images.length > 0 ? { images } : {}),
-      ...(mentions && mentions.length > 0 ? { mentions } : {}),
-    };
+  /** Where the cells `anchor` names are now; null when they are gone, or a merge takes in more. */
+  const placeOf = (anchor: SheetAnchor, on: readonly IndexedSheet[]): { index: number; range: SheetRange } | null => {
+    const index = on.findIndex((s) => s.data.name === anchor.sheet);
+    const at = index === -1 ? null : locateSheetAnchor(anchor, on.map((s) => s.target));
+    return at !== null && formatRange(coverMerges(at, on[index]!.data.merges)) === formatRange(at) ? { index, range: at } : null;
+  };
+  /** The words waiting under `from`, now under what they are on at their new place. */
+  const moveWords = (from: string, anchor: SheetAnchor): string => {
+    const to = draftKeyOf(anchor);
+    const words = commentBoxDrafts.get(from);
+    if (from === to || words === undefined || hasCommentDraft(to)) return hasCommentDraft(from) ? from : to;
+    commentBoxDrafts.set(to, words);
+    commentBoxDrafts.delete(from);
+    return to;
+  };
+  const boxId = useRef(0);
+  const shelved = () => sheetDrafts.list(draftScope, hasCommentDraft);
+
+  /** Select `at` and bring it into view; `near`: only when it is out of it. */
+  const goTo = (on: readonly IndexedSheet[], at: { index: number; range: SheetRange }, near = false) => {
+    const { rowAxis, colAxis } = on[at.index]!;
+    const { top, left, bottom, right } = at.range;
+    const to = { top: rowAxis.start(Math.max(1, top - 3)), left: colAxis.start(Math.max(1, left - 2)) };
+    const el = scrollerRef.current;
+    const same = latest.current.sheets === on && latest.current.active === at.index;
+    if (near && el !== null) {
+      const view = { top: el.scrollTop * scaleOf(el), left: el.scrollLeft };
+      const inView = rowAxis.start(top) >= view.top && rowAxis.start(bottom + 1) <= view.top + el.clientHeight && colAxis.start(left) >= view.left && colAxis.start(right + 1) <= view.left + el.clientWidth;
+      pendingScroll.current = inView ? view : to;
+    } else if (!same) pendingScroll.current = to;
+    else if (el !== null) {
+      scrollGridTo(el, to);
+      measure();
+    }
+    setActive(at.index);
+    pick({ sheet: at.index, a: { r: top, c: left }, b: { r: bottom, c: right } });
   };
 
+  /** Open the box of a comment being written on `draft`: on its cells where they are now, else on none, saying so. */
+  const openOn = (draft: ShelvedSheetDraft) => {
+    const on = latest.current.sheets;
+    const at = placeOf(draft.anchor, on);
+    if (at === null) {
+      setBox({ ...draft, id: (boxId.current += 1), lost: true });
+      return;
+    }
+    goTo(on, at);
+    const now = anchorFor(on[at.index]!, at.range);
+    setBox({ ...now, draftKey: moveWords(draft.draftKey, now.anchor), id: (boxId.current += 1), lost: false });
+  };
+
+  /** The box on the cells picked: words waiting for them are its own, also when they were written at another address. */
+  const openPicked = useRef(() => {});
+  openPicked.current = () => {
+    const { sheets: on, active: index, box: open } = latest.current;
+    const at = on[index];
+    if (at === undefined) return;
+    const fresh = anchorFor(at, rangeOf(at, index, picked.current));
+    const here = (draft: ShelvedSheetDraft) => {
+      const place = placeOf(draft.anchor, on);
+      return place !== null && place.index === index && formatRange(place.range) === fresh.anchor.range;
+    };
+    const waiting = open !== null && !open.lost && here(open) ? open : shelved().reverse().find(here);
+    setBox({ ...fresh, draftKey: moveWords(waiting?.draftKey ?? draftKeyOf(fresh.anchor), fresh.anchor), id: (boxId.current += 1), lost: false });
+  };
+
+  // The file as it is now. Changed while open: the same sheet and place stay on screen, and a comment being written
+  // goes with its cells.
+  show.current = (next) => {
+    const was = latest.current;
+    if (!next.ok) {
+      if (was.box !== null) setFailed(next);
+      else setResult(next);
+      return;
+    }
+    setFailed(null);
+    setResult(next);
+    const names = next.model.sheets.map((s) => s.name);
+    const kept = was.sheet === undefined ? -1 : names.indexOf(was.sheet.data.name);
+    const index = kept === -1 ? next.model.active : kept;
+    setActive(index);
+    const el = scrollerRef.current;
+    if (kept !== -1 && el !== null) pendingScroll.current = { top: el.scrollTop * scaleOf(el), left: el.scrollLeft };
+    const at = picked.current;
+    pick(kept !== -1 && at?.sheet === was.active ? { ...at, sheet: index } : null);
+    if (was.box === null) return;
+    const on = indexedSheets(next.model);
+    const place = placeOf(was.box.anchor, on);
+    if (place === null) return setBox({ ...was.box, lost: true });
+    goTo(on, place, place.index === index);
+    const now = anchorFor(on[place.index]!, place.range);
+    setBox({ ...now, draftKey: moveWords(was.box.draftKey, now.anchor), id: was.box.id, lost: false });
+  };
+
+  /** The comment the box adds. */
+  const commentOn = ({ anchor, originalText }: ShelvedSheetDraft, text: string, images?: ImageAttachment[], mentions?: readonly string[]): Annotation => ({
+    id: newAnnotationId(),
+    blockId: SHEET_BLOCK_ID,
+    startOffset: 0,
+    endOffset: 0,
+    type: AnnotationType.COMMENT,
+    text,
+    originalText,
+    createdA: Date.now(),
+    sheetAnchor: anchor,
+    ...(images && images.length > 0 ? { images } : {}),
+    ...(mentions && mentions.length > 0 ? { mentions } : {}),
+  });
+
   const submit = (text: string, images?: ImageAttachment[], mentions?: readonly string[]) => {
-    if (sheet === undefined || range === null || onAddAnnotation === undefined) return;
+    if (box === null || onAddAnnotation === undefined) return;
     const words = text.trim();
     if (words === '' && (images?.length ?? 0) === 0) return;
-    setComposing(false);
-    const comment = commentOn(sheet, range, words, images, mentions);
+    setBox(null);
+    const comment = commentOn(box, words, images, mentions);
     // Not saved (the host said why): the words go back in the box, open again on the same cells unless another is.
     void Promise.resolve(onAddAnnotation(comment)).then((saved) => {
-      if (saved === false && !reopen.current({ ...comment, text })) restoreCommentDraft(draftKeyOf(comment.sheetAnchor!), text, images ?? []);
+      if (saved === false) reopen.current({ ...comment, text });
     });
   };
 
   // What a host keeping a file's unsent comments asks: the comment being written, and to open a kept one again.
-  const latest = useRef({ sheet, range, composing, sheets, active });
-  latest.current = { sheet, range, composing, sheets, active };
-  const reopen = useRef<SheetViewerHandle['reopenComment']>(() => false);
-  reopen.current = (annotation, onMissing) => {
-    const now = latest.current;
-    if (now.sheets.length === 0) return false;
+  const latest = useRef({ sheet, box, sheets, active });
+  latest.current = { sheet, box, sheets, active };
+  const reopen = useRef<SheetViewerHandle['reopenComment']>(() => 'not-drawn');
+  reopen.current = (annotation) => {
     const anchor = parseSheetAnchor(annotation.sheetAnchor);
-    const index = anchor === null || !sheetAnchorRestores(anchor, now.sheets.map((s) => s.target)) ? -1 : now.sheets.findIndex((s) => s.data.name === anchor.sheet);
-    const at = now.sheets[index];
-    const cells = anchor === null || at === undefined ? null : coverMerges(rangeBounds(anchor.range)!, at.data.merges);
-    // Never under another value or on more cells than it was written on.
-    if (anchor === null || at === undefined || cells === null || formatRange(cells) !== anchor.range || now.composing || dragging.current) {
-      onMissing?.();
-      return false;
+    if (latest.current.sheets.length === 0 || anchor === null) return 'not-drawn';
+    const draft = { draftKey: draftKeyOf(anchor), anchor, originalText: annotation.originalText };
+    restoreCommentDraft(draft.draftKey, annotation.text ?? '', annotation.images ?? []);
+    if (latest.current.box !== null || dragging.current) {
+      sheetDrafts.put(draftScope, draft);
+      tellUnsent.current();
+      return 'kept';
     }
-    restoreCommentDraft(draftKeyOf(anchorFor(at, cells).anchor), annotation.text ?? '', annotation.images ?? []);
-    const to = { top: at.rowAxis.start(Math.max(1, cells.top - 3)), left: at.colAxis.start(Math.max(1, cells.left - 2)) };
-    if (index !== now.active) {
-      pendingScroll.current = to;
-      setActive(index);
-    } else if (scrollerRef.current !== null) {
-      scrollGridTo(scrollerRef.current, to);
-      measure();
-    }
-    setSelection({ sheet: index, a: { r: cells.top, c: cells.left }, b: { r: cells.bottom, c: cells.right } });
-    setComposing(true);
-    return true;
+    openOn(draft);
+    return 'opened';
   };
+
+  // A box closed with words in it: they wait for its cells, wherever those go.
+  useEffect(() => {
+    if (box === null) return;
+    return () => {
+      if (hasCommentDraft(box.draftKey)) sheetDrafts.put(draftScope, box);
+    };
+  }, [box, draftScope]);
+  const onUnsentRef = useRef(onUnsent);
+  onUnsentRef.current = onUnsent;
+  const tellUnsent = useRef(() => {});
+  tellUnsent.current = () => {
+    const open = latest.current.box?.draftKey;
+    const lost = shelved().filter((draft) => draft.draftKey !== open && placeOf(draft.anchor, latest.current.sheets) === null);
+    onUnsentRef.current?.(lost.map(({ draftKey, originalText }) => ({ key: draftKey, on: originalText, text: '', images: [], ...commentBoxDrafts.get(draftKey) })));
+  };
+  useEffect(() => {
+    if (sheets.length > 0) tellUnsent.current();
+  }, [box, sheets]);
+  useEffect(() => () => onUnsentRef.current?.([]), []);
+
   useImperativeHandle(
     ref,
     () => ({
-      peekComment: () => {
-        const now = latest.current;
-        return now.composing && now.sheet !== undefined && now.range !== null ? commentOn(now.sheet, now.range, '') : null;
+      peekComment: () => (latest.current.box === null ? null : commentOn(latest.current.box, '')),
+      reopenComment: (annotation) => reopen.current(annotation),
+      finishUnsent: (key) => {
+        const draft = sheetDrafts.list(draftScope, hasCommentDraft).find((one) => one.draftKey === key);
+        if (draft !== undefined) openOn(draft);
       },
-      reopenComment: (annotation, onMissing) => reopen.current(annotation, onMissing),
+      discardUnsent: (key) => {
+        commentBoxDrafts.delete(key);
+        tellUnsent.current();
+      },
     }),
-    [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draftScope],
   );
 
   // The workbook drawn: the host may open a kept comment on it.
@@ -747,7 +898,7 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     lastSelected.current = selectedAnnotationId;
     if (picked) toShow.current = selectedAnnotationId;
     if (toShow.current === null) return;
-    if (!picked && (latest.current.composing || dragging.current)) {
+    if (!picked && (latest.current.box !== null || dragging.current)) {
       toShow.current = null;
       return;
     }
@@ -765,8 +916,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
       // for a tab: its words wait on their cells.
       pendingScroll.current = to;
       setActive(index);
-      setSelection(null);
-      setComposing(false);
+      pick(null);
+      setBox(null);
     } else if (to !== null && el !== null) {
       scrollGridTo(el, to);
       measure();
@@ -787,8 +938,6 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     );
   }
 
-  /** What the open box is on. */
-  const written = composing && range !== null ? anchorFor(sheet, range) : null;
   const { rowAxis, colAxis } = sheet;
   const { firstRow, lastRow, firstCol, lastCol, freezeRows, freezeCols, origin } = drawn;
   const book = result.model;
@@ -868,8 +1017,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   };
 
   return (
-    <div className={cn('flex h-full min-h-[240px] w-full min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background', className)} data-sheet-viewer="" data-sheet-composing={composing ? '' : undefined}>
-      <div className="flex min-h-8 items-center gap-2 border-b border-border px-2 text-xs">
+    <div className={cn('flex h-full min-h-[240px] w-full min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background', className)} data-sheet-viewer="" data-sheet-composing={box !== null ? '' : undefined}>
+      <div ref={setBarEl} className="flex min-h-8 items-center gap-2 border-b border-border px-2 text-xs">
         <span className="min-w-[4rem] font-mono text-muted-foreground">{range !== null ? formatRange(range) : ''}</span>
         <span className="min-w-0 flex-1 truncate font-mono" title={focusText || undefined} data-sheet-formula-bar="">
           {focusText}
@@ -912,15 +1061,16 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
           </div>
         </div>
         {/* A phone's comment box covers the foot of the sheet: room for its last rows to scroll clear of it. */}
-        {composing && hasPrimaryCoarsePointer() && <div aria-hidden="true" style={{ height: '60vh' }} data-sheet-foot-room="" />}
+        {box !== null && hasPrimaryCoarsePointer() && <div aria-hidden="true" style={{ height: '60vh' }} data-sheet-foot-room="" />}
       </div>
-      {written !== null && selectionEl !== null && (
+      {box !== null && barEl !== null && (
         <CommentPopover
-          key={draftKeyOf(written.anchor)}
-          anchorEl={selectionEl}
-          contextText={written.originalText}
+          key={box.id}
+          anchorEl={(box.lost ? null : selectionEl) ?? barEl}
+          contextText={box.originalText}
+          before={box.lost ? <div className="px-4 pt-1 text-xs text-muted-foreground" data-sheet-box-lost="">No longer in the file as it was.</div> : undefined}
           isGlobal={false}
-          draftKey={draftKeyOf(written.anchor)}
+          draftKey={box.draftKey}
           onSubmit={submit}
           onClose={cancel}
           within={scrollerRef.current}
@@ -945,8 +1095,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
               )}
               onClick={() => {
                 setActive(index);
-                setSelection(null);
-                setComposing(false);
+                pick(null);
+                setBox(null);
               }}
             >
               {s.data.name}

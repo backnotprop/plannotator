@@ -2,6 +2,7 @@
  * A sheet's cells as flat arrays. An object per cell froze the page while a big sheet was copied over from the worker
  * (a 100,000-row sheet is a million cells); arrays change hands without a copy, and a cell is made when it is drawn.
  */
+import { sheetFingerprint } from '@plannotator/core/sheet-anchor';
 import type { SheetCell } from './sheetModel';
 
 export interface SheetCells {
@@ -85,6 +86,22 @@ const stringAt = (cells: SheetCells, index: number): string => (index === 0 ? ''
 export function cellText(cells: SheetCells, r: number, c: number): string {
   const i = find(cells, r, c);
   return i === -1 ? '' : stringAt(cells, cells.plain[i]! || cells.text[i]!);
+}
+
+/** The cells whose text (`cellText`) has this fingerprint. */
+export function cellsShowing(cells: SheetCells, fingerprint: string): { row: number; col: number }[] {
+  const wanted = new Set<number>();
+  for (let i = 1; i < cells.ends.length; i += 1) {
+    if (cells.pool.startsWith(fingerprint, cells.ends[i - 1]!) && sheetFingerprint(stringAt(cells, i)) === fingerprint) wanted.add(i);
+  }
+  const out: { row: number; col: number }[] = [];
+  if (wanted.size === 0) return out;
+  for (let i = 0; i < cells.keys.length; i += 1) {
+    if (!wanted.has(cells.plain[i]! || cells.text[i]!)) continue;
+    const key = cells.keys[i]!;
+    out.push({ row: Math.floor(key / 16_384) + 1, col: (key % 16_384) + 1 });
+  }
+  return out;
 }
 
 /** Whether nothing is written in the cell (a formula with no saved result is written). */

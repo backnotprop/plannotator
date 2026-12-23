@@ -4,7 +4,7 @@
  * use (lazyParts.tsx); the bytes and the refusal sentence are sheetRead.ts's.
  */
 import { forwardRef, useEffect } from 'react';
-import { SheetViewer, type SheetViewerHandle } from '@plannotator/ui/components/sheet/SheetViewer';
+import { SheetViewer, type SheetViewerHandle, type UnsentSheetComment } from '@plannotator/ui/components/sheet/SheetViewer';
 import type { SheetFallbackReason } from '@plannotator/ui/components/sheet/sheetModel';
 import type { AnnotationRestoreReport } from '@plannotator/ui/hooks/useAnnotationHighlighter';
 import type { Annotation } from '@plannotator/ui/types';
@@ -35,6 +35,7 @@ const SheetAttachmentView = forwardRef<SheetViewerHandle, {
   allowImages?: boolean;
   draftScope: string;
   onReady?: () => void;
+  onUnsent?: (unsent: readonly UnsentSheetComment[]) => void;
 }>(function SheetAttachmentView(props, ref) {
   return (
     <div ref={markSheetView} className="ib-docscroll ib-sheetview" data-sheet-view="">
@@ -52,6 +53,7 @@ const SheetAttachmentView = forwardRef<SheetViewerHandle, {
         allowImages={props.allowImages}
         draftScope={props.draftScope}
         onReady={props.onReady}
+        onUnsent={props.onUnsent}
       />
     </div>
   );

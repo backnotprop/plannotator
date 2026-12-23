@@ -35,18 +35,16 @@ export interface SheetAttachment {
 
 /**
  * Read a spreadsheet's bytes from `url` (null: not a spreadsheet), whatever its size; with no reader registered
- * nothing is fetched. A failed read is `onError`'s. `onReread`: the open file changed on disk, and its sheets are about
- * to be drawn again.
+ * nothing is fetched. A failed read is `onError`'s. The open file changed on disk: its bytes stay until the new ones are in.
  */
-export function useSheetAttachment(url: string | null, attachment: Pick<InboxAttachmentState, 'current'>, onError: (message: string) => void, onReread: () => void): SheetAttachment {
+export function useSheetAttachment(url: string | null, attachment: Pick<InboxAttachmentState, 'current'>, onError: (message: string) => void): SheetAttachment {
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [refusal, setRefusal] = useState<SheetFallbackReason | null>(null);
   const drawnFrom = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    if (url !== null && drawnFrom.current === url) onReread();
+    if (drawnFrom.current !== url || refusal !== null) setBytes(null);
     drawnFrom.current = url;
-    setBytes(null);
     setRefusal(null);
     if (url === null) return;
     if (!sheetsOn()) return setRefusal('no-reader');

@@ -54,7 +54,7 @@ export interface SheetAnchor {
   readonly fingerprint: string;
   /**
    * The row's and the column's label at write time, for the reader: the top-left cell's, and for a range over
-   * several rows or columns its last row's (`lastRow`) and last column's (`lastCol`).
+   * several rows or columns its last row's (`lastRow`) and last column's (`lastCol`). '' on an empty cell: there was none.
    */
   readonly headers?: { readonly row?: string; readonly col?: string; readonly lastRow?: string; readonly lastCol?: string };
   /** The top-left cell's formula, as `=SUM(C2:C6)`. */
@@ -172,7 +172,7 @@ export function parseSheetAnchor(value: unknown): SheetAnchor | null {
       if (hr[key] === undefined) continue;
       const text = boundedText(hr[key], SHEET_HEADER_MAX);
       if (text === null) return null;
-      if (text !== '') kept[key] = text;
+      kept[key] = text;
     }
     if (Object.keys(kept).length > 0) headers = kept;
   }
@@ -278,37 +278,58 @@ export interface SheetAnchorTarget {
   readonly cols: number;
   /** The text the cell at (row, col), 1-based, shows, the same in every reader's language; '' when empty. */
   text(row: number, col: number): string;
+  /** The cells whose text has this fingerprint, for `locateSheetAnchor`. */
+  find?(fingerprint: string): Iterable<{ readonly row: number; readonly col: number }>;
 }
 
 const NUMERIC = /^[\s\-+(]*[$€£¥]?[\d.,\s]+%?\)?$/u;
 
-/** The label of the row (its first word cell left of `col`) or of the column (its first word cell above `row`). */
-function labelOf(sheet: SheetAnchorTarget, along: 'row' | 'col', row: number, col: number): string | undefined {
+/**
+ * The label of the row (its first word cell left of `col`) or of the column (its first word cell above `row`); with no
+ * word there, the first number (an ID, a year), unless `words` alone count.
+ */
+function labelOf(sheet: SheetAnchorTarget, along: 'row' | 'col', row: number, col: number, words = false): string | undefined {
   const end = along === 'row' ? col : row;
+  let number: string | undefined;
   for (let i = 1; i < end && i <= 1_000; i += 1) {
     const text = (along === 'row' ? sheet.text(row, i) : sheet.text(i, col)).trim();
-    if (text !== '' && !NUMERIC.test(text)) return cutSheetText(text, SHEET_HEADER_MAX);
+    if (text === '') continue;
+    if (!NUMERIC.test(text)) return cutSheetText(text, SHEET_HEADER_MAX);
+    number ??= text;
   }
-  return undefined;
+  return words || number === undefined ? undefined : cutSheetText(number, SHEET_HEADER_MAX);
 }
 
-/** The labels an anchor on `range` stores: its first row's and column's, and the last ones' where it spans several. */
+function labelAt(sheet: SheetAnchorTarget, range: SheetRange, key: (typeof HEADER_KEYS)[number], words = false): string | undefined {
+  switch (key) {
+    case 'row':
+      return labelOf(sheet, 'row', range.top, range.left, words);
+    case 'col':
+      return labelOf(sheet, 'col', range.top, range.left, words);
+    case 'lastRow':
+      return range.bottom > range.top ? labelOf(sheet, 'row', range.bottom, range.left, words) : undefined;
+    case 'lastCol':
+      return range.right > range.left ? labelOf(sheet, 'col', range.top, range.right, words) : undefined;
+  }
+}
+
+/**
+ * The labels an anchor on `range` stores: its first row's and column's, and the last ones' where it spans several. An
+ * empty cell is known by them alone, so for it a missing row or column label is stored too, as ''.
+ */
 export function sheetRangeLabels(sheet: SheetAnchorTarget, range: SheetRange): NonNullable<SheetAnchor['headers']> {
-  const labels = {
-    row: labelOf(sheet, 'row', range.top, range.left),
-    col: labelOf(sheet, 'col', range.top, range.left),
-    lastRow: range.bottom > range.top ? labelOf(sheet, 'row', range.bottom, range.left) : undefined,
-    lastCol: range.right > range.left ? labelOf(sheet, 'col', range.top, range.right) : undefined,
-  };
-  return Object.fromEntries(Object.entries(labels).filter(([, text]) => text !== undefined));
+  const empty = sheet.text(range.top, range.left) === '';
+  const labels = HEADER_KEYS.map((key) => [key, labelAt(sheet, range, key) ?? (empty && (key === 'row' || key === 'col') ? '' : undefined)] as const);
+  return Object.fromEntries(labels.filter(([, text]) => text !== undefined));
 }
 
 /**
  * Whether the anchor lands on this workbook: a sheet with its name exists,
  * the range is inside that sheet, the top-left cell shows the fingerprint,
  * and every label stored is still there. An empty cell has only its labels
- * to be known by, so one it did not have counts too. Otherwise the comment
- * is unanchored.
+ * to be known by, so one it did not have counts too (a word, where the anchor
+ * does not say: it was stored before a number could be a label). Otherwise
+ * the comment is unanchored.
  */
 export function sheetAnchorRestores(anchor: SheetAnchor, sheets: readonly SheetAnchorTarget[]): boolean {
   const sheet = sheets.find((s) => s.name === anchor.sheet);
@@ -316,6 +337,37 @@ export function sheetAnchorRestores(anchor: SheetAnchor, sheets: readonly SheetA
   const bounds = rangeBounds(anchor.range);
   if (bounds === null || bounds.bottom > sheet.rows || bounds.right > sheet.cols) return false;
   if (sheetFingerprint(sheet.text(bounds.top, bounds.left)) !== anchor.fingerprint) return false;
-  const labels = sheetRangeLabels(sheet, bounds);
-  return HEADER_KEYS.every((key) => (anchor.headers?.[key] === undefined && anchor.fingerprint !== '') || anchor.headers?.[key] === labels[key]);
+  return HEADER_KEYS.every((key) => {
+    const stored = anchor.headers?.[key];
+    if (stored !== undefined) return stored === (labelAt(sheet, bounds, key) ?? '');
+    return anchor.fingerprint !== '' || labelAt(sheet, bounds, key, true) === undefined;
+  });
+}
+
+/**
+ * Where what the anchor names is now, for words not sent yet: its own range while it restores there, else the one other
+ * place on that sheet with the same text and the same labels. Null when there is none, or more than one.
+ */
+export function locateSheetAnchor(anchor: SheetAnchor, sheets: readonly SheetAnchorTarget[]): SheetRange | null {
+  const was = rangeBounds(anchor.range);
+  if (was === null) return null;
+  if (sheetAnchorRestores(anchor, sheets)) return was;
+  const sheet = sheets.find((s) => s.name === anchor.sheet);
+  if (sheet?.find === undefined) return null;
+  const { row, col } = anchor.headers ?? {};
+  let places: Iterable<{ row: number; col: number }> = [];
+  if (anchor.fingerprint !== '') places = sheet.find(anchor.fingerprint);
+  else if (row && col) {
+    const cols = [...new Set(Array.from(sheet.find(col), (at) => at.col))];
+    places = [...new Set(Array.from(sheet.find(row), (at) => at.row))].flatMap((r) => cols.map((c) => ({ row: r, col: c })));
+  }
+  let found: SheetRange | null = null;
+  for (const at of places) {
+    const range = { top: at.row, left: at.col, bottom: at.row + was.bottom - was.top, right: at.col + was.right - was.left };
+    if (range.bottom > sheet.rows || range.right > sheet.cols || sheetFingerprint(sheet.text(at.row, at.col)) !== anchor.fingerprint) continue;
+    if (!HEADER_KEYS.every((key) => (anchor.headers?.[key] ?? '') === (labelAt(sheet, range, key) ?? ''))) continue;
+    if (found !== null) return null;
+    found = range;
+  }
+  return found;
 }

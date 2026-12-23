@@ -201,17 +201,16 @@ describe.if(hasDom)('SheetViewer', () => {
     const kept = added.pop()!;
     expect(popover()).toBeNull();
     // ... and, the file open again, the box opens on the same cells with them.
-    let missing = 0;
     await act(async () => {
-      expect(ref.current!.reopenComment(kept, () => (missing += 1))).toBe(true);
+      expect(ref.current!.reopenComment(kept)).toBe('opened');
     });
     expect(field().value).toBe('Check these two');
     expect(popover()!.textContent).toContain('Revenue!C2:C3');
-    // A kept comment whose sheet is gone is missing.
+    // Another kept one never takes the box from under it: it waits.
     await act(async () => {
-      expect(ref.current!.reopenComment({ ...kept, sheetAnchor: { ...kept.sheetAnchor!, sheet: 'Gone' } }, () => (missing += 1))).toBe(false);
+      expect(ref.current!.reopenComment({ ...kept, text: 'Another', sheetAnchor: { ...kept.sheetAnchor!, sheet: 'Gone' } })).toBe('kept');
     });
-    expect(missing).toBe(1);
+    expect(field().value).toBe('Check these two');
   });
 
   test('a drag selects the range it covers', async () => {
