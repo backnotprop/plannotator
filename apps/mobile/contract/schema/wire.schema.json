@@ -6168,6 +6168,10 @@
         "seq": {
           "type": "integer"
         },
+        "approval_waits": {
+          "type": "boolean",
+          "const": true
+        },
         "sent_annotations": {
           "type": "number"
         },

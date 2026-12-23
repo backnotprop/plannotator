@@ -2774,6 +2774,8 @@ export interface InboxMessageWire extends InboxMessage {
    * the window records the next look. Absent from an older Inbox.
    */
   seq?: number;
+  /** A file of it waits for the person's approval, on `GET /api/inbox/threads/:id` only: it never opens folded. Absent from an older Inbox. */
+  approval_waits?: true;
   /**
    * On a person's reply, on `GET /api/inbox/threads/:id` only: how many of
    * the person's annotations (on attached files or a guided review's diffs)
