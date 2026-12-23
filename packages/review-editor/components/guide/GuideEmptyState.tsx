@@ -84,6 +84,8 @@ export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, 
     setGuidePiModel,
     setGuidePiThinking,
     setGuideCopilotModel,
+    setGuideAntigravityModel,
+    setGuideAntigravityEffort,
   } = launch.settings;
 
   const [launching, setLaunching] = useState(false);
@@ -256,10 +258,14 @@ export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, 
     opencodeOptions,
     piOptions,
     copilotOptions,
+    antigravityOptions,
+    antigravityEffortOptions,
     effectiveCursorModel,
     effectiveOpencodeModel,
     effectivePiModel,
     effectiveCopilotModel,
+    effectiveAntigravityModel,
+    effectiveAntigravityEffort,
   } = launch;
 
   const { catalogs } = launch;
@@ -281,7 +287,9 @@ export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, 
             ? { value: effectiveOpencodeModel, options: opencodeOptions, onChange: setGuideOpencodeModel }
             : engine === 'copilot'
               ? { value: effectiveCopilotModel, options: copilotOptions, onChange: setGuideCopilotModel }
-              : { value: effectivePiModel, options: piOptions, onChange: setGuidePiModel };
+              : engine === 'antigravity'
+                ? { value: effectiveAntigravityModel, options: antigravityOptions, onChange: setGuideAntigravityModel }
+                : { value: effectivePiModel, options: piOptions, onChange: setGuidePiModel };
 
   const canLaunch = launch.canLaunch && !launching;
 
@@ -433,7 +441,7 @@ export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, 
 
       {!guideAvailable || availableEngines.length === 0 ? (
         <p className="mt-8 text-xs text-muted-foreground/70">
-          Guided review needs an agent CLI (Claude, Codex, Cursor, OpenCode, Pi, or Copilot) available on this machine.
+          Guided review needs an agent CLI (Claude, Codex, Cursor, OpenCode, Pi, Copilot, or Antigravity) available on this machine.
         </p>
       ) : (
         <>
@@ -457,6 +465,9 @@ export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, 
               )}
               {engine === 'pi' && (
                 <InlinePicker label="Thinking" value={guidePiThinking} options={PI_THINKING} onChange={setGuidePiThinking} />
+              )}
+              {engine === 'antigravity' && antigravityEffortOptions.length > 0 && (
+                <InlinePicker label="Effort" value={effectiveAntigravityEffort} options={antigravityEffortOptions} onChange={setGuideAntigravityEffort} />
               )}
             </div>
             {(engine === 'claude' || engine === 'codex') && catalogs[engine].settled && (

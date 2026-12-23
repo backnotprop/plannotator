@@ -24,9 +24,6 @@ export const PI_THINKING: LaunchChoice[] = PI_THINKING_LEVELS
 
 export const ENGINE_ORDER: ReviewEngine[] = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'copilot', 'antigravity'];
 
-/** Engines that run code reviews but never a Guided Review. */
-const REVIEW_ONLY_ENGINES: ReadonlySet<ReviewEngine> = new Set(['antigravity']);
-
 type MarkerEngine = 'cursor' | 'opencode' | 'pi' | 'copilot' | 'antigravity';
 const MARKER_FALLBACK: Record<MarkerEngine, LaunchChoice[]> = {
   cursor: [{ value: 'auto', label: 'Auto' }],
@@ -119,13 +116,13 @@ export function useLaunchConfig(
     [capabilities],
   );
   const engines = useMemo(() => ENGINE_ORDER.filter(providerOn), [providerOn]);
-  const guideEngines = useMemo(() => engines.filter((e) => !REVIEW_ONLY_ENGINES.has(e)), [engines]);
   const pick = (saved: ReviewEngine, from: ReviewEngine[]) => (from.includes(saved) ? saved : (from[0] ?? saved));
   const reviewEngine = pick(s.reviewEngine, engines);
-  const guideEngine = pick(s.guideEngine, guideEngines);
+  const guideEngine = pick(s.guideEngine, engines);
 
   // An engine whose lists come from its own session (Antigravity) is asked only once picked here.
-  const listed = useEngineChoices(capabilities, reviewEngine);
+  const listedReview = useEngineChoices(capabilities, reviewEngine);
+  const listed = useEngineChoices(listedReview, guideEngine);
 
   const loadCatalog = catalogs.load;
   useEffect(() => loadCatalog(reviewEngine), [loadCatalog, reviewEngine]);
@@ -156,7 +153,7 @@ export function useLaunchConfig(
     const engine = guide ? guideEngine : reviewEngine;
     const engineName = GUIDE_ENGINE_LABEL[engine] ?? engine;
     const setEngine = guide ? s.setGuideEngine : s.setReviewEngine;
-    const sideEngines = guide ? guideEngines : engines;
+    const sideEngines = engines;
     const available = sideEngines.length > 0 && (!guide || (providerOn('guide') && guideLaunchable));
     const base = { kind, available, engines: sideEngines, engine, setEngine };
 
@@ -212,13 +209,13 @@ export function useLaunchConfig(
       opencode: guide ? s.setGuideOpencodeModel : s.setOpencodeModel,
       pi: guide ? s.setGuidePiModel : s.setPiModel,
       copilot: guide ? s.setGuideCopilotModel : s.setCopilotModel,
-      antigravity: s.setAntigravityModel,
+      antigravity: guide ? s.setGuideAntigravityModel : s.setAntigravityModel,
     }[marker];
     const agy = marker === 'antigravity';
     const agyEfforts = agy ? antigravityEffortChoices(listed) : [];
-    const agyEffort = markerModelInUse(s.antigravityEffort, agyEfforts);
+    const agyEffort = markerModelInUse(guide ? s.guideAntigravityEffort : s.antigravityEffort, agyEfforts);
     const thinking = agy ? agyEffort : guide ? s.guidePiThinking : s.piThinking;
-    const setThinking = agy ? s.setAntigravityEffort : guide ? s.setGuidePiThinking : s.setPiThinking;
+    const setThinking = agy ? (guide ? s.setGuideAntigravityEffort : s.setAntigravityEffort) : guide ? s.setGuidePiThinking : s.setPiThinking;
     const discovered = (listed?.providers.find((p) => p.id === marker)?.models ?? []).length > 0;
     const label = choices.find((c) => c.value === model)?.label ?? (model || 'Default');
     const sendModel = model && !(marker === 'cursor' && model.toLowerCase() === 'auto');

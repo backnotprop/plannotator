@@ -262,8 +262,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 		: Promise.all(Object.values(MARKER_ENGINES).map(async (engine) => {
 				const found = await markerBinary(engine).catch(() => null);
 				if (!found) return;
-				// An ACP engine (Antigravity) runs reviews only, never a Guided Review.
-				for (const c of capabilities) if (c.id === engine.id || (c.id === "guide" && !engine.acp)) c.available = true;
+				for (const c of capabilities) if (c.id === engine.id || c.id === "guide") c.available = true;
 			})).then(() => undefined);
 
 	const markerModelsCache = new Map<string, MarkerModel[]>();
