@@ -49,6 +49,15 @@ test('no agent has it: said only in In progress, and a send that failed or was n
   expect(state(mine, [], { why: 'The connection dropped.' })).toBe('unsent');
 });
 
+test('given on to one that never took it: the first agent, still at work, comes first', () => {
+  const unsent = { at: ago(1_000), to: { session: 'ses_b', host: 'codex', name: null }, thread_id: 'msg_2', why: null };
+  const back = card({ picked_up: true, unsent } as never);
+  expect(state(back, [group([agent()])])).toBe('working');
+  expect(state(back, [group([agent()])], { row: { section: 'waiting', latest_preview: 'Which month?' } as never })).toBe('needs');
+  expect(state(back, [group([])])).toBe('unsent');
+  expect(state(card({ column: 'todo', sent: null, unsent } as never), [group([agent()])])).toBe('unsent');
+});
+
 test('what the card’s own Inbox says of the pickup stands, over its thread’s row and in Todo as in In progress', () => {
   const row = { delivery: { state: 'delivered' }, run: 'working' } as never;
   expect(state(card({ picked_up: false }), [group([agent()])], { row })).toBe('waiting');

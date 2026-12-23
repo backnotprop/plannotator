@@ -80,7 +80,9 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   const { give, rowOf } = facts;
   if (give) return give.why === null ? { kind: 'giving' } : { kind: 'unsent', why: give.why };
   if (card.route) return facts.now - Date.parse(card.route.at) < GIVE_LOST_MS ? { kind: 'giving' } : { kind: 'unsent', why: null };
-  if (card.unsent) return { kind: 'unsent', why: card.unsent.why };
+  // Given on to one that never took it, a card is still its first agent's: what that one says comes first.
+  const unsent = card.unsent ? ({ kind: 'unsent', why: card.unsent.why } as const) : null;
+  if (unsent && !card.sent) return unsent;
   if (!INBOX_CARD_LIVE_COLUMNS.includes(card.column)) return null;
   if (isInboxCardPersonColumn(card.column)) return card.you ? { kind: 'needs', text: card.you, thread: null } : null;
   const asks = waitingThread(card, rowOf);
@@ -89,7 +91,7 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   if (!cardHolder(card)) return { kind: 'none' };
   const agent = facts.agents.of(card);
   if (!pickedUp(card, rowOf)) return { kind: 'waiting' };
-  if (agent === 'ended' && !facts.asleep) return card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null;
+  if (agent === 'ended' && !facts.asleep) return unsent ?? (card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null);
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
   return { kind: 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
 }

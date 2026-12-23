@@ -15316,7 +15316,7 @@ export class InboxStore {
    * one held (`instead`, its key), and a card sent already only from one that saw that send (`sent`) and after its
    * message was taken back: what the first agent has never goes to a second. `callOff`: as in `unsendCard`.
    */
-  setCardRoute(id: string, route: { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown; instead?: unknown } | null, by: InboxAuthor, callOff?: (message: InboxMessage) => void): InboxCard {
+  setCardRoute(id: string, route: { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown; picked_up?: unknown; instead?: unknown } | null, by: InboxAuthor, callOff?: (message: InboxMessage) => void): InboxCard {
     if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person gives a card to an agent.");
     let card = this.cardToWrite(id);
     if (route === null) {
@@ -15326,6 +15326,8 @@ export class InboxStore {
     }
     if (!isInboxCardGivable(card)) throw new InboxError("card_not_givable", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`);
     if (card.sent && route.sent !== card.sent.at) throw new InboxError("card_sent", "This card was given already.");
+    // The person gave it on because the window showed nobody had taken it (absent: an older window).
+    if (route.picked_up === false && this.cardPickedUp(card)) throw new InboxError("agent_has_it", "The agent already has this message.");
     // An Inbox that stopped between the message and the card's own line: the card was given by it.
     const written = card.route ? this.keyed(`card-start:${card.route.key}`).find((m) => !m.taken_back_at) : undefined;
     if (written && this.cardGiven({ id, key: card.route!.key }, written)) throw new InboxError("card_sent", "This card was given already.");
