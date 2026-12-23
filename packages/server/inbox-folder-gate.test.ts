@@ -84,3 +84,13 @@ test("a disk's yes runs out, and one that stopped answering is let go", async ()
   expect(await gate.ask(["/net-disk/app"], "call")).toBe(false);
   expect(probes[1]!.killed).toBe(true);
 });
+
+test("the real child opens a folder that is there, and refuses one that can't be read", async () => {
+  const { home, documents } = world();
+  const gate = createInboxFolderGate({ home, dataDir: join(home, "data"), platform: "darwin" });
+  expect(await gate.ask([join(documents, "app")], "call")).toBe(true);
+  expect(gate.closed(documents)).toBe(false);
+  const locked = join(home, "Downloads");
+  mkdirSync(locked, { mode: 0o000 });
+  expect(await gate.ask([locked], "call")).toBe(process.getuid?.() === 0);
+});
