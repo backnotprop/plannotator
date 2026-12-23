@@ -577,6 +577,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
       const passes = searchPasses(nextFilters);
       const request = { q: query, ...nextFilters, tags: searchTagIds(tagListRef.current, nextFilters.tags), current: currentProject, sort: nextSort, ...one };
       merged.current = null;
+      heldMerge.current = null;
       setPending(true);
       setError(false);
       if (passes === 'both') {
@@ -592,7 +593,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
               carry.current = option ? { key: optionKey(option), top: shown ? shown.getBoundingClientRect().top : null, height: listRef.current?.clientHeight ?? 0 } : null;
               setAnswered((current) => (current && current.key === key ? { ...current, model: keepingRow(model, option, current.model) } : current));
             };
-            if (pressing.current) heldMerge.current = apply;
+            // A held first answer takes this one in when it lands.
+            if (pressing.current) heldMerge.current ??= apply;
             else apply();
           })
           .catch(() => {});
@@ -600,20 +602,26 @@ export default function SearchPalette(props: SearchPaletteProps) {
       searchInbox({ ...request, machines: passes === 'merged' }, controller.signal)
         .then((local) => {
           if (seq !== requestSeq.current) return;
-          const model = !local.indexing && merged.current?.key === key ? merged.current.model : local;
-          if (model.indexing) {
+          if (local.indexing) {
             // Rows already shown stay, dimmed; with none, skeletons and the indexing line. Ask again.
-            setAnswered((current) => (current && hasRows(current.model) ? current : { key, q: query.trim(), model, filters: nextFilters, type: nextType, sort: nextSort }));
+            setAnswered((current) => (current && hasRows(current.model) ? current : { key, q: query.trim(), model: local, filters: nextFilters, type: nextType, sort: nextSort }));
             retryTimer.current = setTimeout(() => run(query, nextFilters, nextType), SEARCH_INDEXING_RETRY_MS);
             return;
           }
-          setPending(false);
-          setExpanded({});
-          setAnswered({ key, q: query.trim(), model, filters: nextFilters, type: nextType, sort: nextSort });
-          const said = nextType ? typeCountWords(model, query, nextType) : countWords(model, query, filtersSet(nextFilters));
-          // Found inside a filter: the count says so, as the line under the list does ("2 results in 2 groups. Searched only plannotator").
-          const only = said && query.trim() && filtersSet(nextFilters) && !said.startsWith('No ') ? scopeWords(nextFilters, projectNameRef.current, nextType, tagWords(nextFilters.tags, tagListRef.current)).join(', ') : '';
-          setLive(model.unanswered?.length && passes === 'merged' ? unansweredWords(model.unanswered, linkedRef.current) : only ? `${said}. Searched only ${only}` : said);
+          const settle = () => {
+            if (seq !== requestSeq.current) return;
+            const model = merged.current?.key === key ? merged.current.model : local;
+            setPending(false);
+            setExpanded({});
+            setAnswered({ key, q: query.trim(), model, filters: nextFilters, type: nextType, sort: nextSort });
+            const said = nextType ? typeCountWords(model, query, nextType) : countWords(model, query, filtersSet(nextFilters));
+            // Found inside a filter: the count says so, as the line under the list does ("2 results in 2 groups. Searched only plannotator").
+            const only = said && query.trim() && filtersSet(nextFilters) && !said.startsWith('No ') ? scopeWords(nextFilters, projectNameRef.current, nextType, tagWords(nextFilters.tags, tagListRef.current)).join(', ') : '';
+            setLive(model.unanswered?.length && passes === 'merged' ? unansweredWords(model.unanswered, linkedRef.current) : only ? `${said}. Searched only ${only}` : said);
+          };
+          // A press on a row finishes on the row it began on.
+          if (pressing.current) heldMerge.current = settle;
+          else settle();
         })
         .catch((cause) => {
           if (seq !== requestSeq.current || (cause instanceof DOMException && cause.name === 'AbortError')) return;

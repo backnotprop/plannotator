@@ -425,6 +425,28 @@ test.skipIf(!hasDom)('results on screen stay, dimmed, while a new search waits f
   await waitFor(() => !host!.querySelector('.ib-sp-list')!.hasAttribute('data-dim'));
 });
 
+test.skipIf(!hasDom)('an answer landing while a row is pressed waits, and the press opens the row it began on', async () => {
+  respond = async (call) => {
+    const q = call.url.searchParams.get('q') ?? '';
+    return !q ? answer({}) : q === 'relay' ? results(q) : answer({ q, totals: {} as never, groups: {} });
+  };
+  await render();
+  await type('relay');
+  await waitFor(() => options().length === 10);
+  const row = options()[0]!;
+  await type('zzz');
+  await act(async () => void row.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  await waitFor(() => searches().at(-1)?.url.searchParams.get('q') === 'zzz');
+  await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  expect(options()[0]).toBe(row);
+  await act(async () => {
+    row.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    row.click();
+  });
+  expect(opened).toHaveLength(1);
+  expect(opened[0]!.hash).toContain(row.dataset.resultId!);
+});
+
 test.skipIf(!hasDom)('the route failing: Search isn’t answering, Try again, the text kept', async () => {
   let fail = true;
   respond = async (call) => {
