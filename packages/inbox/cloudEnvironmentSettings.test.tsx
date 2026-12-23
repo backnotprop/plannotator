@@ -81,7 +81,7 @@ test.skipIf(!hasDom)('the Settings list leaves out child agents and shows the se
   await mount();
   expect([...host!.querySelectorAll('[data-cloud-agent]')].map((card) => card.getAttribute('data-cloud-agent'))).toEqual(['env']);
   expect(host!.querySelector('[data-cloud-wake-route]')?.textContent).toContain('claude -p --cloud');
-  expect(host!.querySelector('[data-cloud-agent="env"]')?.textContent).toContain('2 sessions');
+  expect(host!.querySelector('[data-cloud-agent="env"] .ib-desc')?.textContent).toBe('2 sessions have called');
   expect(host!.querySelector('[data-cloud-wake-open]')).toBeNull();
   expect(host!.querySelector('[data-cloud-test]')).not.toBeNull();
 });

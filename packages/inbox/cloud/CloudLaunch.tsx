@@ -7,6 +7,8 @@ import { CloudLine } from './CloudWake';
 
 type OnModel = (model: CloudAgentsModel) => void;
 
+const TAGGED = 'Tagged in a project’s thread, it starts in that project.';
+
 /** Where an environment pairing starts new sessions. Drawn only for a host whose CLI can start one. */
 export function CloudLaunchRow({ agent, onModel }: { agent: InboxCloudAgentView; onModel: OnModel }) {
   const [open, setOpen] = useState(false);
@@ -32,8 +34,8 @@ export function CloudLaunchRow({ agent, onModel }: { agent: InboxCloudAgentView;
   const said = !launch.ready
     ? `${unavailable}, so a message to this pairing can’t start a session.`
     : launch.folder
-      ? `A message to this pairing starts a new session. Outside a checkout, it starts from ${launch.folder}.`
-      : 'A message to this pairing starts a new session for the thread’s project.';
+      ? `A message here starts a new session in ${launch.folder}. ${TAGGED}`
+      : `Set a folder, and a message here starts a new session in it. ${TAGGED}`;
   return (
     <CloudLine k="New sessions" v={said} data={{ 'data-cloud-launch': launch.ready ? 'ready' : 'no-cli' }}>
       <button ref={opener} type="button" className="ib-btn" onClick={() => setOpen(true)} data-cloud-launch-open="">

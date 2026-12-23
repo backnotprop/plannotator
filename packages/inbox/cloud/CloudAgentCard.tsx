@@ -45,6 +45,7 @@ export function CloudAgentCard({
         setBusy(null);
       });
   };
+  const named = agent.sessions !== undefined && agent.name === INBOX_CLOUD_PRESET_NAMES[agent.preset];
   return (
     <div className="ib-cl-agent" data-cloud-agent={agent.session} data-cloud-link={agent.link.state}>
       <div className="ib-prow">
@@ -52,8 +53,8 @@ export function CloudAgentCard({
         <span className="ib-txt">
           <span className="ib-l">{agent.name}</span>
           <span className="ib-desc">
-            {INBOX_CLOUD_PRESET_NAMES[agent.preset]}
-            {agent.sessions !== undefined ? <> · {agent.sessions === 0 ? 'no session has called yet' : agent.sessions === 1 ? '1 session has called' : `${agent.sessions} sessions have called`}</> : null}
+            {named ? null : INBOX_CLOUD_PRESET_NAMES[agent.preset]}
+            {agent.sessions !== undefined ? <>{named ? null : ' · '}{agent.sessions === 0 ? 'no session has called yet' : agent.sessions === 1 ? '1 session has called' : `${agent.sessions} sessions have called`}</> : null}
             {agent.project ? <> · new threads go in {agent.project.name}</> : null}
           </span>
           {!fresh && <CloudStatus agent={agent} />}

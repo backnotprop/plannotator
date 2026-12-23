@@ -546,7 +546,7 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
     return {
       kind: "steps",
       title: `Set up ${name}`,
-      lead: "Paste these into every environment your sessions run in.",
+      lead: "On claude.ai/code, open your environment’s settings and paste these. Sessions you start from the Inbox use your default environment.",
       steps: [
         { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
         { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },

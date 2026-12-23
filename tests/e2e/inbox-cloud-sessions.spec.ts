@@ -122,7 +122,9 @@ test('pair an environment; its sessions are agents; a reply wakes the one it is 
   await shot(page, '01-settings-pair');
   await section.locator('[data-cloud-pair-submit]').click();
   await expect(section.locator('[data-cloud-copy-block]')).toHaveCount(3);
-  await section.locator('[data-cloud-copy-block="script"]').scrollIntoViewIfNeeded();
+  call('cse_01Alpha000001', api, 'whoami', {});
+  await expect(section.locator('[data-cloud-status]')).toHaveAttribute('data-cloud-status', 'connected', { timeout: 40_000 });
+  await section.locator('[data-cloud-done]').scrollIntoViewIfNeeded();
   await shot(page, '02-settings-steps');
   await section.locator('[data-cloud-done]').click();
   await section.locator('[data-cloud-launch-open]').click();
