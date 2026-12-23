@@ -7270,12 +7270,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A poll that changed a session's label (issue #2450) says `labels` on the same frame: the rows' agents and the
   // open thread's authors read the list again.
   // `moved`: a row's delivery moved (every window hears it); `labels`: a label changed (the owner's windows only);
-  // `sessions`: a session ended or came back, which moves a row's "Session ended" whatever else it says.
+  // `sessions`: a session ended or came back, which moves a row's "Session ended" whatever else it says; or a reply was
+  // found lost, or no longer is (`listDeliveryAlerts`), which moves a row that showed no delivery.
   // `agents`: the sidebar's Agents moved (inbox-agents-list.ts): a session started or ended, a turn started or ended, a
   // session's folder changed, an ended one passed midnight, or a launch's line moved. A label says `labels`; a thread
   // waiting on the person moves it through a store line, which the windows read the list for anyway.
   const deliveryListeners = new Set<(labels: boolean, moved: boolean, sessions: boolean, agents: boolean) => void>();
   let lastDeliverySignature = "";
+  let lastDeliveryAlerts = "[]";
   let lastCardsGiven = "";
   let lastPresenceSignature = live.presenceSignature();
   let lastLabelVersion = live.labelVersion();
@@ -7313,9 +7315,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:delivery:rex", () => rexWatch());
     const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
-    const signature = syncSection("timer:delivery:signature", () => live.deliverySignature() + store.listDeliveryAlerts()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
+    const signature = syncSection("timer:delivery:signature", () => live.deliverySignature()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
     const presence = live.presenceSignature();
-    const sessions = presence !== lastPresenceSignature;
+    const alerts = syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts());
+    const sessions = presence !== lastPresenceSignature || alerts !== lastDeliveryAlerts;
     const moved = sessions || signature !== lastDeliverySignature;
     const labels = live.labelVersion() !== lastLabelVersion;
     const agentsSignature = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
@@ -7324,6 +7327,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!moved && !labels && !agents) return;
     lastDeliverySignature = signature;
     lastPresenceSignature = presence;
+    lastDeliveryAlerts = alerts;
     lastLabelVersion = live.labelVersion();
     if (moved || agents) askRecheck();
     syncSection("timer:delivery:listeners", () => {

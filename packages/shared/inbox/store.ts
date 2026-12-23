@@ -5173,7 +5173,8 @@ export class InboxStore {
   listDeliveryAlerts(): string {
     const active: string[] = [];
     for (const [key, ask] of this.deliveryAlerts) if (ask()) active.push(key);
-    return JSON.stringify(active);
+    // Sorted: a row worked out again moves its keys to the end, which is no news.
+    return JSON.stringify(active.sort());
   }
 
   /**
