@@ -15009,7 +15009,7 @@ export class InboxStore {
     if (input.restore) {
       if (byAgent) throw new InboxError("card_person_only", "Only the person restores a cancelled card.");
       if (card.column !== "dropped") {
-        throw new InboxError("validation_error", `Card ${id} is in ${INBOX_CARD_COLUMN_LABELS[card.column]}, not Cancelled: nothing to restore.`);
+        throw new InboxError("validation_error", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}, not Cancelled: nothing to restore.`);
       }
       column = card.aside_from ?? "backlog";
     } else if (given(input.column)) {
@@ -15269,7 +15269,7 @@ export class InboxStore {
     // A retry of the same send, after an answer that was lost, changes nothing.
     if (isInboxCardSentWaiting(card) && this.cardMessage(card)?.id === message) return card;
     if (!isInboxCardGivable(card)) {
-      throw new InboxError("validation_error", `Card ${id} is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`, { field: "op" });
+      throw new InboxError("validation_error", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`, { field: "op" });
     }
     const at = this.stamp();
     const moves = card.column !== "in_progress";

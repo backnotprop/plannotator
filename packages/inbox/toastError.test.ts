@@ -62,8 +62,8 @@ describe('errorText', () => {
     expect(errorText(new TypeError('Failed to fetch'), '')).not.toMatch(/\d/);
     expect(errorText(new InboxApiError(409, 'thread_resolved', 'This thread is archived.'), '')).toBe('This thread is archived.');
     expect(errorText(new InboxApiError(404, 'error', 'No artifact att_01K2ABC in msg_01K2XYZ.'), 'The pin did not change.', { plain: true })).toBe('The pin did not change.');
-    const aside = new InboxApiError(409, 'ask_damaged', "This thread's conversation was damaged, so it was set aside at ~/.plannotator/inbox/ask/msg_01K2XYZ.json.1.bad.");
-    expect(errorText(aside, 'That question did not go through.')).toBe(aside.message);
+    const aside = new InboxApiError(409, 'ask_damaged', "This thread's conversation was damaged, so it was set aside at ~/.plannotator/inbox/ask/msg_01MAG9KQEPCYRRJFV9PCFRAN5Q.json.1766500000000.bad. Your question was not saved. Ask again to start a new conversation.");
+    expect(errorText(aside, 'That question did not go through.')).toBe('This chat was damaged, so it was set aside. Your question was not saved. Ask again to start a new chat.');
   });
 
   test("a plain Error the window raised itself keeps its words", () => {
