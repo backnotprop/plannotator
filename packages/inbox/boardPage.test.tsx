@@ -236,7 +236,7 @@ test.if(hasDom)('a card says in one line how it stands, and In progress puts fir
   expect(line('crd_nobody')).toBe('No agentGive to…');
   expect(line('crd_todo')).toBeNull();
   expect($$('[data-lane="in_progress"] [data-card-id]').map((el) => el.dataset.cardId)[0]).toBe('crd_nobody');
-  expect($$('[data-lane="in_progress"] .ib-lane-n').map((el) => el.textContent)).toEqual(['3', '· 1 working']);
+  expect($$('[data-lane="in_progress"] .ib-lane-n').map((el) => el.textContent)).toEqual(['3']);
 });
 
 // Review of #2248: the title is inline, so its own box never reads as cut; the clamp is on the title button.
