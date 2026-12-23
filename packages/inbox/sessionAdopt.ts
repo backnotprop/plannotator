@@ -28,8 +28,9 @@
  * - and the page has read again what a reload would bring (the list, the open
  *   thread, drafts, settings: `catchUp`), from that same run.
  *
- * Only then do writes carry the new session. A write refused meanwhile says
- * so as it always did; nothing is sent twice.
+ * Only then do writes carry the new session. A keyed send (a reply, a message, a launch, Ask again) refused meanwhile
+ * goes once more under it, with its own key (`takenAfterRefusal`): the Inbox refuses before it saves anything. Any
+ * other write refused meanwhile says so as it always did.
  *
  * The same release with a line of runs that does not name the page's
  * (`not-followed`) is a store the page never read: `plannotator update
@@ -38,6 +39,46 @@
  * rolled back, so the page reloads onto it (`storeReplaced`), saving first as
  * the notice's Reload does.
  */
+
+import { SERVER_SESSION_MISMATCH_CODE } from '@plannotator/core/server-session';
+
+/** How long a refused send waits for the page to decide on the restarted Inbox (its stream may still be reconnecting). */
+export const TAKEN_WAIT_MS = 10_000;
+/** The sessions this page left for the same Inbox's next run. */
+const left = new Set<string>();
+/** The session the page kept at its last decision: a send refused under it has nothing to wait for. */
+let kept: string | null = null;
+const deciding = new Set<() => void>();
+const decided = () => {
+  for (const wake of [...deciding]) wake();
+};
+
+/**
+ * True when `response` refused a send for `session` alone and the page has since taken the same Inbox's new run, so the
+ * send may go once more. False at once, or as soon as the page decides against that run: the refusal stands.
+ */
+export async function takenAfterRefusal(response: Response, session: string | null, waitMs = TAKEN_WAIT_MS): Promise<boolean> {
+  if (session === null || response.status !== 409) return false;
+  const body = (await response.clone().json().catch(() => null)) as { code?: unknown } | null;
+  if (body?.code !== SERVER_SESSION_MISMATCH_CODE) return false;
+  if (!left.has(session) && kept !== session) {
+    await new Promise<void>((done) => {
+      const wake = () => {
+        clearTimeout(timer);
+        deciding.delete(wake);
+        done();
+      };
+      const timer = setTimeout(wake, waitMs);
+      deciding.add(wake);
+    });
+  }
+  return left.has(session);
+}
+
+export function resetTakenForTests(): void {
+  left.clear();
+  kept = null;
+}
 
 /** Told on every (re)connect of the page's stream, once the page has decided on a restarted Inbox's session. */
 const reconnectListeners = new Set<() => void>();
@@ -93,6 +134,16 @@ export function readHello(data: string): RestartHello | null {
 }
 
 export async function adoptRestartedInbox(hello: RestartHello, deps: SessionAdoptDeps): Promise<SessionAdoptResult> {
+  const mine = deps.pageSession();
+  kept = null;
+  const result = await decide(hello, deps);
+  if (mine !== null && result.state === 'adopted') left.add(mine);
+  if (result.state === 'refused') kept = mine;
+  if (result.state !== 'same') decided();
+  return result;
+}
+
+async function decide(hello: RestartHello, deps: SessionAdoptDeps): Promise<SessionAdoptResult> {
   const refused = (why: Extract<SessionAdoptResult, { state: 'refused' }>['why']): SessionAdoptResult => ({ state: 'refused', why });
   const mine = deps.pageSession();
   if (mine === null || hello.serverSession === mine) return { state: 'same' };
