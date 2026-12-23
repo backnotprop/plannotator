@@ -10516,6 +10516,9 @@
         "wakes": {
           "type": "boolean"
         },
+        "ended": {
+          "type": "boolean"
+        },
         "delivery": {
           "anyOf": [
             {
