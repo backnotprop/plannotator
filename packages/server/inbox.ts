@@ -7668,14 +7668,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       for (const listener of capabilityListeners) listener("scheduled_threads");
     },
   });
-  // The start-at-login item an older version added with Routines goes, quietly (inbox-scheduled-login.ts). An Inbox
-  // under a test (the sandbox, or bun test's NODE_ENV) looks under its own home and runs nothing.
   try {
     const atLogin = startAtLoginOptions();
     if (atLogin) refreshStartAtLogin(atLogin);
   } catch (error) {
     process.stderr.write(`Inbox: the start-at-login item was not updated (${(error as { code?: unknown })?.code ?? "error"}).\n`);
   }
+  // The start-at-login item an older version added with Routines goes, quietly (inbox-scheduled-login.ts). An Inbox
+  // under a test (the sandbox, or bun test's NODE_ENV) looks under its own home and runs nothing.
   void removeInboxLoginItem({
     platform: process.platform,
     home: underTest ? join(dataDir, "agents-home") : homedir(),
