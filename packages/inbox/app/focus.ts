@@ -1,16 +1,20 @@
 /** Closing a screen back to the one under it, and where focus goes when a screen opens. */
 
+import { isCoordinatorChat } from '../coordinator/coordinatorStore';
+import { phoneTabs, showPhoneTabs } from '../coordinator/paneHistory';
 import type { ConnectContext } from '../harnesses';
 import { modalOpen } from '../shortcuts/guards';
 import { rowSwipeInHand } from '../rowSwipe';
 import { replyBeingWritten, unsentReply } from '../unsent';
 import { isPhone } from '../phone';
-import { backTo } from '../history';
+import { backTo, type HistoryLike } from '../history';
 import { actedSince, inputMark } from '../lastInput';
 import { focusLost } from '../backFocus';
 import { focusFirst } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf, writeRoute } from './writeRoute';
+import { closeToWall } from './wallReturn';
+import { placeFocusAfterTraverse } from './traverseFocus';
 
 /**
  * Leave the screen on top for the one under it (a thread for the list, a
@@ -20,7 +24,64 @@ import { hashOf, writeRoute } from './writeRoute';
  * a new entry, so the browser's Back reopens what was just closed.
  */
 export function closeTo(route: Route): void {
-  if (!((isPhone() || leavesCoveringPane(route)) && backTo(hashOf(route)))) writeRoute(route);
+  const from = readRoute();
+  if (from.thread && from.thread === route.thread && (from.file || from.ref) && isCoordinatorChat(from.thread)) {
+    // Closing the file tab leaves Threads (or the selected worker) in front.
+    // On a phone it takes the file's entry, so Forward cannot reopen it.
+    // Full screen over the chat was an entry of its own: closing it is Back to the chat, on a phone too.
+    if ((!isPhone() || from.file?.view === 'full') && backTo(backHashOf(route), window.history, sameScreen)) return;
+    if (isPhone() && !phoneTabs(from.thread)) showPhoneTabs(from.thread, null, true);
+    return writeRoute(route, { replace: true, fullMark: null });
+  }
+  if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
+}
+
+/** A review's own Back by key: where the browser's Back would put focus, not on the page (its button is gone). */
+export function closeLayer(from: Route, route: Route): void {
+  closeTo(route);
+  placeFocusAfterTraverse(from);
+}
+
+export function closeByPerson(route: Route): void {
+  if (!closeToWall(route)) closeTo(route);
+}
+
+/**
+ * The close as the browser's Back (returns true), or nothing and the caller writes a new entry (false). A layer's
+ * diff opened from Reviews' list (a layer's row) goes back to that list, as a phone's swipe back does, and the list
+ * it lands on shows that layer selected, its stack unfolded (`&back=`); opened from its stack's page, to that page.
+ */
+export function backOnClose(route: Route, phone: boolean, history: HistoryLike): boolean {
+  const list = listUnder(route);
+  if (list && (phone || covering.thread) && backTo(backHashOf(list), history, sameScreen, () => writeRoute(list, { replace: true }))) return true;
+  return (phone || leavesCoveringPane(route)) && backTo(backHashOf(route), history, sameScreen);
+}
+
+/**
+ * Reviews' PR pane or diff closed by the person (×, Escape, `‹ Reviews`, a verdict sent): never a new history entry,
+ * so Back never reopens what was just closed. When this entry was opened from the screen it closes to, the close is
+ * the browser's Back to it (so Back from an open pane closes it, and closing leaves Forward to reopen it). A diff goes
+ * back to where it was opened: a layer's row in the list (its list, that layer selected) or the PR's page. Otherwise
+ * (a link, a reload) the screen under it takes this entry's place. The entry Back lands on is then written as the
+ * close wants it: an old `&back=` there never shows another layer selected.
+ */
+export function closeInPlace(route: Route, history: HistoryLike = window.history): void {
+  const list = listUnder(route);
+  for (const screen of list ? [list, route] : [route]) {
+    if (backTo(backHashOf(screen), history, sameScreen, () => writeRoute(screen, { replace: true }))) return;
+  }
+  writeRoute(route, { replace: true });
+}
+
+/** The entry a close goes back to: the layer a diff closed from (`backLayer`) is only the list's selection, not a screen. */
+export const backHashOf = (route: Route): string => hashOf({ ...route, backLayer: null });
+
+/** An entry is the screen a close goes back to whatever layer its list showed selected (`&back=`, not a screen). */
+const sameScreen = (from: string, hash: string): boolean => from === hash || (from.startsWith('#reviews') && from.replace(/&back=[^&]*/, '') === hash);
+
+/** The Reviews list under a layer's closed diff (`layerClosed`), that layer its selection; null for any other close. */
+export function listUnder(closed: Route): Route | null {
+  return closed.page === 'reviews' && closed.stack && closed.backLayer ? { ...closed, stack: null, layer: null, scope: 'layer' } : null;
 }
 
 /**
@@ -34,11 +95,12 @@ export function closeTo(route: Route): void {
 export const covering = { thread: false };
 
 export function leavesCoveringPane(route: Route): boolean {
+  if (!covering.thread) return false;
   const from = readRoute();
-  if (covering.thread && route.page === 'inbox' && !route.thread) {
+  if (route.page === 'inbox' && !route.thread) {
     return from.page === 'inbox' && !!from.thread && !from.file && !from.guide;
   }
-  if (covering.thread && route.page === 'reviews' && !route.stack) {
+  if (route.page === 'reviews' && !route.stack) {
     return from.page === 'reviews' && !!from.stack && !from.layer;
   }
   return false;
@@ -47,12 +109,6 @@ export function leavesCoveringPane(route: Route): boolean {
 /** The thread covers the list (a phone, a stacked window): the list is out of sight while a thread is open. */
 export function listCovered(): boolean {
   return isPhone() || covering.thread;
-}
-
-/** A row of the list on screen, by its thread (one element per row: the wide, three-line or phone row). */
-export function rowElement(body: ParentNode, threadId: string): HTMLElement | null {
-  // The one on screen: a list draws some rows twice (one hidden), and a row in folded Quiet is not drawn at all.
-  return [...body.querySelectorAll<HTMLElement>(`[data-thread-id="${CSS.escape(threadId)}"]`)].find((el) => el.getClientRects().length > 0) ?? null;
 }
 
 /** The tab is visible and has focus: what the tour's replay needs to stand in for notifications with its chip. */
@@ -88,7 +144,11 @@ export function platformOf(): ConnectContext['platform'] {
 
 /** A reply is being typed: the box holds unsent text, or a text field has focus. The sound dialog waits. */
 export function replyInProgress(): boolean {
-  if (unsentReply()) return true;
+  return unsentReply() !== null || textFieldFocused();
+}
+
+/** A text field has focus: the person may be typing. */
+export function textFieldFocused(): boolean {
   const active = document.activeElement as HTMLElement | null;
   return !!active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable);
 }
@@ -100,6 +160,11 @@ export function replyInProgress(): boolean {
  * being swiped or resting open on its action (rowSwipe.ts `rowSwipeInHand`: never a dialog under a finger).
  */
 export function listIntroHeldBack(): boolean {
-  if (modalOpen() || replyInProgress() || replyBeingWritten() || rowSwipeInHand()) return true;
+  return replyInProgress() || replyBeingWritten() || overPage();
+}
+
+/** Something is over the page or in hand: a dialog, a modal panel, an image full size, a pinned card, a row under a finger. */
+export function overPage(): boolean {
+  if (modalOpen() || rowSwipeInHand()) return true;
   return document.querySelector('[role="dialog"][aria-modal="true"], [data-image-lightbox], [data-ref-card-pinned]') !== null;
 }

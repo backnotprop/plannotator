@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -231,6 +233,9 @@ describe("WSL configured browser launch", () => {
   });
 });
 
+// The Windows opener (#1893) is proven on real Windows in
+// browser-windows.test.ts.
+
 describe("tryVscodeIpc, module imported before PLANNOTATOR_DATA_DIR is set (#1502)", () => {
   const dataDirEnv = createTestEnvironment(["PLANNOTATOR_DATA_DIR"], "plannotator-browser-ipc-");
 
@@ -287,6 +292,24 @@ describe("tryVscodeIpc, module imported before PLANNOTATOR_DATA_DIR is set (#150
         expect(await tryVscodeIpc("http://127.0.0.1:19432/second")).toBe(true);
         expect(second.openedUrls).toEqual(["http://127.0.0.1:19432/second"]);
       });
+    });
+  });
+
+  test("does not route a sibling directory to a similarly named workspace", async () => {
+    await withIpcServer(async (ipc) => {
+      const dir = dataDirEnv.makeTempDir();
+      process.env.PLANNOTATOR_DATA_DIR = dir;
+      mkdirSync(join(dir, "proj-b"));
+      const sibling = realpathSync(join(dir, "proj-b"));
+      writeFileSync(join(dir, "vscode-ipc.json"), JSON.stringify({ [sibling.slice(0, -2)]: ipc.port }));
+      const before = process.cwd();
+      process.chdir(sibling);
+      try {
+        expect(await tryVscodeIpc(URL)).toBe(false);
+      } finally {
+        process.chdir(before);
+      }
+      expect(ipc.openedUrls).toEqual([]);
     });
   });
 });

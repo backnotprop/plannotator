@@ -11,16 +11,16 @@
  * The cookie `plannotator-inbox-sidebar-layout` keeps the last layout this browser showed, so a reload paints it
  * before the settings read answers; it is never the truth.
  *
- * An item whose capability is off (Plans, until the settings say it is on) is left out of the cookie
+ * An item whose capability is off (Grid, until the settings say it is on) is left out of the cookie
  * (`setSidebarUnsaved`); the server leaves it out of what it stores (packages/server/inbox-sidebar-save.ts), so
- * nothing of an off Plans is ever written. The save sends the layout whole: a window that never hears Plans is on (a
- * phone, a linked window) keeps the Plans row's place and hidden state. A layout read without it puts it back in its
+ * nothing of an off Grid is ever written. The save sends the layout whole: a window that never hears Grid is on (a
+ * phone, a linked window) keeps the Grid row's place and hidden state. A layout read without it puts it back in its
  * default place (`inboxSidebarRead`), so the page's own layout, and the presets it matches, are unchanged.
  *
  * Also here: whether the Customize panel is open, and what opened it (focus goes back there when it closes).
  */
 import { useSyncExternalStore } from 'react';
-import { INBOX_SIDEBAR_DEFAULT, inboxSidebarRead, inboxSidebarSame, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
+import { INBOX_SIDEBAR_DEFAULT, inboxSidebarForStore, inboxSidebarRead, inboxSidebarSame, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { storage } from '@plannotator/ui/utils/storage';
 import { inboxApi } from './api';
 
@@ -28,7 +28,9 @@ export const SIDEBAR_LAYOUT_COOKIE = 'plannotator-inbox-sidebar-layout';
 
 /** The cookie's form: `top;bottom;hidden`, each a comma list of item names. Short, and a cookie's characters only. */
 export function sidebarLayoutCookie(layout: InboxSidebarLayout): string {
-  return [layout.top, layout.bottom, layout.hidden].map((list) => list.join(',')).join(';');
+  // Help hidden also names Feedback and Keyboard shortcuts, as config.json does, for a page an older build draws.
+  const stored = inboxSidebarForStore(layout);
+  return [stored.top, stored.bottom, stored.hidden].map((list) => list.join(',')).join(';');
 }
 export function parseSidebarLayoutCookie(raw: string | null): InboxSidebarLayout | null {
   if (!raw) return null;
@@ -37,11 +39,18 @@ export function parseSidebarLayoutCookie(raw: string | null): InboxSidebarLayout
   return inboxSidebarRead({ top: list(top), bottom: list(bottom), hidden: list(hidden) });
 }
 
-/** Off capabilities' items: never in the cookie. Plans until this page hears it is on (plans/store.ts). */
-const OFF_BY_DEFAULT: readonly InboxSidebarItem[] = ['plans'];
+/**
+ * Off capabilities' items: never in the cookie. Grid until this page hears it is on (grid/gridOn.ts).
+ */
+const OFF_BY_DEFAULT: readonly InboxSidebarItem[] = ['grid'];
 let unsaved: ReadonlySet<InboxSidebarItem> = new Set(OFF_BY_DEFAULT);
-export function setSidebarUnsaved(ids: readonly InboxSidebarItem[]): void {
-  unsaved = new Set(ids);
+/** One capability's item is left out of the cookie (`off`), or kept in it again. */
+export function setSidebarUnsaved(id: InboxSidebarItem, off: boolean): void {
+  if (unsaved.has(id) === off) return;
+  const next = new Set(unsaved);
+  if (off) next.add(id);
+  else next.delete(id);
+  unsaved = next;
 }
 const forSaving = (layout: InboxSidebarLayout): InboxSidebarLayout => {
   if (unsaved.size === 0) return layout;
@@ -96,7 +105,7 @@ async function sendQueued(): Promise<void> {
     const before = serverRev;
     try {
       // Sent whole: the server leaves out the item of a capability that is off (inbox-sidebar-save.ts). A window that
-      // never hears Plans is on (a phone, a linked window) still sends the Plans row's place and hidden state it read.
+      // never hears Grid is on (a phone, a linked window) still sends the Grid row's place and hidden state it read.
       const answer = await inboxApi.saveSidebar(layout);
       // The count went back (config.json reset, restored or hand-edited): this answer is the server's layout.
       if (typeof answer.sidebar_rev === 'number' && answer.sidebar_rev <= before) serverRev = -1;

@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { Annotation } from '@plannotator/ui/types';
 import { messageFeedback, questionCommentLine } from './attachments';
+import { agentWhenTime } from './format';
 import { routeSendAnnotations, sendTargetsOf } from './sendTargets';
 import { splitReplyFeedback } from './replyFeedback';
 
@@ -16,7 +17,8 @@ import { splitReplyFeedback } from './replyFeedback';
 const of = (r: InboxAnnotationRecord) => r.annotation as unknown as Pick<Annotation, 'blockId' | 'originalText'>;
 
 const AT = '2026-11-11T21:58:00.000Z';
-const time = () => '2:58 PM';
+// The section's time is the agent's en-US words for AT, whatever this machine's locale or zone.
+const AT_WORDS = agentWhenTime(AT);
 
 function record(id: string, originalText: string, text: string, messageId: string, extra: Record<string, unknown> = {}): InboxAnnotationRecord {
   return {
@@ -52,14 +54,14 @@ describe('notes on the person\x27s own messages', () => {
   test('go in their own section, after the one on the agent\x27s messages, in the approved words', () => {
     const onAgent = record('c1', 'two, four and eight seconds', 'Cap the total wait.', 'msg_A');
     const onMine = record('c2', 'Keep the old URL', 'I meant the machines page too.', 'msg_ME');
-    const text = messageFeedback([onAgent, onMine], time, { personMessageIds: new Set(['msg_ME']) });
+    const text = messageFeedback([onAgent, onMine], { personMessageIds: new Set(['msg_ME']) });
     expect(text).toBe(
       [
         '# Feedback on your messages',
         '',
         'The following feedback is on the text of your messages in this thread, one section per message. Each quote is the words I selected (as shown on screen) in your message.',
         '',
-        '## Feedback on your message from 2:58 PM (msg_A)',
+        `## Feedback on your message from ${AT_WORDS} (msg_A)`,
         '',
         "I've reviewed this message and have 1 piece of feedback:",
         '',
@@ -72,7 +74,7 @@ describe('notes on the person\x27s own messages', () => {
         '',
         'The following are notes on what I wrote earlier in this thread, one section per message. Each quote is the words I selected in my own message.',
         '',
-        '## Feedback on my message from 2:58 PM (msg_ME)',
+        `## Feedback on my message from ${AT_WORDS} (msg_ME)`,
         '',
         '### 1. Note on: "Keep the old URL"',
         '> I meant the machines page too.',
@@ -86,8 +88,8 @@ describe('notes on the person\x27s own messages', () => {
 
   test('alone, only their section; without the person\x27s ids the text is as before', () => {
     const onMine = record('c2', 'Keep the old URL', 'Too.', 'msg_ME');
-    expect(messageFeedback([onMine], time, { personMessageIds: new Set(['msg_ME']) }).startsWith('# Feedback on my messages\n')).toBe(true);
-    expect(messageFeedback([onMine], time).startsWith('# Feedback on your messages\n')).toBe(true);
+    expect(messageFeedback([onMine], { personMessageIds: new Set(['msg_ME']) }).startsWith('# Feedback on my messages\n')).toBe(true);
+    expect(messageFeedback([onMine]).startsWith('# Feedback on your messages\n')).toBe(true);
   });
 
   test('ride the last reply, with the words, never a reply to the person\x27s own message', () => {
@@ -106,7 +108,7 @@ describe('a comment on a question', () => {
     expect(questionCommentLine(of(onPrompt), QUESTION)).toBe('In question 1: "Should the machines page sit under Accounts, or get its own entry?"');
     const onContext = record('q2', 'list of linked computers', 'And their names.', 'msg_Q', { blockId: 'block-1' });
     expect(questionCommentLine(of(onContext), QUESTION)).toBe('In question 1: "Should the machines page sit under Accounts, or get its own entry?"');
-    const text = messageFeedback([onPrompt], time, { bodies: new Map([['msg_Q', QUESTION]]) });
+    const text = messageFeedback([onPrompt], { bodies: new Map([['msg_Q', QUESTION]]) });
     expect(text).toContain('### 1. Feedback on: "sit under Accounts"\nIn question 1: "Should the machines page sit under Accounts, or get its own entry?"\n> Not under Accounts.\n');
   });
 
@@ -115,7 +117,7 @@ describe('a comment on a question', () => {
     expect(questionCommentLine(of(onLabel), QUESTION)).toBe('In question 1, choice "Its own top-level entry":');
     const onDescription = record('q4', 'keeps the sidebar short', 'It is long already.', 'msg_Q', { blockId: 'block-1' });
     expect(questionCommentLine(of(onDescription), QUESTION)).toBe('In question 1, choice "Under Accounts":');
-    const text = messageFeedback([onLabel], time, { bodies: new Map([['msg_Q', QUESTION]]) });
+    const text = messageFeedback([onLabel], { bodies: new Map([['msg_Q', QUESTION]]) });
     expect(text).toContain('### 1. Feedback on: "Its own top-level entry"\nIn question 1, choice "Its own top-level entry":\n> Below Projects.\n');
   });
 
@@ -123,6 +125,6 @@ describe('a comment on a question', () => {
     expect(questionCommentLine(of(record('w1', 'The machines page is drafted', 'x', 'msg_Q', { blockId: 'block-0' })), QUESTION)).toBeNull();
     expect(questionCommentLine(of(record('w2', 'anything', 'x', 'msg_P')), 'Plain words.')).toBeNull();
     const plain = record('w3', 'Plain', 'x', 'msg_P');
-    expect(messageFeedback([plain], time, { bodies: new Map([['msg_P', 'Plain words.']]) })).toBe(messageFeedback([plain], time));
+    expect(messageFeedback([plain], { bodies: new Map([['msg_P', 'Plain words.']]) })).toBe(messageFeedback([plain]));
   });
 });

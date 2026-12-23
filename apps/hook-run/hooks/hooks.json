@@ -1,0 +1,4 @@
+{
+  "description": "plannotator-run: one hook on tool.run, by name, which opens a plannotator call through the plannotator plugin's mod ($.plannotatorRun.open) and otherwise passes the call on untouched. Claude Code before 2.1.326 refuses this module; the plannotator plugin is not affected.",
+  "modules": ["./register.ts"]
+}

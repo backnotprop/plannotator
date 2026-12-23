@@ -16,14 +16,16 @@
  *   slow part turn that eases in and out and settles, a soft breath of a few percent, or a ray's shimmer. How small
  *   and how often: CLAUDE_CALM (the owner chose this level, 2026-11-09).
  * - Attention: while the pointer is in the sidebar the section is in, each icon leans a little toward it (the `.am-look`
- *   layer: at most AGENT_LOOK.shift px and AGENT_LOOK.turn degrees) and a rig's eyes (the `.am-e` layer: Codex's
- *   prompt, OpenCode's square, Pi's top block) look that way too. Each icon follows on its own critically damped
+ *   layer: at most AGENT_LOOK.shift px and AGENT_LOOK.turn degrees) and a rig's eyes (the `.am-e` layer:
+ *   OpenCode's square, Pi's top block) look that way too. Each icon follows on its own critically damped
  *   spring, so they never snap together, and the lean is added to its own life, never in place of it. The pointer gone,
  *   or still for AGENT_LOOK.stillMs, they drift back. Touch never counts as a pointer.
  *
  * Its cost rules
- * - Off screen (an IntersectionObserver, one for the page): every animation of the icon pauses, no gesture is
+ * - Off screen, under a covered pane or in a hidden tab: every animation of the icon pauses, no gesture is
  *   scheduled and it does not follow the pointer; back on screen they play again.
+ * - The window not in front (another app or another browser window is): the icons rest the same way, since a window
+ *   left beside other work drew 60 frames a second all day. Marks that say something (working, needs you) keep moving.
  * - Reduced motion (or no Web Animations): no loops, no turn, no gestures, no following; each part holds its rest
  *   pose. A swap of faces is a 160 ms fade.
  * - The pointer: one passive `pointermove` listener for the page while any icon shows, handled once a frame. A frame
@@ -82,7 +84,7 @@ type Pose = { x: number; y: number; r: number; sx: number; sy: number; k: number
 type PoseIn = Partial<Pose>;
 /** `step`: ms between sampled keyframes (a slow smooth loop needs few). */
 type Clip = { D: number; loop: boolean; f: (t: number) => PoseIn; step?: number };
-type Frame = { transform: string; opacity: number };
+type Frame = { transform: string; opacity?: number };
 type Rand = () => number;
 
 /** A seed from text (FNV-1a), and a small seeded generator (mulberry32). */
@@ -157,12 +159,30 @@ const mix = (a: Pose, b: Pose, w: number): Pose => {
   return o;
 };
 const f3 = (v: number) => +v.toFixed(3);
-function tf(p: Pose, a: number, k = 1): string {
-  const t = `translate(${f3(p.x * k)}px,${f3(p.y * k)}px) rotate(${f3(p.r)}deg)`;
-  const s = `scale(${f3(Math.max(p.sx, 0.01))},${f3(Math.max(p.sy, 0.01))})`;
-  return `${t} rotate(${a}deg) ${s} rotate(${-a}deg) skewX(${f3(p.k)}deg)`;
+// Choose one transform list for the entire clip. Omitting a zero rotation
+// on just one frame would change how the browser interpolates its neighbors.
+// Most life loops only translate or rotate, and never change opacity.
+function frames(poses: Pose[], a: number, k: number): Frame[] {
+  const move = poses.some((p) => p.x || p.y);
+  const turn = poses.some((p) => p.r);
+  const scale = poses.some((p) => p.sx !== 1 || p.sy !== 1);
+  const skew = poses.some((p) => p.k);
+  const fade = poses.some((p) => p.o !== 1);
+  return poses.map((p) => {
+    const parts: string[] = [];
+    if (move) parts.push(`translate(${f3(p.x * k)}px,${f3(p.y * k)}px)`);
+    if (turn) parts.push(`rotate(${f3(p.r)}deg)`);
+    if (scale) {
+      if (a) parts.push(`rotate(${a}deg)`);
+      parts.push(`scale(${f3(Math.max(p.sx, 0.01))},${f3(Math.max(p.sy, 0.01))})`);
+      if (a) parts.push(`rotate(${-a}deg)`);
+    }
+    if (skew) parts.push(`skewX(${f3(p.k)}deg)`);
+    const frame: Frame = { transform: parts.join(' ') || 'none' };
+    if (fade) frame.opacity = f3(clamp(p.o, 0, 1));
+    return frame;
+  });
 }
-const frame = (p: Pose, a: number, k: number): Frame => ({ transform: tf(p, a, k), opacity: f3(clamp(p.o, 0, 1)) });
 const loop = (D: number, f: (t: number) => PoseIn, step?: number): Clip => ({ D, loop: true, f, step });
 const once = (D: number, f: (t: number) => PoseIn): Clip => ({ D, loop: false, f });
 const same = (a: PoseIn, b: PoseIn) => KEYS.every((key) => full(a)[key] === full(b)[key]);
@@ -247,20 +267,20 @@ class Track {
     const N = (D: number) => clamp(Math.round(D / (clip.step ?? 30)), 16, 140);
     const at = (t: number) => full(clip.f(clip.loop ? ((t % clip.D) + clip.D) % clip.D : Math.min(t, clip.D)));
     const sample = (t0: number, D: number, n: number, wfn?: (u: number) => number) => {
-      const out: Frame[] = [];
+      const out: Pose[] = [];
       for (let i = 0; i <= n; i++) {
         const p = at(t0 + (D * i) / n);
-        out.push(frame(wfn && from ? mix(from, p, wfn(i / n)) : p, this.a, this.k));
+        out.push(wfn && from ? mix(from, p, wfn(i / n)) : p);
       }
-      return out;
+      return frames(out, this.a, this.k);
     };
     // A loop that never changes (a held pose) blends in once and then holds, with nothing left ticking.
     this.still = clip.loop && same(clip.f(0), clip.f(clip.D / 3)) && same(clip.f(0), clip.f((2 * clip.D) / 3));
     for (const node of this.nodes) {
       if (this.still) {
         const p = full(clip.f(0));
-        const fr = from && blend ? Array.from({ length: N(blend) + 1 }, (_, i) => frame(mix(from, p, this.w(i / N(blend))), this.a, this.k)) : [frame(p, this.a, this.k), frame(p, this.a, this.k)];
-        const an = animate(this.icon, node, fr, { duration: from && blend ? blend : 1, fill: 'forwards' });
+        const fr = from && blend ? Array.from({ length: N(blend) + 1 }, (_, i) => mix(from, p, this.w(i / N(blend)))) : [p, p];
+        const an = animate(this.icon, node, frames(fr, this.a, this.k), { duration: from && blend ? blend : 1, fill: 'forwards' });
         this.anims.push(an);
         this.ref ??= an;
       } else if (clip.loop) {
@@ -276,13 +296,13 @@ class Track {
         }
       } else {
         const n = N(clip.D);
-        const fr: Frame[] = [];
+        const fr: Pose[] = [];
         for (let i = 0; i <= n; i++) {
           const t = (clip.D * i) / n;
           const p = full(clip.f(t));
-          fr.push(frame(from && blend && t < blend ? mix(from, p, this.w(t / blend)) : p, this.a, this.k));
+          fr.push(from && blend && t < blend ? mix(from, p, this.w(t / blend)) : p);
         }
-        const an = animate(this.icon, node, fr, { duration: clip.D });
+        const an = animate(this.icon, node, frames(fr, this.a, this.k), { duration: clip.D });
         this.anims.push(an);
         this.ref ??= an;
       }
@@ -307,7 +327,7 @@ class Track {
     this.held = true;
     const p = full(params);
     for (const n of this.nodes) {
-      n.style.transform = tf(p, this.a, this.k);
+      n.style.transform = frames([p], this.a, this.k)[0]!.transform;
       n.style.opacity = String(clamp(p.o, 0, 1));
     }
   }
@@ -410,49 +430,16 @@ const claudeRig = (R: Rand): Rig => {
   };
 };
 
-/* Codex: the cloud bobs crisply, never stretching; the prompt is its face (> an eye, _ the cursor), and it looks about. */
+/* Codex: OpenAI's knot, one part: it bobs crisply, never stretching, hops now and then, and leans toward the pointer. */
 const codexRig = (R: Rand): Rig => {
-  const u = px(128);
+  const u = px(411);
   const Db = 3300 + 1500 * R();
-  const Df = 6100 + 2900 * R();
-  const Dc = 1040 + 280 * R();
   const p1 = R();
-  const p2 = R();
-  const side = () => (R() < 0.5 ? -1 : 1);
-  const blink = (I: Gestures, twice = false) => I.x('chev', once(twice ? 360 : 140, (t) => ({ sy: 1 - 0.9 * (bell(t, 140) + (twice ? bell(t - 220, 140) : 0)) })));
   return {
-    parts: { body: { sel: '[data-p="body"]' }, face: { sel: '[data-p="face"]' }, chev: { sel: '[data-p="chev"]' }, und: { sel: '[data-p="und"]' } },
-    life: (p) =>
-      p === 'body'
-        ? loop(Db, (t) => ({ y: -0.65 * u * (1 + sq(t / Db + p1, 1.6)) }), 50)
-        : p === 'face'
-          ? loop(Df, (t) => ({ x: u * (0.85 * S(t / Df + p2) + 0.3 * S((3 * t) / Df + p1)) }), 70)
-          : p === 'und'
-            ? loop(Dc, (t) => ({ o: t / Dc < 0.56 ? 1 : 0.2 }))
-            : undefined,
-    eyes: 'face',
+    parts: { body: { sel: '[data-p="body"]' } },
+    life: (p) => (p === 'body' ? loop(Db, (t) => ({ y: -0.65 * u * (1 + sq(t / Db + p1, 1.6)) }), 50) : undefined),
     lean: 1,
-    acts: [
-      [3, (I) => blink(I)],
-      [1.5, (I) => blink(I, true)],
-      [
-        2.5,
-        (I) => {
-          const s = side();
-          I.x('face', once(1100, (t) => ({ x: 1.9 * u * s * visit(t, 700, 0.8, 26) })));
-        },
-      ],
-      [2, (I) => I.x('body', once(600, (t) => hop(t, 600, 2.3 * u, 0.06, 0.85)))],
-      [1, (I) => I.x('face', once(460, (t) => ({ y: 1.4 * u * bell(t, 460) })))],
-      [1.2, (I) => I.x('face', once(1300, (t) => ({ y: -1.3 * u * visit(t, 850, 0.8, 22) })))],
-      [
-        1.5,
-        (I) => {
-          I.x('chev', once(700, (t) => ({ x: t < 690 ? 1.2 * u * bell(t % 230, 230) : 0 })));
-          I.x('und', once(700, (t) => ({ sx: t < 690 ? 1 + 0.25 * bell(t % 230, 230) : 1 })));
-        },
-      ],
-    ],
+    acts: [[1, (I) => I.x('body', once(600, (t) => hop(t, 600, 2.3 * u, 0.06, 0.85)))]],
   };
 };
 
@@ -640,6 +627,7 @@ interface Instance {
   /** Start its life (or, under reduced motion, hold its rest pose). */
   start: () => void;
   /** Back on screen: gestures are scheduled again. */
+  pause: () => void;
   resume: () => void;
   stop: () => void;
   /** The layers that look toward the pointer, and how much the body leans. */
@@ -791,6 +779,7 @@ function instance(icon: Icon, kind: AgentRigKind | 'face', root: HTMLElement, R:
       }
       schedule(first);
     },
+    pause: () => clearTimeout(timer),
     resume: () => schedule(),
     stop() {
       alive = false;
@@ -810,16 +799,83 @@ function instance(icon: Icon, kind: AgentRigKind | 'face', root: HTMLElement, R:
 /* ---------- the icon element ---------- */
 const icons = new Map<HTMLElement, Icon>();
 
-function setOff(icon: Icon, off: boolean): void {
+// A covered page still has layout and can intersect the viewport. Keep the three
+// gates together, including for a host's own rig with no pointer tracker or agent tile.
+type MarkWatch = { outside: boolean; restsAway: boolean; update: (off: boolean) => void };
+const watched = new Map<Element, MarkWatch>();
+/** The window lost the front. Set only by a blur, so a browser that never reports focus keeps its marks moving. */
+let away = false;
+
+function checkVisibility(el: Element, watch: MarkWatch) {
+  watch.update(watch.outside || document.hidden || (away && watch.restsAway) || !!el.closest('[data-marks-covered]'));
+}
+
+/** `restsAway`: a mark that is only decoration, so it also rests while the window is not in front. */
+export function watchMarkMotion(el: Element, update: (off: boolean) => void, { restsAway = false } = {}): () => void {
+  if (!watched.size) {
+    away = false;
+    document.addEventListener('visibilitychange', pageVisibilityChanged);
+    window.addEventListener('blur', frontChanged);
+    window.addEventListener('focus', frontChanged);
+  }
+  const watch = { outside: false, restsAway, update };
+  watched.set(el, watch);
+  checkVisibility(el, watch);
+  screenWatch()?.observe(el);
+  return () => unwatch(el);
+}
+
+function unwatch(el: Element) {
+  observer?.unobserve(el);
+  watched.delete(el);
+  if (!watched.size) {
+    document.removeEventListener('visibilitychange', pageVisibilityChanged);
+    window.removeEventListener('blur', frontChanged);
+    window.removeEventListener('focus', frontChanged);
+    observer?.disconnect();
+    observer = undefined;
+  }
+}
+
+function syncMotion(icon: Icon, off: boolean): void {
   if (icon.off === off) return;
   icon.off = off;
   icon.el.toggleAttribute('data-off', off);
   for (const an of icon.anims) {
+    // A resting icon may be in view: a swap of faces under way ends, so it never stops half turned.
+    if (off && icon.swap.includes(an)) continue;
     if (off) an.pause();
     else an.play();
   }
-  if (!off) for (const inst of icon.inst.values()) inst.resume();
+  for (const inst of icon.inst.values()) {
+    if (off) inst.pause();
+    else inst.resume();
+  }
+  stale = true;
   wake();
+}
+
+/** The host knows when another page covers this subtree without removing its layout. */
+export function coverAgentMarks(root: HTMLElement, covered: boolean): void {
+  if (root.hasAttribute('data-marks-covered') === covered) return;
+  root.toggleAttribute('data-marks-covered', covered);
+  for (const [el, watch] of watched) if (root.contains(el)) checkVisibility(el, watch);
+}
+
+function pageVisibilityChanged(): void {
+  for (const [el, watch] of watched) checkVisibility(el, watch);
+  watchPointer();
+  if (document.hidden) sleep();
+}
+
+// Focus moving into a file's iframe blurs the window too, but the page still has focus: not away.
+// shortcut: leaving for another app from inside an iframe tells this window nothing, so the marks keep moving then.
+function frontChanged(event: Event): void {
+  const next = event.type === 'blur' && !document.hasFocus();
+  if (next === away) return;
+  away = next;
+  for (const [el, watch] of watched) checkVisibility(el, watch);
+  watchPointer();
 }
 
 let observer: IntersectionObserver | null | undefined;
@@ -829,8 +885,11 @@ function screenWatch(): IntersectionObserver | null {
     typeof IntersectionObserver === 'function'
       ? new IntersectionObserver((entries) => {
           for (const entry of entries) {
-            const icon = icons.get(entry.target as HTMLElement);
-            if (icon) setOff(icon, !entry.isIntersecting);
+            const el = entry.target;
+            const watch = watched.get(el);
+            if (!watch) continue;
+            watch.outside = !entry.isIntersecting;
+            checkVisibility(el, watch);
           }
         })
       : null;
@@ -862,7 +921,7 @@ let sizeWatch: ResizeObserver | null = null;
 const hasFrames = typeof requestAnimationFrame === 'function';
 
 function wake(): void {
-  if (due || !icons.size) return;
+  if (due || !icons.size || document.hidden) return;
   due = hasFrames ? requestAnimationFrame(tick) : setTimeout(() => tick(performance.now()), 16);
 }
 function sleep(): void {
@@ -897,7 +956,7 @@ function onMoved(): void {
 }
 /** Listen while any icon shows and may move; stop when none does. */
 function watchPointer(): void {
-  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined';
+  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined' && !document.hidden && !away;
   if (want === watching) return;
   watching = want;
   if (want) {
@@ -927,6 +986,7 @@ function measure(): void {
   const zones = new Map<Element, Box>();
   for (const icon of icons.values()) {
     const look = icon.look;
+    if (icon.off) continue;
     const box = icon.el.getBoundingClientRect();
     look.cx = box.left + box.width / 2;
     look.cy = box.top + box.height / 2;
@@ -1181,9 +1241,9 @@ export function mountAgentMark(el: HTMLElement, options: { rig: AgentRigKind | n
     look: { layer, x: 0, y: 0, vx: 0, vy: 0, omega: 5 + 5 * R(), cx: 0, cy: 0, zone: null, shown: false },
   };
   icons.set(el, icon);
+  watchMarkMotion(el, off => syncMotion(icon, off), { restsAway: true });
   el.dataset.face = 'agent';
   startFace(icon, 'agent');
-  screenWatch()?.observe(el);
   watchPointer();
   onMoved();
   if (options.face !== 'agent' && (faceArt || options.face.startsWith('own:') || options.face.startsWith('set:'))) showFace(icon, options.face, false);
@@ -1247,7 +1307,8 @@ function showFace(icon: Icon, to: AgentFace, withMotion: boolean): void {
     icon.swap.push(an);
     return an;
   };
-  if (!withMotion || typeof Element.prototype.animate !== 'function') {
+  // At rest the swap would wait on its first frame, the old face still showing.
+  if (!withMotion || icon.off || typeof Element.prototype.animate !== 'function') {
     done();
     return;
   }
@@ -1294,7 +1355,7 @@ export function unmountAgentMark(el: HTMLElement): void {
   for (const inst of icon.inst.values()) inst.stop();
   for (const an of icon.anims) an.cancel();
   icon.anims.clear();
-  observer?.unobserve(el);
+  unwatch(el);
   icons.delete(el);
   el.innerHTML = '';
   watchPointer();

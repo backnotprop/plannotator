@@ -18,7 +18,8 @@
  * worst case is a few wrong context lines until the next diff refresh.)
  */
 
-const HUNK_HEADER_RE = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/gm;
+// Git delimits patch lines with LF; other line separators can appear inside file content.
+const HUNK_HEADER_RE = /(?:^|\n)@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/g;
 
 function countLines(content: string): number {
   if (content.length === 0) return 0;

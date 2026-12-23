@@ -11,6 +11,7 @@
  */
 
 import { ANNOTATE_CLIENT_LEASE_STREAM_PATH } from '@plannotator/shared/annotate-client-lease';
+import type { EventSourceCtorLike } from '@plannotator/ui/utils/sharedEventSource';
 
 export { ANNOTATE_CLIENT_LEASE_STREAM_PATH };
 
@@ -48,20 +49,40 @@ export interface AnnotateClientLeaseStream {
   close: () => void;
 }
 
+/** The page's lifecycle events (`window`), for the back/forward cache reconnect. */
+export interface AnnotateClientLeasePageEvents {
+  addEventListener: (type: 'pageshow', listener: (event: { persisted?: boolean }) => void) => void;
+  removeEventListener: (type: 'pageshow', listener: (event: { persisted?: boolean }) => void) => void;
+}
+
 /**
  * Open the single client-lease EventSource for this tab. No message payload
  * is read — the connection itself (open vs. closed) is the entire signal;
  * the server's ready/heartbeat comments only keep the stream alive.
+ *
+ * With `pageEvents`, a page restored from the back/forward cache
+ * (`pageshow` with `persisted`) opens a fresh stream: the browser closed the
+ * old one when the page was cached, and a closed EventSource never
+ * reconnects by itself, so without this a person who went back to the review
+ * within the grace period would still have it end as a closed tab.
  */
 export function openAnnotateClientLeaseStream(
-  EventSourceCtor: typeof EventSource,
+  EventSourceCtor: EventSourceCtorLike,
+  pageEvents?: AnnotateClientLeasePageEvents,
 ): AnnotateClientLeaseStream {
-  const source = new EventSourceCtor(ANNOTATE_CLIENT_LEASE_STREAM_PATH);
+  let source = new EventSourceCtor(ANNOTATE_CLIENT_LEASE_STREAM_PATH);
   let closed = false;
+  const onPageShow = (event: { persisted?: boolean }) => {
+    if (closed || !event.persisted) return;
+    source.close();
+    source = new EventSourceCtor(ANNOTATE_CLIENT_LEASE_STREAM_PATH);
+  };
+  pageEvents?.addEventListener('pageshow', onPageShow);
   return {
     close: () => {
       if (closed) return;
       closed = true;
+      pageEvents?.removeEventListener('pageshow', onPageShow);
       source.close();
     },
   };

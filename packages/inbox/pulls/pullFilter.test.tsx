@@ -217,6 +217,7 @@ test.if(hasDom)('the menu: views and projects with counts and a tick; a pick nar
   await press($('[data-pulls-filter-trigger]')!);
   expect($('[data-pulls-filter-menu]')!.getAttribute('role')).toBe('menu');
   expect(menuRows('[data-pulls-filter]')).toEqual([
+    { label: 'Docket', n: '0', on: false },
     { label: 'All', n: '6', on: true },
     { label: 'Mine', n: '2', on: false },
     { label: 'To review', n: '3', on: false },
@@ -254,7 +255,7 @@ test.if(hasDom)('the menu: views and projects with counts and a tick; a pick nar
   expect(trigger.getAttribute('aria-label')).toBe('Filter: To review, web-app');
   // The views' counts follow the project; both picked rows are the checked ones.
   await press(trigger);
-  expect(menuRows('[data-pulls-filter]').map((r) => r.n)).toEqual(['4', '1', '2', '1']);
+  expect(menuRows('[data-pulls-filter]').map((r) => r.n)).toEqual(['0', '4', '1', '2', '1']);
   expect($$('[data-pulls-filter-menu] [aria-checked="true"]').map((r) => r.getAttribute('data-pulls-filter') ?? r.getAttribute('data-pulls-filter-project-option'))).toEqual(['review', 'prj_web']);
 });
 
@@ -295,7 +296,7 @@ test.if(hasDom)('one project offered: no project rows', async () => {
   draw({ state: pullsStateOf(one) });
   await settle();
   await press($('[data-pulls-filter-trigger]')!);
-  expect($$('[data-pulls-filter-menu] [data-pulls-filter]')).toHaveLength(4);
+  expect($$('[data-pulls-filter-menu] [data-pulls-filter]')).toHaveLength(5);
   expect($('[data-pulls-filter-project-option]')).toBeNull();
 });
 

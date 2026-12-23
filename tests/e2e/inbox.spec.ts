@@ -8,7 +8,7 @@
  * Build first (the same flags release.yml compiles with):
  *
  *   bun run --cwd apps/review build && bun run build:hook && \
- *     bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig \
+ *     bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
  *     --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
  *   bun run test:e2e:inbox
  *
@@ -24,6 +24,8 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { join, resolve } from 'node:path';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { noonZone } from './noon-zone';
+import { expectWordsColumnsPlain } from './row-words-plain';
 import { turnedOnCases } from './inbox-turned-on.cases';
 
 const repo = resolve(__dirname, '../..');
@@ -102,14 +104,14 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   // PATH: this world's own bin and the system's tools, never the agents installed on the machine running the
   // spec (the first-run screen speaks about the agents it finds: none here). No test sandbox: Settings → Agents
   // reads the Claude Code setup this spec writes under HOME, which the sandbox's agent home would hide.
-  const env = { PATH: `${binDir}:/usr/bin:/bin`, HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir };
+  const env = { PATH: `${binDir}:/usr/bin:/bin`, HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_NO_APPS: '1' };
   // The first-run connect screen, not the tour's entry screen (inbox-tour.spec.ts proves that one).
   markTourDecided(dataDir);
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
   expect(url).toMatch(/^http:\/\/localhost:\d+\/$/);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const context = await browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -180,7 +182,7 @@ test('first run, nothing found: the first step offers Claude Code, Pi or OpenCod
   await expect(page.locator('dialog[data-dialog="agent-note"]')).toHaveCount(0);
   await expect(empty.getByRole('heading', { name: 'Try it', exact: true })).toBeVisible();
   await expect(empty.getByText('Send me a test message in my Plannotator Inbox.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Projects appear here when an agent writes from one.')).toBeVisible();
+  await expect(page.locator('[data-sidebar-section="projects"]')).toHaveCount(0);
 
   // The Tater mark is Workspaces' sprite: 24 frames over 3.5 s, its first frame under reduced motion.
   const tater = page.locator('[data-sprite="tater-sidebar"]');
@@ -308,19 +310,20 @@ test('agents write three threads in two projects; the rows land in the six secti
   const notice = page.locator('[data-inbox-notice]');
   await expect.poll(async () => (await notice.count()) > 0 || (await page.locator('.ib-lbody [data-thread-id]').count()) === 3).toBe(true);
   if (await notice.count()) await notice.click();
-  const stoppedRow = page.locator(`[data-section-id="stopped"] [data-thread-id="${stopped.thread_id}"]`);
+  const stoppedRow = page.locator(`.ib-lbody [data-thread-id="${stopped.thread_id}"][data-section="stopped"]`);
   await expect(stoppedRow).toBeVisible();
   // One question mark, filled in the Stopped tint (approval "inbox-question-mark").
   await expect(stoppedRow.locator('.ib-qn[data-wait-step="stop"] .ib-sr')).toHaveText('Stopped on you: 2 questions');
   await expect(stoppedRow).toContainText('2 questions');
   await expect(stoppedRow).toContainText('billing-svc');
-  const holdingRow = page.locator(`[data-section-id="holding"] [data-thread-id="${holding.thread_id}"]`);
+  const holdingRow = page.locator(`.ib-lbody [data-thread-id="${holding.thread_id}"][data-section="holding"]`);
   await expect(holdingRow.locator('.ib-qn[data-wait-step="hold"]')).toHaveCount(1);
-  const namedRow = page.locator(`[data-section-id="waiting"] [data-thread-id="${named.thread_id}"]`);
+  const namedRow = page.locator(`.ib-lbody [data-thread-id="${named.thread_id}"][data-section="waiting"]`);
   // The thread's name is the row's title (approval "list-rows-mail-icons").
   await expect(namedRow.locator('.ib-title')).toHaveText('refund-webhooks');
-  await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Holding up work\s*1$/, /^Waiting on you\s*1$/]);
+  // Three waiting threads, even though one of them has two questions.
   await expect(side(page).getByRole('button', { name: /^Inbox/ })).toContainText('3');
+  await expect(page.locator('[data-decide-nav], [data-decide-head], [data-decision-pill]')).toHaveCount(0);
   await expect(side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ })).toContainText('2');
   await expect(side(page).getByRole('button', { name: /^docs-site(?: \d+)?$/ })).toContainText('1');
   await shot('1.1-list');
@@ -339,7 +342,6 @@ test('a project folder filters the list and the sections still apply', async () 
   const named = `.ib-row[data-thread-id="${world.threads.named}"]`;
   const stoppedRow = `.ib-row[data-thread-id="${world.threads.stopped}"]`;
   const labelLeft = await leftOf(page, `${named} .ib-ags`);
-  expect(await leftOf(page, '.ib-band')).toBe(labelLeft - 12);
   const marksRight = await page.locator(`${named} .ib-ags`).evaluate((el) => el.getBoundingClientRect().right);
   // The project hugs the marks: the three-line row's 6px, no width reserved (the owner, 2026-10-31).
   const projectLeft = await page.locator(`${named} .ib-p`).evaluate((el) => el.getBoundingClientRect().left);
@@ -355,11 +357,9 @@ test('a project folder filters the list and the sections still apply', async () 
   await expect(page.locator('[data-project-tip] .ib-tip-path')).toHaveText(/docs-site$/);
   await page.mouse.move(5, 5);
   await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(1);
-  await expect(page.locator('.ib-band')).toHaveText([/^Holding up work\s*1$/]);
 
   await side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'billing-svc' })).toBeVisible();
-  await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Waiting on you\s*1$/]);
   // One project: no project label. The agents' marks start the row as they do
   // in every project's list (approval "list-rows-mail-icons"), and the title follows each
   // row's own marks 6px later, the Inbox rows' gap, no blank column before it (the owner,
@@ -446,7 +446,8 @@ test('a pick is saved at once and the agent reads it through read_thread', async
       const count = rect(el.querySelector('.ib-c .ib-cs')!);
       const time = rect(el.querySelector('.ib-t')!);
       // A three-line row's count ends line 3 (approval "list-rows-mail-icons"), under the time: it must end inside that line.
-      const l2 = el.querySelector('.ib-l3');
+      // A row with no preview is two lines: the count ends the title's line instead.
+      const l2 = el.querySelector(':scope > .ib-l3, :scope > .ib-l2 > .ib-lend');
       const lineEnd = l2 ? Math.round(l2.getBoundingClientRect().right - count.right) : null;
       return { shape: el.className.split(' ')[0], list: document.querySelector('.ib-lbody')!.clientWidth, text: el.querySelector('.ib-c .ib-cs')!.textContent, full: el.querySelector('.ib-c')!.getAttribute('data-count-words'), gap: time.left - count.right, sameLine: Math.abs(count.top - time.top) < 4, lineEnd, last: l2 ? l2.lastElementChild === el.querySelector('.ib-c') : null };
     });
@@ -474,6 +475,7 @@ test('a pick is saved at once and the agent reads it through read_thread', async
       expect(measured.text).toBe(measured.shape === 'ib-row' && measured.list >= 1150 ? 'Draft · 2 picks' : 'Draft');
       expect(measured.full).toBe('Draft · 2 picks');
       if (measured.shape === 'ib-row') {
+        await expectWordsColumnsPlain(page, where);
         expect(measured.sameLine).toBe(true);
         expect(measured.gap, `count runs into the time ${where}`).toBeGreaterThanOrEqual(8);
       } else {
@@ -543,7 +545,7 @@ test('"N new" waits behind the notice, and the list moves only on an action', as
   await shot('1.6-new-notice');
 
   await page.locator('[data-inbox-notice]').click();
-  await expect(page.locator(`[data-section-id="new"] [data-thread-id="${news.thread_id}"]`)).toBeVisible();
+  await expect(page.locator(`.ib-lbody [data-thread-id="${news.thread_id}"][data-section="new"]`)).toBeVisible();
   await expect(page.locator('[data-inbox-notice]')).toHaveCount(0);
 });
 
@@ -585,7 +587,7 @@ test('Settings: in sections; Settings → Agents switches apply to the next sess
   // A focused page (design of record inbox-settings-tabs): General first, the section nav beside it.
   await expect(page.getByRole('heading', { name: 'General', level: 1 })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(nav.getByRole('link')).toHaveText(['General', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Capabilities', 'Activity', 'Archived', 'Storage', 'About']);
+  await expect(nav.getByRole('link')).toHaveText(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Cloud agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
   await nav.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(page).toHaveURL(/#settings\/agents$/);
   await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -660,7 +662,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   for (const a of [codexA, opencodeA]) await a!.send({ project_path: ops, reply_to: plain.thread_id, body: 'Joined.' });
   // One agent: the shortest run, beside the widest at a narrow width below.
   const solo = await claudeA!.send({ project_path: ops, thread: 'one-mark', subject: 'One agent', body: ask('One tile?') });
-  // The words that must stay (the longest, "Answered", on the widest run, and a draft) and the Undelivered pill, put
+  // The words that must stay (the longest, "Working", on the widest run, and a draft) and the Undelivered pill, put
   // on rows the server sent: each needs a live session or the reply box to arise for real (as inbox-row-badges.spec.ts does).
   const listRoute = '**/api/inbox/threads?archived=exclude*';
   await page.route(listRoute, async (route) => {
@@ -668,7 +670,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
     const response = await route.fetch({ url: route.request().url().replace(/&since=[^&]*/, '') });
     const model = (await response.json()) as { sections: { threads: Record<string, unknown>[] }[] };
     for (const row of model.sections.flatMap((s) => s.threads)) {
-      if (row.thread_id === trio.thread_id) row.answered_not_sent = true;
+      if (row.thread_id === trio.thread_id) row.run = 'working';
       if (row.thread_id === plain.thread_id) row.delivery = { kind: 'reply', state: 'queued', reason: 'working', send_now: false, message_id: 'msg_waiting', at: null, host: 'claude-code', name: 'Claude Code', waiting_since: new Date(Date.now() - 14 * 60_000).toISOString(), steerable: false, auto_send_at: null };
       if (row.thread_id === solo.thread_id) row.unsent = { reply_at: new Date().toISOString(), picks: 2, comments: 3 };
     }
@@ -770,7 +772,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   // The narrowest desktop windows (780, 768: a list of 500 to 512px), with and without the pin's column: the tiles and
   // "+N" stay whole on one line, its counts and time stay in line down the list, and nothing runs past the row. The
   // words column gives way first: a row without words that must stay keeps a 96px title, and the pill leaves at 72px
-  // or less, never a letter, the clock and the spoken words staying. "Draft" and "Answered" stay whole, whatever the
+  // or less, never a letter, the clock and the spoken words staying. "Draft" and "Working" stay whole, whatever the
   // run; that row's title gives way for them, only as far as they need, down to 56px.
   const narrowRows = async (label: string) => {
     for (const width of [780, 768]) {
@@ -820,11 +822,11 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         expect(r.marksTop, where).toBeGreaterThanOrEqual(r.rowTop);
         expect(r.marksBottom, where).toBeLessThanOrEqual(r.rowBottom);
       }
-      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Answered', 'Draft']);
+      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Draft', 'Working']);
       const waiting = rows.find((r) => r.id === plain.thread_id)!;
       expect(waiting.pillShown, `${label} at ${width}: the pill at ${waiting.wordsWidth}px`).toBe(waiting.wordsWidth > 72);
       expect(waiting.clock, `${label} at ${width}: the clock`).toBe(true);
-      expect(waiting.pillSpoken, `${label} at ${width}: the spoken words`).toMatch(/^Undelivered 1[345] min$/);
+      expect(waiting.pillSpoken, `${label} at ${width}: the spoken words`).toMatch(/^Waiting 1[345] minutes$/);
     }
   };
   await narrowRows('no pin');
@@ -843,7 +845,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toContainText(/Undelivered 1[345] min/);
   await page.mouse.move(5, 5);
   // A wide sidebar with the pin's column on: down to 496px the list keeps its wide rows with the words whole; under it
-  // the rows go three-line, so no column runs off. "Draft" and "Answered" are drawn whole either way.
+  // the rows go three-line, so no column runs off. "Draft" and "Working" are drawn whole either way.
   for (const [width, sidebarWidth, wide] of [[1000, 448, true], [1000, 520, false], [900, 448, false], [900, 520, false], [768, 520, false]] as const) {
     await page.context().addCookies([{ name: 'plannotator-inbox-sidebar-width', value: String(sidebarWidth), url: world.url }]);
     await page.setViewportSize({ width, height: 900 });
@@ -864,7 +866,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         };
       }),
     );
-    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Answered', 'Draft']);
+    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Draft', 'Working']);
     for (const r of rows) {
       expect(r.cut ?? false, `${where}: "${r.words}" is cut`).toBe(false);
       expect(r.blob, `${where}: a pill too small to read`).toBe(false);
@@ -955,7 +957,7 @@ test('the Update button follows health ("ready"), and pressing it brings the new
   const after = registry();
   expect(after.pid).not.toBe(before.pid);
   expect(after.port).toBe(before.port);
-  // The page reloaded onto the new Inbox: the same store (the holding row, unfolded; named is Quiet now), the update line gone.
+  // The page reloaded onto the new Inbox: the same store (the holding row), the update line gone.
   await expect(page.locator(`[data-thread-id="${world.threads.holding}"]`)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.ib-upd')).toHaveCount(0);
 });

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRefCards } from "../generated/ref-cards.ts";
 import { createNodeRefCliRunner, nodeRefCliRunner } from "../generated/ref-cards-node.ts";
+import { setCliLookupFoldersForTests } from "../generated/cli-lookup.ts";
 
 const posix = process.platform !== "win32";
 
@@ -88,6 +89,27 @@ describe.if(posix)("Pi's gh / glab runner", () => {
 		const refused = await nodeRefCliRunner("gh", ["auth", "status"]);
 		expect(refused.exitCode).toBe(1);
 		expect(refused.stderr).toContain("not logged into");
+	});
+
+	test("a gh outside the server's PATH, in a fallback folder, is run from there with that folder first on its PATH", async () => {
+		const { bin, args } = scratch();
+		const short = join(root, "short-path");
+		mkdirSync(short);
+		process.env.PATH = short;
+		setCliLookupFoldersForTests({ folders: [bin] });
+		try {
+			const result = await nodeRefCliRunner("gh", ["api", "graphql"]);
+			expect(result.exitCode).toBe(0);
+			expect(JSON.parse(result.stdout)).toEqual(ANSWER);
+			expect(readFileSync(args, "utf8").split("\n")[0]).toBe("api");
+			const seen = await createNodeRefCliRunner(1_000)("gh", ["auth", "status"], { GH_TOKEN: "x" });
+			expect(seen.exitCode).toBe(1);
+			// Not found anywhere: still 127, as before.
+			setCliLookupFoldersForTests({ folders: [short] });
+			expect((await nodeRefCliRunner("gh", ["api", "graphql"])).exitCode).toBe(127);
+		} finally {
+			setCliLookupFoldersForTests(null);
+		}
 	});
 
 	test("a CLI that is not installed answers 127; one that never ends is stopped at the limit", async () => {

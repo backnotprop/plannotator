@@ -86,7 +86,7 @@ export async function agentSearchDoorAnswer(host: AgentFindHost, url: URL): Prom
   const seen = new Set<string>();
   const ranked: { row: InboxSearchMessageRow; score: number }[] = [];
   for (const project of projects) {
-    const found = index.search({ q, project, group: "messages", offset: 0, limit, scores: true });
+    const found = index.search({ q, project, group: "messages", offset: 0, limit, scores: true }, "agent");
     total += found.totals?.messages ?? 0;
     const scores = found.scores?.messages ?? [];
     (found.groups?.messages ?? []).forEach((row, i) => {
@@ -103,11 +103,13 @@ export async function agentSearchDoorAnswer(host: AgentFindHost, url: URL): Prom
 }
 
 /**
+ * `GET agent-threads?priority=1`: this Inbox's Priority ranking alone (mark `priority-items`).
  * `GET agent-threads?limit=&include_resolved=1&scope=|all=1`: read_thread's list of this Inbox's threads, every
  * agent's. A row carries no `unread`: read here with no session, it would not say what the asking agent has read.
  */
 export async function agentThreadsDoorAnswer(host: AgentFindHost, url: URL): Promise<Response> {
   const { store } = host;
+  if (url.searchParams.get("priority") === "1") return answer({ total: 0, threads: [], priority: store.priorityRanking() });
   const limit = boundedLimit(url.searchParams.get("limit"), 20, 100);
   if (limit === null) return refusal(422, "validation_error", "limit: a whole number from 1 to 100.");
   const scope = farScopeFromQuery(url.searchParams);

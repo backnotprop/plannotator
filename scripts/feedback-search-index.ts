@@ -5,7 +5,7 @@
  * logged in (.agents/skills/release/SKILL.md). CI and the builds never run it.
  *
  * Reads, read-only, from the public repo: open issue titles, open and merged PR
- * titles, and published release notes (the new release's come from
+ * titles (not a PR labelled `hidden`), and published release notes (the new release's come from
  * RELEASE_NOTES_v<version>.md in the checkout). Never a draft release, because
  * the logged in owner can see drafts that nobody else can.
  *
@@ -58,6 +58,8 @@ export interface ClosedIssue extends Titled {
 
 /** #956: a security report. #925: a question, not a known problem. */
 const SKIPPED_ISSUES = new Set([925, 956]);
+/** A PR for a hidden feature carries this label, so its title never announces it. */
+const HIDDEN_LABEL = 'hidden';
 /** Bots and trackers. */
 const NOT_A_REQUEST = /^(chore\(deps\)|bump |dependency dashboard|pre-release manual qa)/i;
 /** Sections of release notes that are people or install steps. */
@@ -116,7 +118,7 @@ export function buildSearchData(input: { issues: Titled[]; closedIssues?: Closed
         const fixed = fixedIn(issue, first);
         return fixed ? [{ title: plain(issue.title), path: `issues/${issue.number}`, fixed }] : [];
       }),
-    ...[...input.pulls].sort(newest).map((pull) => ({ title: pullTitle(pull.title), path: `pull/${pull.number}` })),
+    ...[...input.pulls].sort(newest).filter((pull) => !pull.labels?.some((label) => label.name === HIDDEN_LABEL)).map((pull) => ({ title: pullTitle(pull.title), path: `pull/${pull.number}` })),
     ...input.releases
       .filter(published)
       .sort((a, b) => olderFirst(b, a))
@@ -154,7 +156,7 @@ export function writeSearchIndex(root: string, gh: Gh): SearchData {
   const data = buildSearchData({
     issues: list('issue', 'open', 'number,title,labels'),
     closedIssues: list('issue', 'closed', 'number,title,labels,stateReason,closedByPullRequestsReferences') as ClosedIssue[],
-    pulls: [...list('pr', 'open', 'number,title'), ...list('pr', 'merged', 'number,title')],
+    pulls: [...list('pr', 'open', 'number,title,labels'), ...list('pr', 'merged', 'number,title,labels')],
     releases,
   });
   if (!data.links.length) throw new Error('Nothing from GitHub: the file stays as it is.');

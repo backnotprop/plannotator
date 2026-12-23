@@ -12,10 +12,33 @@ import type { DiffFile } from './types';
  * Decision record: adr/decisions/007-portable-guided-reviews-20260815.md (D2).
  */
 
+/** The lines a guide `code:` link names (`#L24`, `#L24-L40`), 1-based on the file's new side; `end` equals `start` for one line. */
+export interface GuideRevealLines {
+  start: number;
+  end: number;
+}
+
 /** A "reveal this file" navigation event. `token` bumps per event so re-revealing the same path re-fires. */
 export interface GuideRevealTarget {
   path: string;
   token: number;
+  /** Scroll the file's diff to these lines and highlight them. Absent: the file's top. */
+  lines?: GuideRevealLines;
+}
+
+/** A "go to this chapter" navigation event (0-based `index`; "Everything else" is the index after the last chapter). */
+export interface GuideChapterRevealTarget {
+  index: number;
+  token: number;
+}
+
+/** A reveal as the guide chain hands it to one file's renderer. */
+export interface GuideFileScrollTarget {
+  filePath: string;
+  token: number;
+  lines?: GuideRevealLines;
+  /** Revealed for the host's active search match: the renderer takes the reader to the matched line itself. */
+  match?: boolean;
 }
 
 /** The host's active global-search match, if it has a search. */
@@ -32,7 +55,7 @@ export interface GuideActiveSearchMatch {
  */
 export interface GuideDiffRendererProps {
   files: DiffFile[];
-  fileScrollTarget: { filePath: string; token: number } | null;
+  fileScrollTarget: GuideFileScrollTarget | null;
   fileOrder: 'list';
   mountCollapsed: boolean;
   initialScrollPosition: number;
@@ -59,7 +82,12 @@ export interface GuideDiffRendererContext {
 export interface GuideGlobalComment {
   id: string;
   text: string;
+  /** The words of the guide's prose the comment was made on (selected in its overview or a chapter's text). */
+  quote?: string;
 }
+
+/** Where a block of the guide's prose sits: the overview's text, or a chapter's text. */
+export type GuideProseWhere = { kind: 'overview' } | { kind: 'chapter'; index: number; title: string };
 
 /**
  * A host that takes comments on the review (the Inbox, the review app) passes
@@ -94,7 +122,10 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   getDiffRendererProps: (context: GuideDiffRendererContext) => P;
   /** Host-owned reveal channel (sidebar/outline jumps). Optional — the chain falls back to a local channel. */
   revealFile?: GuideRevealTarget | null;
-  onRevealFile?: (path: string) => void;
+  /** `lines`: a guide `code:` link with a line; the host passes them back on `revealFile`. */
+  onRevealFile?: (path: string, lines?: GuideRevealLines) => void;
+  /** A jump to a chapter from the host's own controls (a chapters menu): the chapter unfolds; the host scrolls. */
+  revealChapter?: GuideChapterRevealTarget | null;
   /** Host-owned global search: the active match is routed to its chapter so an offscreen file mounts first. */
   activeSearchMatch?: GuideActiveSearchMatch | null;
   /**
@@ -136,14 +167,13 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    */
   chapterDiagramsFolded?: boolean;
   /**
-   * A picture slot under the title when the guide's overview has no diagram
-   * (the Inbox's code review: "Show me" asks the agent for one). Answering
-   * null (or absent) leaves the guide exactly as it is.
+   * A picture slot under the title when the guide's overview has no diagram.
+   * Answering null (or absent) leaves the guide exactly as it is.
    */
   renderOverviewFigure?: () => React.ReactNode | null;
   /**
-   * The review's own actions on the title's line, ahead of Global comment (GuideView `threadHeading`: the Inbox's
-   * Show me). No other heading draws them. Answering null (or absent) adds nothing.
+   * The review's own actions on the title's line, ahead of Global comment (GuideView `threadHeading`). No other
+   * heading draws them. Answering null (or absent) adds nothing.
    */
   renderHeadActions?: () => React.ReactNode | null;
   /**
@@ -171,8 +201,7 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   renderSectionFooter?: (index: number) => React.ReactNode | null;
   /**
    * A section card's file column when the chapter has no files in the diff (a
-   * guide written before the change exists: Shape's Code view lists the files
-   * each step plans). Called with the card's index; answering null (or
+   * guide written before the change exists, whose steps plan files). Called with the card's index; answering null (or
    * absent) shows the usual "No chapter files in the current diff".
    */
   renderSectionEmpty?: (index: number) => React.ReactNode | null;
@@ -183,6 +212,14 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    * as plain text, as before.
    */
   renderLink?: (href: string, label: React.ReactNode, key: string | number) => React.ReactNode | null;
+  /**
+   * Wraps a block of the guide's prose (the overview's text, a chapter's text)
+   * as it is drawn, its own box included: the review app lays its
+   * select-to-comment over it. A wrapper that adds no box of its own
+   * (`display: contents`) keeps the layout exactly as it is. Answering null
+   * (or absent) leaves the prose exactly as it is.
+   */
+  renderProse?: (prose: React.ReactNode, where: GuideProseWhere) => React.ReactNode | null;
   /**
    * Global comments: comments on the whole review, not a line or a file.
    * Absent (guides.show, the VS Code reader): no button and no list.

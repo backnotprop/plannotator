@@ -22,6 +22,7 @@ const hasDom = typeof document !== 'undefined';
 const { FullScreenComposer } = (hasDom ? await import('./components/FullScreenComposer') : {}) as typeof import('./components/FullScreenComposer');
 const { resetComposerState } = (hasDom ? await import('./fullScreenComposer') : {}) as typeof import('./fullScreenComposer');
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 const { adoptVoiceSettings, browserDeps } = (hasDom ? await import('./voice') : {}) as typeof import('./voice');
 const { rememberMachine, resetMachineRoutes } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 const { LATE_VOICE_MISSED, clearLateVoiceMiss } = (hasDom ? await import('./lateVoice') : {}) as typeof import('./lateVoice');
@@ -95,17 +96,22 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
+  // The box's last save (sent as it unmounts) is answered by this test's fetch: one failing on the real fetch would
+  // be kept for the thread and show in the next test's box.
+  for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const left = replyDraftUnsaved();
   resetComposerState?.();
   resetMachineRoutes?.();
   clearLateVoiceMiss?.(THREAD);
   clearLateVoiceMiss?.(OTHER);
   while (restore.length > 0) restore.pop()!();
+  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
 async function settle(): Promise<void> {
@@ -220,7 +226,8 @@ describe.skipIf(!hasDom)("full screen's Hide tools", () => {
     expect(host.querySelector('[data-fcomp]')).toBeNull();
     expect(mic).toEqual(['stopped', 'transcribing']);
     await hear('said before minimizing');
-    expect(late).toEqual([{ text: 'said before minimizing' }]);
+    expect(late).toMatchObject([{ text: 'said before minimizing' }]);
+    if ('text' in late[0]) late[0].landed?.();
   });
 });
 
@@ -257,6 +264,42 @@ describe.skipIf(!hasDom)("the thread's reply box while it says Transcribing", ()
     await settle();
   };
   const boxText = (el: HTMLElement) => (el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement | null)?.value ?? '';
+
+  test('a saved take waits in its own thread with the box closed, then Retry in the reopened field inserts once', async () => {
+    const { IDBFactory, IDBKeyRange } = await import('fake-indexeddb');
+    const { closeVoiceStore, saveVoiceTail, readVoiceTakes } = await import('./voiceStore');
+    const { refreshVoiceRecovery } = await import('./voiceRecovery');
+    const old = ['indexedDB', 'IDBKeyRange'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    try {
+      Object.assign(globalThis, { indexedDB: new IDBFactory(), IDBKeyRange });
+      await saveVoiceTail({ id: 'take', target: `reply:${THREAD}`, created: Date.now(), parts: 0, ms: 0, tailOverlap: false, tailMs: 1000 }, 1, new Int16Array(24_000).fill(8000));
+      refreshVoiceRecovery();
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      show(other());
+      await settle();
+      expect(host.querySelector('[data-voice-retry]')).toBeNull();
+      show(thread());
+      await settle();
+      expect(host.querySelector('[data-voice-retry]')).not.toBeNull();
+      await openBox(host);
+      expect(mic).toEqual([]);
+      const retry = host.querySelector<HTMLButtonElement>('.ib-rbox [data-voice-retry]')!;
+      act(() => retry.click());
+      for (let i = 0; i < 20 && !answer; i++) await settle();
+      expect(mic).toEqual(['transcribing']);
+      await hear('recovered words');
+      expect(boxText(host)).toBe('recovered words');
+      expect(await readVoiceTakes()).toHaveLength(0);
+    } finally {
+      await closeVoiceStore();
+      for (const [key, descriptor] of old) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  });
 
   /** The thread with its reply box open, the mic held and listening. */
   async function recording(): Promise<HTMLElement> {
@@ -355,6 +398,9 @@ describe.skipIf(!hasDom)("the thread's reply box while it says Transcribing", ()
     expect(el.textContent).not.toContain(LATE_VOICE_MISSED);
     await openBox(el);
     expect(boxText(el)).toContain('dictated words');
+    // Discard lets them go: nothing is left kept in the page for the next test.
+    await act(async () => (el.querySelector('[data-reply-discard]') as HTMLButtonElement).click());
+    await settle();
   });
 
   test('another thread opened mid-recording: the mic stops, the other box starts clean, and what was said goes to its own draft', async () => {

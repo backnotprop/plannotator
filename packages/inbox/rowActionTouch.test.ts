@@ -155,3 +155,33 @@ describe("the sidebar's ⋯ and + on a touch screen", () => {
     expect(sets('.ib-projrow:hover .ib-pplus', /opacity:\s*1\b/)).toBe(true);
   });
 });
+
+/**
+ * The reply's "to" list (the computer's layout): where the pointer cannot hover, a row's ⋯ is always shown and Remove
+ * is hidden at rest. A rule that shows Remove while the row's ⋯ menu is open (`[data-menu]`) there makes a tap on the
+ * ⋯ grow Remove beside it, and the ⋯ jumps about 65 px out from under the finger (an iPad in landscape).
+ */
+const menuShowsRemove = (rule: StyleRule): string[] =>
+  /max-width:\s*[1-9]/.test(rule.body) ? rule.selectors.filter((s) => s.includes('[data-menu]') && /\.ib-rpick-rm$/.test(s)) : [];
+
+/** The selectors that show a "to" list row's Remove for its open ⋯ menu on a screen that cannot hover. */
+export function removeShownByMenuOnTouch(css: string): string[] {
+  return styleRules(css).filter((rule) => !rule.within.some(hovers)).flatMap(menuShowsRemove);
+}
+
+describe("the reply's \"to\" list on a touch screen", () => {
+  test('the check catches Remove shown for an open ⋯ menu outside (hover: hover), and passes it inside', () => {
+    const before = '.pn-inbox .ib-rpick-row:is(:focus-within, [data-menu]) .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }';
+    expect(removeShownByMenuOnTouch(before)).not.toEqual([]);
+    const after = '.pn-inbox .ib-rpick-row:focus-within .ib-rpick-rm { max-width: 96px; } @media (hover: hover) { .pn-inbox .ib-rpick-row:is(:hover, [data-menu]) .ib-rpick-rm { max-width: 96px; } }';
+    expect(removeShownByMenuOnTouch(after)).toEqual([]);
+  });
+
+  test("the Inbox's sheet: a tap on a row's ⋯ does not make Remove appear and move the ⋯", () => {
+    const rules = styleRules(sheet);
+    // The scan still finds what it guards: the ⋯ always shown without hover, and Remove kept for the menu with it.
+    expect(rules.some((rule) => rule.within.some(noHover) && rule.selectors.includes('.pn-inbox .ib-rpick-dots') && /width:\s*30px/.test(rule.body))).toBe(true);
+    expect(rules.filter((rule) => rule.within.some(hovers)).flatMap(menuShowsRemove)).not.toEqual([]);
+    expect(removeShownByMenuOnTouch(sheet)).toEqual([]);
+  });
+});

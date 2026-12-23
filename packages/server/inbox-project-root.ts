@@ -79,6 +79,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { labelPath } from "@plannotator/core/inbox-project-labels";
 import { extractDirName, extractRepoName } from "@plannotator/core/project";
+import { askFolders, folderHeld, folderUnansweredText } from "@plannotator/shared/inbox/folder-asks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** One git run for a project root never takes longer than this. */
@@ -115,6 +116,8 @@ export interface InboxProjectRoot {
    * folder as its `base_path`.
    */
   worktree: string | null;
+  /** `worktree` is a linked git worktree of the repository at `root` (rule 3), not a folder rule 4 folded. Absent: not. */
+  linked?: true;
   /**
    * Every git this answer needed answered. False when one ran past the time
    * limit (or could not start for a reason other than git being absent):
@@ -122,6 +125,8 @@ export interface InboxProjectRoot {
    * cached, and the Inbox does not make a new project from it.
    */
   settled: boolean;
+  /** Not settled because the repository is in a folder that hasn't answered (inbox-folder-gate.ts): never guessed. */
+  waits?: true;
 }
 
 /**
@@ -228,6 +233,7 @@ export function folderHoldsOtherWork(folder: string, inner: string): boolean {
   const path = relative(folder, inner);
   if (path === "" || path.startsWith("..") || isAbsolute(path)) return true;
   const onPath = path.split(sep)[0];
+  if (folderHeld(folder)) return true;
   let entries: Dirent[];
   try {
     entries = readdirSync(folder, { withFileTypes: true });
@@ -291,6 +297,25 @@ export function nearestProjectHolding<T extends { root: string }>(projects: read
   return best;
 }
 
+/** `git`, answering nothing (as when it ran out of time) when it names a folder that hasn't answered: a worktree elsewhere whose repository is there. */
+function askingAhead(git: InboxGitRunner, waits?: () => void): InboxGitRunner {
+  return async (args, cwd) => {
+    const result = await git(args, cwd);
+    if (!result || result.exitCode !== 0 || !(await askFolders(result.stdout.split(/\r?\n/).filter(Boolean).map((line) => resolve(cwd, line))))) return result;
+    waits?.();
+    return null;
+  };
+}
+
+/** What an agent reads when its project could not be told. */
+export function projectUnresolved(folder: string): InboxError {
+  return new InboxError(
+    "project_unresolved",
+    `Could not tell which project ${folder} belongs to: git did not answer in time. Nothing was sent or saved; try the same call again.`,
+    { field: "project_path" },
+  );
+}
+
 type GitAnswer = { kind: "answer"; lines: string[] } | { kind: "refused" } | { kind: "unavailable" };
 
 async function ask(git: InboxGitRunner, args: readonly string[], cwd: string): Promise<GitAnswer> {
@@ -330,6 +355,7 @@ function realFolder(path: string): string | null {
 type Resolved = {
   root: string;
   worktree: string | null;
+  linked?: true;
   settled: boolean;
   /** Rule 4's answer read from disk because the checkout's git did not answer in time: fine to file into, never to fold by. */
   fromDisk?: true;
@@ -624,7 +650,7 @@ async function resolveWorkTree(folder: string, git: InboxGitRunner, home: string
   const main = await mainWorktreeOf(git, commonDir);
   // A linked worktree of a dotfiles home (or of a repository at `/`) keeps its own toplevel: home is no repository's project.
   if (!main.root || main.root === toplevel || isHomeOrRootFolder(main.root, home, { shape: false })) return { root: toplevel, worktree: null, settled: main.settled };
-  return { root: main.root, worktree: toplevel, settled: true };
+  return { root: main.root, worktree: toplevel, linked: true, settled: true };
 }
 
 /**
@@ -633,7 +659,7 @@ async function resolveWorkTree(folder: string, git: InboxGitRunner, home: string
  * root itself. `settled` false: a git did not answer, so nothing can be said this time.
  */
 export async function resolveCheckoutsFolder(path: string, options: { git?: InboxGitRunner; home?: string | null } = {}): Promise<{ root: string | null; settled: boolean }> {
-  const git = options.git ?? inboxGitRunner();
+  const git = askingAhead(options.git ?? inboxGitRunner());
   let folder: string;
   try {
     folder = await realpath(path);
@@ -656,7 +682,7 @@ function rootFor(folder: string, resolved: Resolved): InboxProjectRoot {
   // A checkout in a `worktrees` folder is named for its repository (`labelPath`, the rule the names follow): `appnotes`, not `main`.
   const named = labelPath(root);
   const by = named.checkout !== null ? named.parts.join("/") : root;
-  return { root, name: extractRepoName(by) ?? extractDirName(by) ?? "project", folder, worktree, settled };
+  return { root, name: extractRepoName(by) ?? extractDirName(by) ?? "project", folder, worktree, ...(resolved.linked ? { linked: true as const } : {}), settled };
 }
 
 /**
@@ -721,9 +747,10 @@ export function createInboxProjectRoots(
   const run = (folder: string): Promise<InboxProjectRoot> => {
     const inFlight = pending.get(folder);
     if (inFlight) return inFlight;
-    const job = resolveFolder(folder, rule4)
+    let waits = false;
+    const job = resolveFolder(folder, { ...rule4, git: askingAhead(git, () => (waits = true)) })
       .then((resolved) => {
-        const value = rootFor(folder, resolved);
+        const value = { ...rootFor(folder, resolved), ...(waits && !resolved.settled ? { waits: true as const } : {}) };
         // Unsettled (git could not answer): used this once; a stale entry stays.
         if (resolved.settled) remember(folder, value);
         return value;
@@ -743,12 +770,14 @@ export function createInboxProjectRoots(
   return {
     home,
     async resolve(path) {
+      if (await askFolders([path])) throw new InboxError("validation_error", folderUnansweredText("project_path", path), { field: "project_path" });
       return rootOfFolder(folderOf(path, home));
     },
     async resolveNamed(path) {
       const at = now();
       let kept = named.get(path);
       if (!kept || at < kept.at || at - kept.at >= INBOX_PROJECT_NAMED_PATH_TTL_MS) {
+        if (await askFolders([path])) throw new InboxError("project_unresolved", folderUnansweredText("project_path", path));
         try {
           kept = { at, folder: folderOf(path, home) };
         } catch (error) {

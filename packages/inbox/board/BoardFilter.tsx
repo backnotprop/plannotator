@@ -15,7 +15,7 @@ function FilterGlyph({ size }: { size: number }) {
 }
 
 /** The menus are drawn inside the window's root, so its styles (and theme) reach them. */
-function usePortal(anchor: React.RefObject<HTMLElement | null>) {
+export function usePortal(anchor: React.RefObject<HTMLElement | null>) {
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useEffect(() => setPortal(anchor.current?.closest<HTMLElement>('.pn-inbox') ?? null), [anchor]);
   return portal;

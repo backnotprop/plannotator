@@ -20,6 +20,7 @@ import type { InboxListRow, InboxListSection, InboxMessageWire, InboxProject, In
 import { INBOX_AUTO_SEND_ACK_NOTES } from '@plannotator/core/inbox-types';
 import type { RecipientConnection } from './deliveryLine';
 import { undeliveredLabel, undeliveredShort } from './deliveryLine';
+import { hover } from './testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -152,13 +153,10 @@ for (const shape of ['wide', 'narrow', 'phone'] as const) {
     expect(badge(el, CAN.thread_id)!.hasAttribute('data-stuck')).toBe(false);
     expect(badge(el, STUCK.thread_id)!.textContent).toBe(wide ? 'Undelivered 12 min' : 'Undelivered 12m');
     expect(badge(el, STUCK.thread_id)!.hasAttribute('data-stuck')).toBe(true);
-    // In the count's cell: the row's name reads the full words (hidden text beside a short form).
+    // The visible badge keeps its wording. The clock names the queue and the badge contributes its age.
     const cell = badge(el, CAN.thread_id)!.closest('.ib-c')!;
-    if (wide) expect(cell.querySelector('.ib-sr')).toBeNull();
-    else {
-      expect(badge(el, CAN.thread_id)!.closest('[aria-hidden="true"]')).not.toBeNull();
-      expect(cell.querySelector('.ib-sr')!.textContent).toBe('Undelivered 3 min');
-    }
+    expect(badge(el, CAN.thread_id)!.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(cell.querySelector('.ib-sr')!.textContent).toBe('Waiting 3 minutes');
     // An older Inbox sends no wait: no badge.
     expect(badge(el, QUEUED_OLD.thread_id)).toBeNull();
   });
@@ -181,7 +179,11 @@ test('the wait in minutes, then hours, then days (review D1): "14 min" / "14m", 
 test.skipIf(!hasDom)('Send now on the row: only where it can go in now, a sibling of the row, posted for the reply; never on a phone row', () => {
   const pressed: string[] = [];
   const el = renderList(SECTIONS, { onSendNow: (r) => pressed.push(r.delivery!.message_id) });
-  const actionOf = (id: string) => el.querySelector<HTMLElement>(`[data-row="${id}"] > [data-row-send-now]`);
+  // The row draws its hover actions while pointed at (rowParts.tsx `RowWithAction`), beside the row's own button.
+  const actionOf = (id: string) => {
+    hover(el.querySelector(`[data-row="${id}"] [data-thread-id]`)!);
+    return el.querySelector<HTMLElement>(`[data-row="${id}"] > .ib-racts [data-row-send-now]`);
+  };
   expect(actionOf(CAN.thread_id)).not.toBeNull();
   expect(actionOf(STUCK.thread_id)).toBeNull();
   expect(actionOf(QUEUED_OLD.thread_id)).toBeNull();

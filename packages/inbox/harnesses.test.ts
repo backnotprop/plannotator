@@ -22,6 +22,13 @@ describe('connect snippets', () => {
     );
   });
 
+  test.skipIf(process.platform === 'win32')('a word a shell would expand to a home folder reads back as itself', () => {
+    for (const word of ['~', '~/bin/plannotator', '~root', 'a=~/x']) {
+      const out = spawnSync('/bin/sh', ['-c', `printf '%s' ${shellWord(word)}`], { encoding: 'utf8' });
+      expect(out.stdout).toBe(word);
+    }
+  });
+
   test('a path with spaces stays one word in every command line', () => {
     expect(shellLine(['/Users/a b/.local/bin/plannotator', 'inbox', 'mcp'])).toBe("'/Users/a b/.local/bin/plannotator' inbox mcp");
   });
@@ -49,6 +56,13 @@ describe('connect snippets', () => {
     expect(JSON.stringify(panel)).not.toContain('qwen mcp add');
   });
 
+  // Devin CLI 3000.3 and later (and Devin Desktop's Devin Local) read MCP servers from mcp_config.json, not config.json.
+  test("the Devin panel's by-hand entry names the file Devin reads MCP servers from, on each platform", () => {
+    const by = (platform: ConnectContext['platform']) => harnessPanel('windsurf', { ...ctx('/opt/plannotator'), platform }).another;
+    expect(by('mac')?.body).toMatchObject({ kind: 'code', label: '~/.config/devin/mcp_config.json' });
+    expect(by('windows')?.body).toMatchObject({ kind: 'code', label: '%APPDATA%\\devin\\mcp_config.json' });
+  });
+
   // Over MCP the Inbox cannot tell DSH sessions apart (DSH strips DSH_* from MCP servers), and a reply never wakes one.
   test('the DeepSeek Harness panel installs Plannotator\'s plugin and never offers the MCP command', () => {
     expect(HARNESSES.some((h) => h.id === 'dsh' && h.label === 'DeepSeek Harness')).toBe(true);
@@ -74,6 +88,16 @@ describe('connect snippets', () => {
       { kind: 'code', text: 'hermes plugins install backnotprop/plannotator/apps/hermes-plugin --enable' },
       { kind: 'code', text: 'hermes config set plugins.entries.plannotator.allow_gateway_injection true' },
     ]);
+  });
+
+  test("the Grok Build panel adds the server with grok mcp add, and its config.toml entry parses back to the exact command", () => {
+    const binary = 'C:\\Users\\Ada "N" Novak\\plannotator.exe';
+    const panel = harnessPanel('grok', ctx(binary));
+    expect(panel.artefacts[0]).toEqual({ kind: 'code', text: `grok mcp add plannotator-inbox -- ${shellLine([binary, 'inbox', 'mcp'])}` });
+    const body = panel.another?.body;
+    expect(body).toMatchObject({ kind: 'code', label: '~/.grok/config.toml' });
+    const parsed = Bun.TOML.parse(body && body.kind === 'code' ? body.text : '') as { mcp_servers: Record<string, unknown> };
+    expect(parsed.mcp_servers['plannotator-inbox']).toEqual({ command: binary, args: ['inbox', 'mcp'] });
   });
 
   test('every harness has a panel, and every JSON snippet parses', () => {

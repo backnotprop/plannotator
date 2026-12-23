@@ -14,10 +14,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseInboxThreadPullRefs, type InboxAuthor, type InboxThreadPullsAnswer } from "@plannotator/core/inbox-types";
+import { inboxThreadPullRefError, parseInboxThreadPullRefs, type InboxAuthor, type InboxThreadPullsAnswer } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createThreadPullStates, createThreadPullsRoute, THREAD_PULLS_ADD_WAIT_MS, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
+import type { ForgeProjectRemote } from "@plannotator/core/forge-ref-card";
+import { createThreadPullStates, createThreadPullsRoute, THREAD_PULLS_ADD_WAIT_MS, threadPullsChangedForWake, type ProjectHostOf, type ThreadPullFixture } from "./inbox-thread-pulls";
 import { createRefCards, type BitbucketRefReader } from "./ref-cards";
 
 /** Let the reads behind an answer land (the stand-in forges answer at once). */
@@ -57,8 +58,9 @@ function world(
     onLiveChange?: (threadIds: readonly string[]) => void;
     bitbucket?: BitbucketRefReader;
     cards?: boolean;
-    projectHost?: (projectId: string) => Promise<string | null>;
+    projectHost?: ProjectHostOf;
     projectHostOf?: (projectId: string) => string | null;
+    projectRemoteOf?: (projectId: string) => ForgeProjectRemote | null;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-pulls-route-"));
@@ -69,7 +71,7 @@ function world(
   const thread = store.sendMessage({ project_id: project.id, author: AGENT, body: "Opened the retry PR.", subject: "Invoice retries" }).message.id;
   const gh = options.gh ?? fakeGh({});
   const refCards = options.bitbucket || options.cards ? createRefCards({ run: gh.run as never, now: () => now, avatar: async () => null, bitbucket: options.bitbucket }) : undefined;
-  const states = createThreadPullStates({ store, run: gh.run as never, ...(refCards ? { refCards } : {}), now: () => now, fixture: options.fixture ?? null, onLiveChange: options.onLiveChange, projectHostOf: options.projectHostOf });
+  const states = createThreadPullStates({ store, run: gh.run as never, ...(refCards ? { refCards } : {}), now: () => now, fixture: options.fixture ?? null, onLiveChange: options.onLiveChange, projectHostOf: options.projectHostOf, projectRemoteOf: options.projectRemoteOf });
   const route = createThreadPullsRoute({
     store,
     states,
@@ -114,10 +116,10 @@ describe("the window's route", () => {
     expect(w.store.threadPulls(w.thread)).toHaveLength(2);
   });
 
-  test("the person's short group/project!n is on the thread's project's own GitLab host, and is looked up only for one", async () => {
+  test("the person's short group/project!n is on the thread's project's own GitLab host, and is looked up only for a short ref", async () => {
     const asked: string[] = [];
     const w = world({ projectHost: async (projectId) => (asked.push(projectId), "gitlab.acme.dev") });
-    await w.post(w.thread, { add: ["o/r#1", "https://gitlab.acme.dev/acme/api/-/merge_requests/2"] });
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1", "https://gitlab.acme.dev/acme/api/-/merge_requests/2"] });
     expect(asked).toEqual([]);
     const answer = (await (await w.post(w.thread, { add: ["acme/api!3"] }))!.json()) as InboxThreadPullsAnswer;
     expect(asked).toEqual([w.project.id]);
@@ -151,6 +153,59 @@ describe("the window's route", () => {
     w.agentAdd(w.thread, "acme/api!3");
     await w.post(w.thread, { remove: ["https://gitlab-master.example.com/acme/api/-/merge_requests/3"] });
     expect(w.store.threadPulls(w.thread).map((p) => p.pull)).toEqual(["gitlab.com/acme/api#3:pull"]);
+  });
+
+  test("a short owner/repo#n in a project on a self-hosted Forgejo is refused and never asked of github.com; its URL forms and a GitHub project's are not (#4700)", async () => {
+    const w = world({ projectHost: async () => "forgejo.example.com" });
+    let error: unknown = null;
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1", "alice/private-repo#123"] }).catch((e) => (error = e));
+    expect(error).toBeInstanceOf(InboxError);
+    expect([(error as InboxError).code, (error as InboxError).message]).toEqual(["validation_error", inboxThreadPullRefError("alice/private-repo#123")]);
+    expect(w.store.threadPulls(w.thread)).toEqual([]);
+    await settle();
+    expect(w.gh.calls).toEqual([]);
+    // A github.com URL in the same project is still github.com's.
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1"] });
+    expect(w.store.threadPulls(w.thread).map((p) => p.pull)).toEqual(["github.com/o/r#1"]);
+
+    const ghe = world({ projectHost: async () => "github.acme.dev" });
+    await ghe.post(ghe.thread, { add: ["o/r#5"] });
+    expect(ghe.store.threadPulls(ghe.thread).map((p) => [p.pull, p.url])).toEqual([["github.acme.dev/o/r#5", "https://github.acme.dev/o/r/pull/5"]]);
+    const github = world({ projectHost: async () => "github.com" });
+    await github.post(github.thread, { add: ["o/r#5"] });
+    expect(github.store.threadPulls(github.thread).map((p) => p.url)).toEqual(["https://github.com/o/r/pull/5"]);
+  });
+
+  test("a PR an older Inbox stored on github.com for a Forgejo project comes off by the short text it shows", async () => {
+    const w = world({ projectHost: async () => "forgejo.example.com" });
+    w.agentAdd(w.thread, "alice/private-repo#123");
+    const before = (await (await w.get(w.thread))!.json()) as InboxThreadPullsAnswer;
+    expect(before.pulls.map((p) => [p.pull, p.ref])).toEqual([["github.com/alice/private-repo#123", "alice/private-repo#123"]]);
+    await w.post(w.thread, { remove: [before.pulls[0]!.ref] });
+    expect(w.store.threadPulls(w.thread)).toEqual([]);
+  });
+
+  test("a github.com row an older Inbox stored for the project's own path on another forge is never asked of github.com; a real github.com PR beside it is", async () => {
+    for (const host of ["forgejo.example.com", "gitlab.acme.dev", "bitbucket.org"]) {
+      const gh = fakeGh({ 412: { state: "OPEN" } });
+      const w = world({ gh, projectRemoteOf: () => ({ host, path: "alice/private-repo" }) });
+      w.agentAdd(w.thread, "alice/private-repo#123", "https://github.com/northwind/billing-svc/pull/412");
+      await w.get(w.thread);
+      await settle();
+      const asked = gh.calls.map((call) => call.join(" "));
+      expect(asked.filter((call) => /private-repo/i.test(call))).toEqual([]);
+      expect(asked.filter((call) => /billing-svc/.test(call))).toHaveLength(1);
+      // It keeps its place and shows what it showed when a read failed: unknown. Nothing is rewritten.
+      const after = (await (await w.get(w.thread))!.json()) as InboxThreadPullsAnswer;
+      expect(after.pulls.map((p) => [p.pull, p.state])).toEqual([["github.com/alice/private-repo#123", "unknown"], ["github.com/northwind/billing-svc#412", "open"]]);
+    }
+    // In a project on github.com the same row is its own PR, and is read.
+    const gh = fakeGh({ 123: { state: "OPEN" } });
+    const github = world({ gh, projectRemoteOf: () => ({ host: "github.com", path: "alice/private-repo" }) });
+    github.agentAdd(github.thread, "alice/private-repo#123");
+    await github.get(github.thread);
+    await settle();
+    expect(gh.calls.filter((call) => call.join(" ").includes("private-repo"))).toHaveLength(1);
   });
 
   test("remove [\"all\"] takes every PR off, and the answer lists them as removed", async () => {
@@ -210,6 +265,36 @@ describe("the state reader", () => {
     expect(gh.calls).toHaveLength(2);
     expect(gh.calls[1]!.join(" ")).toContain("n2: pullRequest");
     expect(gh.calls[1]!.join(" ")).not.toContain("n1: pullRequest");
+  });
+
+  test("a closed PR is read again, at most every ten minutes for a week, so a reopened one comes back", async () => {
+    const states: Record<number, { state: string }> = { 1: { state: "CLOSED" } };
+    const gh = fakeGh(states);
+    const w = world({ gh });
+    w.agentAdd(w.thread, "o/r#1");
+    await w.get(w.thread);
+    await settle();
+    expect(w.store.threadPulls(w.thread)[0]!.state).toBe("closed");
+    w.advance(5 * 60_000);
+    await w.get(w.thread);
+    await settle();
+    expect(gh.calls).toHaveLength(1);
+    states[1] = { state: "OPEN" };
+    w.advance(6 * 60_000);
+    await w.get(w.thread);
+    await settle();
+    expect(gh.calls).toHaveLength(2);
+    expect(w.store.threadPulls(w.thread)[0]!.state).toBe("open");
+    // Closed more than a week: never read again.
+    states[1] = { state: "CLOSED" };
+    w.advance(11 * 60_000);
+    await w.get(w.thread);
+    await settle();
+    expect(gh.calls).toHaveLength(3);
+    w.advance(8 * 24 * 60 * 60_000);
+    await w.get(w.thread);
+    await settle();
+    expect(gh.calls).toHaveLength(3);
   });
 
   test("a Bitbucket Cloud PR's state, checks and review come through its API reader; no CLI runs", async () => {
@@ -502,5 +587,82 @@ describe("what the owner's next wake says", () => {
     w.advance(60_000);
     w.agentAdd(w.thread, "o/r#9");
     expect(threadPullsChangedForWake(w.store, w.thread, "ses_a")).toBeNull();
+  });
+});
+
+describe("when checks were seen to change (Grid's movement, round 4)", () => {
+  test("a change found by a read close after the last one has that read's time; one found after a long gap has none, never a made-up one", async () => {
+    let checks: "running" | "failing" | "passing" = "running";
+    const w = world({ fixture: () => ({ "o/r#1": { state: "open", checks } }) });
+    w.agentAdd(w.thread, "o/r#1");
+    const read = async () => {
+      await w.states.refresh(w.store.threadPulls(w.thread), { refresh: true });
+      return w.states.live("github.com/o/r#1");
+    };
+    // The first read: no change seen, no time.
+    expect((await read())?.checks_at).toBeUndefined();
+    // Four minutes on, the run failed: seen now, to within the minutes between reads.
+    w.advance(4 * 60_000);
+    checks = "failing";
+    const failedAt = new Date(Date.parse("2026-11-08T10:00:00.000Z") + 4 * 60_000).toISOString();
+    expect((await read())?.checks_at).toBe(failedAt);
+    // Unchanged reads keep that time.
+    w.advance(4 * 60_000);
+    expect((await read())?.checks_at).toBe(failedAt);
+    // Nobody looked for an hour (no read), then a push started a run: when is not known, so no time is given.
+    w.advance(60 * 60_000);
+    checks = "running";
+    expect((await read())?.checks_at).toBeUndefined();
+  });
+
+  test("a failed, silent or 'not a PR' read keeps when the checks were seen to change, never the checks state as current", async () => {
+    // The plain signed-out case (the preload's fake GH_TOKEN would name the variable instead).
+    const token = process.env.GH_TOKEN;
+    delete process.env.GH_TOKEN;
+    try {
+      let mode: "answers" | "throws" | "not_a_pr" | "signed_out" = "answers";
+      let rollup = "PENDING";
+      const calls: string[][] = [];
+      const run = async (cli: string, args: string[]) => {
+        calls.push(args);
+        if (args[0] === "auth") return { stdout: "", stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login", exitCode: 1 };
+        if (mode === "throws") throw new Error("gh vanished");
+        if (mode === "signed_out") return { stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login", exitCode: 4 };
+        if (mode === "not_a_pr") return { stdout: JSON.stringify({ data: { repository: { n1: null } } }), stderr: "", exitCode: 0 };
+        return fakeGh({ 1: { state: "OPEN", checks: rollup } }).run(cli, args);
+      };
+      const w = world({ gh: { run, calls } });
+      w.agentAdd(w.thread, "o/r#1");
+      const key = "github.com/o/r#1";
+      // Try again each time, so a read after a failure is not held back by the failure's hold.
+      const read = async () => {
+        await w.states.refresh(w.store.threadPulls(w.thread), { refresh: true, retry: true });
+        await settle();
+        return w.states.live(key);
+      };
+      expect((await read())?.checks_at).toBeUndefined();
+      w.advance(4 * 60_000);
+      rollup = "FAILURE";
+      const failedAt = new Date(Date.parse("2026-11-08T10:00:00.000Z") + 4 * 60_000).toISOString();
+      expect(await read()).toEqual({ checks: "failing", review: null, checks_at: failedAt });
+      for (const next of ["throws", "not_a_pr"] as const) {
+        w.advance(60_000);
+        mode = next;
+        expect([next, await read()]).toEqual([next, { checks: null, review: null, checks_at: failedAt }]);
+      }
+      w.advance(60_000);
+      mode = "signed_out";
+      const failed = await read();
+      expect([failed?.checks, failed?.checks_at, failed?.problem?.code]).toEqual([null, failedAt, "tool.signed_out"]);
+      // The window's card shows the kept checks beside the problem; that is the only reader that takes them.
+      expect(w.states.live(key, { kept: true })?.checks).toBe("failing");
+      // Answering again with the same checks: still that time (no change seen across the failures).
+      w.advance(60_000);
+      mode = "answers";
+      expect((await read())?.checks_at).toBe(failedAt);
+    } finally {
+      if (token === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = token;
+    }
   });
 });

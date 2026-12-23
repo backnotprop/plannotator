@@ -52,9 +52,10 @@ describe("no prompts.inbox: every host gets the built-in line, byte for byte", (
       expect(line).toContain("never also ask it in the chat with a blocking question tool");
       expect(line).not.toContain("isn't here");
     }
-    // Only the line for a host without the wake sends the agent to read_thread.
-    expect(INBOX_REMINDER_TEXT).not.toContain("read_thread");
-    expect(INBOX_REMINDER_TEXT_NO_WAKE).toContain("read_thread");
+    // Only the line for a host without the wake says the reply does not come by itself, and sends the agent to the
+    // send result (which says to read the thread, and to tell a person in the chat).
+    expect(INBOX_REMINDER_TEXT).not.toContain("send result");
+    expect(INBOX_REMINDER_TEXT_NO_WAKE).toContain("does not come back here by itself: do what the send result says");
     expect(INBOX_REMINDER_TEXT_NO_WAKE).not.toContain("wait_for_reply");
   });
 

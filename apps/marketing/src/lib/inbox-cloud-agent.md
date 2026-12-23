@@ -16,6 +16,19 @@ In every run where `plannotator --version` fails, run:
 
 Check: `plannotator --version` prints a version.
 
+**Claude Code routine:** the setup script of the routine's cloud environment installs it before you start. If it is missing and the command above is refused or fails, do not look for another way to install it. Tell the person: "In this routine's cloud environment, set Network access to Limited, add these Allowed domains and this Setup script, save, then run the routine again." Give them both, then stop:
+
+    plannotator.ai
+    api.github.com
+    github.com
+    release-assets.githubusercontent.com
+    relay.plannotator.ai
+
+    #!/bin/bash
+    curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal --non-interactive
+    ln -sf ~/.local/bin/plannotator /usr/local/bin/plannotator
+    plannotator --version
+
 ## 2. Keep the pairing string as `PLANNOTATOR_PAIRING`
 
 Every `plannotator inbox call` reads the pairing string from the environment variable `PLANNOTATOR_PAIRING`.
@@ -93,5 +106,18 @@ Do what the person asked, with your own tools and repositories. Then answer in t
 - Any thread, any project: `read_thread '{"asked_by":"anyone"}'` lists every thread with its project, `search '{"query":"<words>"}'` finds messages in every project, and `"project": "<its name>"` on `send_message` starts the thread in that project (without it, it goes in the project `whoami` names: the one the person chose, or a place of your own, named after you, made with your first thread).
 - Files: `"attachments": ["report.md", "shot.png"]`: a file on this machine is sent from here as bytes; any other path is opened on the person's computer. They show below your message.
 - If `send_message` prints `"queued": true`, the person's computer is asleep. It is posted once when the computer is back (within 30 days). Do not send it again.
-- A wake that says it is a test from Settings needs nothing: end the run.
+- A wake that says it is a test from Settings has no message: run `plannotator inbox call whoami` once, so Settings shows "Connected", then end the run.
 - `plannotator inbox call --help` lists everything you can do.
+
+<!-- DRAFT: section 6 awaits the owner's approval of its exact words. -->
+## 6. If you are the person's assistant
+
+If the person paired you as a ChatGPT dot, you are their assistant. When they ask you to tell an agent something, send it in that agent's thread, with `reply_to` set to the thread id or to a message there:
+
+    plannotator inbox call send_message '{"reply_to":"<thread or message id>","body":"<what they asked>","idempotency_key":"<any unique string>"}'
+
+The Inbox passes it on to that thread's agent as a note from "<your name>, the person's assistant". It is never the person's own answer. Write only the person's request.
+
+- Refused: `attachments`, `answered_in_reply`, `done`, `supersedes`, `steps`, `branch` and `pulls`. Send again without them. `priority` and pictures you upload are not passed on.
+- Sent as your own message to the person instead: a new thread, your own thread, a thread no agent owns, an archived thread, a swarm's ghost thread, or a thread another assistant owns.
+- The agent answers the person in the thread, not you. Read the thread to see its answer.

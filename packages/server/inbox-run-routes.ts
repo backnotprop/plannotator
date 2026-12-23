@@ -4,7 +4,7 @@
  * Inbox, so the two-runtimes rule has nothing to mirror.
  *
  *   GET  /api/inbox/messages/:id/run     the message's blocks, runs and the project's saved names
- *   POST /api/inbox/messages/:id/run     { key, op: "start" | "stop" | "terminal", command, serverSession }
+ *   POST /api/inbox/messages/:id/run     { key, op: "start" | "stop" | "terminal" | "input", command | text, serverSession }
  *   POST /api/inbox/messages/:id/secret  { name, value | null, serverSession }   null removes it
  *
  * Who may press: the person's own window here (its Origin, this Host and this run's serverSession; over the
@@ -19,8 +19,12 @@
  *
  * A run gets only the saved secrets it names (`$NAME` in its command, or its `Uses:` line), and the card shows them
  * ("Uses NAME"). The program it runs under comes from the login environment alone (inbox-run-shell.ts).
+ *
+ * A command in an action item's why (a shell fence, or its `Run:` line; core/inbox-action-runs.ts) is a run block
+ * here like any other: same key shape, same checks, same report, which names the action item.
  */
 
+import { isAgentAuthor } from "@plannotator/core/inbox-types";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -34,11 +38,13 @@ import {
   inboxSecretRefusedWords,
   INBOX_RUN_KEY_RE,
   INBOX_SECRET_NAME_RE,
-  parseInboxRunBlocks,
   parseInboxSecretBlocks,
   type ParsedInboxRun,
 } from "@plannotator/core/inbox-run-blocks";
-import { inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
+// A message's run blocks and its action items' commands (each a Run beside its Copy): one list, one route.
+import { inboxActionRunOpen, parseInboxMessageRuns, type ParsedInboxActionRun } from "@plannotator/core/inbox-action-runs";
+import { INBOX_RUN_INPUT_MAX } from "@plannotator/core/inbox-run-asks";
+import { inboxActionRunsText, inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
@@ -132,11 +138,25 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   };
   const rootOf = (message: InboxMessage): string | null => store.project(message.project_id)?.root ?? null;
 
+  // An action item's commands go to the agent with the item's Done, Can't do it or Skip, each with its last run here
+  // (the journal keeps it through a restart); a run from an action item sends nothing by itself.
+  store.actionRunWords = (messageId) => {
+    const message = agentMessage(messageId);
+    if (!message) return {};
+    const views = options.runs.views(messageId);
+    const byItem = new Map<string, { command: string; run: (typeof views)[string] | null }[]>();
+    for (const block of parseInboxMessageRuns(message.body)) {
+      if (!block.action) continue;
+      byItem.set(block.action.key, [...(byItem.get(block.action.key) ?? []), { command: block.command, run: views[block.key] ?? null }]);
+    }
+    return Object.fromEntries([...byItem].map(([key, commands]) => [key, inboxActionRunsText(commands)]));
+  };
+
   /** Every secret name an agent asked for in this thread (`:::secret` blocks). */
   const askedNames = (message: InboxMessage): Set<string> => {
     const names = new Set<string>();
     for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
-      if (m.author.kind !== "agent") continue;
+      if (!isAgentAuthor(m.author)) continue;
       for (const s of parseInboxSecretBlocks(m.body)) if (!s.refused) names.add(s.name);
     }
     return names;
@@ -157,12 +177,12 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   const fieldOwners = (message: InboxMessage, saved: Set<string>, asked: Set<string>, shellHas: (name: string) => boolean): Map<string, string> => {
     const owners = new Map<string, string>();
     for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
-      if (m.author.kind !== "agent") continue;
+      if (!isAgentAuthor(m.author)) continue;
       for (const s of parseInboxSecretBlocks(m.body)) if (asked.has(s.name) && !saved.has(s.name) && !owners.has(s.name)) owners.set(s.name, `${m.id}/secret`);
     }
     for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
-      if (m.author.kind !== "agent") continue;
-      for (const block of parseInboxRunBlocks(m.body)) {
+      if (!isAgentAuthor(m.author)) continue;
+      for (const block of parseInboxMessageRuns(m.body)) {
         for (const name of secretsOf(block, saved, asked)) if (!saved.has(name) && !shellHas(name) && !owners.has(name)) owners.set(name, `${m.id}/${block.key}`);
       }
     }
@@ -214,7 +234,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     options.runs.recheck(message.id);
     const shell = login ? options.shellFor(login) : null;
     const blocks: Record<string, ReturnType<typeof blockView>> = {};
-    for (const block of parseInboxRunBlocks(message.body)) blocks[block.key] = blockView(message, block, savedNames, asked, owners, shell, computer, shellHas);
+    for (const block of parseInboxMessageRuns(message.body)) blocks[block.key] = blockView(message, block, savedNames, asked, owners, shell, computer, shellHas);
     return {
       computer,
       store: inboxSecretStorePlace(options.vault.kind, !viaDoor),
@@ -227,11 +247,14 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   };
 
   /** The person's note to the agent when a run ends: what ran, where, how it ended, the output's tail. */
-  const reportTo = (message: InboxMessage, block: ParsedInboxRun, folder: string) => (ended: InboxRunEnded) => {
+  const reportTo = (message: InboxMessage, block: ParsedInboxRun & { action?: ParsedInboxActionRun["action"] }, folder: string) => (ended: InboxRunEnded) => {
+    // An action item's command: its item's reply carries it (store.actionRunWords).
+    if (block.action) return;
     const view = ended.view;
     const text = inboxRunReportText({
       title: block.title,
       command: block.command,
+      action: block.action ?? null,
       folder,
       outcome: ended.outcome,
       exit_code: view.exit_code,
@@ -252,12 +275,22 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     }
   };
 
+  /** A lost run's action item command, when it was one: its report names the command and the item, not the item's task. */
+  const lostAction = (record: Pick<InboxRunRecord, "message_id" | "key">): { command: string; action: ParsedInboxActionRun["action"] } | null => {
+    const message = agentMessage(record.message_id);
+    const block = message ? parseInboxMessageRuns(message.body).find((b) => b.key === record.key) : undefined;
+    return block?.action ? { command: block.command, action: block.action } : null;
+  };
+
   // A run the last Inbox lost (it died while the run went on): the agent hears it once, with whether it still runs.
   void options.runs
     .recover((record: InboxRunRecord) => {
+      // An action item's command: its item's reply carries how it stands.
+      if (lostAction(record)) return;
       const text = inboxRunReportText({
         title: record.title,
         command: "",
+        action: null,
         folder: record.folder,
         outcome: "inbox_lost",
         exit_code: null,
@@ -289,19 +322,32 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     const key = typeof body.key === "string" && INBOX_RUN_KEY_RE.test(body.key) ? body.key : null;
     if (!key) return json({ error: "key: a run block's key.", code: "validation_error" }, 422);
     const op = body.op;
-    if (op !== "start" && op !== "stop" && op !== "terminal") return json({ error: 'op: "start", "stop" or "terminal".', code: "validation_error" }, 422);
+    if (op !== "start" && op !== "stop" && op !== "terminal" && op !== "input") return json({ error: 'op: "start", "stop", "terminal" or "input".', code: "validation_error" }, 422);
+    if (op === "input") {
+      // The person's answer to a question the run waits on: to its stdin, never stored, logged or answered back.
+      const text = typeof body.text === "string" ? body.text : null;
+      if (text === null || text.length > INBOX_RUN_INPUT_MAX || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(text)) return json({ error: "text: one line.", code: "validation_error" }, 422);
+      if (!options.runs.input(message.id, key, text, body.secret === true)) return json({ error: "It is no longer waiting for an answer.", code: "run_not_running" }, 409);
+      return json({ ok: true });
+    }
     if (op === "stop") {
       if (!options.runs.stop(message.id, key)) {
         // A run the last Inbox lost that still runs: stopped only when it is still that command; the agent hears it.
         const record = await options.runs.stopLost(message.id, key);
-        if (record) note(message, inboxRunLostStoppedText(record.title, record.folder), "a lost run's stop");
+        if (record && !lostAction({ message_id: message.id, key })) note(message, inboxRunLostStoppedText(record.title, record.folder, lostAction({ message_id: message.id, key })), "a lost run's stop");
       }
       return json({ ok: true });
     }
-    const block = parseInboxRunBlocks(message.body).find((b) => b.key === key);
+    const block = parseInboxMessageRuns(message.body).find((b) => b.key === key);
     if (!block) return json({ error: "That command is no longer in this message.", code: "run_not_found" }, 404);
     // The bytes the card showed are the bytes that run: anything else is a stale or forged page.
     if (body.command !== block.command) return json({ error: "This command changed since the page showed it. Reload to see it as it is now.", code: "run_changed" }, 409);
+    // An action item's command runs only while the item is open: done, can't-do, skipped, archived or replaced, the
+    // window shows it copy-only, and a stale page's press is refused here too.
+    if (block.action) {
+      const item = store.questionsOf(message.id).find((q) => q.kind === "action" && q.key === block.action!.key);
+      if (!item || !inboxActionRunOpen(item)) return json({ error: "This action item is no longer open, so its command can't be run from here.", code: "run_action_closed" }, 409);
+    }
     const hidden = inboxRunBlockHidden(block);
     if (hidden) return json({ error: hidden.words, code: "run_hidden_char" }, 422);
     const root = rootOf(message);

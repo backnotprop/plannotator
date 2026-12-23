@@ -22,6 +22,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { attachmentSequence, type AttachmentStep } from './stepping';
 import { SWIPE_SLIDE_MS, fileSwipeMode } from './fileSwipe';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -232,7 +233,7 @@ test.skipIf(!hasDom)('the pill: named "2/5: file 2 of 5, plan.txt. Show every fi
   await act(async () => grid.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await settle(80);
   expect(document.querySelector('.pn-inbox-peek [role="grid"]')).toBeNull();
-  expect(document.activeElement).toBe(pill());
+  expectFocusOn(pill(), 'the file pill');
   // A pick in the sheet steps there.
   await act(async () => pill()!.click());
   await settle();
@@ -491,7 +492,7 @@ test.skipIf(!hasDom)('the sheet the pill opens leads with ‹ Previous and Next 
   expect(opened).toEqual([shot.id]);
   // The sheet closes with the step: the new file is what you see.
   expect(document.querySelector('[data-image-peek-sheet]')).toBeNull();
-  expect(document.activeElement).toBe(pill());
+  expectFocusOn(pill(), 'the file pill');
   expect(live()).toContain('3 of 5, shot.png');
 });
 
@@ -517,13 +518,13 @@ test.skipIf(!hasDom)('Previous and Next show on every file, an HTML page include
   await settle(80);
   expect(fromLast).toEqual([]);
   expect(document.querySelector('[data-image-peek-sheet]')).not.toBeNull();
-  expect(document.activeElement).toBe(next);
+  expectFocusOn(next, 'Next');
   expect(live()).toBe('Last file in this thread');
   // Escape in the header closes the sheet, focus back on the pill.
   await act(async () => next.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await settle(80);
   expect(document.querySelector('[data-image-peek-sheet]')).toBeNull();
-  expect(document.activeElement).toBe(pill());
+  expectFocusOn(pill(), 'the file pill');
 });
 
 test.skipIf(!hasDom)('focus never leaves the open sheet for the page behind: Shift+Tab out of Previous closes it (as Tab out of the grid does), focus back on the pill; Shift+Tab from Next stays inside', async () => {
@@ -542,13 +543,13 @@ test.skipIf(!hasDom)('focus never leaves the open sheet for the page behind: Shi
   await settle(80);
   expect(fromPrev.defaultPrevented).toBe(true);
   expect(document.querySelector('[data-image-peek-sheet]')).toBeNull();
-  expect(document.activeElement).toBe(pill());
+  expectFocusOn(pill(), 'the file pill');
   // Tab out of the grid still closes it too.
   await openSheet();
   await act(async () => document.querySelector<HTMLElement>('.pn-inbox-peek [role="grid"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
   await settle(80);
   expect(document.querySelector('[data-image-peek-sheet]')).toBeNull();
-  expect(document.activeElement).toBe(pill());
+  expectFocusOn(pill(), 'the file pill');
 });
 
 test.skipIf(!hasDom)('ImagePeek without a header is the sheet it was: no header, and Shift+Tab from the grid still closes it', async () => {

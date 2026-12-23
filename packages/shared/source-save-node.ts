@@ -69,6 +69,15 @@ export function readSourceFileSnapshot(filePath: string): SourceFileSnapshot {
 	};
 }
 
+/**
+ * Whether the bytes a snapshot was read from are UTF-8: its text encodes back
+ * to exactly those bytes. False for Windows-1252, UTF-16 and other bytes that
+ * decoding replaced with U+FFFD, which a save would destroy.
+ */
+export function isUtf8SourceSnapshot(snapshot: Pick<SourceFileSnapshot, "text" | "hash">): boolean {
+	return hashSourceBytes(Buffer.from(snapshot.text, "utf8")) === snapshot.hash;
+}
+
 export function sourceFileSnapshotFromText(text: string): SourceFileSnapshot {
 	const bytes = Buffer.from(text, "utf8");
 	return {
@@ -164,6 +173,7 @@ export function createSourceSaveCapabilityFromSnapshot(
 
 	const resolved = resolveExistingSourceSaveFile(scope, filePath, folderPath);
 	if (!resolved) return disabledSourceSave("not-local-file");
+	if (!isUtf8SourceSnapshot(snapshot)) return disabledSourceSave("not-utf8");
 	return enabledSourceSave(scope, resolved, snapshot);
 }
 
@@ -231,6 +241,7 @@ export function createSourceSaveCapability(
 		const stat = statSync(real);
 		if (!stat.isFile()) return disabledSourceSave("unsupported-extension");
 		const snapshot = readSourceFileSnapshot(real);
+		if (!isUtf8SourceSnapshot(snapshot)) return disabledSourceSave("not-utf8");
 		return enabledSourceSave(scope, real, snapshot);
 	} catch {
 		return disabledSourceSave("unreadable-file");
@@ -420,6 +431,14 @@ export function saveSourceFileAtomic(
 				message: "This file is missing or cannot be recreated.",
 			};
 		}
+	}
+
+	if (!recreateMissingBase && !isUtf8SourceSnapshot(before)) {
+		return {
+			ok: false,
+			code: "not-writable",
+			message: "This file isn't UTF-8 text, so saving it here would damage some of its characters. Your edits are still in the editor.",
+		};
 	}
 
 	if (before.hash !== baseHash) {

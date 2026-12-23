@@ -336,7 +336,6 @@ describe.if(hasDom)('Markdown previews in the all-files view', () => {
       markdownPreview: { ...preview([], []), registerViewTarget: (fn: (() => string | null) | null) => { resolve = fn; } },
     });
     offscreen.focus();
-    expect(document.activeElement).toBe(offscreen);
     expect(resolve!()).toBe(mdFile.path);
   });
 

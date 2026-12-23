@@ -75,6 +75,22 @@ describe("config and data files in the annotatable seam", () => {
 		expect(codeDocumentLanguage(null)).toBeUndefined();
 	});
 
+	test("LaTeX sources open as code in the LaTeX or BibTeX grammar; .cls is not taken", () => {
+		for (const path of ["paper/main.tex", "macros.STY", "refs.bib"]) {
+			expect(isAnnotatableTextPath(path)).toBe(true);
+			expect(documentRenderKindForPath(path)).toBe("code");
+			expect(annotateDocumentRenderKind({ filePath: `/repo/${path}` })).toBe("code");
+		}
+		expect(codeDocumentLanguage("paper/main.tex")).toBe("latex");
+		expect(codeDocumentLanguage("macros.STY")).toBe("latex");
+		expect(codeDocumentLanguage("refs.bib")).toBe("bibtex");
+		// A leading --- in a .tex is content, never frontmatter.
+		expect(shouldStripFrontmatter("paper/main.tex")).toBe(false);
+		// Apex and VBA class files share .cls: not annotatable, never guessed as LaTeX.
+		expect(isAnnotatableTextPath("Account.cls")).toBe(false);
+		expect(documentRenderKindForPath("Account.cls")).toBeNull();
+	});
+
 	test("a multi-document YAML keeps its leading --- block", () => {
 		expect(shouldStripFrontmatter("k8s.yaml")).toBe(false);
 	});

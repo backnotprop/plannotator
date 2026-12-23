@@ -1,8 +1,7 @@
 /**
  * docs/agent-guides/server-and-storage.md's Inbox table lists every endpoint
  * the Inbox serves, and only those. The served list is read from the server's
- * code as text (packages/server/inbox-window-routes.ts), the same list the
- * app's parity surface uses.
+ * code as text (packages/server/inbox-window-routes.ts).
  *
  * What can regress, and the test that says so:
  *  - an endpoint added to the Inbox with no doc row, or a doc row left for an

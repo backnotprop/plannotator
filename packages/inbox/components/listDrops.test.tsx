@@ -1,13 +1,13 @@
 /**
  * The list's places for a dragged thread (approval "inbox-drag-threads", drag-system.html; listDrops.tsx) and the
  * empty thread panel as a place (EmptyThreadPanel.tsx), as the person does it: a row pressed and carried by the
- * window's one thread drag (../threadDrag.ts) onto Priority at the list's top, Archive or Quiet at its bottom, held on
+ * window's one thread drag (../threadDrag.ts) onto Priority at the list's top, Archive or Mark read at its bottom, held on
  * another row, or onto the empty panel.
  *
  * What regresses: a place showing when nothing is carried, or staying after; a drop that two places take, or that
  * runs its action twice or not as its menu item does; several picked rows not moving together (one toast, one Undo
  * that takes them all back); a place that cannot take the threads taking them silently or doing nothing silently,
- * instead of saying why while it is under the pointer; Quiet not saying it would set a question aside; a row passed
+ * instead of saying why while it is under the pointer; Mark read not saying it would set a question aside; a row passed
  * over on the way to an edge opening Combine, or a held row combining by itself instead of opening the dialog with
  * exactly those threads picked (its Cancel leaving nothing picked); the list's scroll band sitting under a docked edge
  * where no pointer can reach it; the empty panel not opening the dropped thread, or opening one of several.
@@ -26,6 +26,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import type { RowMenuAction } from '../rowMenu';
 import type { BulkWrites } from '../bulkWrites';
 import type { InboxToastModel } from './Toast';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadRowMenu } = (hasDom ? await import('./RowMenu') : {}) as typeof import('./RowMenu');
@@ -129,6 +130,7 @@ function bulk(): BulkWrites {
     warnSetAside: async () => warnGoesOn,
     restoreSnooze: async () => {},
     restorePriority: async () => {},
+    leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
     closeThread: () => {},
     openThread: () => {},
   });
@@ -163,12 +165,24 @@ function Window({ writes }: { writes: BulkWrites }) {
               // A row and its hover action's wrapper, as InboxList.tsx `RowWithAction` draws it.
               <div key={row.thread_id} className="ib-rw" data-row="">
                 <button type="button" className="ib-nrow" data-thread-id={row.thread_id} data-section={row.section}>
-                  <div className="ib-l2">
-                    <span className="ib-title">{row.subject}</span>
-                  </div>
-                  <div className="ib-l3">
-                    <span className="ib-pv">The latest words.</span>
-                  </div>
+                  {row === BILLING ? (
+                    // A row with no preview: two lines, line 3's end at the title's line's right end (rowTwoLines.css).
+                    <div className="ib-l2">
+                      <span className="ib-title">{row.subject}</span>
+                      <span className="ib-lend">
+                        <span className="ib-c ib-qn">?1</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="ib-l2">
+                        <span className="ib-title">{row.subject}</span>
+                      </div>
+                      <div className="ib-l3">
+                        <span className="ib-pv">The latest words.</span>
+                      </div>
+                    </>
+                  )}
                 </button>
               </div>
             ))}
@@ -192,7 +206,7 @@ const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout
 
 /**
  * Where the pointer is: the list's rows are 100 px tall from y 0 (in ALL's order); above the list (y < 0) is the
- * Priority place, below it (y > 2000) Archive (x < 200) or Quiet; right of it (x > 1000) the empty panel.
+ * Priority place, below it (y > 2000) Archive (x < 200) or Mark read; right of it (x > 1000) the empty panel.
  */
 function standIn() {
   ALL.forEach((row, i) => {
@@ -227,7 +241,7 @@ const move = (x: number, y: number) => act(() => void window.dispatchEvent(new P
 const release = (x: number, y: number) =>
   act(() => {
     window.dispatchEvent(new PointerEvent('pointerup', at(x, y, 0)));
-    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
   });
 /** ⌘-click: picks the row (useListPicks.ts), as the person does before carrying several. */
 const cmdClick = (id: string) => act(() => void rowEl(id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
@@ -240,8 +254,8 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     expect(threadDragging()).toBe(true);
     expect(slot('priority')?.textContent).toBe('Priority');
     expect(slot('archive')?.textContent).toBe('Archive');
-    expect(slot('quiet')?.textContent).toBe('Quiet');
-    // The top place is docked above the bottom one's pair: Archive left of Quiet, as the phone's swipe pairs them.
+    expect(slot('quiet')?.textContent).toBe('Mark read');
+    // The top place is docked above the bottom one's pair: Archive left of Mark read, as the phone's swipe pairs them.
     expect([...document.querySelectorAll('.ib-tedge-bottom [data-thread-place]')].map((el) => el.getAttribute('data-thread-place'))).toEqual(['archive', 'quiet']);
     release(500, 1500);
     expect(document.querySelector('.ib-tedge')).toBeNull();
@@ -264,7 +278,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     expect(actions).toEqual([[RATE.thread_id, 'priority-add'], [RATE.thread_id, 'priority-add']]);
   });
 
-  test('Archive and Quiet: each drop runs its menu action once; Archive is red only under the pointer', async () => {
+  test('Archive and Mark read: each drop runs its menu action once; Archive is red only under the pointer', async () => {
     draw();
     pickUp(SEARCH.thread_id);
     move(100, 2100);
@@ -273,7 +287,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     move(400, 2100);
     expect(slot('archive')!.hasAttribute('data-hot')).toBe(false);
     expect(slot('quiet')!.hasAttribute('data-hot')).toBe(true);
-    expect(ghostWord()).toBe('Quiet');
+    expect(ghostWord()).toBe('Mark read');
     release(400, 2100);
     pickUp(RATE.thread_id);
     move(100, 2100);
@@ -285,13 +299,13 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     ]);
   });
 
-  test('a thread with an open question: Quiet is its name alone and takes it, the drop running Mark read (whose warning names what it sets aside)', async () => {
+  test('a thread with an open question: Mark read is its name alone and takes it, the drop running Mark read (whose warning names what it sets aside)', async () => {
     draw();
     pickUp(FLAKY.thread_id);
-    expect(slot('quiet')!.textContent).toBe('Quiet');
+    expect(slot('quiet')!.textContent).toBe('Mark read');
     expect(slot('quiet')!.hasAttribute('data-refused')).toBe(false);
     move(400, 2100);
-    expect(ghostWord()).toBe('Quiet');
+    expect(ghostWord()).toBe('Mark read');
     release(400, 2100);
     expect(actions).toEqual([[FLAKY.thread_id, 'read']]);
   });
@@ -309,10 +323,10 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     release(300, -10);
     await wait(50);
     expect(live()).toBe('Already in Priority. Nothing changed.');
-    // An archived thread (the Archived group's row): Archive and Quiet each say why.
+    // An archived thread (the Archived group's row): Archive and Mark read each say why.
     pickUp(OLD.thread_id);
     expect(slot('archive')!.textContent).toBe('ArchiveAlready archived');
-    expect(slot('quiet')!.textContent).toBe('QuietArchived: nothing to mark read');
+    expect(slot('quiet')!.textContent).toBe('Mark readArchived: nothing to mark read');
     expect(slot('priority')!.textContent).toBe('PriorityUnarchive it first');
     move(100, 2100);
     release(100, 2100);
@@ -397,7 +411,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     }
   });
 
-  test("a drop on Quiet whose Mark read warning is cancelled keeps the picks; once it goes on, picking ends", async () => {
+  test("a drop on Mark read whose Mark read warning is cancelled keeps the picks; once it goes on, picking ends", async () => {
     draw();
     cmdClick(RATE.thread_id);
     cmdClick(SEARCH.thread_id);
@@ -422,7 +436,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     expect(document.querySelector('[data-pick-bar]')).toBeNull();
   });
 
-  test('several picked rows dropped on Quiet, the warning cancelled: nothing is written and the picks stay; gone on, they end', async () => {
+  test('several picked rows dropped on Mark read, the warning cancelled: nothing is written and the picks stay; gone on, they end', async () => {
     draw();
     cmdClick(FLAKY.thread_id);
     cmdClick(RATE.thread_id);
@@ -459,7 +473,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
 
   test('an Undo toast up over the bottom edge: the place under it still takes the drop, and the toast is never pressed', async () => {
     draw();
-    // A toast as the window draws it, lying over Quiet; the hit test is the browser's, toast first.
+    // A toast as the window draws it, lying over Mark read; the hit test is the browser's, toast first.
     const toast = document.createElement('div');
     toast.setAttribute('data-inbox-toast', '');
     const undo = document.createElement('button');
@@ -478,13 +492,55 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
       pickUp(SEARCH.thread_id);
       move(400, 2100);
       expect(slot('quiet')!.hasAttribute('data-hot')).toBe(true);
-      expect(ghostWord()).toBe('Quiet');
+      expect(ghostWord()).toBe('Mark read');
       release(400, 2100);
       expect(actions).toEqual([[SEARCH.thread_id, 'read']]);
       expect(undone).toBe(0);
     } finally {
       document.elementsFromPoint = realStack;
       toast.remove();
+    }
+  });
+});
+
+describe.skipIf(!hasDom)("the drop's own click, and the person's next one", () => {
+  /** A button outside the list (the drop's toast's Undo), counting the clicks that reach it. */
+  function undoButton() {
+    const undo = document.createElement('button');
+    const pressed = { count: 0 };
+    undo.addEventListener('click', () => void pressed.count++);
+    document.querySelector('.pn-inbox')!.appendChild(undo);
+    return { undo, pressed };
+  }
+  const clickAt = (el: Element, x: number, y: number) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y })));
+
+  test("a drop on Archive that the browser follows with no click: Undo pressed at once still undoes (it was swallowed for 400 ms)", () => {
+    draw();
+    const { undo, pressed } = undoButton();
+    pickUp(RATE.thread_id);
+    move(100, 2100);
+    // The place under the release leaves with the drop, so the browser fires no click of its own.
+    act(() => void window.dispatchEvent(new PointerEvent('pointerup', at(100, 2100, 0))));
+    expect(actions).toEqual([[RATE.thread_id, 'archive']]);
+    clickAt(undo, 700, 2300);
+    expect(pressed.count).toBe(1);
+  });
+
+  test("the click a release brings, where it was let go, still opens nothing; the next one elsewhere goes through", () => {
+    draw();
+    const { undo, pressed } = undoButton();
+    let reached = 0;
+    const count = () => void reached++;
+    document.body.addEventListener('click', count);
+    try {
+      pickUp(RATE.thread_id);
+      move(100, 2100);
+      release(100, 2100);
+      expect(reached).toBe(0);
+      clickAt(undo, 700, 2300);
+      expect(pressed.count).toBe(1);
+    } finally {
+      document.body.removeEventListener('click', count);
     }
   });
 });
@@ -518,7 +574,7 @@ describe.skipIf(!hasDom)('held on another row: Combine opens its dialog', () => 
     expect(combinePlans.at(-1)!.sort()).toEqual([RATE.thread_id, SEARCH.thread_id].sort());
     // Nothing combined by itself; Cancel has the focus.
     expect(combineStarts).toBe(0);
-    expect(document.activeElement?.hasAttribute('data-combine-cancel')).toBe(true);
+    expectFocusOn(dialog.querySelector('[data-combine-cancel]'), 'Cancel');
     expect([...document.querySelectorAll('[data-pick-bar]')].length).toBe(1);
     act(() => (document.activeElement as HTMLElement).click());
     await wait(20);
@@ -526,6 +582,32 @@ describe.skipIf(!hasDom)('held on another row: Combine opens its dialog', () => 
     expect(document.querySelector('[data-dialog="combine"]')).toBeNull();
     expect(document.querySelector('[data-pick-bar]')).toBeNull();
     expect(actions).toEqual([]);
+  });
+
+  // A two-line row (no preview) has no line 3: the words take line 2's right end, where its marks were, not the
+  // whole row's height across the project's line and the title's.
+  test('the words sit over line 3 on a three-line row, and over line 2\'s right end on a two-line row', async () => {
+    draw();
+    const rect = (left: number, top: number, width: number, height: number) => () => ({ left, right: left + width, top, bottom: top + height, width, height, x: left, y: top, toJSON: () => null }) as DOMRect;
+    document.querySelector<HTMLElement>('.ib-listcol')!.getBoundingClientRect = rect(0, 0, 600, 2000);
+    rowEl(SEARCH.thread_id).querySelector<HTMLElement>('.ib-l3')!.getBoundingClientRect = rect(12, 274, 576, 18);
+    const two = rowEl(BILLING.thread_id).querySelector<HTMLElement>('.ib-l2')!;
+    two.getBoundingClientRect = rect(12, 352, 576, 22);
+    two.querySelector<HTMLElement>('.ib-lend')!.getBoundingClientRect = rect(398, 352, 190, 22);
+    const label = () => {
+      const el = document.querySelector<HTMLElement>('.ib-tcomb')!;
+      return { left: el.style.left, top: el.style.top, width: el.style.width, height: el.style.height, end: el.hasAttribute('data-end') };
+    };
+    pickUp(RATE.thread_id);
+    move(300, 250);
+    await wait(COMBINE_DWELL_MS + 60);
+    expect(rowEl(SEARCH.thread_id).getAttribute('data-thread-combine')).toBe('on');
+    expect(label()).toEqual({ left: '12px', top: '274px', width: '576px', height: '18px', end: false });
+    move(300, 350);
+    await wait(COMBINE_DWELL_MS + 60);
+    expect(rowEl(BILLING.thread_id).getAttribute('data-thread-combine')).toBe('on');
+    expect(label()).toEqual({ left: '398px', top: '352px', width: '190px', height: '22px', end: true });
+    release(300, 350);
   });
 
   test('several picked rows held on another: the dialog has all of them and that one', async () => {
@@ -619,16 +701,16 @@ describe.skipIf(!hasDom)("a row's drag role and help: only where a drag can happ
     return rowEl(RATE.thread_id);
   };
 
-  test('with row actions: "draggable thread", the badge words then the help, whose words name no Quiet and no Combine the list lacks', () => {
+  test('with row actions: "draggable thread", the badge words then the help, whose words name no Mark read and no Combine the list lacks', () => {
     const row = menu({ canMarkRead: false });
     expect(row.getAttribute('aria-roledescription')).toBe('draggable thread');
     expect(row.getAttribute('aria-describedby')).toBe('ib-badge-words ib-thread-drag-help');
     expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, to the top for Priority, or to the bottom for Archive. Or open the menu with Shift F10.');
   });
 
-  test('the full list (Mark read, Combine): the help names Quiet and Combine', () => {
+  test('the full list (Mark read, Combine): the help names Mark read and Combine', () => {
     draw();
-    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, to the top for Priority, to the bottom for Quiet or Archive, or hold over another thread to combine. Or open the menu with Shift F10.');
+    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, to the top for Priority, to the bottom for Mark read or Archive, or hold over another thread to combine. Or open the menu with Shift F10.');
   });
 
   test('no row actions: no role words, no help, the badge words kept, and no id pointing at nothing', () => {

@@ -27,9 +27,10 @@
 
 import { createHash } from "node:crypto";
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
-import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
+import { lstat, open, readFile, realpath, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { getPlannotatorDataDir } from "../data-dir";
+import { folderHeld } from "./folder-asks";
 import { inboxOwnSecretRefusal } from "./own-secrets";
 import { isShapeProjectPath } from "@plannotator/core/shape";
 import { isNetworkPath } from "./network-paths";
@@ -40,6 +41,7 @@ import {
   inboxAttachmentNameRefusal,
   isInboxTextKind,
   readInboxAttachmentKind,
+  readInboxDiagramId,
   type InboxAttachment,
   type InboxAttachmentKind,
   type InboxAttachmentState,
@@ -47,6 +49,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
 import { InboxError } from "./schema";
+import { INBOX_BLOB_COPY_RE, inboxBlobCopiesDir, inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
 import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
 
@@ -73,11 +76,33 @@ export function inboxBlobPath(inboxDirPath: string, sha256: string): string {
   return join(inboxBlobsDir(inboxDirPath), sha256);
 }
 
+export const INBOX_SEND_HOLD_MS = 10 * 60_000;
+const sending = new Map<string, number>();
+
+/** The blobs a send took in the last minutes, kept from Empty trash and the upload sweep until its message is written (it may reuse old bytes); 10 minutes at most. */
+export function inboxBlobsBeingSent(now = Date.now()): Set<string> {
+  for (const [sha256, at] of sending) if (now - at > INBOX_SEND_HOLD_MS) sending.delete(sha256);
+  return new Set(sending.keys());
+}
+
+/** A message naming these bytes was written: the send's hold ends. */
+export function releaseInboxSentBlobs(sha256s: readonly string[]): void {
+  if (sending.size > 0) for (const sha256 of sha256s) sending.delete(sha256);
+}
+
+/** Keep these bytes from Empty trash and the upload sweep until the message that will name them is written. */
+export function holdInboxSentBlob(sha256: string): void {
+  sending.delete(sha256);
+  sending.set(sha256, Date.now());
+  if (sending.size > 512) inboxBlobsBeingSent();
+}
+
 /** Write a blob once (temp file, then rename), owner-only. Also the guided reviews' writer (step 5, packages/server/inbox-guides.ts). */
 export function writeBlob(inboxDirPath: string, sha256: string, bytes: Uint8Array): void {
   const dir = inboxBlobsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = inboxBlobPath(inboxDirPath, sha256);
+  holdInboxSentBlob(sha256);
   if (existsSync(path)) return;
   const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(temp, bytes, { mode: 0o600 });
@@ -189,9 +214,10 @@ interface Scan {
  * Read a file handle from its start to its end in 1 MiB chunks, yielding to
  * the event loop between them: the sha256, the size, the first
  * INBOX_ATTACHMENT_HEAD_BYTES and whether it is UTF-8 text with no NUL.
- * `sink` sees every chunk (the send path copies them to a blob).
+ * `sink` sees every chunk (the send path copies them to a blob; so does the
+ * capture of a sound or video a message's text plays, inline-media-capture.ts).
  */
-async function scanHandle(handle: FileHandle, sink?: (chunk: Buffer) => Promise<void>): Promise<Scan> {
+export async function scanHandle(handle: FileHandle, sink?: (chunk: Buffer) => Promise<void>): Promise<Scan> {
   const hash = createHash("sha256");
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const headParts: Buffer[] = [];
@@ -292,6 +318,22 @@ export function sweepStaleInboxSendTemps(inboxDirPath: string, now = Date.now())
   }
 }
 
+/** Identify successive sends from their saved bytes, even if the working file is renamed or replaced later. */
+export async function sentDiagramIdentity(kind: InboxAttachmentKind, size: number, blob: string, head?: Buffer, stat?: Stats): Promise<Pick<InboxAttachment, "diagram_id" | "diagram_file_id">> {
+  if (kind !== "plannotator-diagram" || size > INBOX_VIEW_MAX_BYTES) return {};
+  try {
+    const bytes = head?.length === size ? head : await readFile(blob);
+    const id = readInboxDiagramId(JSON.parse(bytes.toString("utf8")).id);
+    if (!id) return {};
+    // A new file may reuse an inode. Include its creation time, and fall back to the path on filesystems without it.
+    if (!stat?.ino || !(stat.birthtimeMs > 0)) return { diagram_id: id };
+    const file = createHash("sha256").update(JSON.stringify([stat.dev, stat.ino, stat.birthtimeMs])).digest("hex");
+    return { diagram_id: id, diagram_file_id: file };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Record the files an agent attached: each path absolute (anywhere the agent
  * can read) or relative to `base` (the agent's project_path), resolved to its
@@ -300,7 +342,18 @@ export function sweepStaleInboxSendTemps(inboxDirPath: string, now = Date.now())
  * stream through the hash into a temp blob, so a file of any size is taken
  * without holding it in memory or blocking other requests.
  */
-export async function recordInboxAttachments(inboxDirPath: string, paths: readonly unknown[], options: { base: string; at: string }): Promise<InboxAttachment[]> {
+/** The copy went past `maxBytes` (recordInboxAttachments). */
+const TOO_BIG = new Error("past the bound");
+
+/**
+ * `maxBytes`: a file past `bytes` as it is copied is refused with `refusal()` and nothing of the send is kept (a held
+ * answer's file for another computer, whose `uploads` route takes only so much).
+ */
+export async function recordInboxAttachments(
+  inboxDirPath: string,
+  paths: readonly unknown[],
+  options: { base: string; at: string; maxBytes?: { bytes: number; refusal: () => Error } },
+): Promise<InboxAttachment[]> {
   const checked: { named: string; real: string; stat: Stats; field: string }[] = [];
   // This store's data folder, and the one this process uses (the same one but in tests).
   const guarded = [dirname(inboxDirPath), getPlannotatorDataDir()];
@@ -367,7 +420,11 @@ export async function recordInboxAttachments(inboxDirPath: string, paths: readon
       if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) refuse(`${named}: changed while it was read.`);
       out = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
       const target = out;
+      let copied = 0;
       const scan = await scanHandle(handle, async (chunk) => {
+        copied += chunk.length;
+        // A file that grew past the bound since it was looked at: never copied whole.
+        if (options.maxBytes && copied > options.maxBytes.bytes) throw TOO_BIG;
         let written = 0;
         while (written < chunk.length) written += (await target.write(chunk, written, chunk.length - written)).bytesWritten;
       });
@@ -381,6 +438,10 @@ export async function recordInboxAttachments(inboxDirPath: string, paths: readon
       } catch {
         // Never written.
       }
+      if (error === TOO_BIG && options.maxBytes) {
+        dropTemps();
+        throw options.maxBytes.refusal();
+      }
       return refuse(`${named}: could not be read.`);
     } finally {
       await handle.close().catch(() => {});
@@ -388,8 +449,10 @@ export async function recordInboxAttachments(inboxDirPath: string, paths: readon
     }
   }
 
-  return read.map(({ named, real, scan, stat, temp, video }) => {
+  const attachments: InboxAttachment[] = [];
+  for (const { named, real, scan, stat, temp, video } of read) {
     const path = inboxBlobPath(inboxDirPath, scan.sha256);
+    holdInboxSentBlob(scan.sha256);
     if (existsSync(path)) unlinkSync(temp);
     else renameSync(temp, path);
     const decided = decideInboxAttachmentKind(real, scan.head, scan.text, scan.size, video);
@@ -399,6 +462,7 @@ export async function recordInboxAttachments(inboxDirPath: string, paths: readon
       named_path: named === real ? null : named,
       name: basename(real),
       kind: decided.kind,
+      ...await sentDiagramIdentity(decided.kind, scan.size, path, scan.head, stat),
       sent_sha256: scan.sha256,
       size: scan.size,
       sent_at: options.at,
@@ -409,8 +473,10 @@ export async function recordInboxAttachments(inboxDirPath: string, paths: readon
     } satisfies InboxAttachment;
     // The file was just read whole: listing the thread needs no second read.
     primeCurrentInfo(attachment, stat, { ok: true, sha256: scan.sha256, size: scan.size, mtime: stat.mtime.toISOString() });
-    return attachment;
-  });
+    if (attachment.kind === "image") inboxImageBlobStored(inboxDirPath, { sha256: scan.sha256, size: scan.size, width: decided.width, height: decided.height, media_type: decided.media_type });
+    attachments.push(attachment);
+  }
+  return attachments;
 }
 
 export type CurrentCheck = { ok: true; stat: Stats } | { ok: false; unavailable: InboxAttachmentUnavailable };
@@ -520,7 +586,7 @@ export interface InboxProjectFilePlace {
 export type InboxProjectFile = { ok: true; path: string; kind: InboxAttachmentKind } | { ok: false; code: "missing" | "refused" };
 
 /**
- * A file a reference names, relative to a project (Shape's references, a review's diff headers), for "Open in":
+ * A file a reference names, relative to a project (a review's diff headers), for "Open in":
  * the attachment rules with the project in place of a record. The name is a plain project path, the file's realpath
  * stays inside the root (a symlink out of it is refused), it is a regular file, and neither its own name nor its
  * target's is of the dotenv family. The kind comes from its name and first bytes, as a send decides it, so the same
@@ -536,8 +602,8 @@ export async function checkInboxProjectFile(places: readonly InboxProjectFilePla
     let real: string;
     let realRoot: string;
     try {
-      realRoot = realpathSync(root);
-      real = realpathSync(join(realRoot, relative));
+      realRoot = await realpath(root);
+      real = await realpath(join(realRoot, relative));
     } catch {
       continue;
     }
@@ -718,6 +784,8 @@ function primeCurrentInfo(attachment: InboxAttachment, stat: Stats, result: Curr
  * so a growing log is not re-read on every listing.
  */
 export async function inboxAttachmentCurrentInfo(attachment: InboxAttachment, options: { hash?: "always" | "small" } = {}): Promise<CurrentResult> {
+  // Its folder hasn't answered: nothing is known of the file now, so it is as it was sent.
+  if (folderHeld(attachment.path)) return { ok: true, sha256: attachment.sent_sha256, size: attachment.size, mtime: attachment.sent_mtime };
   const check = await checkCurrentAsync(attachment);
   if (!check.ok) return check;
   const key = cacheKey(attachment, check.stat);
@@ -834,7 +902,7 @@ export async function openInboxAttachmentVersion(
   options: { hash?: "always" | "none" } = {},
 ): Promise<InboxAttachmentOpen> {
   const fail = (code: InboxAttachmentUnavailable["code"], message: string): InboxAttachmentOpen => ({ ok: false, code, message });
-  if (version === "sent") {
+  if (version === "sent" || folderHeld(attachment.path)) {
     let handle: FileHandle;
     try {
       handle = await open(inboxBlobPath(inboxDirPath, attachment.sent_sha256), OPEN_FLAGS);
@@ -849,14 +917,16 @@ export async function openInboxAttachmentVersion(
       return fail("attachment_missing", `The sent version of ${attachment.name} could not be read.`);
     }
   }
-  let sha256: string | null = null;
+  let hashed: { sha256: string; size: number; mtime: string } | null = null;
   if (options.hash === "always") {
     const info = await inboxAttachmentCurrentInfo(attachment);
     if (!info.ok) return fail(info.unavailable.code, info.unavailable.message);
-    sha256 = info.sha256;
+    hashed = info;
   }
   const opened = await openCurrent(attachment);
   if (!opened.ok) return fail(opened.unavailable.code, opened.unavailable.message);
+  // The hash names the bytes served (a picture's answer is kept for good under it): none for a file replaced between the hash and this open.
+  const sha256 = hashed && hashed.size === opened.stat.size && hashed.mtime === opened.stat.mtime.toISOString() ? hashed.sha256 : null;
   try {
     const head = await readHead(opened.handle);
     const wrong = headMatchesKind(attachment, head);
@@ -909,6 +979,22 @@ export function inboxBlobSizes(inboxDirPath: string): Map<string, number> {
   return sizes;
 }
 
+/** Remove these blobs and their smaller copies: a deleted thread's, once nothing else uses them. */
+export function removeInboxBlobs(inboxDirPath: string, blobs: ReadonlySet<string>): void {
+  if (blobs.size === 0) return;
+  const remove = (path: string) => {
+    try {
+      unlinkSync(path);
+    } catch {
+      // Already gone.
+    }
+  };
+  for (const sha256 of blobs) remove(inboxBlobPath(inboxDirPath, sha256));
+  const copies = inboxBlobCopiesDir(inboxDirPath);
+  if (!existsSync(copies)) return;
+  for (const name of readdirSync(copies)) if (blobs.has(INBOX_BLOB_COPY_RE.exec(name)?.[1] ?? "")) remove(join(copies, name));
+}
+
 /** Remove every blob no record uses any more, and send temps a crash left behind. */
 export function removeUnusedInboxBlobs(inboxDirPath: string, used: ReadonlySet<string>): void {
   for (const sha256 of inboxBlobSizes(inboxDirPath).keys()) {
@@ -919,5 +1005,6 @@ export function removeUnusedInboxBlobs(inboxDirPath: string, used: ReadonlySet<s
       // Already gone.
     }
   }
+  removeOrphanInboxBlobCopies(inboxDirPath);
   sweepStaleInboxSendTemps(inboxDirPath);
 }

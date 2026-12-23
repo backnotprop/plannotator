@@ -5,8 +5,8 @@
  *    for an `ask` that auto mode or a hook answered at once (under TERMINAL_PROMPT_SETTLE_MS);
  *  - a prompt that stays "blocked" after it was answered (the call ran or settled, the loop asked the model again,
  *    the turn ended), or a subagent's next step clearing the main loop's prompt;
- *  - a permission told on an engine that never delivers `tool.run` to the mod (Claude Code before 2.1.326, or a guard
- *    that sends it past the user tier): there its end is never seen, and it would say "asking" for the whole run of the
+ *  - a permission told on an engine that never delivers `tool.run` to the mod (a guard that sends it past the user
+ *    tier; a Claude Code before 2.1.326 never loads the mod): there its end is never seen, and it would say "asking" for the whole run of the
  *    approved tool (review H1). Told only once a `tool.run` was seen in the process; a question needs none;
  *  - the link not telling the Inbox at once (a `state` event) or not repeating it on each poll, or still saying it
  *    once it is over;

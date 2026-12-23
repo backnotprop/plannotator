@@ -22,8 +22,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -32,8 +33,6 @@ const { SIDEBAR_CLOSED_COOKIE } = await import('./sidebarSections');
 const { storage, setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 // Which sidebar sections are closed persists through Plannotator's storage (cookies in the app); a map stands in here.
 const stored = new Map<string, string>();
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -254,9 +253,9 @@ test('the order a move makes, the state a pinned row shows, and the toast words'
   expect(pinnedState(row({ section: 'new', unread: false, unseen: 2 }))).toMatchObject({ kind: 'new', words: 'New', calm: false });
   // Archived is the list's own rule: a thread that came back is placed as an open one.
   expect(pinnedState(row({ section: 'new', resolved_at: 'x', back_from_archive: true }))).toMatchObject({ kind: 'new' });
-  expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Read', calm: true });
+  expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Quiet', calm: true });
   expect(pinnedState(row({ section: 'quiet', unread: false, resolved_at: 'x' }))).toMatchObject({ kind: 'archived', words: 'Archived', calm: true });
-  expect(unpinnedWhere(row({}))).toBe('Still in Waiting on you');
+  expect(unpinnedWhere(row({}))).toBe('Still in the Inbox');
   expect(unpinnedWhere(row({ resolved_at: 'x' }))).toBe('Still in Archived');
 });
 
@@ -269,9 +268,10 @@ test.skipIf(!hasDom)('no section when nothing is pinned; Star thread leads the r
   });
   await until(() => rowMenu()?.getAttribute('data-row-menu') === ids.stopped, 'the row menu');
   const items = [...rowMenu()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim());
-  expect(items.slice(0, 4)).toEqual(['Select', 'Star thread', 'Add to Priority', 'Add tag']);
-  // Its own group with Add to Priority and Add tag: a separator right after them.
-  expect(rowMenu()!.querySelector('[data-row-action="pin"] + [data-row-action="priority-add"] + [data-add-tag-item] + [role="separator"]')).not.toBeNull();
+  // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (tagsHiddenUntilUsed.test.tsx), not here.
+  expect(items.slice(0, 5)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…']);
+  // Its own group with Add to Priority: a separator right after them.
+  expect(rowMenu()!.querySelector('[data-row-action="pin"] + [data-row-action="priority-add"] + [role="separator"]')).not.toBeNull();
   await act(async () => {
     rowMenu()!.querySelector<HTMLElement>('[data-row-action="pin"]')!.click();
   });
@@ -330,9 +330,10 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   await renderApp(`#thread=${ids.waiting}`);
   await until(() => !!document.querySelector('[data-thread-more]'), 'the header ⋯');
   expect(document.querySelector('[data-pin-toggle]')).toBeNull();
-  // In its own group with Add to Priority and Add tag, after the read action and Snooze (which lead the menu), with a separator on each side.
+  // In its own group with Add to Priority and Add tag, after the read actions and Snooze (which lead the menu), with a separator on each side.
+  // The thread is open, so its questions still wait but it was looked at: it offers Mark unread too (owner, 2026-11-25).
   const first = await openThreadMenu();
-  expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 6).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Snooze', 'Star thread', 'Add to Priority', 'Add tag', 'Copy thread']);
+  expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 8).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Mark unread', 'Snooze', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread']);
   expect(first.previousElementSibling?.getAttribute('role')).toBe('separator');
   expect(first.nextElementSibling?.hasAttribute('data-thread-priority-item')).toBe(true);
   expect(first.nextElementSibling?.nextElementSibling?.hasAttribute('data-add-tag-item')).toBe(true);
@@ -349,7 +350,7 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   await until(() => pinnedSection() === null, 'the section to go');
   await until(() => !!toast(), 'the Unstarred toast');
   expect(toast()!.textContent).toContain('Unstarred');
-  expect(toast()!.textContent).toContain('Still in Waiting on you');
+  expect(toast()!.textContent).toContain('Still in the Inbox');
 });
 
 test.skipIf(!hasDom)('pinning from the header menu while Pinned is closed opens Pinned, so the new pin is seen', async () => {
@@ -457,9 +458,8 @@ test.skipIf(!hasDom)('an archived thread stays pinned, shown archived, and opens
   await act(async () => {
     rowMenu()!.querySelector<HTMLElement>('[data-row-action="archive"]')!.click();
   });
-  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, archived and faded, until the
-  // list next settles.
-  await until(() => document.querySelector(`.ib-lbody [data-row="${ids.same}"]`)?.hasAttribute('data-archived') === true, 'the row archived in place');
+  // The list's row leaves at once (the owner, 2026-11-29); the pin stays, shown archived.
+  await until(() => !document.querySelector(`.ib-lbody [data-row="${ids.same}"]`), 'the list row to leave');
   await until(() => pinnedRow(ids.same)?.getAttribute('data-state') === 'archived', 'the pinned row shown archived');
   expect(pinnedRow(ids.same)!.getAttribute('aria-label')).toMatch(/Archived$/);
   expect(pinnedRow(ids.same)!.classList.contains('ib-calm')).toBe(true);

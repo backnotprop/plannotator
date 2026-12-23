@@ -36,6 +36,8 @@ describe('plannotatorCommandToToolInput: taken over', () => {
     expect(take('plannotator review ../wt --base origin/feature/x')).toEqual({ action: 'review', target: '../wt', options: { base: 'origin/feature/x' } })
     // #1907: an agent waiting for the sign-off; the bare Approve reaches it.
     expect(take('plannotator review --gate --json')).toEqual({ action: 'review', gate: true })
+    // The command `plannotator guide import` prints.
+    expect(take('plannotator review --guide 1796127932478-harbor https://github.com/o/r/pull/7')).toEqual({ action: 'review', target: 'https://github.com/o/r/pull/7', options: { guide: '1796127932478-harbor' } })
   })
 
   test('last and annotate-last', () => {
@@ -97,6 +99,9 @@ describe('plannotatorCommandToToolInput: passed through', () => {
       'plannotator review --gate --gate',
       'plannotator review --base',
       'plannotator review --base --json',
+      'plannotator review --guide',
+      'plannotator review --guide a --guide b',
+      'plannotator annotate a.md --guide a',
       'plannotator annotate a.md --',
     ])
   })

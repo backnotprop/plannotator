@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxLaunchChoice, InboxLaunchChoices } from '@plannotator/core/inbox-launch-choice';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { LaunchChoiceMenu } = (hasDom ? await import('./compose/LaunchChoiceMenu') : {}) as typeof import('./compose/LaunchChoiceMenu');
@@ -26,7 +27,7 @@ test.skipIf(!hasDom)('a long model list filters as you type; Enter picks the bes
   let closed = 0;
   act(() => root!.render(<LaunchChoiceMenu choice={{}} choices={choices} phone={false} onChoice={(next) => picks.push(next)} onClose={() => closed++} />));
   const input = host.querySelector<HTMLInputElement>('[data-compose-choice-filter]')!;
-  expect(document.activeElement).toBe(input);
+  expectFocusOn(input, 'the model filter');
   const rows = () => [...host!.querySelectorAll<HTMLElement>('[data-compose-choice-menu="model"] [data-compose-choice-value]')].map((row) => row.dataset.composeChoiceValue);
   const type = (value: string) =>
     act(() => {

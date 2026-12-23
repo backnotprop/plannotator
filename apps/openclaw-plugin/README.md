@@ -10,7 +10,7 @@ openclaw plugins install npm:@plannotator/openclaw
 
 The `npm:` prefix installs it from npm. OpenClaw asks you to confirm.
 
-No restart: the running Gateway loads it. It needs OpenClaw 2026.11.5-beta.1 or newer: until 2026.11.5 is out that means OpenClaw's beta (tested on 2026.11.5-beta.2), and older OpenClaw such as 2026.11.3 refuses to install it. It also needs to run on the same computer as the Inbox, with the `plannotator` CLI:
+No restart: the running Gateway loads it. It needs OpenClaw 2026.11.5-beta.1 or newer (tested on 2026.11.5-beta.2), and older OpenClaw such as 2026.11.3 refuses to install it. It also needs to run on the same computer as the Inbox, with the `plannotator` CLI:
 
 ```bash
 curl -fsSL https://plannotator.ai/install.sh | bash

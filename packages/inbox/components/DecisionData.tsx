@@ -6,8 +6,9 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DecisionDataSummary, DecisionGroup, DecisionTrend } from '@plannotator/core/inbox-types';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { inboxApi } from '../api';
-import { plural } from '../format';
+import { monthDay, plural } from '../format';
 import { HostMark, Icon } from '../icons';
 import { inboxUrl } from '../inboxUrl';
 import { DecisionAsk } from './DecisionAsk';
@@ -57,7 +58,7 @@ export function waitWords(milliseconds: number): string {
   return `${days} ${days === 1 ? 'day' : 'days'}`;
 }
 const percent = (part: number, of: number) => `${Math.round((part / of) * 100)}%`;
-const dayLabel = (at: number | string) => new Date(typeof at === 'string' ? `${at}T12:00:00` : at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const dayLabel = (at: number | string) => monthDay(new Date(typeof at === 'string' ? `${at}T12:00:00` : at));
 
 /** Round numbers for the axis, halves that stay whole. */
 export function axisTop(most: number): number {
@@ -156,7 +157,7 @@ function DayColumns({ days, since, until, height }: { days: DecisionDataSummary[
 function ByDay({ days }: { days: DecisionDataSummary['days'] }) {
   return (
     <details className="ib-dd-byday">
-      <summary>See by day</summary>
+      <summary data-fold-row="">See by day<FoldChev /></summary>
       <div className="ib-dd-byday-in">
         <table className="ib-dd-tbl">
           <thead>
@@ -255,7 +256,7 @@ function GroupRows({ groups, min, kind, narrow }: { groups: DecisionGroup[]; min
 function Meaning() {
   return (
     <details className="ib-dd-meaning" data-decision-meaning="">
-      <summary>What counts as a decision</summary>
+      <summary data-fold-row="">What counts as a decision<FoldChev /></summary>
       <ul>
         <li>
           <b>A decision</b> is a question card you sent, with a choice, your own words on the card, or a typed answer. A quick go-ahead counts the same as a hard call.

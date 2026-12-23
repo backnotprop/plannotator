@@ -31,7 +31,8 @@ import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
-const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'archived');
+const proofRoot = resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof'));
+const proofDir = join(proofRoot, 'archived');
 
 const SEARCH = ['Search for the docs site.', '', ':::question', 'Which search index should the docs use?', '', '- [ ] Pagefind', '- [ ] Orama', ':::'].join('\n');
 
@@ -61,18 +62,6 @@ async function shot(name: string, schemes: readonly ('light' | 'dark')[] = ['lig
 async function listed(page: Page): Promise<string[]> {
   return page.locator('.ib-lbody [data-row]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-row') ?? ''));
 }
-
-/**
- * Unfold Quiet, every caller's list holds it. Waits for the band first: right
- * after a reload the list may not be drawn yet, and a bare count() then read 0,
- * skipped the click, and left Quiet folded (its rows missing from `listed`).
- */
-const openQuiet = async (page: Page) => {
-  const band = page.locator('[data-section-id="quiet"] .ib-band');
-  await expect(band).toBeVisible();
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-};
 
 /** Archive a thread through the window's own route (the thread id is its first message's). */
 async function archive(page: Page, threadId: string): Promise<void> {
@@ -157,40 +146,36 @@ test('Settings says nothing is archived yet', async () => {
   await shot('01-settings-empty');
 });
 
-test('the archived open thread keeps its row until the person leaves; then no section holds it, while a read thread stays in Quiet', async () => {
+test('archiving the open thread closes it and its row leaves at once; a read thread stays in the list', async () => {
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(page.locator(`.ib-lbody [data-row="${threads.search}"]`)).toBeVisible();
-  // Mark read (stays in Quiet) and archive three others from behind the window, through its own routes.
+  // Mark read (it stays) and archive three others from behind the window, through its own routes.
   await page.evaluate(async (id) => {
     const health = (await (await fetch('/api/inbox/health')).json()) as { serverSession: string };
     await fetch(`/api/inbox/threads/${id}/read`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession: health.serverSession }) });
   }, threads.read);
   await page.reload();
-  await openQuiet(page);
   await expect(page.locator(`.ib-lbody [data-row="${threads.build}"]`)).toBeVisible();
   await shot('02-list-before');
 
   await page.locator(`.ib-lbody [data-thread-id="${threads.build}"]`).click();
   await page.locator('section.ib-pane [data-thread-more]').click();
   await page.getByRole('menuitem', { name: 'Archive thread' }).click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
-  const held = page.locator(`.ib-lbody [data-row="${threads.build}"]`);
-  await expect(held).toBeVisible();
-  await expect(held).toContainText('Archived');
-  await shot('03-archived-held', ['light']);
-
-  await page.keyboard.press('Escape');
+  // The owner, 2026-11-29: the row leaves right away and the thread closes, as its ✕ closes it.
   await expect(page.locator(`.ib-lbody [data-row="${threads.build}"]`)).toHaveCount(0);
+  await expect(page.locator('section.ib-pane [data-thread-more]')).toHaveCount(0);
+  await expect.poll(() => page.url()).not.toContain('thread=');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Archived');
+  await shot('03-archived-closed', ['light']);
   await archive(page, threads.deploy);
   await archive(page, threads.notes);
   await page.reload();
-  await openQuiet(page);
   await expect(page.locator(`.ib-lbody [data-row="${threads.search}"]`)).toBeVisible();
   const rows = await listed(page);
   for (const id of [threads.build, threads.deploy, threads.notes]) expect(rows).not.toContain(id);
   expect(rows).toContain(threads.read);
-  await expect(page.locator('[data-section-id="quiet"]')).toContainText('Read');
+  await expect(page.locator(`.ib-lbody [data-row="${threads.read}"] [data-count-words]`)).toHaveCount(0);
   await shot('04-list-after');
 });
 
@@ -219,8 +204,7 @@ test('Unarchive opens the thread back in the main list', async () => {
   await expect(page).toHaveURL(new RegExp(`#thread=${threads.deploy}$`));
   await expect(page.locator('section.ib-pane').getByRole('heading', { name: 'Preview deploy is up' })).toBeVisible();
   await expect(page.locator('[data-inbox-toast]')).toContainText('Back in your Inbox');
-  // Back in the list, in whatever section its state puts it: opening it was a look, so a news-only thread is Quiet.
-  await openQuiet(page);
+  // Back in the list.
   await expect(page.locator(`.ib-lbody [data-row="${threads.deploy}"]`)).toBeVisible();
   await shot('06-unarchived-open', ['light']);
   await page.goto(new URL('#settings/archived', world.url).href);
@@ -246,7 +230,7 @@ test("an agent's reply into an archived thread brings it back to the list and ou
   await page.locator('[data-settings-back]').click();
   const row = page.locator(`.ib-lbody [data-row="${threads.build}"]`);
   await expect(row).toBeVisible();
-  await expect(page.locator(`[data-section-id="waiting"] [data-row="${threads.build}"]`)).toBeVisible();
+  await expect(page.locator(`.ib-lbody [data-thread-id="${threads.build}"][data-section="waiting"]`)).toBeVisible();
   await shot('07-agent-reply-back');
   await page.locator(`.ib-lbody [data-thread-id="${threads.build}"]`).click();
   const pane = page.locator('section.ib-pane');
@@ -263,5 +247,30 @@ test("an agent's reply into an archived thread brings it back to the list and ou
   expect(thread.thread.resolved_at).not.toBeNull();
   expect(thread.thread.messages.at(-1)).toMatchObject({ author: { kind: 'person' } });
   expect(thread.thread.messages.at(-1)!.body).toContain('Yes');
+  expect(world.errors).toEqual([]);
+});
+
+// resolve_message's moved_to (the owner, 2026-11-22: one picture of it): Codex asked in its own thread, Claude Code
+// asked it again in its brief and archived the old thread pointing there. The old thread's foot names the brief, and
+// its question reads Closed. The picture: moved-thread/01-closed-card-light.png.
+test("a thread whose questions moved: its foot names the brief, and its question reads Closed", async () => {
+  const { page } = world;
+  const [claude, codex] = world.agents as [SimAgent, SimAgent];
+  const ask = (prompt: string) => [':::question', prompt, '', '- [ ] Yes, for Ada Novak', '- [ ] No, email Charlie Dunn', ':::'].join('\n');
+  const old = await codex.send({ project_path: world.billing, subject: 'Refund for Ada Novak', thread: 'Refund for Ada Novak', body: `Overnight work on refunds.\n\n${ask('Refund the double charge?')}` });
+  const brief = await claude.send({ project_path: world.billing, subject: 'Morning brief', thread: 'Morning brief', body: `Three things from last night.\n\n${ask('Refund the double charge? (from Refund for Ada Novak)')}` });
+  await claude.resolve(old.thread_id as string, brief.thread_id as string);
+  await page.goto(new URL(`#thread=${old.thread_id as string}`, world.url).href);
+  const pane = page.locator('section.ib-pane');
+  await expect(page.locator('[data-moved-to]')).toContainText('Its questions moved to');
+  await expect(page.locator('[data-moved-to]')).toContainText('Morning brief');
+  await expect(pane.locator('[data-question-status]').first()).toContainText('Closed');
+  await expect(pane.locator('[data-question-status]').first()).toContainText('Closed when the thread was archived.');
+  const dir = join(proofRoot, 'moved-thread');
+  mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(dir, '01-closed-card-light.png') });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   expect(world.errors).toEqual([]);
 });

@@ -8,7 +8,7 @@
  * owner: "quiet that down").
  */
 import { useEffect, useRef, useState } from 'react';
-import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
+import { INBOX_HOST_NAMES, inboxAgentRuntimeOf } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { sendThreadName, suggestThreadName } from '../compose/model';
@@ -21,6 +21,7 @@ const REPLY_POLL_MS = 2500;
 const REPLY_WAIT_MS = 5 * 60_000;
 
 interface Sent {
+  session: string;
   thread: string;
   host: string;
   name: string;
@@ -48,7 +49,7 @@ export function RowsAsk({ replyPollMs = REPLY_POLL_MS }: { replyPollMs?: number 
   const sendKey = useRef(newUuid());
 
   const sessions = model
-    ? model.projects.flatMap((group) => group.sessions.map((session) => ({ host: session.host, session: session.session, name: INBOX_HOST_NAMES[session.host] ?? 'An agent', project: group.project.name, label: session.label ?? null })))
+    ? model.projects.flatMap((group) => group.sessions.map((session) => ({ host: session.host, session: session.session, name: INBOX_HOST_NAMES[inboxAgentRuntimeOf(session.host, session.runtime) ?? session.host] ?? 'An agent', project: group.project.name, label: session.label ?? null })))
     : null;
   // Sessions come and go while this is open: the choice holds by its session, and falls to the most recent.
   const agent = sessions ? (sessions.find((session) => session.session === chosen) ?? sessions[0] ?? null) : null;
@@ -94,7 +95,7 @@ export function RowsAsk({ replyPollMs = REPLY_POLL_MS }: { replyPollMs?: number 
     try {
       const named = sendThreadName({ edited: false, typed: '' }, suggestThreadName(ask));
       const answer = await inboxApi.startThread({ to: { host: agent.host, session: agent.session }, body: ask, idempotency_key: sendKey.current, ...('error' in named ? {} : named), rows_ask: true });
-      setSent({ thread: answer.thread_id, host: agent.host, name: agent.name, reply: null });
+      setSent({ thread: answer.thread_id, session: agent.session, host: agent.host, name: agent.name, reply: null });
       setText('');
       sendKey.current = newUuid();
     } catch (cause) {
@@ -175,7 +176,7 @@ export function RowsAsk({ replyPollMs = REPLY_POLL_MS }: { replyPollMs?: number 
           </p>
           {sent.reply && (
             <p data-rows-ask-reply="">
-              <HostMark host={sent.host} /> <b>{sent.name}</b> {sent.reply}
+              <HostMark host={sent.host} agent={sent.session} /> <b>{sent.name}</b> {sent.reply}
             </p>
           )}
         </div>

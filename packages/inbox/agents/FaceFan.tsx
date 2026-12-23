@@ -1,5 +1,6 @@
 import { Popover } from '@base-ui/react/popover';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { isInboxMarkFace } from '@plannotator/core/inbox-types';
 import { tooltipContainerOf } from '@plannotator/ui/components/HostTitle';
 import { HostMark } from '../icons';
 import { agentHostName } from './model';
@@ -10,6 +11,7 @@ import { FAN_OPTIONS, fanLayout, type FanOptions, type FanSpot } from './fanLayo
 import { focusBackTo } from './focusBack';
 import { PROJECT_FACE_LABEL, ProjectFaceMark, useAgentProjectTile } from './projectFace';
 import { useAgentTakesTiles } from './agentFaces';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /**
  * The face picker: a half-circle fan of an agent mark's faces round the mark, like a sundial's upper half laid on its
@@ -43,10 +45,13 @@ export const FAN_TOUCH: Partial<FanOptions> = { pitch: 44, item: 40, inner: 64, 
 export const OWN_CHOICE = 'own';
 /** "Sets": the inner arc's place after it, which opens the icon sets (SetsBody.tsx, AgentIconDialog.tsx). */
 export const SETS_CHOICE = 'sets';
-/** A place in the fan: a face, "Your own…" or "Sets". */
-export type FanChoice = Exclude<AgentFace, `own:${string}` | `set:${string}`> | typeof OWN_CHOICE | typeof SETS_CHOICE;
+/** A place in the fan: a face, "Your own…" or "Sets". Another host's mark (`mark:<host>`) has none: it is a mark, in the own mark's place. */
+export type FanChoice = Exclude<AgentFace, `own:${string}` | `set:${string}` | `mark:${string}`> | typeof OWN_CHOICE | typeof SETS_CHOICE;
 export const OWN_LABEL = 'Your own…';
 export const SETS_LABEL = 'Sets';
+
+/** The kinds, in order: the inner arc here, the first row of a coordinator's face picker (TotPicker.tsx). */
+export const fanKinds = (own: boolean, project: boolean): FanChoice[] => ['agent', ...(project ? ['project' as const] : []), 'transparent', 'totman', ...(own ? [OWN_CHOICE as FanChoice] : []), SETS_CHOICE];
 
 /**
  * The fan's arcs: the kinds inside, the Glass colours outside (one arc, or two short ones when room is short). `own`:
@@ -55,7 +60,7 @@ export const SETS_LABEL = 'Sets';
  * name to draw).
  */
 export function fanArcs(cx: number, cy: number, w: number, h: number, touch = false, own = true, project = false, grow = 0): { faces: FanChoice[][]; spots: FanSpot[][] } {
-  const kinds: FanChoice[] = ['agent', ...(project ? ['project' as const] : []), 'transparent', 'totman', ...(own ? [OWN_CHOICE as FanChoice] : []), SETS_CHOICE];
+  const kinds = fanKinds(own, project);
   const base = { ...FAN_OPTIONS, ...(touch ? FAN_TOUCH : {}) };
   // Near a window's edge the inner arc's five kinds would crowd: it moves out (and the colours with it) until they
   // keep their pitch, a few steps at most.
@@ -74,6 +79,12 @@ export function fanArcs(cx: number, cy: number, w: number, h: number, touch = fa
   }
   return best!;
 }
+
+/** The place in the fan of the face an agent shows. */
+export const fanChoiceOf = (face: AgentFace): FanChoice => (isOwnFace(face) ? OWN_CHOICE : isSetFace(face) ? SETS_CHOICE : isInboxMarkFace(face) ? 'agent' : face);
+
+export const fanChoiceLabel = (f: FanChoice, host: string | null): string =>
+  f === 'agent' || f === 'mark' ? agentHostName(host) : f === 'project' ? PROJECT_FACE_LABEL : f === OWN_CHOICE ? OWN_LABEL : f === SETS_CHOICE ? SETS_LABEL : FACE_LABELS[f];
 
 /** The pictures of our faces (faceArt.ts), once loaded. */
 export type FaceSources = Readonly<Record<OurFace, string | { light: string; dark: string }>>;
@@ -102,7 +113,7 @@ export interface FaceFanProps {
 const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sources, onChoose, onOwn, onSets, onMark, onClose }: FaceFanProps) {
-  const chosen: FanChoice = isOwnFace(face) ? OWN_CHOICE : isSetFace(face) ? SETS_CHOICE : face;
+  const chosen = fanChoiceOf(face);
   // Measured once as it opens: the mark's box and the room the choices keep inside, the window, or the list's pane for
   // a mark in the list (the Agents view's faces: no choice over the sidebar). Nothing is read while the pointer moves.
   // Nothing clips the fan or anything above its plate (agents.css: a clip, a filter or a mask there stops the blur).
@@ -219,7 +230,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
     // Escape closes it wherever focus is (a fan opened by the pointer has none), and only it: the window's own Escape
     // (closing a thread) skips a used key.
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || isImeCompositionKey(event)) return;
       event.preventDefault();
       closeNow.current();
     };
@@ -260,7 +271,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
 
   const still = reduceMotion();
   const container = tooltipContainerOf(anchor) ?? anchor.closest<HTMLElement>('.pn-inbox') ?? undefined;
-  const label = (f: FanChoice) => (f === 'agent' || f === 'mark' ? agentHostName(host) : f === 'project' ? PROJECT_FACE_LABEL : f === OWN_CHOICE ? OWN_LABEL : f === SETS_CHOICE ? SETS_LABEL : FACE_LABELS[f]);
+  const label = (f: FanChoice) => fanChoiceLabel(f, host);
   let index = -1;
   return (
     <Popover.Root
@@ -315,7 +326,6 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
                   index++;
                   const at = index;
                   const spot = arcs.spots[r]![i]!;
-                  const src = f === 'agent' || f === 'mark' || f === 'project' || f === OWN_CHOICE || f === SETS_CHOICE ? null : sources?.[f];
                   const style = { '--x': `${spot.x}px`, '--y': `${spot.y}px`, '--d': `${at * 5}ms`, '--dr': `${(order.length - 1 - at) * 3}ms` } as CSSProperties;
                   return (
                     <button
@@ -344,39 +354,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
                         else onChoose(f);
                       }}
                     >
-                      <span className="am-fan-f" data-kind={f === 'agent' || f === 'project' ? f : f.startsWith('glass') || f === 'yellow' ? 'glass' : f} aria-hidden="true">
-                        {f === 'agent' ? (
-                          <HostMark host={host} />
-                        ) : f === 'project' ? (
-                          <ProjectFaceMark agent={agent} host={host} badge={false} />
-                        ) : f === OWN_CHOICE ? (
-                          // The agent's own picture when it shows one (a still), else a dashed "+".
-                          isOwnFace(face) ? (
-                            <img className="am-own-art" src={ownIconSrc(face, true)} alt="" draggable={false} />
-                          ) : (
-                            <span className="am-own-add" />
-                          )
-                        ) : f === SETS_CHOICE ? (
-                          // The agent's set icon when it shows one, else a little grid of four.
-                          isSetFace(face) ? (
-                            <SetArt face={face} />
-                          ) : (
-                            <span className="am-sets-add">
-                              <i />
-                              <i />
-                              <i />
-                              <i />
-                            </span>
-                          )
-                        ) : typeof src === 'string' ? (
-                          <img src={src} alt="" draggable={false} />
-                        ) : src ? (
-                          <>
-                            <img className="am-art-l" src={src.light} alt="" draggable={false} />
-                            <img className="am-art-d" src={src.dark} alt="" draggable={false} />
-                          </>
-                        ) : null}
-                      </span>
+                      <FanFace f={f} host={host} agent={agent} face={face} sources={sources} />
                     </button>
                   );
                 }),
@@ -386,6 +364,42 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/** One choice's picture, as the fan draws it; the coordinator's face picker (TotPicker.tsx) draws the same. */
+export function FanFace({ f, host, agent, face, sources }: { f: FanChoice; host: string | null; agent?: string; face: AgentFace; sources: FaceSources | null }) {
+  const src = f === 'agent' || f === 'mark' || f === 'project' || f === OWN_CHOICE || f === SETS_CHOICE ? null : sources?.[f];
+  return (
+    <span className="am-fan-f" data-kind={f === 'agent' || f === 'project' ? f : f.startsWith('glass') || f === 'yellow' ? 'glass' : f} aria-hidden="true">
+      {f === 'agent' ? (
+        <HostMark host={host} />
+      ) : f === 'project' ? (
+        <ProjectFaceMark agent={agent} host={host} badge={false} />
+      ) : f === OWN_CHOICE ? (
+        // The agent's own picture when it shows one (a still), else a dashed "+".
+        isOwnFace(face) ? <img className="am-own-art" src={ownIconSrc(face, true)} alt="" draggable={false} /> : <span className="am-own-add" />
+      ) : f === SETS_CHOICE ? (
+        // The agent's set icon when it shows one, else a little grid of four.
+        isSetFace(face) ? (
+          <SetArt face={face} />
+        ) : (
+          <span className="am-sets-add">
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+        )
+      ) : typeof src === 'string' ? (
+        <img src={src} alt="" draggable={false} />
+      ) : src ? (
+        <>
+          <img className="am-art-l" src={src.light} alt="" draggable={false} />
+          <img className="am-art-d" src={src.dark} alt="" draggable={false} />
+        </>
+      ) : null}
+    </span>
   );
 }
 

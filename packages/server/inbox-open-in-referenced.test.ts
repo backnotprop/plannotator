@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { createInboxOpenInRoute, type InboxOpenInLauncher } from "./inbox-open-in";
+import { windowPress } from "../../tests/helpers/window-press";
 
 type Json = Record<string, any>;
 
@@ -114,16 +116,33 @@ function world(pulls: { threadPulls?: () => string[]; pullFile?: (pull: string, 
   const raw = (path: string) => call(new Request(`http://127.0.0.1/api/inbox/open-in/file/raw?${query(path)}`));
   const attach = async (path: string, messageId = message.id, threadId = message.thread_id) => {
     const response = await call(
-      new Request("http://127.0.0.1/api/inbox/open-in/file/attach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread: threadId, message: messageId, path, serverSession: SESSION }),
-      }),
+      // The person's comment in the window (the page's Origin and session): a bare call is an agent's, held to what the message names.
+      new Request("http://127.0.0.1/api/inbox/open-in/file/attach", windowPress("http://127.0.0.1", SESSION, { thread: threadId, message: messageId, path })),
     );
     return { status: response.status, body: (await response.json()) as Json };
   };
-  return { root, home, project, elsewhere, store, message, prj, view, raw, attach };
+  return { root, home, project, elsewhere, store, message, prj, call, view, raw, attach };
 }
+
+describe("a file a cloud agent's message names", () => {
+  test("is not found, shown or attached, as for a file that is not there; the same file named by an agent on this computer opens", async () => {
+    const w = world();
+    const outside = join(w.elsewhere, "out.log");
+    const cloud = w.store.sendMessage({ project_id: w.prj.id, reply_to: w.message.id, author: { kind: "agent", host: INBOX_CLOUD_HOSTS.other, session: "cloud.0123456789ab", name: "Fixer" }, body: `See docs/plan.md and ${outside} and shot.png.` }).message;
+    const query = (path: string) => new URLSearchParams({ thread: cloud.thread_id, message: cloud.id, path });
+    const answers = new Set<string>();
+    for (const path of ["docs/plan.md", outside, "shot.png", join(w.elsewhere, "gone.log")]) {
+      const view = await w.call(new Request(`http://127.0.0.1/api/inbox/open-in/file/view?${query(path)}`));
+      const raw = await w.call(new Request(`http://127.0.0.1/api/inbox/open-in/file/raw?${query(path)}`));
+      const attach = await w.attach(path, cloud.id, cloud.thread_id);
+      answers.add(JSON.stringify([view.status, ((await view.json()) as Json).found, raw.status === 200, attach.status, attach.body.code]));
+    }
+    expect(answers.size).toBe(1);
+    expect(JSON.parse([...answers][0]!).slice(0, 4)).toEqual([200, false, false, 400]);
+    expect(w.store.message(cloud.id)!.attachments ?? []).toEqual([]);
+    expect((await w.view(outside)).body).toMatchObject({ found: true, contents: "line one\nline two\n" });
+  });
+});
 
 describe("a file a message names: the view", () => {
   test("opens without Code review: a relative path from the project, an absolute path outside it, and a ~ path", async () => {

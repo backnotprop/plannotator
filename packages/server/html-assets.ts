@@ -27,6 +27,7 @@ import {
   outsideRootAssetAllowsCors,
   refusesOutsideRootHtmlAsset,
 } from "@plannotator/shared/html-assets-node";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 
 export { inlineHtmlLocalAssets };
 
@@ -134,6 +135,8 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
   const isOutside = (htmlFilePath: string) => options.isInsideRoots ? !options.isInsideRoots(htmlFilePath) : false;
   /** `pictures`: one token per picture file a page names outside its root, and back. */
   const picturesByToken = new Map<string, string>();
+  /** Roots registered for a page that shows only its own folder's pictures (`ownOnly`). */
+  const ownOnlyTokens = new Set<string>();
   const pictureTokens = new Map<string, string>();
   const mintToken = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 
@@ -193,12 +196,13 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
     return changed ? rewritten : null;
   }
 
-  function register(baseDir: string, docDir: string | null = null, outside = false): string {
+  function register(baseDir: string, docDir: string | null = null, outside = false, ownOnly = false): string {
     const root = resolvePath(baseDir);
-    const scope = `${outside ? "outside\0" : ""}${docDir ? `${root}\0${docDir}` : root}`;
+    const scope = `${ownOnly ? "own\0" : ""}${outside ? "outside\0" : ""}${docDir ? `${root}\0${docDir}` : root}`;
     const existing = tokensByScope.get(scope);
     if (existing) return existing;
     const token = mintToken();
+    if (ownOnly) ownOnlyTokens.add(token);
     tokensByScope.set(scope, token);
     rootsByToken.set(token, root);
     if (docDir) docDirByToken.set(token, docDir);
@@ -206,14 +210,15 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
     return token;
   }
 
-  function rewriteHtml(html: string, htmlFilePath: string): string {
+  /** `ownOnly`: the page shows no picture from outside its folder (`pictures` is not asked), served or framed. */
+  function rewriteHtml(html: string, htmlFilePath: string, ownOnly = false): string {
     if (/^https?:\/\//i.test(htmlFilePath)) return html;
     // Outside the session's roots the viewer's srcdoc frame gets no network
     // either (HTML_NO_NETWORK_MARKER), as the asset route's document does.
     const outside = isOutside(htmlFilePath);
     try {
       const { root, basePath, docDir } = htmlAssetContext(htmlFilePath, folderPath);
-      const token = register(root, docDir, outside);
+      const token = register(root, docDir, outside, ownOnly);
       return rewriteHtmlAssetReferences(
         html,
         (assetPath) => `${HTML_ASSET_ROUTE_PREFIX}/${token}/${encodeHtmlAssetPath(assetPath)}`,
@@ -224,7 +229,7 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
         {
           baseHref: htmlAssetBaseHref(token) + (basePath ? `${encodeHtmlAssetPath(basePath)}/` : ""),
           assetBasePath: basePath,
-          outsideAssetUrlFor: outsideMapper(root),
+          outsideAssetUrlFor: ownOnly ? undefined : outsideMapper(root),
           noNetwork: outside,
         },
       );
@@ -238,10 +243,10 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
    * so a top-level tab of it resolves its relative assets, anchors and frames
    * from its own folder, with the document CSP. Null for a URL.
    */
-  function documentUrl(htmlFilePath: string): string | null {
+  function documentUrl(htmlFilePath: string, ownOnly = false): string | null {
     if (/^https?:\/\//i.test(htmlFilePath)) return null;
     const { root, basePath, docDir } = htmlAssetContext(htmlFilePath, folderPath);
-    const token = register(root, docDir, isOutside(htmlFilePath));
+    const token = register(root, docDir, isOutside(htmlFilePath), ownOnly);
     const name = htmlFilePath.split(/[\\/]/).pop() ?? "";
     return `${htmlAssetBaseHref(token)}${encodeHtmlAssetPath(basePath ? `${basePath}/${name}` : name)}`;
   }
@@ -253,7 +258,10 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
   async function handle(req: Request, url: URL): Promise<Response | null> {
     const picture = pictureOf(url.pathname);
     if (picture === "mismatch") return assetError(404, "Not found", false);
-    if (picture) return options.pictures!.serve(picture, req);
+    if (picture) {
+      const waits = await askFolders([picture]);
+      return waits ? assetError(504, `${waits} isn't responding.`, false) : options.pictures!.serve(picture, req);
+    }
 
     const decision = resolveHtmlAssetRoute(
       { pathname: url.pathname, secFetchDest: req.headers.get("sec-fetch-dest") },
@@ -266,6 +274,8 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
 
     const { token, root, assetPath, contentType, document, asDocument, maxBytes } = decision;
     const resolved = resolvePath(root, assetPath);
+    const waits = await askFolders([resolved]);
+    if (waits) return assetError(504, `${waits} isn't responding.`, asDocument, assetPath);
     if (!isWithinDirectory(resolved, root)) {
       return assetError(403, "Access denied", asDocument, assetPath);
     }
@@ -297,7 +307,7 @@ export function createHtmlAssetRegistry(options: HtmlAssetRegistryOptions = {}) 
       const file = Bun.file(resolved);
       // A root outside the session's roots: only fonts are readable by script.
       const cors: Record<string, string> = !outside || outsideRootAssetAllowsCors(assetPath) ? { "Access-Control-Allow-Origin": "*" } : {};
-      const pictured = document || contentType.startsWith("text/css") ? await withOutsidePictures(file, root, assetPath, document) : null;
+      const pictured = !ownOnlyTokens.has(token) && (document || contentType.startsWith("text/css")) ? await withOutsidePictures(file, root, assetPath, document) : null;
       if (document) {
         return new Response(pictured ?? file, {
           headers: {

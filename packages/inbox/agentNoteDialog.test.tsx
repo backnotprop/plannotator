@@ -14,8 +14,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAgentRow, InboxAgentsModel } from '@plannotator/core/inbox-types';
+import type { InboxAgentRow, InboxAgentsModel, InboxNoteAgentId } from '@plannotator/core/inbox-types';
 import { sized, tooltipOf } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AgentNoteDialog } = (hasDom ? await import('./components/AgentNoteDialog') : {}) as typeof import('./components/AgentNoteDialog');
@@ -69,7 +70,7 @@ function recordFetch(answer: (path: string, body: Record<string, unknown>) => un
   }) as typeof fetch;
 }
 
-function mount(rows: InboxAgentRow[]) {
+function mount(rows: InboxAgentRow[], noteTexts?: Partial<Record<InboxNoteAgentId, string>>) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -80,6 +81,7 @@ function mount(rows: InboxAgentRow[]) {
       <AgentNoteDialog
         rows={rows}
         noteText={NOTE}
+        noteTexts={noteTexts}
         onModel={(next) => seen.models.push(next)}
         onClosed={() => seen.closed++}
       />,
@@ -113,13 +115,12 @@ test.skipIf(!hasDom)('several agents: no band (the line above the list says the 
     { name: 'Claude Code', path: '~/.claude/rules/plannotator-inbox.md', state: 'New file', ticked: true },
   ]);
   expect(primary(el).textContent).toBe('Add to Codex, Gemini CLI and Claude Code');
-  expect(document.activeElement).toBe(primary(el));
+  expectFocusOn(primary(el), 'the primary button');
   // Each checkbox is named by its whole row (name, path, pill), so the path is read once: no second description.
   const box = el.querySelector('.ib-anote-table input') as HTMLInputElement;
   expect(box.hasAttribute('aria-describedby')).toBe(false);
   expect(box.closest('label')?.textContent?.split('~/.codex/AGENTS.md')).toHaveLength(2);
   expect(el.querySelector('[data-anote-notnow]')).not.toBeNull();
-  expect(el.querySelector('.ib-anote-later')?.textContent).toBe('Change it later in Settings → Agents.');
 });
 
 test.skipIf(!hasDom)('unticking renames the primary; with nothing ticked it is "Don\'t add a note", Not now goes, and pressing it writes nothing', async () => {
@@ -179,8 +180,7 @@ test.skipIf(!hasDom)('Add: only the ticked notes are sent; results in the same r
   ]);
   expect(el.querySelector('.ib-anote-err')?.textContent).toBe("~/.gemini/GEMINI.md can't be written: permission denied. Try again");
   // The results view: focus on Done, the live region says what was written.
-  expect(document.activeElement).toBe(button(el, 'Done'));
-  expect(el.querySelector('.ib-anote-doneline')?.textContent).toBe('Each agent reads it from its next session. Fix the file, then try again here or in Settings → Agents.');
+  expectFocusOn(button(el, 'Done'));
   expect(el.querySelector('[aria-live="polite"]')?.textContent).toBe("Added the note to Codex. Couldn't add the note to Gemini CLI.");
 
   act(() => button(el, 'Try again').click());
@@ -189,7 +189,7 @@ test.skipIf(!hasDom)('Add: only the ticked notes are sent; results in the same r
   expect(rowsOf(el).map((r) => r.state)).toEqual(['Added', 'Created']);
   expect(title(el)).toBe('Added the note to Codex and Gemini CLI');
   expect(el.querySelector('.ib-anote-err')).toBeNull();
-  expect(document.activeElement).toBe(button(el, 'Done'));
+  expectFocusOn(button(el, 'Done'), 'Done, once Try again is gone');
 
   act(() => button(el, 'Done').click());
   expect(seen.closed).toBe(1);
@@ -283,6 +283,26 @@ test.skipIf(!hasDom)('Show the note opens the exact block', () => {
   act(() => button(el, 'Show the note').click());
   expect(el.querySelector('.ib-anote-note pre')?.textContent).toBe(NOTE);
   expect(button(el, 'Hide the note').getAttribute('aria-expanded')).toBe('true');
+});
+
+test.skipIf(!hasDom)('Show the note previews what each agent really gets: its own rules where it has them, the shared block for the rest', () => {
+  const own = NOTE.replace('<!-- plannotator-inbox:end -->', 'Never send from reviewer sessions.\n<!-- plannotator-inbox:end -->');
+  const { el } = mount([CLAUDE, CODEX, GEMINI], { 'claude-code': own });
+  act(() => button(el, 'Show the note').click());
+  const previews = [...el.querySelectorAll<HTMLElement>('[data-anote-preview]')].map((pre) => ({ agents: pre.dataset.anotePreview, text: pre.textContent }));
+  expect(previews).toEqual([
+    { agents: 'claude-code', text: own },
+    { agents: 'codex gemini', text: NOTE },
+  ]);
+  // Each block says whose it is.
+  expect([...el.querySelectorAll<HTMLElement>('[data-anote-for]')].map((label) => label.dataset.anoteFor)).toEqual(['claude-code', 'codex gemini']);
+  // One block for everyone: shown once, unlabelled, as before.
+  act(() => root?.unmount());
+  host?.remove();
+  const same = mount([CODEX, GEMINI], {});
+  act(() => button(same.el, 'Show the note').click());
+  expect(same.el.querySelectorAll('[data-anote-preview]').length).toBe(1);
+  expect(same.el.querySelector('[data-anote-for]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('a long path is cut in the middle on screen, whole in the DOM and in its tooltip; folder names isolated; the name left to the browser\'s direction', async () => {

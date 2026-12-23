@@ -1,12 +1,12 @@
 /**
  * The sidebar's saved layout (config.json `inboxSidebar`, `inboxSidebarRev`): read and save, for `inbox.ts`.
  *
- * `off` names the items of a switch that is off (Plans, while config.json `inboxPlans` is off). Such an item is never
+ * `off` names the items of a switch that is off (Grid, while its experimental switch is off). Such an item is never
  * written: the layout is read leniently (`inboxSidebarRead`, which puts back every item it does not name), so a save is
  * stored without them, and the read-back check compares the read form of what was stored. Turned on later, the item
  * takes its default place.
  */
-import { inboxSidebarCheck, inboxSidebarRead, type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
+import { inboxSidebarCheck, inboxSidebarForStore, inboxSidebarRead, inboxSidebarReadStored, type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
@@ -18,7 +18,16 @@ export interface InboxSidebarState {
 export function inboxSidebarState(): InboxSidebarState {
   const config = loadConfig();
   const rev = config.inboxSidebarRev;
-  return { sidebar: inboxSidebarRead(config.inboxSidebar), rev: typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0 ? rev : 0 };
+  // A layout an earlier build stored in its default order reads with Drafts under Inbox (core `inboxSidebarReadStored`).
+  return { sidebar: inboxSidebarReadStored(config.inboxSidebar), rev: typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0 ? rev : 0 };
+}
+
+/**
+ * The items never written now: Grid's while its experimental switch is off (approval "inbox-agent-grid": off, nothing
+ * of Grid is written).
+ */
+export function inboxSidebarOff(gridOn: boolean): string[] {
+  return gridOn ? [] : ["grid"];
 }
 
 /** The layout as stored: without the items named in `off`. */
@@ -32,7 +41,8 @@ export function inboxSidebarStored(sidebar: InboxSidebarLayout, off: readonly st
 export function saveInboxSidebar(input: unknown, options: { off: readonly string[]; validateOnly?: boolean }): { sidebar: InboxSidebarLayout; rev: number } {
   const checked = inboxSidebarCheck(input);
   if (!checked) throw new InboxError("validation_error", "sidebar: { top, bottom, hidden }, each a list of sidebar item names.", { field: "sidebar" });
-  const stored = inboxSidebarStored(checked, options.off);
+  // With Help hidden, Feedback and Keyboard shortcuts are stored hidden too, for an older Inbox reading this file (core `FOLDED_INTO_HELP`).
+  const stored = inboxSidebarForStore(inboxSidebarStored(checked, options.off));
   const sidebar = inboxSidebarRead(stored)!;
   const rev = inboxSidebarState().rev + 1;
   if (options.validateOnly) return { sidebar, rev };

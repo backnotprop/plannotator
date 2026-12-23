@@ -48,6 +48,27 @@ const post = (url: string, body: Record<string, unknown>) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 describe("plan server revisions (Bun)", () => {
+  test("a denied plan keeps its URL when resubmitted to a fresh server", async () => {
+    const { v1, v2 } = planPair();
+    const start = (plan: string) => startPlannotatorServer({ plan, htmlContent: MINIMAL_HTML, origin: "claude-code" });
+    const first = await start(v1);
+    try {
+      const response = await post(`${first.url}/api/deny`, { feedback: "Revise.", planSave: { enabled: false } });
+      expect(response.status).toBe(200);
+      expect(await first.waitForDecision()).toMatchObject({ approved: false });
+    } finally {
+      await first.stop();
+    }
+
+    const revised = await start(v2);
+    try {
+      expect(revised.url).toBe(first.url);
+      expect(await (await fetch(`${first.url}/api/plan`)).json()).toMatchObject({ plan: v2 });
+    } finally {
+      await revised.stop();
+    }
+  });
+
   test("without planRevisions the tab is not told to poll", async () => {
     const { v1 } = planPair();
     const server = await startPlannotatorServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "claude-code" });
@@ -79,6 +100,18 @@ describe("plan server revisions (Bun)", () => {
       expect(ok.status).toBe(200);
       expect(await server.waitForDecision()).toMatchObject({ approved: false, feedback: "Split it." });
       expect(server.updatePlan(`${v2}\nMore.\n`)).toBeNull();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("a push that only changes line endings is no revision (#3800)", async () => {
+    const { v1 } = planPair();
+    const server = await startPlannotatorServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "pi", planRevisions: true });
+    try {
+      expect(server.updatePlan(v1.replaceAll("\n", "\r\n"))).toEqual({ revision: 0, version: 1, unchanged: true });
+      const payload = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(payload).toMatchObject({ plan: v1, planRevision: 0, versionInfo: { version: 1, totalVersions: 1 } });
     } finally {
       await server.stop();
     }

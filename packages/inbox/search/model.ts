@@ -17,6 +17,7 @@ import {
 } from '@plannotator/core/inbox-search';
 import { INBOX_SECTIONS, inboxProjectDisplayName, type InboxSectionId } from '@plannotator/core/inbox-types';
 import { threadChipName } from '../threadChip';
+import { shortTime } from '@plannotator/core/inbox-format';
 
 export const GROUP_LABELS: Readonly<Record<InboxSearchGroupId, { heading: string; noun: string; one: string }>> = {
   threads: { heading: 'Threads', noun: 'threads', one: 'thread' },
@@ -31,25 +32,10 @@ export type SearchOption =
   // Compose's actions (the "Actions" group): "New message…" and "Message <host> in <project>".
   | { kind: 'action'; action: ComposeAction }
   | { kind: 'more'; group: InboxSearchGroupId; total: number; shown: number }
-  | { kind: 'recent-q'; q: string }
-  // Shape's boards (approval "shape-inbox-placement": the "Shape" group, a small preview, the title, "project · …").
-  | { kind: 'shape'; shape: SearchShape };
-
-/** A board the search found by its title or project. */
-export interface SearchShape {
-  id: string;
-  title: string;
-  project: string;
-  /** The right-hand words: "no thread", or when it changed. */
-  meta: string;
-  /** The window's hash that opens it. */
-  hash: string;
-  picture: import('@plannotator/core/shape').ShapeDrawnView | null;
-  refs: readonly import('@plannotator/core/shape').ShapeRef[];
-}
+  | { kind: 'recent-q'; q: string };
 
 export interface SearchGroupView {
-  id: InboxSearchGroupId | 'recent' | 'recent-searches' | 'actions' | 'shapes';
+  id: InboxSearchGroupId | 'recent' | 'recent-searches' | 'actions';
   heading: string;
   /** The group's total when it holds more than it shows (the heading's quiet count). */
   total: number | null;
@@ -211,17 +197,9 @@ export function typeCountWords(answer: { totals: Record<InboxSearchGroupId, numb
   return `${formatCount(n)} ${n === 1 ? GROUP_LABELS[type].one : GROUP_LABELS[type].noun}`;
 }
 
-const TIME = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const DAY_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
-/** A result's time as the mock draws it: "11:42 AM" today, "Oct 9" this year, "Sep 2, 2025" before. */
-export function searchTime(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  if (date.getFullYear() !== now.getFullYear()) return DAY_YEAR.format(date);
-  if (date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) return TIME.format(date);
-  return DAY.format(date);
+/** A result's time as the mock draws it: "11:42 AM" today, "Oct 9" this year, "Sep 2, 2025" before (the person's locale). */
+export function searchTime(iso: string, now: Date = new Date(), locale?: string): string {
+  return shortTime(iso, now, locale);
 }
 
 /** Text and marks ([start, length]) as alternating runs, for drawing the matched words in semibold. */

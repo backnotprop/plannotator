@@ -13,10 +13,20 @@ import {
   type InboxPull,
   type InboxPullLink,
   type InboxPullStack,
+  type InboxReviewsAnswer,
 } from '@plannotator/core/inbox-types';
 import { stackLink } from '@plannotator/core/inbox-pull-handoff';
 
 export { stackLink };
+
+/**
+ * The stack's link (`stackLink`) is a thread that only named the PR, not a review of it: Reviews lists the stack as
+ * not reviewed (core `inboxReviewRows`: a thread owns a PR the person handed it, or one its latest review is of). An
+ * ended agent's link is not live either way. Reviews' StackView, the thread's PR list and a stack's page read it here.
+ */
+export function linkOnlyNamed(stack: Pick<InboxPullStack, 'id'>, link: InboxPullLink | null, reviews: Pick<InboxReviewsAnswer, 'rows'> | null | undefined): boolean {
+  return !!link && link.agent?.ended !== true && reviews?.rows.find((row) => row.stacks.some((s) => s.id === stack.id))?.reviewed === false;
+}
 
 type Links = Readonly<Record<string, InboxPullLink>>;
 

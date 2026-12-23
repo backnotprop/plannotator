@@ -37,12 +37,13 @@ const CATALOG_TTL_MS = 30_000;
  */
 export type SkillCatalogTransport = () => Promise<SkillCatalogEntry[]>;
 
+export const SKILL_ROOT_IDS: readonly SkillRootId[] = ['claude', 'codex', 'opencode', 'gemini', 'qwen', 'universal', 'plannotator'];
+
 function normalizeEntry(raw: unknown): SkillCatalogEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const { name, root, description, humanOnly, dir } = raw as Record<string, unknown>;
   if (typeof name !== 'string' || !name) return null;
-  const rootId: SkillRootId =
-    root === 'claude' || root === 'codex' || root === 'universal' || root === 'plannotator' ? root : 'universal';
+  const rootId = SKILL_ROOT_IDS.find((id) => id === root) ?? 'universal';
   return {
     name,
     root: rootId,
@@ -91,6 +92,23 @@ let exportRegistration = true;
 export function setSkillCatalogExportRegistration(on: boolean): void {
   exportRegistration = on;
   if (!on) setSkillCatalogForExport([]);
+}
+
+// Opt-in host seam: keep composers from fetching the catalog until the field
+// actually holds a `/` or `$` trigger. Default false (today's behavior,
+// unchanged for plan/code review and external hosts).
+let deferFetch = false;
+
+export function setSkillCatalogDeferFetch(on: boolean): void {
+  deferFetch = on;
+}
+
+export function isSkillCatalogFetchDeferred(): boolean {
+  return deferFetch;
+}
+
+export function resetSkillCatalogDeferFetch(): void {
+  deferFetch = false;
 }
 
 let cached: { at: number; skills: SkillCatalogEntry[] } | null = null;

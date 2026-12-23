@@ -133,6 +133,15 @@ test.skipIf(!hasDom)("an agent that runs in Rex: its ⋯ has Delete only (no Sto
   expect(await launchItems(inRex)).toEqual(['delete']);
 });
 
+// The saved line's Resume: the Inbox only resumed a session the person started elsewhere (`adopted_session` on the
+// reply's launch). Treated as a session the Inbox did not start: no Delete (it would claim the person's session files
+// are removed, which the server never does), Stop as for any launch.
+test.skipIf(!hasDom)("a session the Inbox only resumed: its ⋯ has Stop, no Delete", async () => {
+  const asked = { ...LAUNCHED.messages[0]!, author: { kind: 'agent', host: 'opencode', session: 'ses_own', name: null } as InboxAuthor, to: undefined, launch: undefined };
+  const reply = { ...asked, id: 'msg_R1', reply_to: ROOT, author: PERSON, subject: null, body: 'Go on.', created_at: '2026-10-20T18:20:00.000Z', idempotency_key: 'k-r', to: { host: 'opencode', session: 'ses_own' }, launch: { id: 'lch_r', agent: 'opencode', session_ref: 'ses_own', adopted_session: 'ses_own', folder: '/work/app', scratch: false, started_at: '2026-10-20T18:20:00.000Z' } } as InboxMessageWire;
+  expect(await launchItems({ ...LAUNCHED, messages: [asked as InboxMessageWire, reply] })).toEqual(['stop']);
+});
+
 const runOf = (over: Partial<InboxRun>): InboxRun =>
   ({ state: 'working', launch_id: 'lch_a', agent: 'claude-code', project: 'app', folder: '/work/app', since: '2026-10-20T18:10:00.000Z', again: false, stopped_by_person: false, cause: null, untrusted: false, attach_command: null, ...over }) as InboxRun;
 

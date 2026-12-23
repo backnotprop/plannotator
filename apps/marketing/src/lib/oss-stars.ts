@@ -1,8 +1,9 @@
-// The star count in the Spaces page's top strip ("Open source ★ 20.4k").
-// It is read at build time from a snapshot checked into the repository
+// The star counts in the Spaces header: the total beside "Open source"
+// ("Open source ★ 20.4k") and each repository's count in its drop-down.
+// They are read at build time from one snapshot checked into the repository
 // (src/data/oss-stars.json, written by `bun apps/marketing/scripts/oss-stars.ts`),
 // never from the visitor's browser. A missing or unreadable snapshot gives
-// null, and the page then shows the link without a count.
+// null, and the header then shows its words without counts.
 
 export interface OssStars {
   /** Stars summed over every repository in the set. */
@@ -11,6 +12,8 @@ export interface OssStars {
   repoCount: number;
   /** The day the snapshot was taken, YYYY-MM-DD (UTC). */
   fetchedAt: string;
+  /** Stars per repository, keyed "owner/name" in lower case. */
+  repos: Record<string, number>;
 }
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -38,9 +41,15 @@ export function readOssStars(raw: string | undefined): OssStars | null {
     return null;
   }
   if (!data || typeof data !== 'object') return null;
-  const { total, repoCount, fetchedAt } = data as Record<string, unknown>;
+  const { total, repoCount, fetchedAt, repos: list } = data as Record<string, unknown>;
   if (!isCount(total) || !isCount(repoCount) || repoCount < 1 || !isDay(fetchedAt)) return null;
-  return { total, repoCount, fetchedAt };
+  // A repository entry that cannot be read is left out: its row shows no count.
+  const repos: Record<string, number> = {};
+  for (const entry of Array.isArray(list) ? list : []) {
+    const { repo, stars } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof repo === 'string' && isCount(stars)) repos[repo.toLowerCase()] = stars;
+  }
+  return { total, repoCount, fetchedAt, repos };
 }
 
 /** 950 → "950", 20436 → "20.4k", 128449 → "128.4k", 1234567 → "1.2M". Rounded, one decimal. */
@@ -62,16 +71,19 @@ export function snapshotDay(day: string): string {
   return `${d} ${MONTHS[m - 1]} ${y}`;
 }
 
+export const OSS_ORG_URL = 'https://github.com/plannotator';
+
 /**
- * What the link shows and says. The label is the link's one accessible name;
- * the tooltip goes on the hidden count, so a screen reader says the number once.
- * With no snapshot: the words alone, no count.
+ * The header's "Open source" link: the short count it shows and its one
+ * accessible name (the visible count is hidden from screen readers). With no
+ * snapshot: the words alone.
  */
-export function ossStarsLink(stars: OssStars | null) {
-  const newTab = 'Opens in a new tab';
-  if (!stars) return { count: null, label: `Open source. ${newTab}`, title: null };
-  const said = `${exactStars(stars.total)} stars on GitHub as of ${snapshotDay(stars.fetchedAt)}`;
-  return { count: formatStars(stars.total), label: `Open source: ${said}. ${newTab}`, title: said };
+export function ossLink(stars: OssStars | null) {
+  if (!stars) return { count: null, label: 'Open source' };
+  return {
+    count: formatStars(stars.total),
+    label: `Open source, ${exactStars(stars.total)} stars across ${stars.repoCount} repositories`,
+  };
 }
 
 /** A total this far below the committed one is more likely a broken read than real. */

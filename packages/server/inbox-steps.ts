@@ -5,10 +5,10 @@
  *
  *   GET /api/inbox/threads/:id/steps → { serverSession, on, steps: InboxStepsWire[] }
  *
- * `on` is the person's switch (config.json `inboxSteps`, off by default).
- * Off: `steps` is empty, whatever the store keeps, so the window shows
- * nothing. The store keeps every list; turning the switch on again shows them
- * as they were.
+ * `on` is the person's Checklist switch (config.json `inboxSteps`, on unless
+ * turned off). Off: `steps` is empty, whatever the store keeps, so the window
+ * shows nothing; agents keep writing their lists. Turning the switch on again
+ * shows them as they are.
  *
  * Presence, never the list's age, says how fresh a list is:
  *  - a session whose connection polls (the Claude Code mod, Pi, OpenCode 2)
@@ -25,13 +25,21 @@
  *    at any time and only time says it has not.
  */
 
-import { INBOX_TIDY_OPEN_ITEM_MS, type InboxStepsPresence, type InboxSteps, type InboxStepsWire } from "@plannotator/core/inbox-types";
+import { INBOX_TIDY_OPEN_ITEM_MS, inboxStepsLeftOpen, inboxStepsProgress, type InboxStepsPresence, type InboxSteps, type InboxStepsWire } from "@plannotator/core/inbox-types";
+import type { InboxStepsWake } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 /** How long a session that does not say whether a turn runs counts as working after it was last heard. */
 export const INBOX_STEPS_WORKING_MS = 10 * 60_000;
 /** How long a session with no evidence of an end counts as idle, not ended, after it was last heard: Tidy's idle bar. */
 export const INBOX_STEPS_IDLE_MS = INBOX_TIDY_OPEN_ITEM_MS;
+
+export function inboxStepsWakeOf(record: InboxSteps, now: number): InboxStepsWake | null {
+  const { done, total, doing } = inboxStepsProgress(record.steps);
+  if (total === 0) return null;
+  const stale = inboxStepsLeftOpen(record, now);
+  return { done, total, doing, ...(stale ? { stale } : {}) };
+}
 
 /** What the steps read needs from the live sessions (packages/server/inbox-sessions.ts). */
 export interface InboxStepsLive {

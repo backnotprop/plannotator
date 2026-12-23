@@ -36,6 +36,7 @@ describe('plannotator tool: arguments', () => {
     expect(args({ action: 'review' })).toEqual([])
     expect(args({ action: 'review', target: 'https://github.com/o/r/pull/7' })).toEqual(['https://github.com/o/r/pull/7'])
     expect(args({ action: 'review', target: '../wt', options: { base: 'feature/part-1' } })).toEqual(['--base', 'feature/part-1', '../wt'])
+    expect(args({ action: 'review', target: 'https://github.com/o/r/pull/7', options: { guide: '1796127932478-harbor' } })).toEqual(['--guide', '1796127932478-harbor', 'https://github.com/o/r/pull/7'])
     expect(args({ action: 'last' })).toEqual([])
   })
 
@@ -68,6 +69,9 @@ describe('plannotator tool: strict validation', () => {
     expect(error({ action: 'review', options: { base: '-c' } })).toContain('"-"')
     expect(error({ action: 'review', options: { base: 'a b' } })).toContain('spaces')
     expect(error({ action: 'review', options: { markdown: true } })).toContain('options.markdown')
+    expect(error({ action: 'annotate', target: 'a.md', options: { guide: 'g1' } })).toContain('options.guide')
+    expect(error({ action: 'review', options: { guide: 7 } })).toContain('options.guide')
+    expect(error({ action: 'review', options: { guide: '--json' } })).toContain('"-"')
     expect(error({ action: 'review', json: true })).toContain('unknown field')
     expect(error({ action: 'review', options: { diffType: 'staged' } })).toContain('unknown option')
     expect(error({ action: 'annotate', target: 'a.md', gate: 'yes' })).toContain('gate')
@@ -76,7 +80,7 @@ describe('plannotator tool: strict validation', () => {
   test('the schema names exactly the fields the validator accepts', () => {
     expect(Object.keys(PLANNOTATOR_TOOL_INPUT_SCHEMA.properties).sort()).toEqual(['action', 'gate', 'options', 'session', 'target'])
     expect([...PLANNOTATOR_TOOL_INPUT_SCHEMA.properties.action.enum].sort()).toEqual(['annotate', 'close', 'last', 'list', 'review'])
-    expect(Object.keys(PLANNOTATOR_TOOL_INPUT_SCHEMA.properties.options.properties).sort()).toEqual(['base', 'markdown'])
+    expect(Object.keys(PLANNOTATOR_TOOL_INPUT_SCHEMA.properties.options.properties).sort()).toEqual(['base', 'guide', 'markdown'])
   })
 })
 

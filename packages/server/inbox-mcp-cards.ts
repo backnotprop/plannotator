@@ -63,6 +63,10 @@ function columnInput(value: unknown): unknown {
   return inboxCardColumnOf(value) ?? value;
 }
 
+function agentCard({ priority: _priority, priority_at: _priorityAt, route: _route, ...card }: InboxCardWire): InboxCardWire {
+  return card;
+}
+
 /** One card as one line of text: every fact an agent acts on. `initiativeName` names its initiative (a live one; the wire nulls a deleted one). */
 export function cardLineText(card: InboxCardWire, initiativeName: (id: string) => string | null = () => null, names?: SessionNameOf): string {
   const parts = [`- ${card.id}`, JSON.stringify(card.title), INBOX_CARD_COLUMN_LABELS[card.column]];
@@ -142,13 +146,14 @@ function passProject(context: InboxMcpContext, project: InboxProject | null, fal
   return `pass project_path ${project?.root ?? "<its folder>"}`;
 }
 
-/** The card `id`, in the caller's project scope, or a refusal naming where it is. */
-function cardInScope(context: InboxMcpContext, id: string | undefined, projectIds: ReadonlySet<string> | null) {
+/** The card `id`, in the caller's project scope or sent to it by the person (from any project), or a refusal naming where it is. */
+function cardInScope(context: InboxMcpContext, id: string | undefined, projectIds: ReadonlySet<string> | null, session: string | null) {
   const { store } = context;
   if (!id?.trim()) throw new InboxError("validation_error", "card_id: the card to change (list shows yours).", { field: "card_id" });
   const card = store.card(id.trim());
   if (!card) throw new InboxError("card_not_found", `No card ${id.trim()}.`);
-  if (projectIds && !projectIds.has(card.project_id)) {
+  const own = session !== null && card.sent?.to.kind === "agent" && card.sent.to.session === session;
+  if (projectIds && !own && !projectIds.has(card.project_id)) {
     const project = store.project(card.project_id);
     throw new InboxError("card_other_project", `Card ${card.id} is in project ${project?.name ?? card.project_id}, not this one: ${passProject(context, project, card.project_id)} to change it.`);
   }
@@ -237,7 +242,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
       : null;
     return {
       text: `${verb}:\n${cardLineText(wire, initiativeName, context.sessionName)}${hint ? `\n${hint}` : ""}${nudge ? `\n${nudge}` : ""}`,
-      structured: { card: wire, ...extra, ...(hint ? { title_hint: hint } : {}), ...(nudge ? { initiative_hint: nudge } : {}) },
+      structured: { card: agentCard(wire), ...extra, ...(hint ? { title_hint: hint } : {}), ...(nudge ? { initiative_hint: nudge } : {}) },
     };
   };
 
@@ -277,7 +282,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     return answer(replayed ? "Already made (the same idempotency_key)" : "Made a card on the person's Board; keep it current with move or say as the work moves", store.cardWire(card), { replayed }, card.title, tag_decided === true);
   }
 
-  const card = cardInScope(context, input.card_id, every ? null : projectIds);
+  const card = cardInScope(context, input.card_id, every ? null : projectIds, session);
   if (input.op === "move" && !input.column) throw new InboxError("validation_error", "column: where the card goes (move).", { field: "column" });
   if (input.op === "say" && !input.say && !input.you && !input.title && input.initiative === undefined) {
     throw new InboxError("validation_error", "say: your last word (or `you`, what the person owes; `title`; or `initiative`).", { field: "say" });
@@ -315,7 +320,7 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => store.cardWire(card));
+  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => agentCard(store.cardWire(card)));
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")

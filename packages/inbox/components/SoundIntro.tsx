@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { Icon } from '../icons';
 import { Modal } from './Updates';
+import type { TurnOnResult } from '../notify';
+import { browserName } from '../notifyStatus';
+import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 
 /**
  * What the notification line says: nothing when notifications are on (or the
@@ -20,8 +23,8 @@ export interface SoundIntroDialogProps {
   line: NotificationLine;
   playing: boolean;
   onPlay: () => void;
-  /** Allow (not allowed) or Turn on (off): the browser's own prompt when it has not decided. */
-  onTurnOnNotifications: () => void;
+  /** Allow (not allowed) or Turn on (off): the browser's own prompt when it has not decided (notify.ts `setEnabled`, settling with what came of it). */
+  onTurnOnNotifications: () => Promise<TurnOnResult | void> | void;
   onKeep: () => void;
   onTurnOff: () => void;
 }
@@ -47,6 +50,31 @@ export function SoundIntroDialog({ line, playing, onPlay, onTurnOnNotifications,
       (dialog?.querySelector('[data-sound-keep]') as HTMLElement | null);
     target?.focus();
   }, [line]);
+  // Allow / Turn on asks the browser the way the line above the list does: busy, then what came of it, never standing still.
+  const [tried, ask] = useTurnOnAsk();
+  const unanswered = tried === 'no-answer' || tried === 'unavailable' ? tried : null;
+  const turnOnLink = (label: string) => (
+    <>
+      {unanswered !== 'unavailable' && (
+        // aria-disabled, not disabled, while it asks: a disabled button drops keyboard focus to the page.
+        <button
+          type="button"
+          className="ib-lnk"
+          aria-busy={tried === 'asking' || undefined}
+          aria-disabled={tried === 'asking' || undefined}
+          onClick={() => ask(onTurnOnNotifications)}
+        >
+          {tried === 'asking' ? 'Turning on…' : label}
+        </button>
+      )}
+      {/* Under the line, which stays as it was: what came of the ask. */}
+      {unanswered && (
+        <span className="ib-nline-said" role="status">
+          {turnOnTriedText(unanswered, browserName(), window.location.host)}
+        </span>
+      )}
+    </>
+  );
 
   return (
     <Modal
@@ -69,19 +97,15 @@ export function SoundIntroDialog({ line, playing, onPlay, onTurnOnNotifications,
       </p>
       <div aria-live="polite" ref={wrap}>
         {line === 'not-allowed' && (
-          <div className="ib-nline" data-sound-nline="not-allowed" tabIndex={-1}>
+          <div className="ib-nline" data-sound-nline="not-allowed" data-sound-tried={tried ?? undefined} tabIndex={-1}>
             Notifications aren&apos;t allowed yet.
-            <button type="button" className="ib-lnk" onClick={onTurnOnNotifications}>
-              Allow
-            </button>
+            {turnOnLink('Allow')}
           </div>
         )}
         {line === 'off' && (
-          <div className="ib-nline" data-sound-nline="off" tabIndex={-1}>
+          <div className="ib-nline" data-sound-nline="off" data-sound-tried={tried ?? undefined} tabIndex={-1}>
             Notifications are off.
-            <button type="button" className="ib-lnk" onClick={onTurnOnNotifications}>
-              Turn on
-            </button>
+            {turnOnLink('Turn on')}
           </div>
         )}
         {line === 'blocked' && (

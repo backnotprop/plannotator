@@ -7,6 +7,11 @@ interface ListFrame {
 
 /** Restore semantic lists in a cloned Markdown selection before sanitization. */
 export function restoreClipboardLists(fragment: ParentNode): void {
+  const children = Array.from(fragment.childNodes);
+  if (!children.some((node) => node instanceof Element && node.hasAttribute('data-rich-list-level'))) {
+    for (const node of children) if (node instanceof Element) restoreClipboardLists(node);
+    return;
+  }
   const output = document.createDocumentFragment();
   const stack: ListFrame[] = [];
 

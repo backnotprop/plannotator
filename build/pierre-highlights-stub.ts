@@ -31,6 +31,8 @@ function unavailable(): never {
 
 export const codeToTokens = unavailable;
 export const isSupportedLanguage = unavailable;
+/** Imported by `@pierre/diffs` 1.7.2's Highlights backend (`@pierre/highlights` 0.6.0). */
+export const registerLanguages = unavailable;
 
 export class LiveTokenizer {
   constructor() {

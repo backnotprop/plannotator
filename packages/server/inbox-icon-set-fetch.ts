@@ -4,7 +4,9 @@
  * data folder on one click ("Get"), and from then on serves them like a built-in set, offline too.
  *
  * Which sets can be fetched comes from a pointer file (`PLANNOTATOR_ICON_SETS_URL`; empty or `off`: none). It is read
- * only when a window opens the picker's Sets (never at start, never in the background), and remembered for a while.
+ * only when a window opens the picker's Sets (never at start, never in the background), and remembered for a while;
+ * a failed read is reported (`unreachable`) and Try again reads it at once. The default pointer's sets are known
+ * before it is read (inbox-icon-set-known.ts), so Sets lists them from the first moment, and when it cannot be read.
  *
  *   pointer      { v: 1, sets: [{ id, name, count, manifest: "<url>" }] }
  *   manifest     { v: 1, name, count, icon: "<url with {n} or {n3}>", mirrors?: ["<url pattern>"],
@@ -30,9 +32,10 @@ import type { InboxIconSet, InboxIconSetIcon, InboxIconSetListing } from "@plann
 import { sniffImageContentType } from "@plannotator/shared/review-image";
 import { AGENT_ICON_MAX_BYTES } from "./inbox-agent-icons";
 import { trimPng } from "./inbox-icon-trim";
+import { KNOWN_DEFAULT_ICON_SETS } from "./inbox-icon-set-known";
 
 export const INBOX_ICON_SETS_DIR = "icon-sets";
-/** Where the list of fetchable sets will live once one exists (nothing is there yet). */
+/** The list of fetchable sets plannotator.ai serves (apps/marketing/public/assets/icon-sets/v1/index.json). */
 export const INBOX_ICON_SETS_POINTER_DEFAULT = "https://plannotator.ai/assets/icon-sets/v1/index.json";
 
 export const ICON_SET_CAPS = {
@@ -88,8 +91,8 @@ export function isPrivateAddress(ip: string): boolean {
   return /^f[cd]/.test(low) || /^fe[89ab]/.test(low) || /^ff/.test(low);
 }
 
-export type HostKind = "private" | "public";
-/** A host name's kind: private when any address it resolves to is (or it does not resolve). */
+export type HostKind = "private" | "public" | "unresolved";
+/** A host name's kind: private when any address it resolves to is; unresolved when the lookup fails (the link is down: refused like private, said as the network). */
 export async function classifyHost(hostname: string): Promise<HostKind> {
   const host = hostname.replace(/^\[|\]$/g, "");
   if (isIP(host)) return isPrivateAddress(host) ? "private" : "public";
@@ -98,7 +101,7 @@ export async function classifyHost(hostname: string): Promise<HostKind> {
     const found = await lookup(host, { all: true });
     return found.length === 0 || found.some((entry) => isPrivateAddress(entry.address)) ? "private" : "public";
   } catch {
-    return "private";
+    return "unresolved";
   }
 }
 
@@ -145,7 +148,11 @@ async function carefulGetBefore(raw: string, max: number, policy: FetchPolicy, s
   for (let hop = 0; hop <= ICON_SET_CAPS.redirects; hop++) {
     if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, reason: "bad_url" };
     if (url.username || url.password) return { ok: false, reason: "bad_url" };
-    if (!policy.allowPrivate && (await policy.classify(url.hostname)) === "private") return { ok: false, reason: "private" };
+    if (!policy.allowPrivate) {
+      const kind = await policy.classify(url.hostname);
+      if (kind === "private") return { ok: false, reason: "private" };
+      if (kind === "unresolved") return { ok: false, reason: "network" };
+    }
     let res: Response;
     try {
       res = await Promise.race([policy.fetch(url, { redirect: "manual", signal, headers: { accept: "*/*" } }), late]);
@@ -237,15 +244,16 @@ interface KeptSet {
 const text = (value: unknown, max: number): string | undefined => (typeof value === "string" && value.trim() && value.length <= max ? value.trim() : undefined);
 const isPattern = (value: unknown): value is string => typeof value === "string" && value.length <= 2048 && /\{n3?\}/.test(value);
 
-function readPointer(bytes: Uint8Array, builtIn: ReadonlySet<string>): PointerEntry[] {
+/** The pointer's sets; null when the body is not the list (a portal's or proxy's page, say): a failed read. */
+function readPointer(bytes: Uint8Array, builtIn: ReadonlySet<string>): PointerEntry[] | null {
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    return [];
+    return null;
   }
   const file = value as { v?: unknown; sets?: unknown } | null;
-  if (!file || file.v !== 1 || !Array.isArray(file.sets)) return [];
+  if (!file || file.v !== 1 || !Array.isArray(file.sets)) return null;
   const out: PointerEntry[] = [];
   for (const raw of file.sets.slice(0, 50)) {
     const entry = raw as Record<string, unknown> | null;
@@ -277,8 +285,10 @@ export const iconUrl = (pattern: string, n: number) => pattern.replaceAll("{n3}"
 /* ---------- the fetcher ---------- */
 
 export interface IconSetFetcher {
-  /** The kept sets, and with `remote` the pointer's too (read now, or remembered). */
-  list(remote: boolean): Promise<InboxIconSet[]>;
+  /** The kept sets, and with `remote` the pointer's too (read now, or remembered; `again`: read now even after a failure). */
+  list(remote: boolean, again?: boolean): Promise<InboxIconSet[]>;
+  /** The pointer's host when its last read failed (the window says it cannot reach it), else null. */
+  unreachable(): string | null;
   /** A kept set's icons and which are here. */
   listing(id: string): InboxIconSetListing | null;
   /** One kept icon's bytes and type. */
@@ -310,6 +320,8 @@ export function createIconSetFetcher(options: {
   let reading: Promise<void> | null = null;
   const runs = new Map<string, Promise<void>>();
   const failed = new Set<string>();
+  /** Failed downloads the link was why (the window says to check the connection only then). */
+  const linkDown = new Set<string>();
 
   const setDir = (id: string) => join(dir, id);
   const keptOf = (id: string): KeptSet | null => {
@@ -338,8 +350,9 @@ export function createIconSetFetcher(options: {
   const stateOf = (id: string, kept: KeptSet | null): NonNullable<InboxIconSet["get"]> => {
     const have = kept ? haveOf(id).size : 0;
     if (runs.has(id)) return { state: "getting", have };
-    if (!kept) return { state: failed.has(id) ? "failed" : "none", have: 0 };
-    if (existsSync(join(setDir(id), ".getting")) || failed.has(id)) return { state: "failed", have };
+    const link = linkDown.has(id) ? { unreachable: true as const } : {};
+    if (!kept) return failed.has(id) ? { state: "failed", have: 0, ...link } : { state: "none", have: 0 };
+    if (existsSync(join(setDir(id), ".getting")) || failed.has(id)) return { state: "failed", have, ...link };
     return { state: "done", have };
   };
   const summary = (id: string, kept: KeptSet | null, entry?: PointerEntry): InboxIconSet => ({
@@ -363,9 +376,9 @@ export function createIconSetFetcher(options: {
     }
   };
 
-  const readOffered = async (): Promise<void> => {
+  const readOffered = async (again = false): Promise<void> => {
     if (!pointer) return;
-    if (offered && now() - offered.at < (offered.ok ? POINTER_FRESH_MS : POINTER_MISSING_MS)) return;
+    if (offered && !(again && !offered.ok) && now() - offered.at < (offered.ok ? POINTER_FRESH_MS : POINTER_MISSING_MS)) return;
     if (reading) return reading;
     reading = (async () => {
       let host: URL | null = null;
@@ -376,13 +389,16 @@ export function createIconSetFetcher(options: {
       }
       const own = host ? (await classify(host.hostname)) === "private" : false;
       const got = host ? await carefulGet(pointer, ICON_SET_CAPS.pointerBytes, { fetch: doFetch, classify, allowPrivate: own }) : null;
-      offered = got?.ok ? { sets: readPointer(got.bytes, builtIn), at: now(), ok: true, private: own } : { sets: offered?.sets ?? [], at: now(), ok: false, private: own };
+      const sets = got?.ok ? readPointer(got.bytes, builtIn) : null;
+      offered = sets ? { sets, at: now(), ok: true, private: own } : { sets: offered?.sets ?? [], at: now(), ok: false, private: own };
     })().finally(() => {
       reading = null;
     });
     return reading;
   };
   const policy = (local = offered?.private ?? false): FetchPolicy => ({ fetch: doFetch, classify, allowPrivate: local });
+  /** The sets on offer: the pointer's as read, else (unread, or never read) the default pointer's known ones. */
+  const offeredSets = (): readonly PointerEntry[] => (offered && (offered.ok || offered.sets.length) ? offered.sets : pointer === INBOX_ICON_SETS_POINTER_DEFAULT ? KNOWN_DEFAULT_ICON_SETS.filter((set) => !builtIn.has(set.id)) : []);
 
   const writeAtomic = (file: string, bytes: Uint8Array | string) => {
     const temp = `${file}.${process.pid}.tmp`;
@@ -391,11 +407,11 @@ export function createIconSetFetcher(options: {
   };
 
   /** The set's manifest, read and kept (names resolved) the first time; later runs use the kept copy. */
-  const keepManifest = async (entry: PointerEntry): Promise<KeptSet | null> => {
+  const keepManifest = async (entry: PointerEntry): Promise<KeptSet | "unreachable" | null> => {
     const already = keptOf(entry.id);
     if (already) return already;
     const got = await carefulGet(entry.manifest, ICON_SET_CAPS.manifestBytes, policy());
-    if (!got.ok) return null;
+    if (!got.ok) return got.reason === "network" ? "unreachable" : null;
     let raw: Record<string, unknown>;
     try {
       raw = JSON.parse(new TextDecoder().decode(got.bytes)) as Record<string, unknown>;
@@ -449,8 +465,8 @@ export function createIconSetFetcher(options: {
     return kept;
   };
 
-  /** Every icon not yet here, a few at a time; each one sniffed, capped and written whole. */
-  const fetchIcons = async (kept: KeptSet): Promise<boolean> => {
+  /** Every icon not yet here, a few at a time; each one sniffed, capped and written whole. Whether all are here, or the link was why not. */
+  const fetchIcons = async (kept: KeptSet): Promise<boolean | "unreachable"> => {
     const folder = setDir(kept.id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(join(folder, ".getting"), "", { mode: 0o600 });
@@ -506,7 +522,7 @@ export function createIconSetFetcher(options: {
     };
     await Promise.all(Array.from({ length: Math.min(ICON_SET_CAPS.together, todo.length) }, worker));
     if (complete && !over) rmSync(join(folder, ".getting"), { force: true });
-    return complete && !over;
+    return down ? "unreachable" : complete && !over;
   };
 
   const run = (entry: PointerEntry | null, id: string): Promise<void> => {
@@ -514,12 +530,16 @@ export function createIconSetFetcher(options: {
     if (running) return running;
     const task = (async () => {
       failed.delete(id);
+      linkDown.delete(id);
       const kept = keptOf(id) ?? (entry ? await keepManifest(entry) : null);
-      if (!kept) {
+      if (!kept || kept === "unreachable") {
         failed.add(id);
+        if (kept) linkDown.add(id);
         return;
       }
-      if (!(await fetchIcons(kept))) failed.add(id);
+      const got = await fetchIcons(kept);
+      if (got !== true) failed.add(id);
+      if (got === "unreachable") linkDown.add(id);
     })()
       .catch(() => {
         failed.add(id);
@@ -532,11 +552,19 @@ export function createIconSetFetcher(options: {
   };
 
   return {
-    async list(remote) {
-      if (remote) await readOffered();
+    unreachable() {
+      if (!pointer || offered?.ok !== false) return null;
+      try {
+        return new URL(pointer).hostname;
+      } catch {
+        return null;
+      }
+    },
+    async list(remote, again = false) {
+      if (remote) await readOffered(again);
       const out: InboxIconSet[] = [];
       const seen = new Set<string>();
-      for (const entry of offered?.sets ?? []) {
+      for (const entry of offeredSets()) {
         seen.add(entry.id);
         out.push(summary(entry.id, keptOf(entry.id), entry));
       }
@@ -567,8 +595,9 @@ export function createIconSetFetcher(options: {
     async get(id) {
       if (!SET_ID.test(id) || builtIn.has(id)) return null;
       const kept = keptOf(id);
-      if (!kept) await readOffered();
-      const entry = offered?.sets.find((set) => set.id === id) ?? null;
+      // A press: the pointer is read again when the last read failed.
+      if (!kept) await readOffered(true);
+      const entry = offeredSets().find((set) => set.id === id) ?? null;
       if (!kept && !entry) return null;
       void run(entry, id);
       return summary(id, keptOf(id), entry ?? undefined);

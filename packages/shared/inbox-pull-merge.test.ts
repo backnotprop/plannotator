@@ -4,7 +4,7 @@
  * the head the person saw and uses the repository's own method. A scripted runner stands in for gh / glab.
  */
 import { describe, expect, test } from "bun:test";
-import { githubMergeMethodOf, githubMergeStateOf, gitlabMergeStateOf, mergePull, pullMergeVerdict, type PullMergeTarget } from "./inbox-pull-merge";
+import { approveHeadNow, githubMergeMethodOf, githubMergeStateOf, gitlabMergeStateOf, mergePull, pullMergeVerdict, type PullMergeTarget } from "./inbox-pull-merge";
 import type { RefCli, RefRunner } from "./ref-cards";
 
 const HEAD = "a".repeat(40);
@@ -121,5 +121,24 @@ describe("mergePull", () => {
     expect(await mergePull(f.run, GL, HEAD)).toEqual({ ok: true, method: null, sha: HEAD });
     expect(f.puts()[0]!.cli).toBe("glab");
     expect(f.puts()[0]!.args.slice(-2)).toEqual(["-f", `sha=${HEAD}`]);
+  });
+});
+
+describe("approveHeadNow (Approve's guard: Merge's check)", () => {
+  test("approves only at the head the forge names now; an older commit, a push since, a closed PR or an unread forge are refused", async () => {
+    const at = (head: string, over: Record<string, unknown> = {}) => forge({ "repos/northwind/ledger/pulls/412": { stdout: ghPull({ head: { sha: head }, ...over }) } });
+    const now = at(HEAD);
+    expect(await approveHeadNow(now.run, GH, HEAD.toUpperCase())).toEqual({ ok: true });
+    // Asked of the forge itself, the PR's own read, never a write.
+    expect(now.calls.map((c) => c.args)).toEqual([["api", "--hostname", "github.com", "repos/northwind/ledger/pulls/412"]]);
+    // Any mergeable state: approving is not merging.
+    expect(await approveHeadNow(at(HEAD, { mergeable: false, mergeable_state: "blocked", draft: true }).run, GH, HEAD)).toEqual({ ok: true });
+    expect(await approveHeadNow(at(OTHER).run, GH, HEAD)).toEqual({ ok: false, code: "pull_moved", message: "This pull request has new commits since you read it." });
+    expect(await approveHeadNow(at(HEAD, { state: "closed" }).run, GH, HEAD)).toMatchObject({ ok: false, code: "pull_closed" });
+    expect(await approveHeadNow(forge({}).run, GH, HEAD)).toMatchObject({ ok: false, code: "pull_head_unknown" });
+    expect(await approveHeadNow(forge({ "repos/northwind/ledger/pulls/412": { stdout: ghPull({ head: {} }) } }).run, GH, HEAD)).toMatchObject({ ok: false, code: "pull_head_unknown" });
+    const mr = `projects/${encodeURIComponent("northwind/group/web")}/merge_requests/61`;
+    expect(await approveHeadNow(forge({ [mr]: { stdout: glMr() } }).run, GL, HEAD)).toEqual({ ok: true });
+    expect(await approveHeadNow(forge({ [mr]: { stdout: glMr({ sha: OTHER }) } }).run, GL, HEAD)).toMatchObject({ ok: false, code: "pull_moved" });
   });
 });

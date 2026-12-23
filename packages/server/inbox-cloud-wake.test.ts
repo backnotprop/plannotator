@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxCloudAgentView } from "@plannotator/core/inbox-cloud";
 import type { InboxThread } from "@plannotator/core/inbox-types";
+import { coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { cloudAgentsPath } from "./inbox-cloud-agents";
 
@@ -131,6 +132,83 @@ describe("the cloud wake", () => {
     await until(async () => (await w.wakeOf(sent.thread_id, later))?.state === "started");
   });
 
+  test("Devin pairs as its own kind, and a message wakes its automation with the secret in X-Webhook-Secret and a JSON body", async () => {
+    const hook = stubRoutine();
+    const w = await world({ gapMs: 50 });
+    const agent = await w.pair(hook.url, "devin", "Devin fixer");
+    const to = (await w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string; host: string; label?: string }[] }[];
+    expect(to.flatMap((group) => group.sessions)).toContainEqual(expect.objectContaining({ session: agent.session, host: "cloud-devin", label: "Devin fixer" }));
+
+    const sent = await w.send(agent.session, "Fix the flaky login test.");
+    await until(() => hook.seen.length === 1);
+    expect(hook.seen[0]!.headers["x-webhook-secret"]).toBe(KEY);
+    expect(hook.seen[0]!.headers.authorization).toBeUndefined();
+    expect(hook.seen[0]!.headers["content-type"]).toBe("application/json");
+    expect(Object.keys(hook.seen[0]!.body)).toEqual(["text", "source", "agent", "thread", "still_open", "messages"]);
+    expect(hook.seen[0]!.body.thread).toMatchObject({ id: sent.thread_id });
+    await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
+  });
+
+  test("a Capy wake retried after a 5xx carries the same clientKey, so Capy keeps one; the next wake has its own", async () => {
+    const hook = stubRoutine();
+    hook.replies.push({ status: 503 });
+    const w = await world({ gapMs: 50, retryMs: 100 });
+    const agent = await w.pair(hook.url, "capy", "Capy fixer");
+    const sent = await w.send(agent.session, "Fix the flaky login test.");
+    await until(() => hook.seen.length === 2);
+    await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
+    expect(hook.seen[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
+    const [first, retried] = hook.seen.map((seen) => seen.body.clientKey);
+    expect(Object.keys(hook.seen[0]!.body)).toEqual(["text", "delivery", "clientKey"]);
+    expect(hook.seen[0]!.body.delivery).toBe("queue");
+    expect(typeof first).toBe("string");
+    expect(retried).toBe(first);
+    await w.reply(sent.message.id, "Also check signup.", "r1");
+    await until(() => hook.seen.length === 3);
+    expect(typeof hook.seen[2]!.body.clientKey).toBe("string");
+    expect(hook.seen[2]!.body.clientKey).not.toBe(first);
+  });
+
+  test("Manus pairs as its own kind; its wake names the task in the body and sends the key as x-manus-api-key", async () => {
+    const hook = stubRoutine();
+    const w = await world({ gapMs: 50 });
+    const agent = await w.pair(`${hook.url}?task_id=TaskAbc123`, "manus", "Manus helper");
+    const to = (await w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string; host: string; label?: string }[] }[];
+    expect(to.flatMap((group) => group.sessions)).toContainEqual(expect.objectContaining({ session: agent.session, host: "cloud-manus", label: "Manus helper" }));
+    const sent = await w.send(agent.session, "Summarise the open questions.");
+    await until(() => hook.seen.length === 1);
+    expect(hook.seen[0]!.headers["x-manus-api-key"]).toBe(KEY);
+    expect(hook.seen[0]!.headers.authorization).toBeUndefined();
+    expect(hook.seen[0]!.body).toEqual({ task_id: "TaskAbc123", message: { content: expect.stringContaining("Summarise the open questions.") }, delivery_mode: "queue" });
+    await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
+  });
+
+  test("Capy's thread id and Manus's task id: an id is kept as its API address, anything else is refused on the id field", async () => {
+    const w = await world();
+    const paired = async (preset: string, name: string) => (await w.call("/api/inbox/cloud-agents", { name, preset })).json.agent as InboxCloudAgentView;
+    const capy = await paired("capy", "Capy fixer");
+    const manus = await paired("manus", "Manus helper");
+    for (const [session, bad, words] of [
+      [capy.session, "thr 1/../x", "Paste the thread id."],
+      [manus.session, "https://api.manus.ai/v2/task.sendMessage", "Paste the task id."],
+      [manus.session, "task id?", "Paste the task id."],
+      [capy.session, "https://capy.example/api/v1/threads/thr_1/message", "Paste the thread id."],
+      [capy.session, "https://api.capy.ai/api/v1/threads/thr_1/message/../../x", "Paste the thread id."],
+      [manus.session, "https://manus.example/v2/task.sendMessage?task_id=TaskAbc123", "Paste the task id."],
+      [manus.session, "https://api.manus.ai/v2/task.sendMessage?task_id=TaskAbc123&x=1", "Paste the task id."],
+    ] as const) {
+      const refused = await w.call(`/api/inbox/cloud-agents/${session}/wake`, { url: bad, key: KEY });
+      expect(refused.status).toBe(422);
+      expect(refused.json).toMatchObject({ code: "validation_error", field: "url", error: words });
+    }
+    expect((await w.call(`/api/inbox/cloud-agents/${capy.session}/wake`, { url: "https://api.capy.ai/api/v1/threads/thr_09/message", key: KEY })).status).toBe(200);
+    expect((await w.call(`/api/inbox/cloud-agents/${capy.session}/wake`, { url: " thr_01ABC ", key: KEY })).status).toBe(200);
+    expect((await w.call(`/api/inbox/cloud-agents/${manus.session}/wake`, { url: "TaskAbc123", key: KEY })).status).toBe(200);
+    const list = (JSON.parse(readFileSync(cloudAgentsPath(w.dataDir), "utf8")) as { agents: { session: string; url: string }[] }).agents;
+    expect(list.find((agent) => agent.session === capy.session)?.url).toBe("https://api.capy.ai/api/v1/threads/thr_01ABC/message");
+    expect(list.find((agent) => agent.session === manus.session)?.url).toBe("https://api.manus.ai/v2/task.sendMessage?task_id=TaskAbc123");
+  });
+
   test("replies inside the minute are held and go together in one wake (Grok Bot: a JSON body)", async () => {
     const hook = stubRoutine();
     const w = await world({ gapMs: 600 });
@@ -149,6 +227,39 @@ describe("the cloud wake", () => {
     await until(async () => (await w.wakeOf(sent.thread_id, a))?.state === "started" && (await w.wakeOf(sent.thread_id, b))?.state === "started");
     await Bun.sleep(700);
     expect(hook.seen).toHaveLength(2);
+  });
+
+  test("a coordinator's tell wakes it as the coordinator's words, with the approved notice, never as the person's", async () => {
+    const hook = stubRoutine();
+    const w = await world({ gapMs: 50 });
+    const agent = await w.pair(hook.url);
+    const sent = await w.send(agent.session, "Fix the flaky login test.");
+    await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
+    await Bun.sleep(80);
+    const note = w.server.store.tellAsCoordinator(sent.thread_id, { body: "Rebase on main and rerun the checks.", to: { host: "cloud-claude", session: agent.session }, coordinator_note: { coordinator: "crd_1", name: "Release week", host: "claude-code", kind: "tell" } })!;
+    await w.server.cloudWake.sweep();
+    await until(() => hook.seen.length === 2);
+    const text = hook.seen[1]!.body.text as string;
+    expect(text.split("\n")[0]).toBe("Plannotator Inbox: the person's coordinator wrote to you (Nightly fixer).");
+    expect(text).not.toContain("the person wrote to you");
+    expect(text).toContain(["The coordinator's message:", "", coordinatorTellNotice("Claude Code"), "", "Rebase on main and rerun the checks."].join("\n"));
+    await until(async () => (await w.wakeOf(sent.thread_id, note.id))?.state === "started");
+  });
+
+  test("a coordinator's new thread to a paired cloud agent (send) wakes it as the coordinator's words, with the tell notice", async () => {
+    const hook = stubRoutine();
+    const w = await world({ gapMs: 50 });
+    const agent = await w.pair(hook.url);
+    const first = await w.send(agent.session, "Hello.");
+    await until(async () => (await w.wakeOf(first.thread_id, first.message.id))?.state === "started");
+    const project_id = w.server.store.message(first.message.id)!.project_id;
+    const { message } = w.server.store.startPersonThread({ project_id, body: "Draft the changelog for this week's merged PRs.", to: { host: "cloud-claude", session: agent.session }, idempotency_key: "coordinator-send-1", thread_name: "Weekly changelog", coordinator_note: { coordinator: "crd_1", name: "Release week", host: "claude-code", kind: "send" } });
+    await w.server.cloudWake.sweep();
+    await until(() => hook.seen.length === 2);
+    const text = hook.seen[1]!.body.text as string;
+    expect(text.split("\n")[0]).toBe("Plannotator Inbox: the person's coordinator wrote to you (Nightly fixer).");
+    expect(text).toContain(["The coordinator's message:", "", coordinatorTellNotice("Claude Code"), "", "Draft the changelog for this week's merged PRs."].join("\n"));
+    await until(async () => (await w.wakeOf(message.thread_id, message.id))?.state === "started");
   });
 
   test("no answer in time is uncertain and never sent again, after a restart of the sweep too", async () => {

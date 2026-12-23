@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import type { SidebarProps } from './components/Sidebar';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
@@ -115,7 +116,7 @@ test.skipIf(!hasDom)('the first press goes A to Z, then one button goes between 
   expect(stored.get(PROJECTS_SORT_COOKIE)).toBe('name');
   const az = toggle()!.getAttribute('aria-label');
   expect(az).not.toBe(first);
-  expect(document.activeElement).toBe(toggle());
+  expectFocusOn(toggle(), 'the sort toggle');
 
   press();
   expect(names()).toEqual(['billing-svc', 'Atlas', 'zephyr']);
@@ -150,7 +151,7 @@ test.skipIf(!hasDom)('the toggle going while it holds focus hands focus to the P
   act(() => toggle()!.focus());
   draw({ projects: [PROJECTS[0]!] as never });
   expect(toggle()).toBeNull();
-  expect(document.activeElement).toBe(host!.querySelector('[data-sidebar-section="projects"]'));
+  expectFocusOn(host!.querySelector('[data-sidebar-section="projects"]'), 'the Projects header');
 });
 
 test.skipIf(!hasDom)('the toggle going without focus leaves focus where it is', () => {
@@ -158,7 +159,7 @@ test.skipIf(!hasDom)('the toggle going without focus leaves focus where it is', 
   const inbox = host!.querySelector<HTMLElement>('.ib-nav-inbox')!;
   act(() => inbox.focus());
   draw({ projects: [PROJECTS[0]!] as never });
-  expect(document.activeElement).toBe(inbox);
+  expectFocusOn(inbox, 'the Inbox nav item');
 });
 
 test.skipIf(!hasDom)('the choice survives a remount, and a press says the new order and never closes the section', () => {

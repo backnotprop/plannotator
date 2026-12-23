@@ -4,8 +4,7 @@
  * A window with room for two panes shows a file one of two ways: "Side by
  * side" (the file beside the thread, its comments at its edge) or "Full
  * screen" (the file fills the window under one floating toolbar). The view
- * the person last picked with a button (the pane header's "Side by side |
- * Full screen" switch, or full screen's "Side by side") is remembered and
+ * the person last picked via Full screen or More is remembered and
  * applies to every file kind. Until they pick, today's rule holds: an HTML
  * page and an image shown in a message's text open full screen, everything
  * else side by side.

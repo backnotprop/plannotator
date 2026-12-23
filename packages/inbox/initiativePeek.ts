@@ -18,6 +18,7 @@ import {
   type InboxCardWire,
   type InboxListRow,
 } from '@plannotator/core/inbox-types';
+import type { TaggedThreads } from '@plannotator/ui/components/inbox-thread/reply';
 
 /** Cards listed before "+N more". */
 export const PEEK_ITEMS = 5;
@@ -65,13 +66,8 @@ export function threadOf(row: InboxListRow): PeekThread {
   };
 }
 
-/** The cards read's tagged threads for one initiative (`initiative_threads`). */
-export interface TaggedThreads {
-  /** The latest-tagged threads no card of it links, newest first: the few the preview may list. */
-  threads: readonly string[];
-  /** How many threads tag it that no card of it links, in all. */
-  total: number;
-}
+/** The cards read's tagged threads for one initiative (`initiative_threads`): with the hashtags, in ui. */
+export type { TaggedThreads };
 
 export function initiativePeekModel(
   initiativeId: string,

@@ -13,7 +13,9 @@ const jsonVersionPaths = [
   "apps/openclaw-plugin/package.json",
   "apps/pi-extension/package.json",
   "apps/hook/.claude-plugin/plugin.json",
+  "apps/hook-run/.claude-plugin/plugin.json",
   "apps/copilot/plugin.json",
+  "apps/zcode/.zcode-plugin/plugin.json",
   "packages/server/package.json",
 ] as const;
 

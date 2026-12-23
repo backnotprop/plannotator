@@ -98,6 +98,19 @@ describe("plannotator update (seams)", () => {
     expect(err).toContain("HTTP 429");
   });
 
+  test("a release check refused on a certificate shows the NODE_EXTRA_CA_CERTS way out, not on Windows (#2701)", async () => {
+    const refused = async (): Promise<FetchReleaseResult> => ({ ok: false, error: "self signed certificate in certificate chain" });
+    expect(await run([], { fetchReleasePage: refused, fetchRelease: refused })).toBe(1);
+    expect(err).toContain("NODE_EXTRA_CA_CERTS=/path/to/its-root.pem plannotator update");
+    err = "";
+    expect(await run([], { platform: "win32", fetchReleasePage: refused, fetchRelease: refused })).toBe(1);
+    expect(err).toContain("self signed certificate in certificate chain");
+    expect(err).not.toContain("NODE_EXTRA_CA_CERTS");
+    err = "";
+    expect(await run([], { fetchReleasePage: refused, fetchRelease: async () => ({ ok: false, error: "HTTP 429" }) })).toBe(1);
+    expect(err).not.toContain("NODE_EXTRA_CA_CERTS");
+  });
+
   test("a failed install says so, with the log and the install command (exit 1)", async () => {
     expect(await run([], { runInstaller: async () => 5 })).toBe(1);
     expect(err).toContain("exited with code 5");

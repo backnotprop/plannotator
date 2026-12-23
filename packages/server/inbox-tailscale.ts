@@ -73,6 +73,7 @@ import {
   describeTailscaleFailure,
   parseTailscaleSelfAddresses,
   parseTailscaleSelfIdentity,
+  parseTailscaleStatusDnsName,
   runTailscale,
   serveStatusProxy,
   serveStatusRoutes,
@@ -114,6 +115,12 @@ export const INBOX_TAILSCALE_REPUBLISH = {
   waitMs: [30_000, 60_000, 120_000, 240_000, 300_000] as readonly number[],
   stuckMs: 30 * 60_000,
 };
+
+/**
+ * How long one look at Tailscale vouches for the tailnet address in agents' links (`url()`): a link asked for after
+ * that starts one `tailscale status --json` in the background and is answered from the last look. Tests set 0.
+ */
+export const INBOX_TAILNET_LINK_CHECK = { ttlMs: 15_000 };
 
 /** The retry's clock: tests pass their own. The default never keeps the process alive. */
 export interface InboxTailscaleTimers {
@@ -592,6 +599,9 @@ export function createInboxTailscale(context: InboxTailscaleContext) {
       httpsPort = port;
       state.url = `${url}/`;
       state.error = null;
+      // The publish just read Tailscale running: the links' look starts from it.
+      linkDown = false;
+      linkCheckedAt = Date.now();
       save({ url: state.url, error: null, https_port: port, proxy_port: proxyPort });
       guardProcess(true);
       return true;
@@ -931,6 +941,43 @@ export function createInboxTailscale(context: InboxTailscaleContext) {
       ),
     );
 
+  // ── The tailnet address in agents' links (inbox-agent-links.ts) ──
+  // A cached look, never awaited by a caller: Tailscale stopped or signed out mid-run sends links back to localhost
+  // at once after the look, and a MagicDNS rename moves them (and the name the listener answers) to the new name.
+  let linkCheckedAt = 0;
+  let linkChecking = false;
+  let linkDown = false;
+  const lookForLinks = async () => {
+    linkChecking = true;
+    try {
+      let status: TailscaleRunResult | null;
+      try {
+        status = await runAsync(["status", "--json"], TAILSCALE_CLI_TIMEOUT_MS);
+      } catch {
+        status = null;
+      }
+      if (!state.url || httpsPort === null) return;
+      const running = !!status && !status.error && status.status === 0 && parseTailscaleBackend(status.stdout).state === "running";
+      linkDown = !running;
+      const name = running ? parseTailscaleStatusDnsName(status!.stdout)?.toLowerCase() : undefined;
+      if (name && servedHostname && name !== servedHostname) {
+        servedHostname = name;
+        state.url = `https://${name}:${httpsPort}/`;
+        const kept = record();
+        if (kept) save({ ...kept, url: state.url });
+        context.onRepublished?.();
+      }
+    } finally {
+      linkCheckedAt = Date.now();
+      linkChecking = false;
+    }
+  };
+  const linkUrl = (): string | null => {
+    if (!state.url) return null;
+    if (!linkChecking && Date.now() - linkCheckedAt >= INBOX_TAILNET_LINK_CHECK.ttlMs) void lookForLinks();
+    return linkDown ? null : state.url;
+  };
+
   return {
     start,
     stop,
@@ -943,6 +990,8 @@ export function createInboxTailscale(context: InboxTailscaleContext) {
     enableForRun,
     noteServedRequest,
     state: snapshot,
+    /** The tailnet address for agents' links while the publication works and the last look found Tailscale running, else null; never blocks. */
+    url: linkUrl,
     /** Published only because this run was started (or asked) with `--tailscale`: a restart must pass it on. */
     runOnly: () => runFlag && resolve().source === "flag",
     /** A retry is waiting to look again (tests). */

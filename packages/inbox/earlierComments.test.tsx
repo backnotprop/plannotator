@@ -142,9 +142,9 @@ const click = async (el: HTMLElement) => {
   await act(async () => el.click());
   await settle();
 };
-/** Full screen and a phone keep the column closed until the comment button opens it. */
+/** All layouts keep the column closed until the comment button opens it. */
 const openColumn = async () => {
-  const comments = host!.querySelector<HTMLButtonElement>('[data-full-view-comments]');
+  const comments = host!.querySelector<HTMLButtonElement>('[data-full-view-comments], [data-annotations-sheet]');
   if (comments?.getAttribute('aria-expanded') === 'false') await click(comments);
 };
 
@@ -169,7 +169,7 @@ describe('the comments button', () => {
     expect(button().getAttribute('aria-label')).toBe('Comments, 0');
   });
 
-  test.skipIf(!hasDom)('phone: a muted "3" with no current comments, otherwise today\'s number alone', async () => {
+  test.skipIf(!hasDom)('phone: a muted "3" with no current comments, otherwise the combined count with a spoken breakdown', async () => {
     const three = [EARLIER, { ...EARLIER, id: 'b' }, { ...EARLIER, id: 'c' }];
     await render(<Pane phone earlier={three} />);
     expect(reads()).toBe('3');
@@ -178,7 +178,8 @@ describe('the comments button', () => {
     host?.remove();
 
     await render(<Pane phone records={[draft('d1'), draft('d2')]} earlier={three} />);
-    expect(reads()).toBe('2');
+    expect(reads()).toBe('5');
+    expect(button().getAttribute('aria-label')).toBe('Comments, 2, 3 earlier');
     expect(muted(button())).toEqual([]);
   });
 });
@@ -240,6 +241,9 @@ describe('nothing reads as gone', () => {
     expect(column().querySelector('[data-strip-chip]') === null).toBe(true);
     expect(text).toContain('Write the reply');
     expect(row().textContent).toBe('Earlier1');
+    // Its chevron comes after the words, never left of them.
+    expect(row().querySelectorAll('svg').length).toBe(1);
+    expect(row().lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   });
 
   test.skipIf(!hasDom)('side by side the column is called Comments, with no empty message', async () => {
@@ -267,6 +271,11 @@ test.skipIf(!hasDom)('a file with no earlier comments is exactly today\'s: no se
   expect(column().querySelector('.ib-sheet-h')!.textContent).toContain('0');
   expect(column().textContent).toContain('No annotations yet');
   expect(column().querySelector('[data-strip-chip]')!.textContent).toContain('0 annotations');
+});
+
+test.skipIf(!hasDom)('on a phone, the sheet\'s count under All files is every file\'s comments, as the panel lists them', async () => {
+  await render(<Pane phone records={[draft('d1'), draft('d2', other)]} earlier={[]} />);
+  expect(column().querySelector('.ib-sheet-h')!.textContent).toBe('Comments2');
 });
 
 test.skipIf(!hasDom)('the drawer is not forced: earlier comments leave it as it was remembered, closed', async () => {
@@ -326,6 +335,7 @@ test.skipIf(!hasDom)('the list opening on its own moves nothing; only a press on
   };
   try {
     await render(<Pane full={false} />);
+    await openColumn();
     expect(scrolled.filter(Boolean)).toEqual([]);
     await click(row());
     await click(row());

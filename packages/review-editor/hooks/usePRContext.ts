@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import type { PRContext } from '@plannotator/shared/pr-types';
 import type { PRMetadata } from '@plannotator/shared/pr-types';
 import type { PRContextStreamEvent } from '@plannotator/shared/pr-context-live';
+import { SharedEventSource } from '@plannotator/ui/utils/sharedEventSource';
 
 const STREAM_URL = '/api/pr-context/stream';
 const SNAPSHOT_URL = '/api/pr-context';
@@ -69,7 +70,7 @@ export function usePRContext(prMetadata: PRMetadata | null) {
 
     const requestUrl = prUrl;
     let cancelled = false;
-    let source: EventSource | null = null;
+    let source: SharedEventSource | null = null;
 
     const clearPolling = () => {
       if (pollTimerRef.current) {
@@ -125,7 +126,7 @@ export function usePRContext(prMetadata: PRMetadata | null) {
       };
     }
 
-    source = new EventSource(STREAM_URL);
+    source = new SharedEventSource(STREAM_URL);
     source.onmessage = (event) => {
       try {
         const raw: unknown = JSON.parse(event.data);

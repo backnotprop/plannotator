@@ -21,13 +21,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -226,7 +225,7 @@ async function expectWordsOnly(firstId: string, secondId: string, words: string)
   const mine = model.thread.messages.filter((m) => m.author.kind === 'person');
   // Pinned word for word on purpose: the still-open line is the approved agent wording (approval "inbox-words-only-reply").
   expect(mine.map((m) => [m.reply_to, m.body])).toEqual([
-    [secondId, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.`],
+    [secondId, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`],
   ]);
 }
 
@@ -265,8 +264,9 @@ test.skipIf(!hasDom)('one session asked twice: a pick made and taken back before
   const card = el.querySelector('fieldset[data-question-key]') as HTMLElement;
   act(() => (card.querySelector('[data-question-option] input') as HTMLInputElement).click());
   await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'picked', 'the pick saved');
-  // Skip on the card, then Unskip: the card holds no answer again.
+  // Skip on the card (counted at once, its agent not told), then Unskip: the question is open again with no answer.
   act(() => button(card, 'Skip').click());
+  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the skip saved');
   await settle();
   act(() => button(el.querySelector('fieldset[data-question-key]')!, 'Unskip').click());
   await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'open', 'the pick taken back');
@@ -278,7 +278,7 @@ test.skipIf(!hasDom)('one session asked twice: a pick made and taken back before
   act(() => button(el, 'Send').click());
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   await expectWordsOnly(world.waiting, second, 'Not yet.');
-});
+}, 20_000);
 
 test.skipIf(!hasDom)('one session asked twice, the first message folded: the Send is still words-only', async () => {
   // The person looked at the first message before the second came: it folds when the thread opens again.

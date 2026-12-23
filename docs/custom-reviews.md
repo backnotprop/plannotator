@@ -14,7 +14,8 @@ You already keep skills in your global folders (`~/.claude/skills`,
 { "version": 1, "enabled": ["security-review", "api-contracts"] }
 ```
 
-The names are the skill folder names. Run a code review, pick the skill, run it.
+The names are the skill folder names, or `plugin:skill` for a skill that came
+with a plugin (see below). Run a code review, pick the skill, run it.
 Findings come back the way they do today.
 
 No `review-skills.json`? You get the default review, unchanged.
@@ -33,12 +34,50 @@ demand from where they already live.
 
 ## What counts as a skill
 
-The name is the folder name. The instructions are the `SKILL.md` body with the
-leading frontmatter block stripped off. Plannotator does not read the
-frontmatter: no `name`, no `description`, no YAML.
+A skill in one of your global folders is named by its folder name. So is a
+skill Claude Code synced from claude.ai (`~/.claude/skills/synced/<account>/`).
 
-Global skills only. A skill checked into a repo is ignored. (A pull request from
-a fork could otherwise drop instructions straight into your reviewer.)
+Skills from plugins you installed and enabled for your user are listed too.
+A Claude Code or Codex plugin's skill, or a Qwen Code extension's, is named
+`plugin:skill`, for example `github:pr-comments`. A Gemini CLI extension's
+skill, and a skill in a folder your OpenCode config lists, keep their folder
+name. A plugin you turned off, or installed for one project, is not listed.
+
+The instructions are the `SKILL.md` body with the leading frontmatter block
+stripped off. Plannotator does not read the frontmatter: no `name`, no
+`description`, no YAML.
+
+## Skills checked into the repo
+
+When you review your own changes (uncommitted work, a local branch, another
+worktree), the skills in the working tree under review are listed too:
+`.claude/skills/` and `.agents/skills/` at the top of the repo. They are named
+by their folder name and labelled `repo` in the picker. Enable one from the
+picker; it is enabled for that repo only, in every worktree of the same clone.
+Another repo with a skill of the same name starts with it off. The picker
+records it under the clone's folder in `review-skills.json`:
+
+```json
+{
+  "version": 1,
+  "enabled": ["security-review"],
+  "repos": { "/Users/you/code/shop": ["pr-review"] }
+}
+```
+
+If one of your own skills has the same name, both are listed, each saying
+where it comes from, and you enable each on its own. In the review dropdown
+each skill carries the same tag as in the picker: `repo` for the repo's, the
+harness folder (`claude`, `codex`, ...) for yours.
+
+An older Plannotator does not know `repos`: if it enables a skill, it writes the
+file again without it, and the repo skills you enabled are off until you enable
+them again. This happens when two installs of different versions share one data
+folder, for example a CLI and a Pi extension.
+
+A pull request lists none of the repo's skills, so a pull request cannot change
+the instructions it is reviewed with. Neither does a plugin installed for one
+project.
 
 ## Coming from JSON profiles
 

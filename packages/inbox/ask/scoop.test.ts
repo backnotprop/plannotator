@@ -5,7 +5,7 @@
  * button's hit area reaching past the pocket into the pane, where Send and the bin are.
  */
 import { expect, test } from 'bun:test';
-import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R, isRingShadow, parseBoxShadows, scoopFits, scoopMask, sideCornerHitPath } from './scoop';
+import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R, isRingShadow, parseBoxShadows, scoopCornerPath, scoopFits, scoopMask, sideCornerHitPath } from './scoop';
 
 test("the panes' shadow tokens, light and dark, read into a hairline, the soft shadows and the inset highlight", () => {
   // As the browser resolves --ib-pane-shadow (inbox.css), variables substituted, color-mix kept.
@@ -31,15 +31,26 @@ test("the panes' shadow tokens, light and dark, read into a hairline, the soft s
   expect(parseBoxShadows('none')).toEqual([]);
 });
 
-test('the 28 px circle cuts a notch in a pane 8 px from the window corner, and none in a pane out of its reach or flush with the window', () => {
+test('the 28 px circle cuts a notch in a pane 8 px from the window corner or flush with one or both of its edges, and none in a pane out of its reach', () => {
   expect(SIDE_CORNER_R).toBe(19);
   expect(scoopFits({ sx: SIDE_CORNER_R - 8, sy: SIDE_CORNER_R - 8, R: SIDE_CORNER_R, f: SIDE_CORNER.f })).toBe(true);
   // Every layer's shape (the pane, its rim grown by 1, a shadow's source eroded by 10) builds.
   for (const grow of [0, 1, -8, -10]) expect(() => scoopMask({ sx: 11, sy: 11, R: 19, f: 5 }, grow)).not.toThrow();
   // A pane whose corner is past the pocket's reach is not cut.
   expect(scoopFits({ sx: SIDE_CORNER_R - 30, sy: SIDE_CORNER_R - 30, R: SIDE_CORNER_R, f: SIDE_CORNER.f })).toBe(false);
-  // Flush with the window's edges (no gutter): the pocket would be a hole touching them, so the circle sits over it.
-  expect(scoopFits({ sx: SIDE_CORNER_R, sy: SIDE_CORNER_R, R: SIDE_CORNER_R, f: SIDE_CORNER.f })).toBe(false);
+  // Flush with the right edge only, or with both (flush panes): the cut opens onto those edges, and every layer builds.
+  for (const flush of [{ sx: SIDE_CORNER_R, sy: SIDE_CORNER_R - 4, R: SIDE_CORNER_R, f: SIDE_CORNER.f }, { sx: SIDE_CORNER_R, sy: SIDE_CORNER_R, R: SIDE_CORNER_R, f: SIDE_CORNER.f }]) {
+    expect(scoopFits(flush)).toBe(true);
+    for (const grow of [0, 1, -8, -10]) expect(() => scoopMask(flush, grow)).not.toThrow();
+  }
+  // Flush with both, the pane's kept piece leaves its right edge at yF and its bottom at xF, both farther from the
+  // corner than the circle: the window's corner and the pocket are open ground, never a hole ringed by the pane.
+  const P = 60;
+  const piece = scoopCornerPath({ P, sx: SIDE_CORNER_R, sy: SIDE_CORNER_R, R: SIDE_CORNER_R, f: SIDE_CORNER.f });
+  const yF = Number(piece.match(/^M0 0H60V([\d.]+)A/)![1]);
+  const xF = Number(piece.match(/ ([\d.]+) 60H0Z$/)![1]);
+  expect(P - yF).toBeGreaterThan(SIDE_CORNER.d + SIDE_CORNER.ring);
+  expect(P - xF).toBeGreaterThan(SIDE_CORNER.d + SIDE_CORNER.ring);
 });
 
 /** Is (x, y) inside the hit path? The path's pieces, read back: the pocket's disc and the two edge strips. */
@@ -68,4 +79,8 @@ test("the button's hit area is the pocket and the ground along the window's edge
   expect(hits(path, 2, 2)).toBe(false);
   expect(hits(path, 6, B - 12)).toBe(false);
   expect(hits(path, B - 12, 6)).toBe(false);
+  // Flush with both edges (no ground strips): the window's very corner and the cut's edge along the bottom still press it.
+  const flush = sideCornerHitPath(0, 0);
+  for (const [x, y] of [[B - 1, B - 1], [B - 18, B - 1], [B - 1, B - 18]]) expect(hits(flush, x!, y!)).toBe(true);
+  for (const [x, y] of [[2, 2], [2, B - 2], [B - 2, 2]]) expect(hits(flush, x!, y!)).toBe(false);
 });

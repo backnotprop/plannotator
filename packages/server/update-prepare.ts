@@ -35,13 +35,15 @@
  * the PowerShell wrapper's Invoke-WebRequest uses.
  */
 
-import { X509Certificate } from "node:crypto";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import tls from "node:tls";
+import { curlCaCertificates, errorCode, isCertificateError, isRevokedError, notG3, readPemFile, systemTrustedCa } from "@plannotator/shared/system-trusted-ca";
 import { isAllowedOverrideUrl } from "@plannotator/shared/update-check";
+import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { AUTO_UPDATE_LOCK_STALE_MS, UPDATE_PREPARE_FAILED, installScriptUrl } from "./auto-update";
+import { takeStaged } from "./update-stage";
 import { UPDATE_OLD_SCRIPT_NOTE, UPDATE_STAGING_PREFIX, UPDATE_TLS_HINT, type UpdateTlsFailure } from "./update-log";
 
 export { UPDATE_CHECKSUM_MISMATCH, UPDATE_PREPARE_FAILED } from "./auto-update";
@@ -53,8 +55,6 @@ const MAX_SCRIPT_BYTES = 4 * 1024 * 1024;
 /** Present in every install.sh: a page that lacks it (a proxy's error page) is never run. */
 const SCRIPT_MARKER = 'REPO="backnotprop/plannotator"';
 const DEFAULT_RELEASE_DOWNLOAD_URL = "https://github.com/backnotprop/plannotator/releases/download";
-/** emSign ECC Root CA - G3 (SHA-256). Bun 1.4.4 dropped it; the certificate retry never takes it back from this computer's store. */
-const EMSIGN_ECC_G3_SHA256 = "86:A1:EC:BA:08:9C:4A:8D:3B:BE:27:34:C6:12:BA:34:1D:81:3E:04:3C:F9:E8:A8:62:CD:5C:57:A3:6B:BE:6B";
 
 export {
   UPDATE_OLD_SCRIPT_NOTE,
@@ -68,141 +68,10 @@ export {
   type UpdateTlsFailure,
 } from "./update-log";
 
-function errorCode(err: unknown): string | undefined {
-  const code = typeof err === "object" && err !== null ? (err as { code?: unknown }).code : undefined;
-  return typeof code === "string" ? code : undefined;
-}
-
-/** The server's certificate was refused (verify codes: no trusted issuer, self-signed, revoked, expired, wrong host). */
-export function isCertificateError(err: unknown): boolean {
-  if (/CERT|SELF_SIGNED|ISSUER|LEAF_SIGNATURE/.test(errorCode(err) ?? "")) return true;
-  return err instanceof Error && /certificate/i.test(err.message);
-}
-
-function isRevokedError(err: unknown): boolean {
-  return errorCode(err) === "CERT_REVOKED" || (err instanceof Error && /certificate revoked/i.test(err.message));
-}
-
-/** A CA file read for the retry is at most this big (a full system bundle is about 220 KB). */
-const MAX_CA_FILE_BYTES = 4 * 1024 * 1024;
-/** All the files of a `capath` directory together are read up to this. */
-const MAX_CA_DIR_BYTES = 16 * 1024 * 1024;
-const MAX_CURLRC_BYTES = 64 * 1024;
-const PEM_CERT_RE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
-
-/** The certificates in a PEM file; [] when it is missing, unreadable, not a file, or over `cap`. */
-function readPemFile(path: string, cap: number = MAX_CA_FILE_BYTES): string[] {
-  try {
-    const st = statSync(path);
-    if (!st.isFile() || st.size > cap) return [];
-    return readFileSync(path, "utf-8").match(PEM_CERT_RE) ?? [];
-  } catch {
-    return [];
-  }
-}
-
-function readPemDir(path: string): string[] {
-  const out: string[] = [];
-  let budget = MAX_CA_DIR_BYTES;
-  let names: string[];
-  try {
-    names = readdirSync(path);
-  } catch {
-    return out;
-  }
-  for (const name of names) {
-    const file = join(path, name);
-    let size: number;
-    try {
-      size = statSync(file).size;
-    } catch {
-      continue;
-    }
-    if (size > budget) break;
-    budget -= size;
-    out.push(...readPemFile(file));
-  }
-  return out;
-}
-
-/**
- * The `cacert` and `capath` of the .curlrc curl reads ($CURL_HOME, then
- * $XDG_CONFIG_HOME, then $HOME; the first that exists), the last of each.
- * Only absolute paths (a leading `~/` is the home dir).
- */
-function curlrcCaPaths(env: NodeJS.ProcessEnv): { cacert?: string; capath?: string } {
-  for (const dir of [env.CURL_HOME, env.XDG_CONFIG_HOME, env.HOME]) {
-    if (!dir) continue;
-    const rc = join(dir, ".curlrc");
-    let text: string;
-    try {
-      const st = statSync(rc);
-      if (!st.isFile() || st.size > MAX_CURLRC_BYTES) return {};
-      text = readFileSync(rc, "utf-8");
-    } catch {
-      continue;
-    }
-    const found: { cacert?: string; capath?: string } = {};
-    for (const line of text.split(/\r?\n/)) {
-      const m = /^\s*(?:--)?(cacert|capath)(?:\s*[=:]\s*|\s+)(.+?)\s*$/.exec(line);
-      if (!m) continue;
-      let value = m[2]!;
-      if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1).replace(/\\(.)/g, "$1");
-      if (value.startsWith("~/") && env.HOME) value = join(env.HOME, value.slice(2));
-      if (value.startsWith("/")) found[m[1] as "cacert" | "capath"] = value;
-    }
-    return found;
-  }
-  return {};
-}
-
-/**
- * The certificates only curl read on main: $CURL_CA_BUNDLE, and `cacert` /
- * `capath` in ~/.curlrc. A machine whose company root lives only there
- * updated through curl before; the retry reads them too.
- */
-export function curlCaCertificates(env: NodeJS.ProcessEnv = process.env): string[] {
-  const rc = curlrcCaPaths(env);
-  const bundle = env.CURL_CA_BUNDLE?.trim();
-  return [
-    ...(bundle ? readPemFile(bundle) : []),
-    ...(rc.cacert ? readPemFile(rc.cacert) : []),
-    ...(rc.capath ? readPemDir(rc.capath) : []),
-  ];
-}
-
-function notG3(pem: string): boolean {
-  try {
-    return new X509Certificate(pem).fingerprint256 !== EMSIGN_ECC_G3_SHA256;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The roots for the retry after a certificate error: Bun's own (with
- * NODE_EXTRA_CA_CERTS) plus this computer's. On macOS those are the
- * keychains' trusted certificates, where a company's management profile puts
- * its root; on Linux, /etc/ssl/certs, which update-ca-certificates fills.
- * Plus what only curl read (curlCaCertificates). Never emSign ECC Root CA -
- * G3. Null when nothing is added. Read only on that retry, never on the
- * normal path.
- */
-export function systemTrustedCa(
-  get: ((kind: string) => string[]) | undefined = (tls as { getCACertificates?: (kind: string) => string[] }).getCACertificates,
-  env: NodeJS.ProcessEnv = process.env,
-): string[] | null {
-  let base: string[] = [...tls.rootCertificates];
-  let system: string[] = [];
-  if (typeof get === "function") {
-    try {
-      system = get("system");
-      base = get("default");
-    } catch {}
-  }
-  const added = [...system, ...curlCaCertificates(env)].filter(notG3);
-  return added.length > 0 ? [...base, ...added] : null;
-}
+// The certificate checks and this computer's roots moved to
+// packages/shared/system-trusted-ca.ts (#2701), where the release check and
+// the Call flow install use them too.
+export { curlCaCertificates, isCertificateError, systemTrustedCa };
 
 /** "0.28.33", "v0.28.33" -> "v0.28.33"; anything else (a pre-release, junk) -> null. */
 export function normalizeReleaseTag(version: string): string | null {
@@ -307,10 +176,15 @@ async function fetchText(
   }
 }
 
+export type UpdateFiles =
+  | { ok: true; tag: string; native: string; script: string; expected: string; scriptChecksPin: boolean; notes: string[] }
+  | { ok: false; error: string; tls?: UpdateTlsFailure };
+
 /**
- * Download and stage. Never throws; on any failure nothing is left on disk.
+ * The install script and the expected checksums, with this binary's own
+ * fetch and every check above. Never throws; writes nothing.
  */
-export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
+export async function fetchUpdateFiles(deps: PrepareDeps): Promise<UpdateFiles> {
   const env = deps.env ?? process.env;
   const f = deps.fetchImpl ?? fetch;
   const timeoutMs = deps.timeoutMs ?? UPDATE_PREPARE_TIMEOUT_MS;
@@ -365,7 +239,28 @@ export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
     if (assets[i] === native) return { ok: false, error: reason, ...(!r.ok && r.tls && { tls: r.tls }) };
     notes.push(`${reason} (not this machine's CPU type; skipped)`);
   }
+  return { ok: true, tag, native, script: body, expected: pairs.join(" "), scriptChecksPin: body.includes("PLANNOTATOR_EXPECTED_SHA256"), notes };
+}
 
+/**
+ * Download and stage. Never throws; on any failure nothing is left on disk.
+ */
+export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
+  const files = await fetchUpdateFiles(deps);
+  if (!files.ok) return files;
+  return writePrepared(files.script, files.expected, files.scriptChecksPin, files.notes, deps);
+}
+
+/** The private temp dir the wrapper runs install.sh from. `stagedBinary`: the verified binary staged in the background. */
+export function writePrepared(
+  body: string,
+  expected: string,
+  scriptChecksPin: boolean,
+  notes: string[],
+  deps: Pick<PrepareDeps, "env" | "tmpRoot" | "caStore">,
+  stagedBinary?: string,
+): PrepareResult {
+  const env = deps.env ?? process.env;
   // Absolute even under a relative TMPDIR: the wrapper only uses an absolute dir.
   const root = resolve(deps.tmpRoot ?? tmpdir());
   let dir: string | null = null;
@@ -373,10 +268,11 @@ export async function prepareUpdate(deps: PrepareDeps): Promise<PrepareResult> {
     dir = mkdtempSync(join(root, UPDATE_DIR_PREFIX));
     chmodSync(dir, 0o700);
     writeFileSync(join(dir, "install.sh"), body, { mode: 0o600 });
-    writeFileSync(join(dir, "expected-sha256"), pairs.join(" "), { mode: 0o600 });
+    writeFileSync(join(dir, "expected-sha256"), expected, { mode: 0o600 });
+    if (stagedBinary) writeFileSync(join(dir, STAGED_BINARY_FILE), stagedBinary, { mode: 0o600 });
     const bundle = curlBundleWithExtraCa(env, deps.caStore);
     if (bundle) writeFileSync(join(dir, CURL_BUNDLE_FILE), bundle, { mode: 0o600 });
-    return { ok: true, dir, expected: pairs.join(" "), scriptChecksPin: body.includes("PLANNOTATOR_EXPECTED_SHA256"), notes };
+    return { ok: true, dir, expected, scriptChecksPin, notes };
   } catch (err) {
     if (dir) rmSync(dir, { recursive: true, force: true });
     return { ok: false, staging: true, error: stagingReason(err, root) };
@@ -399,6 +295,9 @@ function stagingReason(err: unknown, root: string): string {
  * NODE_EXTRA_CA_CERTS hint.
  */
 export const CURL_BUNDLE_FILE = "curl-ca-bundle.pem";
+
+/** The file in the prepared dir naming the binary staged in the background (update-stage.ts); the wrapper passes it as PLANNOTATOR_STAGED_BINARY. */
+export const STAGED_BINARY_FILE = "staged-binary";
 
 /** curl's default bundle, by distro (the first that exists); macOS curl's LibreSSL file last. */
 const CURL_DEFAULT_BUNDLES = [
@@ -468,6 +367,8 @@ export function sweepStaleUpdateDirs(tmpRoot: string = tmpdir(), now: number = D
 }
 
 export interface UpdatePrepareCommandDeps extends Omit<PrepareDeps, "version"> {
+  /** Where a background stage lives (default: the data dir). */
+  dataDir?: string;
   out?: (text: string) => void;
   err?: (text: string) => void;
   now?: () => number;
@@ -487,7 +388,12 @@ export async function runUpdatePrepareCommand(args: string[], deps: UpdatePrepar
     return UPDATE_PREPARE_FAILED;
   }
   sweepStaleUpdateDirs(resolve(deps.tmpRoot ?? tmpdir()), (deps.now ?? Date.now)());
-  const result = await prepareUpdate({ ...deps, version });
+  const tag = normalizeReleaseTag(version);
+  const taken = tag && deps.platform !== "win32" ? takeStaged(deps.dataDir ?? getPlannotatorDataDir(), tag) : null;
+  if (taken) err("update: using the update downloaded in the background\n");
+  const result = taken
+    ? writePrepared(taken.script, taken.expected, taken.scriptChecksPin, [], deps, taken.binary)
+    : await prepareUpdate({ ...deps, version });
   if (!result.ok) {
     if (result.staging) {
       err(`${UPDATE_STAGING_PREFIX}${result.error}; nothing was changed\n`);

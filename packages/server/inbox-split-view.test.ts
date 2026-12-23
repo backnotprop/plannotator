@@ -110,7 +110,8 @@ test("a change reaches every window's stream as `event: capabilities` naming spl
   expect((await save({ split_view: { on: true } })).status).toBe(200);
   await stream.next(1);
   expect(stream.frames[0]!.split_view).toEqual({ on: true });
-  expect((await save({ steps: { on: true } })).status).toBe(200);
+  // A change (the Checklist is on unless turned off), so the windows are told.
+  expect((await save({ steps: { on: false } })).status).toBe(200);
   await stream.next(2);
   expect("split_view" in stream.frames[1]!).toBe(false);
   await stream.stop();

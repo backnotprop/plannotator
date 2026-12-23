@@ -3,9 +3,51 @@ import {
 	isCodeFilePath,
 	isCodeFilePathStrict,
 } from "./code-file";
+import { codeFenceCloseIndex } from "./markdown-structure";
 
-const FENCED_CODE_BLOCK = /(^|\n)([ \t]*)(```|~~~)[\s\S]*?\n\2\3/g;
-const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+/**
+ * The text without its fenced code blocks, each taken out where the document
+ * renderer (`parseMarkdownToBlocks`) takes it: a line that starts, after any
+ * indent, with ``` opens a fence, and the fence runs to the line
+ * `codeFenceCloseIndex` closes it at (a run of at least as many backticks),
+ * that line included, or to the end of the text when nothing closes it.
+ * `~~~` is ordinary text there, so it is here too. The lines left are joined
+ * with line breaks.
+ *
+ * One forward walk: each line is read once by the walk or once by the close
+ * search, so time grows with the text's length.
+ */
+function withoutFencedCode(text: string): string {
+	const lines = text.split("\n");
+	const kept: string[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		if (lines[i]!.trim().startsWith("```")) i = codeFenceCloseIndex(lines, i);
+		else kept.push(lines[i]!);
+	}
+	return kept.join("\n");
+}
+
+/** The text without its closed `<!-- … -->` comments, each ending at its first `-->`. One forward scan. */
+function withoutHtmlComments(text: string, separator = ""): string {
+	let out = "";
+	let kept = 0;
+	for (;;) {
+		const open = text.indexOf("<!--", kept);
+		if (open < 0) break;
+		const close = text.indexOf("-->", open + 4);
+		// No closer after this opener means none after any later one either.
+		if (close < 0) break;
+		out += text.slice(kept, open) + separator;
+		kept = close + 3;
+	}
+	return out + text.slice(kept);
+}
+
+/** The text the path scan reads: fenced code blocks taken out, then HTML comments. */
+export function withoutCodeBlocksAndComments(markdown: string): string {
+	return withoutHtmlComments(withoutFencedCode(markdown));
+}
+
 // Match InlineMarkdown.tsx's bare-URL regex exactly so URL ranges excised
 // here mirror the ranges the renderer would consume.
 const URL_REGEX = new RegExp("https?://[^\\s<>\"']+", "g");
@@ -25,9 +67,8 @@ const BACKTICK_SPAN = /`([^`\n]+)`/g;
  * `cleanPath` transform. Returns deduped candidate strings.
  */
 export function extractCandidateCodePaths(markdown: string): string[] {
-	const stripped = markdown
-		.replace(FENCED_CODE_BLOCK, "")
-		.replace(HTML_COMMENT, "");
+	// InlineMarkdown scans each side separately, so a path must not span a comment.
+	const stripped = withoutHtmlComments(withoutFencedCode(markdown), "\n");
 
 	const candidates = new Set<string>();
 

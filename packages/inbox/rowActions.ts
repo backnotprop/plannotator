@@ -6,8 +6,8 @@
  * drawn while a write is out lives in its pending mutation (data/actions/rows.ts); these say what it draws.
  *
  * Only what the write certainly does is drawn: Mark read reads the row as read (not bold, `read_at` set, which
- * presses the header's Read); Archive shows it archived in place (as `markHeldRowArchived` always did once the write
- * landed); Star adds or takes away the star. Everything else on the row (its group, its chips) comes with the
+ * presses the header's Read); Archive draws the open thread's row archived (the list's own row leaves at once,
+ * archiveLeave.ts); Star adds or takes away the star. Everything else on the row (its group, its chips) comes with the
  * server's row, as before. Mark unread, Move back and Snooze still wait for their answer: what they do depends on
  * the server (a thread already unread, a time already past on the home machine).
  */
@@ -20,7 +20,7 @@ export function readRowPatch(at: string): RowPatch {
   return { read_at: at, unread: false, unseen: 0 };
 }
 
-/** Archive, drawn at once: archived in place, as the list draws an archived row while its thread is open. */
+/** Archive, drawn at once on the open thread's row: archived. */
 export function archivedRowPatch(row: Pick<InboxListRow, 'resolved_at'> | null | undefined, at: string): RowPatch {
   return { resolved_at: row?.resolved_at ?? at, section: 'quiet', unread: false };
 }

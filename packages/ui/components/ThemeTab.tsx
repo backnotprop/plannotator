@@ -3,9 +3,6 @@ import { useTheme } from './ThemeProvider';
 import { THEME_MODES } from './themeModes';
 import type { ThemeHalf, ThemeInfo } from '../utils/themeRegistry';
 import { useThemePaletteHalves } from '../hooks/useThemePaletteHalves';
-import { configStore } from '../config/configStore';
-import { useConfigValue } from '../config/useConfig';
-import { FAVICON_STYLE_CHOICES, faviconDataUrl, type FaviconStyle } from '@plannotator/core/favicon';
 
 interface ThemeTabProps {
   onPreview?: () => void;
@@ -23,35 +20,6 @@ const SyntaxLinesIcon: React.FC<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
-/**
- * The favicon style choices. Rendered in both layouts, so it lives in one place.
- * The compact layout drops the visible "Favicon" heading the full layout has, so
- * the group carries its own accessible name and three unlabelled image buttons are
- * never all a screen reader gets.
- */
-const FaviconStyleControl: React.FC<{ selected: FaviconStyle }> = ({ selected }) => (
-  <div className="flex gap-1" role="group" aria-label="Favicon style">
-    {FAVICON_STYLE_CHOICES.map(({ id, label }) => (
-      <button
-        key={id}
-        type="button"
-        aria-pressed={selected === id}
-        onClick={() => configStore.set('faviconStyle', id)}
-        className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-          selected === id
-            ? 'bg-primary text-primary-foreground'
-            : 'bg-muted text-muted-foreground hover:text-foreground'
-        }`}
-      >
-        <span className="flex items-center gap-1.5">
-          <img src={faviconDataUrl(id)} alt="" className="w-5 h-5 rounded-sm shrink-0" />
-          {label}
-        </span>
-      </button>
-    ))}
-  </div>
-);
-
 // The picker's state lives in hooks/useThemePaletteHalves; re-exported here so existing imports keep working.
 export { useThemePaletteHalves, type ThemePaletteHalves } from '../hooks/useThemePaletteHalves';
 
@@ -62,8 +30,7 @@ export function paletteSwatchColors(theme: ThemeInfo, half: ThemeHalf): string[]
 }
 
 export const ThemeTab: React.FC<ThemeTabProps> = ({ onPreview, compact }) => {
-  const { mode, setMode, manageFavicon } = useTheme();
-  const faviconStyle = useConfigValue('faviconStyle');
+  const { mode, setMode } = useTheme();
   const { half, setHalf, pair, themes, nameOf, choose } = useThemePaletteHalves();
 
   const summary = (
@@ -115,18 +82,7 @@ export const ThemeTab: React.FC<ThemeTabProps> = ({ onPreview, compact }) => {
             System uses your OS and switches between the two themes below.
           </p>
         )}
-        {!compact && manageFavicon && (
-          <div className="space-y-1.5 pt-1">
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Favicon</label>
-            <FaviconStyleControl selected={faviconStyle} />
-          </div>
-        )}
-        {compact && (
-          <>
-            {manageFavicon && <FaviconStyleControl selected={faviconStyle} />}
-            <div className="ml-auto">{summary}</div>
-          </>
-        )}
+        {compact && <div className="ml-auto">{summary}</div>}
       </div>
 
       {/* Theme pair */}

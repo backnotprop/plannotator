@@ -11,7 +11,10 @@ import { renderInlineMarkdown } from './renderInlineMarkdown';
 
 const hasDom = typeof document !== 'undefined';
 
+let rendererProps: Record<string, unknown>[] = [];
+
 function FakeDiffRenderer(props: Record<string, unknown>) {
+  rendererProps.push(props);
   const files = props.files as DiffFile[];
   return <div data-testid="file-code-view" data-file={files[0]?.path} />;
 }
@@ -29,7 +32,7 @@ const GUIDE: CodeGuideData = {
   },
   sections: [
     { title: 'Retry budget', overview: 'Read with [the tests](chapter:3).', diffs: [{ file: 'src/deliver.ts', summary: 'Asks for a budget.' }] },
-    { title: 'Backoff curve', overview: 'The curve.', diffs: [{ file: 'src/backoff.ts', summary: 'The curve.' }] },
+    { title: 'Backoff curve', overview: 'The curve, [its table](code:src/backoff.ts#L3-L5) and [the file](code:src/backoff.ts).', diffs: [{ file: 'src/backoff.ts', summary: 'The curve.' }] },
     { title: 'Prose only', overview: 'Context.', diffs: [] },
   ],
   reviewed: [false, false, false],
@@ -50,6 +53,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  rendererProps = [];
   if (root !== null) await act(async () => root?.unmount());
   root = null;
   host?.remove();
@@ -117,15 +121,22 @@ describe('guide overview (format version 2)', () => {
     expect(plain).toEqual(['symbol:computeBackoff', 'code:docs/notes.md']);
   });
 
-  test.skipIf(!hasDom)('a code link reveals its file; a chapter link with files reveals its first file', async () => {
-    const revealed: string[] = [];
-    await mount(<View guide={GUIDE} value={hostValue({ onRevealFile: (p) => revealed.push(p) })} />);
-    const click = async (href: string) => {
-      const button = overviewEl()!.querySelector(`button[data-guide-link="${href}"]`) as HTMLButtonElement;
+  test.skipIf(!hasDom)('a code link reveals its file at its lines; a chapter link with files reveals its first file', async () => {
+    const revealed: unknown[][] = [];
+    await mount(<View guide={GUIDE} value={hostValue({ onRevealFile: (...args) => revealed.push(args) })} />);
+    const click = async (href: string, within: Element = overviewEl()!) => {
+      const button = within.querySelector(`button[data-guide-link="${href}"]`) as HTMLButtonElement;
       await act(async () => button.click());
     };
     await click('code:src/deliver.ts#L2');
-    expect(revealed).toEqual(['src/deliver.ts']);
+    const chapter = host!.querySelector('[data-guide-section="1"]')!;
+    await click('code:src/backoff.ts#L3-L5', chapter);
+    await click('code:src/backoff.ts', chapter);
+    expect(revealed).toEqual([
+      ['src/deliver.ts', { start: 2, end: 2 }],
+      ['src/backoff.ts', { start: 3, end: 5 }],
+      ['src/backoff.ts', undefined],
+    ]);
     // Chapter 2 has a file: a link to it would reveal it. Chapter 3 is prose only: it scrolls to the card.
     const scrolled: string[] = [];
     const proto = (globalThis as { HTMLElement: typeof HTMLElement }).HTMLElement.prototype as HTMLElement & { scrollIntoView: unknown };
@@ -139,6 +150,14 @@ describe('guide overview (format version 2)', () => {
       proto.scrollIntoView = original as typeof proto.scrollIntoView;
     }
     expect(scrolled).toEqual(['2']);
+  });
+
+  test.skipIf(!hasDom)('without a host channel, a code link hands its lines to the file renderer', async () => {
+    await mount(<View guide={GUIDE} value={hostValue()} />);
+    const button = host!.querySelector('[data-guide-section="1"] button[data-guide-link="code:src/backoff.ts#L3-L5"]') as HTMLButtonElement;
+    await act(async () => button.click());
+    const targets = rendererProps.map((props) => props.fileScrollTarget).filter(Boolean);
+    expect(targets.at(-1)).toEqual({ filePath: 'src/backoff.ts', token: 1, lines: { start: 3, end: 5 } });
   });
 
   test.skipIf(!hasDom)('chapter links work in chapter overviews too', async () => {
@@ -196,6 +215,48 @@ describe('guide overview (format version 2)', () => {
     host?.remove();
     await mount(<GuideViewer snapshot={FIXTURE_V1_LOCAL} DiffRenderer={FakeDiffRenderer as never} getDiffRendererProps={() => ({})} />);
     expect(overviewEl()).toBeNull();
+  });
+});
+
+describe('renderProse host hook', () => {
+  const proseOf = (el: Element) => [...el.querySelectorAll('[data-prose-wrap]')].map((w) => w.getAttribute('data-prose-wrap'));
+
+  test.skipIf(!hasDom)('wraps the overview text and each open chapter text, saying which', async () => {
+    const seen: unknown[] = [];
+    const renderProse: GuideHostValue['renderProse'] = (prose, where) => {
+      seen.push(where);
+      return <div data-prose-wrap={where.kind === 'chapter' ? `${where.index}:${where.title}` : 'overview'}>{prose}</div>;
+    };
+    await mount(<View guide={GUIDE} value={hostValue({ renderProse })} />);
+    expect(proseOf(overviewEl()!)).toEqual(['overview']);
+    expect(overviewEl()!.querySelector('[data-prose-wrap="overview"]')!.textContent).toContain('Delivery asks computeBackoff');
+    expect(proseOf(host!.querySelector('[data-guide-section="0"]')!)).toEqual(['0:Retry budget']);
+    expect(host!.querySelector('[data-prose-wrap="2:Prose only"]')!.textContent).toBe('Context.');
+    expect(seen).toContainEqual({ kind: 'overview' });
+  });
+
+  test.skipIf(!hasDom)("the Everything else card's words are the viewer's, never handed to the host", async () => {
+    const seen: unknown[] = [];
+    const renderProse: GuideHostValue['renderProse'] = (prose, where) => {
+      seen.push(where);
+      return <div data-prose-wrap="">{prose}</div>;
+    };
+    const files = [makeFile('src/deliver.ts'), makeFile('src/backoff.ts'), makeFile('src/extra.ts')];
+    await mount(<View guide={{ ...GUIDE, unplacedFiles: ['src/extra.ts'] }} value={hostValue({ files, renderProse })} />);
+    const everythingElse = host!.querySelector(`[data-guide-section="${GUIDE.sections.length}"]`);
+    expect(everythingElse?.textContent).toContain("Changed files the guide didn't place");
+    expect(everythingElse!.querySelector('[data-prose-wrap]')).toBeNull();
+    expect(seen).not.toContainEqual(expect.objectContaining({ index: GUIDE.sections.length }));
+  });
+
+  test.skipIf(!hasDom)('a null answer, or no hook, leaves the prose as drawn', async () => {
+    await mount(<View guide={GUIDE} value={hostValue()} />);
+    const without = overviewEl()!.innerHTML;
+    await act(async () => root?.unmount());
+    root = null;
+    host?.remove();
+    await mount(<View guide={GUIDE} value={hostValue({ renderProse: () => null })} />);
+    expect(overviewEl()!.innerHTML).toBe(without);
   });
 });
 

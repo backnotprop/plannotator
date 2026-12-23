@@ -2,7 +2,7 @@
 // the answers section's "x of y answered" line. A Send made only of skips used
 // to open with "Answered 3 questions." above "0 of 3 questions answered.".
 import { describe, expect, test } from 'bun:test';
-import { composeInboxReplyBody, INBOX_STILL_OPEN_LINE } from './inbox-questions';
+import { composeInboxReplyBody, INBOX_STILL_OPEN_LINE, inboxStillOpenRevise } from './inbox-questions';
 import type { InboxQuestionRecord } from './inbox-types';
 import type { QuestionAnswer } from './question-block';
 
@@ -76,13 +76,30 @@ describe('a reply that answers nothing (approval inbox-words-only-reply)', () =>
     ({ ...question(key), answer: null, revision: 0, sent_revision: 0, superseded_by: null }) as unknown as InboxQuestionRecord;
   test('the words, then the still-open line; no first line, no answers section', () => {
     const text = composeInboxReplyBody({ questions: [open('q0'), open('q1')], sent: [], earlier: [], words: ' Later. ' });
-    expect(text).toBe("Later.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.");
+    expect(text).toBe(`Later.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(2)}`);
     expect(INBOX_STILL_OPEN_LINE.test(text.split('\n\n')[1]!)).toBe(true);
+  });
+  test('the line names supersedes, so an agent with a changed version of an open question replaces it instead of leaving it open', () => {
+    const text = composeInboxReplyBody({ questions: [open('q0'), open('q1')], sent: [], earlier: [], words: 'Redo the designs.' });
+    expect(text.split('\n\n')[1]).toContain('supersedes');
+    expect(composeInboxReplyBody({ questions: [open('q0')], sent: [], earlier: [], words: 'Hm.' }).split('\n\n')[1]).toContain('supersedes');
+  });
+  test('a line a reply stored before the supersedes sentence came still reads as the store\'s, never as the person\'s words', () => {
+    for (const old of [
+      "No questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.",
+      "No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.",
+      "No new answers in this reply; 2 questions are still open. Don't re-ask them; the person will answer in the Inbox.",
+      "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.",
+    ]) {
+      expect(INBOX_STILL_OPEN_LINE.test(old)).toBe(true);
+      // The person's own words after it are not the store's.
+      expect(INBOX_STILL_OPEN_LINE.test(`${old} Also, see the new mock.`)).toBe(false);
+    }
   });
   test('a superseded question is not counted; with none left open there is no line', () => {
     const gone = { ...open('q1'), superseded_by: { message_id: 'msg_x', key: null } } as unknown as InboxQuestionRecord;
     expect(composeInboxReplyBody({ questions: [open('q0'), gone], sent: [], earlier: [], words: 'Later.' })).toBe(
-      "Later.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.",
+      `Later.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`,
     );
     expect(composeInboxReplyBody({ questions: [gone], sent: [], earlier: [], words: 'Later.' })).toBe('Later.');
   });
@@ -94,12 +111,12 @@ describe('a reply that answers some (approval inbox-explicit-skip)', () => {
   test('says how many other questions stay open, never counting the ones it sends', () => {
     const text = composeInboxReplyBody({ questions: [open('q0'), open('q1'), open('q2')], sent: [answer('q0', { selected: ['Yes'] })], earlier: [], words: undefined });
     const line = text.split('\n\n')[1]!;
-    expect(line).toBe("You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.");
+    expect(line).toBe(`You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(2)}`);
     expect(INBOX_STILL_OPEN_LINE.test(line)).toBe(true);
   });
   test('one left: singular; none left: no line', () => {
     expect(composeInboxReplyBody({ questions: [open('q0'), open('q1')], sent: [answer('q0', { selected: ['Yes'] })], earlier: [], words: undefined }).split('\n\n')[1]).toBe(
-      "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.",
+      `You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. ${inboxStillOpenRevise(1)}`,
     );
     expect(composeInboxReplyBody({ questions: [open('q0')], sent: [answer('q0', { selected: ['Yes'] })], earlier: [], words: undefined })).not.toContain('open in this thread');
   });
@@ -121,7 +138,7 @@ describe('a reply that answers some (approval inbox-explicit-skip)', () => {
     expect(text.split('\n\n').slice(0, 3)).toEqual([
       'Answered 2 questions.',
       'Go.',
-      "You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.",
+      `You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(2)}`,
     ]);
     expect(text).toContain('## Answers to your questions\n\n### Your message msg_a\n\n1 of 2 questions answered.');
     expect(text).toContain('### Your message msg_b\n\n1 of 1 question answered.\n\n#### Q1.');

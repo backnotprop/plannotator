@@ -4,7 +4,7 @@ import { INBOX_HOST_NAMES } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_HOSTS, loadConfig, resolveInboxTool, type InboxToolHost } from "@plannotator/shared/config";
 import { discoverInboxTools, InboxAgentConnection, inboxRegistryFileOf, InboxWake } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
-import { INBOX_OFF_LINE, inboxAgentTool, type InboxToolInfo } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_LINE, inboxAgentTool, inboxAgentWords, type InboxToolInfo } from "@plannotator/shared/inbox/connection";
 
 export const INBOX_CONNECTION_HOSTS: readonly InboxToolHost[] = INBOX_TOOL_HOSTS.filter((host) => host !== "claude-code");
 
@@ -36,6 +36,8 @@ export const INBOX_CONNECTION_USAGE = [
   '  {"type":"open","session":"<id>","cwd":"<folder>"}',
   "      replies to that session wake it from now on (it is listed as live)",
   '  {"type":"state","session":"<id>","busy":true|false}   a turn started or ended',
+  '  {"type":"words","session":"<id>","text":"..."}   a turn that ended well: its final',
+  "      answer, sent before its state busy false. Never for a stopped or failed turn.",
   '  {"type":"delivered","session":"<id>","id":"<reply id>"}',
   '  {"type":"failed","session":"<id>","id":"<reply id>","why":"..."}',
   "      the answer to one deliver event",
@@ -104,7 +106,7 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
   const switchOn = () => isInboxTurnedOn(deps.dataDir, deps.env) && resolveInboxTool(loadConfig({ quiet: true }), deps.env, options.host);
   const neverRan = !existsSync(inboxRegistryFileOf(deps.dataDir)) || !isInboxTurnedOn(deps.dataDir, deps.env);
   const tools = neverRan ? null : await (deps.discover ?? ((dir) => discoverInboxTools(dir, { timeoutMs: INBOX_CONNECTION_DISCOVER_TIMEOUT_MS })))(deps.dataDir).catch(() => null);
-  const spec = tools ? inboxAgentTool(tools, { wakes: options.wakes }) : null;
+  const spec = tools ? inboxAgentTool(tools, { wakes: options.wakes, words: inboxAgentWords(loadConfig({ quiet: true })) }) : null;
   if (!tools || !spec) {
     send({ type: "ready", tool: null, on: false, why: neverRan ? INBOX_OFF_LINE : "The Inbox's tools are not known yet: start it once with plannotator inbox." });
     for await (const _line of deps.lines) continue;
@@ -192,7 +194,8 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
     else if (request.type === "state" && session) {
       const entry = sessions.get(session);
       if (entry) entry.busy = request.busy === true;
-    } else if (request.type === "delivered" && session && text(request.id)) settle(`${session}\n${request.id}`, null);
+    } else if (request.type === "words" && session && text(request.text)) sessions.get(session)?.wake.turnWords(text(request.text)!);
+    else if (request.type === "delivered" && session && text(request.id)) settle(`${session}\n${request.id}`, null);
     else if (request.type === "failed" && session && text(request.id)) settle(`${session}\n${request.id}`, text(request.why) ?? "it could not be put into the session");
     else if (request.type === "close" && session) {
       sessions.get(session)?.wake.dispose();

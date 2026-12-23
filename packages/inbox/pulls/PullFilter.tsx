@@ -4,7 +4,7 @@
  *
  * - The head holds "Reviews" and the filter mark alone; narrowed, the mark is in full ink with a dot. No project name
  *   and no "N on you" in the head (the list's "On you N" band already says it), so nothing there grows.
- * - The menu, drawn like Linear's: the views (All, Mine, To review, Others), then the projects (only when more than
+ * - The menu, drawn like Linear's: Docket (docket.ts) on its own, the views (All, Mine, To review, Others), then the projects (only when more than
  *   one has PRs here), each with its icon, its count and a tick; the picked rows are tinted as the sidebar's
  *   selected row is. "Clear filters" while narrowed. A phone draws it as a modal bottom sheet titled "Filter".
  * - What is picked is named once, in one quiet line over the list (`PullScopeLine`): the view, then the project cut
@@ -13,13 +13,15 @@
  * Base UI carries the keys (arrows, Home/End, type-ahead, Escape and Tab close, focus back to the trigger). No
  * shortcut of its own. The mark's tooltip (its name) opens on keyboard focus too.
  */
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { formatCount } from '@plannotator/core/inbox-format';
 import type { ProjectFolder } from '../api';
 import { Icon, type IconName } from '../icons';
 import { Tip } from '../components/Tip';
 import { PULL_FILTERS, pullFilterWords, type PullFilter } from './model';
+import { DocketGlyph } from './DocketMark';
+import { docketProgressWords } from './docket';
 
 /** Marks the Inbox's icon set has no match for, drawn as its icons are (24-unit view, stroked). */
 const GLYPHS = {
@@ -47,8 +49,9 @@ function Glyph({ name }: { name: GlyphName }) {
   return <Icon name={name as IconName} />;
 }
 
-/** Each view's mark: every PR, the person's pen, their eye on others' work, other people. */
-const VIEW_GLYPH: Record<PullFilter, GlyphName> = { all: 'pullRequest', mine: 'pen', review: 'eye', others: 'users' };
+/** Each view's mark: the docket's clipboard, every PR, the person's pen, their eye on others' work, other people. */
+const VIEW_GLYPH: Record<Exclude<PullFilter, 'docket'>, GlyphName> = { all: 'pullRequest', mine: 'pen', review: 'eye', others: 'users' };
+const viewGlyph = (view: PullFilter) => (view === 'docket' ? <DocketGlyph /> : <Glyph name={VIEW_GLYPH[view]} />);
 
 export interface PullFilterProps {
   /** How many rows a view shows in a project (null: every project): the menu's counts. */
@@ -116,13 +119,17 @@ export function PullFilterControl({ count, filter, project, projects, names, pho
               Filter
             </div>
             <Menu.RadioGroup value={filter} onValueChange={(next: PullFilter) => next !== filter && onChange({ filter: next, project })}>
+              {/* Docket first, apart from the views of every PR (docket.ts). */}
               {PULL_FILTERS.map(([value, words]) => (
-                <Menu.RadioItem key={value} value={value} closeOnClick className="ib-pmi" label={words} data-pulls-filter={value}>
-                  <Glyph name={VIEW_GLYPH[value]} />
-                  <span className="ib-pmi-l">{words}</span>
-                  <span className="ib-pmi-n">{formatCount(count(project, value))}</span>
-                  {tick(filter === value)}
-                </Menu.RadioItem>
+                <Fragment key={value}>
+                  <Menu.RadioItem value={value} closeOnClick className="ib-pmi" label={words} data-pulls-filter={value}>
+                    {viewGlyph(value)}
+                    <span className="ib-pmi-l">{words}</span>
+                    <span className="ib-pmi-n">{formatCount(count(project, value))}</span>
+                    {tick(filter === value)}
+                  </Menu.RadioItem>
+                  {value === 'docket' && <Menu.Separator className="ib-pm-sep" />}
+                </Fragment>
               ))}
             </Menu.RadioGroup>
             {projects.length > 1 && (
@@ -170,16 +177,22 @@ export function PullFilterControl({ count, filter, project, projects, names, pho
 /**
  * What is picked, named once, in one quiet line over the list: the view, then the project cut short with an
  * ellipsis, so a long name never pushes anything; × clears both (and focus goes back to the filter). Absent at rest.
+ * The Docket view says how far the person is: "Docket · 3 of 7 reviewed" (`docket`, docket.ts `docketProgress`).
  */
-export function PullScopeLine({ filter, projectName, triggerRef, onClear }: { filter: PullFilter; projectName: string | null; triggerRef: RefObject<HTMLButtonElement | null>; onClear: () => void }) {
+export function PullScopeLine({ filter, projectName, docket, triggerRef, onClear }: { filter: PullFilter; projectName: string | null; docket?: { reviewed: number; of: number }; triggerRef: RefObject<HTMLButtonElement | null>; onClear: () => void }) {
   const view = filter === 'all' ? null : filter;
   if (!view && !projectName) return null;
   return (
     <div className="ib-pscope" data-pulls-scope="">
       {view && (
         <span className="ib-pscope-v" data-pulls-scope-view={view}>
-          <Glyph name={VIEW_GLYPH[view]} />
+          {viewGlyph(view)}
           {pullFilterWords(view)}
+        </span>
+      )}
+      {view === 'docket' && docket && docket.of > 0 && (
+        <span className="ib-pscope-dk" data-pulls-scope-docket={`${docket.reviewed}/${docket.of}`}>
+          <span aria-hidden="true">·</span> {docketProgressWords(docket)}
         </span>
       )}
       {projectName && (

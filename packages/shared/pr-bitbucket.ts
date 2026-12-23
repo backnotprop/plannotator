@@ -30,6 +30,7 @@ import type {
 } from "./pr-types";
 import { getPlannotatorDataDir } from "./data-dir";
 import { FORGE_REF_BODY_MAX, type ForgeRefCardData, type ForgeRefChecks } from "@plannotator/core/forge-ref-card";
+import { patchFileStarts, splitPatchFiles } from "@plannotator/core/diff-paths";
 import {
   loadConfig,
   resolveBitbucketApiUrl,
@@ -57,9 +58,18 @@ export const BITBUCKET_MISSING_TOKEN_MESSAGE =
 
 /** A Bitbucket REST failure. `message` is safe to show: it never carries the token. */
 export class BitbucketApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `retryAfterMs`: a 429's Retry-After, when it gave one. */
+  constructor(message: string, readonly status: number, readonly retryAfterMs?: number) {
     super(message);
     this.name = "BitbucketApiError";
+  }
+}
+
+/** The token command failed (Bitbucket never saw a token). A 401, as the review flows treat it. */
+export class BitbucketTokenCommandError extends BitbucketApiError {
+  constructor(message: string) {
+    super(message, 401);
+    this.name = "BitbucketTokenCommandError";
   }
 }
 
@@ -118,7 +128,7 @@ async function commandCredentials(runtime: PRRuntime, command: BitbucketTokenCom
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         // The timeout settles first, so the killed command's own exit never stands in for it.
-        reject(new BitbucketApiError(`The Bitbucket token command (${cmd}) did not answer within ${Math.ceil(tokenCommandTimeoutMs / 1000)}s.`, 401));
+        reject(new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) did not answer within ${Math.ceil(tokenCommandTimeoutMs / 1000)}s.`));
         giveUp.abort();
       }, tokenCommandTimeoutMs);
     });
@@ -126,21 +136,23 @@ async function commandCredentials(runtime: PRRuntime, command: BitbucketTokenCom
       .then((result) => {
         const value = result.exitCode === 0 ? result.stdout.trim() : "";
         if (result.exitCode !== 0) {
-          throw new BitbucketApiError(`The Bitbucket token command (${cmd}) exited with code ${result.exitCode}. Run it yourself to see why.`, 401);
+          throw new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) exited with code ${result.exitCode}. Run it yourself to see why.`);
         }
         if (!value || /\s/.test(value)) {
-          throw new BitbucketApiError(`The Bitbucket token command (${cmd}) did not print a token. It must print the token and nothing else.`, 401);
+          throw new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) did not print a token. It must print the token and nothing else.`);
         }
         return value;
+      })
+      .catch((error: unknown) => {
+        throw error instanceof BitbucketTokenCommandError ? error : new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) could not run.`);
       })
       .finally(() => clearTimeout(timer));
     entry = { at: Date.now(), token };
     commandTokens.set(key, entry);
     const kept = entry;
-    token.catch((error: unknown) => {
+    token.catch((error: BitbucketTokenCommandError) => {
       if (commandTokens.get(key) === kept) commandTokens.delete(key);
-      const known = error instanceof BitbucketApiError ? error : new BitbucketApiError(`The Bitbucket token command (${cmd}) could not run.`, 401);
-      commandFailures.set(key, { at: Date.now(), error: known });
+      commandFailures.set(key, { at: Date.now(), error });
     });
   }
   const token = await entry.token;
@@ -233,6 +245,7 @@ async function failure(res: Response, what: string): Promise<BitbucketApiError> 
     return new BitbucketApiError(
       `Bitbucket rate-limited the request to ${what} (HTTP 429). Try again ${wait}.`,
       429,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
     );
   }
   return new BitbucketApiError(
@@ -272,7 +285,7 @@ async function bbRequest(
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
       const next = new URL(res.headers.get("location")!, url);
       if (next.origin !== ctx.apiOrigin) {
-        throw new BitbucketApiError(`Bitbucket redirected off the API origin (${next.origin})`, res.status);
+        throw new BitbucketApiError(`Bitbucket redirected off the API origin to ${next.origin}`, res.status);
       }
       url = next.toString();
       continue;
@@ -308,7 +321,7 @@ async function bbPaginate<T>(ctx: BbContext, path: string, what: string, maxPage
 
 // --- API shapes (only the fields read here) ---
 
-interface BbAccount {
+export interface BbAccount {
   type?: string;
   display_name?: string;
   nickname?: string;
@@ -323,7 +336,7 @@ interface BbEndpoint {
   repository?: { full_name?: string } | null;
 }
 
-interface BbPullRequest {
+export interface BbPullRequest {
   id: number;
   title?: string;
   description?: string;
@@ -374,7 +387,7 @@ interface BbDiffstat {
   new?: { path?: string } | null;
 }
 
-function accountName(a: BbAccount | undefined | null): string {
+export function accountName(a: BbAccount | undefined | null): string {
   return a?.nickname || a?.display_name || "";
 }
 
@@ -424,9 +437,13 @@ async function resolveCommit(ctx: BbContext, fullName: string, hash: string): Pr
   }
 }
 
-/** Number of files in a git-style patch. */
-function countPatchFiles(patch: string): number {
-  return (patch.match(/^diff --git /gm) ?? []).length;
+/**
+ * Number of files in a git-style patch. A file starts only after a `\n`, so a
+ * changed line holding `diff --git ` after a lone CR, U+2028 or U+2029 cannot
+ * make a short diff look complete. Exported for tests.
+ */
+export function countPatchFiles(patch: string): number {
+  return patchFileStarts(patch).length;
 }
 
 export async function fetchBbPR(
@@ -531,8 +548,10 @@ export function bitbucketDiffHunk(
   side: "LEFT" | "RIGHT",
   line: number,
 ): string | undefined {
-  const files = patch.split(/^(?=diff --git )/m);
-  for (const file of files) {
+  // `\n`-started files only: a changed line's `diff --git ` after a lone CR,
+  // U+2028 or U+2029 must not cut its file's hunks short.
+  const { prefix, files } = splitPatchFiles(patch);
+  for (const file of [prefix, ...files]) {
     const header = file.slice(0, file.indexOf("\n@@") === -1 ? file.length : file.indexOf("\n@@"));
     const names = [...header.matchAll(/^(?:---|\+\+\+) (?:a\/|b\/)?(.+)$/gm)].map((m) => m[1]);
     if (!names.includes(path)) continue;
@@ -969,6 +988,45 @@ export async function fetchBbPRList(runtime: PRRuntime, ref: BitbucketPRRef): Pr
   } catch {
     return [];
   }
+}
+
+// --- The Inbox's lists ---
+
+/** Who the token was, read once per token value. */
+let viewerOf: { token: string; account: BbAccount } | null = null;
+
+/** Who the token is (read again when the token changes); null when no token is set. Throws `BitbucketApiError`. */
+export async function fetchBbViewer(runtime: PRRuntime): Promise<BbAccount | null> {
+  const ctx = await context(runtime);
+  if (!ctx.credentials) return null;
+  const token = `${ctx.apiBase} ${ctx.credentials.email ?? ""}:${ctx.credentials.token}`;
+  if (viewerOf?.token !== token) viewerOf = { token, account: await bbJson<BbAccount>(ctx, "/user", "read the current user") };
+  return viewerOf.account;
+}
+
+/**
+ * A repository's open pull requests, newest update first, with who takes part (the list leaves participants out unless
+ * asked): one page, Bitbucket's largest (50), and `size`, how many there are. Null when no token is set. Throws
+ * `BitbucketApiError`.
+ */
+export async function fetchBbOpenPulls(runtime: PRRuntime, fullName: string): Promise<{ values: BbPullRequest[]; size: number } | null> {
+  const ctx = await context(runtime);
+  if (!ctx.credentials) return null;
+  const page = await bbJson<BbPage<BbPullRequest> & { size?: number }>(ctx, `${repoPath(fullName)}/pullrequests?state=OPEN&sort=-updated_on&pagelen=50&fields=%2Bvalues.participants`, "list pull requests");
+  const values = page.values ?? [];
+  return { values, size: typeof page.size === "number" ? page.size : values.length };
+}
+
+/**
+ * The open pull requests one person authored anywhere in a workspace (Bitbucket's public
+ * `/workspaces/{workspace}/pullrequests/{user}`), one page of 50, with who takes part. Null when no token is set.
+ */
+export async function fetchBbAuthoredPulls(runtime: PRRuntime, workspace: string, user: string): Promise<{ values: BbPullRequest[]; size: number } | null> {
+  const ctx = await context(runtime);
+  if (!ctx.credentials) return null;
+  const page = await bbJson<BbPage<BbPullRequest> & { size?: number }>(ctx, `/workspaces/${encodeURIComponent(workspace)}/pullrequests/${encodeURIComponent(user)}?state=OPEN&pagelen=50&fields=%2Bvalues.participants`, "list your pull requests");
+  const values = page.values ?? [];
+  return { values, size: typeof page.size === "number" ? page.size : values.length };
 }
 
 // --- Hover card ---

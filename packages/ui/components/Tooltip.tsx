@@ -155,7 +155,7 @@ const ArmedTooltip: React.FC<TooltipProps> = ({
       }
     >
       <BaseTooltip.Trigger render={children} delay={triggerDelay} />
-      <BaseTooltip.Portal container={container ?? undefined}>
+      <BaseTooltip.Portal container={container ?? undefined} data-pn-portal="">
         {/* Above the annotation toolbar (z-[100]), so a tooltip that flips toward it is never tucked under it. */}
         <BaseTooltip.Positioner side={side} align={align} sideOffset={sideOffset} className="isolate z-[110]">
           {/* A borderless float (owner's design-system ruling q4): the shadow (--float-shadow, theme.css) separates
@@ -163,7 +163,7 @@ const ArmedTooltip: React.FC<TooltipProps> = ({
               drop shadows and paint borders in the system colour, still draw its edge. */}
           <BaseTooltip.Popup
             data-pn-tooltip=""
-            className={`z-[110] px-2 py-1 text-xs bg-popover text-popover-foreground border border-transparent rounded shadow-[var(--float-shadow)] origin-[var(--transform-origin)] transition-[opacity,scale] duration-150 ease-out data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95 ${
+            className={`z-[110] px-2 py-1 text-xs bg-popover text-popover-foreground border border-transparent rounded shadow-[var(--float-shadow)] origin-[var(--transform-origin)] transition-[opacity,scale] duration-150 ease-out data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95 data-[instant]:transition-none ${
               wide
                 ? 'max-w-[min(260px,calc(100vw-1rem))] leading-snug whitespace-normal [overflow-wrap:anywhere]'
                 : 'whitespace-nowrap'

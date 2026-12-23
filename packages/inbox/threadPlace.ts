@@ -44,10 +44,33 @@ export function parsePlaceLayout(key: string): PlaceLayout {
 /** The messages are on screen (not under a file, the Artifacts grid or a guide). */
 export const placeShown = (layout: PlaceLayout): boolean => layout.file !== 'covered' && !layout.grid && !layout.guide;
 
+/**
+ * Where a thread opens when no "New since you looked" or "Back from snooze" line shows. With nothing new: where it
+ * stands, its latest message. The top when the whole thread fits; else the end of the thread, so the latest message
+ * shows in full, unless that would cut off its top (it is taller than the view), when its top lands near the top of
+ * the view (`landingTop`). The top as before when every message is new (never looked at: no line above the first)
+ * and in a thread of one message (its top is the latest message's top).
+ */
+export function latestInViewTop(body: HTMLElement, phone = false): number {
+  const end = body.scrollHeight - body.clientHeight;
+  const articles = body.querySelectorAll<HTMLElement>('[data-message-article]');
+  const latest = articles[articles.length - 1];
+  if (end <= 0 || !latest || latest === articles[0] || body.querySelector('[data-message-article][data-new]')) return 0;
+  return Math.max(0, Math.min(end, landingTop(latest, phone)));
+}
+
+/**
+ * Where a thread lands on a message: just past its top line. The line parts it from the message above, which is
+ * scrolled away, so at the view's top it would only read as a rule under the bar (the bar has none). A phone's bar
+ * keeps its line, and the thread lands 6 px above the message there.
+ */
+export const landingTop = (message: HTMLElement, phone = false): number => (phone ? message.offsetTop - 6 : message.offsetTop + message.clientTop);
+
 /** What may hold a place: message parts in reading order (a message's own box is a last resort, it is long). */
 const PLACE_CANDIDATES = [
   '[data-fold-head]',
   '[data-open-head]',
+  '.ib-co-person > summary',
   '[data-message-article] :is(p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, img, [data-attachment-id])',
 ].join(', ');
 
@@ -116,13 +139,27 @@ export function placeInView(body: HTMLElement, place: ThreadPlace): boolean {
   return r.top >= view.top - 1 && r.bottom <= view.bottom + 1;
 }
 
-/** Put the place back: its element at the same distance from the top of the view. False when the thread is not laid out. */
-export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
-  if (body.clientHeight === 0 || !laidOut(body)) return false;
+/**
+ * Where a jump or a landing (a link to a message, a search result, a card's question) brings its element in the
+ * thread's view: centred, unless it is taller than the view, when its top comes in (centred, a message with many
+ * pictures would show only their middle, and not who sent it or what it asks).
+ */
+export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalPosition {
+  return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
+}
+
+/** The scrollTop that puts the place back: its element at the same distance from the top of the view. */
+export function placeTop(body: HTMLElement, place: ThreadPlace): number {
   let el: HTMLElement | null = place.el !== body && place.el.isConnected && body.contains(place.el) ? place.el : null;
   if (!el && place.selector) el = body.querySelector<HTMLElement>(place.selector);
-  if (el && laidOut(el)) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset;
-  else body.scrollTop = place.scrollTop;
+  if (el && laidOut(el)) return body.scrollTop + el.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset;
+  return place.scrollTop;
+}
+
+/** Put the place back (`placeTop`). False when the thread is not laid out. */
+export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
+  if (body.clientHeight === 0 || !laidOut(body)) return false;
+  body.scrollTop = placeTop(body, place);
   return true;
 }
 
@@ -138,8 +175,9 @@ export const PLACE_HOLD_MS = 1200;
  * press anywhere in `inputRoot`, the thread's whole pane: its foot and header
  * act on the thread too, and any scroll that leaves the view somewhere the hold
  * did not put it: PageDown with focus on the page, an overlay scrollbar
- * dragged) or the app (a search result landing, a jump to a card, `n`, an
- * arrival followed; those also stop it before they scroll). Returns a
+ * dragged; but not the browser's own clamp, the view moved up to the new end
+ * of content that got shorter) or the app (a search result landing, a jump to
+ * a card, `n`, an arrival followed; those also stop it before they scroll). Returns a
  * function that stops it. `onPlaced` hears each time it puts the place back.
  */
 export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () => void, holdMs = PLACE_HOLD_MS, inputRoot: HTMLElement = body): () => void {
@@ -154,7 +192,17 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   const anchoring = body.style.overflowAnchor;
   body.style.overflowAnchor = 'none';
   const onScroll = () => {
-    if (Math.abs(body.scrollTop - heldAt) > 1) stop();
+    if (Math.abs(body.scrollTop - heldAt) <= 1) return;
+    // The browser's own clamp, not a scroll: the content got shorter under a view held at its end (a thread at its
+    // foot while the sidebar springs back and its pictures shrink), and the browser moved the view up to the new end.
+    // The hold goes on, and puts the place back once the content is long enough again. The person's own scrolls
+    // stop it by their wheel, touch, key or press; an overlay scrollbar dragged up is not at the end.
+    const end = Math.max(0, body.scrollHeight - body.clientHeight);
+    if (body.scrollTop < heldAt && Math.abs(body.scrollTop - end) <= 1) {
+      heldAt = body.scrollTop;
+      return;
+    }
+    stop();
   };
   const observer = new ResizeObserver(() => {
     if (restorePlace(body, place)) {

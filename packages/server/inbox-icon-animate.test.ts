@@ -41,7 +41,16 @@ function world() {
     json,
     touch: () => {},
     setIconKept: async (set, icon) => set === "dcss" && icon === "orc",
+    // One project of this Inbox's, whose icon (`look`) the stand-in keeps as inbox-project-pictures.ts does.
+    projects: {
+      has: (id) => id === PROJECT,
+      look: (id) => looks.get(id),
+      setLook: (id, look) => (looks.set(id, look), true),
+      changed: () => void projectChanges.push(1),
+    },
   });
+  const looks = new Map<string, { hue: number; face?: string }>();
+  const projectChanges: number[] = [];
   const call = async (method: "GET" | "POST", body?: Record<string, unknown>) => {
     const url = new URL("http://127.0.0.1/api/inbox/icon-animate");
     try {
@@ -55,8 +64,50 @@ function world() {
   const ask = (icon: string, agent = "agent-a") => call("POST", { animate: { icon, agent, sessions: [] } });
   const show = (agent: string, face: string) => faces.change({ agent, sessions: [], face } as never);
   const faceOf = (agent: string) => faces.wire().faces[agent]?.face;
-  return { call, ask, show, faceOf, animate, icons };
+  return { call, ask, show, faceOf, animate, icons, looks, projectChanges };
 }
+
+const PROJECT = "prj_01JZ0000000000000000000001";
+
+test("a project's set icon can be animated: the hand-back becomes that project's icon only while it still shows the icon asked about", async () => {
+  const w = world();
+  w.looks.set(PROJECT, { hue: 3, face: "set:dcss/orc" });
+  const asked = await w.call("POST", { animate: { icon: "set:dcss/orc", project: PROJECT } });
+  expect(asked.status).toBe(200);
+  const animated = svg("#16a34a");
+  const back = await w.call("POST", { request: asked.body.request, picture: dataUrl(animated) });
+  expect(back.body).toMatchObject({ applied: true, icon: hash(animated), target: "project" });
+  // Its colour kept, its icon the agent's picture, and every window told.
+  expect(w.looks.get(PROJECT)).toEqual({ hue: 3, face: `own:${hash(animated)}` });
+  expect(w.projectChanges).toHaveLength(1);
+  // The way back names the set icon it replaced, as an agent's does.
+  expect((await w.call("GET")).body.results).toEqual([{ icon: "set:dcss/orc", result: hash(animated) }]);
+  // "Make it slower" in the same thread replaces this request's own result.
+  const slower = svg("#15803d");
+  expect((await w.call("POST", { request: asked.body.request, picture: dataUrl(slower) })).body).toMatchObject({ applied: true });
+  expect(w.looks.get(PROJECT)?.face).toBe(`own:${hash(slower)}`);
+
+  // The person moved on (a glyph): a later hand-back is kept with the pictures and shown nowhere.
+  const again = await w.call("POST", { animate: { icon: "set:dcss/orc", project: PROJECT } });
+  w.looks.set(PROJECT, { hue: 1 });
+  const late = svg("#b91c1c");
+  const refused = await w.call("POST", { request: again.body.request, picture: dataUrl(late) });
+  expect(refused.body).toMatchObject({ applied: false, target: "project" });
+  expect(w.looks.get(PROJECT)).toEqual({ hue: 1 });
+  expect(w.icons.read(hash(late), false)).not.toBeNull();
+  // Not a picture: refused as an agent's is, and the project keeps its icon.
+  const bad = await w.call("POST", { request: again.body.request, picture: `data:image/png;base64,${Buffer.from("<script>alert(1)</script>").toString("base64")}` });
+  expect(bad.status).toBe(400);
+  expect(w.looks.get(PROJECT)).toEqual({ hue: 1 });
+});
+
+test("a request about a project this Inbox does not have, or with no icon that can be shown, is refused", async () => {
+  const w = world();
+  expect((await w.call("POST", { animate: { icon: "set:dcss/orc", project: "prj_01JZ0000000000000000000009" } })).body).toEqual({ code: "project_not_found" });
+  expect((await w.call("POST", { animate: { icon: "set:dcss/orc", project: "../etc" } })).body).toEqual({ code: "project_not_found" });
+  expect((await w.call("POST", { animate: { icon: "set:dcss/elf", project: PROJECT } })).status).toBe(400);
+  expect((await w.call("GET")).body.results).toEqual([]);
+});
 
 test("a set's icon and one of our faces can be animated; the hand-back replaces only the agent asked about, and the way back names the face", async () => {
   const w = world();

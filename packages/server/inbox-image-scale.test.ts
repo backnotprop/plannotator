@@ -7,6 +7,9 @@
 import { describe, expect, test } from "bun:test";
 import { deflateSync } from "node:zlib";
 import { inboxImageWidth, isAnimatedPng, scaleInboxImage } from "./inbox-image-scale";
+
+/** An image route address asking for width `to` (`?w=`). */
+const at = (to: number | null) => new URL(`http://127.0.0.1/api/inbox/messages/msg_1/image?path=a.png${to === null ? "" : `&w=${to}`}`);
 import { inboxImageResponse } from "./inbox-message-images";
 
 const hasImage = typeof (globalThis as { Bun?: { Image?: unknown } }).Bun?.Image === "function";
@@ -62,6 +65,7 @@ describe("the width a request asks for", () => {
     const at = (query: string) => inboxImageWidth(new URL(`http://127.0.0.1/api/inbox/attachments/att_x/image${query}`));
     expect(at("?w=1600")).toBe(1600);
     expect(at("?version=sent&w=128")).toBe(128);
+    expect(at("?w=320")).toBe(320);
     expect(at("?w=800")).toBe(800);
     expect(at("")).toBeNull();
     expect(at("?w=4000")).toBeNull();
@@ -90,7 +94,7 @@ describe("the width a request asks for", () => {
 describe.if(hasImage)("a message's picture asked for at a width", () => {
   test("a wider PNG comes back that wide as WebP, with an ETag of its own that answers 304", async () => {
     const original = await png(2400, 1200);
-    const response = await inboxImageResponse(get(), served(original, 2400, 1200), 1600);
+    const response = await inboxImageResponse(get(), served(original, 2400, 1200), at(1600));
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/webp");
     expect(response.headers.get("x-image-width")).toBe("1600");
@@ -102,17 +106,17 @@ describe.if(hasImage)("a message's picture asked for at a width", () => {
     // The guards stay on the copy.
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("content-security-policy")).toContain("sandbox");
-    const again = await inboxImageResponse(get({ "if-none-match": etag }), served(original, 2400, 1200), 1600);
+    const again = await inboxImageResponse(get({ "if-none-match": etag }), served(original, 2400, 1200), at(1600));
     expect(again.status).toBe(304);
     // The original's own tag does not stand for the copy.
     const plainTag = (await inboxImageResponse(get(), served(original, 2400, 1200))).headers.get("etag")!;
-    expect((await inboxImageResponse(get({ "if-none-match": plainTag }), served(original, 2400, 1200), 1600)).status).toBe(200);
+    expect((await inboxImageResponse(get({ "if-none-match": plainTag }), served(original, 2400, 1200), at(1600))).status).toBe(200);
   });
 
   test("no width, a picture already that narrow, or an animated PNG: the original, byte for byte", async () => {
     const original = await png(1200, 600);
     for (const to of [null, 1600]) {
-      const response = await inboxImageResponse(get(), served(original, 1200, 600), to);
+      const response = await inboxImageResponse(get(), served(original, 1200, 600), at(to));
       expect(response.headers.get("content-type")).toBe("image/png");
       expect(new Uint8Array(await response.arrayBuffer())).toEqual(original);
     }
@@ -120,7 +124,7 @@ describe.if(hasImage)("a message's picture asked for at a width", () => {
     // Mark it animated: an acTL chunk right after IHDR (8 + 25 bytes in).
     const actl = new Uint8Array([0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
     const animated = new Uint8Array([...wide.subarray(0, 33), ...actl, ...wide.subarray(33)]);
-    const response = await inboxImageResponse(get(), served(animated, 2000, 100), 1600);
+    const response = await inboxImageResponse(get(), served(animated, 2000, 100), at(1600));
     expect(response.headers.get("content-type")).toBe("image/png");
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(animated);
   });

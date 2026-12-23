@@ -248,7 +248,7 @@ test("a click opens the thread and keeps the filter; the header ⋯ menu pins an
   await (await openThreadMenu(page)).click();
   await expect(pinned(page, threads.board)).toHaveCount(0);
   await expect(page.locator('[data-inbox-toast]')).toContainText('Unstarred');
-  await expect(page.locator('[data-inbox-toast]')).toContainText('Still in Waiting on you');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Still in the Inbox');
   const again = await openThreadMenu(page);
   await expect(again).toHaveText('Star thread');
   await again.click();
@@ -294,7 +294,7 @@ test("the pinned row's ⋯: Move up and down keep focus; Unpin shows the toast a
   await expect.poll(() => pinnedOrder(page)).toEqual([threads.nightly, threads.postings, threads.board]);
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Unstarred');
-  await expect(toast).toContainText('Still in Stopped on you');
+  await expect(toast).toContainText('Still in the Inbox');
   await expect(more(threads.postings)).toBeFocused();
   await shot(page, 'desktop-unpinned-light.png');
   await page.locator('body').focus();
@@ -306,9 +306,8 @@ test('archiving a pinned thread keeps it pinned, shown archived; it opens as an 
   const { page, threads } = world;
   await rowButton(page, threads.nightly).click({ button: 'right' });
   await page.locator('[data-row-action="archive"]').click();
-  // Archived in place, faded, until the list settles (approval "inbox-list-view", R7); the list's title tidies it away.
-  await expect(page.locator(`.ib-lbody [data-row="${threads.nightly}"]`)).toHaveAttribute('data-archived', '');
-  await page.locator('[data-list-refresh]').click();
+  // The list's row leaves at once (the owner, 2026-11-29); the pin stays, shown archived.
+  await expect(page.locator(`.ib-lbody [data-row="${threads.nightly}"]`)).toHaveCount(0);
   await expect(rowButton(page, threads.nightly)).toHaveCount(0);
   await expect(pinned(page, threads.nightly)).toHaveAttribute('data-state', 'archived');
   await expect(pinned(page, threads.nightly)).toHaveAccessibleName(/Archived$/);

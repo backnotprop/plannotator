@@ -19,6 +19,7 @@ import {
   type Agent,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
+import { endsWithTest } from "./ends-with-test";
 
 type Step =
   | { say: string }
@@ -381,7 +382,7 @@ new AgentSideConnection((conn): Agent => ({
         throw RequestError.authRequired(undefined, "Not logged in · Please run /login");
       } else if ("spawnStubborn" in step) {
         // Same process group as the agent (not detached), ignores SIGTERM like a stuck tool.
-        const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"], { stdio: "ignore" });
+        const child = spawn(process.execPath, ["-e", `${endsWithTest(process.ppid)}process.on('SIGTERM',()=>{});setInterval(()=>{},1000)`], { stdio: "ignore" });
         await sleep(200);
         log({ event: "stubborn", pid: child.pid });
       }

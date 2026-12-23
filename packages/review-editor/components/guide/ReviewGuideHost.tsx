@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useContext, useMemo, useRef } from 'react';
+import { GuideAwayContext, holdGuideSearch, type GuideSearchHold } from './guideAway';
 import { GuideHostProvider, type GuideDiffRendererContext, type GuideGlobalComments, type GuideHostValue } from '@plannotator/guide-viewer/host';
 import { useReviewState } from '../../dock/ReviewStateContext';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeView';
@@ -28,13 +29,30 @@ type InAppRendererProps = Omit<
   | 'allowScrollChaining'
 >;
 
+export { GuideAwayContext };
+
+/** AllFilesCodeView as the guide draws it: the focused file's keys (x, v, N…) only while the guide is on screen. */
+const GuideDiffRenderer: React.FC<AllFilesCodeViewProps> = (props) => {
+  const away = useContext(GuideAwayContext);
+  return <AllFilesCodeView {...props} isActive={!away && props.isActive !== false} />;
+};
+
 export const ReviewGuideHost: React.FC<{
   children: React.ReactNode;
   globalComments?: GuideGlobalComments;
+  /** The select-to-comment layer over the guide's prose (GuideProseComments). */
+  renderProse?: GuideHostValue['renderProse'];
   /** The top bar's Collapse all (GuideDiffControls): folds or opens every file card. */
   collapseAll?: GuideHostValue['collapseAll'];
-}> = ({ children, globalComments, collapseAll }) => {
+  /** Kept, hidden, while a file outside the review is shown (Go to Definition): the guide holds still until it is back. */
+  away?: boolean;
+}> = ({ children, globalComments, renderProse, collapseAll, away = false }) => {
   const state = useReviewState();
+
+  // A search hit chosen while away is not revealed on return (holdGuideSearch).
+  const searchHold = useRef<GuideSearchHold<typeof state.allFilesActiveSearchMatch>>({ shown: state.allFilesActiveSearchMatch, held: null });
+  searchHold.current = holdGuideSearch(searchHold.current, state.allFilesActiveSearchMatch, away);
+  const guideMatch = searchHold.current.shown;
 
   const getDiffRendererProps = useCallback(
     ({ focused }: GuideDiffRendererContext): InAppRendererProps => ({
@@ -76,7 +94,7 @@ export const ReviewGuideHost: React.FC<{
       searchQuery: state.isSearchPending ? '' : state.debouncedSearchQuery,
       searchMatches: state.searchMatches,
       activeSearchMatchId: state.activeSearchMatchId,
-      activeSearchMatch: state.allFilesActiveSearchMatch,
+      activeSearchMatch: guideMatch,
       onCodeNavRequest: state.onCodeNavRequest,
       aiAvailable: state.aiAvailable,
       onAskAIForFile: state.onAskAIForFile,
@@ -86,7 +104,7 @@ export const ReviewGuideHost: React.FC<{
       onClickAIMarker: state.onClickAIMarker,
       getAIHistoryForFile: state.getAIHistoryForFile,
     }),
-    [state],
+    [state, guideMatch],
   );
 
   const renderOverviewDiagram = useMemo(() => overviewDiagramRenderer(state.diagramEngine), [state.diagramEngine]);
@@ -95,21 +113,35 @@ export const ReviewGuideHost: React.FC<{
   const value = useMemo<GuideHostValue<InAppRendererProps>>(
     () => ({
       files: state.files,
-      DiffRenderer: AllFilesCodeView,
+      DiffRenderer: GuideDiffRenderer,
       getDiffRendererProps,
       revealFile: state.guideRevealFile,
       onRevealFile: state.onGuideRevealFile,
-      activeSearchMatch: state.allFilesActiveSearchMatch,
+      activeSearchMatch: guideMatch,
       generatedFiles: state.generatedFiles,
       renderOverviewDiagram,
       renderChapterDiagram,
       // A chapter diagram's fold outlives the review server's random port (cookies, or a host's own backend).
       diagramFoldStore: storage,
+      // What AllFilesCodeView draws, for a file box's first estimate (GuideScreen fits each box to its diff): the
+      // layout, and the arrow row after a changed file's last hunk (its default whole-file reader).
+      diffStyle: state.diffStyle,
+      opensWholeFiles: true,
       ...(globalComments ? { globalComments } : {}),
+      ...(renderProse ? { renderProse } : {}),
       ...(collapseAll ? { collapseAll } : {}),
     }),
-    [state.files, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll],
+    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, guideMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, renderProse, collapseAll],
   );
 
-  return <GuideHostProvider value={value}>{children}</GuideHostProvider>;
+  // While away, the guide is drawn with what it had when it was left: a search, a new setting or a reveal meant for
+  // the file on screen would move or redraw it out of sight, and Back would not find it where it was.
+  const shown = useRef(value);
+  if (!away) shown.current = value;
+
+  return (
+    <GuideAwayContext.Provider value={away}>
+      <GuideHostProvider value={shown.current}>{children}</GuideHostProvider>
+    </GuideAwayContext.Provider>
+  );
 };

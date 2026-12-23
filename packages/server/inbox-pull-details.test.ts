@@ -8,9 +8,20 @@
  *    left the list; a read for a PR the list did not name; a failed read kept; asking the forge twice for one read.
  */
 import { describe, expect, test } from "bun:test";
-import { createInboxPulls, InboxPullsError } from "./inbox-pulls";
+import { createInboxPulls as createReader, InboxPullsError } from "./inbox-pulls";
 import { pullDetailsOf } from "./inbox-pull-details";
 import type { PRContext } from "@plannotator/shared/pr-types";
+
+/**
+ * The reader, its lists waiting for a due read: these tests are of what the forge answers now (a list with an answer
+ * to show otherwise serves it at once and its read lands later: inbox-pulls-reads.test.ts).
+ */
+function createInboxPulls(...args: Parameters<typeof createReader>) {
+  const pulls = createReader(...args);
+  const list = pulls.list.bind(pulls);
+  pulls.list = (repos, options) => list(repos, { ...options, wait: true });
+  return pulls;
+}
 
 const context = (fields: Partial<PRContext> = {}): PRContext => ({
   body: "",

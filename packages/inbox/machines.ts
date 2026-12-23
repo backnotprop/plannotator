@@ -6,10 +6,12 @@
  * linked: every label, line and filter needs a linked machine. Pure.
  */
 
-import type { InboxLinkedMark, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { cutAtWord, plainLabel } from '@plannotator/core/inbox-folding';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
-import { windowProjectNames } from './projectLabels';
+import { projectMachineLabels, windowProjectNames } from './projectLabels';
+import { QUESTION_CHANGED_WORDS, questionChanged } from './decisions/questionChanged';
 
 export interface MachinesModel {
   /** This Inbox's own id, or null (an Inbox that cannot link). */
@@ -175,7 +177,7 @@ export function filterMachineRows(sections: readonly InboxListSection[], model: 
 export function machineCounts(sections: readonly InboxListSection[], model: MachinesModel): Map<string, number> {
   const counts = new Map<string, number>(model.all.map((m) => [m.id, 0]));
   for (const section of sections) {
-    if (section.id !== 'stopped' && section.id !== 'holding' && section.id !== 'waiting') continue;
+    if (!inboxGroupWaitsOnPerson(section.id)) continue;
     for (const row of section.threads) {
       const owner = row.machine ?? model.self;
       if (owner && counts.has(owner)) counts.set(owner, counts.get(owner)! + 1);
@@ -189,14 +191,15 @@ type NamedProject = { id: string; root: string; name: string; display_name?: unk
 /**
  * The window's one name per project (`windowProjectNames`), told apart within each machine only: the same folder
  * on two machines is not a clash of names, it is two machines. A project of another machine carries that
- * machine's name the way a clash carries its parent folder ("billing-svc · MacBook"), so a row reads its machine
- * where it reads its project. `label` false (one machine's list is shown): no machine name, as one project's list
- * drops the project.
+ * machine's name the way a clash carries its parent folder ("billing-svc · MacBook"); with `short` (Settings → Rows
+ * "Computer names on projects" off) only while another project reads the same name (`projectMachineLabels`).
+ * `label` false (one machine's list is shown): no machine name, as one project's list drops the project.
  */
 export function machineProjectNames(
   input: Parameters<typeof windowProjectNames>[0] & { projects: readonly NamedProject[] },
   model: MachinesModel,
   label: boolean,
+  short = false,
 ): Map<string, string> {
   if (model.linked.length === 0) return windowProjectNames(input);
   const groups = new Map<string, NamedProject[]>();
@@ -204,13 +207,10 @@ export function machineProjectNames(
     const owner = project.machine ?? model.self ?? '';
     groups.set(owner, [...(groups.get(owner) ?? []), project]);
   }
-  const out = new Map<string, string>();
-  for (const [owner, projects] of groups) {
-    const names = windowProjectNames({ ...input, projects });
-    const machine = label ? model.names.get(owner) : undefined;
-    for (const [id, name] of names) out.set(id, machine ? `${name} · ${machine}` : name);
-  }
-  return out;
+  return projectMachineLabels([...groups].map(([owner, projects]) => ({
+    names: windowProjectNames({ ...input, projects }),
+    machine: label ? model.names.get(owner) : undefined,
+  })), short);
 }
 
 /** A held write's thread-scoped id: the message (`messages/<id>/…`) or the thread (`threads/<id>/…`) it is for. */
@@ -242,16 +242,62 @@ export function threadOutbox(entries: ReadonlyMap<string, OutboxView>, thread: {
     .sort((a, b) => a.queued_at.localeCompare(b.queued_at));
 }
 
+/** When each whole read of the outbox (the window's re-read: every waiting entry and every notice) was asked for. */
+const outboxReads = new WeakMap<ReadonlyMap<string, OutboxView>, number>();
+/** Marks `read` as the whole outbox, as asked for at `asked` (performance.now()); returns it. */
+export function outboxRead<M extends ReadonlyMap<string, OutboxView>>(read: M, asked: number): M {
+  outboxReads.set(read, asked);
+  return read;
+}
+/** When the whole read `entries` was asked for; null for one an `outbox` frame changed since. */
+export function outboxReadAskedAt(entries: ReadonlyMap<string, OutboxView>): number | null {
+  return outboxReads.get(entries) ?? null;
+}
+
 /** Still on its way: never "delivered" before the other machine's Inbox answered (rule 12). */
 export function outboxPending(entry: Pick<OutboxView, 'state'>): boolean {
   return entry.state === 'queued' || entry.state === 'sending';
 }
 
 /**
- * What a thread says about a held write: waiting ("Sending to MacBook…", "Will send when MacBook is back"), or
- * why it did not land. Null once it landed (the reply is then in the thread itself).
+ * A refusal that means the message reached its agent: `agent_has_it` (a Take back too late) or `already_delivered`
+ * (a Send now, a move), as an error or a held write's answer from the other computer.
  */
-export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null): { tone: 'waiting' | 'failed'; text: string } | null {
+export function deliveredRefusal(refusal: unknown): boolean {
+  const code = refusal && typeof refusal === 'object' ? (refusal as { code?: unknown }).code : null;
+  return code === 'agent_has_it' || code === 'already_delivered';
+}
+
+/** An id in a refusal's words, which are written for agents: a question or action item's key, or a message's or thread's id. */
+const NAMES_AN_ID = /\b(?:[qa]-\w{6,}|[a-z]{2,6}_[0-9A-Z]{20,})/;
+
+const CLOSED_WORDS: Record<string, string> = {
+  question_superseded: 'no longer applies',
+  question_already_sent: 'was already answered',
+  question_not_found: 'is no longer there',
+  action_closed: 'no longer applies',
+  action_already_sent: 'was already marked',
+};
+
+/** A refusal about a question or action item, said with its own words; null for any other refusal. */
+function closedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = []): string | null {
+  const answer = entry.answer as { code?: unknown; key?: unknown; state?: unknown } | null;
+  const code = typeof answer?.code === 'string' ? answer.code : '';
+  if (!Object.hasOwn(CLOSED_WORDS, code)) return null;
+  const message = messages.find((m) => m.id === outboxTarget(entry)?.id);
+  const asked = [...(message?.questions ?? []), ...(message?.actions ?? [])].find((q) => q.key === answer!.key);
+  const action = code.startsWith('action_') || String(answer!.key).startsWith('a-');
+  const what = asked ? `“${cutAtWord(plainLabel(asked.prompt), 60)}”` : action ? 'That action item' : 'That question';
+  // Done by the agent meanwhile, not replaced.
+  return `${what} ${code === 'action_closed' && answer!.state === 'closed' ? 'is already done' : CLOSED_WORDS[code]}`;
+}
+
+/**
+ * What a thread says about a held write: waiting ("Sending to MacBook…", "Will send when MacBook is back"), or
+ * why it did not land. Null once it landed (the reply is then in the thread itself). `messages`: the thread's, so a
+ * refusal about a question or action item says its own words.
+ */
+export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null, messages?: readonly InboxMessageWire[]): { tone: 'waiting' | 'failed'; text: string } | null {
   const name = machine?.name ?? 'the other machine';
   if (outboxPending(entry)) {
     // Online or still connecting: on its way. Asleep or out of date: it waits for the machine.
@@ -262,8 +308,15 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
   if (entry.dismissed || !entry.notice) return null;
   switch (entry.notice.kind) {
     case 'refused': {
+      // A question that changed meanwhile: the approved line, never the refusal's key or revision (by its code).
+      // A Send whose question was already sent there meanwhile (a Send on that machine): the same line, never the key.
+      if (questionChanged(entry) || (/\/reply$/.test(entry.route) && (entry.answer as { code?: unknown } | null)?.code === 'question_already_sent')) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
+      // A Take back or Send now refused because the agent there already has it: it was delivered, so no failure.
+      // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
+      // Any other write refused with those codes (a move to another session) keeps its words.
+      if (deliveredRefusal(entry.answer) && /^messages\/[^/]+\/(take-back|send-now)$/.test(entry.route)) return null;
       const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
-      return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
+      return { tone: 'failed', text: `Not delivered: ${closedWords(entry, messages) ?? (typeof why === 'string' && why && !NAMES_AN_ID.test(why) ? why.replace(/\.$/, '') : `${name} refused it`)}.` };
     }
     case 'not_delivered':
       return { tone: 'failed', text: `Not delivered: ${name} was unlinked before it went.` };

@@ -3,7 +3,8 @@
  * computer (Studio) serves the agent door's pieces from the other machine's (Mini) `agent-file` door, read there by
  * offset, the door answered in process behind a stand-in link. What regresses: a far file a cloud agent cannot fetch;
  * pieces that re-read the whole file; a file that changed between pieces saved anyway; an older machine that
- * answers the whole file read as a piece; anything written on either computer; a dotenv name saved.
+ * answers the whole file read as a piece; anything written on either computer; a dotenv name saved; a picture a person's
+ * message there shows given to a cloud agent.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
@@ -15,8 +16,10 @@ import { INBOX_AGENT_FETCH_FILE } from "@plannotator/shared/inbox/agent-pairing"
 import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { FETCHED_FILE_WORDS } from "@plannotator/shared/inbox/saved-file";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxMarkupsDir } from "@plannotator/shared/inbox/markups";
 import { INBOX_AGENT_FETCH_PIECE_BYTES } from "./inbox-agent-files";
 import { createInboxAgentDoor } from "./inbox-agent-door";
+import { createInboxImageCapture } from "./inbox-message-images";
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { AGENT_FILE_OFFSET_HEADER, agentFileDoorAnswer, agentReadDoorAnswer } from "./inbox-far-read";
 import { createMachineAgentRead, FAR_READ_REFUSALS } from "./inbox-machine-agent-read";
@@ -49,6 +52,7 @@ function filesUnder(dir: string, prefix = ""): string[] {
 }
 const folderHashes = (dir: string) => Object.fromEntries(filesUnder(dir).map((file) => [file, sha(readFileSync(join(dir, file)))]));
 const TOKEN = "door-token-0123456789";
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 function computer(name: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `plannotator-far-piece-${name}-`)));
@@ -224,6 +228,63 @@ describe("a paired cloud agent fetches a linked machine's file", () => {
     expect(results.every((r) => !r.isError)).toBe(true);
     expect(results.map((r) => r.structuredContent!.offset)).toEqual(offsets);
     expect(most).toBe(2);
+  });
+
+  /**
+   * A thread the person started on Mini: their own picture by a path in the project (captured on open there), a file
+   * they attached and a drawing they made.
+   */
+  const personThread = async () => {
+    const w = await world();
+    mkdirSync(join(w.mini.projectRoot, "src"), { recursive: true });
+    const pictureBytes = Buffer.concat([PNG, Buffer.from("own-picture")]);
+    writeFileSync(join(w.mini.projectRoot, "src", "mine.png"), pictureBytes);
+    writeFileSync(join(w.mini.projectRoot, "src", "pay.ts"), "export const pay = 1;\n");
+    const markups = inboxMarkupsDir(w.mini.store.dir);
+    mkdirSync(markups, { recursive: true });
+    const drawingBytes = Buffer.concat([PNG, Buffer.from("drawing")]);
+    const drawing = `${sha(drawingBytes)}.png`;
+    writeFileSync(join(markups, drawing), drawingBytes);
+    const attached = (await recordInboxAttachments(w.mini.store.dir, ["src/pay.ts"], { base: w.mini.projectRoot, at: new Date().toISOString() }))[0]!;
+    const started = w.mini.store.startPersonThread({ project_id: w.mini.project.id, body: `Like this ![mine](src/mine.png), drawn on: ${join(markups, drawing)}`, to: { host: "claude-code", session: "ses_mini" }, idempotency_key: "k1", attachments: [attached] }).message;
+    const capture = createInboxImageCapture(w.mini.store);
+    capture.schedule(started.thread_id);
+    await capture.idle();
+    capture.stop();
+    const picture = w.mini.store.message(started.id)!.inline_images![0]!;
+    expect(picture.ref).toBe("src/mine.png");
+    type Read = { id: string; files?: { name: string }[]; inline_images?: { id: string }[]; attachments?: { id: string }[] };
+    const of = (result: Result) => (result.structuredContent!.thread.messages as Read[]).find((m) => m.id === started.id)!;
+    const fetched = async (file: string) => {
+      const result = await w.call(INBOX_AGENT_FETCH_FILE, { message_id: started.id, file });
+      return result.isError ? result.content[0]!.text.split(":")[0] : (result.structuredContent!.sha256 as string);
+    };
+    return { ...w, started, picture, attached, drawing, drawingBytes, of, fetched };
+  };
+
+  test("of a person's message there, a cloud agent is given their attached file and drawing, never a picture their message shows", async () => {
+    const w = await personThread();
+    const read = await w.call("read_thread", { thread_id: w.started.thread_id });
+    expect((w.of(read).files ?? []).map((file) => file.name)).toEqual(["pay.ts", w.drawing]);
+    expect(read.content[0]!.text).not.toContain(w.picture.path);
+    const full = w.of(await w.call("read_thread", { thread_id: w.started.thread_id, format: "full" }));
+    expect([full.inline_images, full.attachments?.map((a) => a.id)]).toEqual([[], [w.attached.id]]);
+    const asked = w.asks.length;
+    expect([await w.fetched(w.picture.id), await w.fetched(w.picture.path), await w.fetched("mine.png")]).toEqual(["file_not_found", "file_not_found", "file_not_found"]);
+    // Refused here: the picture's bytes were never asked of Mini.
+    expect(w.asks.slice(asked).filter((a) => a.startsWith("agent-file"))).toEqual([]);
+    expect([await w.fetched(w.attached.id), await w.fetched("pay.ts"), await w.fetched(w.drawing)]).toEqual([w.attached.sent_sha256, w.attached.sent_sha256, sha(w.drawingBytes)]);
+  });
+
+  test("an agent on this computer reads the same thread there as before, and a cloud agent an agent's message there", async () => {
+    const w = await personThread();
+    const read = w.studio.tools().read_thread!;
+    const windowed = await read.handler({ agent_session: "ses-local", agent_host: "claude-code", thread_id: w.started.thread_id }, {});
+    expect((w.of(windowed).files ?? []).map((file) => file.name)).toEqual(["pay.ts", "mine.png", w.drawing]);
+    const full = await read.handler({ agent_session: "ses-local", agent_host: "claude-code", thread_id: w.started.thread_id, format: "full" }, {});
+    expect((w.of(full).inline_images ?? []).map((image) => image.id)).toEqual([w.picture.id]);
+    const agents = await w.call(INBOX_AGENT_FETCH_FILE, { message_id: w.message.id, file: "dump.bin", offset: 0 });
+    expect([agents.isError ?? false, agents.structuredContent?.sha256]).toEqual([false, sha(w.big)]);
   });
 
   test("a dotenv name is never saved, from a far piece or any piece the Inbox names", async () => {

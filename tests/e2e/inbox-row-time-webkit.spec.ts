@@ -179,6 +179,9 @@ test('at 320 the clock and the time keep one line, and the long project is what 
       if (name !== 'shortTwo') expect(line.projectCut, `${name}: the project is cut`).toBe(true);
     }
   } finally {
+    // Routes off first, waiting for a handler still running (the list refetches its threads on its own), so none
+    // reads its fetched answer after the context is gone ("Response has been disposed").
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close();
   }
 });
@@ -191,9 +194,6 @@ test('every row, every look, 320 and 390, at the largest text size: the time is 
         for (const look of [[], ['compact'], ['titleFirst'], ['highlight', 'compact', 'hideAgents']]) {
           await post('/api/inbox/settings', { rows: look, text_size });
           await openList(page);
-          // The read row is in Quiet, folded by default.
-          const quiet = page.locator('[data-section-id="quiet"] .ib-band');
-          if ((await quiet.getAttribute('aria-expanded')) !== 'true') await quiet.click();
           for (const [name, id] of Object.entries(rows)) {
             const where = `${width}px, text ${text_size}, [${look.join(' ')}], ${name}`;
             const line = await lineOf(page, id);
@@ -204,6 +204,7 @@ test('every row, every look, 320 and 390, at the largest text size: the time is 
         }
       }
     } finally {
+      await page.unrouteAll({ behavior: 'wait' });
       await context.close();
     }
   }
@@ -221,6 +222,7 @@ test('pictures: a phone, dark and light, 390 and 320', async ({ browser }) => {
         await page.waitForTimeout(300);
         await page.screenshot({ path: join(shots!, `${tag}-${scheme}-${width}.png`) });
       } finally {
+        await page.unrouteAll({ behavior: 'wait' });
         await context.close();
       }
     }

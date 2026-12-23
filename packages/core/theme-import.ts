@@ -68,8 +68,9 @@ export function parseJsonc(text: string): unknown {
     } else if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2);
       i = end < 0 ? text.length : end + 2;
-    } else if (c === ',' && /^\s*(?:\/\/[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*[}\]]/.test(text.slice(i + 1, i + 4097))) {
+    } else if (c === ',' && /^\s*(?:\/\/[^\n]*\n\s*|\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*[}\]]/.test(text.slice(i + 1, i + 4097))) {
       // A trailing comma (before a closing brace or bracket, comments between allowed): dropped.
+      // Each block comment ends at its first `*/`, so the pattern has one way to match.
       i++;
     } else {
       out += c;

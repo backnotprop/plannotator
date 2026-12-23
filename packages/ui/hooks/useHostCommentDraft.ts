@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ImageAttachment } from '../types';
 import { CommentDraftHostContext, type HostCommentDraft } from '../components/CommentDraftHost';
+import { onCommentDraftsReset } from '../utils/commentDraftStore';
 
 const SAVE_AFTER_MS = 400;
 
@@ -99,6 +100,15 @@ export function useHostCommentDraft(
     },
     [write],
   );
+
+  // `resetCommentDrafts()` (a host's change of person): the last person's words, about to be written, never are; the
+  // box empties, and what is typed next is written as before.
+  useEffect(() => onCommentDraftsReset(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    saved.current = serial('', []);
+    setConflict(undefined);
+  }), []);
 
   const keepMine = useCallback(() => write(true), [write]);
   const takeTheirs = useCallback(() => {

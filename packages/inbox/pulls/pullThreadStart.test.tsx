@@ -34,6 +34,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxPull, InboxPullLink, InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import type { PullsPageProps } from './PullsPage';
 import { pullsStateOf } from './reviewsTestState';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { PullsPage } = (hasDom ? await import('./PullsPage') : {}) as typeof import('./PullsPage');
@@ -245,7 +246,8 @@ test.skipIf(!hasDom)('Start a thread: the page becomes an empty thread for the P
   expect(['Fix RTL in the date picker', 'fix/rtl', '+142', '−38', 'Checks passed'].every((words) => line.textContent!.includes(words))).toBe(true);
   expect([...line.querySelectorAll('[data-pull-context-go]')].map((b) => b.textContent)).toEqual(['Guided review', 'The diff']);
   expect(pane.querySelector('[data-pull-thread-empty]')!.textContent).toBe('Ask anything about this pull request. Your first message starts the thread.');
-  expect(document.activeElement === field() && field().value === '').toBe(true);
+  expect(field().value).toBe('');
+  expectFocusOn(field(), 'the message box');
   // To: the live agent of the PR's project; its list holds that project's agents only, and a new session there.
   expect(pane.querySelector('[data-recipient]')!.textContent!.includes('Claude Code')).toBe(true);
   await click('[data-pull-thread-start] [data-recipient]');
@@ -394,6 +396,7 @@ test.skipIf(!hasDom)("the thread's first message shows the person's words, and t
   expect(host.textContent!.includes('Pull request')).toBe(false);
   const toggle = host.querySelector<HTMLButtonElement>('[data-pull-details-toggle]')!;
   expect(toggle.textContent).toBe('Sent with: this PR’s details');
+  expect(toggle.lastElementChild?.classList.contains('ib-fold-chev')).toBe(true);
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   await act(async () => toggle.click());
   expect(host.querySelector('[data-pull-details-text]')!.textContent).toBe(pullHandoffMessage(inboxPullStacks([single])[0]!, { kind: 'thread' }));
@@ -534,7 +537,7 @@ test.skipIf(!hasDom)("the keys: an IME's Enter and Escape are its own; Escape cl
   expect(!!$('[data-pull-thread-start]') && !document.querySelector('[data-skill-menu]')).toBe(true);
   await escape();
   expect(!!$('[data-launchpad]')).toBe(true);
-  expect(document.activeElement === $('[data-launch-go="start-thread"]')).toBe(true);
+  expectFocusOn($('[data-launch-go="start-thread"]'), 'Start a thread');
 });
 
 test.skipIf(!hasDom)('no agent can take the thread: said before any typing, and Send stays off', async () => {

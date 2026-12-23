@@ -66,6 +66,11 @@ const draftBody = (generation: number, ids: string[]) => ({
 });
 
 const idsOf = (list: { id: string }[] | undefined) => (list ?? []).map((a) => a.id);
+/** A document's copy on GET: `found` on a 200, else the status (no copy is `200 { found: false }`). */
+const copyFound = async (baseUrl: string, path: string) => {
+  const res = await fetch(`${baseUrl}/api/draft/document?path=${encodeURIComponent(path)}`);
+  return res.status === 200 ? ((await res.json()) as { found?: boolean }).found : res.status;
+};
 
 interface LoadedDraft {
   annotations?: { id: string }[];
@@ -224,7 +229,7 @@ export function defineLinkedDocumentDraftScenarios(runtime: string, start: Linke
       const { body } = await loadDraft(server);
       expect(idsOf(body.annotations)).toEqual(["on-plan"]);
       expect(body.documents).toBeUndefined();
-      expect((await fetch(`${server.url}/api/draft/document?path=${encodeURIComponent(design)}`)).status).toBe(404);
+      expect(await copyFound(server.url, design)).toBe(false);
     });
 
     const planDecisions = {
@@ -248,7 +253,7 @@ export function defineLinkedDocumentDraftScenarios(runtime: string, start: Linke
         const reopened = await openPlan(plan);
         expect((await loadDraft(reopened)).status).toBe(204);
         for (const path of [design, notes]) {
-          expect((await fetch(`${reopened.url}/api/draft/document?path=${encodeURIComponent(path)}`)).status).toBe(404);
+          expect(await copyFound(reopened.url, path)).toBe(false);
         }
       });
 
@@ -272,7 +277,7 @@ export function defineLinkedDocumentDraftScenarios(runtime: string, start: Linke
         // The restored copy was sent and is gone; the unrestored one was not
         // sent, so it is offered again.
         const reopened = await openPlan(plan);
-        expect((await fetch(`${reopened.url}/api/draft/document?path=${encodeURIComponent(design)}`)).status).toBe(404);
+        expect(await copyFound(reopened.url, design)).toBe(false);
         expect((await loadDraft(reopened)).body.documents?.map((d) => [d.path, idsOf(d.annotations)])).toEqual([
           [notes, ["on-notes"]],
         ]);
@@ -338,7 +343,7 @@ export function defineLinkedDocumentDraftScenarios(runtime: string, start: Linke
           await saveDocuments(b, [{ path: designB, annotations: [comment("b-design")] }]);
           expect(b.unsent()).toBe(1);
           expect((await post(b, decision.path, decision.body)).status).toBe(200);
-          expect((await fetch(`${b.url}/api/draft/document?path=${encodeURIComponent(designB)}`)).status).toBe(404);
+          expect(await copyFound(b.url, designB)).toBe(false);
           await close(b);
 
           // Back in folder A: A's comments are still offered on a reload.
@@ -428,7 +433,7 @@ export function defineLinkedDocumentDraftScenarios(runtime: string, start: Linke
 
       const sent = await post(server, "/api/feedback", { feedback: "Thanks", annotations: [], draftGeneration: 2 });
       expect(sent.status).toBe(200);
-      expect((await fetch(`${server.url}/api/draft/document?path=${encodeURIComponent(design)}`)).status).toBe(404);
+      expect(await copyFound(server.url, design)).toBe(false);
     });
   });
 }

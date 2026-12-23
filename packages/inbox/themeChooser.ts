@@ -77,11 +77,11 @@ export function useThemeChooser(input: ThemeChooserInput) {
 }
 
 /**
- * "Choose your own": Settings opens on General and its Colors row (components/Palettes.tsx) comes into view with the
- * focus on the half in use, once Settings has drawn it. No address of its own: `#settings/general` is the page's.
+ * "Choose your own": Settings opens on Appearance and its Colors row (components/Palettes.tsx) comes into view with the
+ * focus on the half in use, once Settings has drawn it. No address of its own: `#settings/appearance` is the page's.
  */
 export function openThemeSettings(): void {
-  window.location.hash = '#settings/general';
+  window.location.hash = '#settings/appearance';
   let tries = 0;
   const land = () => {
     const row = document.querySelector<HTMLElement>('[data-settings-palettes]');

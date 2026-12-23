@@ -22,8 +22,12 @@ export const SEEN_RETRIES = 5;
 export const SEEN_RETRY_MS = 1000;
 /** How long a look that landed waits for its record (written before the look answers) to bring the list read. */
 export const LOOK_RECORD_WAIT_MS = 250;
-/** Records this close together share one read, started this long after the last of them. */
+/** How long records gather from the first one, even while more keep arriving. */
 export const RECORD_PAUSE_MS = 80;
+/** A record after this long with none is read at once; the ones that follow it gather for the pause. */
+export const RECORD_QUIET_MS = 500;
+/** One write's records (a message, its questions, its thread's own line) reach the window within this. */
+export const RECORD_GATHER_MS = 16;
 /** The What's new page asks again this often while the server fetches the notes (its request gives up after 10 s). */
 export const WHATS_NEW_RETRIES = 15;
 export const WHATS_NEW_RETRY_MS = 1000;
@@ -43,6 +47,8 @@ export const THREAD_READ_RETRY_MS = [250, 1000, 2000, 4000, 5000] as const;
  * a dropped one is; before this it waited for good.
  */
 export const THREAD_READ_TIMEOUT_MS = 8000;
+/** A busy Inbox's quiet wait (panes/paneReads.ts) ends this long after the first failed read of an open began. */
+export const THREAD_READ_QUIET_MS = 30_000;
 /** How long a fresh load's 404 waits for the first merged list before it says the thread is not here. */
 export const FIRST_LIST_WAIT_MS = 10_000;
 /** How long "Not sent to MacBook: it is no longer linked." stays: long enough to read and go to Settings. */
@@ -59,4 +65,6 @@ export interface ThreadLoad {
   error: string;
   /** Failed only because linked machines have not sent their lists yet: what it waits for, said in place of the error. */
   waiting?: string | null;
+  /** The thread on screen is no longer in the Inbox (deleted elsewhere): it stays as it was, says so, and is not read again. */
+  gone?: true;
 }

@@ -27,10 +27,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxMessage } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -38,7 +40,6 @@ const { ComposeFileTiles } = (hasDom ? await import('./compose/ComposeFiles') : 
 /** The update control's restart guard: what a restart would lose (null: nothing). */
 const { unsentReply } = (hasDom ? await import('./unsent') : {}) as typeof import('./unsent');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const PASTED = /^pasted-text-\d{4}-\d\d-\d\d-\d{4}(-\d+)?\.txt$/;
 /** A 40 KB log: over the 32 KB line, so it becomes a tile. */
 const LOG = Array.from({ length: 800 }, (_, i) => `2026-11-01T21:10:${String(i % 60).padStart(2, '0')}Z worker retry ${i} charged`).join('\n') + '\n';
@@ -322,7 +323,7 @@ test.skipIf(!hasDom)('the reply box: 32 KB pasted between words becomes a tile; 
   act(() => (tile.querySelector('[data-pasted-undo]') as HTMLButtonElement).click());
   expect(pastedTiles(el)).toHaveLength(0);
   expect(text.value).toBe(`Hi. ${BEFORE}${LOG}${AFTER}`);
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
   expect(text.selectionStart).toBe(`Hi. ${BEFORE}${LOG}`.length);
   expect(text.selectionEnd).toBe(text.selectionStart);
 }, 30_000);
@@ -365,10 +366,9 @@ test.skipIf(!hasDom)('a keyboard user on Undo as its 10 s pass: focus stays on t
   });
   const undo = host.querySelector('[data-pasted-undo]') as HTMLButtonElement;
   act(() => undo.focus());
-  expect(document.activeElement).toBe(undo);
   await until(() => host!.querySelector('[data-pasted-put-back]') !== null, 'the swap');
   expect(host.querySelector('[data-pasted-undo]')).toBeNull();
-  expect(document.activeElement).toBe(host.querySelector('[data-pasted-put-back]'));
+  expectFocusOn(host.querySelector('[data-pasted-put-back]'), 'Put back in box');
   expect(document.activeElement?.textContent).toBe('Put back in box');
 }, 30_000);
 

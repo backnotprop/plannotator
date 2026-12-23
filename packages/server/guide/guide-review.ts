@@ -703,6 +703,10 @@ export function createGuideSession(): GuideSession {
 
     async buildCommand({ cwd, patch, diffType, options, prMetadata, changedFiles, config, repair }) {
       const engine = (typeof config?.engine === "string" ? config.engine : "claude") as "claude" | "codex" | MarkerEngineId;
+      // An ACP engine (Antigravity) runs code reviews only: a guide job naming
+      // one, sent straight to the API, is refused before anything starts.
+      const acpEngine = MARKER_ENGINES[engine as MarkerEngineId];
+      if (acpEngine?.acp) throw new Error(`${acpEngine.name} runs code reviews only, not Guided Reviews.`);
       const explicitModel = typeof config?.model === "string" && config.model ? config.model : null;
       // "sonnet" is a Claude model, so we must NOT pass it to Codex or the
       // marker engines (Cursor, OpenCode, Pi) when no model is explicitly
@@ -723,8 +727,8 @@ export function createGuideSession(): GuideSession {
           const thinking = "minimal";
           const nonce = makeMarkerNonce();
           const markerPrompt = composeGuideMarkerRepairPrompt(repair.payload, nonce);
-          const { command } = buildMarkerCommand(markerEngine, markerPrompt, model || undefined, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
-          return { command, prompt: markerPrompt, cwd, label: "Guide Repair", captureStdout: true, engine: markerEngine.id, model, thinking };
+          const { command, stdinPrompt } = buildMarkerCommand(markerEngine, markerPrompt, model || undefined, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
+          return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt: markerPrompt, cwd, label: "Guide Repair", captureStdout: true, engine: markerEngine.id, model, thinking };
         }
 
         const repairPrompt = buildGuideRepairPrompt(repair.payload);
@@ -765,8 +769,8 @@ export function createGuideSession(): GuideSession {
         const thinking = typeof config?.thinking === "string" && config.thinking ? config.thinking : undefined;
         const nonce = makeMarkerNonce();
         const markerPrompt = composeGuideMarkerPrompt(userMessage, nonce, extraInstructions);
-        const { command } = buildMarkerCommand(markerEngine, markerPrompt, model || undefined, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
-        return { command, prompt: markerPrompt, cwd, label: "Guided Review", captureStdout: true, engine: markerEngine.id, model, thinking };
+        const { command, stdinPrompt } = buildMarkerCommand(markerEngine, markerPrompt, model || undefined, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
+        return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt: markerPrompt, cwd, label: "Guided Review", captureStdout: true, engine: markerEngine.id, model, thinking };
       }
 
       const prompt = composeGuideMethodology(extraInstructions) + "\n\n---\n\n" + userMessage;

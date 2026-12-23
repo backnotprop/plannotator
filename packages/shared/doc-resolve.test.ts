@@ -85,6 +85,15 @@ describe("readPlanFile", () => {
 		expect(readPlanFile(planPath, plan)?.path).toBe(join(dir, "plan.md"));
 	});
 
+	test("trusts a plan file saved with CRLF line endings against the same text with LF (#3800)", () => {
+		const dir = realpathSync(makeTempDir("plannotator-plan-file-crlf-"));
+		const planPath = join(dir, "plan.md");
+		writeFileSync(planPath, plan.replaceAll("\n", "\r\n"));
+
+		expect(readPlanFile(planPath, plan)?.path).toBe(planPath);
+		expect(readPlanFile(planPath, plan.replace("evidence", "proof"))).toBeNull();
+	});
+
 	test("refuses a path whose file holds something other than the plan", () => {
 		const dir = makeTempDir("plannotator-plan-file-mismatch-");
 		const planPath = join(dir, "plan.md");

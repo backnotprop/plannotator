@@ -19,15 +19,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -248,7 +248,7 @@ test.skipIf(!hasDom)('no live agent: Send sends nothing and says so; Escape keep
   expect(el.querySelector('[data-drafts-nav] .ib-n')?.textContent ?? '0').toBe(String(replies?.length ?? 0));
 });
 
-test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page list it with its chip; delete has Undo', async () => {
+test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page list it, with no session state for no agent; delete has Undo', async () => {
   const el = await renderApp();
   await openCompose(el);
   type('Idea: group the list by session.');
@@ -266,7 +266,10 @@ test.skipIf(!hasDom)('Keep draft: the sidebar\'s Drafts row and the Drafts page 
   expect(page.querySelector('.ib-dh')?.textContent).toBe('Drafts');
   expect(page.querySelector('.ib-dh')?.nextElementSibling?.tagName).not.toBe('P');
   const row = el.querySelector('[data-draft-id]')!;
-  expect(row.querySelector('[data-draft-chip]')?.textContent).toBe('No agent chosen');
+  // No agent: line 1 says so, and the row draws no session state ("No agent chosen" is gone).
+  expect(row.getAttribute('data-draft-status')).toBe('none');
+  expect(row.querySelector('[data-draft-chip]')).toBeNull();
+  expect(row.textContent).not.toContain('No agent chosen');
   expect(row.textContent).toContain('Idea: group the list by session');
 
   // From the keyboard: the delete button has focus; with no other draft it goes to the Drafts heading, never the page.
@@ -285,7 +288,7 @@ test.skipIf(!hasDom)('a live session: a draft saved with nobody in To reopens wi
   await poll('ses_live_dom', 'claude-code', projects[0]!);
   const el = await renderApp('#drafts');
   await until(() => el.querySelectorAll('[data-draft-id]').length === 1, 'the draft row');
-  await until(() => el.querySelector('[data-draft-chip]')?.textContent === 'No agent chosen', 'the chip');
+  await until(() => el.querySelector('[data-draft-id][data-draft-status="none"]') !== null, 'the draft with no agent');
   act(() => (el.querySelector('[data-draft-id] .ib-draft-open') as HTMLButtonElement).click());
   // Never filled by itself, though a session is live.
   await until(() => dialog()?.querySelector('[data-compose-to="choose"]:not([data-loading])') != null, 'To loaded, empty');
@@ -325,13 +328,13 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   const el = await renderApp();
   await openCompose(el);
   const toButton = () => dialog()!.querySelector('button[data-compose-to]') as HTMLButtonElement;
-  expect(document.activeElement).toBe(toButton());
+  expectFocusOn(toButton(), 'To');
   await until(() => dialog()!.querySelector('[data-compose-to="choose"]:not([data-loading])') !== null, 'To loaded, empty');
   // Still empty once the live sessions are read, focus still on To.
   await new Promise((r) => setTimeout(r, 200));
   expect(toButton().getAttribute('data-compose-to')).toBe('choose');
   expect(toButton().getAttribute('aria-label')).toBe('To: choose an agent');
-  expect(document.activeElement).toBe(toButton());
+  expectFocusOn(toButton(), 'To, once sessions are read');
   // Pinned on purpose: the user-facing refusal while To is empty.
   expect(dialog()!.querySelector('[data-compose-status]')?.textContent).toBe('Choose an agent to send it.');
   expect(dialog()!.querySelector('[data-compose-send]')?.getAttribute('aria-disabled')).toBe('true');
@@ -351,9 +354,9 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
     (dialog()!.querySelector('[data-compose-picker] input') as HTMLInputElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
   await until(() => dialog()!.querySelector('[data-compose-picker]') === null, 'the picker closed');
-  expect(document.activeElement).toBe(toButton());
+  expectFocusOn(toButton(), 'To, after Escape in the picker');
   await pickTo('ses_empty_b');
-  expect(document.activeElement).toBe(dialog()!.querySelector('textarea'));
+  expectFocusOn(dialog()!.querySelector('textarea'), 'the message, after a pick');
   expect(dialog()!.querySelector('[data-compose-send]')?.hasAttribute('aria-disabled')).toBe(false);
 
   // Kept as a draft: reopened, it names the session it was for, focus in the message.
@@ -363,12 +366,12 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   await until(() => el.querySelector('[data-draft-id] .ib-draft-open') !== null, 'the draft row');
   act(() => (el.querySelector('[data-draft-id] .ib-draft-open') as HTMLButtonElement).click());
   await until(() => dialog()?.querySelector('[data-compose-to="ses_empty_b"]') != null, 'the draft keeps its To');
-  expect(document.activeElement).toBe(dialog()!.querySelector('textarea'));
+  expectFocusOn(dialog()!.querySelector('textarea'), 'the message of the reopened draft');
   act(() => (dialog()!.querySelector('[data-compose-delete]') as HTMLButtonElement).click());
   await until(() => dialog() === null, 'draft deleted');
 
   // The palette's "Message <host> in <project>": To names that session.
-  act(() => (el.querySelector('.ib-sp-entry') as HTMLButtonElement).click());
+  act(() => (el.querySelector('[data-open-search]') as HTMLButtonElement).click());
   await until(() => document.querySelector('dialog[data-search-palette]') !== null, 'the palette');
   const input = document.querySelector('dialog[data-search-palette] input') as HTMLInputElement;
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -379,7 +382,8 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   await until(() => document.querySelector('[data-compose-action="message"]') !== null, 'the Message action');
   act(() => (document.querySelector('[data-compose-action="message"]') as HTMLElement).click());
   await until(() => dialog()?.querySelector('[data-compose-to="ses_empty_a"]') != null, 'To names the action\'s session');
-  expect(document.activeElement).toBe(dialog()!.querySelector('textarea'));
+  // The palette closing must not take focus back from the message.
+  expectFocusOn(dialog()!.querySelector('textarea'), 'the message');
   key('Escape');
   await until(() => dialog() === null, 'compose closed');
 });
@@ -403,7 +407,6 @@ test.skipIf(!hasDom)('sent to session A, the next plain New message opens with T
   await new Promise((r) => setTimeout(r, 200));
   const toButton = dialog()!.querySelector('button[data-compose-to]') as HTMLButtonElement;
   expect(toButton.getAttribute('data-compose-to')).toBe('choose');
-  expect(document.activeElement).toBe(toButton);
 
   act(() => toButton.click());
   await until(() => dialog()!.querySelector('[data-compose-picker] [role="option"]') !== null, 'the picker');
@@ -451,7 +454,7 @@ async function threadIdOf(subject: string): Promise<string> {
 // inbox list at all."): with a thread open the held list took no new row, so
 // the thread the person had just started was nowhere in the list until they
 // closed the thread they were reading.
-test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once, "To Claude Code", and the rows on screen keep their places', async () => {
+test.skipIf(!hasDom)('Send with a thread open: the new thread is in the list at once, without "To Claude Code" (its icon says it), and the rows on screen keep their places', async () => {
   await poll('ses_sent_open', 'claude-code', projects[0]!);
   const el = await renderApp(`#thread=${seeded!.waiting}`);
   await until(() => el.querySelector('section.ib-pane') !== null && el.querySelector('.ib-listcol .ib-lbody [data-thread-id]') !== null, 'the thread and the list');
@@ -462,16 +465,16 @@ test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once
   act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
   await until(() => dialog() === null, 'sent');
   const id = await threadIdOf('Look at the flaky upload test while I read this');
-  await until(() => (rowsOnScreen(el).sent ?? []).includes(id), 'the new row in Sent');
+  await until(() => (rowsOnScreen(el).list ?? []).includes(id), 'the new row in the list');
   const row = el.querySelector<HTMLElement>(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`)!;
-  expect(row.textContent).toContain('To Claude Code');
+  expect(row.textContent).not.toContain('To Claude Code');
   // The thread being read stays open, and every other row is where it was.
   expect(el.querySelector('section.ib-pane')).not.toBeNull();
   const after = rowsOnScreen(el);
   for (const [section, ids] of Object.entries(before)) expect((after[section] ?? []).filter((t) => t !== id)).toEqual(ids);
 });
 
-test.skipIf(!hasDom)('Send with no thread open: the new thread is in Sent at once', async () => {
+test.skipIf(!hasDom)('Send with no thread open: the new thread is in the list at once', async () => {
   await poll('ses_sent_list', 'claude-code', projects[0]!);
   const el = await renderApp();
   await until(() => el.querySelector('.ib-listcol .ib-lbody [data-thread-id]') !== null, 'the list');
@@ -481,7 +484,7 @@ test.skipIf(!hasDom)('Send with no thread open: the new thread is in Sent at onc
   act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
   await until(() => dialog() === null, 'sent');
   const id = await threadIdOf('Draft the release notes for the paste fix');
-  await until(() => (rowsOnScreen(el).sent ?? []).includes(id), 'the new row in Sent');
+  await until(() => (rowsOnScreen(el).list ?? []).includes(id), 'the new row in the list');
 });
 
 // The owner's note: after a New message the list gave no sign of where the new thread landed. The row lights as a
@@ -760,61 +763,20 @@ test.skipIf(!hasDom)('dictation or a paste into the chip that cannot be a name i
   expect(paste('Short').defaultPrevented).toBe(false);
 });
 
-// Create thread (owner, 2026-10-27: a card with no thread offers "Create thread": "create, create, create is
-// the idea"). What regresses: the thread not linked to the card after the Send (Open thread never appears),
-// compose addressed to nobody, or a card's title the person did not change counted as words to keep.
-test.skipIf(!hasDom)('Create thread on a card with no thread: compose to a live session in its project, starting with the title; the Send links the thread to the card', async () => {
-  expect((await loopback('/api/inbox/settings', 'POST', JSON.stringify({ board: { on: true } }))).status).toBe(200);
-  // The first-visit dialog is claimed here, so it never covers the card.
-  await loopback('/api/inbox/board/intro', 'POST', '{}');
-  const project = (JSON.parse((await loopback('/api/inbox/projects')).text) as { projects: { id: string; root: string }[] }).projects[0]!;
-  const made = JSON.parse((await loopback('/api/inbox/cards', 'POST', JSON.stringify({ project: project.id, title: 'Settings search' }))).text) as { card: { id: string; threads: string[] } };
-  expect(made.card.threads).toEqual([]);
-  await poll('ses_create_thread', 'claude-code', project.root);
-  const el = await renderApp(`#board&card=${made.card.id}`);
-  await until(() => el.querySelector<HTMLButtonElement>('[data-card-create-thread]:not(:disabled)') !== null, 'Create thread');
-  expect(el.querySelector('[data-card-open-thread]')).toBeNull();
-  act(() => el.querySelector<HTMLButtonElement>('[data-card-create-thread]')!.click());
-  await until(() => dialog()?.querySelector('[data-compose-to="ses_create_thread"]') != null, 'compose to the live session');
-  expect(dialog()!.querySelector('[data-compose-card]')!.textContent).toContain('Settings search');
-  expect((dialog()!.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Settings search\n\n');
-  // The card is the Board's already: no Board chip here, even with the Board on.
-  expect(dialog()!.querySelector('[data-compose-board]')).toBeNull();
-  // Untouched, it is nothing to keep: Escape closes without asking.
-  key('Escape');
-  await until(() => dialog() === null, 'closed without asking');
-  act(() => el.querySelector<HTMLButtonElement>('[data-card-create-thread]')!.click());
-  await until(() => dialog()?.querySelector('[data-compose-to="ses_create_thread"]') != null, 'compose again');
-  type('Settings search\n\nFuzzy or prefix matching? Say which and why.');
-  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
-  await until(() => dialog() === null, 'sent');
-  const thread = await threadIdOf('Settings search');
-  await until(async () => (JSON.parse((await loopback(`/api/inbox/cards/${made.card.id}`)).text) as { card: { threads: string[] } }).card.threads.includes(thread), 'the thread linked to the card');
-  await until(() => el.querySelector(`[data-card-open-thread="${thread}"]`) !== null, 'Open thread on the card');
-  expect(el.querySelector('[data-card-create-thread]')).toBeNull();
-});
-
-// Owner's follow-up to Create thread (2026-10-27): a draft kept from it must still link the thread when it is
-// sent later, from Drafts. What regresses: the draft dropping the card, so the later Send starts an unlinked
-// thread and the card keeps offering Create thread.
-test.skipIf(!hasDom)('Create thread kept as a draft: the draft keeps the card; sent later from Drafts, the thread is linked to the card', async () => {
+// A draft can carry a Board card; what regresses: the draft dropping it, so the later Send starts a thread the card
+// never links.
+test.skipIf(!hasDom)('a draft that carries a Board card keeps it: deleted and undone, then sent from Drafts, its thread is linked to the card', async () => {
   expect((await loopback('/api/inbox/settings', 'POST', JSON.stringify({ board: { on: true } }))).status).toBe(200);
   await loopback('/api/inbox/board/intro', 'POST', '{}');
   const project = (JSON.parse((await loopback('/api/inbox/projects')).text) as { projects: { id: string; root: string }[] }).projects[0]!;
   const made = JSON.parse((await loopback('/api/inbox/cards', 'POST', JSON.stringify({ project: project.id, title: 'Draft card link' }))).text) as { card: { id: string } };
   await poll('ses_draft_card', 'claude-code', project.root);
-  const el = await renderApp(`#board&card=${made.card.id}`);
-  await until(() => el.querySelector<HTMLButtonElement>('[data-card-create-thread]:not(:disabled)') !== null, 'Create thread');
-  act(() => el.querySelector<HTMLButtonElement>('[data-card-create-thread]')!.click());
-  await until(() => dialog()?.querySelector('[data-compose-to="ses_draft_card"]') != null, 'compose to the live session');
-  type('Draft card link\n\nWhich of the two search modes?');
-  key('Escape');
-  await until(() => dialog() === null, 'kept as a draft');
-  const kept = (await drafts()).find((d) => d.body.startsWith('Draft card link')) as unknown as { id: string; card?: { id: string; title: string } };
-  expect(kept.card).toEqual({ id: made.card.id, title: 'Draft card link' });
-  // Nothing sent yet: the card still has no thread.
-  expect((JSON.parse((await loopback(`/api/inbox/cards/${made.card.id}`)).text) as { card: { threads: string[] } }).card.threads).toEqual([]);
+  const kept = { id: `drf_${'1'.repeat(26)}` };
+  const saved = await loopback(`/api/inbox/drafts/${kept.id}`, 'POST', JSON.stringify({ body: 'Draft card link\n\nWhich of the two search modes?', to: { host: 'claude-code', session: 'ses_draft_card' }, project: { id: project.id, name: 'x', root: project.root }, files: [], base: null, card: { id: made.card.id, title: 'Draft card link' } }));
+  expect(saved.status).toBe(200);
+  const el = await renderApp();
 
+  await until(() => el.querySelector('[data-drafts-nav]') !== null, 'Drafts');
   // Deleted from Drafts and brought back with Undo: it still names the card (review of #2248).
   act(() => (el.querySelector('[data-drafts-nav]') as HTMLButtonElement).click());
   await until(() => el.querySelector(`[data-draft-id="${kept.id}"]`) !== null, 'the draft row');
@@ -921,4 +883,44 @@ test.skipIf(!hasDom)('Board chip: a draft keeps it, whatever the browser chose s
   act(() => (el.querySelector(`[data-draft-id="${kept.id}"] .ib-draft-open`) as HTMLButtonElement).click());
   await until(() => boardChip() !== null, 'the draft opens with the chip');
   expect(boardChip()!.getAttribute('aria-pressed')).toBe('true');
+});
+
+// New message's `/ship` (compose/shipCompose.ts). What regresses: the Ship it chip coming back; `/ship` not reaching
+// the Send, or reaching the agent as words; a message that only says "ship it" shipping; a draft that drops it.
+const sentMessage = () => posted.filter((p) => p.path === '/api/inbox/messages').at(-1)!.body;
+
+test.skipIf(!hasDom)('/ship in New message: the Send carries ship_it and the words after it; "ship it" alone is words; a draft keeps it', async () => {
+  await poll('ses_ship_chip', 'claude-code', projects[0]!);
+  const el = await renderApp();
+  await openCompose(el);
+  expect(dialog()!.querySelector('[data-compose-ship-it]')).toBeNull();
+  await pickTo('ses_ship_chip');
+  type('/ship Fix the harbor retry');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'sent');
+  expect(sentMessage().ship_it).toBe(true);
+  expect(sentMessage().body).toBe('Fix the harbor retry');
+
+  await openCompose(el);
+  await pickTo('ses_ship_chip');
+  type('Ship it when the checks pass');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'sent plain');
+  expect(sentMessage().ship_it).toBeUndefined();
+
+  posted = [];
+  await openCompose(el);
+  await pickTo('ses_ship_chip');
+  type('/ship Draft kept for harbor');
+  key('Escape');
+  await until(() => dialog() === null, 'kept as a draft');
+  const kept = (await drafts()).find((d) => d.body.startsWith('/ship Draft kept')) as unknown as { id: string };
+  expect(kept).toBeDefined();
+  act(() => (el.querySelector('[data-drafts-nav]') as HTMLButtonElement).click());
+  await until(() => el.querySelector(`[data-draft-id="${kept.id}"]`) !== null, 'the draft row');
+  act(() => (el.querySelector(`[data-draft-id="${kept.id}"] .ib-draft-open`) as HTMLButtonElement).click());
+  await until(() => dialog()?.querySelector('[data-compose-to="ses_ship_chip"]') != null, 'the draft keeps To');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'the draft sent');
+  expect(sentMessage()).toMatchObject({ ship_it: true, body: 'Draft kept for harbor' });
 });

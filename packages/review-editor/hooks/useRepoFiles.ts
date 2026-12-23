@@ -1,6 +1,7 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RepoDirEntry, RepoFilesResponse, RepoOnDiskChange, RepoRevisionInfo } from '@plannotator/shared/repo-files';
 import type { ReviewFileFilter } from '@plannotator/shared/review-file-filter';
+import { SharedEventSource, type EventSourceCtorLike } from '@plannotator/ui/utils/sharedEventSource';
 
 
 /**
@@ -54,7 +55,7 @@ export function useRepoFiles({
   filter,
   listingVersion,
   fetchImpl = fetch,
-  eventSourceImpl = typeof EventSource === 'undefined' ? undefined : EventSource,
+  eventSourceImpl = typeof EventSource === 'undefined' ? undefined : SharedEventSource,
 }: {
   /** All files is on screen and the session offers it. */
   enabled: boolean;
@@ -64,7 +65,7 @@ export function useRepoFiles({
   /** A refresh of the unfiltered listing also refreshes these folders. */
   listingVersion?: number;
   fetchImpl?: typeof fetch;
-  eventSourceImpl?: typeof EventSource;
+  eventSourceImpl?: EventSourceCtorLike;
 }): RepoFiles {
   const [state, setState] = useState<RepoFilesState>({ status: 'idle' });
   const [settledFilter, setSettledFilter] = useState<{ snapshot: string; key: string }>();

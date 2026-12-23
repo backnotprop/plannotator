@@ -1,5 +1,7 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { LineFeedbackToolsContext } from './LineFeedbackTools';
+import React, { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMentionAutocomplete } from '@plannotator/ui/hooks/useMentionAutocomplete';
+import { countToolbarAction } from '@plannotator/ui/utils/usageCount';
 import { MentionAutocompleteMenu, mentionActiveOptionId } from '@plannotator/ui/components/MentionAutocomplete';
 import { holdCommentTags, tagsFromIds, useLiveCommentSource } from '../live/commentTags';
 import { createPortal } from 'react-dom';
@@ -7,6 +9,7 @@ import { ToolbarState } from '../hooks/useAnnotationToolbar';
 import { useTabIndent } from '../hooks/useTabIndent';
 import { formatLineRange, formatTokenContext } from '../utils/formatLineRange';
 import { AskAIInput } from './AskAIInput';
+import { SuggestionDiff } from './SuggestionDiff';
 import { SparklesIcon } from '@plannotator/ui/components/SparklesIcon';
 import { ConventionalLabelPicker, type LabelDef } from './ConventionalLabelPicker';
 import type { ConventionalLabel, ConventionalDecoration } from '@plannotator/ui/types';
@@ -21,6 +24,7 @@ import {
 } from '@plannotator/ui/hooks/useViewportEnvironment';
 
 interface AnnotationToolbarProps {
+  voiceTarget?: string;
   toolbarState: ToolbarState;
   toolbarRef: React.RefObject<HTMLDivElement | null>;
   commentText: string;
@@ -106,6 +110,7 @@ function computeToolbarVerticalPlacement(
 /** Floating comment input form that appears after line selection */
 export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   toolbarState,
+  voiceTarget,
   toolbarRef,
   commentText,
   setCommentText,
@@ -135,16 +140,21 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   aiHistoryMessages = [],
   askOnly = false,
 }) => {
+  const FeedbackTools = useContext(LineFeedbackToolsContext);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const coarsePointer = hasPrimaryCoarsePointer();
   const visibleBounds = useVisibleViewportBounds(coarsePointer ? 16 : 0);
   const toolbarWidth = Math.min(TOOLBAR_MAX_WIDTH, visibleBounds.width);
   const horizontalInset = toolbarWidth / 2;
   const suggestedCodeRef = useRef<HTMLTextAreaElement>(null);
+  // The open suggestion box emptied over selected lines suggests removing them (#4797).
+  const removingLines = showSuggestedCode && !!selectedOriginalCode && !suggestedCode.trim() && suggestedCode !== selectedOriginalCode;
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const liveSource = useLiveCommentSource();
   const mention = useMentionAutocomplete({ text: commentText, setText: setCommentText, textareaRef: commentRef, source: liveSource });
   const mentionListbox = useId();
   const submitWithTags = () => {
+    if (voiceBusy) return;
     holdCommentTags(tagsFromIds(mention.mentionIds, liveSource));
     onSubmit();
   };
@@ -184,6 +194,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   const handleAskAIClick = () => {
     // If user already typed text in the comment box, send it directly as an AI question
     if (commentText.trim()) {
+      if (onAskAI) countToolbarAction('ask_ai');
       onAskAI?.(commentText.trim());
       setCommentText('');
       setAskAIMode(true); // Switch to AI mode to show history/preview
@@ -193,6 +204,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   };
 
   const handleAskAISubmit = (question: string) => {
+    if (onAskAI) countToolbarAction('ask_ai');
     onAskAI?.(question);
     // An ask-only host answers somewhere else (a page beside): the toolbar is done.
     if (askOnly) onCancel();
@@ -296,6 +308,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             />
           )}
 
+          {/* The host's tools (the Inbox's mic) draw inside this box: over the field's right edge, and below it. */}
+          <div className="relative">
           <textarea
             ref={commentRef}
             data-pn-mobile-editable="true"
@@ -327,6 +341,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               }
             }}
           />
+          {FeedbackTools && <FeedbackTools key={voiceTarget} textareaRef={commentRef} onBusyChange={setVoiceBusy} />}
+          </div>
           <MentionAutocompleteMenu id={mentionListbox} menu={mention.menu} onSelect={mention.select} />
 
           {/* Optional suggested code section */}
@@ -348,9 +364,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 ref={suggestedCodeRef}
                 value={suggestedCode}
                 onChange={(e) => setSuggestedCode(e.target.value)}
-                placeholder="Enter code suggestion..."
+                placeholder={selectedOriginalCode ? 'Remove these lines' : 'Enter code suggestion...'}
                 className="suggested-code-input"
-                rows={4}
+                rows={removingLines ? 1 : 4}
                 autoFocus={!coarsePointer}
                 spellCheck={false}
                 onKeyDown={(e) => {
@@ -361,6 +377,12 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                   }
                 }}
               />
+              {/* An emptied box over selected lines suggests removing them (#4797). */}
+              {removingLines && (
+                <div className="mt-1.5 suggestion-removal-preview">
+                  <SuggestionDiff original={selectedOriginalCode!} suggested="" />
+                </div>
+              )}
             </div>
           ) : (
             <button
@@ -410,7 +432,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             {/* Add Comment button — right side */}
             <button
               onClick={submitWithTags}
-              disabled={!commentText.trim() && !suggestedCode.trim()}
+              disabled={voiceBusy || (!commentText.trim() && !suggestedCode.trim() && !removingLines)}
               className="review-toolbar-btn primary disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
             >
               {isEditing ? 'Update' : 'Add Comment'}

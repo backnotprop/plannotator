@@ -199,11 +199,13 @@ test.skipIf(!hasDom)('the send to that thread fails: compose stays open with the
   expect(words().value).toBe('Add the pricing change to the notes.');
   expect(nameField().value).toBe('launch notes');
   expect(offer()!.disabled).toBe(false);
-  // The second press is the same send (one key), so a lost answer is never two messages.
+  // The second press is the same send (one key), so a lost answer is never two messages; and that key is not the
+  // refused Send's, which is held for the new-thread route (an outbox refuses it on another route).
   replyFails = false;
   act(() => offer()!.click());
   await until(() => joined.length === 1, 'the retry');
   expect(replies().map((r) => r.body.idempotency_key)).toEqual([replies()[0]!.body.idempotency_key, replies()[0]!.body.idempotency_key]);
+  expect(replies()[0]!.body.idempotency_key).not.toBe(starts()[0]!.body.idempotency_key);
 });
 
 test.skipIf(!hasDom)('another name is the other way out: typing one takes the notice and the offer away, and Send starts a thread', async () => {

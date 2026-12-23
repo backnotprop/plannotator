@@ -13,6 +13,7 @@ import { isPhone } from '../phone';
 import { chosenFiles, clipboardHasText, pastedFiles, pastedImageOwnLink } from './paste';
 import { PASTED_UNDO_MS, boxText, isLongPaste, mapAnchor, pastedPreview, pastedTextName, putTextBack } from './pastedText';
 import { newUuid } from '../uuid';
+import { FILE_NOT_ADDED, dismissLostDraftFile } from '../lostDraftFiles';
 
 /**
  * Compose's files, and the reply box's: each one the person picked, dropped
@@ -30,7 +31,7 @@ export interface ComposeFile {
   progress: number;
   upload: InboxUpload | null;
   error: string | null;
-  /** A local preview of an image picked in this tab (never for a reopened draft). */
+  /** A local preview of an image picked in this tab; a reopened draft's only from its uploader's `previewUrl`. */
   preview: string | null;
   /** A long paste attached as a file (pastedText.ts): the words it holds, so Put back can return them. */
   pasted?: PastedText | null;
@@ -38,6 +39,22 @@ export interface ComposeFile {
   reuse?: { sha256: string } | null;
   /** Just pointed at (added again): the tile says so for a moment. */
   flash?: boolean;
+  /** A file its draft did not take (lostDraftFiles.ts): its upload's id, refused on its tile until removed. */
+  gone?: string;
+}
+
+/** A tile as a Send takes it (`take`): what the sent message shows of it, and its upload, here or still on its way. */
+export interface TakenFile {
+  key: string;
+  name: string;
+  size: number;
+  /** The file's own type, as the browser gave it; '' when the bytes are the Inbox's already. */
+  type: string;
+  upload: InboxUpload | null;
+  /** The picture from this tab. Its address is the Send's from here on: the box no longer frees it. */
+  picture: { url: string; width?: number; height?: number } | null;
+  /** The upload once it is in; null when it failed ('same': the box held these bytes already). Asked again after a failure, it uploads again. */
+  arrive: () => Promise<InboxUpload | 'same' | null>;
 }
 
 /** A long paste the person can put back in the box. */
@@ -68,8 +85,11 @@ interface PasteAnchor {
   lead: string;
 }
 
-/** A draft's file as a tile; a long paste comes back as a pasted text tile, its words read on Put back. */
-const fromUpload = (file: InboxDraftFile): ComposeFile => {
+/**
+ * A draft's file as a tile; a long paste comes back as a pasted text tile, its words read on Put back. An image's
+ * preview is the host's address for it (`previewUrl`), never one made from a local path; with none, its kind's icon.
+ */
+const fromUpload = (file: InboxDraftFile, previewUrl?: DraftFileUploader['previewUrl']): ComposeFile => {
   const { pasted, ...upload } = file;
   return {
     key: upload.upload_id,
@@ -79,7 +99,7 @@ const fromUpload = (file: InboxDraftFile): ComposeFile => {
     progress: 1,
     upload,
     error: null,
-    preview: null,
+    preview: upload.kind === 'image' && !pasted ? (previewUrl?.(upload.upload_id) ?? null) : null,
     // `at` 0: long past its Undo, so the tile offers Put back in box.
     ...(pasted ? { pasted: { text: null, preview: pasted.preview, at: 0 } } : {}),
   };
@@ -95,10 +115,8 @@ export interface DraftPastedFile {
   pasted: InboxDraftPasted;
 }
 
-/** Which long pastes a draft holds (their upload ids, in order): a change of them alone is saved. */
-export function pastedSignature(files: readonly { upload_id: string }[]): string {
-  return files.map((file) => file.upload_id).join(',');
-}
+/** Which long pastes a draft holds: in ui with the reply box's controller (inbox-thread/reply/fileSignature.ts). */
+export { pastedSignature } from '@plannotator/ui/components/inbox-thread/reply';
 
 /** What a paste attached, as a screen reader hears it: "Attached notes.png", "Attached 2 files: a.png, b.png". */
 export function attachedAnnouncement(names: readonly string[]): string {
@@ -130,12 +148,19 @@ export function useComposeFiles(
     onUnmountUploads?: (uploads: Promise<InboxUpload | null>[]) => void;
   } = {},
 ) {
-  const [files, setFiles] = useState<ComposeFile[]>(() => initial.map(fromUpload));
+  const [files, setFiles] = useState<ComposeFile[]>(() => initial.map((file) => fromUpload(file, options.uploader?.previewUrl?.bind(options.uploader))));
   const aborts = useRef(new Map<string, AbortController>());
   /** Each upload on its way, by its file's key: settles with the upload, or null when it fails or is stopped. */
   const inFlight = useRef(new Map<string, Promise<InboxUpload | null>>());
   /** Each local preview's object URL by its file's key, freed when the file goes. */
   const previews = useRef(new Map<string, string>());
+  /** Each file from this tab by its key, to upload it again, and its picture's size, for the frame it is sent in. */
+  const bytes = useRef(new Map<string, File>());
+  const sizes = useRef(new Map<string, { width: number; height: number }>());
+  /** Files a Send is carrying: a box that closes or moves on neither stops their upload nor frees their picture. */
+  const taken = useRef(new Set<string>());
+  /** Tiles whose bytes the box turned out to hold already: their upload is another tile's. */
+  const same = useRef(new Set<string>());
   const filesRef = useRef<ComposeFile[]>(files);
   filesRef.current = files;
   const onPasted = useRef(options.onPasted);
@@ -180,8 +205,10 @@ export function useComposeFiles(
   /** After a put back: the caret goes after the words once the box shows them. */
   const caretAfter = useRef<{ field: HTMLTextAreaElement; caret: number } | null>(null);
   const release = (key: string) => {
-    aborts.current.get(key)?.abort();
+    if (!taken.current.has(key)) aborts.current.get(key)?.abort();
     aborts.current.delete(key);
+    bytes.current.delete(key);
+    sizes.current.delete(key);
     const url = previews.current.get(key);
     if (url) URL.revokeObjectURL(url);
     previews.current.delete(key);
@@ -193,7 +220,15 @@ export function useComposeFiles(
   const addOne = (file: File, pasted: PastedText | null = null): string => {
     const key = `local-${newUuid()}`;
     const preview = file.type.startsWith('image/') && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
-    if (preview) previews.current.set(key, preview);
+    if (preview) {
+      previews.current.set(key, preview);
+      if (typeof Image === 'function') {
+        const picture = new Image();
+        picture.onload = () => previews.current.has(key) && sizes.current.set(key, { width: picture.naturalWidth, height: picture.naturalHeight });
+        picture.src = preview;
+      }
+    }
+    bytes.current.set(key, file);
     setFiles((current) => [...current, { key, name: file.name, size: file.size, state: 'uploading', progress: 0, upload: null, error: null, preview, ...(pasted ? { pasted } : {}) }]);
     const controller = new AbortController();
     aborts.current.set(key, controller);
@@ -265,6 +300,7 @@ export function useComposeFiles(
         if (here) {
           filesRef.current = filesRef.current.filter((file) => file.key !== key);
           setFiles((current) => current.filter((file) => file.key !== key));
+          same.current.add(key);
           patch(here.key, { reuse: { sha256: source.sha256 }, flash: true });
           setTimeout(() => patch(here.key, { flash: false }), 900);
           onAlready.current?.(source.name);
@@ -275,7 +311,7 @@ export function useComposeFiles(
       })
       .catch((cause) => {
         if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
-          patch(key, { state: 'refused', error: cause instanceof InboxApiError ? cause.message : 'Not attached: that file could not be added.' });
+          patch(key, { state: 'refused', error: cause instanceof InboxApiError ? cause.message : FILE_NOT_ADDED });
         }
         return null;
       })
@@ -307,6 +343,7 @@ export function useComposeFiles(
       .then((upload) => {
         const here = holding(upload.sha256);
         if (here && here.key !== key) {
+          same.current.add(key);
           drop();
           flash(here.key);
           onAlready.current?.(upload.name);
@@ -324,7 +361,7 @@ export function useComposeFiles(
           add(pictures);
           onPasted.current?.(pictures.map((file) => file.name));
         } else {
-          patch(key, { state: 'refused', name: 'Picture', error: cause instanceof InboxApiError ? cause.message : 'Not attached: that file could not be added.' });
+          patch(key, { state: 'refused', name: 'Picture', error: cause instanceof InboxApiError ? cause.message : FILE_NOT_ADDED });
         }
         return null;
       })
@@ -346,6 +383,8 @@ export function useComposeFiles(
 
   const remove = useCallback((key: string) => {
     release(key);
+    const gone = filesRef.current.find((file) => file.key === key)?.gone;
+    if (gone) dismissLostDraftFile(gone);
     setFiles((current) => current.filter((file) => file.key !== key));
   }, []);
 
@@ -370,7 +409,33 @@ export function useComposeFiles(
     return out;
   }, []);
 
-  /** Forget every file (the reply box closed, or the thread changed): uploads in flight are aborted, unless detached. */
+  /**
+   * The tiles a Send carries (`keys`: these; else every one not refused), as they are in the press. They stay in the
+   * box's list, for a Send that does not go, until `forget`; `letGo` ends the hold when it did not.
+   */
+  const take = useCallback((keys?: ReadonlySet<string>): TakenFile[] =>
+    filesRef.current.filter((file) => file.state !== 'refused' && (!keys || keys.has(file.key))).map((file) => {
+      const { key, name, size, upload } = file;
+      const [source, url] = [bytes.current.get(key), previews.current.get(key)];
+      let settled: Promise<InboxUpload | null> = inFlight.current.get(key) ?? Promise.resolve(upload);
+      let tried = false;
+      taken.current.add(key);
+      previews.current.delete(key);
+      return {
+        key, name, size, upload, type: source?.type ?? '',
+        picture: url ? { url, ...sizes.current.get(key) } : null,
+        arrive: async () => {
+          if (tried && source) settled = uploader.current.upload(source, { signal: new AbortController().signal, onProgress: () => {} }).catch(() => null);
+          tried = true;
+          const done = await settled;
+          if (done) tried = false;
+          return done ?? (same.current.has(key) ? 'same' : null);
+        },
+      };
+    }), []);
+  const letGo = useCallback((keys: ReadonlySet<string>) => keys.forEach((key) => taken.current.delete(key)), []);
+
+  /** Forget every file (the reply box closed, or the thread changed): uploads in flight are aborted, unless detached or a Send's. */
   const reset = useCallback(() => {
     for (const key of [...aborts.current.keys(), ...previews.current.keys(), ...anchors.current.keys()]) release(key);
     undoArm.current = null;
@@ -567,10 +632,24 @@ export function useComposeFiles(
    * draft no longer holds goes (another window removed it), unless `alsoKeep`
    * names it (attached here since). Tiles already here keep their state. A file
    * here that is not uploaded yet (or whose upload was refused) is in no draft:
-   * it stays, a paste's text still to put back, carried into `words`.
+   * it stays, a paste's text still to put back, carried into `words`. `lost`: files the draft did not take
+   * (lostDraftFiles.ts): each is a refused tile (its own, or a new one), never dropped unsaid.
    */
-  const restoreDraft = useCallback((list: readonly InboxDraftFile[], words: string, mode: 'replace' | 'add' = 'replace', alsoKeep: readonly string[] = []) => {
+  const restoreDraft = useCallback((list: readonly InboxDraftFile[], words: string, mode: 'replace' | 'add' = 'replace', alsoKeep: readonly string[] = [], lost: readonly InboxDraftFile[] = []) => {
     const wanted = new Set([...list.map((file) => file.upload_id), ...alsoKeep]);
+    const notTaken = lost.filter((file) => !wanted.has(file.upload_id));
+    if (notTaken.length > 0) {
+      const refused = (file: ComposeFile, id: string): ComposeFile => {
+        anchors.current.delete(file.key);
+        return { ...file, state: 'refused', upload: null, error: FILE_NOT_ADDED, gone: id, pasted: null };
+      };
+      const shown = filesRef.current.map((file) => {
+        const id = file.upload?.upload_id;
+        return id && notTaken.some((one) => one.upload_id === id) ? refused(file, id) : file;
+      });
+      const fresh = notTaken.filter((one) => !shown.some((file) => file.gone === one.upload_id)).map((one) => refused(fromUpload(one), one.upload_id));
+      filesRef.current = [...shown, ...fresh];
+    }
     const here = new Set(filesRef.current.filter((file) => file.upload).map((file) => file.upload!.upload_id));
     const keep = (file: ComposeFile) => mode === 'add' || !file.upload || wanted.has(file.upload.upload_id);
     for (const file of filesRef.current) {
@@ -588,7 +667,7 @@ export function useComposeFiles(
     }
     anchoredIn.current = words;
     undoArm.current = null;
-    const added = list.filter((file) => !here.has(file.upload_id)).map(fromUpload);
+    const added = list.filter((file) => !here.has(file.upload_id)).map((file) => fromUpload(file, uploader.current.previewUrl?.bind(uploader.current)));
     const next = [...filesRef.current.filter(keep), ...added];
     filesRef.current = next;
     namesRef.current = next.map((file) => file.name);
@@ -660,7 +739,7 @@ export function useComposeFiles(
         aborts.current.clear();
         if (handed.length > 0) keep(handed);
       }
-      for (const controller of aborts.current.values()) controller.abort();
+      for (const [key, controller] of aborts.current) if (!taken.current.has(key)) controller.abort();
       for (const url of previews.current.values()) URL.revokeObjectURL(url);
       previews.current.clear();
     },
@@ -671,7 +750,7 @@ export function useComposeFiles(
   const canReuse = !options.machine && Boolean(uploader.current.reuse);
   const uploaded = files.filter((file) => file.state === 'done' && file.upload).map((file) => file.upload!);
   const uploading = files.some((file) => file.state === 'uploading');
-  return { files, add, canReuse, addExisting, holding, removeHolding, attach, remove, forget, reset, detach, current, paste, takeText, putBack, pastedDraft, draftFiles, restoreDraft, follow, uploaded, uploading };
+  return { files, add, canReuse, addExisting, holding, removeHolding, attach, remove, forget, take, letGo, reset, detach, current, paste, takeText, putBack, pastedDraft, draftFiles, restoreDraft, follow, uploaded, uploading };
 }
 
 /** A phone's picker offers the photo library and Files (iOS gives no Paste for a picture in a text field). */
@@ -816,6 +895,8 @@ function iconFor(upload: Pick<InboxUpload, 'kind'> | null): IconName {
 
 /** The line under a tile's name: words, then its separator and size. A narrow tile cuts only the words. */
 function detailOf(file: ComposeFile): { words: string; size: string } {
+  // A file kept in a question's answer (questionFiles.tsx): its kind; the answer does not keep its size.
+  if (file.state === 'done' && !file.upload) return { words: inboxAttachmentKindLabel(file.preview ? 'image' : 'file', file.name), size: '' };
   const size = formatBytes(file.state === 'uploading' ? file.size : file.upload!.size);
   if (file.state === 'uploading') return file.reuse ? { words: 'Adding…', size: ` ${size}` } : { words: `Uploading… ${Math.round(file.progress * 100)}%`, size: ` of ${size}` };
   const upload = file.upload!;
@@ -927,6 +1008,7 @@ export function ComposeFileTiles({ files, onRemove, onPutBack }: { files: readon
           data-compose-file={file.state}
           data-compose-file-name={file.name}
           data-compose-file-reuse={file.reuse ? '' : undefined}
+          data-compose-file-picture={file.preview && file.state !== 'refused' ? '' : undefined}
         >
           {file.preview ? (
             <span className="ib-fi ib-thumb">

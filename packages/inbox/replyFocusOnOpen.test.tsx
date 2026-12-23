@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -98,15 +99,14 @@ async function openBox(el: HTMLElement) {
   act(() => reply(el)!.click());
   await settle();
   const text = el.querySelector('textarea') as HTMLTextAreaElement;
-  // Compared as booleans: a failing toBe on two elements prints the whole fiber tree.
-  expect(document.activeElement === text).toBe(true);
+  expectFocusOn(text, 'the reply box');
   return text;
 }
 
 test.skipIf(!hasDom)('a thread opening leaves Reply without focus', async () => {
   const el = await render(threadOf(T1, 'Nightly sync'));
   expect(reply(el)).not.toBeNull();
-  expect(document.activeElement === reply(el)).toBe(false);
+  expectFocusNotOn(reply(el), 'Reply');
 });
 
 test.skipIf(!hasDom)("another thread replacing one whose reply box was open leaves the new thread's Reply without focus", async () => {
@@ -116,7 +116,7 @@ test.skipIf(!hasDom)("another thread replacing one whose reply box was open leav
   await settle();
   expect(el.querySelector('textarea')).toBeNull();
   expect(reply(el)).not.toBeNull();
-  expect(document.activeElement === reply(el)).toBe(false);
+  expectFocusNotOn(reply(el), 'Reply');
 });
 
 test.skipIf(!hasDom)('Escape in the reply box still puts focus back on Reply', async () => {
@@ -127,5 +127,16 @@ test.skipIf(!hasDom)('Escape in the reply box still puts focus back on Reply', a
   });
   await settle();
   expect(el.querySelector('textarea')).toBeNull();
-  expect(document.activeElement === reply(el)).toBe(true);
+  expectFocusOn(reply(el), 'Reply');
+});
+
+test.skipIf(!hasDom)('Escape during an input method composition keeps the reply box open', async () => {
+  const el = await render(threadOf(T1, 'Nightly sync'));
+  const text = await openBox(el);
+  act(() => {
+    text.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
+    text.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(el.querySelector('textarea') === text).toBe(true);
 });

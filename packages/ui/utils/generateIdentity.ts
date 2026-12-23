@@ -5,12 +5,13 @@
  * settings.ts needs this for the default value, and identity.ts
  * needs configStore (which imports settings.ts).
  *
- * The full `unique-username-generator` dictionary is NOT imported here. It is
- * registered into the slot below by `./identity-tater`, which every
- * Plannotator entry imports eagerly, so Plannotator mints names from the
- * full dictionary exactly as before. A host that provides its own
- * `identityProvider` never calls the generator and, with the static import
- * gone, no longer ships the word lists.
+ * The full `unique-username-generator` dictionary is NOT imported here. It
+ * lives in `./identity-dictionary`, a lazy chunk, and `./identity-tater`
+ * (which every Plannotator entry imports) registers it into the slot below:
+ * before the first render when no name is stored yet, at idle time otherwise.
+ * It does not replace a generator a host registered. A host that provides its
+ * own `identityProvider` never calls the generator and does not ship the word
+ * lists.
  *
  * The slot is SYNCHRONOUS on purpose: `configStore.ensureLoaded()` evaluates
  * this default during the first settings read (a render-time read) and

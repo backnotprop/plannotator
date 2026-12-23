@@ -117,6 +117,8 @@ export interface InboxPullHiddenStore {
   atOf(key: string): string | null;
   /** The hidden repositories, newest first. */
   repos(): InboxRepoHidden[];
+  /** Whether a repository (`inboxPullRepoKey`) is hidden: the lists do not read it (inbox-pull-hidden-reads.ts). */
+  hasRepo(repo: string): boolean;
   /** When the thread came back on activity newer than its hides, or null. */
   backOf(threadId: string): string | null;
   /** Threads that came back, each with its activity's time (a later time replaces an earlier one). */
@@ -194,6 +196,10 @@ export function createInboxPullHidden(dataDir: string): InboxPullHiddenStore {
     repos: () => {
       load();
       return [...repos].map(([key, repo]) => ({ key, ...repo })).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.key.localeCompare(b.key)));
+    },
+    hasRepo: (repo) => {
+      load();
+      return repos.has(repo.toLowerCase());
     },
     backOf: (threadId) => {
       load();

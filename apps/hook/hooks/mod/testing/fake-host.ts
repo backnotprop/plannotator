@@ -8,6 +8,8 @@ import type { Host, HttpResult, ProcessResult, TranscriptMessage } from '../host
 export interface RunCall {
   argv: readonly string[]
   env?: Record<string, string>
+  /** The folder it was told to run in; none: the session's working folder (which may be gone). */
+  cwd?: string
 }
 
 export interface FakeHost extends Host {
@@ -68,7 +70,7 @@ export function fakeHost(): FakeHost {
       return { cancel: () => timers.delete(fn) }
     },
     run: async (argv, init) => {
-      const call: RunCall = { argv, env: init?.env }
+      const call: RunCall = { argv, env: init?.env, ...(init?.cwd === undefined ? {} : { cwd: init.cwd }) }
       host.runs.push(call)
       const answered = host.onRun(call)
       if (answered) return answered
@@ -89,6 +91,20 @@ export function fakeHost(): FakeHost {
         host.files.set(`${dir}/settled`, '')
         host.files.set(`${dir}/settled/by`, me)
         return { exitCode: host.files.has(`${dir}/stdin`) ? 0 : 3, stdout: '', stderr: '' }
+      } else if (argv[3] === 'plannotator-inbox-claim') {
+        // INBOX_CLAIM_SCRIPT: mkdir "$dir" (one winner) names the claimant in `by`; the same claimant wins again.
+        const dir = argv[4] as string
+        const me = argv[5] as string
+        const by = host.files.get(`${dir}/by`)
+        if (by !== undefined) return { exitCode: by === me ? 0 : 3, stdout: '', stderr: '' }
+        host.files.set(dir, '')
+        host.files.set(`${dir}/by`, me)
+      } else if (argv[3] === 'plannotator-inbox-release') {
+        // INBOX_RELEASE_SCRIPT: only its claimant gives it back, and never once it went in or was reported.
+        const dir = argv[4] as string
+        if (host.files.get(`${dir}/by`) === argv[5] && !host.files.has(`${dir}/delivered`) && !host.files.has(`${dir}/reported`)) {
+          for (const path of [...host.files.keys()]) if (path === dir || path.startsWith(`${dir}/`)) host.files.delete(path)
+        }
       }
       return { exitCode: 0, stdout: '', stderr: '' }
     },
@@ -101,6 +117,7 @@ export function fakeHost(): FakeHost {
       host.files.set(path, text)
     },
     exists: async (path) => host.files.has(path),
+    folderRealPath: async () => null,
     fileSize: async (path) => {
       const text = host.files.get(path)
       return text === undefined ? null : new TextEncoder().encode(text).length

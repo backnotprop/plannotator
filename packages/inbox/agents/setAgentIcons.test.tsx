@@ -26,6 +26,7 @@ import { createInboxAgentFaces } from '../../server/inbox-agent-faces';
 import { createBuiltInIconSets, createInboxIconSets } from '../../server/inbox-icon-sets';
 import { createIconSetFetcher } from '../../server/inbox-icon-set-fetch';
 import { serveFakeIconSet, type FakeIconSet } from '../../../tests/helpers/fake-icon-set';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -36,6 +37,8 @@ if (hasDom) {
 }
 
 const { AgentMark } = (hasDom ? await import('./AgentMark') : {}) as typeof import('./AgentMark');
+// The dialog is its own chunk in the window (agentIconDialogLazy.tsx): in, as after the window's idle warm.
+if (hasDom) await (await import('./agentIconDialogLazy')).AgentIconDialog.part.preload();
 const icons = (hasDom ? await import('../icons') : {}) as typeof import('../icons');
 const { RowAgents } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ReplyRecipient } = (hasDom ? await import('../components/ReplyRecipient') : {}) as typeof import('../components/ReplyRecipient');
@@ -450,7 +453,7 @@ test.if(hasDom)('the dialog: a modal naming the agent with its icon now; Escape 
     else act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
     await settle();
     expect({ close, open: document.querySelector('dialog[data-dialog="agent-icon"]') }).toEqual({ close, open: null });
-    expect({ close, focus: document.activeElement === face }).toEqual({ close, focus: true });
+    expectFocusOn(face, `the face, after closing by ${close}`);
     // Nothing chosen: the face is as it was.
     expect(faces.agentFaceOf('ses_a')).toBe('set:dcss/orc');
   }

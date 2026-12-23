@@ -22,15 +22,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
 import { inboxId } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { resetListReads } = (hasDom ? await import('./api') : {}) as typeof import('./api');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; stopped: string; waiting: string; picked: string; news: string[] };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -326,12 +325,18 @@ test('a thread holding unsent work deleted (no record or drafts frame says it): 
   if (!hasDom) return;
   const el = mount();
   await until(() => listShown(el) && sendRecord !== null && draftsStreamOpen, 'the list and the stream');
+  await wait(300);
+  const initialLists = listReads().length;
+  const initialDrafts = count('/api/inbox/drafts');
   // A reply draft in a second thread: its save tells the window (the Inbox's own drafts frame).
   await post(`/api/inbox/threads/${world.waiting}/draft`, { body: 'Half a reply', base: null, files_add: [], files_remove: [], files_place: [] });
   const before = await draftsOnServer();
   expect(Number(before)).toBeGreaterThanOrEqual(2);
   await until(() => draftsBadge(el) === before, 'the Drafts count with the reply draft');
 
+  await wait(250);
+  expect(listReads()).toHaveLength(initialLists);
+  expect(count('/api/inbox/drafts')).toBe(initialDrafts);
   // Settings → Storage deletes both threads (the picks and the reply draft): nothing on the stream says so.
   await post(`/api/inbox/threads/${world.picked}/delete`);
   await post(`/api/inbox/threads/${world.waiting}/delete`);

@@ -370,6 +370,8 @@ export interface InboxActionsReportGroup {
   message_id: string;
   reported: readonly ReportedAction[];
   all: readonly AnyAction[];
+  /** Per item key: its commands' last runs, in words (core `inboxActionRunsText`), carried under the item. */
+  runs?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -386,7 +388,12 @@ function personOutcome(result: InboxActionResult): InboxActionOutcome {
 const flatNote = (text: string | null | undefined): string => (text ?? "").trim().replace(/\n[ \t]*\n+/g, "\n");
 
 /** One reported action item's lines, under a heading of its level. */
-function reportedItem(r: ReportedAction, heading: "###" | "####", timeZone: string | undefined): string {
+function reportedItem(r: ReportedAction, heading: "###" | "####", timeZone: string | undefined, runs?: string): string {
+  const item = reportedItemWords(r, heading, timeZone);
+  return runs ? `${item}\n${runs}` : item;
+}
+
+function reportedItemWords(r: ReportedAction, heading: "###" | "####", timeZone: string | undefined): string {
   const result = r.action_result!;
   const head = `${heading} A${r.position + 1}. ${r.prompt.replace(/\s+/g, " ").trim()}`;
   if (result.by === "agent") {
@@ -470,11 +477,11 @@ export function composeInboxActionsSection(input: {
   const labelled = groups.length > 1 || (input.replyTo !== undefined && groups[0]!.group.message_id !== input.replyTo);
   const body =
     !labelled
-      ? [doneLine(groups[0]!.group, groups[0]!.reported), ...groups[0]!.reported.map((r) => reportedItem(r, "###", input.timeZone))]
+      ? [doneLine(groups[0]!.group, groups[0]!.reported), ...groups[0]!.reported.map((r) => reportedItem(r, "###", input.timeZone, groups[0]!.group.runs?.[r.key]))]
       : groups.flatMap(({ group, reported }) => [
           `### Your message ${group.message_id}`,
           doneLine(group, reported),
-          ...reported.map((r) => reportedItem(r, "####", input.timeZone)),
+          ...reported.map((r) => reportedItem(r, "####", input.timeZone, group.runs?.[r.key])),
         ]);
   return [sentence, `## ${INBOX_ACTIONS_HEADING}`, ...body, ...(open ? [open] : [])].join("\n\n");
 }
@@ -491,8 +498,10 @@ export function composeInboxActionsReply(input: {
   /** That message's questions and action items still waiting on the person, for the last line (#2059). */
   stillOpen?: readonly InboxStillOpenItem[];
   timeZone?: string;
+  /** Per item key: its commands' last runs, in words. */
+  runs?: Readonly<Record<string, string>>;
 }): string {
-  return composeInboxActionsSection({ groups: [{ message_id: "", reported: input.reported, all: input.all }], stillOpen: input.stillOpen, timeZone: input.timeZone });
+  return composeInboxActionsSection({ groups: [{ message_id: "", reported: input.reported, all: input.all, ...(input.runs ? { runs: input.runs } : {}) }], stillOpen: input.stillOpen, timeZone: input.timeZone });
 }
 
 /**
@@ -535,7 +544,7 @@ const ACTION_SENTENCE_JOINED = actionSentencePattern("did", "couldn't do", "skip
 
 /**
  * A person's reply as the window draws it once the action items it carried
- * are listed apart (the thread's "You did 1 action item"): without the action
+ * are drawn apart (rows of the sent reply's quiet list): without the action
  * sentence (or its half of a joined first line) and without the "Action items
  * you asked for" section (its heading, "x of y done.", its items and its
  * still-open line).
@@ -637,6 +646,11 @@ export const INBOX_ACTION_GUIDE = [
   "An action item, only for a true blocker: something the person must go and do outside this conversation before you can go on, that you cannot do yourself (approve a deploy, sign in, touch a security key, click something in another app, merge a pull request you cannot merge). Write it as an Inbox-only `:::action` block: the first line is what to do, as an order; then why, in a line or two, then any commands. Each command the person must run goes in the why in its own fenced code block (```), one block per command in the order to run them, so each gets a copy button. Optional lines: `Where: <url or place>` (a URL becomes an Open button), `Stopped:` / `Holds up:` as for questions, and `Watching: <what you watch>` when you will notice it done by yourself (then pass its id in `done`).",
   "Never use it for a decision or a question (ask a :::question), for anything you can do yourself, or as a checklist or a status update: one block per real blocker, and most messages need none. The person marks it Done, Can't do it (with a reason) or Skip; that comes back in their reply under \"Action items you asked for\". Skipped means the person chose not to do it: carry on without it where you can, say what stays blocked, and don't ask for it again unless they bring it up.",
 ].join("\n");
+
+// The Inbox's other agent-written card, a plan to start (`:::plan`): reached through this subpath, no export of its own.
+export * from "./inbox-plan-block";
+export * from "./inbox-plan-decisions";
+export * from "./inbox-plan-words";
 
 /** send_message's (and submit_guide's) `done`, as an agent reads it. */
 export const INBOX_DONE_DESCRIPTION =

@@ -1,0 +1,7 @@
+/* Grid's motion (approval "inbox-agent-grid", the life round; packages/inbox/grid/gridMotion.ts): a line that changes
+   group slides there. Only transform and opacity animate. With prefers-reduced-motion nothing here applies. */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A line on its way to another group slides over the others, on the card's own colour. */
+  .ib-grid-ln[data-far] { z-index: 4; background: var(--card); box-shadow: 0 8px 18px -12px color-mix(in oklch, var(--foreground) 45%, transparent); }
+}

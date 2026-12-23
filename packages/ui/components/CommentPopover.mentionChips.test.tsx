@@ -264,8 +264,8 @@ describe.if(hasDom)('CommentPopover mention chips', () => {
 });
 
 // Not DOM-gated: the swap above is only flicker-free if the textarea's color
-// flips as instantly as the overlay's visibility. The global `*` rule in
-// theme.css animates `color` for 150ms, which blanked the text at every
+// flips as instantly as the overlay's visibility. A `color` transition there
+// (theme.css's `*` rule once gave one, 150ms) blanked the text at every
 // composition start and doubled it at every end (Korean/Japanese/Chinese IMEs
 // swap on nearly every keystroke). happy-dom runs no transitions, so the CSS
 // itself is the thing to guard.

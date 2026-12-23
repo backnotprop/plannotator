@@ -26,14 +26,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { loadCascade } from './cssCascade.testing';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { resetInboxTextSizeForTests, TEXT_SIZE_PROPERTY } = (hasDom ? await import('./textSize') : {}) as typeof import('./textSize');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const CSS = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -239,7 +239,7 @@ const threadShown = (el: HTMLElement) => () =>
 const property = () => document.documentElement.style.getPropertyValue(TEXT_SIZE_PROPERTY);
 
 async function pick(el: HTMLElement, size: number) {
-  await go('#settings');
+  await go('#settings/appearance');
   await until(() => el.querySelector('[data-settings-text-size]') !== null, 'the Text size row');
   const radio = [...el.querySelectorAll<HTMLInputElement>('[data-settings-text-size] input[type="radio"]')].find((r) => r.value === String(size));
   if (!radio) throw new Error(`no ${size} option`);

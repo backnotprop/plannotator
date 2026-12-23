@@ -14,7 +14,7 @@
  * - a measure (a walk of the page) for every change inside a message's body, which code highlighting makes many
  *   times a second on a long thread, in one pane or in Split view's panes; no circle or cut in Split view, or the cut
  *   on a pane that is not at the window's corner;
- * - the circle and the cut over something else's corner: a Shape board in the thread, a folded file's open panel,
+ * - the circle and the cut over something else's corner: a folded file's open panel,
  *   the floating drafts' pile resting in the window's corner.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -91,13 +91,14 @@ function rect(b: { left: number; top: number; right: number; bottom: number }): 
   return { ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top, toJSON: () => b } as DOMRect;
 }
 
-/** The thread's pane, 8 px in from the window's right and bottom edges, rounded, with the panes' shadow token. */
+/** The thread's pane, 8 px in from the window's right and bottom edges, rounded, wearing a ring and a shadow; the panes switch on. */
 function paneEl(className = 'ib-pane'): HTMLElement {
   const pane = document.createElement('section');
   pane.className = className;
   pane.style.setProperty('border-radius', '12px');
   pane.style.setProperty('border-top-right-radius', '12px');
-  pane.style.setProperty('--ib-pane-shadow', '0 0 0 1px rgb(0 0 0 / 0.1), 0 6px 18px -8px rgb(0 0 0 / 0.12)');
+  pane.style.setProperty('box-shadow', '0 0 0 1px rgb(0 0 0 / 0.1), 0 6px 18px -8px rgb(0 0 0 / 0.12)');
+  pane.style.setProperty('--ib-pane-r-s', '10px');
   pane.innerHTML = '<div class="ib-pbody"><p class="msg">The retry budget is four calls.</p></div>';
   return pane;
 }
@@ -215,6 +216,37 @@ test.skipIf(!hasDom)("a minimized thread chat is a circle with the agent's mark;
   expect(parts!.corner.hasChat).toBe(true);
   expect(askWindow()).toBeNull();
   expect(circle()).toBeNull();
+});
+
+test.skipIf(!hasDom)("a pane flush with the window's right and bottom edges (flush panes: square, wearing nothing) is cut and the circle shows and opens the chat; the flat window gets none", async () => {
+  const pane = document.querySelector<HTMLElement>('.ib-main > section.ib-pane')!;
+  // Flush with the right edge only, square on the right: cut, and the edge layers keep that square corner.
+  pane.style.setProperty('border-top-right-radius', '0px');
+  boxes[1] = ['.ib-main > section.ib-pane', { left: 628, top: 4, right: 1440, bottom: 896 }];
+  await show(THREAD);
+  await until(() => circleShown(), 'the circle shown');
+  expect(cutPane()).not.toBeNull();
+  expect(document.querySelector<HTMLElement>('[data-side-scoop-edge] .ib-sc-rim')!.style.borderTopRightRadius).toBe('0px');
+  // The thread re-rendered as flush panes draw it: flush with both edges, square, no ring or shadow. Still cut and the
+  // circle shown, with nothing drawn along the cut.
+  const flush = paneEl();
+  flush.style.setProperty('border-radius', '0px');
+  flush.style.removeProperty('box-shadow');
+  boxes[1] = ['.ib-main > section.ib-pane', { left: 628, top: 0, right: 1440, bottom: 900 }];
+  shell!.querySelector('.ib-main')!.replaceChildren(flush);
+  await until(() => cutPane() === flush, 'the flush pane cut');
+  expect(circleShown()).toBe(true);
+  expect(document.querySelector('[data-side-scoop-edge] .ib-sc-rim')).toBeNull();
+  expect(document.querySelectorAll('[data-side-scoop-edge] .ib-sc-shade')).toHaveLength(0);
+  expect(circle()!.hasAttribute('data-chat-launcher')).toBe(true);
+  await act(async () => circle()!.click());
+  await until(() => askWindow() !== null, 'the chat back from the flush corner');
+  await act(async () => askWindow()!.querySelector<HTMLButtonElement>('[aria-label="Minimize"]')!.click());
+  await until(() => circleShown(), 'the circle again');
+  // The flat window (the panes switch off): no ground behind the pane, so no cut and no circle.
+  flush.style.removeProperty('--ib-pane-r-s');
+  window.dispatchEvent(new Event('resize'));
+  await until(() => cutPane() === null && !circleShown(), 'no cut in the flat window');
 });
 
 test.skipIf(!hasDom)('the name, the dot and the arc follow a new answer and an answer running', async () => {
@@ -401,30 +433,21 @@ test.skipIf(!hasDom)("split view: the pane at the window's corner is cut, and a 
   expect(right.hasAttribute('data-side-scoop')).toBe(false);
 });
 
-test.skipIf(!hasDom)("something else's in the pane's corner (a board in the thread, a folded file's panel, the drafts' pile there): no circle or cut until it goes", async () => {
+test.skipIf(!hasDom)("something else's in the pane's corner (a folded file's panel): no circle or cut until it goes; the drafts' pile there never hides it", async () => {
   await show(THREAD);
   await until(() => circleShown(), 'the circle');
   const pane = shell!.querySelector<HTMLElement>('section.ib-pane')!;
-  // A Shape board opened in the thread: its side panel runs to the pane's corner.
-  const board = document.createElement('section');
-  board.className = 'ib-shape-layer pn-shape ib-shape-inthread';
-  pane.appendChild(board);
-  await until(() => !circleShown(), 'no circle over the board');
-  expect(cutPane()).toBeNull();
-  board.hidden = true;
-  board.setAttribute('hidden', '');
-  await until(() => circleShown(), 'the circle back with the board hidden');
-  board.remove();
-  await wait(40);
-  expect(circleShown()).toBe(true);
-  // The floating drafts' pile resting in the window's corner (no reply foot on screen), then level with Send again.
+  // The floating drafts' pile resting in the window's corner (no reply foot on screen): both show, the pile above the
+  // circle (floaters.test.tsx), so the circle and the cut stay.
   const pile = document.createElement('div');
   pile.setAttribute('data-rf-corner', '');
   pile.setAttribute('data-rf-spot', 'corner');
   shell!.appendChild(pile);
-  await until(() => !circleShown(), 'no circle over the pile');
-  pile.setAttribute('data-rf-spot', 'foot');
-  await until(() => circleShown(), 'the circle back with the pile at the foot');
+  window.dispatchEvent(new Event('resize'));
+  await wait(80);
+  expect(circleShown()).toBe(true);
+  expect(cutPane()).toBe(pane);
+  pile.remove();
   // A file beside the thread at the corner, folded with its annotations panel open down its right edge.
   const main = shell!.querySelector('.ib-main')!;
   const file = paneEl('ib-view ib-fold');

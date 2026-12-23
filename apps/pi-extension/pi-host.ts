@@ -29,6 +29,14 @@ export function detectPiHost(api: unknown): PiAgentToolHost {
 	return hasArktype && hasSdk ? "oh-my-pi" : "pi";
 }
 
+/**
+ * Oh My Pi runs each extension tool as a shell command of its name, so there `plannotator inbox --help` is answered by
+ * the `plannotator` tool, with nothing about the Inbox. The Inbox tool's own `--help` has it.
+ */
+export function inboxHelpForHost(text: string, host: PiAgentToolHost): string {
+	return host === "oh-my-pi" ? text.replaceAll("plannotator inbox --help", "plannotator_inbox --help") : text;
+}
+
 let currentHost: PiAgentToolHost = "pi";
 
 /**

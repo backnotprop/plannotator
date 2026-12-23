@@ -12,6 +12,7 @@ import { CommentPopover } from '@plannotator/ui/components/CommentPopover';
 import { useReviewState } from '../dock/ReviewStateContext';
 import { proxiesGitHubImages } from '../utils/prImage';
 import { Avatar } from './Avatar';
+import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
 
 type AnnotateFn = (commentId: string, author: string, body: string, anchorEl: HTMLElement) => void;
 
@@ -265,6 +266,7 @@ export const PRCommentsTab: React.FC<PRCommentsTabProps> = React.memo(({ context
 
   // --- Search input keyboard ---
   const handleSearchKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (holdsImeEscape(e)) return;
     if (e.key === 'Escape') {
       if (searchQuery) {
         setSearchQuery('');
@@ -375,7 +377,7 @@ export const PRCommentsTab: React.FC<PRCommentsTabProps> = React.memo(({ context
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Positioner align="start" sideOffset={6} className="z-50">
-                <Popover.Popup className="w-56 bg-popover text-popover-foreground border border-border rounded-lg shadow-lg origin-[var(--transform-origin)] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0">
+                <Popover.Popup className="w-56 bg-popover text-popover-foreground border border-border rounded-lg shadow-lg origin-[var(--transform-origin)] transition-opacity ease-out data-starting-style:opacity-0 data-ending-style:opacity-0">
                 <div className="p-2 space-y-1">
                   <div className="text-xs text-muted-foreground/70 px-1">Show</div>
                   {hasBots && (

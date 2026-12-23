@@ -8,40 +8,41 @@
 import { describe, expect, test } from 'bun:test';
 import { dateTime, dayWords, formatCount, plural, questionCount, shortAgentName, shortTime, whenTime } from './format';
 
-// Local times, so the day boundaries are the person's own.
+// Local times, so the day boundaries are the person's own. The window follows the person's locale; these pin en-US.
 const now = new Date(2026, 9, 12, 21, 30);
 const at = (y: number, m: number, d: number, h = 20, min = 22) => new Date(y, m, d, h, min).toISOString();
+const EN = 'en-US';
 
 describe('whenTime', () => {
   test('today is the clock alone, as before', () => {
-    expect(whenTime(at(2026, 9, 12), now)).toBe('8:22 PM');
+    expect(whenTime(at(2026, 9, 12), now, EN)).toBe('8:22 PM');
   });
   test("yesterday's message never reads like today's", () => {
-    expect(whenTime(at(2026, 9, 11), now)).toBe('Oct 11, 8:22 PM');
-    expect(whenTime(at(2026, 9, 11), now)).not.toBe(whenTime(at(2026, 9, 12), now));
+    expect(whenTime(at(2026, 9, 11), now, EN)).toBe('Oct 11, 8:22 PM');
+    expect(whenTime(at(2026, 9, 11), now, EN)).not.toBe(whenTime(at(2026, 9, 12), now, EN));
   });
   test('another year names it', () => {
-    expect(whenTime(at(2025, 8, 2), now)).toBe('Sep 2, 2025, 8:22 PM');
+    expect(whenTime(at(2025, 8, 2), now, EN)).toBe('Sep 2, 2025, 8:22 PM');
   });
   test('an unreadable time is nothing', () => {
-    expect(whenTime('not a date', now)).toBe('');
+    expect(whenTime('not a date', now, EN)).toBe('');
   });
 });
 
 describe('shortTime (the list)', () => {
   test('today the clock, this year the day, another year the day and the year', () => {
-    expect(shortTime(at(2026, 9, 12, 9, 5), now)).toBe('9:05 AM');
-    expect(shortTime(at(2026, 8, 10), now)).toBe('Sep 10');
-    expect(shortTime(at(2025, 8, 2), now)).toBe('Sep 2, 2025');
+    expect(shortTime(at(2026, 9, 12, 9, 5), now, EN)).toBe('9:05 AM');
+    expect(shortTime(at(2026, 8, 10), now, EN)).toBe('Sep 10');
+    expect(shortTime(at(2025, 8, 2), now, EN)).toBe('Sep 2, 2025');
   });
   test('across New Year: December 31 is last year on January 1', () => {
-    expect(shortTime(new Date(2025, 11, 31, 23, 0).toISOString(), new Date(2026, 0, 1, 0, 30))).toBe('Dec 31, 2025');
+    expect(shortTime(new Date(2025, 11, 31, 23, 0).toISOString(), new Date(2026, 0, 1, 0, 30), EN)).toBe('Dec 31, 2025');
   });
   test('dayWords and dateTime name another year too', () => {
-    expect(dayWords(at(2025, 8, 2), now)).toBe('Sep 2, 2025');
-    expect(dayWords(at(2026, 9, 11), now)).toBe('yesterday');
-    expect(dateTime(at(2026, 9, 3), now)).toBe('Oct 3, 8:22 PM');
-    expect(dateTime(at(2025, 9, 3), now)).toBe('Oct 3, 2025, 8:22 PM');
+    expect(dayWords(at(2025, 8, 2), now, EN)).toBe('Sep 2, 2025');
+    expect(dayWords(at(2026, 9, 11), now, EN)).toBe('yesterday');
+    expect(dateTime(at(2026, 9, 3), now, EN)).toBe('Oct 3, 8:22 PM');
+    expect(dateTime(at(2025, 9, 3), now, EN)).toBe('Oct 3, 2025, 8:22 PM');
   });
 });
 

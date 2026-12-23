@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scheduleDailyPing, type DailyPingTool } from "../generated/daily-ping.ts";
+import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "../generated/usage-report.ts";
 
 /** The file release CI writes beside package.json to mark a published build. */
 export const PI_RELEASE_MARK = "release.json";
@@ -57,6 +58,11 @@ export function schedulePiDailyPing(tool: DailyPingTool): void {
 		const version = piPingVersion();
 		// Marked by release CI: a release.
 		scheduleDailyPing({ version, release: version !== undefined, tool });
+		// The anonymous usage totals (generated/usage-report.ts): this tool ran today; send any past day's report.
+		if (version !== undefined) {
+			noteUsageGroup(usageGroupOfTool(tool), { version, release: true });
+			scheduleUsageReport({ version, release: true });
+		}
 	} catch {
 		// Never the session's problem.
 	}

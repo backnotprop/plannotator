@@ -20,6 +20,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { clampOffset, DRAG_MARGIN, MIN_WIDTH, resizeBox } from './composerDrag';
 import type { FullScreenComposerValue } from './components/FullScreenComposer';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { FullScreenComposer } = (hasDom ? await import('./components/FullScreenComposer') : {}) as typeof import('./components/FullScreenComposer');
@@ -339,7 +340,7 @@ test.skipIf(!hasDom)('a press on the tray leaves focus in the field; a press on 
   // Prevented: the browser neither moves focus to the card nor starts selecting text.
   expect(down(tray())).toBe(true);
   dragBy(tray(), 90, -90);
-  expect(document.activeElement).toBe(field);
+  expectFocusOn(field, 'the message field');
   expect(down(tab('reply'))).toBe(false);
 });
 

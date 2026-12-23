@@ -80,6 +80,17 @@ describe("text the index reads", () => {
     expect(text).not.toMatch(/span|font|style|color|d00000/);
   });
 
+  test("a long run of opening marks is read in one pass, not again from each mark", () => {
+    for (const unit of ["[", "![", "[[", "[[a|", "[a](", "<a ", "<https:", "*a ", "**a ", "__a ", "~~a ", "(*a", ":::question\na\n:::\n"]) {
+      const body = `x ${unit.repeat((unit.startsWith(":::") ? 400_000 : 100_000) / unit.length)}>`;
+      const started = performance.now();
+      inboxSearchBodyText(body);
+      // Each took from 0.3 to 10 seconds; one pass takes a few milliseconds.
+      expect({ unit, slow: performance.now() - started > 200 }).toEqual({ unit, slow: false });
+    }
+    expect(inboxSearchBodyText("[[[a](b) ![c [d](e) [[f|g]] **h *i** ***j*** *k *l* <https://m> <b>n</b> < o")).toBe("a  [[f g h *i *j* k *l  n < o");
+  });
+
   test("a reply: the person's own words, not the generated first line and not the answers section", () => {
     const body = "Answered 2 questions, skipped 1.\n\nAdd jitter, please.\n\n## Answers to your questions\n\n1. Keep the budget? Yes";
     expect(inboxSearchReplyText(body)).toBe("Add jitter, please.");
@@ -145,6 +156,31 @@ describe("text the index reads", () => {
 });
 
 describe("groups and rows", () => {
+  test("a question's scenario table is searchable as its context (the table stays there, approval question-scenario-table)", async () => {
+    const store = open();
+    const project = store.ensureProject({ name: "notes", root: "/src/notes" });
+    const block = [
+      ":::question",
+      "Where should a losing edit go?",
+      "",
+      "- [ ] Nowhere — dropped",
+      "- [ ] Local only — kept here",
+      "",
+      "| Scenario | Nowhere | Local only |",
+      "| --- | --- | --- |",
+      "| You edit offline on a plane | Lost — nothing says so | Kept — in the quarantine drawer |",
+      ":::",
+    ].join("\n");
+    const root = store.sendMessage({ project_id: project.id, author: CLAUDE, subject: "Sync conflicts", thread: "sync", body: `Before I go on.\n\n${block}` }).message;
+    const q = store.questionsOf(root.id)[0]!;
+    expect(q.scenarios?.rows).toHaveLength(1);
+    const answer = search(await built(store), "quarantine");
+    expect(messageIds(answer)).toEqual([root.id]);
+    const message = answer.groups!.messages![0] as InboxSearchMessageRow;
+    expect(message.question?.key).toBe(q.key);
+    expect(marked(message.snippet.text, message.snippet.marks)).toEqual(["quarantine"]);
+  });
+
   test("a thread, its message, its question, its file, its guide and a project each land in their group", async () => {
     const store = open();
     const relay = store.ensureProject({ name: "plannotator", root: "/src/plannotator" });
@@ -168,7 +204,7 @@ describe("groups and rows", () => {
     expect(message.question?.key).toBeTruthy();
     expect(marked(message.snippet.text, message.snippet.marks)).toEqual(["rate", "lim"]);
     // The agent's host rides along (additive), so the window draws that agent's mark.
-    expect(message.author).toEqual({ kind: "agent", name: "Claude Code", host: "claude-code" });
+    expect(message.author).toEqual({ kind: "agent", name: "Claude Code", host: "claude-code", session: CLAUDE.session });
     const file = answer.groups!.files![0] as InboxSearchFileRow;
     expect(file).toMatchObject({ type: "file", name: "relay-rate-limits.md", folder: "implementation", kind: "md", thread_id: root.id });
     expect(marked(file.name, file.name_marks)).toEqual(["rate", "lim"]);
@@ -184,8 +220,8 @@ describe("groups and rows", () => {
     const index = await built(store);
     const rows = search(index, "warmup").groups!.messages! as InboxSearchMessageRow[];
     expect(Object.fromEntries(rows.map((r) => [r.id, r.author]))).toEqual({
-      [fromPi.id]: { kind: "agent", name: "Pi", host: "pi" },
-      [unknown.id]: { kind: "agent", name: "Helper", host: null },
+      [fromPi.id]: { kind: "agent", name: "Pi", host: "pi", session: PI.session },
+      [unknown.id]: { kind: "agent", name: "Helper", host: null, session: "ses_c" },
     });
   });
 
@@ -692,3 +728,24 @@ describe("the index follows the store", () => {
   });
 });
 
+
+describe("an idle index", () => {
+  test("goes once idle past the limit, and the next search builds it again with what was written meanwhile", async () => {
+    const store = open();
+    const project = store.ensureProject({ name: "relay", root: "/src/relay" });
+    const first = store.sendMessage({ project_id: project.id, author: CLAUDE, subject: "Mailbox rate limit", body: "Twenty a minute." }).message;
+    let now = 0;
+    const index = new InboxSearchIndex(store, { now: () => now });
+    await index.ensureBuilt();
+    expect(threadIds(search(index, "mailbox"))).toEqual([first.id]);
+    now += 59_000;
+    expect(index.dropIfIdle(60_000)).toBe(false);
+    expect(threadIds(search(index, "mailbox"))).toEqual([first.id]);
+    now += 61_000;
+    expect(index.dropIfIdle(60_000)).toBe(true);
+    expect(index.ready()).toBe(false);
+    const second = store.sendMessage({ project_id: project.id, author: PI, subject: "Mailbox quota", body: "Sixty a minute." }).message;
+    await index.ensureBuilt();
+    expect(threadIds(search(index, "mailbox")).sort()).toEqual([first.id, second.id].sort());
+  });
+});

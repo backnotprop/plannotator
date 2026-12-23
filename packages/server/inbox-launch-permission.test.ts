@@ -15,6 +15,9 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { ANSWER_SETTLE_MS, createLaunchPermissions, launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { fileTarget, openPermissionSince, type PermissionAnswer } from "./inbox-launch-permission";
+import { personOf, showOf } from "@plannotator/shared/inbox/coordinator-view";
+import { coordinatorThreadReader } from "./inbox-coordinator-agent";
+import { windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { readInboxPermissionBody } from "@plannotator/core/inbox-permission";
 
 const roots: string[] = [];
@@ -35,7 +38,7 @@ const EVENT = {
   permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "bun run:*" }], behavior: "allow", destination: "localSettings" }],
 };
 
-function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: boolean; full?: boolean } = {}) {
+function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: boolean; full?: boolean; rules?: string[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-launch-permission-"));
   roots.push(dir);
   const clock = { now: options.startMs ?? Date.parse("2026-10-30T15:00:00.000Z") };
@@ -52,6 +55,8 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
   mkdirSync(launchDir, { recursive: true });
   writeFileSync(join(launchDir, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_KEY: KEY } }));
   const host = { state: null as InboxRunHostState | null, readAt: 0 };
+  // The mod's bridge poll: null (no word / not live), or live with its busy. An idle session is blocked on nothing.
+  const live = { value: null as { busy: boolean | null } | null };
   let deleted = false;
   const rootOf = (): InboxMessage | null => (deleted ? null : store.message(root.id));
   const permissions = createLaunchPermissions({
@@ -61,11 +66,13 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     roots: () => (deleted ? [] : [store.message(root.id)!]),
     displayFolder: (path) => path.replace("/work", "~"),
     host: { stateOf: () => host.state, readAt: () => host.readAt },
+    sessionIdle: () => (live.value ? live.value.busy === false : null),
     onChange: () => {},
     // A held call waits in real time: its clock must move.
     now: options.holdMs ? Date.now : () => clock.now,
     holdMs: options.holdMs ?? 0,
     leaseMs: LEASE,
+    ...(options.rules ? { remembered: { lines: () => options.rules!, remember: (line: string) => void (options.rules!.includes(line) || options.rules!.push(line)) } } : {}),
   });
   const call = async (body: Record<string, unknown>): Promise<{ status: number; body: PermissionAnswer & { code?: string } }> => {
     const response = await permissions.handle(new Request(`http://127.0.0.1/api/inbox/launch/${LAUNCH}/permission`, { method: "POST", body: JSON.stringify(body) }), LAUNCH);
@@ -78,7 +85,12 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     const saved = store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: picked }], { unsentOnly: true, confirmFull: pick.confirmFull === true });
     return store.sendReply(messageId, { idempotency_key: `answer-${messageId}`, questions: [{ key: question.key, revision: saved[0]!.revision }] }).reply!;
   };
-  return { store, clock, root, host, launchDir, permissions, call, answer, deleteLaunch: () => (deleted = true) };
+  /** The person's pick on the card, not sent yet (a draft). */
+  const pickOnly = (messageId: string, selected: string) => {
+    const question = store.questionsOf(messageId)[0]!;
+    store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: { v: 1 as const, key: question.key, kind: "single" as const, prompt: question.prompt, selected: [selected] } }], { unsentOnly: true });
+  };
+  return { store, clock, root, host, live, launchDir, permissions, call, answer, pickOnly, deleteLaunch: () => (deleted = true) };
 }
 
 describe("the permission route", () => {
@@ -211,10 +223,10 @@ describe("the permission route", () => {
     expect((await full.call({ key: KEY, request_id: "req-00000020", event: EVENT, message_id: again.body.message_id })).body).toMatchObject({ status: "decided", choice: "full" });
 
     // A launch already in Full permissions (its hook input says no mode: the record decides): only Claude's own safety
-    // checks ask, and Claude takes no allow for them from a hook. Deny, or Approve in Terminal; no mode switch.
+    // checks ask. Allow once, Deny, or Approve in Terminal; no mode switch.
     const already = setup({ bypassAvailable: true, full: true });
     const safety = await already.call({ key: KEY, request_id: "req-00000022", event: EVENT });
-    expect(already.store.questionsOf(safety.body.message_id!)[0]!.choices.map((c) => c.label)).toEqual(["Deny", "Approve in Terminal"]);
+    expect(already.store.questionsOf(safety.body.message_id!)[0]!.choices.map((c) => c.label)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
   });
 
   test("an answered prompt is never reopened: a stale pick (Deny at the current revision) is refused, and the record stays", async () => {
@@ -317,6 +329,44 @@ describe("the permission route", () => {
   });
 });
 
+describe("a command the person allowed", () => {
+  const upload = (file: string, bucket: string) => ({ ...EVENT, tool_input: { command: `aws s3 cp ./${file} s3://${bucket}/scripts/${file}` }, permission_suggestions: [] });
+
+  const ALWAYS = "Always allow `aws s3 cp` on `s3://acme-install` in plannotator";
+
+  test("Always allow keeps it in their rules for this repo, and the same command on the same bucket goes next time with no card", async () => {
+    const rules: string[] = [];
+    const { store, root, call, answer } = setup({ rules });
+    const first = await call({ key: KEY, request_id: "req-00000101", event: upload("install.sh", "acme-install") });
+    expect(store.questionsOf(first.body.message_id!)[0]!.choices.map((c) => c.label).slice(0, 2)).toEqual(["Allow once", ALWAYS]);
+    answer(first.body.message_id!, { selected: [ALWAYS] });
+    expect((await call({ key: KEY, request_id: "req-00000101", event: upload("install.sh", "acme-install"), message_id: first.body.message_id })).body.choice).toBe("once");
+    expect(rules).toEqual(["In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking."]);
+    const cards = store.threadMessageIds(root.id).length;
+    // Another script to the same bucket: allowed, nothing written in the thread.
+    const next = await call({ key: KEY, request_id: "req-00000102", event: upload("uninstall.sh", "acme-install") });
+    expect(next.body).toEqual({ status: "decided", message_id: null, choice: "once", reason: null });
+    expect(store.threadMessageIds(root.id)).toHaveLength(cards);
+    // Another bucket is asked.
+    expect((await call({ key: KEY, request_id: "req-00000103", event: upload("install.sh", "other-bucket") })).body.status).toBe("waiting");
+  });
+
+  test("Allow once and Deny keep nothing, and the line taken out of their rules asks again", async () => {
+    const rules: string[] = [];
+    const { call, answer } = setup({ rules });
+    for (const [n, pick] of [["111", "Allow once"], ["114", "Deny"]] as const) {
+      const asked = await call({ key: KEY, request_id: `req-00000${n}`, event: upload("install.sh", "acme-install") });
+      answer(asked.body.message_id!, { selected: [pick] });
+      await call({ key: KEY, request_id: `req-00000${n}`, event: upload("install.sh", "acme-install"), message_id: asked.body.message_id });
+    }
+    expect(rules).toEqual([]);
+    rules.push("In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking.");
+    expect((await call({ key: KEY, request_id: "req-00000112", event: upload("a.sh", "acme-install") })).body.status).toBe("decided");
+    rules.length = 0;
+    expect((await call({ key: KEY, request_id: "req-00000113", event: upload("b.sh", "acme-install") })).body.status).toBe("waiting");
+  });
+});
+
 describe("the lease", () => {
   test("no call held and the session gone on: the question is withdrawn as answered in Terminal, and the hook's next call hears withdrawn", async () => {
     const { store, clock, host, permissions, call } = setup();
@@ -330,7 +380,7 @@ describe("the lease", () => {
     const follow = store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!;
     expect(follow.body).toBe("Answered in Terminal.");
     expect(follow.author).toEqual(store.message(body.message_id!)!.author);
-    expect(follow.supersedes).toEqual([body.message_id!]);
+    expect(follow.supersedes).toEqual([`${body.message_id!}/${store.questionsOf(body.message_id!)[0]!.key}@0`]);
     expect((await call({ key: KEY, request_id: "req-00000005", event: EVENT, message_id: body.message_id })).body.status).toBe("withdrawn");
   });
 
@@ -344,7 +394,7 @@ describe("the lease", () => {
       permissions.sweep();
       const follow = store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!;
       expect(follow.body).toBe("No longer waiting.");
-      expect(openPermissionSince(store, store.message(store.message(body.message_id!)!.thread_id)!.thread_id)).toBeNull();
+      expect(openPermissionSince(store, store.message(store.message(body.message_id!)!.thread_id)!)).toBeNull();
     });
   });
 
@@ -430,13 +480,47 @@ describe("the lease", () => {
     expect(first.store.message(first.store.threadMessageIds(first.root.id).at(-1)!)!.body).toBe("Answered in Terminal.");
   });
 
+  // A plain supersedes ref to a picked question is refused (an agent's resend must not drop a pick, 2026-12-16): each
+  // withdrawal names the card at its revision, so a card the person picked on but did not send is still withdrawn
+  // and the pick on a prompt that is gone can never be sent.
+  test("a card the person picked on but did not send is withdrawn on every path: Stop, answered in Terminal, a mismatch", async () => {
+    {
+      const { store, root, permissions, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000021", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      permissions.withdrawAll(store.message(root.id)!);
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+      expect(openPermissionSince(store, store.message(root.id)!)).toBeNull();
+    }
+    {
+      const { store, clock, host, permissions, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000022", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      permissions.sweep();
+      clock.now += LEASE + 1;
+      host.state = { status: "busy", state: "running", waitingFor: null };
+      host.readAt = clock.now;
+      permissions.sweep();
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+      expect(store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!.body).toBe("Answered in Terminal.");
+    }
+    {
+      const { store, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000023", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      const response = await call({ key: KEY, request_id: "req-00000023", event: { ...EVENT, permission_suggestions: [] }, message_id: body.message_id });
+      expect(response.body.status).toBe("withdrawn");
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+    }
+  });
+
   test("Stop withdraws at once", async () => {
     const { store, root, permissions, call } = setup();
     const { body } = await call({ key: KEY, request_id: "req-00000009", event: EVENT });
-    expect(openPermissionSince(store, store.message(root.id)!.thread_id)).not.toBeNull();
+    expect(openPermissionSince(store, store.message(root.id)!)).not.toBeNull();
     permissions.withdrawAll(store.message(root.id)!);
     expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
-    expect(openPermissionSince(store, store.message(root.id)!.thread_id)).toBeNull();
+    expect(openPermissionSince(store, store.message(root.id)!)).toBeNull();
   });
 
   test("while the hook holds a call, the host saying the session went on never withdraws it (parallel work can read busy)", async () => {
@@ -478,7 +562,7 @@ describe("the lease", () => {
   });
 });
 
-describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", () => {
+describe("bypass mode: Claude Code's own safety check, allowed once from the card", () => {
   const BYPASS = { ...EVENT, permission_mode: "bypassPermissions" };
   const labels = (t: ReturnType<typeof setup>, id: string) => t.store.questionsOf(id)[0]!.choices.map((c) => c.label);
 
@@ -487,23 +571,57 @@ describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", ()
     const plain = await full.call({ key: KEY, request_id: "req-00000040", event: { ...EVENT, permission_mode: "default" } });
     // (Its bypass consent stands: switching back to Full permissions is offered.)
     expect(labels(full, plain.body.message_id!)).toEqual(["Allow once", "Allow `bun run` for this session", "Deny", "Allow and switch to Auto mode", "Allow and switch to Full permissions", "Approve in Terminal"]);
-    // An auto launch that switched to bypass: its safety check offers no allow, and says why.
+    // An auto launch that switched to bypass: its safety check offers Allow once, never a rule or a mode.
     const auto = setup({ bypassAvailable: true });
     const safety = await auto.call({ key: KEY, request_id: "req-00000041", event: BYPASS });
-    expect(labels(auto, safety.body.message_id!)).toEqual(["Deny", "Approve in Terminal"]);
+    expect(labels(auto, safety.body.message_id!)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
     expect(readInboxPermissionBody(auto.store.message(safety.body.message_id!)!.body)).toMatchObject({
-      note: "Claude Code only accepts this approval in Terminal.",
+      note: "Claude Code may say no by itself after 2 minutes.",
       handoff: "Approve it in Claude Code within 2 minutes.",
     });
   });
 
-  test("every card offers Approve in Terminal (an ask rule or a safety check takes no allow, and nothing in the input says so): it answers `terminal`, with its own line", async () => {
+  test("every card offers Approve in Terminal (Claude's own dialog): it answers `terminal`, with its own line", async () => {
     const t = setup();
     const asked = await t.call({ key: KEY, request_id: "req-00000046", event: { ...EVENT, permission_mode: "default" } });
     expect(labels(t, asked.body.message_id!).at(-1)).toBe("Approve in Terminal");
     expect(readInboxPermissionBody(t.store.message(asked.body.message_id!)!.body)).toMatchObject({ note: null, handoff: "Approve it in Claude Code, in Terminal." });
     t.answer(asked.body.message_id!, { selected: ["Approve in Terminal"] });
     expect((await t.call({ key: KEY, request_id: "req-00000046", event: { ...EVENT, permission_mode: "default" }, message_id: asked.body.message_id })).body).toMatchObject({ status: "decided", choice: "terminal" });
+  });
+
+  test("the worker and coordinator read a handoff, while the hook still sees the original choice", async () => {
+    const { store, root, clock, call, answer } = setup({ full: true });
+    const request = { key: KEY, request_id: "req-00000048", event: BYPASS };
+    const id = (await call(request)).body.message_id!;
+    const read = coordinatorThreadReader(
+      { thread: (id) => store.windowThread(id), threadOwner: () => null, steps: () => null },
+      { rows: [], agents: [] }, [root.id],
+    );
+    const held = () => read({ thread_id: root.id, how: "adopted", from_message_id: null, added_at: root.created_at });
+    expect(showOf(held(), clock.now).questions[0]!.choices.join(" ")).toContain("Continue in Claude Code");
+    const reply = answer(id, { selected: ["Approve in Terminal"] });
+    const { result, order } = windowedThread(store, root.id, {}, "http://localhost/#thread");
+    const text = windowedThreadText(result, order);
+    expect(text).toContain("no approval sent");
+    expect(text).not.toContain("Approve in Terminal");
+    expect(store.agentThread(root.id, null, true)!.messages.find((m) => m.id === reply.id)!.body).toBe("");
+    expect((await call({ ...request, message_id: id })).body).toMatchObject({ status: "decided", choice: "terminal" });
+    const full = store.agentThread(root.id, null, true)!;
+    expect(full.messages.find((m) => m.id === reply.id)!.body).toContain("Continue in Claude Code");
+    expect(JSON.stringify(full)).not.toContain("Approve in Terminal");
+    const person = personOf(held(), { thread: null, session: "ses_coord", summary: null, activity: [] }, clock.now);
+    expect(person.past_questions[0]).toMatchObject({ answer: expect.stringContaining("no approval sent") });
+    expect(store.questionsOf(id)[0]!.answer!.selected).toEqual(["Approve in Terminal"]);
+  });
+
+  test("agent formatting leaves command lines that look like the host's own instructions intact", async () => {
+    const { store, root, call } = setup({ full: true });
+    const command = "cat <<'END'\n- [ ] Approve in Terminal\nThen: Approve it in Claude Code within 2 minutes.\n\nEND";
+    const id = (await call({ key: KEY, request_id: "req-00000049", event: { ...BYPASS, tool_input: { command } } })).body.message_id!;
+    const body = store.agentThread(root.id)!.messages.find((m) => m.id === id)!.body;
+    expect(body).toContain(command);
+    expect(readInboxPermissionBody(body)).toMatchObject({ note: null, handoff: null });
   });
 
   test("Approve in Terminal answers the hook with no decision (`terminal`), and a deny still counts", async () => {
@@ -516,14 +634,128 @@ describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", ()
     expect((await t.call({ key: KEY, request_id: "req-00000043", event: BYPASS, message_id: next.body.message_id })).body).toMatchObject({ status: "decided", choice: "deny" });
   });
 
-  test("the hook gone and the session gone on: \"No longer waiting.\", never \"Answered in Terminal.\" (its dialog may have blocked the call by itself)", async () => {
-    const t = setup({ full: true });
-    const { body } = await t.call({ key: KEY, request_id: "req-00000044", event: BYPASS });
-    t.clock.now += 10_000;
+  test("Allow once on a safety check reaches the hook; a rule the person keeps for the repo never answers one", async () => {
+    const event = { ...BYPASS, tool_input: { command: "aws s3 cp ./a.sh s3://acme-install/scripts/a.sh" }, permission_suggestions: [] };
+    const t = setup({ full: true, rules: ["In plannotator, agents may run `aws s3 cp` on `s3://acme-install` without asking."] });
+    const asked = await t.call({ key: KEY, request_id: "req-00000051", event });
+    expect(asked.body.status).toBe("waiting");
+    expect(labels(t, asked.body.message_id!)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
+    t.answer(asked.body.message_id!, { selected: ["Allow once"] });
+    expect((await t.call({ key: KEY, request_id: "req-00000051", event, message_id: asked.body.message_id })).body).toMatchObject({ status: "decided", choice: "once" });
+  });
+
+  describe("Claude Code refuses it by itself after 2 minutes, the hook left running", () => {
+    const WENT_ON = { status: "busy", state: "running", waitingFor: null };
+    const ON_DIALOG = { status: "waiting", state: "blocked", waitingFor: "permission prompt" };
+    const asked = async (secondsAgo: number, event: object = BYPASS) => {
+      const t = setup({ full: true, holdMs: 1_000, startMs: Date.now() - secondsAgo * 1_000 });
+      const ask = (id: string, from: object = event) => {
+        const held = t.call({ key: KEY, request_id: id, event: from });
+        return Bun.sleep(100).then(() => ({ id: t.store.threadMessageIds(t.root.id).at(-1)!, held }));
+      };
+      const first = await ask("req-00000044");
+      const look = (state: InboxRunHostState) => {
+        t.host.state = state;
+        t.host.readAt = Date.now();
+        t.permissions.sweep();
+      };
+      return { t, ask, first, look, stateOf: (id: string) => t.store.questionsOf(id)[0]!.state };
+    };
+
+    test("the session went on: the card closes and says so, and the hook hears it", async () => {
+      const { t, first, look, stateOf } = await asked(123);
+      expect(t.permissions.limitDue(Date.now() - 5_000)).toBe(true);
+      look(ON_DIALOG);
+      expect(stateOf(first.id)).toBe("open");
+      expect(t.permissions.limitDue(t.host.readAt)).toBe(false);
+      look(WENT_ON);
+      expect(stateOf(first.id)).toBe("superseded");
+      expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Claude Code said no by itself after 2 minutes.");
+      expect((await first.held).body.status).toBe("withdrawn");
+    });
+
+    test("an idle word from before the turn began never closes a prompt just asked", async () => {
+      const { t, first, look, stateOf } = await asked(0);
+      t.live.value = { busy: false };
+      look(ON_DIALOG);
+      expect(stateOf(first.id)).toBe("open");
+      await first.held;
+    });
+
+    test("the turn ended with that refusal, so the session is idle: the card still says why", async () => {
+      const { t, first, stateOf } = await asked(120);
+      t.live.value = { busy: false };
+      t.permissions.sweep();
+      expect(stateOf(first.id)).toBe("superseded");
+      expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Claude Code said no by itself after 2 minutes.");
+      await first.held;
+    });
+
+    test("a background subagent's card stays when the session goes idle, and its answer reaches the hook", async () => {
+      for (const event of [{ ...BYPASS, agent_id: "agent-a" }, { ...EVENT, agent_id: "agent-a" }]) {
+        const { t, first, stateOf } = await asked(150, event);
+        t.live.value = { busy: false };
+        t.permissions.sweep();
+        expect(stateOf(first.id)).toBe("open");
+        t.answer(first.id, { selected: ["Allow once"] });
+        expect((await first.held).body).toMatchObject({ status: "decided", choice: "once" });
+      }
+    });
+
+    test("before the 2 minutes it stays, whatever the host says", async () => {
+      const { t, first, look, stateOf } = await asked(100);
+      look(WENT_ON);
+      expect(stateOf(first.id)).toBe("open");
+      expect(t.permissions.limitDue(0)).toBe(false);
+      await first.held;
+    });
+
+    test("a subagent's card stays while the rest of the session works or another agent asks, and closes once that subagent asks again", async () => {
+      const { t, ask, first, look, stateOf } = await asked(125, { ...BYPASS, agent_id: "agent-a" });
+      look(WENT_ON);
+      expect(stateOf(first.id)).toBe("open");
+      t.clock.now = Date.now();
+      const other = await ask("req-00000053", { ...BYPASS, agent_id: "agent-b" });
+      look(ON_DIALOG);
+      expect(stateOf(first.id)).toBe("open");
+      const again = await ask("req-00000054", { ...BYPASS, agent_id: "agent-a" });
+      look(ON_DIALOG);
+      expect([first, other, again].map(({ id }) => stateOf(id))).toEqual(["superseded", "open", "open"]);
+      await Promise.all([first.held, other.held, again.held]);
+    });
+
+    test("answered in Terminal after the 2 minutes (the hook ended): never recorded as refused", async () => {
+      const t = setup({ full: true });
+      const { body } = await t.call({ key: KEY, request_id: "req-00000055", event: BYPASS });
+      t.clock.now += 130_000;
+      t.host.state = WENT_ON;
+      t.host.readAt = t.clock.now;
+      t.permissions.sweep();
+      expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("Answered in Terminal.");
+      expect(t.store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+    });
+  });
+
+  test("a held hook left polling after the prompt resolved: an idle session withdraws the stale card and the thread stops needing the person", async () => {
+    // Real time: the hook holds a call for real, as the orphaned one does. 
+    const t = setup({ full: true, holdMs: 1_500, startMs: Date.now() - 30_000 });
+    const asked = await t.call({ key: KEY, request_id: "req-00000050", event: BYPASS });
+    const held = t.call({ key: KEY, request_id: "req-00000050", event: BYPASS, message_id: asked.body.message_id });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Claude Code resolved the prompt (a timeout, its own dialog, the turn moving on) and left the hook polling. The
+    // bug: while a call is held the card never withdraws, even as the session reads busy with other work.
     t.host.state = { status: "busy", state: "running", waitingFor: null };
-    t.host.readAt = t.clock.now;
+    t.host.readAt = Date.now();
     t.permissions.sweep();
+    expect(t.store.questionsOf(asked.body.message_id!)[0]!.state).toBe("open");
+    // The mod's bridge poll says the session went idle: an idle session is blocked on nothing, so the card is stale.
+    t.live.value = { busy: false };
+    t.permissions.sweep();
+    expect(t.store.questionsOf(asked.body.message_id!)[0]!.state).toBe("superseded");
     expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("No longer waiting.");
+    expect(openPermissionSince(t.store, t.store.message(t.root.id)!)).toBeNull();
+    // The held hook call is answered "withdrawn": it stops polling, and Claude Code's own dialog decides.
+    expect((await held).body.status).toBe("withdrawn");
   });
 
   test("an answer makes host reads from before it settled count for nothing, and one read after it due", async () => {

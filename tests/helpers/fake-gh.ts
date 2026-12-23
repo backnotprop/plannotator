@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NO_BROWSER } from "./no-browser";
 
 export interface FakeGhAccount {
   login: string;
@@ -131,7 +132,7 @@ export async function probeGhAccountRuntime(
   });
   const probe = join(import.meta.dir, "gh-account-runtime-probe.ts");
   const proc = Bun.spawn([process.execPath, probe, which, "acme/widgets", "7"], {
-    env: { ...fake.env, NO_BROWSER: "/usr/bin/true" },
+    env: { ...fake.env, NO_BROWSER: "/usr/bin/true", PLANNOTATOR_BROWSER: NO_BROWSER },
     stdout: "pipe",
     stderr: "pipe",
   });

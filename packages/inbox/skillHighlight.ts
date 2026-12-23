@@ -20,25 +20,26 @@ export const SKILL_REF_HUMAN_HIGHLIGHT = 'ib-skill-ref-human';
 
 /**
  * Text the references are never found in: code, the folded block itself, a
- * message's head row (folded or open), form fields, and a sent reply's answers
- * list (the agent's prompts and the choices, SentAnswers).
+ * message's head row (folded or open), form fields, and a sent reply's quiet
+ * list (parts/SentFeedback: the agent's prompts, the choices, the quoted words).
  */
-const SKIP = 'pre, code, [data-skills-line], [data-fold-head], [data-open-head], [data-sent-answers], script, style, textarea';
+const SKIP = 'pre, code, [data-skills-line], [data-fold-head], [data-open-head], [data-sent-feedback], script, style, textarea';
 
 /**
  * Where the person's own words end: the first heading of what the Send wrote
  * after them (the answers section, the feedback on the agent's messages, the
  * attached files' or a guided review's). Those quote agent text, so a `$name`
  * there is not the person's. A sent reply drawn in the person's words
- * (sentReply.ts) ends them at its answers list or, without one, at the rest
- * of the body (`[data-sent-rest]`), or at its feedback (`[data-reply-feedback]`,
- * replyFeedback.ts), whatever its headings say.
+ * (sentReply.ts) ends them at the rest of the body (`[data-sent-rest]`), at
+ * its quiet list (`[data-sent-feedback]`), or at its feedback
+ * (`[data-reply-feedback]`, replyFeedback.ts), whatever its headings say; its
+ * stored text shown whole (`[data-sent-raw]`) has none.
  */
 const SECTION_HEADINGS = [QUESTION_ANSWERS_HEADING, MESSAGE_FEEDBACK_HEADING.title, ATTACHMENT_FEEDBACK_HEADING.title, GUIDE_FEEDBACK_TITLE];
 
 function wordsEnd(root: Node): Element | null {
   if (!(root instanceof Element)) return null;
-  const sent = root.querySelector('[data-sent-answers], [data-sent-rest], [data-reply-feedback]');
+  const sent = root.querySelector('[data-sent-rest], [data-sent-feedback], [data-reply-feedback], [data-sent-raw]');
   if (sent) return sent;
   for (const heading of root.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
     const text = heading.textContent?.trim() ?? '';
@@ -50,6 +51,13 @@ function wordsEnd(root: Node): Element | null {
 /** The ranges of the named skills' references in the person's own words under `root` (before the sections a Send writes after them). */
 export function skillReferenceRanges(root: Node, skills: readonly InboxSkillReference[]): { plain: Range[]; human: Range[] } {
   const out = { plain: [] as Range[], human: [] as Range[] };
+  for (const spot of skillReferenceSpots(root, skills)) (spot.humanOnly ? out.human : out.plain).push(spot.range);
+  return out;
+}
+
+/** Each reference in the person's own words under `root`, with the skill it names (the chips that open it, SkillChips.tsx). */
+export function skillReferenceSpots(root: Node, skills: readonly InboxSkillReference[]): { range: Range; name: string; humanOnly: boolean }[] {
+  const out: { range: Range; name: string; humanOnly: boolean }[] = [];
   if (skills.length === 0) return out;
   const catalog: SkillCatalogEntry[] = skills.map((s) => ({ name: s.name, root: 'universal', humanOnly: s.humanOnly }));
   const doc = root.ownerDocument ?? document;
@@ -63,7 +71,7 @@ export function skillReferenceRanges(root: Node, skills: readonly InboxSkillRefe
       const range = doc.createRange();
       range.setStart(node, token.start);
       range.setEnd(node, token.end);
-      (token.entry.humanOnly ? out.human : out.plain).push(range);
+      out.push({ range, name: token.entry.name, humanOnly: token.entry.humanOnly });
     }
   }
   return out;

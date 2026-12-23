@@ -4,16 +4,18 @@ import { cn } from '../../lib/utils';
 import type { ScreenRect } from '../../utils/diagram-projection';
 import { SparklesIcon } from '../SparklesIcon';
 import { Button } from '../ui/button';
-import { isCommentSubmitKey } from '../../utils/commentSubmitKey';
+import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import type { DiagramComposerDraft } from './useDiagramComments';
 import { getCommentCardEnabled } from '../../utils/commentCardPolicy';
-import { Icon } from '../inbox-thread/icons';
+import { PlanIcon } from '../inbox-thread/planIcons';
 import { CommentDraftScopeContext } from '../../utils/commentDraftScope';
+import { commentDraftEpoch, diagramCardDrafts, onCommentDraftsReset } from '../../utils/commentDraftStore';
 
 // The comment card (opt-in): the words typed on a part outlive a close, one draft per part of one document (the
 // Viewer's draft scope, the part's id and ends, and the diagram's line), as the text box's draft store keeps them.
-// The bin, a Comment that went, and a question Ask AI took drop them.
-const cardDrafts = new Map<string, string>();
+// The bin, a Comment that went, and a question Ask AI took drop them. (`utils/commentDraftStore`: this window's
+// memory, or the host's `commentDraftStore`; cleared by `resetCommentDrafts()`.)
+const cardDrafts = diagramCardDrafts;
 
 /**
  * The inline composer beside the ring: the part's label as the context
@@ -76,15 +78,22 @@ export function DiagramComposer({
   const cardKey = [scope, draft.sourceLine?.[0] ?? '', part.id ?? '', part.from ?? '', part.to ?? '', part.kind ?? '', diagramTargetText(part)].join('\u0000');
   // Words the host put back (a comment kept as the file's draft) win over the card's own draft, and become it: the
   // card then has one store, so a chevron after a reopen keeps them as any other draft.
+  const [openedAt, setOpenedAt] = useState(commentDraftEpoch);
+  // `resetCommentDrafts()` (a host's change of person) while the card is open: the last person's words go from the
+  // screen, and what is typed next is kept as the new session's.
+  useEffect(() => onCommentDraftsReset(() => {
+    setTextState('');
+    setOpenedAt(commentDraftEpoch());
+  }), []);
   const [text, setTextState] = useState(() => initialText ?? (card ? cardDrafts.get(cardKey) ?? '' : ''));
   useEffect(() => {
-    if (card && initialText !== undefined && initialText.trim() !== '') cardDrafts.set(cardKey, initialText);
+    if (card && initialText !== undefined && initialText.trim() !== '') cardDrafts.set(cardKey, initialText, openedAt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const setText = (value: string) => {
     setTextState(value);
     if (!card) return;
-    if (value.trim() !== '') cardDrafts.set(cardKey, value);
+    if (value.trim() !== '') cardDrafts.set(cardKey, value, openedAt);
     else cardDrafts.delete(cardKey);
   };
   const [asking, setAsking] = useState(false);
@@ -112,6 +121,9 @@ export function DiagramComposer({
     setHeight(rootRef.current?.offsetHeight ?? 0);
   });
   const top = Math.max(0, hostHeight > 0 && height > 0 ? Math.min(anchorRect.top, hostHeight - height) : anchorRect.top);
+  // Lifted to the canvas's bottom edge, the card comes in from above: its usual entry rises 4 px from below, which would
+  // start it under that edge, cut off. (The in-canvas card is at most the canvas less 16 px, so from above stays inside.)
+  const lifted = top < anchorRect.top;
 
   const canAskAI = onAskAI !== undefined && !asking && !submitting && text.trim() !== '';
   const askAI = async () => {
@@ -134,6 +146,7 @@ export function DiagramComposer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (holdsImeEscape(event)) return;
     if (event.key === 'Escape') {
       // Ours: the canvas and whatever holds it (a popout) must not also
       // act on this Escape.
@@ -176,6 +189,7 @@ export function DiagramComposer({
         data-diagram-composer=""
         data-comment-card=""
         data-in-canvas=""
+        data-above={lifted ? '' : undefined}
         role="dialog"
         aria-label={`Comment on ${on}`}
         className="pn-cbox"
@@ -185,7 +199,7 @@ export function DiagramComposer({
         onKeyDown={(event) => event.stopPropagation()}
       >
         <button type="button" className="pn-cbox-close" onClick={onCancel} aria-label="Close (your words are kept)" title="Close (your words are kept)" data-comment-card-close="">
-          <Icon name="chevD" size={16} />
+          <PlanIcon name="chevD" size={16} />
         </button>
         <div className="pn-cbox-quote">
           On {on} ({diagramTargetName(target)}){draft.sourceLine !== null && ` · line ${draft.sourceLine[0]}`}{draft.additional.length > 0 && ` · +${draft.additional.length} more`}
@@ -221,7 +235,7 @@ export function DiagramComposer({
               title="Discard this comment"
               data-comment-card-discard=""
             >
-              <Icon name="trash" size={15} />
+              <PlanIcon name="trash" size={15} />
             </button>
           )}
           <button type="button" className="pn-cbox-save" disabled={!canWrite || submitting || asking || text.trim() === ''} onClick={submit} data-comment-card-submit="">

@@ -15,20 +15,20 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { followLinkInFrame } from '../ui/test-setup/bridgeLinkPort';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; htmlLinks: { thread: string; ids: Record<string, string> } };
 
@@ -61,6 +61,10 @@ function loopback(path: string, method = 'GET', body?: string | Uint8Array, enco
 }
 
 const TESTS = 10;
+
+// A test here takes 1-5 s against the real Inbox (the first, cold, the longest). Bun's 5 s default cut one mid-act()
+// on a slower runner and that dangling act() failed all ten; each `until` names what it waited for within 5 s itself.
+setDefaultTimeout(30_000);
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -290,15 +294,13 @@ test.skipIf(!hasDom)('a linked page drawn after the person moved into the reply 
   await until(() => el.querySelector('textarea[aria-label^="Reply to"]') !== null, 'the reply box');
   const reply = el.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply to"]')!;
   reply.focus();
-  expect(document.activeElement === reply).toBe(true);
   // The file's view arrives: the linked page is drawn, and focus stays in the reply box.
   await act(async () => releaseView());
   await until(() => el.querySelector('[data-linked-page="B-cards.html"] [data-linked-back]') !== null, 'the linked page');
   await act(async () => {
     await new Promise((r) => setTimeout(r, 100));
   });
-  expect(document.activeElement?.hasAttribute('data-linked-back') ?? false).toBe(false);
-  expect(document.activeElement === reply).toBe(true);
+  expectFocusOn(reply, 'the reply box');
 }, 20_000);
 
 test.skipIf(!hasDom)('Escape from the pane steps back one linked page, before the rest of the ladder', async () => {

@@ -2,7 +2,7 @@
  * The tour's "Make it yours" card (step 10 of 11; the owner, 2026-11-02): the
  * theme, three colour sets and the text size, drawn over the tour's Inbox so
  * a pick shows at once on a full window. Every control writes through the
- * same hooks as Settings → General → Appearance (theme.ts, textSize.ts), so
+ * same hooks as Settings → Appearance (theme.ts, textSize.ts), so
  * nothing here has storage of its own: the `plannotator-theme` cookie and
  * config.json `theme`, and config.json `inboxTextSize` with its cookie.
  *
@@ -14,7 +14,7 @@
  * leaves a field another window changed since. The card's Next ("Connect
  * agents next") keeps what was picked. Under the colour sets, how many more
  * Settings offers (counted from the palette registry), with the link to
- * Settings → General. A colour set is picked for both halves at once (the three offered draw both); Settings still picks a
+ * Settings → Appearance. A colour set is picked for both halves at once (the three offered draw both); Settings still picks a
  * palette per half, and offers every palette. No keyboard shortcut: each
  * control is a native radio group, one tab stop, the arrows move the pick.
  */
@@ -33,7 +33,7 @@ import { chooseTextSize, useInboxTextSize } from '../textSize';
 export const TOUR_COLOR_SETS = ['plannotator', 'plannotator-modern', 'catppuccin'] as const;
 
 /**
- * How many palettes Settings → General lists beyond the step's three, for the half on screen (its Colors row lists
+ * How many palettes Settings → Appearance lists beyond the step's three, for the half on screen (its Colors row lists
  * one half at a time, the one shown): counted from the registry, never a fixed number.
  */
 export function tourMoreColorSets(half: ThemeHalf, themes: ThemeInfo[] = BUILT_IN_THEMES): number {
@@ -231,7 +231,7 @@ export const TourSettings = forwardRef<TourSettingsHandle, { onSettings: () => v
         <p className="ib-tset-more" data-tour-more-colors={more}>
           {more > 0 ? `${more} more in ` : 'More in '}
           <a
-            href="#settings/general"
+            href="#settings/appearance"
             data-tour-settings-link=""
             onClick={(event) => {
               event.preventDefault();

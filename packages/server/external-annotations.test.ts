@@ -276,3 +276,45 @@ describe("PATCH /api/external-annotations: body validation", () => {
     expect(dropped.body.annotation).not.toHaveProperty("diagramAnchor");
   });
 });
+
+// #2588: an outside tool's context note keeps its role through the route, so
+// the review app can keep it out of the reviewer's comments; a PATCH cannot
+// turn it into a comment.
+describe("POST /api/external-annotations: review context notes", () => {
+  test("stores role context, refuses one with no file, and a PATCH leaves the role as it is", async () => {
+    const handler = createExternalAnnotationHandler("review");
+    const url = "http://localhost/api/external-annotations";
+    const post = async (body: unknown) => {
+      const res = await handler.handle(
+        new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        new URL(url),
+      );
+      return { status: res!.status, body: (await res!.json()) as { ids?: string[]; error?: string } };
+    };
+    const created = await post({ source: "why", role: "context", filePath: "src/a.ts", lineStart: 3, lineEnd: 4, text: "Retries moved here." });
+    expect(created.status).toBe(201);
+    expect((await post({ source: "why", role: "context", scope: "general", text: "x" })).status).toBe(400);
+
+    const id = created.body.ids![0]!;
+    const patchUrl = `${url}?id=${encodeURIComponent(id)}`;
+    const patched = await handler.handle(
+      new Request(patchUrl, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "edited", role: "feedback" }) }),
+      new URL(patchUrl),
+    );
+    expect(patched!.status).toBe(200);
+    // A PATCH that would leave it with no file is refused with POST's words:
+    // it would be stored but drawn and listed nowhere.
+    for (const body of [{ scope: "general" }, { filePath: "" }]) {
+      const refused = await handler.handle(
+        new Request(patchUrl, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        new URL(patchUrl),
+      );
+      expect(refused!.status).toBe(400);
+      expect(((await refused!.json()) as { error: string }).error).toContain('a "context" note needs a file');
+    }
+    const snapshot = (await (await handler.handle(new Request(url), new URL(url)))!.json()) as {
+      annotations: Array<{ id: string; role?: string; text?: string }>;
+    };
+    expect(snapshot.annotations).toEqual([expect.objectContaining({ id, role: "context", text: "edited" })]);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { INBOX_RUN_START_GRACE_MS, inboxRunOf, type InboxRunEvidence } from "./inbox-run-line";
+import { INBOX_RUN_START_GRACE_MS, inboxRunOf, inboxRunSilenceWords, type InboxRunEvidence } from "./inbox-run-line";
 
 const T0 = Date.parse("2026-10-30T16:51:00.000Z");
 
@@ -31,6 +31,32 @@ describe("inboxRunOf", () => {
     const busySince = T0 + 30_000;
     expect(inboxRunOf(evidence({ live: { busy: true, busySince }, seenLive: true }))).toMatchObject({ state: "working", since: new Date(busySince).toISOString() });
     expect(inboxRunOf(evidence({ live: { busy: false, busySince: null }, seenLive: true }))).toBeNull();
+  });
+
+  test("a working turn is silent once nothing came for 10 min since its last output or its start, never for a host that can't tell", () => {
+    const busySince = T0;
+    const at = (min: number) => T0 + min * 60_000;
+    const working = (lastOutputAt: number | null | undefined, now: number) => inboxRunOf(evidence({ live: { busy: true, busySince, ...(lastOutputAt !== undefined ? { lastOutputAt } : {}) }, seenLive: true, now }))!;
+    // Output 3 min ago in a 12-min turn: not silent.
+    expect(working(at(9), at(12))).toMatchObject({ state: "working", last_output_at: new Date(at(9)).toISOString() });
+    expect(working(at(9), at(12)).silent).toBeUndefined();
+    // Output before the turn began counts from the turn's start; none since the process started too.
+    expect(working(at(-30), at(9)).silent).toBeUndefined();
+    expect(working(at(-30), at(10))).toMatchObject({ silent: true, silent_since: new Date(T0).toISOString() });
+    expect(working(null, at(10))).toMatchObject({ last_output_at: null, silent: true });
+    expect(working(at(2), at(13))).toMatchObject({ silent: true, silent_since: new Date(at(2)).toISOString() });
+    // A host that can't tell: no last output, never silent.
+    expect(working(undefined, at(60)).last_output_at).toBeUndefined();
+    expect(working(undefined, at(60)).silent).toBeUndefined();
+  });
+
+  test("the silence words: only while the server's flag is on, N from its silent_since, hidden when the window's clock is behind", () => {
+    const since = new Date(T0).toISOString();
+    expect(inboxRunSilenceWords({ state: "working", silent: true, silent_since: since }, T0 + 47 * 60_000 + 5_000)).toBe("no output for 47 min");
+    expect(inboxRunSilenceWords({ state: "working", silent_since: since }, T0 + 47 * 60_000)).toBeNull();
+    // The window's clock 4 min behind the server's: 6 min is no age the flag can have.
+    expect(inboxRunSilenceWords({ state: "working", silent: true, silent_since: since }, T0 + 6 * 60_000)).toBeNull();
+    expect(inboxRunSilenceWords({ state: "working", silent: true, silent_since: "not a time" }, T0 + 47 * 60_000)).toBeNull();
   });
 
   test("connected but not yet on its turn stays starting (the line does not blink out), until the grace runs out", () => {
@@ -82,6 +108,13 @@ describe("inboxRunOf", () => {
       expect(inboxRunOf(evidence({ now: later, seenLive: true, host }))?.state).toBe("stopped");
     }
     expect(inboxRunOf(evidence({ now: later, seenLive: true, host: "absent", stoppedByPersonAt: later - 10 }))).toMatchObject({ state: "stopped", stopped_by_person: true });
+  });
+
+  test.each<{ stop: "the person's" | "a coordinator's" | "none" }>([{ stop: "the person's" }, { stop: "a coordinator's" }, { stop: "none" }])("held after a restart with $stop Stop: the person's Stop wins the line, otherwise it may still run", ({ stop }) => {
+    const later = T0 + INBOX_RUN_START_GRACE_MS + 1;
+    const run = inboxRunOf(evidence({ now: later, seenLive: true, host: "absent", heldAfterBoot: true, stoppedByPersonAt: stop === "the person's" ? later - 10 : null }));
+    expect(run).toMatchObject(stop === "the person's" ? { state: "stopped", stopped_by_person: true } : { state: "stopped", stopped_by_person: false, held: "may_run" });
+    if (stop === "the person's") expect(run?.held).toBeUndefined();
   });
 
   test("a start that never connected is failed with the plugin hint, while the host still runs it", () => {

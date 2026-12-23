@@ -7,7 +7,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxComposeLaunch, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { AskingSession } from './components/ReplyRoute';
-import { isStartRow, replyStartOf } from './thread/replyStart';
+import { isStartRow, replyStartOf, replyStartsOf, savedResumeThere } from './thread/replyStart';
 
 const thread = { thread_id: 'm1', project: { id: 'prj_ledger', key: 'ledger', name: 'ledger', root: '/work/ledger', created_at: '' }, subject: null, thread_name: null, resolved_at: null, messages: [] } as InboxThread;
 const asking = (host: string, fromRoot?: string): AskingSession => ({
@@ -53,4 +53,17 @@ test('no row: no block (starting off, Windows), no agent to start, the folder go
 
 test('the thread\'s machine is away: the row says it starts when it is back', () => {
   expect(replyStartOf(block(), thread, asking('claude-code'), true)!.row.start).toEqual({ project: 'ledger', asleep: true });
+});
+
+test('the saved line offers Resume only for an agent that adopts the ended session there, in one of its projects', () => {
+  const adopting = block({ agents: [{ agent: 'opencode', name: 'OpenCode', adopts: true }, { agent: 'claude-code', name: 'Claude Code' }] });
+  expect(savedResumeThere(adopting, thread, asking('opencode'))).toBe(true);
+  // Claude Code there doesn't adopt; a session of an agent the machine lacks has no Resume (never another agent's).
+  expect(savedResumeThere(adopting, thread, asking('claude-code'))).toBe(false);
+  expect(savedResumeThere(adopting, thread, asking('pi'))).toBe(false);
+  expect(savedResumeThere(undefined, thread, asking('opencode'))).toBe(false);
+  // The folder is not a project there any more: no Resume.
+  expect(savedResumeThere({ ...adopting, projects: [{ id: 'prj_ledger', name: 'ledger', root: '/work/ledger', exists: false }] }, thread, asking('opencode'))).toBe(false);
+  // The reply list never has a Resume row: only the ended session's start row.
+  expect(replyStartsOf(adopting, thread, asking('opencode')).start!.row.session).toBe('new:opencode');
 });

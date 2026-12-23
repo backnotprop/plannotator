@@ -5,8 +5,8 @@
  * its repo is known (the scratch projects have no git `origin`, so the test's
  * fetch adds one to the thread read): the case where another thread's record
  * skips the thread read. Failures to catch: a record that cannot change the
- * open thread's files reading them again; a thread deleted elsewhere (no record says so) left on screen because the
- * list read that no longer has it does not read it; and the open thread's
+ * open thread's files reading them again; a thread deleted elsewhere (no record says so) not read again by the list
+ * read that no longer has it (it stays on screen: only one deleted in this window goes); and the open thread's
  * own record (an agent's message in it) not drawn in place from the record,
  * or read the whole thread again (data/apply/stream.ts).
  *
@@ -18,12 +18,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string; stopped: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -116,12 +115,13 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    const pathname = path.split('?')[0]!;
     const method = init?.method ?? 'GET';
-    if (method === 'GET') reads.push(path.split('?')[0]!);
+    if (method === 'GET') reads.push(pathname);
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     let text = answer.text;
     // The thread's repo is known (as for a project with a git origin): another thread's record needs no thread read.
-    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(path)) {
+    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(pathname)) {
       const body = JSON.parse(text) as { thread: { project: { repo?: unknown } } };
       body.thread.project.repo = { display: 'acme/web', host: 'github.com' };
       text = JSON.stringify(body);
@@ -215,7 +215,7 @@ test("another thread's record reads nothing of the open thread; its own record (
   expect(filesReads(world.waiting)).toBe(files);
 }, 15000);
 
-test('a thread deleted elsewhere: the next record of another thread reads it once the list lacks it, and the pane says it is gone', async () => {
+test('a thread deleted elsewhere: the next record of another thread reads it once the list lacks it, and the thread stays on screen', async () => {
   if (!hasDom) return;
   const el = openAt(world.waiting);
   await until(() => pane(el, world.waiting) !== null && sendRecord !== null, 'the open thread');
@@ -225,5 +225,12 @@ test('a thread deleted elsewhere: the next record of another thread reads it onc
   expect((await loopback(`/api/inbox/threads/${world.waiting}/delete`, 'POST', '{}')).status).toBe(200);
   await agentWrites(world.stopped);
   await until(() => threadReads(world.waiting) > thread, 'the read of the thread the list no longer has');
-  await until(() => el.querySelector('[data-thread-wait]')?.getAttribute('data-thread-wait') === 'missing', 'the missing line');
+  // What is open stays open (paneReads.ts): only a thread deleted in this window leaves the screen. This one says it
+  // is gone, in the words the Inbox has for a thread it does not have, and is not read again.
+  await until(() => el.querySelector('[data-thread-gone]') !== null, 'the gone line');
+  expect(pane(el, world.waiting)).not.toBeNull();
+  expect(el.querySelector('[data-thread-wait="missing"]')).toBeNull();
+  const reads = threadReads(world.waiting);
+  await wait(1500);
+  expect(threadReads(world.waiting)).toBe(reads);
 }, 15000);

@@ -103,7 +103,7 @@ parts:
       Storage: "D1 plannotator-ping, two tables of daily totals"
       Sends from: release builds only
       Once a day: "ping.json in the data dir, shared by every tool"
-      Off with: "NO_ANON_PING, DO_NOT_TRACK, CI"
+      Off with: "NO_ANON_PING, CI"
       Deployed: by the owner, never from CI
     code:
       apps/telemetry/src/handler.ts: POST /ping, GET /totals

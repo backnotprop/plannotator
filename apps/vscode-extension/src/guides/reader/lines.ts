@@ -5,6 +5,7 @@
  */
 
 import type { SelectedLineRange } from "@pierre/diffs";
+import { withBlankContextPrefixes } from "@plannotator/core/diff-files";
 
 /** One row of a file's patch, in the order the unified view draws them. */
 interface PatchRow {
@@ -18,7 +19,8 @@ function patchRows(filePatch: string): PatchRow[] {
   let oldLine = 0;
   let newLine = 0;
   let inHunk = false;
-  for (const line of filePatch.split("\n")) {
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const line of withBlankContextPrefixes(filePatch).split("\n")) {
     const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
     if (h) {
       oldLine = Number(h[1]);

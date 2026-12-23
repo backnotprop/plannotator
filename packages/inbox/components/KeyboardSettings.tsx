@@ -1,6 +1,6 @@
 /**
  * Settings → General → Keyboard (approval "inbox-keyboard-shortcuts"): the
- * two keyboard settings, both on by default, kept in this window's cookies
+ * two keyboard settings (Single-key shortcuts on, Show keys on buttons off by default), kept in this window's cookies
  * (shortcuts/prefs.ts). Not on a touch phone, where single keys are off (`isTouchPhone`); a narrow desktop window
  * keeps its keys, so it keeps the setting too.
  */
@@ -56,8 +56,8 @@ export function KeyboardSettings() {
               Show keys on buttons
             </span>
             <span className="ib-desc" id="ib-key-hints-desc">
-              The key beside a button or in its tooltip, like the E on Mark read. Every key is listed under {map} and behind the keyboard button by the light and dark
-              switch.
+              The key beside a button, like the R on Reply. Every key is listed under {map} and in the sidebar&apos;s Help menu, under Keyboard
+              shortcuts.
             </span>
           </span>
           <span className="ib-ctl">

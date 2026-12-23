@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 
 import { isAIEndpointPath } from "../generated/ai/endpoints.ts";
 import { resolveCommandFromWhichOutput } from "../generated/ai/providers/command-path.ts";
+import { findCodexCli } from "../generated/codex-cli.ts";
 import type { SessionBridge } from "../generated/ai/session-bridge.ts";
 import type { PullSessionBridgeConfig } from "../generated/ai/session-bridge-pull.ts";
 import { isLoopbackHostHeader } from "../generated/loopback-host.ts";
@@ -28,9 +29,9 @@ export interface CreatePiAIRuntimeOptions {
 	getCwd?: () => string;
 	/**
 	 * "Ask this session": the in-process bridge to the Pi session that opened
-	 * this server. With a bridge it is the ONLY Ask AI provider: SDK providers
-	 * serve model catalogs to the agent-job launchers but are never offered or
-	 * reachable for Ask AI.
+	 * this server. With a bridge it is the default Ask AI provider; the SDK
+	 * providers are listed after it as a separate choice, reachable only where
+	 * the bridge itself is.
 	 */
 	sessionBridge?: SessionBridge;
 	/**
@@ -101,7 +102,8 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 
 			try {
 				await import("../generated/ai/providers/codex-app-server.ts");
-				const codexPath = whichCmd("codex");
+				// On PATH, else the ChatGPT or Codex app's own CLI (its `app-server` is what those apps run).
+				const codexPath = findCodexCli(whichCmd("codex"));
 				if (codexPath) {
 					const provider = await ai.createProvider({
 						type: "codex-sdk",
@@ -181,21 +183,22 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 		const sessionBridge = options.sessionBridge ?? pullBridge?.bridge;
 		const bridgeProvider = sessionBridge ? new ai.SessionBridgeProvider(sessionBridge) : null;
 
-		// A host session is attached: Ask AI goes to that session and nowhere
-		// else. The bridge is the only Ask AI provider, so /api/ai/capabilities
-		// lists only it (as the default) and /api/ai/session refuses any other
-		// provider id, whatever the client saved. The SDK providers still
-		// register, in a catalog-only registry, so the agent-job launchers keep
-		// their discovered model lists (`?activate=<id>` reports them under
-		// `catalogProviders`).
-		const catalogRegistry = bridgeProvider ? new ai.ProviderRegistry() : null;
+		// A host session is attached: the bridge registers first, so it is the
+		// default Ask AI provider (/api/ai/capabilities `defaultProvider`), and
+		// the SDK providers follow it, so a reviewer can pick a separate provider
+		// for a question instead (#4693). `sdkRegistry` holds the SDK providers
+		// alone for the peers below, who never get the bridge.
+		const sdkRegistry = bridgeProvider ? new ai.ProviderRegistry() : null;
 		if (bridgeProvider) registry.register(bridgeProvider, ai.SESSION_BRIDGE_PROVIDER_NAME);
-		await registerSdkProviders(catalogRegistry ?? registry);
+		await registerSdkProviders(sdkRegistry ?? registry);
+		if (sdkRegistry) {
+			for (const id of sdkRegistry.list()) registry.register(sdkRegistry.get(id)!, id);
+		}
 
-		const peerSessionManager = bridgeProvider && catalogRegistry && isSshDetectedRemote() ? new ai.SessionManager() : null;
-		const peerEndpoints = peerSessionManager && catalogRegistry
+		const peerSessionManager = bridgeProvider && sdkRegistry && isSshDetectedRemote() ? new ai.SessionManager() : null;
+		const peerEndpoints = peerSessionManager && sdkRegistry
 			? ai.createAIEndpoints({
-				registry: catalogRegistry,
+				registry: sdkRegistry,
 				sessionManager: peerSessionManager,
 				getCwd: options.getCwd,
 				beforeProviderSession: discovery.beforeProviderSession,
@@ -203,16 +206,21 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 			})
 			: undefined;
 
+		const askSessionAllowed = (req: Request) =>
+			isLoopbackHostHeader(req.headers.get("host"), options.getServerPort?.(), localHostname);
 		return {
 			...(peerEndpoints ? { peerEndpoints } : {}),
 			endpoints: ai.createAIEndpoints({
 				registry,
-				...(catalogRegistry ? { catalogRegistry } : {}),
 				sessionManager,
 				getCwd: options.getCwd,
 				beforeProviderSession: discovery.beforeProviderSession,
-				authorizeSessionBridgeRequest: (req: Request) =>
-					isLoopbackHostHeader(req.headers.get("host"), options.getServerPort?.(), localHostname),
+				authorizeSessionBridgeRequest: askSessionAllowed,
+				// Beside the bridge, the separate providers (the owner's
+				// credentials) are reachable only where the session itself is;
+				// everyone else gets what a bridged server gave before they were
+				// offered there: not found.
+				...(bridgeProvider ? { authorizeSeparateProviderRequest: askSessionAllowed } : {}),
 				...(pullBridge ? { pullBridge } : {}),
 			}),
 			dispose: () => {
@@ -221,8 +229,8 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 				bridgeProvider?.detach();
 				sessionManager.disposeAll();
 				peerSessionManager?.disposeAll();
+				// Also disposes every SDK provider `sdkRegistry` shares with it.
 				registry.disposeAll();
-				catalogRegistry?.disposeAll();
 				pullBridge?.dispose();
 			},
 		};

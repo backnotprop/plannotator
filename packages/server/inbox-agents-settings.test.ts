@@ -15,6 +15,8 @@ import { writeOldConfig } from "../../tests/helpers/saved-config";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { INBOX_NOTE_START } from "./inbox-agent-notes";
 import { claudePluginStateFromScopes, createAgentEnvironmentFor } from "./inbox-agents";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 let fake: FakeAgents;
 let server: InboxServer | null = null;
@@ -81,7 +83,8 @@ test("each agent's reach, reminder and note, read without running an agent CLI; 
 });
 
 test("the first-run screen's plugin field: Claude Code found on PATH without the plugin is left to the person; with the plugin it is the tool; Pi and OpenCode say whether theirs is installed", async () => {
-  // A `claude` on PATH that is never run (reading the model runs no agent CLI).
+  // A `claude` on PATH, written by hand (not the call recorder). Once the plugin is enabled below, reading the model
+  // asks it `--version` (Claude Code's floor); it prints nothing, an unknown version, so Claude Code stays connected.
   writeFileSync(join(fake.bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   fake.install("pi", "opencode");
   mkdirSync(join(fake.home, ".pi", "agent"), { recursive: true });
@@ -297,7 +300,7 @@ test("a switch written as a string (\"true\", \"1\") stays on when another switc
   // One string for every host: each host this version knows keeps it.
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxTool: "1" }));
   expect((await post(s, "/api/inbox/settings", { inbox_tool: { dsh: false } })).status).toBe(200);
-  expect(loadConfig().inboxTool).toEqual({ "claude-code": true, pi: true, opencode: true, dsh: false, cline: true, openclaw: true, hermes: true });
+  expect(loadConfig().inboxTool).toEqual({ "claude-code": true, pi: true, opencode: true, dsh: false, cline: true, openclaw: true, hermes: true, amp: true });
 });
 
 test("PLANNOTATOR_INBOX_TOOL locks the tool and reminder switches", async () => {
@@ -649,6 +652,29 @@ test("the connect run replaces Pi's MCP entry once the extension is there and it
   await s.connectAgents();
   expect(JSON.parse(readFileSync(mcp, "utf8")).mcpServers["plannotator-inbox"]).toBeUndefined();
   expect(row(await get(s), "pi").reach).toMatchObject({ kind: "tool", on: true });
+});
+
+test("Amp: the connect run replaces its MCP entry once Plannotator's plugin with the Inbox connection is there; an older copy of the plugin keeps MCP", async () => {
+  fake.install("amp");
+  const s = await start();
+  await s.connectAgents();
+  const settings = join(fake.home, ".config", "amp", "settings.json");
+  const entry = () => JSON.parse(readFileSync(settings, "utf8"))["amp.mcpServers"]["plannotator-inbox"];
+  expect(entry()).toBeDefined();
+  const plugin = join(fake.home, ".config", "amp", "plugins", "plannotator.ts");
+  mkdirSync(join(plugin, ".."), { recursive: true });
+  writeFileSync(plugin, 'export default function plannotatorAmpPlugin() {}\n');
+  await s.connectAgents();
+  expect(entry()).toBeDefined();
+  expect(row(await get(s), "amp").reach.kind).toBe("mcp");
+  writeFileSync(plugin, readFileSync(join(import.meta.dir, "../../apps/amp-plugin/plannotator.ts"), "utf8"));
+  // The tool still off (Amp's default): the MCP entry is Amp's only way in, so it stays.
+  await s.connectAgents();
+  expect(entry()).toBeDefined();
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxTool: { amp: true } }));
+  await s.connectAgents();
+  expect(entry()).toBeUndefined();
+  expect(row(await get(s), "amp").reach).toMatchObject({ kind: "tool", on: true });
 });
 
 test("Cursor's note is copied by hand: the card answers it as shown to copy only when Cursor is here, and never writes a file; Settings has no switch for it", async () => {

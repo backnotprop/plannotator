@@ -2,28 +2,16 @@
  * The daily ping's Worker (src/handler.ts) against a fake D1 that records
  * every statement and runs the three upserts on in-memory tables. Guards: only
  * an exact `{version, age_week, tool, first}` body, with or without
- * `favicon`, counts; one ping is one `n = n + 1` on its tool's row, and a
- * `first: 1` ping one more on the day's user total and, when it names a
- * favicon, on the day's favicon row, which holds nothing but the day; nothing
+ * `favicon` (older releases; never recorded), counts; one ping is one
+ * `n = n + 1` on its tool's row, and a `first: 1` ping one more on the day's
+ * user total; nothing
  * from the request but those fields (no IP, no header, no request.cf) reaches
  * the database; no table has a column that could hold one.
  */
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  FAVICON_TOTALS_SQL,
-  FAVICON_UPSERT_SQL,
-  handleRequest,
-  MAX_BODY_BYTES,
-  type PingDb,
-  TOOL_TOTALS_SQL,
-  TOOL_UPSERT_SQL,
-  TOTAL_UPSERT_SQL,
-  TOTALS_DAYS,
-  type TotalsCache,
-  USER_TOTALS_SQL,
-} from "../src/handler";
+import { handleRequest, MAX_BODY_BYTES, type PingDb, TOOL_UPSERT_SQL, TOTAL_UPSERT_SQL } from "../src/handler";
 
 const NOW = Date.parse("2026-11-03T12:34:56Z");
 
@@ -31,7 +19,6 @@ function fakeDb() {
   const calls: { sql: string; values: unknown[] }[] = [];
   const daily = new Map<string, { day: string; version: string; age_week: number; tool: string; n: number }>();
   const total = new Map<string, { day: string; version: string; age_week: number; n: number }>();
-  const favicon = new Map<string, { day: string; favicon: string; n: number }>();
   const db: PingDb = {
     prepare(sql: string) {
       return {
@@ -51,28 +38,15 @@ function fakeDb() {
                 const row = total.get(key);
                 if (row) row.n += 1;
                 else total.set(key, { day, version, age_week, n: 1 });
-              } else if (sql === FAVICON_UPSERT_SQL) {
-                const [day, value] = values as [string, string];
-                const key = `${day}|${value}`;
-                const row = favicon.get(key);
-                if (row) row.n += 1;
-                else favicon.set(key, { day, favicon: value, n: 1 });
               } else throw new Error(`unexpected write: ${sql}`);
               return {};
-            },
-            async all<T>() {
-              const [from] = values as [string];
-              if (sql === TOOL_TOTALS_SQL) return { results: [...daily.values()].filter((r) => r.day >= from) as T[] };
-              if (sql === USER_TOTALS_SQL) return { results: [...total.values()].filter((r) => r.day >= from) as T[] };
-              if (sql === FAVICON_TOTALS_SQL) return { results: [...favicon.values()].filter((r) => r.day >= from) as T[] };
-              throw new Error(`unexpected read: ${sql}`);
             },
           };
         },
       };
     },
   };
-  return { db, calls, daily, total, favicon };
+  return { db, calls, daily, total };
 }
 
 const IP = "203.0.113.77";
@@ -111,8 +85,8 @@ describe("POST /ping", () => {
     ]);
   });
 
-  test("the five-key body counts like the four-key one, and its favicon once a computer a day: only on first: 1, in its own table", async () => {
-    const { db, calls, daily, total, favicon } = fakeDb();
+  test("the five-key body older releases send counts like the four-key one; its favicon is never written", async () => {
+    const { db, calls, daily, total } = fakeDb();
     for (const b of [
       withFavicon("0.28.57", 2, "plan", 1, "glass"),
       withFavicon("0.28.57", 2, "review", 0, "glass"),
@@ -125,28 +99,14 @@ describe("POST /ping", () => {
       withFavicon("0.28.57", 3, "inbox", 1, "glass"),
       // Key order does not matter.
       '{"favicon":"face","first":1,"tool":"review","age_week":2,"version":"0.28.57"}',
-      // An older release: no favicon, counted as before, no favicon row.
+      // The four-key body this release sends.
       body("0.28.46", 2, "plan", 1),
     ])
       expect({ b, status: (await handleRequest(ping(b), { DB: db }, NOW)).status }).toEqual({ b, status: 204 });
-    expect([...favicon.values()]).toEqual([
-      { day: "2026-11-03", favicon: "glass", n: 2 },
-      { day: "2026-11-03", favicon: "face", n: 3 },
-      { day: "2026-11-03", favicon: "none", n: 1 },
-      { day: "2026-11-03", favicon: "yellow", n: 1 },
-    ]);
     expect([...total.values()].reduce((n, r) => n + r.n, 0)).toBe(8);
     expect([...daily.values()].reduce((n, r) => n + r.n, 0)).toBe(11);
-    // The favicon row is written with the day alone: never the version, age bucket or tool.
-    expect(calls.filter((c) => c.sql === FAVICON_UPSERT_SQL).map((c) => c.values)).toEqual([
-      ["2026-11-03", "glass"],
-      ["2026-11-03", "face"],
-      ["2026-11-03", "face"],
-      ["2026-11-03", "none"],
-      ["2026-11-03", "yellow"],
-      ["2026-11-03", "glass"],
-      ["2026-11-03", "face"],
-    ]);
+    // Only the two tables a ping counts in: nothing writes daily_favicon any more.
+    expect(new Set(calls.map((c) => c.sql))).toEqual(new Set([TOOL_UPSERT_SQL, TOTAL_UPSERT_SQL]));
   });
 
   test("the longest five-key body a release can send fits under the byte cap", () => {
@@ -255,80 +215,25 @@ describe("POST /ping", () => {
       ["daily", ["day", "version", "age_week", "tool", "n"]],
       ["daily_total", ["day", "version", "age_week", "n"]],
       ["daily_favicon", ["day", "favicon", "n"]],
+      // The usage reports: one fact per row, never two (test/usage.test.ts).
+      ["daily_usage", ["day", "fact", "value", "n"]],
+      ["daily_usage_reports", ["day", "grp", "n"]],
     ]);
     const source = readFileSync(join(import.meta.dir, "..", "src", "handler.ts"), "utf-8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
-    // The one header it reads is Content-Length, to refuse a large body unread.
-    expect([...source.matchAll(/req\.headers[^;]*/g)].map((m) => m[0])).toEqual(['req.headers.get("content-length") ?? "0")']);
+    // The headers it reads: Content-Type on /usage (only application/json is read) and Content-Length, to refuse a large body unread.
+    expect([...source.matchAll(/req\.headers[^;]*/g)].map((m) => m[0])).toEqual(['req.headers.get("content-length") ?? "0")', 'req.headers.get("content-type"))) return empty(415)']);
     expect(source).not.toMatch(/\.cf\b|console\./);
   });
 });
 
-function fakeCache() {
-  const store = new Map<string, Response>();
-  const cache: TotalsCache = {
-    async match(key) {
-      return store.get(key.url)?.clone();
-    },
-    async put(key, res) {
-      store.set(key.url, res);
-    },
-  };
-  return { cache, store };
-}
-
-describe("GET /totals", () => {
-  test("answered from the cache after the first read: repeat GETs, with any query string, never touch D1", async () => {
+describe("/totals", () => {
+  test("is not served: GET and POST answer 404 and read nothing", async () => {
     const { db, calls } = fakeDb();
-    const { cache } = fakeCache();
-    await handleRequest(ping(body("0.28.46", 1, "plan", 1)), { DB: db }, NOW);
-    const first = await handleRequest(new Request("https://ping.plannotator.ai/totals"), { DB: db }, NOW, cache);
-    const reads = () => calls.filter((c) => c.sql === TOOL_TOTALS_SQL || c.sql === USER_TOTALS_SQL || c.sql === FAVICON_TOTALS_SQL).length;
-    expect(reads()).toBe(3);
-    expect(first.headers.get("cache-control")).toBe("public, max-age=300");
-    for (const url of ["https://ping.plannotator.ai/totals", "https://ping.plannotator.ai/totals?x=1"]) {
-      const again = await handleRequest(new Request(url), { DB: db }, NOW, cache);
-      expect(again.status).toBe(200);
-      expect(await again.json()).toEqual(await first.clone().json());
+    for (const req of [new Request("https://ping.plannotator.ai/totals"), new Request("https://ping.plannotator.ai/totals", { method: "POST", body: "{}" })]) {
+      const res = await handleRequest(req, { DB: db }, NOW);
+      expect({ method: req.method, status: res.status }).toEqual({ method: req.method, status: 404 });
+      expect(await res.text()).toBe("");
     }
-    expect(reads()).toBe(3);
-  });
-
-  test("reads only the last 90 days", async () => {
-    const { db, calls } = fakeDb();
-    await handleRequest(new Request("https://ping.plannotator.ai/totals"), { DB: db }, NOW);
-    expect(TOTALS_DAYS).toBe(90);
-    expect(calls.map((c) => c.values)).toEqual([["2026-08-06"], ["2026-08-06"], ["2026-08-06"]]);
-  });
-
-  test("public JSON of daily sums: users, per age bucket, per version, per tool, per favicon", async () => {
-    const { db } = fakeDb();
-    const send = (b: string, at = NOW) => handleRequest(ping(b), { DB: db }, at);
-    await send(body("0.28.46", 1, "plan", 1));
-    await send(body("0.28.46", 1, "review", 0));
-    await send(body("0.28.46", 4, "inbox", 1));
-    await send(body("0.28.46", 4, "plan", 0));
-    await send(body("0.28.45", 4, "last", 1));
-    await send(withFavicon("0.28.57", 2, "plan", 1, "face"));
-    await send(withFavicon("0.28.57", 2, "review", 0, "face"));
-    await send(withFavicon("0.28.57", 3, "inbox", 1, "none"));
-    await send(body("0.28.46", 4, "annotate", 1), NOW + 86_400_000);
-    await send(withFavicon("0.28.57", 1, "plan", 1, "glass"), NOW + 86_400_000);
-    const res = await handleRequest(new Request("https://ping.plannotator.ai/totals"), { DB: db }, NOW + 86_400_000);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("access-control-allow-origin")).toBe("*");
-    expect(await res.json()).toEqual({
-      days: [
-        {
-          day: "2026-11-03",
-          users: 5,
-          age_week: { "1": 1, "4": 2, "2": 1, "3": 1 },
-          versions: { "0.28.46": 2, "0.28.45": 1, "0.28.57": 2 },
-          tools: { plan: 3, review: 2, inbox: 2, last: 1 },
-          favicon: { face: 1, none: 1 },
-        },
-        { day: "2026-11-04", users: 2, age_week: { "4": 1, "1": 1 }, versions: { "0.28.46": 1, "0.28.57": 1 }, tools: { annotate: 1, plan: 1 }, favicon: { glass: 1 } },
-      ],
-    });
-    expect((await handleRequest(new Request("https://ping.plannotator.ai/totals", { method: "POST", body: "{}" }), { DB: db }, NOW)).status).toBe(405);
+    expect(calls).toEqual([]);
   });
 });

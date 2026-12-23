@@ -9,6 +9,64 @@ import { codeDocumentBlocks, exportAnnotations, parseMarkdownToBlocks, selection
 import { buildDefaultPrompt } from '../hooks/useAIChat';
 import { AnnotationType } from '../types';
 
+describe('Markdown table comment export', () => {
+  const tableBlocks = parseMarkdownToBlocks([
+    '---',
+    'title: Rollout',
+    '---',
+    'Review the rollout',
+    'before shipping.',
+    '',
+    '| Check | Status |',
+    '| --- | --- |',
+    '| Lint | Open |',
+    '| Unit | Open |',
+    '| Smoke | Open |',
+  ].join('\n'));
+  const [paragraph, table] = tableBlocks;
+  const comment = (blockId: string, originalText: string) => ({
+    id: 'a1', blockId, originalText, startOffset: 0, endOffset: originalText.length,
+    type: AnnotationType.COMMENT, text: 'Decided.', createdA: 0,
+  });
+
+  test('identical cell text exports the selected row on each comment', () => {
+    const exported = exportAnnotations(tableBlocks, [
+      { ...comment(table.id, 'Open'), tableRowLineRange: { first: 2, last: 2 } },
+      { ...comment(table.id, 'Open'), id: 'a2', tableRowLineRange: { first: 3, last: 3 } },
+    ]);
+    expect(exported).toContain('(line 9) Feedback on: "Open"');
+    expect(exported).toContain('(line 10) Feedback on: "Open"');
+  });
+
+  test('a multi-row selection exports only the selected rows', () => {
+    const exported = exportAnnotations(tableBlocks, [{
+      ...comment(table.id, 'Open\nUnit\tOpen'),
+      tableRowLineRange: { first: 2, last: 3 },
+    }]);
+    expect(exported).toContain('(lines 9–10) Feedback on: "Open\nUnit\tOpen"');
+  });
+
+  test('a table without outer pipes exports the selected row', () => {
+    const blocks = parseMarkdownToBlocks(['Check | Status', '--- | ---', 'Lint | Open', 'Unit | Open'].join('\n'));
+    const exported = exportAnnotations(blocks, [{ ...comment(blocks[0].id, 'Open'), tableRowLineRange: { first: 3, last: 3 } }]);
+    expect(exported).toContain('(line 4) Feedback on: "Open"');
+  });
+
+  test('a table comment saved without row information still exports the table span', () => {
+    expect(exportAnnotations(tableBlocks, [comment(table.id, 'Open')]))
+      .toContain('(lines 7–11) Feedback on: "Open"');
+  });
+
+  test('a non-table comment exports the same feedback bytes', () => {
+    expect(exportAnnotations(tableBlocks, [comment(paragraph.id, 'rollout')])).toBe(
+      '# Plan Feedback\n\n' +
+      "I've reviewed this plan and have 1 piece of feedback:\n\n" +
+      '## 1. (lines 4–5) Feedback on: "rollout"\n' +
+      '> Decided.\n\n---\n',
+    );
+  });
+});
+
 const DOC = [
   '---',
   'title: Frontmatter shifts every line',

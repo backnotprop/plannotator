@@ -19,13 +19,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { PHONE_QUERY } from './phone';
+import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string; artifacts: { thread: string; ids: Record<string, string>; guide: string } };
 
@@ -169,21 +169,14 @@ async function openThread() {
   return el;
 }
 
-test.skipIf(!hasDom)('the header: an Artifacts button with the count, icons at the right, Mark read keeping its label; none on a thread with nothing', async () => {
+test.skipIf(!hasDom)('the header: an Artifacts button with its count on the icon and in its name, icons at the right; none on a thread with nothing', async () => {
   const el = await openThread();
   const b = button(el)!;
   // Seven artifacts: the image in the text (also attached: one), the spec, the sketch, the after image, the ZIP, the guide, the SQL.
   expect(b.getAttribute('aria-label')).toBe('Artifacts, 7');
   expect(b.getAttribute('aria-pressed')).toBe('false');
   expect(b.hasAttribute('title')).toBe(false);
-  expect(b.textContent).toBe('7');
-  const expand = el.querySelector<HTMLButtonElement>('[data-expand-all]')!;
-  expect(expand.textContent).toBe('');
-  expect(expand.getAttribute('aria-label')).toMatch(/^(Expand all messages|Fold the earlier messages)$/);
-  // Expand all / Fold all are chevrons, never the four-arrow maximize glyph the Inbox draws elsewhere (an image's fit
-  // toggle), so no header icon reads as "maximize" (owner, 2026-10-30). The glyph matches the label.
-  const glyph = expand.querySelector('svg')?.getAttribute('data-icon');
-  expect(glyph).toBe(expand.getAttribute('aria-label') === 'Expand all messages' ? 'unfold' : 'fold');
+  expect(b.querySelector('.ib-artbtn-n')!.textContent).toBe('7');
   const head = el.querySelector('section.ib-pane .ib-phead')!;
   const order = [...head.querySelectorAll('[data-artifacts-button], [data-expand-all], [data-thread-more], .ib-vsep, [aria-label="Close the thread"]')].map((n) =>
     n.hasAttribute('data-artifacts-button') ? 'artifacts' : n.hasAttribute('data-expand-all') ? 'expand' : n.hasAttribute('data-thread-more') ? 'more' : n.classList.contains('ib-vsep') ? '|' : 'close',
@@ -209,7 +202,7 @@ test.skipIf(!hasDom)('the button swaps the messages for the grid, newest first; 
   expect(button(el)!.getAttribute('aria-pressed')).toBe('true');
   expect(messagesBody(el).hidden).toBe(true);
   expect(el.querySelector<HTMLElement>('section.ib-pane > .ib-pfoot')!.hidden).toBe(true);
-  expect(document.activeElement).toBe(view(el)!.querySelector('h2'));
+  expectFocusOn(view(el)!.querySelector('h2'), "the grid's heading");
   expect(el.querySelector('[data-artifacts-switch-one]')!.textContent).toBe('Artifacts7');
   const guideTitle = 'Guided review: Token refresh';
   expect(tileNames(el)).toEqual(['flow.sql', guideTitle, 'after.png', 'traces.zip', 'sketch.png', 'before.png', 'spec.md']);
@@ -255,12 +248,12 @@ test.skipIf(!hasDom)('Escape, the pressed button and Back to the thread return t
     });
     expect(event.defaultPrevented).toBe(false);
   }
-  expect(document.activeElement).toBe(heading);
+  expectFocusOn(heading, "the grid's heading");
   press('Escape', heading);
   await until(() => view(el) === null, 'the messages back');
   expect(window.location.hash).toBe(`#thread=${ids.artifacts.thread}`);
   expect(messagesBody(el).hidden).toBe(false);
-  expect(document.activeElement).toBe(button(el));
+  expectFocusOn(button(el), 'the Artifacts button');
   act(() => button(el)!.click());
   await until(() => view(el) !== null, 'the grid again');
   act(() => button(el)!.click());
@@ -269,7 +262,7 @@ test.skipIf(!hasDom)('Escape, the pressed button and Back to the thread return t
   await until(() => view(el) !== null, 'the grid a third time');
   act(() => el.querySelector<HTMLButtonElement>('[data-artifacts-back]')!.click());
   await until(() => view(el) === null, 'Back to the thread');
-  expect(document.activeElement).toBe(button(el));
+  expectFocusOn(button(el), 'the Artifacts button');
   // With the grid gone, Escape closes the thread as before.
   press('Escape', document.body);
   await until(() => el.querySelector('section.ib-pane') === null, 'the thread closed');

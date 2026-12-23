@@ -13,6 +13,7 @@ const ROWS: Array<[path: string, grammar: string | undefined]> = [
   // Pierre's own table has nothing for these.
   ['justfile', 'just'],
   ['tools/Justfile', 'just'],
+  ['tools/release.just', 'just'],
   ['app/build.gradle', 'groovy'],
   ['home/.zshrc', 'zsh'],
   ['assets/icon.svg', 'xml'],

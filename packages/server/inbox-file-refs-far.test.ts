@@ -84,6 +84,7 @@ function world() {
       return this;
     },
     view: (path: string, in_?: string) => call(new Request(`http://127.0.0.1/api/inbox/open-in/file/view?${query(path, in_)}`)),
+    diagramFile: (path: string) => call(new Request(`http://127.0.0.1/api/inbox/open-in/file/view?${query(path)}&from=root`)),
     raw: (path: string, in_?: string) => call(new Request(`http://127.0.0.1/api/inbox/open-in/file/raw?${query(path, in_)}`)),
     attach: (path: string, in_ = message.id) =>
       call(
@@ -98,6 +99,16 @@ function world() {
 }
 
 describe("a file a message names, asked for by a linked machine", () => {
+  test("diagram source links keep to the author's checkout on both windows", async () => {
+    for (const door of [null, { window: true }]) {
+      const w = world().as(door);
+      const source = await w.diagramFile("src/app.ts");
+      expect(source.body.contents).toContain("export const app = 1");
+      expect((await w.diagramFile("docs/link.md")).body.found).toBe(false);
+      expect((await w.diagramFile(join(w.elsewhere, "named.log"))).body.found).toBe(false);
+    }
+  });
+
   test("a call that is not a press in a window there is refused on the view, the bytes and the attach", async () => {
     const w = world().as({ window: false });
     for (const answer of [await w.view("docs/plan.md"), await w.raw(join(w.elsewhere, "shot.png")), await w.attach("docs/plan.md")]) {
@@ -116,7 +127,7 @@ describe("a file a message names, asked for by a linked machine", () => {
     expect(w.attachments().map((a) => a.name)).toEqual(["plan.md"]);
   });
 
-  test("a path the message does not name: a file in the thread's project opens; out of it, by any road, is not on this computer", async () => {
+  test("a path the message does not name: a file in the thread's project opens; out of it, by any road, is found nowhere, and the error names no path out of the project", async () => {
     const w = world().as({ window: true });
     expect((await w.view("src/app.ts")).body).toMatchObject({ found: true, contents: "export const app = 1;\n" });
     for (const path of [join(w.elsewhere, "other.md"), "~/notes/todo.md", "../elsewhere/other.md", "docs/../../elsewhere/other.md", "docs/link.md"]) {
@@ -124,7 +135,8 @@ describe("a file a message names, asked for by a linked machine", () => {
     }
     expect((await w.raw(join(w.elsewhere, "shot.png"))).status).toBe(404);
     const refused = await w.attach("../elsewhere/other.md");
-    expect(refused.body).toEqual({ code: "attachment_missing", error: "../elsewhere/other.md is not on this computer." });
+    // A linked machine's window is never handed where on this computer it was looked for, out of the project.
+    expect(refused.body).toEqual({ code: "attachment_missing", error: "Couldn't find other.md." });
     expect(w.attachments()).toEqual([]);
   });
 
@@ -134,7 +146,7 @@ describe("a file a message names, asked for by a linked machine", () => {
     expect((await w.as(null).view(join(w.elsewhere, "named.lo"))).body).toMatchObject({ found: true, contents: "a prefix\n" });
   });
 
-  test("a path named only in the person's own reply (one a linked machine may post) is not on this computer", async () => {
+  test("a path named only in the person's own reply (one a linked machine may post) opens nothing", async () => {
     const w = world().as({ window: true });
     const outside = join(w.elsewhere, "other.md");
     const { reply } = w.store.sendReply(w.message.id, { words: `look at ${outside} and ${join(w.elsewhere, "shot.png")}`, idempotency_key: "k1" });

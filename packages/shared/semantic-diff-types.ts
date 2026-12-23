@@ -17,6 +17,8 @@ export interface SemanticDiffChange {
   entityType: string;
   entityName: string;
   oldEntityName: string | null;
+  /** The class or module the entity sits in, when the engine names it. */
+  container?: string;
   filePath: string;
   oldFilePath: string | null;
   startLine: number | null;

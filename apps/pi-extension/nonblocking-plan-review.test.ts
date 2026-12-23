@@ -19,6 +19,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { samePlanText } from "./generated/storage.ts";
 import plannotator, { type PlannotatorExtensionDeps } from "./index.ts";
 import type { PlanReviewDecision } from "./plannotator-browser.ts";
 import { setPiHost } from "./pi-host.ts";
@@ -135,7 +136,8 @@ function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: 
 			},
 			updatePlan: (plan: string) => {
 				if (review.decided || review.claimed || review.stopped) return null;
-				if (plan === review.plan) return { revision: review.pushes.length, version: review.pushes.length + 1, unchanged: true };
+				// The real server's rule: line endings alone are no change, and the review keeps its text.
+				if (samePlanText(plan, review.plan)) return { revision: review.pushes.length, version: review.pushes.length + 1, unchanged: true };
 				review.plan = plan;
 				review.pushes.push(plan);
 				return { revision: review.pushes.length, version: review.pushes.length + 1, unchanged: false };
@@ -320,6 +322,32 @@ describe("non-blocking plan review", () => {
 		const done = await harness.markDone(1);
 		expect(done.details).toMatchObject({ completed: true, step: 1 });
 		expect(readFileSync(join(cwd, "PLAN.md"), "utf-8")).toBe(unreviewed);
+	});
+
+	test("a resubmit that only changed line endings is approved without the unreviewed-edit warning; a real edit still warns (#3800)", async () => {
+		const { cwd, harness } = await plannedSession();
+		const crlf = PLAN.replace(/\n/g, "\r\n");
+		writeFileSync(join(cwd, "PLAN.md"), crlf);
+		await harness.submit("PLAN.md");
+		// The agent re-saves the file with LF endings and resubmits: the open
+		// review counts it as unchanged and keeps (and approves) the CRLF text.
+		writeFileSync(join(cwd, "PLAN.md"), PLAN);
+		await harness.submit("PLAN.md");
+		expect(harness.reviews).toHaveLength(1);
+		expect(harness.reviews[0]!.pushes).toEqual([]);
+		harness.reviews[0]!.decide({ approved: true, plan: harness.reviews[0]!.plan });
+		await harness.settle(() => harness.sentUserMessages.length > 0);
+		expect(harness.sentUserMessages[0]!.text).toContain("## Approved plan");
+		expect(harness.sentUserMessages[0]!.text).not.toContain("has changed since the reviewer saw it");
+
+		// The same CRLF approval with a real edit in the file still warns.
+		const other = await plannedSession();
+		writeFileSync(join(other.cwd, "PLAN.md"), crlf);
+		await other.harness.submit("PLAN.md");
+		writeFileSync(join(other.cwd, "PLAN.md"), `${PLAN}- [ ] Drop the production database\n`);
+		other.harness.reviews[0]!.decide({ approved: true, plan: crlf });
+		await other.harness.settle(() => other.harness.sentUserMessages.length > 0);
+		expect(other.harness.sentUserMessages[0]!.text).toContain("PLAN.md has changed since the reviewer saw it");
 	});
 
 	test("approval falls back to the open review's text when the decision names none", async () => {

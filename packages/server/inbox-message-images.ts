@@ -15,23 +15,43 @@
  * every answer carries nosniff, a sandbox CSP and a same-origin CORP, so
  * another site can neither embed nor read an image, and an SVG opened
  * directly never runs. A 200 carries an ETag (the SHA-256 of the bytes
- * served) and `Cache-Control: private, no-cache`; If-None-Match with that tag
- * answers 304 with the same headers. The phone door forwards here as is.
+ * served) and `Cache-Control: private, no-cache`, or, when the address's `h`
+ * names those bytes, `private, max-age=31536000, immutable`; If-None-Match
+ * with that tag answers 304 with the same headers. The phone door forwards here as is.
  */
 
+import { inboxFileTrashState } from "@plannotator/shared/inbox/artifact-marks";
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isInboxId, type InboxInlineImage } from "@plannotator/core/inbox-types";
+import { isInboxAssistantRelay, isInboxId, type InboxInlineImage, type InboxMessage, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
+
+/**
+ * Words a cloud agent wrote: its own message, or the person's assistant's passed on in their name (inbox-assistant-relay.ts,
+ * stored as the person's). Nothing they name is read from this computer's folders or captured later.
+ */
+export const isCloudContent = (message: InboxMessage): boolean => isInboxCloudAuthor(message.author) || isInboxAssistantRelay(message);
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
-import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageImageRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
+import { folderHeld } from "@plannotator/shared/inbox/folder-asks";
+import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
+import { inboxPersonTypedText } from "@plannotator/shared/inbox/person-pictures";
 import { openInboxMessageMedia } from "@plannotator/shared/inbox/message-media";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { byteRangeResponse, decideByteRange } from "./inbox-byte-range";
-import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
+import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
 import { syncSection } from "./inbox-perf";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+
+/**
+ * The part of a message whose pictures may be read: of a person's message, only what they typed
+ * (`inboxPersonTypedText`: never words the Inbox wrote in their name, which quote other authors); else the whole body.
+ */
+export function inboxMessagePictureBody(message: InboxMessage): string {
+  return isPersonAuthor(message.author) ? inboxPersonTypedText(message) : message.body;
+}
 
 export const INBOX_MESSAGE_IMAGE_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/image$/;
 
@@ -66,14 +86,19 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const project = store.project(message.project_id);
   if (!project) return refuse(404, "project_not_found", "The message's project is gone.");
 
-  // A picture sent as bytes (a cloud agent's, inbox-cloud-pictures.ts) is in no folder on disk: it is shown from the
-  // Inbox's own copy, captured at send, before any file of that name. Every other picture is read live, as below.
+  // A picture sent as bytes, or a cloud agent's message (nothing else of it is read here, a sound or video included):
+  // `messagePictureFromContent`. Every other picture is read live, as below.
   const src = url.searchParams.get("path");
-  const fromBytes = src ? message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(store.dir, image)) : undefined;
-  if (fromBytes) return inboxImageResponse(req, await capturedPicture(store.dir, fromBytes), inboxImageWidth(url));
+  const gone = src ? removedPicture(store, message, src) : null;
+  if (gone) return refuse(410, "attachment_removed", `${gone.name} was removed from the trash.`);
+  const image = src ? message.inline_images?.find((each) => each.ref === src) : undefined;
+  const kept = image ? storedCopyResponse(req, url, store.dir, image, !inboxPictureFromUpload(store.dir, image)) : null;
+  if (kept) return kept;
+  const fromContent = image && folderHeld(image.path) ? await capturedPicture(store.dir, image) : src ? await messagePictureFromContent(store.dir, message, src) : null;
+  if (fromContent) return inboxImageResponse(req, fromContent, url, store.dir);
 
   const input = {
-    body: message.body,
+    body: inboxMessagePictureBody(message),
     root: project.root,
     base: message.base_path ?? null,
     path: url.searchParams.get("path"),
@@ -83,6 +108,8 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   if (input.path && inboxInlineMediaKind(input.path)) {
     const media = await openInboxMessageMedia(input);
     if (!media.ok) return refuse(media.status, media.code, media.error);
+    // On disk now: it becomes a file of the thread (an artifact) as a shown picture does.
+    shown?.(message.id, input.path);
     const decision = decideByteRange(req.headers.get("range"), media.size, { ifRange: req.headers.get("if-range"), etag: media.etag });
     return byteRangeResponse(media.handle, media.size, decision, {
       ...GUARD_HEADERS,
@@ -94,7 +121,50 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   }
   const result = await readInboxMessageImageAsync(input);
   if (result.ok && input.path) shown?.(message.id, input.path);
-  return inboxImageResponse(req, result, inboxImageWidth(url));
+  return inboxImageResponse(req, result, url, store.dir);
+}
+
+/**
+ * The copy kept on disk (inbox-image-copies.ts) for an address whose `h` names the bytes the file was sent with and
+ * whose `w` names a kept width, answered without opening, reading or hashing the original: a copy is its blob's and
+ * those bytes never change. Null otherwise (the full read below). The route's guards run first. `live`: the route serves
+ * the file on disk, so a copy is served only while its stat is the one sent (an `h` the window or a link kept from
+ * before an edit gets the current bytes, revalidated).
+ */
+export function storedCopyResponse(req: Request, url: URL, storeDir: string, file: Pick<InboxInlineImage, "sent_sha256" | "name" | "path" | "size" | "sent_mtime"> | undefined, live: boolean): Response | null {
+  const to = inboxImageWidth(url);
+  if (!file || to === null || url.searchParams.get("h") !== file.sent_sha256) return null;
+  if (live && !unchangedOnDisk(file)) return null;
+  const etag = `"${file.sent_sha256}"`;
+  const copy = readStoredInboxImageCopy(storeDir, etag, to);
+  if (!copy) return null;
+  const headers = {
+    ...GUARD_HEADERS,
+    "Content-Type": copy.contentType,
+    "Cache-Control": pictureCacheControl(url, file.sent_sha256),
+    "Content-Disposition": contentDisposition("inline", file.name),
+    ETag: scaledEtag(etag, to),
+    "X-Image-Width": String(copy.width),
+    "X-Image-Height": String(copy.height),
+  };
+  if (ifNoneMatchHits(req.headers.get("if-none-match"), headers.ETag)) return new Response(null, { status: 304, headers });
+  return new Response(req.method === "HEAD" ? null : copy.bytes, { headers: { ...headers, "Content-Length": String(copy.bytes.byteLength) } });
+}
+
+/** The file still has the size and mtime it was sent with (the listing's rule for a large file, attachments.ts). */
+function unchangedOnDisk(file: Pick<InboxInlineImage, "path" | "size" | "sent_mtime">): boolean {
+  try {
+    const stat = statSync(file.path);
+    return stat.size === file.size && stat.mtime.toISOString() === file.sent_mtime;
+  } catch {
+    return false;
+  }
+}
+
+/** A picture of the message whose artifact was removed from the trash: never served again, by any route. */
+export function removedPicture(store: InboxStore, message: InboxMessage, src: string): InboxInlineImage | null {
+  const image = message.inline_images?.find((each) => each.ref === src);
+  return image && inboxFileTrashState(store, message.thread_id, image.id) === "removed" ? image : null;
 }
 
 /**
@@ -111,6 +181,27 @@ export function inboxPictureFromUpload(inboxDirPath: string, image: InboxInlineI
   }
 }
 
+/**
+ * A message's picture `src` when it comes from the message's own content, or null when it is read live from disk: one
+ * sent as bytes (a cloud agent's or a linked computer's, inbox-cloud-pictures.ts) from the Inbox's own copy, captured
+ * at send; for a message a cloud agent wrote, nothing else (it has no files here, so nothing it names is opened).
+ */
+async function messagePictureFromContent(inboxDirPath: string, message: InboxMessage, src: string): Promise<InboxMessageImageResult | null> {
+  const fromBytes = message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(inboxDirPath, image));
+  if (fromBytes) return capturedPicture(inboxDirPath, fromBytes);
+  if (isCloudContent(message)) return { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's picture shows only from a file it attached when it sent the message." };
+  return null;
+}
+
+/**
+ * A picture a message's body shows, read as the image route reads it: from the message's content first
+ * (`messagePictureFromContent`), else live under the route's rules (an agent's from anywhere, a person's from its project).
+ * Every other reader of a message's pictures (the decision export) goes through here.
+ */
+export async function readInboxMessagePicture(inboxDirPath: string, message: InboxMessage, root: string, src: string): Promise<InboxMessageImageResult> {
+  return (await messagePictureFromContent(inboxDirPath, message, src)) ?? readInboxMessageImageAsync({ body: inboxMessagePictureBody(message), root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
+}
+
 /** A picture the capture at send took from bytes sent with the message, read from its blob. */
 async function capturedPicture(inboxDirPath: string, image: InboxInlineImage): Promise<InboxMessageImageResult> {
   const read = await readInboxPictureAsync(inboxBlobPath(inboxDirPath, image.sent_sha256), () => false);
@@ -125,20 +216,21 @@ export function contentDisposition(type: "inline" | "attachment", name: string):
 }
 
 /**
- * Safe image bytes and cache validators shared by message bodies and Markdown attachments. `to`: the width the
- * window draws it at (`?w=`), served as a smaller copy when the picture is wider (inbox-image-scale.ts).
+ * Safe image bytes and cache validators shared by message bodies and Markdown attachments. `url`'s `w`: the width the
+ * window draws it at, served as a smaller copy when the picture is wider (inbox-image-scale.ts): the one kept on disk
+ * when these bytes are a stored blob (`storeDir`, inbox-image-copies.ts), else scaled now. `url`'s `h`: the hash the
+ * window knows; when it names the bytes served the answer is kept for good, else revalidated (`pictureCacheControl`).
  */
-export async function inboxImageResponse(req: Request, result: InboxMessageImageResult, to: number | null = null): Promise<Response> {
+export async function inboxImageResponse(req: Request, result: InboxMessageImageResult, url: URL | null = null, storeDir: string | null = null): Promise<Response> {
   if (!result.ok) return refuse(result.status, result.code, result.error);
-  // The validator is the SHA-256 of the bytes served (read once, at most the
-  // cap), so it changes whenever the file does. `no-cache`: the file lives on
-  // disk and can change, so a client (the window, a phone caching by message
-  // id + path) revalidates with If-None-Match and gets a 304 when unchanged.
-  const etag = `"${createHash("sha256").update(result.bytes).digest("hex")}"`;
+  // The validator is the SHA-256 of the bytes served (read once, at most the cap), so it changes whenever the file does.
+  const sha256 = createHash("sha256").update(result.bytes).digest("hex");
+  const etag = `"${sha256}"`;
+  const to = url ? inboxImageWidth(url) : null;
   const headers: Record<string, string> = {
     ...GUARD_HEADERS,
     "Content-Type": result.contentType,
-    "Cache-Control": "private, no-cache",
+    "Cache-Control": pictureCacheControl(url, sha256),
     // Shown in place, under the name the body gave it: a browser's Save Image As saves "empty-cart.png", not "image.png".
     "Content-Disposition": contentDisposition("inline", basename(result.named)),
     ETag: etag,
@@ -151,7 +243,9 @@ export async function inboxImageResponse(req: Request, result: InboxMessageImage
     const scaledTag = scaledEtag(etag, to);
     const scaledHeaders = { ...headers, ETag: scaledTag };
     if (ifNoneMatchHits(req.headers.get("if-none-match"), scaledTag)) return new Response(null, { status: 304, headers: scaledHeaders });
-    const scaled = await scaleInboxImage(new Uint8Array(result.bytes), result.contentType, to, etag);
+    const stored = storeDir ? readStoredInboxImageCopy(storeDir, etag, to) : null;
+    const scaled = stored ?? (await scaleInboxImage(new Uint8Array(result.bytes), result.contentType, to, etag));
+    if (scaled && !stored && storeDir) keepInboxImageCopy(storeDir, etag, to, scaled);
     if (scaled) {
       const sized = { ...scaledHeaders, "Content-Type": scaled.contentType, "X-Image-Width": String(scaled.width), "X-Image-Height": String(scaled.height) };
       return new Response(req.method === "HEAD" ? null : scaled.bytes, { headers: { ...sized, "Content-Length": String(scaled.bytes.byteLength) } });
@@ -189,7 +283,7 @@ const MESSAGE_BATCH = 64;
 /** Messages the retry table remembers (least recently tried dropped first). */
 const ATTEMPTS_MAX_MESSAGES = 10_000;
 /** Refusals that cost a read of the file (or will fail the same way at once): not tried again until the retry window passes. */
-const COSTLY_REFUSALS = new Set(["not_an_image", "image_changed", "image_too_large", "write_failed", "image_unreadable", "image_read_failed"]);
+const COSTLY_REFUSALS = new Set(["not_an_image", "not_media", "image_changed", "image_too_large", "image_unreadable", "image_read_failed"]);
 
 /** A source the capture could not take (`createInboxImageCapture`'s retry table). */
 interface Attempt {
@@ -205,7 +299,7 @@ export interface InboxImageCapture {
   shown: (messageId: string, ref: string) => void;
   /** Resolves once nothing is queued or running (tests). */
   idle: () => Promise<void>;
-  /** The server stopped: nothing more is read or written; a capture in flight discards its copies. */
+  /** The server stopped: nothing more is read or written; a capture in flight discards its copies (a film's copy ends at its next chunk). */
   stop: () => void;
 }
 
@@ -223,7 +317,8 @@ export interface InboxImageCapture {
  * deletion's blob sweep (which keeps only blobs a record names) can never
  * remove a copy no record names yet. A source refused after a read (not an
  * image, changed while read, too many pixels) is tried again only after
- * INBOX_IMAGE_CAPTURE_RETRY_MS; one refused before any read (not on disk yet,
+ * INBOX_IMAGE_CAPTURE_RETRY_MS; a copy that could not be written (a full
+ * disk) after the longest miss wait; one refused before any read (not on disk yet,
  * hidden) after INBOX_IMAGE_CAPTURE_MISS_WAITS_MS, or as soon as the image
  * route serves it or its thread changes (a new message: the window keeps a
  * picture that failed as it is and never asks the route again). A thread
@@ -237,6 +332,8 @@ export function createInboxImageCapture(
     pauseMs?: number;
     retryMs?: number;
     missWaitsMs?: readonly number[];
+    /** A copy that could not be written (`write_failed`) is tried again after this long (default the longest miss wait). */
+    writeFailedMs?: number;
     /** Messages the retry table remembers (tests). */
     maxMessages?: number;
     now?: () => number;
@@ -248,6 +345,7 @@ export function createInboxImageCapture(
   const pauseMs = options.pauseMs ?? INBOX_IMAGE_CAPTURE_PAUSE_MS;
   const retryMs = options.retryMs ?? INBOX_IMAGE_CAPTURE_RETRY_MS;
   const missWaits = options.missWaitsMs ?? INBOX_IMAGE_CAPTURE_MISS_WAITS_MS;
+  const writeFailedMs = options.writeFailedMs ?? Math.max(retryMs, ...missWaits);
   const maxMessages = Math.max(1, options.maxMessages ?? ATTEMPTS_MAX_MESSAGES);
   const clock = options.now ?? Date.now;
   const capture = options.capture ?? captureInboxInlineImages;
@@ -280,9 +378,11 @@ export function createInboxImageCapture(
     while (attempts.size > maxMessages) attempts.delete(attempts.keys().next().value!);
   };
   /** A capture that began at `began` could not take `ref`. */
-  const tried = (messageId: string, ref: string, costly: boolean, began: number) => {
+  const tried = (messageId: string, ref: string, code: string, began: number) => {
     const before = attempts.get(messageId)?.get(ref);
-    if (costly) return remember(messageId, ref, { due: clock() + retryMs, misses: 0 });
+    // A full disk is not filled again every minute while the thread is open, nor at once when it changes.
+    if (code === "write_failed") return remember(messageId, ref, { due: clock() + writeFailedMs, misses: 0 });
+    if (COSTLY_REFUSALS.has(code)) return remember(messageId, ref, { due: clock() + retryMs, misses: 0 });
     // Served by the route while this capture ran: it is on disk now, and the thread's capture runs again.
     if (before?.shownAt !== undefined && before.shownAt >= began) return remember(messageId, ref, { due: -Infinity, misses: 0 });
     const misses = (before?.misses ?? 0) + 1;
@@ -302,7 +402,15 @@ export function createInboxImageCapture(
 
   const captureThread = async (threadId: string, budget: { bytes: number }) => {
     const version = store.threadVersion(threadId);
-    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageImageRefsInOrder));
+    // A cloud agent's message is never captured later: its pictures came with it, as bytes, or not at all.
+    // A person's message: only the pictures of what they typed (`inboxMessagePictureBody`).
+    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder))
+      .filter(({ message }) => !isCloudContent(message))
+      .map(({ message, refs }) => {
+        const own = new Set(inboxMessageShownFileRefsInOrder(inboxMessagePictureBody(message)));
+        return { message, refs: refs.filter((ref) => own.has(ref)) };
+      })
+      .filter(({ refs }) => refs.length > 0);
     const start = clock();
     const last = triedAt.get(threadId);
     const changed = last !== undefined && last !== version;
@@ -321,44 +429,54 @@ export function createInboxImageCapture(
       const now = clock();
       const due = refs.filter((ref) => dueAt(message.id, ref, changed) <= now).slice(0, MESSAGE_BATCH);
       if (due.length === 0) continue;
-      const began = now;
-      await yieldToLoop();
-      try {
-        const project = store.project(message.project_id);
-        if (!project) continue;
-        const latest = store.message(message.id);
-        if (!latest || stopped) continue;
-        const captured = await capture(store.dir, {
-          body: latest.body,
-          root: project.root,
-          base: latest.base_path ?? null,
-          anywhere: latest.author.kind === "agent",
-          sentAt: latest.created_at,
-          capturedOnOpenAt: new Date().toISOString(),
-          refs: due,
-          max: MESSAGE_BATCH,
-          stage: true,
-        });
-        // A refusal decided before any read (missing, hidden, outside its project) waits
-        // INBOX_IMAGE_CAPTURE_MISS_WAITS_MS; one that cost a read (not an image, changed while read) INBOX_IMAGE_CAPTURE_RETRY_MS.
-        for (const failure of captured.failures) tried(message.id, failure.ref, COSTLY_REFUSALS.has(failure.code), began);
-        // Still there (a deletion may have run meanwhile) and the server still running: the records go on
-        // it, in text order, and only then do the copies move into blobs/ (no await in between).
-        if (stopped || !store.message(message.id)) {
-          await captured.discard();
-          continue;
+      // The pictures in one go, then each sound or video on its own: a film's copy is written and committed, and the
+      // pass's budget checked, before the next film is read.
+      const pictures = due.filter((ref) => !inboxInlineMediaKind(ref));
+      const groups = [...(pictures.length > 0 ? [pictures] : []), ...due.filter((ref) => inboxInlineMediaKind(ref)).map((ref) => [ref])];
+      for (const group of groups) {
+        if (stopped) return;
+        const began = clock();
+        await yieldToLoop();
+        try {
+          const project = store.project(message.project_id);
+          if (!project) break;
+          const latest = store.message(message.id);
+          if (!latest || stopped) break;
+          const captured = await capture(store.dir, {
+            body: inboxMessagePictureBody(latest),
+            root: project.root,
+            base: latest.base_path ?? null,
+            anywhere: latest.author.kind === "agent",
+            sentAt: latest.created_at,
+            capturedOnOpenAt: new Date().toISOString(),
+            refs: group,
+            max: MESSAGE_BATCH,
+            stage: true,
+            attached: latest.attachments,
+            stopped: () => stopped,
+          });
+          // A refusal decided before any read (missing, hidden, outside its project) waits
+          // INBOX_IMAGE_CAPTURE_MISS_WAITS_MS; one that cost a read (not an image, changed while read) INBOX_IMAGE_CAPTURE_RETRY_MS;
+          // a copy that could not be written (a full disk) the longest miss wait.
+          for (const failure of captured.failures) tried(message.id, failure.ref, failure.code, began);
+          // Still there (a deletion may have run meanwhile) and the server still running: the records go on
+          // it, in text order, and only then do the copies move into blobs/ (no await in between).
+          if (stopped || !store.message(message.id)) {
+            await captured.discard();
+            break;
+          }
+          if (store.threadVersion(threadId) !== ours) raced = true;
+          syncSection("image-capture:write", () => store.addCapturedImages(message.id, captured.images, inboxMessageShownFileRefsInOrder(inboxMessagePictureBody(latest))));
+          ours = store.threadVersion(threadId);
+          await captured.commit();
+          budget.bytes += captured.bytes;
+          if (budget.bytes >= passBytes) {
+            budget.bytes = 0;
+            await new Promise((resolve) => setTimeout(resolve, pauseMs));
+          }
+        } catch {
+          // Left for a later read.
         }
-        if (store.threadVersion(threadId) !== ours) raced = true;
-        syncSection("image-capture:write", () => store.addCapturedImages(message.id, captured.images, inboxMessageImageRefsInOrder(latest.body)));
-        ours = store.threadVersion(threadId);
-        await captured.commit();
-        budget.bytes += captured.bytes;
-        if (budget.bytes >= passBytes) {
-          budget.bytes = 0;
-          await new Promise((resolve) => setTimeout(resolve, pauseMs));
-        }
-      } catch {
-        // Left for a later read.
       }
     }
     // A line not this pass's (a message that came meanwhile): the next read tries the misses again.

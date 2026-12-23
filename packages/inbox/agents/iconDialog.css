@@ -127,3 +127,42 @@ dialog.ib-dlg.ib-agi[open] { display: flex; flex-direction: column; }
 }
 /* "Optional", a quiet label over the Animate it block. */
 .ib-agi-sel-opt { display: block; margin: 0 0 6px 2px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+
+/* ---------- Set icon… (components/ProjectIconDialog.tsx): a project's icon, in the agent icon dialog's frame ----------
+   The eight letter-mark colours (each swatch is a solid `.ib-lm`, so it is the mark's own colour in every theme), the
+   grid of tiles (the letters, the glyphs, "Your own…"), and one line at the foot: the pick at 24 and 16 px, "Use this
+   icon". A picked swatch carries a check; a picked tile its fill, as the agent dialog's set tabs. */
+.pn-inbox dialog.ib-dlg.ib-agi.ib-pgi, dialog.ib-dlg.ib-agi.ib-pgi { height: fit-content; max-height: min(640px, calc(100vh - 48px)); }
+.ib-pgi-body { gap: 8px; }
+.ib-pgi-l { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-pgi-sw { display: flex; flex-wrap: wrap; gap: 10px; padding: 2px 0 8px; }
+.ib-pgi .ib-pgi-swb.ib-lm { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ib-pgi .ib-pgi-swb:focus-visible { outline: 2px solid color-mix(in oklch, var(--primary) 55%, transparent); outline-offset: 2px; }
+.ib-pgi-swb > svg { width: 14px; height: 14px; stroke-width: 2.6; }
+.ib-pgi-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 2px 6px; scrollbar-width: thin; }
+.ib-pgi-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px; }
+.ib-pgi-t { height: 52px; padding: 0; border: 0; border-radius: 10px; background: none; display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ib-pgi-t:hover { background: var(--ib-side-hover, var(--muted)); }
+.ib-pgi-t[aria-checked="true"] { background: color-mix(in oklch, var(--primary) 16%, transparent); }
+.ib-pgi-t:focus-visible { outline: none; box-shadow: 0 0 0 1.5px var(--primary); }
+.ib-pgi-own { width: var(--ib-mark-30); height: var(--ib-mark-30); border-radius: var(--ib-mark-30-r); display: grid; place-items: center; background: var(--muted); color: var(--muted-foreground); }
+.ib-pgi-foot { display: flex; align-items: center; gap: 16px; padding-top: 6px; }
+.ib-pgi-foot > .ib-agi-sel-sizes { flex: 1 1 auto; min-width: 0; margin: 0; gap: 22px; }
+.ib-pgi-foot .ib-agi-sel-at > span[dir] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.ib-pgi-use { flex: none; height: 36px; padding: 0 18px; justify-content: center; font-weight: 600; }
+.ib-pgi-use[aria-busy] { cursor: progress; }
+/* Sets (SetsBody.tsx) in Set icon…: the agent dialog's own, in a box about the Icon place's height, so a switch
+   barely moves the foot. "Animate it" sits in the foot's one line, its words in its tooltip. */
+.ib-pgi .ib-agi-sets { height: min(440px, calc(100vh - 230px)); flex: none; }
+.ib-pgi-foot > .ib-agi-anim[data-compact] { flex: none; padding: 0; background: none; gap: 8px; }
+.ib-pgi-foot > .ib-agi-anim[data-compact] > .ib-agi-anim-t:empty { display: none; }
+.ib-pgi-foot > .ib-agi-anim[data-compact] .ib-agi-anim-b { height: 36px; padding: 0 14px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox dialog.ib-dlg.ib-agi.ib-pgi, dialog.ib-dlg.ib-agi.ib-pgi { height: calc(var(--ib-vvh, 100dvh) - 12px - env(safe-area-inset-top)); max-height: none; }
+  .ib-pgi-sw { gap: 12px; }
+  .ib-pgi .ib-pgi-swb.ib-lm { width: 34px; height: 34px; }
+  .ib-pgi-g { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
+  .ib-pgi-t { height: 56px; }
+  .ib-pgi-foot .ib-agi-sel-at[data-size="16"] { display: none; }
+  .ib-pgi-use { height: 44px; }
+}

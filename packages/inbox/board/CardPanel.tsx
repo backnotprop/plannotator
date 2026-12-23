@@ -1,15 +1,17 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import {
   INBOX_CARD_COLUMN_LABELS,
-  INBOX_CARD_LIVE_COLUMNS,
+  INBOX_CARD_TITLE_MAX,
   INBOX_SECTIONS,
   inboxAgentName,
   inboxCardLinkLabel,
   inboxCardRefIsLinkOnly,
   inboxCardRefsOf,
-  type InboxCardColumn,
+  inboxSectionWaitsOnPerson,
   type InboxCardHistoryEntry,
+  type InboxCardPriority,
   type InboxCardRef,
   type InboxCardWire,
   type InboxInitiative,
@@ -17,18 +19,25 @@ import {
 } from '@plannotator/core/inbox-types';
 import type { InboxProjectRepo } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
-import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { useMentionLink } from '../mentionLinks';
 import { checksText, useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { fullTime, whenTime } from '../format';
-import { AuthorMark, Icon } from '../icons';
+import { Icon } from '../icons';
+import { CardHolderName, CardStatus, GiveButton } from './CardStatus';
+import { cardHolder, hasStopped, type CardState } from './cardState';
+import { useFocusBack } from './focusBack';
 import { Tip } from '../components/Tip';
 import { inboxUrl } from '../inboxUrl';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import { clearCardTop, fitCardTop } from './cardTopFit';
 import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
-import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
+import { CardPriorityMenu } from './PriorityMark';
+import { cardAge, cardYou, columnChoiceGroups, columnChoices, historyWords, refState, youThread, type ColumnChoice } from './model';
+import { useBoardLayout } from './boardColumns';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface CardPanelProps {
   card: InboxCardWire;
@@ -38,17 +47,29 @@ export interface CardPanelProps {
   projectName: string;
   /** The card's own project's repo: bare `#123` in its text links there (null: unknown, or not read yet). */
   repo?: InboxProjectRepo | null;
-  /** The agent's session now: working, idle, ended (not live), or unknown (null: no agent, or not read yet). */
-  state: 'working' | 'idle' | 'ended' | null;
-  /** Whether "Ask for an update" and "Create thread" have a live session to go to (the card's agent, else one in its project). */
-  canAsk: boolean;
-  /** Said with "Ask for an update" when it goes to another session (the card's own agent ended). */
-  askNote?: string | null;
+  /** How it stands with its agent (cardState.ts); null for a card no agent has and none needs. */
+  state: CardState | null;
+  /** A move that failed, or an agent that did not stop. */
+  failed: string | null;
+  /** The name of the session that has it. */
+  holderName: string | null;
+  /** The card can be given: "Give to an agent" shows, or the agent's name opens the list. */
+  givable: boolean;
+  give: { open: boolean; onToggle: () => void; list: ReactNode };
+  /** What Mark done and Cancel do first: "Take back", "Stop it", or nothing. */
+  before: 'take-back' | 'stop' | null;
+  onTakeBack: (() => Promise<string | null>) | null;
+  onAsk: (() => Promise<string | null>) | null;
+  onTryAgain: () => void;
+  /** How the last give went, in words for a screen reader: a new one each time. */
+  told?: { words: string } | null;
+  onTitle: (title: string) => Promise<boolean>;
   rowOf: (threadId: string) => InboxListRow | null;
   phone: boolean;
   now: number;
   onClose: () => void;
-  onColumn: (column: InboxCardColumn) => void;
+  /** One of the person's Board columns picked from the Move menu: its id. */
+  onColumn: (lane: string) => void;
   onShip: () => void;
   onRestore: () => unknown;
   /** `fromMenu`: the reason field was opened by Drop… on the card's right-click menu (and not closed since). */
@@ -58,38 +79,25 @@ export interface CardPanelProps {
    * takes focus (over the title, when the card opens for it).
    */
   dropAsk?: number;
-  onSend: () => void;
-  /** Start: tell the card's agent (or a live session in its project) to begin; an error to say, or null. */
-  onStart: () => Promise<string | null>;
-  onAsk: () => Promise<string | null>;
   onNotes: (notes: string | null) => Promise<boolean>;
   onLink: (ref: string) => Promise<string | null>;
   /** Remove a link (by its URL) from the card: an error to say, or null. Absent: the links have no Remove. */
   onUnlink?: (url: string) => Promise<string | null>;
   onOpenThread: (threadId: string) => void;
-  /** Create thread (a card with no thread): compose to the card's agent (or a live session in its project); the Send links the thread. */
-  onCreateThread: (opener: HTMLElement) => void;
   /**
    * The Board's initiatives, deleted ones too (approval "board-initiatives"): the history names them, and
    * the who line's menu offers the live ones. Absent or none live: no menu (unless the card is in one).
    */
   initiatives?: readonly InboxInitiative[];
   onInitiative?: (initiative: string | null) => void;
+  onPriority?: (priority: InboxCardPriority | null) => void;
 }
 
 /**
- * The opened card (approval "inbox-board", step 2, as mocked; amended
- * 2026-10-27): a panel beside the Board (a full screen with "‹ Board" on a
- * phone). Its top: the column as its Move menu, then **Open thread** (the
- * thread where the person makes the call, `youThread`; primary while they owe
- * something) or, with no thread linked, **Create thread** (owner: "create,
- * create, create is the idea"). Then the agent, the project and whether the
- * agent is working; the "You: …" band; notes; threads (a click opens the
- * thread in the Inbox, with a way back); links (PRs, issues), their live
- * state read when the card opens and never acted on; history, with a quiet
- * "Ask for an update"; and at the foot Mark done · Cancel… (with a reason),
- * Send to an agent for a Backlog or Todo card nobody was asked about,
- * Restore on a Cancelled card.
+ * The opened card: a panel beside the Board (a full screen with "‹ Board" on a phone). Its top: the column as its
+ * Move menu, and Open thread. Then the title, who has it (or "Give to an agent" in that place), how it stands, the
+ * notes, links (their live state read when the card opens, never acted on) and history; at the foot Mark done and
+ * Cancel card…, which take it back or stop its agent first where they can, or Restore on a Cancelled card.
  */
 export function CardPanel(props: CardPanelProps) {
   const { card, phone } = props;
@@ -121,8 +129,18 @@ export function CardPanel(props: CardPanelProps) {
   const body = useRef<HTMLDivElement>(null);
   const refCard = useRefHoverCards(body);
   const text = (words: string) => <CardText text={words} repo={props.repo ?? null} />;
-  const foot = cardFoot(card);
-  const sent = sentTo(card);
+  const { state } = props;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setError(null), [card.id, card.column]);
+  const tell = (failed: string | null, done: string) => {
+    setError(failed);
+    setSaid(failed ? '' : done);
+  };
+  const giveAt = useRef<HTMLElement>(null);
+  const focusBack = useFocusBack(giveAt, heading, props.give.open, props.told);
+  useEffect(() => {
+    if (props.told) setSaid(props.told.words);
+  }, [props.told]);
   const refs = inboxCardRefsOf(card);
   // A link removed: its row goes, and focus goes to the field that adds one (never lost with the row).
   const linkField = useRef<HTMLInputElement>(null);
@@ -132,20 +150,36 @@ export function CardPanel(props: CardPanelProps) {
     setUnlinkError(failed);
     if (!failed) linkField.current?.focus();
   };
-  const agent = card.agent?.kind === 'agent' ? card.agent : null;
   const liveInitiatives = (props.initiatives ?? []).filter((i) => i.deleted_at === null);
-  const notSent = card.column === 'backlog' && !agent && !card.sent;
-  // What the person owes, and the thread where they make that call (the lane card's "You: …" goes there too).
   const you = cardYou(card);
   const threadAt = youThread(card, props.rowOf);
-  const live = card.column !== 'dropped' && card.column !== 'done';
-  const askable = (agent !== null || props.canAsk) && live;
-  // Create thread: a card that links no thread, unless it is dropped (nothing is said about a dropped card).
-  const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || props.canAsk);
+  const answerAt = state?.kind === 'needs' ? (state.thread ?? threadAt) : null;
+  // Where the agent's name goes: the name while one has it, else the way to give it.
+  const offers = props.givable && (state === null || state.kind === 'none' || state.kind === 'unsent' || hasStopped(state)) && card.column !== 'in_review' && card.column !== 'done';
+  const statusLine = state && (
+    <CardStatus
+      card={card}
+      state={state}
+      now={props.now}
+      text={text}
+      id={`${headingId}-you`}
+      onAnswer={answerAt ? () => props.onOpenThread(answerAt) : null}
+      onTakeBack={
+        props.onTakeBack &&
+        (async () => {
+          const failed = await props.onTakeBack!();
+          focusBack();
+          tell(failed, `Took back “${card.title}”.`);
+        })
+      }
+      onAsk={props.onAsk && (async () => tell(await props.onAsk!(), `Asked for an update on “${card.title}”.`))}
+      onTryAgain={props.onTryAgain}
+    />
+  );
   // A phone's top bar gives way so it stays on one line (cardTopFit.ts): the thread action's icon alone, then the way back's chevron alone.
   const topRef = useRef<HTMLDivElement>(null);
-  const textSize = useInboxTextSize();
-  const topSig = [phone, card.column, sent !== null, threadAt, creatable, you !== null, textSize].join('|');
+  const textSize = useInboxTypeKey();
+  const topSig = [phone, card.column, threadAt, you !== null, textSize].join('|');
   const topFittedFor = useRef('');
   const fitTopRef = useRef<(force?: boolean) => void>(() => {});
   fitTopRef.current = (force = false) => {
@@ -173,7 +207,7 @@ export function CardPanel(props: CardPanelProps) {
       aria-labelledby={headingId}
       data-card-panel={card.id}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented && !dropping) {
+        if (event.key === 'Escape' && !event.defaultPrevented && !dropping && !isImeCompositionKey(event)) {
           event.preventDefault();
           props.onClose();
         }
@@ -186,23 +220,21 @@ export function CardPanel(props: CardPanelProps) {
             <span className="ib-bback-l">Board</span>
           </button>
         )}
-        <ColumnMenu card={card} sent={sent !== null} onColumn={props.onColumn} onRestore={props.onRestore} />
+        <ColumnMenu card={card} onColumn={props.onColumn} onRestore={props.onRestore} />
         {threadAt ? (
           <Tip content={props.rowOf(threadAt)?.subject ?? 'The card’s thread'}>
             <button
               type="button"
-              className={`ib-btn ib-sm ib-crdp-open${you ? ' ib-pri' : ''}`}
+              className="ib-btn ib-sm ib-crdp-open"
               data-card-open-thread={threadAt}
-              // Named by its words, "Open thread" (WCAG 2.5.3); what the person owes describes it.
+              aria-label="Open thread"
               aria-describedby={you ? `${headingId}-you` : undefined}
               onClick={() => props.onOpenThread(threadAt)}
             >
-              <span className="ib-crdp-open-l">Open thread</span>
+              <span className="ib-crdp-open-l">{phone ? 'Thread' : 'Open thread'}</span>
               <Icon name="arrowUpRight" size={14} />
             </button>
           </Tip>
-        ) : creatable ? (
-          <CreateThreadButton primary={you !== null} disabled={!props.canAsk} onCreate={props.onCreateThread} />
         ) : null}
         {!phone && (
           <Tip content="Close">
@@ -214,50 +246,32 @@ export function CardPanel(props: CardPanelProps) {
       </div>
       {refCard}
       <div className="ib-crdp-body" ref={body}>
-        <h2 id={headingId} ref={heading} tabIndex={-1} dir="auto" className="ib-crdp-h">
-          {card.title}
-        </h2>
-        <div className="ib-crdp-who">
-          {agent ? (
-            <>
-              <AuthorMark author={agent} />
-              <b>{inboxAgentName(agent)}</b>
-              <span className="ib-tdot" aria-hidden="true" />
-              <span dir="auto">{props.projectName}</span>
-              {props.state && (
-                <>
-                  <span className="ib-tdot" aria-hidden="true" />
-                  <span className="ib-crdp-state" data-agent-state={props.state}>
-                    <span className="ib-crdp-sdot" aria-hidden="true" />
-                    {props.state}
-                  </span>
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              <Icon name="folder" size={15} />
-              <span dir="auto">{props.projectName}</span>
-              {notSent && (
-                <>
-                  <span className="ib-tdot" aria-hidden="true" />
-                  <span>Not sent</span>
-                </>
-              )}
-            </>
-          )}
+        <CardTitle card={card} id={headingId} heading={heading} onSave={props.onTitle} />
+        {offers && state?.kind !== 'none' && statusLine}
+        <div className="ib-give-at" ref={giveAt as RefObject<HTMLDivElement>}>
+          {offers && <GiveButton words={hasStopped(state) ? 'Give to another agent' : 'Give to an agent'} className="ib-pri" open={props.give.open} onToggle={props.give.onToggle} />}
+          <div className="ib-crdp-who">
+            {!offers && <CardHolderName card={card} name={props.holderName} gives={props.givable} open={props.give.open} onToggle={props.give.onToggle} />}
+            <span className="ib-crdp-wg" dir="auto">
+              {!offers && cardHolder(card) && <span className="ib-tdot" aria-hidden="true" />}
+              {props.projectName}
+              {((props.onInitiative && card.column !== 'dropped' && (liveInitiatives.length > 0 || card.initiative)) || props.onPriority) && <span className="ib-tdot" aria-hidden="true" />}
+            </span>
           {props.onInitiative && card.column !== 'dropped' && (liveInitiatives.length > 0 || card.initiative) && (
-            <>
-              <span className="ib-tdot" aria-hidden="true" />
+            <span className="ib-crdp-wg">
               <CardInitiativeMenu initiatives={liveInitiatives} value={card.initiative ?? null} onPick={props.onInitiative} />
-            </>
+              {props.onPriority && <span className="ib-tdot" aria-hidden="true" />}
+            </span>
+          )}
+          {props.onPriority && (
+            <span className="ib-crdp-wg">
+              <CardPriorityMenu card={card} onPick={props.onPriority} />
+            </span>
           )}
         </div>
-        {you && (
-          <p className="ib-crdp-you" data-card-you="" id={`${headingId}-you`}>
-            <b>You:</b> {text(you)}
-          </p>
-        )}
+          {props.give.list}
+        </div>
+        {!offers && statusLine}
         {card.column === 'dropped' && card.dropped && (
           <p className="ib-crdp-dropped">
             Cancelled {whenTime(card.dropped.at)} by {card.dropped.by.kind === 'person' ? 'you' : inboxAgentName(card.dropped.by)}
@@ -265,9 +279,9 @@ export function CardPanel(props: CardPanelProps) {
           </p>
         )}
         <Notes card={card} onSave={props.onNotes} text={text} />
-        {card.threads.length > 0 && (
+        {card.threads.length > 1 && (
           <section className="ib-crdp-sec" aria-label="Threads">
-            <h3>
+            <h3 className="ib-crdp-hhead">
               Threads <span className="ib-lane-n">{card.threads.length}</span>
             </h3>
             <ul className="ib-crdp-threads">
@@ -305,23 +319,21 @@ export function CardPanel(props: CardPanelProps) {
         <section className="ib-crdp-sec" aria-label="History">
           <h3 className="ib-crdp-hhead">
             History
-            {askable && (
-              <AskButton
-                disabled={!props.canAsk}
-                note={props.canAsk ? (props.askNote ?? null) : null}
-                agentName={agent ? inboxAgentName(agent) : 'an agent'}
-                onAsk={async () => {
-                  const failed = await props.onAsk();
-                  setSaid(failed ?? `Asked ${agent ? inboxAgentName(agent) : 'an agent'} for an update on “${card.title}”.`);
-                }}
-              />
-            )}
           </h3>
           {props.history === null ? (
             <p className="ib-lane-empty">Reading…</p>
           ) : (
             <ol className="ib-crdp-hist">
-              {props.history.map((entry, index) => {
+              {state?.kind === 'ended' && card.agent && (
+                <li data-card-ended="">
+                  <span className="ib-crdp-hdot" aria-hidden="true" />
+                  <span className="ib-crdp-ht">
+                    <b dir="auto">{inboxAgentName(card.agent)}</b> ended
+                  </span>
+                  {state.at && <span className="ib-crdp-hat">{cardAge(state.at, props.now).short.replace(' ago', '')}</span>}
+                </li>
+              )}
+              {shownHistory(props.history, state, card).map((entry, index) => {
                 const words = historyWords(entry, (id) => props.initiatives?.find((i) => i.id === id)?.name ?? null);
                 return (
                   <li key={`${entry.at}-${index}`}>
@@ -369,6 +381,7 @@ export function CardPanel(props: CardPanelProps) {
             // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             onKeyDown={(event) => {
+              if (holdsImeEscape(event)) return;
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -389,44 +402,37 @@ export function CardPanel(props: CardPanelProps) {
         </form>
       ) : (
         <div className="ib-crdp-foot">
-          {foot.primary === 'send' && (
-            <button type="button" className="ib-btn ib-pri" onClick={props.onSend} data-card-send="">
-              <Icon name="send" size={15} />
-              Send to an agent
-            </button>
+          {(error ?? props.failed) && (
+            <p className="ib-error ib-crdp-err" role="alert" data-card-error="">
+              {error ?? props.failed}
+            </p>
           )}
-          {foot.primary === 'start' && (
-            <StartButton
-              disabled={!props.canAsk}
-              onStart={async () => {
-                const failed = await props.onStart();
-                setSaid(failed ?? `Asked ${agent ? inboxAgentName(agent) : 'an agent'} to start “${card.title}”.`);
-              }}
-            />
-          )}
-          {foot.primary === 'ship' && (
-            <button type="button" className="ib-btn ib-soft" onClick={props.onShip} data-card-ship="">
-              <Icon name="checkCircle" size={15} />
-              Mark done
-            </button>
-          )}
-          {foot.primary === 'restore' && (
+          {card.column === 'dropped' && (
             <OnceButton className="ib-btn ib-soft" onClick={props.onRestore} data-card-restore={card.id}>
               <Icon name="replay" size={15} />
               Restore to {INBOX_CARD_COLUMN_LABELS[card.aside_from ?? 'backlog']}
             </OnceButton>
           )}
           <span className="ib-bsp" />
-          {foot.drop && (
-            <button type="button" className="ib-btn ib-ghost" onClick={() => {
-                // The foot's own Drop…: a move from the opened card, never the menu's (no toast).
+          {(card.column === 'in_progress' || card.column === 'in_review') && (
+            <button type="button" className="ib-btn ib-ghost" onClick={props.onShip} data-card-ship="">
+              <Icon name="checkCircle" size={15} />
+              {FOOT_WORDS[props.before ?? 'plain'].done}
+            </button>
+          )}
+          {card.column !== 'dropped' && (
+            <button
+              type="button"
+              className="ib-btn ib-ghost"
+              onClick={() => {
+                // The foot's own Cancel…: a move from the opened card, never the menu's (no toast).
                 dropFromMenu.current = false;
                 setDropping(true);
               }}
               data-card-drop=""
             >
               <Icon name="xCircle" size={15} />
-              Cancel…
+              {FOOT_WORDS[props.before ?? 'plain'].cancel}
             </button>
           )}
         </div>
@@ -439,20 +445,29 @@ export function CardPanel(props: CardPanelProps) {
 }
 
 /** The card's column, as a Move menu: the live lanes (its own checked), then Done; Restore when it is Cancelled. */
-function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; sent: boolean; onColumn: (column: InboxCardColumn) => void; onRestore: () => void }) {
+function ColumnMenu({ card, onColumn, onRestore }: { card: InboxCardWire; onColumn: (lane: string) => void; onRestore: () => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
-  const choices = columnChoices(card);
+  const layout = useBoardLayout();
+  const choices = columnChoices(card, layout);
   const aside = card.column === 'dropped';
-  const lanes = INBOX_CARD_LIVE_COLUMNS.length;
+  // The card's own column (its state's name while it is Cancelled or an old Done, off the lanes).
+  const own = layout.laneOf(card);
+  const name = card.column === 'dropped' || !own ? INBOX_CARD_COLUMN_LABELS[card.column] : own.name;
+  const radio = (choice: ColumnChoice) => (
+    <Menu.RadioItem key={choice.lane} value={choice.lane} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.lane}>
+      <StatusMark column={choice.column} tone={choice.color} size={15} />
+      {choice.label}
+      {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
+    </Menu.RadioItem>
+  );
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${INBOX_CARD_COLUMN_LABELS[card.column]}${sent ? ', sent' : ''}. Move`} data-card-column={card.column}>
-        <span className="ib-lane-dot" data-col={card.column} aria-hidden="true" />
-        <b className="ib-crdp-col-l">{INBOX_CARD_COLUMN_LABELS[card.column]}</b>
-        {sent && <span className="ib-crdp-colsent">· sent</span>}
+      <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${name}. Move`} data-card-column={card.column}>
+        <StatusMark column={card.column} tone={card.column === 'dropped' ? undefined : own?.color} />
+        <b className="ib-crdp-col-l">{name}</b>
         <Icon name="chevD" size={14} />
       </Menu.Trigger>
       <Menu.Portal container={portal ?? undefined}>
@@ -468,21 +483,12 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
               </>
             )}
             {/* One choice, so radio items: a screen reader hears the card's column as checked. */}
-            <Menu.RadioGroup value={card.column} onValueChange={(value: InboxCardColumn) => value !== card.column && onColumn(value)} aria-label="Column">
-              {choices.slice(0, lanes).map((choice) => (
-                <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <span className="ib-lane-dot" data-col={choice.column} aria-hidden="true" />
-                  {choice.label}
-                  {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
-                </Menu.RadioItem>
-              ))}
-              <Menu.Separator className="ib-pm-sep" />
-              {choices.slice(lanes).map((choice) => (
-                <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <Icon name="checkCircle" size={15} />
-                  {choice.label}
-                  {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
-                </Menu.RadioItem>
+            <Menu.RadioGroup value={own?.id ?? card.column} onValueChange={(value: string) => value !== (own?.id ?? card.column) && onColumn(value)} aria-label="Column">
+              {columnChoiceGroups(choices).map((group, at) => (
+                <Fragment key={at}>
+                  {at > 0 && <Menu.Separator className="ib-pm-sep" />}
+                  {group.map(radio)}
+                </Fragment>
               ))}
             </Menu.RadioGroup>
           </Menu.Popup>
@@ -492,69 +498,82 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
   );
 }
 
-function StartButton({ disabled, onStart }: { disabled: boolean; onStart: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const button = (
-    <button
-      type="button"
-      className="ib-btn ib-pri"
-      disabled={disabled || busy}
-      data-card-start=""
-      onClick={async () => {
-        setBusy(true);
-        await onStart();
-        setBusy(false);
-      }}
-    >
-      <Icon name="play" size={15} />
-      Start
-    </button>
-  );
-  return disabled ? <Tip content="No agent is running in this project.">{button}</Tip> : button;
+const FOOT_WORDS = {
+  'take-back': { done: 'Take back and mark done', cancel: 'Take back and cancel…' },
+  stop: { done: 'Stop it and mark done', cancel: 'Stop it and cancel…' },
+  plain: { done: 'Mark done', cancel: 'Cancel card…' },
+} as const;
+
+/** The history without the word the status line above it shows. */
+function shownHistory(history: readonly InboxCardHistoryEntry[], state: CardState | null, card: InboxCardWire): readonly InboxCardHistoryEntry[] {
+  if (!card.said || (state?.kind !== 'working' && !hasStopped(state))) return history;
+  const at = history.findIndex((entry) => entry.kind === 'said' && entry.text === card.said);
+  return at < 0 ? history : history.filter((_, index) => index !== at);
 }
 
-/**
- * "Ask for an update" (approved 2026-10-27, mock opened-B; was "Ask where
- * this is"): a quiet link by History, where the answer shows. Its tooltip
- * says who it asks (another session when the card's own agent ended).
- */
-function AskButton({ disabled, note, agentName, onAsk }: { disabled: boolean; note: string | null; agentName: string; onAsk: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
+/** The title, and a pencil to rename it in place. */
+function CardTitle({ card, id, heading, onSave }: { card: InboxCardWire; id: string; heading: Ref<HTMLHeadingElement>; onSave: (title: string) => Promise<boolean> }) {
+  const [text, setText] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const pencil = useRef<HTMLButtonElement>(null);
+  const saving = useRef(false);
+  const close = () => {
+    setText(null);
+    setFailed(false);
+    requestAnimationFrame(() => pencil.current?.focus());
+  };
+  const save = async () => {
+    const title = (text ?? '').replace(/\s+/g, ' ').trim();
+    if (!title || title === card.title) return close();
+    if (saving.current) return;
+    saving.current = true;
+    const ok = await onSave(title);
+    saving.current = false;
+    if (ok) close();
+    else setFailed(true);
+  };
+  if (text !== null)
+    return (
+      <form className="ib-crdp-tform" onSubmit={(event) => (event.preventDefault(), void save())}>
+        <input
+          type="text"
+          id={id}
+          className="ib-crdp-tin"
+          aria-label="Title"
+          value={text}
+          maxLength={INBOX_CARD_TITLE_MAX}
+          // eslint-disable-next-line jsx-a11y/no-autofocus
+          autoFocus
+          onChange={(event) => setText(event.target.value)}
+          onBlur={() => void save()}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || holdsImeEscape(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }}
+          data-card-title-field=""
+        />
+        {failed && (
+          <p className="ib-error" role="alert">
+            The title was not saved. Try again.
+          </p>
+        )}
+      </form>
+    );
   return (
-    <Tip content={disabled ? 'No agent is running in this project.' : (note ?? `Asks ${agentName} to move the card or say where it stands`)}>
-      <button
-        type="button"
-        className="ib-crdp-ask"
-        disabled={disabled || busy}
-        data-card-ask=""
-        data-card-ask-other={note ? '' : undefined}
-        onClick={async () => {
-          setBusy(true);
-          await onAsk();
-          setBusy(false);
-        }}
-      >
-        Ask for an update
-      </button>
-    </Tip>
-  );
-}
-
-/** Create thread: a card that links no thread starts one, in compose, to its agent; the Send links it to the card. */
-function CreateThreadButton({ primary, disabled, onCreate }: { primary: boolean; disabled: boolean; onCreate: (opener: HTMLElement) => void }) {
-  return (
-    <Tip content={disabled ? 'No agent is running in this project.' : 'A new thread to the card’s agent, linked to this card'}>
-      <button
-        type="button"
-        className={`ib-btn ib-sm ib-crdp-open${primary ? ' ib-pri' : ''}`}
-        disabled={disabled}
-        data-card-create-thread=""
-        onClick={(event) => onCreate(event.currentTarget)}
-      >
-        <Icon name="plus" size={14} />
-        <span className="ib-crdp-open-l">Create thread</span>
-      </button>
-    </Tip>
+    <div className="ib-crdp-trow">
+      <h2 id={id} ref={heading} tabIndex={-1} dir="auto" className="ib-crdp-h">
+        {card.title}
+      </h2>
+      {card.column !== 'dropped' && (
+        <Tip content="Rename">
+          <button ref={pencil} type="button" className="ib-iconbtn ib-crdp-pen" aria-label="Rename the card" onClick={() => setText(card.title)} data-card-rename="">
+            <Icon name="pen" size={15} />
+          </button>
+        </Tip>
+      )}
+    </div>
   );
 }
 
@@ -595,6 +614,7 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
           rows={5}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (holdsImeEscape(event)) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
@@ -640,7 +660,7 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
 function ThreadRow({ threadId, row, sent, now, onOpen }: { threadId: string; row: InboxListRow | null; sent: boolean; now: number; onOpen: () => void }) {
   const subject = row?.subject ?? 'A thread';
   const section = row ? (INBOX_SECTIONS.find((s) => s.id === row.section)?.label ?? null) : null;
-  const waiting = row ? row.section === 'stopped' || row.section === 'holding' || row.section === 'waiting' : false;
+  const waiting = row ? inboxSectionWaitsOnPerson(row.section) : false;
   return (
     <li>
       <button type="button" className="ib-crdp-thread" onClick={onOpen} data-card-thread={threadId} aria-label={`Open the thread “${subject}”${section ? `, ${section}` : ''}`}>
@@ -854,8 +874,16 @@ function siteOf(url: string): string {
  * and full URLs link as written. The lane cards keep plain text.
  */
 function CardText({ text, repo }: { text: string; repo: InboxProjectRepo | null }) {
-  return <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />;
+  // A bare `@name`: the forge rule (mentionLinks.ts), so a name that forge cannot have stays plain.
+  const refUserLink = useMentionLink(CARD_AUTHOR, repo ? { display: repo.display, ...(repo.host ? { host: repo.host } : {}) } : null);
+  return (
+    <RefUserLinksContext.Provider value={refUserLink}>
+      <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />
+    </RefUserLinksContext.Provider>
+  );
 }
+
+const CARD_AUTHOR = { kind: 'person' } as const;
 
 /** Link an issue or PR from the opened card. */
 function LinkField({ ref, onLink, phone }: { ref?: Ref<HTMLInputElement>; onLink: (ref: string) => Promise<string | null>; phone: boolean }) {

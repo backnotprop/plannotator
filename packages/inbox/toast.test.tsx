@@ -11,7 +11,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { markReadToast } from './markRead';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { InboxToast, splitErrorAction, toastSpeech, type InboxToastModel } from './components/Toast';
+import { setKeyHints } from './shortcuts/prefs';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -21,14 +23,9 @@ const questions = (over: Partial<InboxListRow['questions']> = {}) => ({ open: 1,
 const row = (over: Partial<Before> = {}): Before => ({ subject: 'Invoice list layout', author, questions: questions(), resolved_at: null, ...over });
 
 describe('markReadToast: the approved words', () => {
-  test('the open thread: Marked read (Read on a phone), and where it goes', () => {
-    expect(markReadToast(row(), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', warn: false });
+  test('the open thread: Marked read (Read on a phone), and where an archived one goes', () => {
+    expect(markReadToast(row(), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: false });
     expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Goes back to Archived', warn: false });
-  });
-
-  test('a row with no thread open: where it went, and the subject that says which', () => {
-    expect(markReadToast(row(), 'list')).toEqual({ lead: 'Moved to Quiet', detail: '“Invoice list layout”', warn: false });
-    expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'list')).toEqual({ lead: 'Back in Archived', detail: '“Invoice list layout”', warn: false });
   });
 
   test('a row while another thread is open: the subject, never words that read as the open thread', () => {
@@ -52,7 +49,7 @@ describe('markReadToast: the approved words', () => {
   });
 
   test('an agent stopped or held up on it: a warning, in the open thread or from a row', () => {
-    for (const place of ['open', 'list'] as const) {
+    for (const place of ['open'] as const) {
       expect(markReadToast(row({ questions: questions({ stopped: true }) }), place)).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Claude Code was stopped', phoneDetail: 'Stopped · Claude Code', warn: true });
       const held = markReadToast(row({ questions: questions({ holds_up: ['the deploy', 'the release'] }) }), place);
       expect(held).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Held up 2 things', warn: true });
@@ -61,13 +58,13 @@ describe('markReadToast: the approved words', () => {
 });
 
 test('toastSpeech: the live region reads the lead and the detail as sentences, and says how to undo', () => {
-  expect(toastSpeech({ lead: 'Marked read', detail: 'Moves to Quiet' })).toBe('Marked read. Moves to Quiet.');
-  expect(toastSpeech({ lead: 'Moved to Quiet', detail: '“Invoice list layout”' })).toBe('Moved to Quiet. “Invoice list layout”');
+  expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived' })).toBe('Marked read. Goes back to Archived.');
+  expect(toastSpeech({ lead: 'Marked read', detail: '“Invoice list layout”' })).toBe('Marked read. “Invoice list layout”');
   expect(toastSpeech({ lead: 'Archived' })).toBe('Archived.');
   // An error's own message keeps its punctuation.
   expect(toastSpeech({ lead: 'The thread did not change.' })).toBe('The thread did not change.');
   const undo = () => {};
-  expect(toastSpeech({ lead: 'Marked read', detail: 'Moves to Quiet', onUndo: undo })).toBe('Marked read. Moves to Quiet. Press Z to undo.');
+  expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived', onUndo: undo })).toBe('Marked read. Goes back to Archived. Press Z to undo.');
   expect(toastSpeech({ lead: 'Archived', onUndo: undo }, true)).toBe('Archived. Undo is available.');
   // A toast kept short for one line can say more to a screen reader.
   expect(toastSpeech({ lead: 'Sent to Pi', detail: 'in ledger', speech: 'Sent to Pi in ledger. It takes it as its next turn.' })).toBe('Sent to Pi in ledger. It takes it as its next turn.');
@@ -92,6 +89,7 @@ function phoneWindow(touch: boolean) {
 }
 
 afterEach(() => {
+  if (hasDom) setKeyHints(false);
   if (hasDom) window.matchMedia = realMatchMedia!;
   if (hasDom) delete (document.documentElement as { clientWidth?: number }).clientWidth;
   act(() => root?.unmount());
@@ -167,6 +165,7 @@ test.skipIf(!hasDom)('desktop warning: one line (icon, lead, detail), Reply and 
   let dismissed = 0;
   const { warn, ...copy } = markReadToast(row({ questions: questions({ stopped: true }) }), 'open');
   expect(warn).toBe(true);
+  setKeyHints(true); // Show keys on buttons (off by default)
   const toast = show({ ...copy, icon: 'warn', onUndo: () => undone++, onReply: () => replied++ }, false, undefined, () => dismissed++);
   expect(toast.classList.contains('ib-toast-warn')).toBe(true);
   expect(toast.classList.contains('ib-toast-wrap')).toBe(false);
@@ -216,7 +215,7 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
     let dismissed = 0;
     let undone = 0;
     const holds: boolean[] = [];
-    const toast = show({ icon: 'check', lead: 'Marked read', detail: 'Moves to Quiet', onUndo: () => undone++ }, phone, undefined, () => dismissed++, (held) => holds.push(held));
+    const toast = show({ icon: 'check', lead: 'Marked read', detail: 'Goes back to Archived', onUndo: () => undone++ }, phone, undefined, () => dismissed++, (held) => holds.push(held));
     boxAt(toast, 460, 840, 400, 40);
     return { toast, holds, count: () => ({ dismissed, undone }) };
   };
@@ -276,7 +275,7 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
 
 test.skipIf(!hasDom)('a desktop toast stays where it is whatever opens: a thread, a file beside it, a full-screen file', async () => {
   const win = windowWith(false);
-  const toast = show({ icon: 'check', lead: 'Moved to Quiet', detail: '“Invoice list layout”', onUndo: () => {} }, false, win);
+  const toast = show({ icon: 'check', lead: 'Marked read', detail: '“Invoice list layout”', onUndo: () => {} }, false, win);
   const placed = () => ({ style: toast.getAttribute('style'), className: toast.className });
   const first = placed();
   // Nothing measured onto it: the window's bottom center comes from inbox.css alone.
@@ -346,8 +345,9 @@ test.skipIf(!hasDom)('a phone: one tap of a finger on Undo undoes, with or witho
 
 test.skipIf(!hasDom)('a narrow desktop window (the phone layout, a mouse) keeps Reply and Undo\'s Z: no foot holds Reply there, and the keys work', () => {
   phoneWindow(false);
+  setKeyHints(true); // Show keys on buttons (off by default)
   let replied = 0;
-  const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
+  const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Goes back to Archived', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
   expect(toast.classList.contains('ib-toast-phone')).toBe(true);
   expect(buttons(toast)).toEqual(['Reply', 'Undo', '']);
   const undo = toast.querySelector('[data-toast-undo]')!;
@@ -466,31 +466,6 @@ test.skipIf(!hasDom)("a phone toast sits above a full-screen file's minimized ca
   delete (window as { innerHeight?: number }).innerHeight;
 });
 
-test.skipIf(!hasDom)("a phone toast sits above a Shape board's dock in its thread, whose foot is hidden under the board", () => {
-  phoneWindow(true);
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
-  const page = document.createElement('div');
-  document.body.appendChild(page);
-  host = page;
-  // The thread's foot is display:none while the board shows (it measures 0): the board's dock (y 790) is the floor.
-  const pane = document.createElement('section');
-  pane.className = 'ib-pane';
-  const foot = document.createElement('div');
-  foot.className = 'ib-pfoot';
-  boxAt(foot, 0, 0, 0, 0);
-  const board = document.createElement('section');
-  board.setAttribute('data-shape-layer', '');
-  const dock = document.createElement('div');
-  dock.className = 'shp-dock';
-  boxAt(dock, 55, 790, 280, 42);
-  board.appendChild(dock);
-  pane.append(foot, board);
-  page.appendChild(pane);
-  const toast = show({ icon: 'check', lead: 'Added to your reply', onUndo: () => {} }, true, page, () => {});
-  expect(toast.style.bottom).toBe('62px');
-  delete (window as { innerHeight?: number }).innerHeight;
-});
-
 test('splitErrorAction: what happened, then what to do (the last sentence), together the message itself', () => {
   const two = 'The Inbox could not save your reply because the disk is full. Free some space and try again.';
   expect(splitErrorAction(two)).toEqual({ head: 'The Inbox could not save your reply because the disk is full. ', action: 'Free some space and try again.' });
@@ -544,7 +519,7 @@ test.skipIf(!hasDom)('a toast leaving with focus inside and nowhere to return it
     act(() => (toast.querySelector('[data-toast-dismiss]') as HTMLButtonElement).focus());
     act(() => root?.unmount());
     root = null;
-    expect(document.activeElement).toBe(pane.querySelector('.ib-pback'));
+    expectFocusOn(pane.querySelector('.ib-pback'), 'the thread\'s ‹ Inbox button');
   } finally {
     page.remove();
   }

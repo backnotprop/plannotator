@@ -172,6 +172,26 @@ describe("buildEmbedDocument", () => {
     const page = "<style>.bar{fill:var(--chart-1)}</style><svg><rect class=bar /></svg>";
     expect(buildEmbedDocument(page).endsWith(page)).toBe(true);
   });
+
+  test("a doctype after white space and several comments is replaced; what follows it is kept", () => {
+    const rest = "\n<html><body>x</body></html>";
+    const ours = buildEmbedDocument("");
+    expect(buildEmbedDocument(`  <!-- a -->\n<!---->\t<!-- b -- c -->${"<!DOCTYPE html>"}${rest}`)).toBe(ours + rest);
+    expect(buildEmbedDocument(`<!doctype html PUBLIC "x">${rest}`)).toBe(ours + rest);
+  });
+
+  test("without a leading doctype the page is kept whole, its comments too", () => {
+    for (const page of ["<!-- note --><html><body>x</body></html>", "<p>a</p><!doctype html>", "<!-- open <!doctype html>", "<!-- a --> text <!doctype html>"]) {
+      expect(buildEmbedDocument(page)).toBe(buildEmbedDocument("") + page);
+    }
+  });
+
+  test("many comments with no doctype after them finish quickly", () => {
+    const page = "<!---->".repeat(30) + "<html><body>x</body></html>";
+    const started = performance.now();
+    expect(buildEmbedDocument(page).endsWith(page)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1000);
+  }, 20_000);
 });
 
 describe("the theme fragment", () => {

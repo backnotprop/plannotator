@@ -1,0 +1,209 @@
+/**
+ * The Inbox's facts for one past UTC day, for the anonymous usage report
+ * (packages/shared/usage-report.ts; the list is @plannotator/core/usage-metrics).
+ *
+ * Worked out from what the store already holds in memory (its per-day counts,
+ * `usage-days.ts`, and the questions) and from config.json: no message read. Only counts and switches come out;
+ * a name, title, tag, path, message or session id is read at most to tell two
+ * things apart and never leaves this function (the result is a map of listed
+ * fact paths to numbers, and usageReportBody refuses anything else).
+ *
+ * Runs once a day off the request path, with a hard time budget: past
+ * USAGE_FACTS_BUDGET_MS it throws, and that day's Inbox group waits for the
+ * next day's check (the counts are kept up to USAGE_MAX_DAYS_BACK days).
+ */
+import { inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3 } from "@plannotator/core/inbox-types";
+import { USAGE_AGENT_KINDS, type UsageAgentKind, type UsageArtifactKind, type UsageInboxCap } from "@plannotator/core/usage-metrics";
+import {
+  inboxCanvasOn,
+  inboxDecisionModeOn,
+  type PlannotatorConfig,
+  resolveAutoUpdate,
+  resolveExperimental,
+  resolveInboxLaunch,
+  resolveInboxPhones,
+} from "@plannotator/shared/config";
+import { USAGE_NO_HOST, type UsageDayInput } from "@plannotator/shared/inbox/usage-days";
+import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
+import type { UsageRawFacts } from "@plannotator/shared/usage-report";
+import { inboxKeepingUp, keepingUpFacts } from "./inbox-usage-keeping-up";
+
+/** Past this, the day's Inbox facts are abandoned (measured: see inbox-usage-facts.test.ts). */
+export const USAGE_FACTS_BUDGET_MS = 250;
+
+/** The part of InboxStore read here (all in memory). */
+export interface UsageFactsStore {
+  usageDayInput(): UsageDayInput;
+  initiatives(): readonly { deleted_at?: string | null }[];
+  threadTagMarkList(): readonly { thread_id: string; at: string }[];
+  scheduledThreads(): readonly { enabled?: boolean; triggers?: readonly unknown[] }[];
+  artifactPins(): readonly unknown[];
+  threadIds(): string[];
+  replyDraft(threadId: string): unknown;
+}
+
+export interface UsageFactsDeps {
+  store: UsageFactsStore;
+  config: () => PlannotatorConfig;
+  /** Linked computers now (machines.json). */
+  links: () => readonly unknown[];
+  /** Paired devices now (devices.jsonl): only `platform`, `revoked_at` and `last_seen_at` are read. */
+  devices: () => readonly { platform: string; revoked_at: string | null; last_seen_at: string }[];
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  /** The clock the budget is measured on (tests pass one). */
+  clock?: () => number;
+  budgetMs?: number;
+  /** Tests: stand in for the version-4 facts (default inboxKeepingUp). */
+  keepingUp?: typeof inboxKeepingUp;
+}
+
+export class UsageFactsBudgetError extends Error {}
+
+const DIAGRAMS = new Set(["mermaid", "graphviz", "plannotator-diagram"]);
+
+function artifactKind(kind: string): UsageArtifactKind {
+  if (kind === "markdown" || kind === "text") return "doc";
+  if (kind === "html") return "page";
+  if (DIAGRAMS.has(kind)) return "diagram";
+  if (kind === "image") return "image";
+  if (kind === "video" || kind === "audio") return "media";
+  return "other";
+}
+
+/** A message author's host, as one of the fixed agent kinds. */
+export function usageAgentKind(host: unknown): UsageAgentKind {
+  if (typeof host !== "string") return "other";
+  if (host === "claude") return "claude-code";
+  if (host.startsWith("cloud")) return "cloud";
+  return (USAGE_AGENT_KINDS as readonly string[]).includes(host) ? (host as UsageAgentKind) : "other";
+}
+
+const dayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
+
+const DAY_MS = 86_400_000;
+/** A time a Date can hold (ECMAScript's TimeClip). */
+const dateTime = (at: unknown): at is number => typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= 8.64e15;
+
+/** The Inbox switches, resolved as the Inbox resolves them (env first where it applies). */
+export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Record<UsageInboxCap, boolean> {
+  const launch = resolveInboxLaunch(config);
+  return {
+    board: config.inboxBoard === true,
+    checklist: config.inboxSteps !== false,
+    routines: config.inboxScheduledThreads === true,
+    code_review: config.inboxCodeReview === true || config.inboxReviewOnly === true,
+    review_only: config.inboxReviewOnly === true,
+    grid: resolveExperimental(config, "grid", env),
+    swarm: resolveExperimental(config, "swarm", env),
+    coordinator: resolveExperimental(config, "coordinator", env),
+    thread_pane: resolveExperimental(config, "thread-pane", env),
+    canvas: inboxCanvasOn(config),
+    decision_mode: inboxDecisionModeOn(config, env),
+    // The writing style replaced Bro mode: 1 while any text is on (the default included), so `bro` still means plain writing on.
+    bro: inboxWritingStyleOf(config) !== "",
+    float_drafts: config.inboxFloatDrafts === true,
+    split_view: config.inboxSplitView === true,
+    voice: config.inboxVoice?.on === true,
+    phones: resolveInboxPhones(config, env),
+    start_agents: launch.enabled,
+    start_full_permissions: launch.fullPermissions === true,
+    notifications: config.inboxNotifications?.enabled !== false,
+    sound: config.inboxSound?.enabled !== false,
+    auto_update: resolveAutoUpdate(config, env),
+    agent_status: config.inboxAgentStatus === true,
+  };
+}
+
+/** The Inbox's raw facts for `day` (YYYY-MM-DD). Throws UsageFactsBudgetError past the budget. */
+export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFacts {
+  const clock = deps.clock ?? (() => performance.now());
+  const budget = deps.budgetMs ?? USAGE_FACTS_BUDGET_MS;
+  const start = clock();
+  let ticks = 0;
+  const tick = () => {
+    if ((++ticks & 1023) === 0 && clock() - start > budget) throw new UsageFactsBudgetError(`over ${budget} ms`);
+  };
+  const env = deps.env ?? process.env;
+  const out: UsageRawFacts = {};
+  const inc = (path: string, n = 1) => {
+    out[path] = (out[path] ?? 0) + n;
+  };
+
+  const caps = usageInboxCaps(deps.config(), env, deps.platform ?? process.platform);
+  for (const [cap, on] of Object.entries(caps)) out[`inbox.caps.${cap}`] = on ? 1 : 0;
+
+  const input = deps.store.usageDayInput();
+  const days = input.days;
+  const incSome = (path: string, n: number) => {
+    if (n > 0) inc(path, n);
+  };
+  incSome("inbox.threads.archived", days.archivedOn(day));
+  incSome("inbox.threads.new", days.rootsOn(day));
+  for (const host of days.hostsOn(day)) out[`inbox.agents.${usageAgentKind(host === USAGE_NO_HOST ? null : host)}`] = 1;
+  for (const [kind, n] of days.attachmentsOn(day)) inc(`inbox.artifacts.made_${artifactKind(kind)}`, n);
+  incSome("inbox.grid.nudges", days.nudgesOn(day));
+  incSome("inbox.routines.runs", days.runsOn(day));
+  incSome("inbox.routines.failed", days.failedOn(day));
+  out["inbox.sessions"] = days.sessionsOn(day);
+  out["inbox.threads.active"] = days.activeOn(day);
+
+  const dayStart = Date.parse(`${day}T00:00:00Z`);
+  const onDay = (at: number) => at >= dayStart && at < dayStart + DAY_MS;
+  for (const q of input.questions) {
+    tick();
+    if (q.unreadable) throw new Error("usage facts: a question that can't be read");
+    if (q.fate === null) continue;
+    // A time that is not a date skips this question only, never the day's whole report.
+    if (!dateTime(q.rowAsked)) continue;
+    if (onDay(q.rowAsked)) inc("inbox.questions.asked");
+    if (q.answered !== null && onDay(q.answered)) {
+      if (q.fate === "answered") inc("inbox.questions.answered");
+      else if (q.fate === "skipped") inc("inbox.questions.skipped");
+    }
+  }
+
+  for (const launch of input.launches()) {
+    tick();
+    if (!launch || dayOf(launch.started_at) !== day) continue;
+    inc("inbox.started.total");
+    if (launch.error) inc("inbox.started.failed");
+    const place = inboxLaunchInOrca(launch) ? "orca" : inboxLaunchInT3(launch) ? "t3" : inboxLaunchInRex(launch) ? "rex" : "inbox";
+    inc(`inbox.started.in_${place}`);
+  }
+
+  out["inbox.tags.defined"] = deps.store.initiatives().filter((t) => !t.deleted_at).length;
+  const marked = new Set<string>();
+  for (const mark of deps.store.threadTagMarkList()) {
+    tick();
+    if (dayOf(mark.at) === day) marked.add(mark.thread_id);
+  }
+  out["inbox.tags.marked"] = marked.size;
+
+  let drafts = 0;
+  for (const id of deps.store.threadIds()) {
+    tick();
+    if (deps.store.replyDraft(id)) drafts++;
+  }
+  out["inbox.drafts.open"] = drafts;
+
+  // Routines only: a super thread is a record with triggers in the same file (inbox-scheduled.ts `isEventSuper`).
+  out["inbox.routines.on"] = deps.store.scheduledThreads().filter((s) => s.enabled !== false && !s.triggers?.length).length;
+  out["inbox.artifacts.pinned"] = deps.store.artifactPins().length;
+
+  out["inbox.devices.computers"] = deps.links().length;
+  const phones = deps.devices().filter((d) => d.platform === "ios" && !d.revoked_at);
+  out["inbox.devices.phones"] = phones.length;
+  out["inbox.devices.phone_used"] = phones.some((d) => dayOf(d.last_seen_at) === day) ? 1 : 0;
+
+  // Version 4 (inbox-usage-keeping-up.ts): all or nothing. A failure leaves them out, and the report goes as
+  // version 3, exactly as before; only the time budget still abandons the whole day.
+  try {
+    Object.assign(out, keepingUpFacts((deps.keepingUp ?? inboxKeepingUp)(day, input, tick)));
+  } catch (err) {
+    if (err instanceof UsageFactsBudgetError) throw err;
+  }
+
+  if (clock() - start > budget) throw new UsageFactsBudgetError(`over ${budget} ms`);
+  return out;
+}

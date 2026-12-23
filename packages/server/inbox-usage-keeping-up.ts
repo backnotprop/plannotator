@@ -1,0 +1,176 @@
+/**
+ * How the person keeps up with the Inbox, for one past UTC day: the usage
+ * report's version-4 facts (USAGE_KEEPING_UP_FACTS in
+ * @plannotator/core/usage-metrics), worked out from what the store already
+ * holds in memory. Also what `scripts/inbox-usage-week.ts` prints, raw, for
+ * the person's own store.
+ *
+ * Only counts come out. A message's words, a title, a project, a path, a
+ * session or a model are never read here; a question's Other, note or written
+ * answer is read only to tell whether it holds any words. The day is the UTC
+ * day the report is about, and an hour is a UTC hour of it: hours are only
+ * counted (how many different ones), never kept or sent.
+ *
+ * The rules, for `day`:
+ *  - open: threads whose first message was written by the end of the day and
+ *    that were not archived by then (still not archived, or archived on a
+ *    later day). A taken-back first message is no thread.
+ *  - idle_7d: of those, threads whose newest message up to the end of the day
+ *    is from 7 or more UTC days before it (written on the 1st, idle from the
+ *    8th).
+ *  - waiting: of the open threads, those with a question or action item an
+ *    agent asked by the end of the day that still waited on the person then:
+ *    not yet sent as answered or skipped, marked done, can't or skip, answered
+ *    in a reply, set aside by Mark read, or replaced (each by its own moment).
+ *    A pick not yet sent still waits. As in the Inbox's own waiting count, one
+ *    a still-waiting Re-ask lists does not wait (the agent will ask it again).
+ *  - answer time: questions answered that day (sent, not skipped), by the time
+ *    from the agent's message to the answer (the pick, or the Send that
+ *    carried it): under 5 minutes, 5 minutes to under an hour, an hour to
+ *    under a day, longer. A question asked before midnight and answered after
+ *    counts on the day it was answered.
+ *  - how: the same questions, as answered in the person's own words (an Other,
+ *    a note or a written answer: any of them wins), with exactly the
+ *    recommendation, or with another choice. Skipped questions are the
+ *    report's `inbox.questions.skipped`, counted the same way.
+ *  - withdrawn: questions an agent replaced with a newer one or withdrew (both
+ *    are `superseded_by`), on the day of the agent's message that did it.
+ *  - ask nothing: agents' messages written that day that hold no question and
+ *    no action item, of all agents' messages written that day.
+ *  - answer hours: the different UTC hours of the day in which the person
+ *    answered: picked or skipped a sent answer to a question, marked an action
+ *    item (Done, Can't do it, Skip), or wrote a reply in a thread an agent had
+ *    already written in. A message that starts a thread, or a reply in a
+ *    thread no agent has written in yet, is not an answer. Nor are the Inbox's
+ *    own notes (a 👍 or tray reaction's note, Mark read, Tidy and the like), a
+ *    skill emoji's reply (a reaction, not words) or a Re-ask press.
+ * Taken-back messages count nowhere. Action items are not questions.
+ */
+import { USAGE_SHARE_MIN } from "@plannotator/core/usage-metrics";
+import type { UsageRawFacts } from "@plannotator/shared/usage-report";
+import { reaskedLookup } from "@plannotator/shared/inbox/decision-data";
+import type { UsageDayInput } from "@plannotator/shared/inbox/usage-days";
+
+export interface InboxKeepingUp {
+  open: number;
+  idle7d: number;
+  waiting: number;
+  answerTime: { under5m: number; under1h: number; under1d: number; longer: number };
+  how: { recommended: number; otherChoice: number; ownWords: number; skipped: number };
+  withdrawn: number;
+  agentMessages: number;
+  askNothing: number;
+  answerHours: number;
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+/** A thread is idle once its newest message is this many UTC days before the report's day. */
+export const KEEPING_UP_IDLE_DAYS = 7;
+
+/** The day's counts. `tick` is called once per question (the caller's time budget). */
+export function inboxKeepingUp(day: string, input: UsageDayInput, tick: () => void = () => {}): InboxKeepingUp {
+  const start = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(start)) throw new Error("keeping up: bad day");
+  const end = start + DAY;
+  const out: InboxKeepingUp = {
+    open: 0,
+    idle7d: 0,
+    waiting: 0,
+    answerTime: { under5m: 0, under1h: 0, under1d: 0, longer: 0 },
+    how: { recommended: 0, otherChoice: 0, ownWords: 0, skipped: 0 },
+    withdrawn: 0,
+    agentMessages: 0,
+    askNothing: 0,
+    answerHours: 0,
+  };
+
+  const days = input.days;
+  const hours = new Set<number>();
+  const addHour = (at: number | null) => {
+    if (at !== null && at >= start && at < end) hours.add(new Date(at).getUTCHours());
+  };
+  // A reply answers only in a thread an agent had already written in; starting a thread is not answering.
+  for (const [thread, ats] of days.repliesOn(day)) {
+    const first = input.firstAgentAt(thread, day);
+    if (first !== undefined) for (const at of ats) if (first < at) addHour(at);
+  }
+  const isReasked = reaskedLookup(input);
+  const newest = days.newestUpTo(day);
+  const dayStart = new Map<string, number>();
+  const openThreads = new Set<string>();
+  for (const root of days.rootList()) {
+    if (root.day > day || (root.resolved && root.resolved <= day)) continue;
+    out.open++;
+    openThreads.add(root.thread);
+    const last = newest.get(root.thread);
+    // None since the counts' first day: a week or more before any day a report asks.
+    if (!last) {
+      out.idle7d++;
+      continue;
+    }
+    let lastStart = dayStart.get(last);
+    if (lastStart === undefined) dayStart.set(last, (lastStart = Date.parse(`${last}T00:00:00Z`)));
+    if ((start - lastStart) / DAY >= KEEPING_UP_IDLE_DAYS) out.idle7d++;
+  }
+
+  // Agents' messages that day, less those holding a question or an action item.
+  const asking = new Set<string>();
+  const waiting = new Set<string>();
+  for (const q of input.questions) {
+    tick();
+    if (q.agentDay === day) asking.add(q.messageId);
+    if (q.thread !== null && openThreads.has(q.thread) && !waiting.has(q.thread) && q.askedAt! < end) {
+      // As the Inbox's own waiting count: one a still-waiting Re-ask lists is the agent's to ask again.
+      if (q.settled !== null && q.settled >= end && !isReasked(q.thread, q.id)) waiting.add(q.thread);
+    }
+    // The person's own mark on an action item (Done, Can't do it, Skip) answers it.
+    addHour(q.markAt);
+    if (q.unreadable) throw new Error("keeping up: a question that can't be read");
+    if (q.fate === null) continue;
+    if (q.fate === "replaced") {
+      if (q.replacedAt !== null && q.replacedAt >= start && q.replacedAt < end) out.withdrawn++;
+      continue;
+    }
+    if ((q.fate !== "answered" && q.fate !== "skipped") || q.answered === null) continue;
+    if (!(q.answered >= start && q.answered < end)) continue;
+    addHour(q.answered);
+    if (q.fate === "skipped") {
+      out.how.skipped++;
+      continue;
+    }
+    const waited = q.answered - q.rowAsked;
+    if (waited < 5 * MINUTE) out.answerTime.under5m++;
+    else if (waited < HOUR) out.answerTime.under1h++;
+    else if (waited < DAY) out.answerTime.under1d++;
+    else out.answerTime.longer++;
+    if (q.ownWords) out.how.ownWords++;
+    else if (q.took === true) out.how.recommended++;
+    else out.how.otherChoice++;
+  }
+  out.agentMessages = days.agentMessagesOn(day);
+  out.askNothing = out.agentMessages - asking.size;
+  out.answerHours = hours.size;
+  out.waiting = waiting.size;
+  return out;
+}
+
+/** The counts as the report's raw facts (the sender buckets them; the share is a percentage, -1 under 10 messages). */
+export function keepingUpFacts(k: InboxKeepingUp): UsageRawFacts {
+  return {
+    "inbox.threads.open": k.open,
+    "inbox.threads.idle_7d": k.idle7d,
+    "inbox.threads.waiting": k.waiting,
+    "inbox.answer_time.under_5m": k.answerTime.under5m,
+    "inbox.answer_time.under_1h": k.answerTime.under1h,
+    "inbox.answer_time.under_1d": k.answerTime.under1d,
+    "inbox.answer_time.longer": k.answerTime.longer,
+    "inbox.answered_how.recommended": k.how.recommended,
+    "inbox.answered_how.other_choice": k.how.otherChoice,
+    "inbox.answered_how.own_words": k.how.ownWords,
+    "inbox.questions.withdrawn": k.withdrawn,
+    "inbox.messages.ask_nothing": k.agentMessages >= USAGE_SHARE_MIN ? (k.askNothing * 100) / k.agentMessages : -1,
+    "inbox.answer_hours": k.answerHours,
+  };
+}

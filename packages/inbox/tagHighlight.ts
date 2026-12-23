@@ -20,20 +20,36 @@ const SKIP = 'pre, code, [data-skills-line], [data-fold-head], [data-open-head],
  * guard), the longest label first so "Claude Code (another session)" wins
  * over "Claude Code".
  */
-export function tagTokenSpans(text: string, labels: readonly string[]): { start: number; end: number }[] {
-  const out: { start: number; end: number }[] = [];
-  const sorted = [...new Set(labels.filter((l) => l.trim() !== ''))].sort((a, b) => b.length - a.length);
+export function tagTokenSpans(text: string, labels: readonly string[]): { start: number; end: number; label: string }[] {
+  const out: { start: number; end: number; label: string }[] = [];
+  const sorted = [...new Set(labels.filter((l) => l.trim() !== ''))].sort((a, b) => b.normalize('NFC').length - a.normalize('NFC').length);
   for (let i = text.indexOf('@'); i !== -1; i = text.indexOf('@', i + 1)) {
     if (i > 0 && !/\s|[(["'“‘]/u.test(text.charAt(i - 1))) continue;
-    const label = sorted.find((l) => text.startsWith(l, i + 1));
+    let end = -1;
+    // The label ends a word: not "@Pilot" for "Pi", nor "@Rene" + a combining accent for "Rene".
+    const endsWord = (at: number) => at !== -1 && (at >= text.length || !/[\p{L}\p{M}\p{N}_]/u.test(text.charAt(at)));
+    const label = sorted.find((l) => endsWord((end = labelEndAt(text, i + 1, l))));
     if (!label) continue;
-    const end = i + 1 + label.length;
-    // The label ends a word: not "@Pilot" for "Pi".
-    if (end < text.length && /[\p{L}\p{N}_]/u.test(text.charAt(end))) continue;
-    out.push({ start: i, end });
+    out.push({ start: i, end, label });
     i = end - 1;
   }
   return out;
+}
+
+/**
+ * Where `label` ends when `text` reads it from `at`, or -1. Compared in NFC, so
+ * a name written with a decomposed accent ("Rene" + U+0301) is the stored
+ * "René" (and back); the offset is into `text` as written.
+ */
+function labelEndAt(text: string, at: number, label: string): number {
+  if (text.startsWith(label, at)) return at + label.length;
+  const want = label.normalize('NFC');
+  for (let end = at + 1; end <= text.length; end++) {
+    const got = text.slice(at, end).normalize('NFC');
+    if (got === want) return end;
+    if (got.length > want.length + 1) break;
+  }
+  return -1;
 }
 
 /** One token under `root`: the range of the whole `@<label>`, the range of its `@`, and the label. */
@@ -43,26 +59,66 @@ export interface TagReference {
   label: string;
 }
 
-/** The tokens under `root` (never inside `skip`, the marks' own layer). */
+/** The block a text node's line belongs to: a token never runs from one into another. */
+const BLOCK = 'p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, dd, dt, figcaption, div';
+
+/**
+ * The tokens under `root` (never inside `skip`, the marks' own layer). Found in the words of a block as they
+ * read, across the text nodes the Viewer splits them into: its `@handle` span holds only "@Offload" of
+ * "@Offload bridge sessions to boxd", so a label with a space spans more than one node.
+ */
 export function tagReferences(root: Node, labels: readonly string[], skip?: Element | null): TagReference[] {
   const out: TagReference[] = [];
   if (labels.length === 0) return out;
   const doc = root.ownerDocument ?? document;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      node.parentElement?.closest(SKIP) || (skip && skip.contains(node)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-  });
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    for (const span of tagTokenSpans(node.data, labels)) {
+  // Elements too, for a line break: a reply's own words draw each newline as a `<br>` and no text.
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  // One run: the text nodes that read on as one line of words, with where each starts in `text`.
+  let run: { node: Text; from: number }[] = [];
+  let text = '';
+  let block: Element | null = null;
+  const place = (offset: number, end: boolean) => {
+    // An offset on a node's edge is the end of the node before it (`end`), else the start of the next.
+    let hit = run[0]!;
+    for (const r of run) if (end ? r.from < offset : r.from <= offset) hit = r;
+    return { node: hit.node, offset: offset - hit.from };
+  };
+  const flush = () => {
+    for (const span of tagTokenSpans(text, labels)) {
+      const start = place(span.start, false);
+      const end = place(span.end, true);
+      const atEnd = place(span.start + 1, true);
       const range = doc.createRange();
-      range.setStart(node, span.start);
-      range.setEnd(node, span.end);
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
       const at = doc.createRange();
-      at.setStart(node, span.start);
-      at.setEnd(node, span.start + 1);
-      out.push({ range, at, label: node.data.slice(span.start + 1, span.end) });
+      at.setStart(start.node, start.offset);
+      at.setEnd(atEnd.node, atEnd.offset);
+      // The label as the reply's tag carries it (the host's mark is found by it), whatever form the words are in.
+      out.push({ range, at, label: span.label });
     }
+    run = [];
+    text = '';
+  };
+  for (let next = walker.nextNode(); next; next = walker.nextNode()) {
+    // A line break ends the run: "@Pi" on one line and "can you" on the next never read as "@Pican you".
+    if (next.nodeType !== next.TEXT_NODE) {
+      if ((next as Element).tagName === 'BR') flush();
+      continue;
+    }
+    const node = next as Text;
+    // Code, a head row, a form field, the marks' layer: skipped, and the words on either side do not join.
+    if (node.parentElement?.closest(SKIP) || (skip && skip.contains(node))) {
+      flush();
+      continue;
+    }
+    const here = node.parentElement?.closest(BLOCK) ?? null;
+    if (here !== block) flush();
+    block = here;
+    run.push({ node, from: text.length });
+    text += node.data;
   }
+  flush();
   return out;
 }
 

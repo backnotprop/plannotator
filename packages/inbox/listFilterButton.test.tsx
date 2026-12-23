@@ -23,6 +23,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -183,7 +184,6 @@ const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const funnel = () => $('.ib-lhead [data-list-filter]')!;
 const badge = () => funnel().querySelector('[data-list-filter-count]')?.textContent ?? null;
 const rowIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id'));
-const bands = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody .ib-band')].map((n) => n.closest('[data-section-id]')!.getAttribute('data-section-id'));
 /** The header's words: its title, and the funnel's count when it has one. A token, chip or line would add words. */
 const headerWords = (el: HTMLElement) => el.querySelector('.ib-lhead')!.textContent;
 /** A new page: unmount, forget what this page read, draw again from the cookie. */
@@ -206,7 +206,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(getComputedStyle(funnel()).color).toBe('rgb(9, 9, 9)');
   });
 
-  test('picks narrow the rows, drop an emptied band, and turn the funnel accent with their count; nothing else joins the header', async () => {
+  test('picks narrow the rows and turn the funnel accent with their count; nothing else joins the header', async () => {
     const el = render();
     await press(funnel());
     await click($('[data-list-filter-project="prj_web"]')!);
@@ -219,11 +219,9 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(badge()).toBe('4');
     expect(funnel().getAttribute('aria-label')).toBe('Filter, 4 active');
     expect(headerWords(el)).toBe('Inbox4');
-    // A pick that empties a group takes its band away.
     await click($('[data-list-filter-project="prj_web"]')!);
     await click($('[data-list-filter-project="prj_billing"]')!);
     expect(rowIds(el)).toEqual(['w-billing']);
-    expect(bands(el)).toEqual(['waiting']);
   });
 
   test('with picks the funnel takes the accent colour and their count, at rest', () => {
@@ -274,7 +272,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     await act(async () => void (await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))));
     expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web', 'n-docs-old']);
     expect(badge()).toBeNull();
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test('a project\'s page: no Project group, its Project picks neither filter nor count; Clear filters keeps them for Inbox', async () => {
@@ -304,7 +302,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(badge()).toBe('2');
   });
 
-  test('Not seen: one row with its count; on, only the bold rows and one in the badge; off, every row again', async () => {
+  test('Not seen: one row with its count; a view: on, only the bold rows, the menu closed, the funnel accent with no count (the bar shows it); picked again, every row', async () => {
     list = sections({
       waiting: [row('w-billing', 'billing', 1, 'claude-code', 'waiting'), { ...row('w-web', 'web', 2, 'codex', 'waiting'), unread: false }],
       new: [row('n-web', 'web', 3, 'codex', 'new')],
@@ -315,11 +313,22 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect([...document.querySelectorAll('[data-list-filter-not-seen]')].map((n) => n.textContent)).toEqual(['Not seen2']);
     await click($('[data-list-filter-not-seen]')!);
     expect(rowIds(el)).toEqual(['w-billing', 'n-web']);
-    expect(badge()).toBe('1');
+    expect($('[data-list-filter-menu]')).toBeNull();
+    expect(badge()).toBeNull();
+    expect(funnel().hasAttribute('data-set')).toBe(true);
+    expect($('[data-view-switch-to="notSeen"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!).notSeen).toBe(true);
+    // With a real pick beside it, the badge counts that pick alone.
+    await press(funnel());
+    await click($('[data-list-filter-agent="Codex"]')!);
+    expect(badge()).toBe('1');
+    await click($('[data-list-filter-agent="Codex"]')!);
+    expect($('[data-list-filter-not-seen]')?.getAttribute('aria-checked')).toBe('true');
     await click($('[data-list-filter-not-seen]')!);
     expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web', 's-docs']);
     expect(badge()).toBeNull();
+    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect($('[data-view-switch]')).toBeNull();
   });
 
   test('no thread in the list has a PR: no Pull request group, until a remembered pick of it needs unticking', async () => {
@@ -347,7 +356,6 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect([...document.querySelectorAll('[data-list-filter-routine]')].map((n) => n.textContent)).toEqual(['Routine threads1', 'Other threads3']);
     await click($('[data-list-filter-routine="routine"]')!);
     expect(rowIds(el)).toEqual(['n-web']);
-    expect(bands(el)).toEqual(['new']);
     expect(badge()).toBe('1');
     expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!).routines).toEqual(['routine']);
     await click($('[data-list-filter-routine="routine"]')!);

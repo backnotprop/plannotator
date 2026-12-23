@@ -5,7 +5,9 @@ import { Icon } from '../icons';
 import {
   openActionState,
   openItemsHeading,
+  openCounts,
   openItemsLabel,
+  openItemsUrgency,
   openQuestionsHeading,
   openQuestionsLabel,
   openQuestionPlaceWords,
@@ -22,8 +24,10 @@ import {
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { Tip } from './Tip';
 import { pickWords } from './ReplacedQuestion';
+import { plainLabel } from '../folding';
 import { decideThreadLabel } from '../decisions/entry';
-import { drawOpenQuestionsForm, drawStepsFit, fitFootRow, footFitCandidates, footFitCandidatesWithSteps, laidOutChildren, openQuestionsFormText, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
+import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
+import { drawOpenQuestionsForm, drawStepsFit, fitFootRow, footFitCandidates, footFitCandidatesWithSteps, laidOutChildren, markFootClose, openQuestionsFormText, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
 
 /** A row's Stopped or Holds up, as its name says it. */
 const stateWordsOf = (state: OpenQuestionState): string => (state?.kind === 'stopped' ? 'Stopped' : state?.kind === 'holds' ? `Holds up ${state.count}` : '');
@@ -46,7 +50,7 @@ export interface OpenQuestionsReask {
  * Decision mode's one way in (experimental, approval "inbox-decision-mode",
  * thread only since the owner's 2026-10-27 call): "Decide these N", the
  * list's first row. The caller passes it only while decision mode is on and
- * two or more of this thread's decisions wait (`decideEntryShown`).
+ * one or more of this thread's decisions wait (`decideEntryShown`).
  */
 export interface OpenQuestionsDecide {
   /** The thread's decisions in the queue (the projection's, for this thread). */
@@ -67,6 +71,8 @@ export interface OpenQuestionsButtonProps {
   reask?: OpenQuestionsReask | null;
   /** "Decide these N" (decision mode), when it is offered: the list's first row. */
   decide?: OpenQuestionsDecide | null;
+  /** Opens the thread pane on Waiting on you (threadPane/), when the thread offers it: a quiet item in the last row. */
+  onPane?: (() => void) | null;
   /** The button itself, for whoever puts focus back on it (the Re-ask route choice's Cancel). */
   triggerRef?: Ref<HTMLButtonElement>;
   /** A phone: the button reads "5 open" at most, the list is a bottom sheet with 44 px targets. */
@@ -134,7 +140,7 @@ export function skipRowWords(skip: OpenQuestionsSkip): string {
  * usual spacing and then a tighter one; a phone tries the long form first too.
  * The name always holds the whole count.
  */
-export function OpenQuestionsButton({ questions, actions = [], reask = null, decide = null, triggerRef, phone, measure, onPick, onPickAction, onSetSkipped, rowForm = null, openRequest = 0, keyHint = null, keyShortcuts, skip = null }: OpenQuestionsButtonProps) {
+export function OpenQuestionsButton({ questions, actions = [], reask = null, decide = null, onPane = null, triggerRef, phone, measure, onPick, onPickAction, onSetSkipped, rowForm = null, openRequest = 0, keyHint = null, keyShortcuts, skip = null }: OpenQuestionsButtonProps) {
   const [open, setOpen] = useState(false);
   /** Select mode (approval "oq-skip-select"): rows are checkboxes; ticks save nothing until the bar's button. */
   const [selecting, setSelecting] = useState(false);
@@ -146,6 +152,12 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   const [skipAllIds, setSkipAllIds] = useState<ReadonlySet<string>>(new Set());
   /** After entering or leaving select mode, where focus goes: the first row, or "Skip…". */
   const focusAfter = useRef<'row' | 'skip' | null>(null);
+  /**
+   * Back at rest from select mode, until the list next opens: no "Work and decisions". At rest it sits where the bar's
+   * Apply was, so a second press there (a double click on "Skip N") would open the pane; without it the last row is
+   * as it was before the pane came, "Skip…" in that place.
+   */
+  const [fromSelect, setFromSelect] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const [places, setPlaces] = useState<ReadonlyMap<string, OpenQuestionPlace>>(new Map());
   const trigger = useRef<HTMLButtonElement>(null);
@@ -156,8 +168,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   useLayoutEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
   // The button counts both kinds: "3 open questions", "1 open action item", "2 questions, 1 action item". Only the
   // unanswered questions: one picked and not sent is the draft's to count (approval "reply-bar-pairs"); its row stays.
-  const n = questions.filter((q) => !q.picked).length;
-  const a = actions.length;
+  const { questions: n, actions: a } = openCounts(questions, actions);
   // Only a launched agent's permission prompts wait (no other question, no action item): "1 permission waiting" (screen 09).
   const permission = a === 0 && n > 0 && questions.every((q) => isInboxPermissionSession(q.question.asked_by_agent_id));
   // This Send skips the questions the skip row counted: "6 to skip", with the skip glyph (its count, not the unanswered
@@ -167,6 +178,9 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   const skipCount = skipping ? skipRow.count : null;
   // Every listed question answered in the draft (and no action item): the icon alone, "? ⌄" (approval "reply-bar-pairs").
   const answered = n + a === 0 && questions.length > 0;
+  // "Stopped" or "Holds up 2" beside the count, in amber. While this Send skips the questions ("6 to skip") only the
+  // action items, which it never skips, can say it.
+  const urgency = stateWordsOf(openItemsUrgency(skipCount === null ? questions : [], actions));
   /** Said once the skip row's toggle is pressed, in the list's live region: the row's words now. */
   const [said, setSaid] = useState('');
   const reaskTipId = useId();
@@ -201,11 +215,15 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         .filter((el) => el !== button)
         .map((el) => el.textContent ?? '')
         .join('|');
-      const key = `${row.getBoundingClientRect().width}|${n}|${a}|${permission}|${skipCount}|${answered}|${max}|${others}`;
+      // Space reserved for Stop and fonts can change after mount without changing the
+      // outer width. Refit if the controls wrapped in the meantime.
+      const { width, height } = row.getBoundingClientRect();
+      const key = `${width}|${height}|${n}|${a}|${permission}|${skipCount}|${answered}|${urgency}|${max}|${others}`;
       if (!force && key === fittedFor.current) return;
       fittedFor.current = key;
+      markFootClose(buttons);
       // The checklist button beside it gives way first (its chevron), so these words stay whole longest.
-      const withSteps = buttons.querySelector(':scope > [data-steps-button]') !== null;
+      const withSteps = buttons.querySelector(':scope > [data-steps-line]') !== null;
       const apply = (next: FootFit & { steps?: boolean }) => {
         drawOpenQuestionsForm(button, next);
         drawStepsFit(buttons, next.steps === true);
@@ -216,7 +234,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
       apply(next);
       setFitted((current) => (current.form === next.form && current.tight === next.tight ? current : next));
     },
-    [n, a, permission, skipCount, answered, max, rowForm],
+    [n, a, permission, skipCount, answered, urgency, max, rowForm],
   );
   // Every render: a button beside it may have come or gone (Send, 👍) with no resize.
   useLayoutEffect(() => fit());
@@ -249,7 +267,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   }, []);
   // Skipping: what this Send skips, then the action items, which it never skips ("3 questions skipped when you send,
   // 1 open action item").
-  const label =
+  const counted =
     skipCount !== null
       ? `${formatCount(skipCount)} question${skipCount === 1 ? '' : 's'} skipped when you send${a > 0 ? `, ${openQuestionsLabel(a, 'action item')}` : ''}`
       : n + a === 0
@@ -259,6 +277,8 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         : permission
           ? openQuestionsLabel(n, 'permission')
           : openItemsLabel(n, a);
+  // The short forms hide the urgency's words ("4"): the name keeps them.
+  const label = urgency ? `${counted}, ${urgency}` : counted;
   // The list's name counts its rows: a question in the draft is listed too ("Draft · Yes").
   const heading = permission ? openQuestionsHeading(questions.length, 'permission') : openItemsHeading(questions.length, a);
 
@@ -288,12 +308,14 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
     setTickedIds(new Set());
     setSkipAllIds(new Set());
     focusAfter.current = 'skip';
+    setFromSelect(true);
     setSelecting(false);
   };
   /** The list closes and starts at rest next time: no select mode, no ticks, no focus to move. */
   const resetSelect = () => {
     setSaid('');
     setSelecting(false);
+    setFromSelect(false);
     setTickedIds(new Set());
     setSkipAllIds(new Set());
     focusAfter.current = null;
@@ -404,7 +426,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         className="ib-btn ib-oq-btn"
         data-open-questions=""
         // A shorter form ("5 open", "5"): the name keeps the whole count.
-        aria-label={form === 'full' && !skipping && !answered ? undefined : label}
+        aria-label={form === 'full' && !skipping && !answered && !urgency ? undefined : label}
         aria-keyshortcuts={keyShortcuts}
         data-label-form={form}
         data-fit-tight={tight ? '' : undefined}
@@ -415,11 +437,18 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         data-oq-skipping={skipCount !== null ? String(skipCount) : undefined}
         data-oq-answered={answered ? '' : undefined}
         data-oq-label={label}
+        data-oq-urgent={urgency ? '' : undefined}
       >
         <Icon name={skipping ? 'forward' : 'question'} size={15} />
         <span ref={words} data-oq-words="">
           {openQuestionsFormText(n, form, a, permission, skipCount, answered)}
         </span>
+        {urgency && (
+          <span className="ib-oq-why" data-oq-why="">
+            <span aria-hidden="true">· </span>
+            {urgency}
+          </span>
+        )}
         {keyHint}
         <span className="ib-oq-chev" aria-hidden="true">
           <Icon name="chevU" size={13} />
@@ -517,6 +546,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                 const place = q.question.attachment ? `in ${q.question.attachment.name}` : openQuestionPlaceWords(places.get(q.id) ?? 'below');
                 const when = whenTime(q.at);
                 const skipped = openQuestionSkipped(q);
+                const prompt = q.command ?? plainLabel(q.prompt);
                 const stateWords = skipped
                   ? 'Skipped'
                   : state?.kind === 'draft'
@@ -526,12 +556,12 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                       : state?.kind === 'holds'
                         ? `Holds up ${state.count}`
                         : '';
-                const ariaLabel = [q.prompt, stateWords, `${when}, ${place}`].filter(Boolean).join('. ');
+                const ariaLabel = [prompt, stateWords, `${when}, ${place}`].filter(Boolean).join('. ');
                 const body = (
                   <>
                     <span className="ib-oq-main">
                       <span className="ib-oq-p" dir="auto">
-                        {q.prompt}
+                        {q.command ? <code className="ib-mono">{prompt}</code> : prompt}
                       </span>
                       <span className="ib-oq-meta">
                         {/* Skipped: the row goes quiet ("Skipped · time · place"), never "Draft · Skipped". */}
@@ -560,7 +590,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                     <Menu.CheckboxItem
                       key={q.id}
                       className="ib-oq-row"
-                      label={q.prompt}
+                      label={prompt}
                       data-open-question={q.id}
                       data-select=""
                       data-skipped={skipped ? '' : undefined}
@@ -581,7 +611,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                   <Menu.Item
                     key={q.id}
                     className="ib-oq-row"
-                    label={q.prompt}
+                    label={prompt}
                     data-open-question={q.id}
                     data-skipped={skipped ? '' : undefined}
                     aria-label={ariaLabel}
@@ -609,12 +639,13 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                     const state = openActionState(item);
                     const place = openQuestionPlaceWords(places.get(item.id) ?? 'below');
                     const when = whenTime(item.at);
-                    const ariaLabel = [item.prompt, 'Action item', stateWordsOf(state), `${when}, ${place}`].filter(Boolean).join('. ');
+                    const prompt = plainLabel(item.prompt);
+                    const ariaLabel = [prompt, 'Action item', stateWordsOf(state), `${when}, ${place}`].filter(Boolean).join('. ');
                     return (
                       <Menu.Item
                         key={item.id}
                         className="ib-oq-row"
-                        label={item.prompt}
+                        label={prompt}
                         data-open-action={item.id}
                         aria-label={ariaLabel}
                         onClick={() => {
@@ -631,7 +662,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                         </span>
                         <span className="ib-oq-main">
                           <span className="ib-oq-p" dir="auto">
-                            {item.prompt}
+                            {prompt}
                           </span>
                           <span className="ib-oq-meta">
                             {state?.kind === 'stopped' && <span className="ib-badge ib-b-stop ib-oq-badge">Stopped</span>}
@@ -672,7 +703,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                 </div>
               </>
             ) : (
-              (reask || canSkip) && (
+              (reask || canSkip || onPane) && (
                 <>
                   {questions.length + actions.length > 0 && <Menu.Separator className="ib-oq-sep" />}
                   {/* The list's last row (approval "oq-skip-select"): Re-ask on the left, a quiet "Skip…" on the right. */}
@@ -710,6 +741,24 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                           Skip…
                         </Menu.Item>
                       </Tip>
+                    )}
+                    {/* The thread pane's way in (its Waiting on you tab): quiet, at the row's end; not back from
+                        select mode (`fromSelect`). */}
+                    {onPane && !fromSelect && (
+                      <Menu.Item
+                        className="ib-oq-skipmode ib-oq-pane"
+                        data-open-questions-pane=""
+                        label="Work and decisions"
+                        onClick={() => {
+                          // Focus goes into the pane, not back to the button.
+                          picked.current = true;
+                          close();
+                          onPane();
+                        }}
+                      >
+                        <ListCheckGlyph size={phone ? 16 : 14} />
+                        Work and decisions
+                      </Menu.Item>
                     )}
                   </div>
                   {/* The tooltips tag nothing for a screen reader: the same words as the items' descriptions. */}

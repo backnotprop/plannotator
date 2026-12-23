@@ -7,6 +7,7 @@ import {
   useReviewSearch,
   type UseReviewSearchResult,
 } from './useReviewSearch';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -89,7 +90,7 @@ describe('useReviewSearch', () => {
     input.setSelectionRange(input.value.length, input.value.length);
     await openSearch();
 
-    expect(document.activeElement).toBe(input);
+    expectFocusOn(input, 'the review search field');
     expect(input.selectionStart).toBe(0);
     expect(input.selectionEnd).toBe(input.value.length);
 

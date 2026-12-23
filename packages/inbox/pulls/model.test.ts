@@ -176,10 +176,46 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     expect(pullsNotices(noGlab).map((n) => n.line)).toEqual(["gh isn't signed in to gitlab.corp.example, so its pull requests aren't shown."]);
   });
 
+  test('bitbucket.org with no token is never put on gh or glab, and alone heads the empty list', () => {
+    const model = answer({ clis: { gh: 'signed_in', glab: 'missing' }, unsigned: ['bitbucket.org'], projects: { 'bitbucket.org/acme/harbor': ['prj_1'] } });
+    const notices = pullsNotices(model);
+    expect(notices.map((n) => n.key)).toEqual(['unsigned:bitbucket']);
+    expect(notices[0]!.line).not.toMatch(/\bgh\b|\bglab\b/);
+    expect(pullsEmptyWords(model, notices)).toMatchObject({ kind: 'signed-out', head: notices[0]!.head, lines: [notices[0]!.line] });
+    // The heading is not said again in its line.
+    expect(notices[0]!.line).not.toContain(notices[0]!.head);
+  });
+
+  test('a refused Bitbucket token is its own notice, never "didn\'t answer"', () => {
+    const model = answer({ hosts: [{ cli: 'bitbucket', host: 'bitbucket.org', login: null, error: 'refused' }], clis: { gh: 'signed_in' }, unsigned: [] });
+    const notices = pullsNotices(model);
+    expect(notices.map((n) => n.key)).toEqual(['refused:bitbucket.org']);
+    expect(pullsEmptyWords(model, notices)).toMatchObject({ head: notices[0]!.head, lines: [notices[0]!.line] });
+    expect(notices[0]!.line).not.toMatch(/didn't answer/);
+  });
+
+  test('a Bitbucket token command that failed is said where no token is, not as a refused token, and the GitHub host keeps its own notice', () => {
+    const model = answer({ hosts: [{ cli: 'bitbucket', host: 'bitbucket.org', login: null, error: 'token_command' }], clis: { gh: 'signed_out' }, unsigned: ['github.com'] });
+    const notices = pullsNotices(model);
+    const bitbucket = notices.find((n) => n.key === 'unsigned:bitbucket');
+    expect(bitbucket).toMatchObject({ head: 'Bitbucket token command failed', line: "The command that reads the Bitbucket token failed, so pull requests on bitbucket.org aren't shown." });
+    expect(notices.some((n) => n.key.startsWith('refused:'))).toBe(false);
+    expect(notices.some((n) => n.key !== 'unsigned:bitbucket' && n.line.includes('github.com'))).toBe(true);
+    expect(pullsEmptyWords(model, notices).kind).toBe('signed-out');
+  });
+
   test('more than one read takes: "Showing 100 of 133", with the forge\'s own list', () => {
     const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 100, total: 133 } }] });
     const [notice] = pullsNotices(model);
     expect(notice).toMatchObject({ head: 'Showing 100 of 133', link: { href: 'https://github.com/pulls' } });
+  });
+
+  test("a cut notice links the search the server says stopped at its ceiling; anything not https keeps the forge's own list", () => {
+    const url = 'https://github.com/northwind/ledger/pulls?q=is%3Apr%20is%3Aopen';
+    const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 300, total: 320, of: 'others', url } }] });
+    expect(pullsNotices(model)[0]!.link?.href).toBe(url);
+    const odd = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 300, total: 320, of: 'others', url: 'javascript:alert(1)' } }] });
+    expect(pullsNotices(odd)[0]!.link?.href).toBe('https://github.com/pulls');
   });
 
   test("Others failing alone is said of Others only: its last read shown, else pull requests by others aren't; never \"Nothing open\"", () => {
@@ -209,6 +245,12 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     const [notice] = pullsNotices(model);
     expect(notice).toMatchObject({ line: 'Not every merge request on gitlab.com was read: it has more than one read takes.', link: { href: 'https://gitlab.com/dashboard/merge_requests' } });
     expect(pullsEmptyWords(model).kind).toBe('unread');
+  });
+
+  test("a search of the person's own the forge refused: not every PR was read, said in Mine too, with no claim that there were too many", () => {
+    const url = 'https://github.com/pulls?q=repo%3Anorthwind%2Fledger';
+    const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 4, total: null, partly: true, url } }] });
+    expect(pullsNotices(model, 'mine')).toEqual([{ key: 'capped:github.com', head: 'Not every pull request was read', line: 'Not every pull request on github.com was read.', link: { href: url, label: 'Open on GitHub' } }]);
   });
 });
 

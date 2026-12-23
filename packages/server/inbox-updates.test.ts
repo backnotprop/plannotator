@@ -392,6 +392,19 @@ describe("Remind me tomorrow, Settings, What's new", () => {
     expect((await health(server))?.state).toBe("available");
   });
 
+  test("Settings → About's reload switch: auto_reload writes autoReload to config.json and reads back", async () => {
+    const server = await start();
+    const off = await post(server, "/api/inbox/settings", { auto_reload: false });
+    expect(off.status).toBe(200);
+    expect((await off.json()).updates.auto_reload).toEqual({ on: false });
+    expect(loadConfig().autoReload).toBe(false);
+    const read = await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json();
+    expect(read.updates.auto_reload).toEqual({ on: false });
+    expect((await post(server, "/api/inbox/settings", { auto_reload: "off" })).status).toBe(422);
+    expect((await post(server, "/api/inbox/settings", { auto_reload: true })).status).toBe(200);
+    expect(loadConfig().autoReload).toBe(true);
+  });
+
   test("What's new: the notes, and the releases skipped in between", async () => {
     const server = await start();
     await waitFor(() => health(server), (u) => u !== null);
@@ -804,10 +817,12 @@ describe("deriveInboxUpdate", () => {
     result: null,
     now: NOW,
   };
-  test("ready beats updating beats failed beats available", () => {
+  test("updating beats ready beats failed beats available", () => {
     expect(deriveInboxUpdate(base)?.state).toBe("available");
     expect(deriveInboxUpdate({ ...base, lockHeld: true })?.state).toBe("updating");
-    expect(deriveInboxUpdate({ ...base, lockHeld: true, onDisk: "0.28.12" })).toMatchObject({ state: "ready", version: "0.28.12" });
+    // The binary lands before install.sh's later steps: no restart until the lock is released.
+    expect(deriveInboxUpdate({ ...base, lockHeld: true, onDisk: "0.28.12" })).toMatchObject({ state: "updating", version: "0.28.12" });
+    expect(deriveInboxUpdate({ ...base, onDisk: "0.28.12" })).toMatchObject({ state: "ready", version: "0.28.12" });
   });
   test("nothing when up to date, or snoozed for this version", () => {
     expect(deriveInboxUpdate({ ...base, current: "0.28.12" })).toBeNull();

@@ -19,8 +19,8 @@
  * page with its fields; a `#` link fires the page's hashchange; a link to
  * another option's page steps the window to that option. In the attached
  * page's own viewer and in an `html` fence a `?variant=2` link does the same; in the
- * viewer's full screen with the tools gathered, the page ends above the corner control,
- * so its bottom-right switcher stays clickable.
+ * viewer's full screen on a desktop with the tools gathered, the page runs to the
+ * window's foot under the small corner control (no strip under the page).
  *
  * One attached file several options show at different queries
  * (`Prototype: proto/mock.html?variant=1`, `…?variant=2`): each option opens
@@ -37,6 +37,8 @@
 import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -185,25 +187,27 @@ test("an attached page's ?query link, in the file viewer and in an html fence, l
     await expect(viewer.locator('#search')).toHaveText('?variant=2');
     await shot(page, '4-viewer-variant-2');
 
-    // Hide gathers the tools into the corner control at the bottom right: the page ends above it, so the
-    // switcher there is still the page's to click.
+    // Hide gathers the tools into the corner control at the bottom right: the page runs to the window's foot
+    // under it (no strip of the window's own colour under the page), the corner control a small button over it.
     await page.locator('[data-full-view-hide]').click();
     const handle = page.locator('[data-full-view-handle]');
     await expect(handle).toBeVisible();
     await expect
       .poll(async () => {
-        const [frameBox, handleBox] = await Promise.all([page.locator('.ib-htmlframe iframe').boundingBox(), handle.boundingBox()]);
-        return frameBox!.y + frameBox!.height <= handleBox!.y;
+        const frameBox = (await page.locator('.ib-htmlframe iframe').boundingBox())!;
+        return Math.round(frameBox.y + frameBox.height);
       })
-      .toBe(true);
+      .toBe(900);
+    expect(await page.evaluate(() => document.elementFromPoint(20, innerHeight - 4)?.tagName)).toBe('IFRAME');
+    await shot(page, '4b-viewer-gathered');
+    // The corner control brings the tools back to the top right, and the switcher is the page's to click.
+    await handle.click();
     const three = viewer.getByRole('link', { name: '3', exact: true });
     const at = (await three.boundingBox())!;
     expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.tagName, [at.x + at.width / 2, at.y + at.height / 2])).toBe('IFRAME');
     await three.click();
     await expect(viewer.locator('#title')).toHaveText('Unfold: variant 3');
     await expect(viewer.locator('#search')).toHaveText('?variant=3');
-    await shot(page, '4b-viewer-gathered');
-    await handle.click();
 
     // The html fence in a message.
     await page.goto(`${url}#thread=${fenceThread}`);
@@ -302,3 +306,33 @@ test('one attached file, two options at different queries: each shows its own va
   }
 });
 
+test('with the Inbox at plannotator.localhost, a running app opens in the prototype window (#3926)', async ({ browser }) => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  const app = createServer((_, res) => res.setHeader('Content-Type', 'text/html').end('<!doctype html><title>Checkout</title><h1 id="title">Checkout, live</h1>'));
+  await new Promise<void>((listening) => app.listen(0, '127.0.0.1', listening));
+  const root = inboxScratch('plannotator-inbox-protohost-e2e-');
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_URL_HOST: 'plannotator.localhost' };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  const url = started.stdout.trim();
+  expect(new URL(url).hostname).toBe('plannotator.localhost');
+  const agent = await SimAgent.connect({ binary, env, name: 'Claude', host: 'claude-code' });
+  try {
+    const sent = await agent.send({
+      project_path: scratchProject(join(root, 'src'), 'team-roster'),
+      subject: 'The checkout page',
+      body: [':::question', 'Ship this checkout?', '', '- [ ] Ship it', `    Prototype: http://localhost:${(app.address() as AddressInfo).port}/`, '- [ ] Not yet', ':::'].join('\n'),
+    });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.goto(`${url}#thread=${sent.thread_id as string}`);
+    await page.locator('[data-try-prototype]').first().click();
+    const live = page.frameLocator('[data-prototype-window] iframe').frameLocator('iframe');
+    await expect(live.locator('#title')).toHaveText('Checkout, live');
+    await context.close();
+  } finally {
+    app.close();
+    await agent.close().catch(() => {});
+    await removeInboxScratch(root);
+  }
+});

@@ -5,6 +5,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test } from './inbox-test';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -16,11 +17,12 @@ import { INBOX_OFF_LINE } from '../../packages/shared/inbox/connection';
 const repo = resolve(__dirname, '../..');
 const SSH = { SSH_CONNECTION: '10.0.0.2 50000 10.0.0.1 22' };
 
-/** The real rule, a scratch HOME and a data dir with no mark. PLANNOTATOR_TEST_SANDBOX keeps a login item's launchctl/systemctl off the machine. */
+/** The real rule, a scratch HOME and a data dir with no mark. PLANNOTATOR_TEST_SANDBOX keeps launchctl/systemctl off the machine. */
 function realRuleEnv(root: string, extra: Record<string, string> = {}): Record<string, string> {
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
-  return { PATH: process.env.PATH ?? '', HOME: home, PLANNOTATOR_DATA_DIR: join(root, 'fresh'), PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, NO_ANON_PING: '1', PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_INBOX_ON: '0', ...extra };
+  // TMPDIR: on a Mac the scratch home is under it, and the Inbox connects a test's agents only in a temp home (`agentHomeAllowed`).
+  return { PATH: process.env.PATH ?? '', TMPDIR: tmpdir(), HOME: home, PLANNOTATOR_DATA_DIR: join(root, 'fresh'), PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, NO_ANON_PING: '1', PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_INBOX_ON: '0', ...extra };
 }
 const markIn = (dataDir: string): { on: boolean; by: string } | null => {
   try {

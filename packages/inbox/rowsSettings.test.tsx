@@ -141,7 +141,7 @@ describe.if(hasDom)('Settings → Rows', () => {
     }
   });
 
-  test('the defaults: Balanced pressed, eight choices first and nine folded, nothing to undo or reset, no change line', async () => {
+  test('the defaults: Balanced pressed, eight choices first and ten folded, nothing to undo or reset, no change line', async () => {
     const el = render();
     expect(pressed(el)).toEqual(['balanced']);
     expect([...el.querySelectorAll('.ib-rws-presets button[data-preset]')].map((b) => b.getAttribute('data-preset'))).toEqual(['balanced', 'dense', 'minimal', 'detailed']);
@@ -151,7 +151,7 @@ describe.if(hasDom)('Settings → Rows', () => {
     expect([...more.querySelectorAll('[data-rows-control]')].map((row) => row.getAttribute('data-rows-control'))).toEqual(ROWS_MORE_CONTROLS.map((c) => c.id));
     await press(el, '[data-rows-more]');
     expect([more.hidden, el.querySelector('[data-rows-more]')!.getAttribute('aria-expanded')]).toEqual([false, 'true']);
-    expect([el.querySelector<HTMLButtonElement>('[data-rows-undo]')!.disabled, el.querySelector<HTMLButtonElement>('[data-rows-reset]')!.disabled, said(el), el.querySelector('[data-rows-undo-last]')]).toEqual([true, true, '', null]);
+    expect([el.querySelector<HTMLButtonElement>('[data-rows-undo]')!.disabled, el.querySelector<HTMLButtonElement>('[data-rows-reset]')!.disabled, said(el), !!el.querySelector('[data-rows-undo-last]')]).toEqual([true, true, '', false]);
     // Pull requests and Project name read "shown"; Agent icons, each agent's own (today's look).
     expect(['project', 'pulls'].map((c) => sw(el, c).getAttribute('aria-checked'))).toEqual(['true', 'true']);
     expect(chosen(el, 'agents')).toEqual(["Each agent's own"]);
@@ -176,6 +176,26 @@ describe.if(hasDom)('Settings → Rows', () => {
     expect(['project', 'pulls', 'boldAll', 'pill', 'dividers'].map((c) => sw(el, c).getAttribute('aria-checked'))).toEqual(['false', 'false', 'true', 'true', 'true']);
     // The words under Pull requests describe the switch to a screen reader.
     expect(el.querySelector(`#${sw(el, 'pulls').getAttribute('aria-describedby')}`)!.textContent).toBe('Their state at the end of the row');
+  });
+
+  test('Computer names on projects: under More choices, on by default; off is one save of its own name, and the saved look read again (a reload) shows it off', async () => {
+    let el = render();
+    const more = el.querySelector<HTMLElement>('#ib-rows-more')!;
+    expect(more.contains(scope(el, 'computerNames'))).toBe(true);
+    expect([scope(el, 'computerNames').textContent?.includes('Computer names on projects'), sw(el, 'computerNames').getAttribute('aria-checked')]).toEqual([true, 'true']);
+    await press(el, '[data-rows-more]');
+    await flip(el, 'computerNames');
+    expect([saves, sw(el, 'computerNames').getAttribute('aria-checked'), readListLook().hideMachineNames]).toEqual([[['smallNames', 'hideMachineNames']], 'false', true]);
+    // A reload: a fresh page that reads the server's saved look.
+    act(() => root!.unmount());
+    el.remove();
+    resetListLookForTests();
+    saved(saves[0] as string[]);
+    el = render();
+    expect(sw(el, 'computerNames').getAttribute('aria-checked')).toBe('false');
+    await press(el, '[data-rows-more]');
+    await flip(el, 'computerNames');
+    expect([saves.at(-1), sw(el, 'computerNames').getAttribute('aria-checked')]).toEqual([['smallNames'], 'true']);
   });
 
   test('Agent icons is one three-way choice: each agent\'s own, from the project name, hidden; one save each, never two on', async () => {
@@ -225,7 +245,7 @@ describe.if(hasDom)('Settings → Rows', () => {
     await flip(el, 'pulls');
     expect(said(el)).toBe('Changed: Pull requests → off');
     await press(el, '[data-rows-undo-last]');
-    expect([on(), said(el), el.querySelector('[data-rows-undo-last]')]).toEqual([rowsFromLook(ROWS_PRESETS[1]!.look), 'Undid: Pull requests → off', null]);
+    expect([on(), said(el), !!el.querySelector('[data-rows-undo-last]')]).toEqual([rowsFromLook(ROWS_PRESETS[1]!.look), 'Undid: Pull requests → off', false]);
     await press(el, '[data-rows-undo]');
     expect(on()).toEqual(['compact', 'smallNames']);
     await press(el, '[data-rows-undo]');
@@ -285,7 +305,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   test('"Your list" is the person\'s own rows; with none, labelled examples; a phone pins two rows', () => {
     const list = (el: HTMLElement) => el.querySelector('[data-rows-preview]')!;
     let el = render(false, OWN);
-    expect([list(el).getAttribute('data-rows-source'), list(el).querySelectorAll('[data-thread-id]').length, list(el).textContent!.includes('my-own-project'), el.querySelector('.ib-rws-empty')]).toEqual(['own', 4, true, null]);
+    expect([list(el).getAttribute('data-rows-source'), list(el).querySelectorAll('[data-thread-id]').length, list(el).textContent!.includes('my-own-project'), !!el.querySelector('.ib-rws-empty')]).toEqual(['own', 4, true, false]);
     expect([list(el).hasAttribute('inert'), list(el).querySelector('section')!.getAttribute('aria-hidden')]).toEqual([true, 'true']);
     act(() => root!.unmount());
     el = render(false, []);
@@ -301,8 +321,8 @@ describe.if(hasDom)('Settings → Rows', () => {
     expect(list.querySelectorAll('.ib-prmark').length).toBe(1);
     await flip(el, 'pulls');
     expect(list.querySelectorAll('.ib-prmark').length).toBe(0);
-    // Only the row that had one says so, on its last line.
-    expect([...list.querySelectorAll('[data-rows-flash]')].map((part) => [part.closest('[data-thread-id]')!.getAttribute('data-thread-id'), part.className])).toEqual([['t3', 'ib-l3']]);
+    // Only the row that had one says so, on its last line (it has no preview: two lines, the title's line its last).
+    expect([...list.querySelectorAll('[data-rows-flash]')].map((part) => [part.closest('[data-thread-id]')!.getAttribute('data-thread-id'), part.className])).toEqual([['t3', 'ib-l2 ib-l2-end']]);
     await flip(el, 'pulls');
     expect([...list.querySelectorAll('[data-rows-flash]')].map((part) => part.className)).toEqual(['ib-prmark']);
   });

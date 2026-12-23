@@ -3,11 +3,11 @@ import { open, type FileHandle } from "node:fs/promises";
 import { INBOX_INLINE_MEDIA_MAX_BYTES } from "@plannotator/core/inbox-inline-media";
 import { inboxStatEtag } from "./attachments";
 import { inboxAudioServedType } from "./audio";
-import { locateInboxMessageImage, stillSameFile, type InboxMessageImageInput } from "./message-images";
+import { inboxMessageImageWaits, locateInboxMessageImage, stillSameFile, type InboxMessageImageInput } from "./message-images";
 import { sniffInboxVideo } from "./video";
 
 export type InboxMessageMediaOpen =
-  | { ok: true; handle: FileHandle; size: number; contentType: string; etag: string; named: string }
+  | { ok: true; handle: FileHandle; size: number; contentType: string; etag: string; named: string; real: string; mtime: string; head: Buffer }
   | { ok: false; status: number; code: string; error: string; notYet?: true };
 
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -16,6 +16,7 @@ const HEAD_BYTES = 64 * 1024;
 const refuse = (status: number, code: string, error: string): InboxMessageMediaOpen => ({ ok: false, status, code, error });
 
 export async function openInboxMessageMedia(input: InboxMessageImageInput): Promise<InboxMessageMediaOpen> {
+  if (await inboxMessageImageWaits(input)) return refuse(403, "image_unreadable", "Plannotator can't read that file.");
   const located = locateInboxMessageImage(input, "media");
   if (!located.ok) return located;
   let handle: FileHandle;
@@ -38,7 +39,7 @@ export async function openInboxMessageMedia(input: InboxMessageImageInput): Prom
     const contentType = sniffInboxVideo(bytes) ?? inboxAudioServedType(bytes);
     if (!contentType) return await closed(handle, refuse(415, "not_media", "That file is not a recognized sound or video."));
     if (!stillSameFile(located.real, stat)) return await closed(handle, refuse(409, "image_changed", "That file changed while it was read."));
-    return { ok: true, handle, size: stat.size, contentType, etag: inboxStatEtag(stat), named: located.named };
+    return { ok: true, handle, size: stat.size, contentType, etag: inboxStatEtag(stat), named: located.named, real: located.real, mtime: stat.mtime.toISOString(), head: Buffer.from(bytes) };
   } catch {
     return closed(handle, refuse(500, "image_read_failed", "That file could not be read."));
   }

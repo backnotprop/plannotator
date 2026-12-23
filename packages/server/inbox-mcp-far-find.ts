@@ -9,7 +9,7 @@
  * `all_projects` is every project on every machine.
  */
 
-import { isInboxId, type InboxProject } from "@plannotator/core/inbox-types";
+import { INBOX_LOCAL_SECTIONS, isInboxId, type InboxProject, type InboxRankedThread } from "@plannotator/core/inbox-types";
 import { cleanStrings, oneLine } from "./inbox-far-read";
 import type { FarFound, FarMachine, FarProjectAsk, FarRemote, FarSearchAnswer, FarSearchAsk, FarSearchRow, FarThreadRow, FarThreadsAnswer, FarThreadsAsk, MachineAgentFind } from "./inbox-machine-agent-find";
 import { count, FAR_REMOTE_UNKNOWN, farNotAskedLines, within } from "./inbox-machine-agent-find";
@@ -127,7 +127,8 @@ export async function farSearch(context: InboxMcpContext, ask: FarSearchAsk, by?
   return { rows, total, lines: farNotAskedLines(found.notAsked, "search") };
 }
 
-const SECTIONS = new Set(["stopped", "holding", "waiting", "new", "sent", "quiet"]);
+// A linked machine is an Inbox like this one: it never places a row in Tagged you, so a far row there reads as Quiet.
+const SECTIONS = new Set<string>(INBOX_LOCAL_SECTIONS.map((section) => section.id));
 
 /**
  * The far list rows, cleaned and marked, with every machine's total and the lines for the machines not reached. A
@@ -154,7 +155,7 @@ export async function farThreads(context: InboxMcpContext, ask: FarThreadsAsk, b
         thread_name: typeof r.thread_name === "string" ? r.thread_name : null,
         section: (SECTIONS.has(r.section) ? r.section : "quiet") as FarThreadRow["section"],
         message_count: count(r.message_count),
-        questions: { open: count(r.questions.open), picked: count(r.questions.picked), prompt: typeof r.questions.prompt === "string" ? r.questions.prompt : null },
+        questions: { open: count(r.questions.open), ...(typeof r.questions.actions === "number" ? { actions: Math.min(count(r.questions.open), count(r.questions.actions)) } : {}), picked: count(r.questions.picked), prompt: typeof r.questions.prompt === "string" ? r.questions.prompt : null },
         last_author: r.last_author === "person" ? "person" : "agent",
         last_at: r.last_at,
         last_person_at: personId && typeof r.last_person_at === "string" && Number.isFinite(Date.parse(r.last_person_at)) ? r.last_person_at : null,
@@ -166,6 +167,22 @@ export async function farThreads(context: InboxMcpContext, ask: FarThreadsAsk, b
     }
   }
   return { rows, total, lines: farNotAskedLines(found.notAsked, "list") };
+}
+
+/** The linked machines' Priority ranking, each row marked with its computer; `notRead`: the ones it says nothing, or not all, of. Null: none linked. */
+export async function farPriority(context: InboxMcpContext): Promise<{ rows: (InboxRankedThread & { machine: FarMachine })[]; lines: string[]; notRead: string[] } | null> {
+  const find = finder(context);
+  if (!find) return null;
+  const found = await find.priority();
+  const both = contested(found.answers, (answer) => answer.map((r) => r.thread_id));
+  const rows = found.answers.flatMap(({ machine, answer }) =>
+    answer.filter((r) => !both.has(r.thread_id) && farOnly(context, r.thread_id)).map((raw) => {
+      const r = cleanStrings(raw) as InboxRankedThread;
+      return { ...r, name: line(r.name), project: line(r.project), why: r.why === null ? null : line(r.why), blocks: r.blocks.map((b) => line(b)), blocked_by: r.blocked_by.map((b) => line(b)), machine };
+    }),
+  );
+  const cut = found.answers.filter(({ answer }) => answer.some((r) => both.has(r.thread_id) || !farOnly(context, r.thread_id))).map(({ machine }) => machine.id);
+  return { rows, lines: farNotAskedLines(found.notAsked, "list"), notRead: [...found.notAsked.flatMap((n) => n.machine ?? []), ...cut] };
 }
 
 /**

@@ -23,6 +23,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { CodeAnnotation } from '../types';
 import type { CodeFileAnnotationInput } from './CodeFilePopout';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -186,25 +187,25 @@ describe.if(hasDom)('CodeFileView comment folds', () => {
     hide.focus();
     await click(hide);
     expect(isOpen(42)).toBe(false);
-    expect(document.activeElement).toBe(bubble(42));
+    expectFocusOn(bubble(42), 'the line 42 bubble');
 
     // One of two comments: the bubble stays, focus goes to it.
     await click(bubble(42));
     await click(cardButton('b', 'Delete comment'));
     expect(deleted).toEqual(['b']);
-    expect(document.activeElement).toBe(bubble(42));
+    expectFocusOn(bubble(42), 'the line 42 bubble');
     await redraw(props([A, RANGE]));
 
     // The line's last comment: its bubble goes too, focus moves to the next bubble.
     await click(cardButton('a', 'Delete comment'));
     await redraw(props([RANGE]));
-    expect(document.activeElement).toBe(bubble(52));
+    expectFocusOn(bubble(52), 'the line 52 bubble');
 
     // The file's last comment: focus stays in the file.
     await click(bubble(52));
     await click(cardButton('r', 'Delete comment'));
     await redraw(props([]));
-    expect(document.activeElement).toBe(fileArea());
+    expectFocusOn(fileArea(), 'the file');
     expect(deleted).toEqual(['b', 'a', 'r']);
   });
 

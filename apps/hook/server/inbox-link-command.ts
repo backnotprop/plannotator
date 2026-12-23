@@ -16,8 +16,19 @@
  */
 
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
+import { isLoopbackHostname } from "@plannotator/shared/loopback-host";
 
 type Json = Record<string, any>;
+
+/** Whether a linked machine's `address` (`host:port`, as `--list` shows it) is an Inbox on this computer (loopback). */
+function onThisComputer(address: unknown): boolean {
+  if (typeof address !== "string") return false;
+  try {
+    return isLoopbackHostname(new URL(`http://${address}`).hostname);
+  } catch {
+    return false;
+  }
+}
 
 export const INBOX_LINK_USAGE = [
   "  plannotator inbox link --offer [--tailscale]",
@@ -28,10 +39,14 @@ export const INBOX_LINK_USAGE = [
   "  plannotator inbox link <code> [--address <host:port>] [--back <host:port>] [--one-way]",
   "                                  Link with the machine that printed <code>: each",
   "                                  Inbox then shows both machines' threads. --address",
-  "                                  overrides the code's address; --back is how that",
+  "                                  overrides the code's address (another Inbox on this",
+  "                                  computer: localhost:<its port>); --back is how that",
   "                                  machine reaches this one (default: this Inbox's",
-  "                                  tailnet door, published now when it is not yet);",
-  "                                  --one-way links this side only.",
+  "                                  tailnet door, published now when it is not yet, or",
+  "                                  this Inbox's own port for one on this computer);",
+  "                                  --one-way links this side only. WSL 2 cannot reach",
+  "                                  Windows' localhost: link from Windows to the Inbox",
+  "                                  in WSL; it is one way (Windows shows both).",
   "  plannotator inbox link --list   The linked machines and their state.",
   "  plannotator inbox unlink <machine>",
   "                                  Remove the link on both machines (by name or id).",
@@ -100,7 +115,11 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
       const answer = await control(entry, "POST", "/unlink", { machine: positional[0] });
       if (answer.status !== 200) return fail(answer.body.error ?? `The Inbox answered ${answer.status}.`);
       process.stdout.write(`Unlinked ${answer.body.unlinked.name}.\n`);
-      if (!answer.body.told) process.stderr.write(`${answer.body.unlinked.name} could not be reached; it removes its side the next time it reaches this computer. This computer stays reachable on your tailnet for it for up to 7 days, until it hears.\n`);
+      if (!answer.body.told) {
+        // An Inbox on this computer is owed nothing over the tailnet (`door_kept` false).
+        const kept = answer.body.door_kept === false ? "" : " This computer stays reachable on your tailnet for it for up to 7 days, until it hears.";
+        process.stderr.write(`${answer.body.unlinked.name} could not be reached; it removes its side the next time it reaches this computer.${kept}\n`);
+      }
       return 0;
     }
     if (list) {
@@ -120,6 +139,7 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
             ? "This code carries no tailnet address: this Inbox could not publish its door on your tailnet (the reason is above). Fix that and run this again.\n"
             : "This code carries no tailnet address: run this again with --tailscale to publish this Inbox's door on your tailnet.\n",
         );
+        process.stderr.write(`An Inbox on this computer can link without it: add --address localhost:${entry.port} on that side.\n`);
       }
       process.stderr.write(`On the other machine, within 10 minutes, run:\n  plannotator inbox link '<the code below>'\nSix digits, for typing it in Settings: ${answer.body.code}\n`);
       process.stdout.write(`${answer.body.link}\n`);
@@ -130,6 +150,9 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
     if (answer.status !== 201) return fail(answer.body.error ?? `The Inbox answered ${answer.status}.`);
     const machine = answer.body.machine as Json;
     process.stdout.write(`Linked ${machine.name} (${machine.id})${machine.both_ways ? ", both ways" : ", one way"}.\n`);
+    // One way though not asked, to an Inbox on this computer with no --back: the way back to this one's port was not
+    // reached (WSL to Windows), the only case the Inbox keeps a link one way by itself. Nothing is said otherwise.
+    if (!machine.both_ways && !oneWay && !back && onThisComputer(machine.address)) process.stderr.write(`${machine.name} could not reach this Inbox's port, so only this Inbox shows both machines' threads.\n`);
     return 0;
   } catch (error) {
     return fail(`Could not reach the running Inbox: ${error instanceof Error ? error.message : String(error)}`);

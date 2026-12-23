@@ -8,9 +8,10 @@
  * list's ⋮ menu → View → Simple list (listView.ts); `settings-<section>` opens that Settings section;
  * `settings-experimental` opens Capabilities on its Experimental group. A link opens real release notes or docs.
  *
- * Code review, Shape and System are not here. Shape and System are held (packages/server/inbox.ts `heldSwitch`,
- * `SYSTEM_SETTINGS_ROW_VISIBLE`): their switches are hidden, so nothing may offer them. Code review's switch shows to
- * everyone since the owner's call of 2026-11-17, but it has no answer here yet.
+ * Shape and System are not here. The window has no Shape, and System is held (packages/server/inbox.ts
+ * `SYSTEM_SETTINGS_ROW_VISIBLE`): its switch is hidden, so nothing may offer either. Code review's switch shows to
+ * everyone since the owner's call of 2026-11-17; its one answer (approved word for word, 2026-12-09) is reviewing
+ * code without an agent.
  *
  * Matching is whole words and whole phrases, no stems: "moves" never finds "remove". An entry matches on one of its
  * `phrases`, or when every `near` group has a word that is not negated ("doesn't move" is praise) and they sit
@@ -18,6 +19,7 @@
  * entries marked `whenBroken`: a "turn it on" answer to a bug report misleads.
  */
 import type { SettingsSection } from './settingsRoute';
+import { INBOX_DOCS_URL } from './docsLink';
 
 export type FeedbackAction = 'simple-list' | `settings-${SettingsSection}` | 'settings-experimental';
 
@@ -41,7 +43,7 @@ export interface KnownAnswer {
 }
 
 const RELEASE = 'https://github.com/backnotprop/plannotator/releases/tag/';
-const DOCS = 'https://plannotator.ai/docs/reference/inbox/';
+const DOCS = INBOX_DOCS_URL;
 
 const AGENTS = ['agent', 'agents', 'claude', 'claude code', 'session', 'sessions'];
 
@@ -55,7 +57,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     faq: {
       question: 'The list moves while I’m reading it',
       answer:
-        'Fixed in 0.28.52. New messages wait behind “N new · Show” at the top of the list, so rows only move when you ask. The row you open stays where it is. Want no groups at all? Use Simple list: one list, newest first.',
+        'Fixed in 0.28.52. New messages wait behind “N new · Show” at the top of the list, so rows only move when you ask. The row you open stays where it is.',
     },
     match: {
       phrases: ['list moves', 'list jumps', 'rows jump', 'threads jump', 'keeps reordering'],
@@ -70,8 +72,8 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     answer: 'Simple list: one list, newest first',
     action: { kind: 'simple-list', label: 'Use Simple list' },
     faq: {
-      question: 'Can I have one plain list instead of groups?',
-      answer: 'Yes. ⋮ above the list → View → Simple list. Same rows and badges, newest first. Smart groups stay one click away.',
+      question: 'Can I have one plain list, newest first?',
+      answer: 'Yes. ⋮ above the list → View → Simple list. Same rows and badges, newest first.',
     },
     match: {
       phrases: ['simple list', 'plain list', 'flat list', 'chronological', 'sort by date', 'sort by newest', 'newest first', 'sort by time', 'like email', 'like gmail', 'like an email'],
@@ -130,6 +132,18 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     },
   },
   {
+    id: 'review-without-agent',
+    answer: 'Turn on Code review in Settings, then choose New review and "Open the diff"',
+    action: { kind: 'settings-capabilities', label: 'Open Settings' },
+    faq: {
+      question: 'Can I review code without an agent?',
+      answer: 'Yes. Turn on Code review in Settings, then choose New review and "Open the diff".',
+    },
+    match: {
+      phrases: ['review code without an agent', 'review code without agents', 'review without an agent', 'review without agents', 'review code myself', 'review the diff myself', 'see the diff without an agent'],
+    },
+  },
+  {
     id: 'start-agents',
     answer: 'New message can start Claude Code or Pi for you',
     action: { kind: 'settings-agents', label: 'Open Settings → Agents' },
@@ -155,7 +169,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   {
     id: 'theme',
     answer: 'Choose light or dark, the text size and the colors',
-    action: { kind: 'settings-general', label: 'Open Settings → General' },
+    action: { kind: 'settings-appearance', label: 'Open Settings → Appearance' },
     feature: 'Settings, Appearance',
     match: {
       phrases: [

@@ -8,6 +8,12 @@ import { uploadFile } from './api';
 import { machineOf, rememberMachine } from './inboxUrl';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { pictureFileNames } from './commentPictureFiles';
+import { CommentFilesContext, commentFilesHost } from './commentFiles';
+import { QuestionFilesContext } from '@plannotator/ui/components/blocks/questionAnswerFiles';
+import { QuestionAnswerFiles } from './questionFiles';
+
+/** Whether a picture still uploads into one of a thread's question cards (questionUploads.ts): its Send waits. */
+export { questionUploading } from './questionUploads';
 
 const named = new Set<string>();
 
@@ -46,12 +52,29 @@ export function CommentPictures({ thread, records, children }: { thread: string;
   recordsRef.current = records;
   const transport = useMemo(() => commentPictureTransport(machine, () => pictureFileNames(recordsRef.current)), [machine]);
   const drafts = useMemo(() => (machine ? null : commentDraftHost(thread)), [machine, thread]);
+  // A file's own comment row (an image's, a film's, an HTML page's) takes files through the reply box's parts (commentFiles.tsx).
+  const files = useMemo(() => commentFilesHost(machine, (name) => freshName(name, pictureFileNames(recordsRef.current)), (name) => named.delete(name)), [machine]);
   return (
+    <CommentFilesContext.Provider value={files}>
+    <QuestionFilesContext.Provider value={QuestionAnswerFiles}>
     <CommentUploadContext.Provider value={transport}>
       <CommentCardToolsContext.Provider value={CardVoice}>
         <CommentDraftHostContext.Provider value={drafts}>{children}</CommentDraftHostContext.Provider>
       </CommentCardToolsContext.Provider>
     </CommentUploadContext.Provider>
+    </QuestionFilesContext.Provider>
+    </CommentFilesContext.Provider>
+  );
+}
+
+/** Decision mode's card: a question's own files (questionFiles.tsx), uploaded to the thread's machine; no comments there. */
+export function QuestionPictures({ thread, children }: { thread: string; children: ReactNode }) {
+  const machine = machineOf(thread);
+  const files = useMemo(() => commentFilesHost(machine, (name) => freshName(name, []), (name) => named.delete(name)), [machine]);
+  return (
+    <CommentFilesContext.Provider value={files}>
+      <QuestionFilesContext.Provider value={QuestionAnswerFiles}>{children}</QuestionFilesContext.Provider>
+    </CommentFilesContext.Provider>
   );
 }
 

@@ -6,7 +6,8 @@ import type { DiffFile } from './types';
 import { FILE_KIND_LABELS, FileKindIcon } from './FileKindIcon';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
-import { useGuideHost } from './host';
+import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget } from './host';
+import { GuideProse } from './GuideProse';
 import { GuideFileCard } from './GuideFileCard';
 
 function Checkbox({ checked }: { checked: boolean }) {
@@ -257,7 +258,9 @@ interface GuideSectionCardProps {
   showReviewed?: boolean;
   onToggleReviewed?: () => void;
   focusedFile: string | null;
-  revealTarget: { filePath: string; token: number } | null;
+  revealTarget: GuideFileScrollTarget | null;
+  /** The last jump to a chapter (GuideView): this card unfolds when it names this chapter. */
+  chapterJump?: GuideChapterRevealTarget | null;
   onActivate: (filePath: string) => void;
   onRequestReveal: (filePath: string) => void;
   /** Renders guide links (`chapter:`, `code:`) in the chapter overview. */
@@ -284,6 +287,7 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   onToggleReviewed,
   focusedFile,
   revealTarget,
+  chapterJump = null,
   onActivate,
   onRequestReveal,
   renderLink,
@@ -335,6 +339,15 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetBelongsHere?.token]);
 
+  // A jump to this chapter itself unfolds it the same way, also when it shows no file. A jump made before this card
+  // mounted (the cards are drawn again) is not a new one: the chapter keeps the fold it starts with.
+  const jumpHere = chapterJump?.index === index ? chapterJump.token : null;
+  const seenJump = useRef(jumpHere);
+  useEffect(() => {
+    if (jumpHere !== null && jumpHere !== seenJump.current) setCollapsedOverride(false);
+    seenJump.current = jumpHere;
+  }, [jumpHere]);
+
   const handleToggleReviewed = () => {
     setCollapsedOverride(null);
     onToggleReviewed?.();
@@ -359,7 +372,8 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
 
   if (isCollapsed) {
     return withTab(
-      <div ref={cardRef} data-guide-section={index} style={tabbedCardStyle} className="flex w-full items-center gap-3 rounded-lg border border-border/50 bg-muted/10 px-4 py-3">
+      // `data-guide-section-folded`: how many files unfolding it shows (the Inbox's J and K unfold a chapter to reach them).
+      <div ref={cardRef} data-guide-section={index} data-guide-section-folded={files.length} style={tabbedCardStyle} className="flex w-full items-center gap-3 rounded-lg border border-border/50 bg-muted/10 px-4 py-3">
         {showReviewed && (
           <button
             type="button"
@@ -427,7 +441,10 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
 
             {section.overview && (
-              <div className="mt-3.5 space-y-2.5 md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
+              // "Everything else" (not numbered) is the viewer's own words, not the guide's: nothing to comment on.
+              <GuideProse where={numbered ? { kind: 'chapter', index, title: section.title } : null}>
+                <div className="mt-3.5 space-y-2.5 md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
+              </GuideProse>
             )}
 
             {section.diffs.length > 0 && (

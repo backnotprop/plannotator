@@ -1,123 +1,88 @@
 /**
- * Start at login while routines are on (the owner, 2026-11-15): one login item that starts the Inbox in
- * the background with no window, removed when the switch goes off and by `plannotator uninstall`.
+ * No start at login. Routines once added a login item that started the Inbox at login (the owner, 2026-11-15). The
+ * owner, 2026-12-05 (Inbox thread "Start at login separate from Routines"): "Yes, remove it: no login item, no new
+ * setting". Routines run while the Inbox is running, and nothing is added at login, by the window, a linked computer
+ * or the CLI.
  *
- * macOS: `~/Library/LaunchAgents/ai.plannotator.inbox.plist`, loaded by launchd at the next login (writing it starts
- * nothing now). Linux: a systemd user unit, `~/.config/systemd/user/plannotator-inbox.service`, enabled for
- * `default.target`, only when `systemctl --user` answers; otherwise there is no login item and the Settings row says
- * so. Windows: none (routines are not offered there). Tests pass their own `home` and `run`.
+ * What older versions wrote is removed: by every Inbox start (`removeInboxLoginItem` with its data dir; once it is gone
+ * there is nothing more to do) and by `plannotator uninstall` (with none). Only ours, exactly: on macOS
+ * `~/Library/LaunchAgents/ai.plannotator.inbox.plist` whose `Label` is `ai.plannotator.inbox` (plutil; a file plutil
+ * cannot read is left); on Linux the systemd user unit `~/.config/systemd/user/plannotator-inbox.service` whose
+ * `Description` is `Plannotator Inbox`, disabled, then removed. Older versions wrote a regular file: a symbolic link, a
+ * FIFO (a read of one would hold the start) or anything else there is someone else's and is left. A start removes only the one naming its data dir, none,
+ * or one that no longer exists: another data dir's is left to that data dir's Inbox. Only the file: an unload or a stop
+ * would end the Inbox the login started. A failure is a log line, never shown. Tests pass their own `home` and `run`.
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 export const INBOX_LOGIN_LABEL = "ai.plannotator.inbox";
 export const INBOX_LOGIN_UNIT = "plannotator-inbox.service";
+export type LoginRunner = (argv: string[]) => Promise<{ code: number; stdout?: string }>;
 
-export type LoginRunner = (argv: string[]) => Promise<{ code: number }>;
-
-/** The real runner: `launchctl` or `systemctl`, its exit code only, bounded so a hung one never holds Settings. */
+/** The real runner for `systemctl` or `plutil`: its exit code and output, killed after 10 s so a hung command never holds a start or an uninstall. */
 export const execLoginCommand: LoginRunner = ([file, ...args]) =>
-  new Promise((resolve) => execFile(file!, args, { timeout: 10_000, windowsHide: true }, (error) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0 })));
+  new Promise((resolve) => execFile(file!, args, { timeout: 10_000, windowsHide: true }, (error, stdout) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout: String(stdout ?? "") })));
 
-export type InboxLoginItem = {
-  /** Where it would be written, or null where there is none (Windows). */
-  path: string | null;
-  add(): Promise<"added" | "unavailable">;
-  remove(): Promise<void>;
-};
-
-const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-/** One argument of a systemd ExecStart line: quoted, with `%` doubled (systemd's specifiers). */
-const unitArg = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`;
-
-/** The plist launchd reads at login: the Inbox, no window, its output in the Inbox's own log. */
-export function inboxLoginPlist(o: { argv: readonly string[]; dataDir: string; log: string }): string {
-  const string = (s: string) => `<string>${xml(s)}</string>`;
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0">',
-    "<dict>",
-    `  <key>Label</key>${string(INBOX_LOGIN_LABEL)}`,
-    "  <key>ProgramArguments</key>",
-    "  <array>",
-    ...[...o.argv, "inbox", "--no-open"].map((a) => `    ${string(a)}`),
-    "  </array>",
-    "  <key>EnvironmentVariables</key>",
-    "  <dict>",
-    `    <key>PLANNOTATOR_DATA_DIR</key>${string(o.dataDir)}`,
-    "  </dict>",
-    "  <key>RunAtLoad</key><true/>",
-    "  <key>ProcessType</key><string>Background</string>",
-    `  <key>StandardOutPath</key>${string(o.log)}`,
-    `  <key>StandardErrorPath</key>${string(o.log)}`,
-    "</dict>",
-    "</plist>",
-    "",
-  ].join("\n");
+/**
+ * String-valued entries of the existing plist's `EnvironmentVariables`, read by `plutil` so any plist launchd reads
+ * reads the same here (binary, as `defaults write` leaves it; XML with comments, CDATA or character references).
+ * Other values are skipped. A missing file, no such key, or plutil missing, failing, timing out or printing anything
+ * but a JSON object gives none. The values can be secrets: never logged.
+ */
+export async function inboxLoginItemEnv(path: string, run: LoginRunner): Promise<Record<string, string>> {
+  if (!existsSync(path)) return {};
+  try {
+    const { code, stdout } = await run(["/usr/bin/plutil", "-extract", "EnvironmentVariables", "json", "-o", "-", path]);
+    if (code !== 0 || !stdout) return {};
+    const parsed: unknown = JSON.parse(stdout);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "string") env[key] = value;
+    }
+    return env;
+  } catch {
+    return {};
+  }
 }
 
-export function inboxLoginUnit(o: { argv: readonly string[]; dataDir: string }): string {
-  return [
-    "[Unit]",
-    "Description=Plannotator Inbox",
-    "",
-    "[Service]",
-    `ExecStart=${[...o.argv, "inbox", "--no-open"].map(unitArg).join(" ")}`,
-    `Environment=${unitArg(`PLANNOTATOR_DATA_DIR=${o.dataDir}`)}`,
-    "",
-    "[Install]",
-    "WantedBy=default.target",
-    "",
-  ].join("\n");
+/** Where an older version wrote its login item, or null where it wrote none (Windows). */
+export function inboxLoginItemPath(platform: NodeJS.Platform, home: string): string | null {
+  if (platform === "darwin") return join(home, "Library", "LaunchAgents", `${INBOX_LOGIN_LABEL}.plist`);
+  if (platform === "linux") return join(home, ".config", "systemd", "user", INBOX_LOGIN_UNIT);
+  return null;
 }
 
-const writeAtomic = (path: string, text: string) => {
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, text, { mode: 0o644 });
-  renameSync(temp, path);
-};
+/** The data dir a unit older versions wrote names (`Environment="PLANNOTATOR_DATA_DIR=…"`, quoted with `%` doubled). */
+const unitDataDir = (text: string): string | undefined =>
+  /^Environment="PLANNOTATOR_DATA_DIR=((?:[^"\\]|\\.)*)"$/m
+    .exec(text)?.[1]
+    ?.replace(/\\(.)/g, "$1")
+    .replace(/%%/g, "%");
 
-export function inboxLoginItem(o: { platform: NodeJS.Platform; home: string; argv: readonly string[]; dataDir: string; run: LoginRunner }): InboxLoginItem {
+/**
+ * Remove the login item an older version wrote (the file comment): `removed`; `none` when there is no file; `left`
+ * when it is not ours, cannot be told, or names another data dir that still exists. `dataDir` undefined (uninstall):
+ * whichever data dir it names.
+ */
+export async function removeInboxLoginItem(o: { platform: NodeJS.Platform; home: string; run: LoginRunner; dataDir?: string }): Promise<"removed" | "none" | "left"> {
+  const path = inboxLoginItemPath(o.platform, o.home);
+  const found = path ? lstatSync(path, { throwIfNoEntry: false }) : undefined;
+  if (!path || !found) return "none";
+  if (!found.isFile()) return "left";
+  const mine = (named: string | undefined) => o.dataDir === undefined || !named || resolve(named) === resolve(o.dataDir) || !existsSync(named);
   if (o.platform === "darwin") {
-    const dir = join(o.home, "Library", "LaunchAgents");
-    const path = join(dir, `${INBOX_LOGIN_LABEL}.plist`);
-    return {
-      path,
-      async add() {
-        mkdirSync(dir, { recursive: true });
-        writeAtomic(path, inboxLoginPlist({ argv: o.argv, dataDir: o.dataDir, log: join(o.dataDir, "inbox", "inbox.log") }));
-        return "added";
-      },
-      // Only the file: launchd reads it at login, and an unload would end this Inbox if the login started it.
-      async remove() {
-        rmSync(path, { force: true });
-      },
-    };
+    const label = await o.run(["/usr/bin/plutil", "-extract", "Label", "raw", "-o", "-", path]).catch(() => ({ code: 1, stdout: "" }));
+    if (label.code !== 0 || label.stdout?.trim() !== INBOX_LOGIN_LABEL) return "left";
+    if (!mine((await inboxLoginItemEnv(path, o.run)).PLANNOTATOR_DATA_DIR)) return "left";
+    rmSync(path, { force: true });
+    return "removed";
   }
-  if (o.platform === "linux") {
-    const dir = join(o.home, ".config", "systemd", "user");
-    const path = join(dir, INBOX_LOGIN_UNIT);
-    return {
-      path,
-      async add() {
-        const works = await o.run(["systemctl", "--user", "show-environment"]).catch(() => ({ code: 1 }));
-        if (works.code !== 0) return "unavailable";
-        mkdirSync(dir, { recursive: true });
-        writeAtomic(path, inboxLoginUnit({ argv: o.argv, dataDir: o.dataDir }));
-        const enabled = await o.run(["systemctl", "--user", "enable", INBOX_LOGIN_UNIT]).catch(() => ({ code: 1 }));
-        if (enabled.code === 0) return "added";
-        rmSync(path, { force: true });
-        return "unavailable";
-      },
-      // Disabled, not stopped: this Inbox may be the unit the login started.
-      async remove() {
-        if (!existsSync(path)) return;
-        await o.run(["systemctl", "--user", "disable", INBOX_LOGIN_UNIT]).catch(() => undefined);
-        rmSync(path, { force: true });
-      },
-    };
-  }
-  return { path: null, add: async () => "unavailable", remove: async () => {} };
+  const text = readFileSync(path, "utf8");
+  if (!/^Description=Plannotator Inbox$/m.test(text) || !mine(unitDataDir(text))) return "left";
+  await o.run(["systemctl", "--user", "disable", INBOX_LOGIN_UNIT]).catch(() => undefined);
+  rmSync(path, { force: true });
+  return "removed";
 }

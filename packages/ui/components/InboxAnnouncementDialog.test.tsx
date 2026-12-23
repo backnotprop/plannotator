@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { INBOX_FILM, INBOX_PAGE_URL, InboxAnnouncementDialog } from './InboxAnnouncementDialog';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -144,7 +145,7 @@ describe.if(hasDom)('InboxAnnouncementDialog', () => {
       await mount(onDismiss);
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
       const close = document.querySelector<HTMLButtonElement>(`${DIALOG} [data-inbox-announcement-close]`);
-      expect(document.activeElement === close).toBe(true);
+      expectFocusOn(close, 'the Close button');
 
       await act(async () => {
         close?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));

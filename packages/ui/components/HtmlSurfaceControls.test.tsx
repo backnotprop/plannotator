@@ -15,6 +15,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { DEFAULT_HTML_SURFACE_CONTROL_LABELS, HtmlSurfaceControls } from './HtmlSurfaceControls';
 import { TooltipProvider } from './Tooltip';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 import { formatShortcutBindingText, formatShortcutBindingTokens } from '../shortcuts/core';
 import { htmlAnnotateShortcuts } from '../shortcuts/plan-review/htmlAnnotate.shortcuts';
 
@@ -161,7 +162,7 @@ describe.if(hasDom)('HtmlSurfaceControls', () => {
     button.focus();
     act(() => button.click());
     expect(refreshes).toBe(0);
-    expect(document.activeElement).toBe(button);
+    expectFocusOn(button, 'the refresh button');
     expect(eye(el)!.getAttribute('aria-pressed')).toBe('true');
   });
 

@@ -1,5 +1,7 @@
 // Remote mode suppresses the browser launch so these tests never spawn the
-// developer's browser or read their ~/.plannotator config. BROWSER overrides
+// developer's browser. The root preload sandboxes the config (a temp
+// PLANNOTATOR_DATA_DIR and HOME) and turns off any external presenter
+// (PLANNOTATOR_PRESENTER="", no HERDR_ENV). BROWSER overrides
 // bypass the remote-mode suppression, so they are cleared too. (env reads
 // happen at call time, so setting these before the tests run is sufficient.)
 // Restored in afterAll: bun test shares one process across files, and other
@@ -14,7 +16,7 @@ delete process.env.PLANNOTATOR_BROWSER;
 delete process.env.BROWSER;
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -28,6 +30,8 @@ import {
 	stopAllBrowserDecisionSessions,
 } from "./plannotator-browser.ts";
 import { sessionOpenedMessage } from "./session-opened.ts";
+import { fixedPortBusyText, type PiOpenReview } from "./plannotator-tool-host.ts";
+import { linksNotEndingClean } from "../../tests/helpers/printed-links.ts";
 import { NO_BROWSER } from "../../tests/helpers/no-browser.ts";
 
 afterAll(() => {
@@ -49,6 +53,13 @@ describe("shouldUseLocalPrCheckout", () => {
 });
 
 describe("browser URL notification", () => {
+	// A presenter set in the contributor's shell (a Herdr pane) would open real
+	// panes from every session start below: the root preload turns it off.
+	test("no external presenter from the shell reaches these tests", () => {
+		expect(process.env.PLANNOTATOR_PRESENTER).toBe("");
+		expect(process.env.HERDR_ENV).toBeUndefined();
+	});
+
 	/** Run one session start with a launcher that opens nothing and collect what it notifies. */
 	async function notificationsFor(options: { mode?: string; announcedInTurn?: boolean; plannotatorBrowser?: string }): Promise<string[]> {
 		const previousRemote = process.env.PLANNOTATOR_REMOTE;
@@ -100,6 +111,50 @@ describe("browser URL notification", () => {
 		expect(await notificationsFor({})).toEqual(["Plannotator session ready: http://localhost:4321"]);
 	});
 
+	// An external presenter (a terminal host's browser pane) shows the session
+	// instead of the browser, and the session's stop dismisses exactly the
+	// handle it returned.
+	test.skipIf(process.platform === "win32")("an external presenter shows the session and its stop dismisses it", async () => {
+		const fixture = join(import.meta.dir, "../../packages/shared/test-fixtures/presenter-fixture.mjs");
+		const dir = mkdtempSync(join(tmpdir(), "pi-presenter-"));
+		const log = join(dir, "requests.jsonl");
+		const keys = ["PLANNOTATOR_PRESENTER", "PLANNOTATOR_TEST_PRESENTER_LOG", "PLANNOTATOR_REMOTE", "PLANNOTATOR_BROWSER"] as const;
+		const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+		process.env.PLANNOTATOR_PRESENTER = fixture;
+		process.env.PLANNOTATOR_TEST_PRESENTER_LOG = log;
+		process.env.PLANNOTATOR_REMOTE = "0";
+		// Safety net: were the presenter to fail, the fallback opens nothing.
+		process.env.PLANNOTATOR_BROWSER = NO_BROWSER;
+		const notifications: string[] = [];
+		try {
+			const ctx = { hasUI: true, ui: { notify: (message: string) => notifications.push(message) } } as any;
+			let stops = 0;
+			const session = startBrowserDecisionSession(
+				{ url: "http://localhost:4322", stop: () => { stops += 1; } },
+				ctx,
+				() => new Promise<never>(() => {}),
+				undefined,
+				{ kind: "annotate" },
+			);
+			const readLog = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+			for (let i = 0; i < 100 && notifications.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+			expect(notifications).toEqual(["Plannotator session ready: http://localhost:4322"]);
+			session.stop();
+			for (let i = 0; i < 100 && readLog().length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+			expect(stops).toBe(1);
+			expect(readLog()).toEqual([
+				'{"protocol":1,"action":"present","url":"http://localhost:4322","kind":"annotate"}',
+				'{"protocol":1,"action":"dismiss","handle":{"fixture":"http://localhost:4322","kind":"annotate"}}',
+			]);
+		} finally {
+			for (const key of keys) {
+				if (saved[key] === undefined) delete process.env[key];
+				else process.env[key] = saved[key];
+			}
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	// Slash commands, the tool and plan review already showed the URL in their
 	// in-turn message: a launch that worked adds nothing (remote used to show
 	// the URL twice).
@@ -117,6 +172,30 @@ describe("browser URL notification", () => {
 		]);
 		// no-browser-guard: sentinel under test (openBrowser returns before any launch)
 		expect(await notificationsFor({ plannotatorBrowser: "none", announcedInTurn: true })).toEqual([]);
+	});
+
+	// "none" opens nothing for every caller: a configured presenter is not run either.
+	test.skipIf(process.platform === "win32")("PLANNOTATOR_BROWSER=none: a configured presenter is never run", async () => { // no-browser-guard: sentinel under test (expected text, nothing is set)
+		const fixture = join(import.meta.dir, "../../packages/shared/test-fixtures/presenter-fixture.mjs");
+		const dir = mkdtempSync(join(tmpdir(), "pi-presenter-none-"));
+		const log = join(dir, "requests.jsonl");
+		const keys = ["PLANNOTATOR_PRESENTER", "PLANNOTATOR_TEST_PRESENTER_LOG"] as const;
+		const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+		process.env.PLANNOTATOR_PRESENTER = fixture;
+		process.env.PLANNOTATOR_TEST_PRESENTER_LOG = log;
+		try {
+			// no-browser-guard: sentinel under test (openBrowser returns before any launch)
+			expect(await notificationsFor({ plannotatorBrowser: "none" })).toEqual([
+				"Plannotator session ready: http://localhost:4321 — Not opening a browser (PLANNOTATOR_BROWSER=none).", // no-browser-guard: sentinel under test (expected text, nothing is set)
+			]);
+			expect(existsSync(log)).toBe(false);
+		} finally {
+			for (const key of keys) {
+				if (saved[key] === undefined) delete process.env[key];
+				else process.env[key] = saved[key];
+			}
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -200,6 +279,8 @@ describe("sessionOpenedMessage", () => {
 	test("carries the URL for a local session", () => {
 		const message = withRemote("0", () => sessionOpenedMessage("Code review opened", url));
 		expect(message.split(url).length - 1).toBe(1);
+		// A terminal links up to the next space: no full stop right after the URL.
+		expect(linksNotEndingClean(message)).toEqual([]);
 	});
 
 	test("says no browser opens when PLANNOTATOR_BROWSER says none", () => {
@@ -220,6 +301,14 @@ describe("sessionOpenedMessage", () => {
 		const message = withRemote("1", () => sessionOpenedMessage("Code review opened", url));
 		expect(message.split(url).length - 1).toBe(1);
 		expect(message).toContain("forward the port");
+		expect(linksNotEndingClean(message)).toEqual([]);
+	});
+
+	test("the fixed-port answer names another session's open review by a link that ends at whitespace", () => {
+		const open = { id: "pn-abc123", kind: "review", subject: "Code review", url: `${url}/` } as unknown as PiOpenReview;
+		const text = fixedPortBusyText(open, false);
+		expect(text).toContain(`${url}/`);
+		expect(linksNotEndingClean(text)).toEqual([]);
 	});
 });
 

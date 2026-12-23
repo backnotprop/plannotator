@@ -5,10 +5,10 @@
  * packages/core/inbox-tidy.ts for the rules and the record.
  */
 
+import { isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
-  INBOX_HOST_NAMES,
   INBOX_TIDY_CARD_IDLE_MS,
   INBOX_TIDY_COOLDOWN_MS,
   INBOX_TIDY_HOW,
@@ -18,6 +18,7 @@ import {
   INBOX_TIDY_PICKED_INSTRUCTION,
   INBOX_TIDY_RUN_SHOWN_MS,
   inboxAgentName,
+  inboxHostName,
   inboxSessionRef,
   inboxStepsProgress,
   inboxTidySessionLine,
@@ -26,6 +27,7 @@ import {
   isInboxNote,
   type InboxCard,
   type InboxCardColumn,
+  type InboxAgentRuntime,
   type InboxMessage,
   type InboxSteps,
   type InboxTidyAgent,
@@ -50,6 +52,8 @@ export interface InboxTidyOptions {
   now: number;
   /** How a session is reached now; null when it has ended. */
   reachOf: (session: string) => InboxTidyReach | null;
+  /** The app a session runs in when not its host's own (Oh My Pi on a `pi` session): what names it. */
+  runtimeOf?: (session: string) => InboxAgentRuntime | undefined;
   /** The Board is on: its cards count. */
   boardOn: boolean;
   /**
@@ -105,7 +109,8 @@ function oneLine(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const hostName = (host: string | null | undefined): string => (host ? (INBOX_HOST_NAMES[host] ?? host) : "An agent");
+/** A session's agent as the person sees it: its host's name, or the app's it runs in ("Oh My Pi" on a `pi` session). */
+const hostName = (host: string | null | undefined, runtime?: InboxAgentRuntime): string => (host ? inboxHostName(host, runtime) : "An agent");
 
 /**
  * Who Tidy would ask in scope, with what each wake lists. A session that
@@ -116,6 +121,12 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
   const { now, projectId } = options;
   const agents = new Map<string, InboxTidyPlanAgent>();
   const projectName = (id: string) => store.project(id)?.name ?? "";
+  const runtimeOf = (session: string | null) => (session ? options.runtimeOf?.(session) : undefined);
+  /** An author's name, unless the session runs in an app of its own: then that app's. */
+  const authorName = (author: { kind: string; session: string | null; host?: string | null; name?: string | null }) => {
+    const runtime = runtimeOf(author.session);
+    return runtime ? hostName(author.host, runtime) : inboxAgentName(author);
+  };
 
   const itemOf = (session: string, host: string | null, name: string, reach: InboxTidyReach, key: string, make: () => PlanItem): PlanItem => {
     let agent = agents.get(session);
@@ -173,7 +184,13 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
     item.lines.push(...lines);
   };
 
+  // Only a session in scope that can be asked gets a signal: the threads it wrote in or was written to in, and its steps.
+  const asks = (session: string | null) => session !== null && inScope(session) && !!options.reachOf(session);
+  const flagged = store.sessionThreads(asks);
+  const stepsStale = options.stepsStale;
+  if (stepsStale) for (const id of store.threadsWithSteps((record) => asks(record.agent.session) && stepsStale(record))) flagged.add(id);
   for (const threadId of store.threadIds()) {
+    if (!flagged.has(threadId)) continue;
     const root = store.message(threadId);
     if (!root || root.resolved_at !== null) continue;
     if (picked) {
@@ -188,7 +205,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
     // The person wrote last and the session it went to has had it a while without writing back.
     const real = messages.filter((m) => !isInboxNote(m));
     const last = real[real.length - 1];
-    if (last && last.author.kind === "person" && now - Date.parse(last.created_at) >= INBOX_TIDY_PERSON_LAST_MS) {
+    if (last && isPersonAuthor(last.author) && now - Date.parse(last.created_at) >= INBOX_TIDY_PERSON_LAST_MS) {
       const to = store.recipientOf(last);
       if (to) {
         const checked = (root.agent_checked_seq ?? 0) >= (store.messageCursor(last.id) ?? Number.MAX_SAFE_INTEGER);
@@ -196,7 +213,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
         // Still on its way to a session a connection wakes: it gets it anyway.
         if (last.delivery || checked || reach !== "wakes") {
           const words = oneLine(inboxSearchReplyText(last.body, last) || last.body, 120);
-          signal({ session: to.session, host: to.host, name: hostName(to.host) }, threadId, messages, "you wrote last", [
+          signal({ session: to.session, host: to.host, name: hostName(to.host, runtimeOf(to.session)) }, threadId, messages, "you wrote last", [
             `The person wrote last, ${inboxTidyAge(now - Date.parse(last.created_at))} ago: "${words}"`,
           ]);
         }
@@ -206,7 +223,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
     // Open questions and action items of each asking session, old enough.
     const bySession = new Map<string, { who: { session: string | null; host: string | null; name: string }; questions: string[]; actions: string[]; qAge: number; aAge: number }>();
     for (const message of messages) {
-      if (message.author.kind !== "agent") continue;
+      if (!isAgentAuthor(message.author)) continue;
       for (const q of store.questionsOf(message.id)) {
         if (q.state !== "open" || q.orphaned || reasked.has(`${message.id}/${q.key}`)) continue;
         const age = now - Date.parse(message.created_at);
@@ -214,7 +231,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
         const key = message.author.session ?? `none:${message.id}`;
         const entry =
           bySession.get(key) ??
-          bySession.set(key, { who: { session: message.author.session, host: message.author.host, name: inboxAgentName(message.author) }, questions: [], actions: [], qAge: 0, aAge: 0 }).get(key)!;
+          bySession.set(key, { who: { session: message.author.session, host: message.author.host, name: authorName(message.author) }, questions: [], actions: [], qAge: 0, aAge: 0 }).get(key)!;
         const line = `${message.id}/${q.key}  ${oneLine(q.prompt, 120)}`;
         if (q.kind === "action") {
           entry.actions.push(line);
@@ -243,7 +260,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
         const { done, total, doing } = inboxStepsProgress(record.steps);
         if (doing === null) continue;
         const age = Math.max(0, now - Date.parse(record.updated_at));
-        signal({ session: record.agent.session, host: record.agent.host, name: inboxAgentName(record.agent) }, threadId, messages, `step in progress, ${shortAge(age)}`, [
+        signal({ session: record.agent.session, host: record.agent.host, name: authorName(record.agent) }, threadId, messages, `step in progress, ${shortAge(age)}`, [
           `${TIDY_STEPS_LEAD}${done} of ${total} done; doing: ${oneLine(doing, 80)}, unchanged for ${inboxTidyAge(age)}. Update them if that changed (the steps action, thread_id ${threadId}).`,
         ]);
       }
@@ -261,7 +278,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
       ownerOf.set(threadId, owner && reach ? owner.session : null);
       if (!owner || !reach) continue;
       const messages = store.threadMessageIds(threadId).map((id) => store.message(id)!).filter(Boolean);
-      threadItem(owner.session, owner.host, hostName(owner.host), reach, threadId, messages);
+      threadItem(owner.session, owner.host, hostName(owner.host, runtimeOf(owner.session)), reach, threadId, messages);
     }
   }
 
@@ -343,10 +360,13 @@ function cooling(store: InboxStore, session: string, now: number): boolean {
   if (last.delivery.host === INBOX_TIDY_WITHDRAWN_HOST) return false;
   if (now - Date.parse(last.created_at) >= INBOX_TIDY_COOLDOWN_MS) return false;
   const after = store.messageCursor(last.id) ?? 0;
+  // A person's message goes to the session it names (`to`) or to the one that wrote what it answers.
+  const threads = store.sessionThreads((s) => s === session);
   for (const threadId of store.threadIds()) {
+    if (!threads.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
-      if (!m || m.author.kind !== "person" || isInboxNote(m) || (store.messageCursor(id) ?? 0) <= after) continue;
+      if (!m || !isPersonAuthor(m.author) || isInboxNote(m) || (store.messageCursor(id) ?? 0) <= after) continue;
       if (store.recipientOf(m)?.session === session) return false;
     }
   }
@@ -450,7 +470,7 @@ export function inboxTidyWakeThread(store: InboxStore, agent: InboxTidyPlanAgent
  */
 export function inboxTidyRun(
   store: InboxStore,
-  options: { now: number; idleSince: (session: string) => number | null; reachOf: (session: string) => InboxTidyReach | null },
+  options: { now: number; idleSince: (session: string) => number | null; reachOf: (session: string) => InboxTidyReach | null; runtimeOf?: (session: string) => InboxAgentRuntime | undefined },
 ): InboxTidyRun | null {
   // A Combine's wake travels as a Tidy note (inbox-combine.ts) but is no Tidy run.
   const notes = store.tidyNotes().filter((m) => !isInboxCombineRun(m.tidy?.id));
@@ -467,10 +487,12 @@ export function inboxTidyRun(
   }
   // Every thread each session wrote in since its delivery.
   const wrote = new Map<string, Set<string>>();
+  const woken = store.sessionThreads((session) => sessions.has(session));
   for (const threadId of store.threadIds()) {
+    if (!woken.has(threadId)) continue;
     for (const id of store.threadMessageIds(threadId)) {
       const m = store.message(id);
-      if (!m || m.author.kind !== "agent" || !m.author.session) continue;
+      if (!m || !isAgentAuthor(m.author) || !m.author.session) continue;
       const at = sessions.get(m.author.session)?.delivery?.at;
       if (!at || m.created_at <= at) continue;
       (wrote.get(m.author.session) ?? wrote.set(m.author.session, new Set()).get(m.author.session)!).add(threadId);
@@ -500,7 +522,7 @@ export function inboxTidyRun(
               reach === null
               ? "ended"
               : "delivered";
-    return { session, host: note.to!.host, name: hostName(note.to!.host), reach: reach ?? "wakes", state, updated: threads };
+    return { session, host: note.to!.host, name: hostName(note.to!.host, options.runtimeOf?.(session)), reach: reach ?? "wakes", state, updated: threads };
   });
   return {
     id: runId,

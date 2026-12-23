@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ChatFrameProps } from './ChatFrame';
 import type { ChatWindowStore as Store } from './chatWindowStore';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const frameModule = hasDom ? await import('./ChatFrame') : null;
@@ -627,7 +628,7 @@ describe.if(hasDom)('focus return', () => {
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(document.activeElement).toBe(document.querySelector('[data-chat-launcher]'));
+    expectFocusOn(document.querySelector('[data-chat-launcher]'), 'the chat launcher');
   });
 
   test('focus in a field outside the window stays there', async () => {
@@ -643,7 +644,7 @@ describe.if(hasDom)('focus return', () => {
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(document.activeElement).toBe(field);
+    expectFocusOn(field, 'the field outside the window');
     field.remove();
   });
 

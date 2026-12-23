@@ -31,6 +31,8 @@
  *
  * Every line is `{ v, seq, at, kind, id, record }`: a full snapshot of one
  * record. The last line per id is current; nothing is rewritten in place.
+ * Compaction (store-log/compact.ts) may drop old versions no read needs; a
+ * kept line is never changed.
  * `seq` is one counter across the whole Inbox, recovered at start as the
  * highest seen, so the union of all lines ordered by seq is the event log.
  * Fields are only ever added; readers ignore what they do not know and skip a
@@ -54,6 +56,10 @@ export const CARDS_FILE = "cards.jsonl";
 export const STEPS_FILE = "steps.jsonl";
 /** Each thread's PRs (approval "inbox-pr-binding"), kind `thread_pull`: never read by routing, the list's sections, unread or notifications. */
 export const PULLS_FILE = "pulls.jsonl";
+/** Each thread's swarm (inbox-swarm-types.ts), kind `swarm`: never read by routing, the list's sections, unread or notifications. */
+export const SWARM_FILE = "swarm.jsonl";
+/** Artifacts' Key, Archived and Trash (inbox-artifact-marks.ts), kind `artifact_mark`: never in the event log. */
+export const ARTIFACT_MARKS_FILE = "artifact-marks.jsonl";
 /**
  * The Board's initiatives (approval "board-initiatives"): one file in the
  * inbox folder, not per project (an initiative crosses projects), on the
@@ -61,6 +67,8 @@ export const PULLS_FILE = "pulls.jsonl";
  */
 export const INITIATIVES_FILE = "initiatives.jsonl";
 export const SEQ_FLOOR_FILE = "seq.json";
+/** Threads being deleted, until every file of theirs is rewritten (`store-log/jsonl-log.ts`). */
+export const DELETING_FILE = "deleting.json";
 /** Routines (inbox-scheduled-types.ts): one file in the inbox folder, like initiatives, so one with no project yet has a place. */
 export const SCHEDULED_FILE = "scheduled.jsonl";
 
@@ -68,7 +76,7 @@ export function inboxDir(dataDir: string): string {
   return join(dataDir, INBOX_DIR_NAME);
 }
 
-const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled"]);
+const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "swarm", "artifact_mark"]);
 
 /**
  * One line of a store file, or null when it is not a line this reader can

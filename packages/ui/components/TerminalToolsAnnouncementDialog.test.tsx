@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 import {
   TERMINAL_TOOLS_DEMOS,
   TerminalToolsAnnouncementDialog,
@@ -92,7 +93,7 @@ describe('TerminalToolsAnnouncementDialog', () => {
     const completions = Array.from(document.querySelectorAll<HTMLButtonElement>(`${DIALOG} button`))
       .filter((button) => button.textContent?.trim() === 'Got it');
     expect(completions).toHaveLength(1);
-    expect(document.activeElement).toBe(completions[0]);
+    expectFocusOn(completions[0], 'Got it');
   });
 
   test.skipIf(!hasDom)('the footage is inline, silent, looping and autoplaying', async () => {
@@ -263,14 +264,14 @@ describe('TerminalToolsAnnouncementDialog', () => {
       await act(async () => {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
       });
-      expect(document.activeElement).toBe(first);
+      expectFocusOn(first, "the dialog's first control");
 
       await act(async () => {
         document.dispatchEvent(
           new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }),
         );
       });
-      expect(document.activeElement).toBe(last);
+      expectFocusOn(last, "the dialog's last control");
     } finally {
       outside.remove();
     }

@@ -16,13 +16,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string; stopped: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -302,7 +302,7 @@ test.skipIf(!hasDom)('a row in the answers list takes the person to its card', a
   expect(row.tagName).toBe('BUTTON');
   act(() => row.click());
   await settle();
-  expect(document.activeElement).toBe(cards(el)[2]!);
+  expectFocusOn(cards(el)[2], 'the third question card');
 }, 30_000);
 
 test.skipIf(!hasDom)('answers to two messages: grouped under each message, "go with your replies", and the chip agrees', async () => {

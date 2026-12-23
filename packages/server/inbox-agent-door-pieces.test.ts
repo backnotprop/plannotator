@@ -8,6 +8,8 @@ import { runInboxCallCommand } from "../../apps/hook/server/inbox-call-command";
 import { INBOX_CALL_PIECE_BYTES } from "../../apps/hook/server/inbox-call-pieces";
 import { createInboxAgentPieces, INBOX_AGENT_PIECES_DIR, INBOX_AGENT_PIECES_KEEP_MS } from "./inbox-agent-pieces";
 import { doorCleanups, doorWorld, filesUnder } from "../../tests/helpers/inbox-agent-door-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());
@@ -91,8 +93,9 @@ describe("a cloud agent sends a big file in pieces", () => {
 
     expect((await door("upload_piece", { upload_id: "../../../etc", index: 0, data: b64(a) })).error).toStartWith("validation_error:");
     expect((await door("send_message", { body: "Path.", attachments: [{ upload: "../../uploads" }] })).error).toStartWith("validation_error:");
-    // A path names a file on the person's computer, attached as a local agent's is.
-    expect((await door("send_message", { body: "Path.", attachments: [join(w.project, "secret.png")] })).error).toBeNull();
+    // A cloud agent's files are the bytes it sent: a path is refused, and nothing of that file is kept.
+    expect((await door("send_message", { body: "Path.", attachments: [join(w.project, "secret.png")] })).error).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    expect(filesUnder(w.dataDir).filter((file) => file.text.includes("not for the cloud"))).toEqual([]);
   });
 
   test("an upload left unfinished is dropped after a day", () => {

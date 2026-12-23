@@ -14,6 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { LiveSession, LiveSessionsModel } from './api';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { NewMessagePopover } = (hasDom ? await import('./components/NewMessage') : {}) as typeof import('./components/NewMessage');
@@ -103,30 +104,30 @@ test.skipIf(!hasDom)('the session picker moves focus like a menu: into it on ope
   try {
     expect(host!.querySelector('[role="menu"]')).not.toBeNull();
     // Opened: focus is on the first session, the only one in the Tab order.
-    expect(document.activeElement).toBe(items()[0]);
+    expectFocusOn(items()[0], 'the first session');
     expect(items().map((el) => el.tabIndex)).toEqual([0, -1, -1, -1]);
     expect(press('ArrowDown').defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(items()[1]);
+    expectFocusOn(items()[1], 'the second session');
     expect(items().map((el) => el.tabIndex)).toEqual([-1, 0, -1, -1]);
     press('ArrowUp');
     press('ArrowUp');
     // Up from the first wraps to the last.
-    expect(document.activeElement).toBe(items()[3]);
+    expectFocusOn(items()[3], 'the last session');
     press('ArrowDown');
-    expect(document.activeElement).toBe(items()[0]);
+    expectFocusOn(items()[0], 'the first session');
     press('End');
-    expect(document.activeElement).toBe(items()[3]);
+    expectFocusOn(items()[3], 'the last session');
     press('Home');
-    expect(document.activeElement).toBe(items()[0]);
+    expectFocusOn(items()[0], 'the first session');
     // Type-ahead by host: "o" finds OpenCode; "p" twice cycles through the Pi sessions.
     press('o');
-    expect(document.activeElement).toBe(items()[2]);
+    expectFocusOn(items()[2], 'the third session');
     // A pause ends the typed word, so the next letter starts a new search.
     pause();
     press('p');
-    expect(document.activeElement).toBe(items()[3]);
+    expectFocusOn(items()[3], 'the last session');
     press('p');
-    expect(document.activeElement).toBe(items()[1]);
+    expectFocusOn(items()[1], 'the second session');
     // The highlight follows focus: one item drawn as current.
     expect(host!.querySelectorAll('.ib-mi.ib-on')).toHaveLength(1);
     expect(items()[1]!.classList.contains('ib-on')).toBe(true);
@@ -146,7 +147,7 @@ test.skipIf(!hasDom)('Escape in the session picker closes it, puts focus back on
     expect(event.defaultPrevented).toBe(true);
     expect(closed).toBe(1);
     expect(host!.querySelector('[role="menu"]')).toBeNull();
-    expect(document.activeElement).toBe(host!.querySelector('[data-new-message]'));
+    expectFocusOn(host!.querySelector('[data-new-message]'), 'New message');
     // One layer: the window's Escape rungs never see it.
     expect(windowEscapes.count).toBe(0);
   } finally {

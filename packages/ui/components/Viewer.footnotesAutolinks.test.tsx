@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { AnnotationType, type Annotation } from '../types';
 import { exportAnnotations, parseMarkdownToBlocks } from '../utils/parser';
 import type { AnnotationRestoreReport } from '../hooks/useAnnotationHighlighter';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const viewerMod = hasDom ? await import('./Viewer') : null;
@@ -337,10 +338,10 @@ describe.if(hasDom)('footnote navigation', () => {
     const note = b.host.querySelector<HTMLElement>(refs[1].getAttribute('href')!)!;
     expect(b.host.contains(note)).toBe(true);
     await act(async () => { refs[1].click(); });
-    expect(document.activeElement).toBe(note);
+    expectFocusOn(note, 'the second footnote');
 
     await act(async () => { note.querySelector<HTMLAnchorElement>('a[role="doc-backlink"]')!.click(); });
-    expect(document.activeElement).toBe(refs[1]);
+    expectFocusOn(refs[1], 'reference 2');
 
     // A Cmd/Ctrl click and a middle click move in place too: no new tab at an address without the page's hash.
     for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
@@ -348,12 +349,12 @@ describe.if(hasDom)('footnote navigation', () => {
       const click = new MouseEvent('click', { bubbles: true, cancelable: true, ...init });
       await act(async () => { refs[1].dispatchEvent(click); });
       expect(click.defaultPrevented).toBe(true);
-      expect(document.activeElement).toBe(note);
+      expectFocusOn(note, 'the second footnote');
     }
     const middle = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
     await act(async () => { note.querySelector<HTMLAnchorElement>('a[role="doc-backlink"]')!.dispatchEvent(middle); });
     expect(middle.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(refs[1]);
+    expectFocusOn(refs[1], 'reference 2');
     expect(a.host.contains(document.activeElement)).toBe(false);
   });
 });

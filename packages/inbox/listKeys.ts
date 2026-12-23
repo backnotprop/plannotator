@@ -4,6 +4,8 @@
  * opens a thread; Enter does. Tab order is unchanged (no roving tabindex: the
  * rows keep their own actions, design "Tab stays").
  */
+import { listStops, stopElement, stopKeyOf, type ListStop } from './listRows';
+
 export type ListMove = 'next' | 'previous' | 'first' | 'last';
 
 /** The stop a move lands on, from `index` among `count` stops (-1: none focused). Null: nowhere to go. */
@@ -26,13 +28,6 @@ export function listMoveIndex(count: number, index: number, move: ListMove): num
  * (agentsView/) each agent's row and its "N more" too, so ↓ ↑ reach a folded agent and open it with Enter.
  */
 export const LIST_STOPS = '[data-thread-id], button.ib-band, button[data-agent-head], button[data-agent-more]';
-/** A row of the list (one element per row), without the groups' headers. */
-export const LIST_ROWS = '[data-thread-id]';
-
-export function listStops(body: ParentNode): HTMLElement[] {
-  return [...body.querySelectorAll<HTMLElement>(LIST_STOPS)].filter((el) => el.getClientRects().length > 0);
-}
-
 /**
  * Where a list key moves focus from `from` (a row or a group's header), or null: nowhere to go.
  * ↓ ↑ (`down`, `up`) stop on the rows and on every group's header, so a closed group can be reached and opened.
@@ -41,21 +36,20 @@ export function listStops(body: ParentNode): HTMLElement[] {
  * and End fall back to the headers.
  */
 export function listKeyTarget(body: ParentNode, from: Element | null, key: 'down' | 'up' | 'first' | 'last' | 'j' | 'k'): HTMLElement | null {
-  const all = listStops(body);
-  const rows = all.filter((el) => el.matches(LIST_ROWS));
+  const to = keyStop(listStops(body), stopKeyOf(from), key);
+  return to ? stopElement(body, to) : null;
+}
+
+function keyStop(all: readonly ListStop[], from: string | null, key: 'down' | 'up' | 'first' | 'last' | 'j' | 'k'): ListStop | null {
+  const here = from === null ? -1 : all.findIndex((stop) => stop.key === from);
   if (key === 'down' || key === 'up') {
-    const at = listMoveIndex(all.length, from ? all.indexOf(from as HTMLElement) : -1, key === 'down' ? 'next' : 'previous');
+    const at = listMoveIndex(all.length, here, key === 'down' ? 'next' : 'previous');
     return at === null ? null : (all[at] ?? null);
   }
-  if (key === 'first' || key === 'last') {
-    const pool = rows.length > 0 ? rows : all;
-    return (key === 'first' ? pool[0] : pool[pool.length - 1]) ?? null;
-  }
-  const here = from ? all.indexOf(from as HTMLElement) : -1;
-  if (here < 0) return rows[0] ?? null;
-  const after = key === 'j';
+  const isRow = (stop: ListStop) => stop.row !== null;
+  if (key === 'first') return all.find(isRow) ?? all[0] ?? null;
+  if (key === 'last') return all.findLast(isRow) ?? all.at(-1) ?? null;
+  if (here < 0) return all.find(isRow) ?? null;
   // The nearest row past `from` in the list's order (a row's own neighbour, or the first row under a header).
-  const ahead = after ? all.slice(here + 1) : all.slice(0, here).reverse();
-  const next = ahead.find((el) => el.matches(LIST_ROWS));
-  return next ?? null;
+  return (key === 'j' ? all.slice(here + 1).find(isRow) : all.slice(0, here).findLast(isRow)) ?? null;
 }

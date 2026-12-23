@@ -39,6 +39,9 @@ afterEach(async () => {
 });
 
 const PLAN = [
+  "---",
+  "questions: ask",
+  "---",
   "# Billing plan",
   "",
   ":::question",
@@ -104,7 +107,7 @@ test("an attached plan's questions wait on the person, are answered on the file,
 
   // The agent's read before the answer: both wait on the person, numbered in the file.
   const before = await call(client, "read_thread", { thread_id: sent.structured.thread_id, agent_session: "ses_a" });
-  expect(before.text).toContain("Waiting on the person (2):");
+  expect(before.text).toContain("Waiting on the person (2 questions):");
   expect(before.text).toContain(`- ${messageId}/${questions[0].key} (Q1 in your file plan.md) open: Which database should invoices live in?`);
 
   // The person picks on the file's first card and sends.
@@ -123,7 +126,7 @@ test("an attached plan's questions wait on the person, are answered on the file,
   expect(reply.body).toStartWith("Answered 1 question.");
   expect(reply.body).toContain("You have 1 other question open in this thread.");
   expect(reply.body).toContain(`### Your file plan.md, attached to message ${messageId}`);
-  expect(reply.body).toMatch(/#### Q1\. Which database should invoices live in\? \(line 4\)\nAnswer: Postgres/);
+  expect(reply.body).toMatch(/#### Q1\. Which database should invoices live in\? \(line 7\)\nAnswer: Postgres/);
   const after = (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${sent.structured.thread_id}`)).json()) as any;
   expect(after.thread.messages[0].questions.map((q: any) => q.state)).toEqual(["sent", "open"]);
 });

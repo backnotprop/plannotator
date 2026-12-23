@@ -26,6 +26,8 @@ function failure(state: ToolState, cli: ToolCli, host: string, url: string, at: 
   return { problem, diag };
 }
 
+const retryable = (f: ThreadPullFailure): ThreadPullFailure => ({ ...f, problem: { ...f.problem, retry: true } });
+
 /**
  * Nothing ran: the CLI lists no signed-in login for this host. Not installed says `missing`. A host in the CLI's own
  * configuration (an expired login, a host behind a VPN that is off) gets the cached status check, safe there, and
@@ -57,11 +59,13 @@ export async function githubPullFailure(options: {
   projectHosts?: readonly string[];
 }): Promise<ThreadPullFailure> {
   const { tools, host, url, run } = options;
-  // A read ran for this host (github.com, or a host gh is signed in to): it is trusted.
-  if (options.rateLimited) return failure("rate_limited", "gh", host, url, options.at(), null, true);
+  // A read ran for this host (github.com, or a host gh is signed in to): it is trusted. The hold grows to 15 min
+  // (inbox-thread-pulls.ts): Try again is offered, and the person's Try again reads through it.
+  if (options.rateLimited) return retryable(failure("rate_limited", "gh", host, url, options.at(), null, true));
   if (!run) return unreadFailure({ tools, cli: "gh", host, url, at: options.at, hosts: options.hosts ?? null, projectHosts: options.projectHosts ?? [] });
   const state = await refineToolState(tools, "gh", host, toolStateOfRun("gh", run.result));
-  return failure(state, "gh", host, url, options.at(), toolDiagOf(run.result, run.ms), true);
+  const answered = failure(state, "gh", host, url, options.at(), toolDiagOf(run.result, run.ms), true);
+  return state === "rate_limited" ? retryable(answered) : answered;
 }
 
 /** A GitLab card that came back failed (or not at all): its problem, made precise by the status check. */

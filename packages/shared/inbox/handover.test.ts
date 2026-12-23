@@ -86,13 +86,15 @@ describe("take back and the one hand-over step", () => {
     expect(store.handover.hand(a, "ses_a", "codex")).toBe(false);
   });
 
-  test("only the person's own words and files: not answers, not a launch, not a thread's first message while more follow", () => {
+  test("the person's own words, files and answers: not a launch, not a thread's first message while more follow", () => {
     const { store, project, asked, refusal } = setup();
     const question = store.sendMessage({ project_id: project.id, author: AGENT, body: ":::question\nWhich?\n\n- [ ] A\n- [ ] B\n:::", wakes: true, reply_to: asked.id }).message;
     const q = store.questionsOf(question.id)[0]!;
     store.savePicks(question.id, [{ key: q.key, revision: 0, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["A"] } }]);
     const answered = store.sendReply(question.id, { idempotency_key: "k9", questions: [{ key: q.key, revision: 1 }] }).reply!;
-    expect(refusal(answered.id)?.code).toBe("cannot_take_back");
+    // Taken back, its answer is the person's unsent pick again.
+    expect(refusal(answered.id)).toBeNull();
+    expect(store.questionsOf(question.id)[0]).toMatchObject({ state: "picked", sent_reply_id: null });
     const started = store.startPersonThread({ project_id: project.id, body: "Rename the ledger.", to: { host: "pi", session: "ses_b" }, idempotency_key: "k10" }).message;
     const more = store.sendNewMessage(started.thread_id, { body: "And the CLI.", to: { host: "pi", session: "ses_b" }, idempotency_key: "k11" }).message;
     expect(refusal(started.id)?.code).toBe("cannot_take_back");

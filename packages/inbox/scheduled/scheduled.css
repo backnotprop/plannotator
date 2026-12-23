@@ -254,3 +254,37 @@ button.st-foot-mark:hover { background: var(--muted); }
   .st-tabs.ib-seg { display: flex; flex-wrap: nowrap; align-self: stretch; }
   .st-tabs .ib-seg-o { flex: 1; justify-content: center; font-size: var(--ib-fs-15, 15px); }
 }
+/* The editor's "Runs on <computer>": a new routine's computer, a quiet pick like the time zone. */
+.st-home { height: auto; gap: 2px; padding: 0 2px; color: var(--foreground); }
+.st-dim-name { color: var(--muted-foreground); font-weight: 400; }
+
+/* A routine a cloud agent made or changed (changed.ts). The row's mark: the pen and the words, in the row's own colour. */
+.st-changedby { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; color: var(--foreground); vertical-align: top; }
+.st-changedby > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-changedby svg.ib-ic { flex: none; color: var(--muted-foreground); }
+.st-row > span:has(> .st-changedby) { display: flex; align-items: center; }
+/* The short row: the mark takes a second line like a long name does, and the agent's name moves down whole, so a narrow
+   column never cuts it to nothing. Still no wider than the name column. */
+.st-when.st-when-changed { white-space: normal; overflow: visible; }
+.st-when .st-changedby { display: grid; grid-template-columns: 13px minmax(0, 1fr); column-gap: 5px; align-items: start; }
+.st-when .st-changedby svg.ib-ic { margin-top: 2px; }
+.st-when .st-changedby > span { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.st-who { display: inline-block; max-width: 100%; }
+/* The editor's "what changed" over Edit: one line, then each field as the editor labels it with what it was, then the
+   prompt's lines, removed and added each on a faint tint of the Inbox's own red and green, a sign before each. */
+/* One summary, apart from the fields below it: everything under the sentence sits in from the pen, its labels in the
+   quiet small size of its "was" lines (not the editor's own labels), and a wider gap before the editor's first group. */
+.st-changed { margin-top: 18px; margin-bottom: 34px; }
+.st-changed-head { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 8px; align-items: start; margin: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 20px; color: var(--foreground); }
+.st-changed-head svg.ib-ic { margin-top: 3px; color: var(--muted-foreground); }
+.st-changed-note { margin: 4px 0 0 22px; font-size: var(--ib-fs-13, 13px); }
+.st-changed-kv { margin: 10px 0 0 22px; row-gap: 10px; }
+.st-changed-kv > .st-k { font-size: var(--ib-fs-12-5, 12.5px); line-height: 20px; }
+.st-changed-v { display: flex; flex-direction: column; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 20px; overflow-wrap: anywhere; }
+.st-was { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; }
+.st-diff { min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 21px; }
+.st-dl { display: grid; grid-template-columns: 14px minmax(0, 1fr); padding: 0 6px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-dl[data-op="del"] { background: color-mix(in oklch, var(--destructive) 9%, transparent); }
+.st-dl[data-op="add"] { background: color-mix(in oklch, var(--success, oklch(0.6 0.15 150)) 11%, transparent); }
+.st-dl[data-op="gap"] { display: block; padding-left: 20px; font-size: var(--ib-fs-12-5, 12.5px); }
+.st-dsign { color: var(--muted-foreground); user-select: none; }

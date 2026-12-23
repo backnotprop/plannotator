@@ -32,6 +32,10 @@ describe('what counts as text under the bar', () => {
     // A zoomed page stops a fraction short of the end.
     expect(textUnderFoot({ scrollHeight: 3000, clientHeight: 600, scrollTop: 2399.5 })).toBe(false);
     expect(textUnderFoot({ scrollHeight: 3000, clientHeight: 600, scrollTop: 2390 })).toBe(true);
+    // With 54 px of blank end below the last words: under the bar only once more than that is below the view.
+    expect(textUnderFoot({ scrollHeight: 3000, clientHeight: 600, scrollTop: 2370 }, 54)).toBe(false);
+    expect(textUnderFoot({ scrollHeight: 3000, clientHeight: 600, scrollTop: 2346 }, 54)).toBe(false);
+    expect(textUnderFoot({ scrollHeight: 3000, clientHeight: 600, scrollTop: 2340 }, 54)).toBe(true);
   });
 });
 
@@ -192,6 +196,26 @@ function resized(el: Element) {
 /** What a message landing grows: the body's own box keeps its size, only its content (a child) gets taller. */
 const content = () => body().lastElementChild!;
 
+/**
+ * A stand-in layout for the thread's body and its last message: the body's view 100 px from the window's
+ * top, and the last message's words ending at `wordsEnd` (from the top of the thread's scrolled content),
+ * its box 36 px lower (its own space under its last line). Every other element keeps happy-dom's (none).
+ */
+function withLayout(wordsEnd: number) {
+  const saved = Element.prototype.getBoundingClientRect;
+  const box = (top: number, height: number) => ({ x: 0, y: top, left: 0, right: 800, top, bottom: top + height, width: 800, height, toJSON() {} }) as DOMRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this.classList.contains('ib-pbody')) return box(100, view.clientHeight);
+    const articles = document.querySelectorAll('.ib-pbody > [data-message-article]');
+    const last = articles[articles.length - 1];
+    const end = 100 + wordsEnd - view.scrollTop;
+    if (last && this === last) return box(end - 80, 80 + 36);
+    if (last && this.parentElement === last && this.classList.contains('ib-msg')) return box(end - 40, 40);
+    return saved.call(this);
+  };
+  restore.push(() => void (Element.prototype.getBoundingClientRect = saved));
+}
+
 describe.skipIf(!hasDom)('the bar in the thread pane', () => {
   test('a short thread that all fits: no line', async () => {
     await render(threadOf(message(ROOT, 1, 'The dry run passed.')));
@@ -236,6 +260,49 @@ describe.skipIf(!hasDom)('the bar in the thread pane', () => {
     expect(lineShown()).toBe(true);
   });
 
+  /**
+   * The owner's case (2026-11-30): scrolled to within the blank end of a thread (the body's padding and the
+   * last message's own space under its last line), nothing but empty space is under the bar, and the line
+   * (with its shadow) must not show. Layout here: the last message's words end 54 px above the scroll end.
+   */
+  test('only the blank end under the bar: no line; words under it: the line, with the reply box open too', async () => {
+    Object.assign(view, { scrollHeight: 3000, clientHeight: 600, scrollTop: 2400 });
+    withLayout(3000 - 54);
+    await render(threadOf(message(ROOT, 1, 'The full log.'), message('msg_A2', 2, 'Step 1 of 40.')));
+    expect(lineShown()).toBe(false);
+    // 30 px up from the end: only the blank end is below the view.
+    scrollTo(2370);
+    expect(lineShown()).toBe(false);
+    // 100 px up: the last 46 px of words are under the bar.
+    scrollTo(2300);
+    expect(lineShown()).toBe(true);
+    scrollTo(2400);
+    expect(lineShown()).toBe(false);
+    // The reply box opens (the view gets 86 px shorter): the last words are under the bar now.
+    view.clientHeight = 514;
+    resized(body());
+    expect(lineShown()).toBe(true);
+    // At the end with the box open, and in its blank end: no line.
+    scrollTo(2486);
+    expect(lineShown()).toBe(false);
+    scrollTo(2456);
+    expect(lineShown()).toBe(false);
+    // A message lands at the end: its words reach below the view, and its blank end is measured anew.
+    view.scrollHeight = 3200;
+    withLayout(3200 - 54);
+    resized(content());
+    expect(lineShown()).toBe(true);
+    scrollTo(3200 - 514 - 30);
+    expect(lineShown()).toBe(false);
+  });
+
+  test('a thread that all fits, with layout: no line', async () => {
+    Object.assign(view, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+    withLayout(300);
+    await render(threadOf(message(ROOT, 1, 'The dry run passed.')));
+    expect(lineShown()).toBe(false);
+  });
+
   test('a block added to the thread after it opened is watched too: its growing brings the line', async () => {
     await render(threadOf(message(ROOT, 1, 'Starting.')));
     const late = document.createElement('div');
@@ -258,14 +325,13 @@ test.skipIf(!hasDom)('the stylesheet: no line or shadow without text under the b
   box.className = 'pn-inbox';
   const row = (buttons: string) => `<div class="ib-acts ib-footrow" data-foot-row=""><div class="ib-footbtns" data-foot-buttons="">${buttons}</div></div>`;
   const reply = '<button class="ib-btn" data-reply-button="">Reply</button>';
-  const react = '<span class="ib-react"><button class="ib-btn ib-ack" data-ack="">Looks good</button></span>';
   const oq = '<button class="ib-btn ib-oq-btn" data-open-questions="">2 open questions</button>';
-  const steps = '<button class="ib-btn ib-st-btn" data-steps-button="">3/6</button>';
+  const steps = '<span class="ib-st-edge" data-steps-line=""><button class="ib-btn ib-st-line" data-steps-button="">Step 3 of 6</button></span>';
   box.innerHTML = [
-    `<div class="ib-pfoot" data-k="end">${row(reply + react)}</div>`,
-    `<div class="ib-pfoot" data-under="" data-k="under">${row(reply + react)}</div>`,
+    `<div class="ib-pfoot" data-k="end">${row(reply)}</div>`,
+    `<div class="ib-pfoot" data-under="" data-k="under">${row(reply)}</div>`,
     `<div class="ib-pfoot" data-k="both">${row(reply + oq + steps)}</div>`,
-    `<div class="ib-pfoot" data-k="steps">${row(reply + react + steps)}</div>`,
+    `<div class="ib-pfoot" data-k="steps">${row(reply + steps)}</div>`,
   ].join('');
   document.body.appendChild(box);
   try {
@@ -276,14 +342,20 @@ test.skipIf(!hasDom)('the stylesheet: no line or shadow without text under the b
     // (happy-dom leaves the theme's color-mix() uncomputed: what it can read is that it is not hidden.)
     expect(under.borderTopColor).not.toBe('transparent');
     expect(['', 'none']).toContain(end.boxShadow);
-    expect(under.boxShadow).toContain('18px');
-    // Nothing pushes the open things away from the actions: the buttons do not stretch across the row on a computer,
-    // and no auto margin opens a gap before the open questions or the checklist (the buttons' 8 px gap is the space).
+    // A quiet hint, not a wall (the owner, 2026-11-30: "a little too intense"): a small share of the theme's shadow ink.
+    const ink = /(\d+(?:\.\d+)?)%/.exec(under.boxShadow);
+    expect(ink).not.toBeNull();
+    expect(Number(ink![1])).toBeLessThanOrEqual(15);
+    // Nothing pushes the open questions away from the actions: the buttons do not stretch across the row on a computer,
+    // and no auto margin opens a gap before them (the buttons' 8 px gap is the space). The checklist is the edge line
+    // (the owner's pick, 2026-12-13): its slot takes the rest of the row, so the line sits at the right end.
     expect(getComputedStyle(at('end').querySelector('[data-foot-buttons]')!).flexGrow).not.toBe('1');
     const startOf = (k: string, sel: string) => getComputedStyle(at(k).querySelector(sel)!).marginInlineStart;
-    for (const [k, sel] of [['both', '[data-open-questions]'], ['both', '[data-steps-button]'], ['steps', '[data-steps-button]']] as const) {
-      expect(startOf(k, sel)).not.toBe('auto');
-      expect(getComputedStyle(at(k).querySelector(sel)!).marginLeft).not.toBe('auto');
+    expect(startOf('both', '[data-open-questions]')).not.toBe('auto');
+    expect(getComputedStyle(at('both').querySelector('[data-open-questions]')!).marginLeft).not.toBe('auto');
+    for (const k of ['both', 'steps']) {
+      expect(getComputedStyle(at(k).querySelector('[data-foot-buttons]')!).flexGrow).toBe('1');
+      expect(getComputedStyle(at(k).querySelector('[data-steps-line]')!).flexGrow).toBe('1');
     }
     expect(getComputedStyle(at('both').querySelector('[data-foot-buttons]')!).getPropertyValue('gap')).toBe('8px');
   } finally {

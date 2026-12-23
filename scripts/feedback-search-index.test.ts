@@ -37,11 +37,14 @@ const gh: Gh = (args) => {
     ]);
   }
   if (args[0] === 'issue') return JSON.stringify([{ number: 7, title: 'Lamp flickers', labels: [] }, { number: 8, title: 'Private leak', labels: [{ name: 'security' }] }, { number: 9, title: 'Write to me at someone@example.com', labels: [] }]);
-  if (args.includes('open')) return JSON.stringify([{ number: 21, title: 'fix(lamp): dim at dusk' }]);
-  return JSON.stringify([{ number: 20, title: 'feat: add a pelican' }, { number: 19, title: 'chore(deps): bump things' }, { number: 18, title: 'feat: mark unread' }]);
+  // A PR's labels come back only when the script asks for them, as from gh.
+  const pulls = (rows: { number: number; title: string; labels: { name: string }[] }[]) =>
+    JSON.stringify(args.at(-1)!.split(',').includes('labels') ? rows : rows.map(({ labels: _, ...row }) => row));
+  if (args.includes('open')) return pulls([{ number: 21, title: 'fix(lamp): dim at dusk', labels: [] }, { number: 22, title: 'Secret lighthouse, piece 1', labels: [{ name: 'hidden' }] }]);
+  return pulls([{ number: 20, title: 'feat: add a pelican', labels: [] }, { number: 19, title: 'chore(deps): bump things', labels: [] }, { number: 18, title: 'feat: mark unread', labels: [] }, { number: 17, title: 'Secret lighthouse, the lamp', labels: [{ name: 'bug' }, { name: 'hidden' }] }]);
 };
 
-test('open issues, fixed issues with their release, open and merged PRs and published notes are all that goes in', () => {
+test('open issues, fixed issues with their release, open and merged PRs (none labelled hidden) and published notes are all that goes in', () => {
   const root = fakeRoot();
   writeFileSync(join(root, 'RELEASE_NOTES_v9.0.0.md'), notes('New buoy'));
   const { links } = writeSearchIndex(root, gh);

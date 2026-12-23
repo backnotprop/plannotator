@@ -359,9 +359,11 @@
   color: var(--foreground);
 }
 
-/* OpenCode icon — invert in light mode (dark icon by default) */
-.light .icon-opencode {
-  filter: invert(1);
+/* A mark the vendor ships in two versions: its dark-background one on the dark
+   theme, its light-background one on the light theme (never recoloured). */
+.light .mark-on-dark,
+:root:not(.light) .mark-on-light {
+  display: none;
 }
 
 /* Copilot icon — white by default, invert in light mode */
@@ -988,6 +990,7 @@
 }
 
 .plan-demo-terminal,
+.code-demo-terminal,
 .plan-demo-image {
   transition: opacity 0.5s ease, transform 0.5s ease;
 }
@@ -1006,7 +1009,8 @@
   transform: scale(1);
 }
 
-.plan-demo-terminal.plan-demo-faded {
+.plan-demo-terminal.plan-demo-faded,
+.code-demo-terminal.plan-demo-faded {
   opacity: 0;
   pointer-events: none;
   transform: scale(0.98);

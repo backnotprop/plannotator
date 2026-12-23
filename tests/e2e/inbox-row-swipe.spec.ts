@@ -151,7 +151,7 @@ for (const phone of [
   { name: 'iPhone 15 (WebKit)', device: devices['iPhone 15'], browserName: 'webkit' as const, tag: 'iphone15' },
   { name: 'Pixel 7 (Chromium)', device: devices['Pixel 7'], browserName: 'chromium' as const, tag: 'pixel7' },
 ])
-  test(`${phone.name}: a row swipes to Quiet or Archive, through the same actions, warning and Undo`, async () => {
+  test(`${phone.name}: a row swipes to Mark read or Archive, through the same actions, warning and Undo`, async () => {
     const { defaultBrowserType: _ignored, ...device } = phone.device;
     // (WebKit launches without the config's Chromium flags, which Linux WebKit exits on.)
     const browser: Browser = phone.browserName === 'webkit' ? await webkit.launch({ args: [] }) : await chromium.launch();
@@ -213,18 +213,22 @@ for (const phone of [
       const shown = (await archive.boundingBox())!;
       await archive.tap({ position: { x: shown.width - 48, y: shown.height / 2 }, timeout: 30_000 });
       await expect(toast(page)).toContainText('Archived');
-      await expect.poll(() => offset(page, plain[12]!)).toBe('');
-      await expect(row(page, plain[12]!)).toBeVisible();
+      // The row leaves the list at once (the owner, 2026-11-29); Undo brings it back, at rest.
+      await expect(row(page, plain[12]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
       await expect(live(page)).toHaveText('Unarchived.');
       await expect(toast(page)).toHaveCount(0);
+      await expect(row(page, plain[12]!)).toBeVisible();
+      await expect.poll(() => offset(page, plain[12]!)).toBe('');
 
       // A long swipe left archives at once.
       await swipe(plain[11]!, -(width * 0.7));
       await expect(toast(page)).toContainText('Archived');
+      await expect(row(page, plain[11]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
       await expect(live(page)).toHaveText('Unarchived.');
       await expect(toast(page)).toHaveCount(0);
+      await expect(row(page, plain[11]!)).toBeVisible();
 
       // A flick right marks read at once; Undo moves it back.
       await swipe(plain[10]!, 110, 'flick');
@@ -235,6 +239,9 @@ for (const phone of [
       await expect(toast(page)).toHaveCount(0);
 
       // A long swipe right on the thread with open questions asks first; Cancel leaves the row where it was.
+      await row(page, asked).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      // A touch just after a scroll stops the list and never swipes (rowSwipe.ts SCROLL_REST_MS).
+      await page.waitForTimeout(400);
       const before = (await row(page, asked).boundingBox())!;
       await swipe(asked, width * 0.7);
       await expect(warning(page)).toBeVisible();

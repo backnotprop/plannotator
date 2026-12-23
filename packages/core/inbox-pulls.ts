@@ -17,7 +17,7 @@
 import { forgeRefKey } from "./forge-ref-card";
 import type { InboxPullRiskJudgment } from "./inbox-pull-risk";
 
-export type InboxPullPlatform = "github" | "gitlab";
+export type InboxPullPlatform = "github" | "gitlab" | "bitbucket";
 export type InboxPullState = "open" | "draft" | "merged" | "closed";
 export type InboxPullChecks = "success" | "failure" | "pending";
 export type InboxPullReview = "approved" | "changes_requested" | "review_required";
@@ -135,11 +135,15 @@ export interface InboxPullLink {
 
 /** One host the Inbox asked, and as whom. */
 export interface InboxPullHost {
-  cli: "gh" | "glab";
+  /** `bitbucket`: Bitbucket Cloud, read with its API token (it has no CLI). */
+  cli: "gh" | "glab" | "bitbucket";
   host: string;
   login: string | null;
-  /** Why this host gave nothing this time; absent when it answered. */
-  error?: "rate_limited" | "unavailable";
+  /**
+   * Why this host gave nothing this time; absent when it answered. `refused`: Bitbucket refused its API token;
+   * `token_command`: the command that prints that token failed (no PRs shown for either).
+   */
+  error?: "rate_limited" | "unavailable" | "refused" | "token_command";
   /** With `error`: when the answer still shown for this host was read; absent when there is none (its PRs are not shown). */
   last_read?: string;
   /**
@@ -155,8 +159,11 @@ export interface InboxPullHost {
    * The reads found more open PRs than they take: `shown`, the host's open PRs in this list; `total`, how many there
    * are. Null `total`: not known (the person's own searches were not limited to the projects' repositories, or Others
    * searched only the most active ones). `of: "others"`: only Others left PRs out; the person's own lists are whole.
+   * `url`: the forge's own page of the search (or repository) that stopped at its ceiling; absent from an older Inbox.
+   * `partly`: the forge refused one of the person's own searches (a renamed or deleted repository): its rows are the
+   * last read, so not every PR was read (`total` null); with `of: "others"` instead, only Others' search was refused.
    */
-  capped?: { shown: number; total: number | null; of?: "others" };
+  capped?: { shown: number; total: number | null; of?: "others"; url?: string; partly?: true };
 }
 
 /** A CLI as the Inbox found it: not installed, installed and signed in to no host, or signed in to at least one. */
@@ -194,6 +201,30 @@ export interface InboxPullsAnswer {
   hidden?: InboxPullHidden[];
   /** The repositories hidden (every PR in them left out): Hidden lists them too. Absent from an older Inbox. */
   hidden_repos?: InboxRepoHidden[];
+  /**
+   * The PRs the person marked reviewed on this machine (server's inbox-pull-reviewed.ts), by key: the window's only.
+   * Absent from an older Inbox and from a linked machine's read.
+   */
+  marked_reviewed?: Record<string, InboxPullReviewedMark>;
+  /**
+   * The person's docket on this machine (server's inbox-pull-docket.ts): the PRs they put in it, by key, with when.
+   * The window's only; absent from an older Inbox and from a linked machine's read.
+   */
+  docket?: Record<string, InboxPullDocketEntry>;
+}
+
+/** A PR in the person's docket: when it was put in, ISO. */
+export interface InboxPullDocketEntry {
+  at: string;
+}
+
+/**
+ * The person's Reviewed mark on a PR (not a review on the forge, not a review thread): when, ISO, and the head commit
+ * it was made at (null when unknown). A PR whose head is another now has new commits since.
+ */
+export interface InboxPullReviewedMark {
+  at: string;
+  sha: string | null;
 }
 
 /** A PR the person hid from their lists: nothing is done on the forge. `at`: when, ISO. */
@@ -310,6 +341,9 @@ export interface InboxPullDiffAnswer {
   head_sha?: string | null;
   /** The PR's own description as Markdown (a stack's whole diff too: this layer's): null when it has none or the forge did not say. */
   description?: string | null;
+  /** The PR's state as the forge said at this read: one merged or closed elsewhere shows so on its open page. Absent: not read. */
+  state?: InboxPullState;
+  merged_at?: string | null;
 }
 
 /**
@@ -334,6 +368,12 @@ export interface InboxFileContents {
 export const INBOX_PULLS_SEARCH_MAX = 50;
 /** Merged PRs are asked back this many days (to put a stack's merged layers under it). */
 export const INBOX_PULLS_MERGED_DAYS = 14;
+
+/**
+ * A reopen (the board's Close, then Undo) is taken only for a PR this Inbox closed this recently. The server refuses
+ * one past it; the board's Undo line goes when it ends.
+ */
+export const INBOX_PULL_REOPEN_WINDOW_MS = 5 * 60_000;
 
 /** `#412` on GitHub, `!61` on GitLab. */
 export function inboxPullLabel(pull: Pick<InboxPull, "platform" | "number">): string {
@@ -440,14 +480,18 @@ export function inboxPullStacks(pulls: readonly InboxPull[]): InboxPullStack[] {
   // branch, into a release branch): the one into the repository's trunk (its default branch when the forge said,
   // else main or master), then into another long-lived branch, then the lowest number, whatever the order.
   const rank = (pull: InboxPull) => ((pull.default_branch ? pull.base === pull.default_branch : TRUNK.test(pull.base)) ? 0 : LONG_LIVED.test(pull.base) ? 1 : 2);
+  // A PR from the default branch (a bot's back-merge `release → testing-env`) is never a layer: the default branch is
+  // a stack's base, so the PRs into it are not stacked on that PR, and that PR sits on no other.
+  const fromDefault = (pull: InboxPull) => ownHead(pull) && (pull.default_branch ? pull.head === pull.default_branch : TRUNK.test(pull.head));
   for (const pull of open) {
-    if (!ownHead(pull)) continue;
+    if (!ownHead(pull) || fromDefault(pull)) continue;
     const at = `${repoKey(pull)}\u0000${pull.head}`;
     const was = headOf.get(at);
     if (!was || rank(pull) < rank(was) || (rank(pull) === rank(was) && pull.number < was.number)) headOf.set(at, pull);
   }
   /** The open PR a PR sits on, through the merged layers between (a layer merged into an open PR's branch). */
   const parentOf = (pull: InboxPull): { parent: InboxPull; via: InboxPull[] } | null => {
+    if (fromDefault(pull)) return null;
     const via: InboxPull[] = [];
     let base = pull.base;
     for (let i = 0; i <= MERGED_STACK_LOOKBACK; i++) {
@@ -601,7 +645,7 @@ export function inboxPullMove(pull: InboxPull, linked: boolean): { move: InboxPu
   if (pull.review === "changes_requested") return { move: "on_you", reason: "changes" };
   if (pull.checks === "failure") return { move: "on_you", reason: "failing" };
   if (pull.conflicts === true) return { move: "on_you", reason: "conflicts" };
-  if (pull.review === "approved") return pull.checks === "pending" ? { move: "waiting", reason: "approved_running" } : { move: "ready", reason: "approved" };
+  if (pull.review === "approved") return pull.checks === "pending" ? { move: "waiting", reason: "approved_running" } : { move: inboxPullChecksKnown(pull) ? "ready" : "waiting", reason: "approved" };
   if (linked) return pull.checks === "pending" ? { move: "waiting", reason: "running" } : { move: "on_you", reason: "agent_ready" };
   return { move: "waiting", reason: "review" };
 }
@@ -670,17 +714,31 @@ export function inboxPullRefOfUrl(url: string): { key: string; platform: InboxPu
   return { key, platform, host, repo, number };
 }
 
-/** A pull key's parts (`host/repo#number`, GitLab's with `:pull`); null for anything else. */
+/** A pull key's parts (`host/repo#number`, GitLab's and Bitbucket Cloud's with `:pull`); null for anything else. */
 export function inboxPullRefOfKey(key: string): { key: string; platform: InboxPull["platform"]; host: string; repo: string; number: number } | null {
   const match = /^([A-Za-z0-9.-]+)\/(.+)#(\d+)(:pull)?$/.exec(key);
   if (!match || !INBOX_PULL_REPO.test(match[2]!)) return null;
-  return { key, platform: match[4] ? "gitlab" : "github", host: match[1]!.toLowerCase(), repo: match[2]!, number: Number(match[3]) };
+  const host = match[1]!.toLowerCase();
+  return { key, platform: match[4] ? (host === "bitbucket.org" ? "bitbucket" : "gitlab") : "github", host, repo: match[2]!, number: Number(match[3]) };
 }
 
 /** A pull key's web address, for reading one PR that isn't on the list. */
 export function inboxPullUrlOfKey(key: string): string | null {
   const ref = inboxPullRefOfKey(key);
-  return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : "pull"}/${ref.number}`;
+  return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : ref.platform === "bitbucket" ? "pull-requests" : "pull"}/${ref.number}`;
+}
+
+/**
+ * Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it until a read
+ * of its diff fills the size in.
+ */
+export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform" | "files">): boolean {
+  return pull.platform !== "bitbucket" || pull.files > 0;
+}
+
+/** Bitbucket's checks are not read (`checks` null means unknown there, not "none ran"): it is never "ready to land". */
+export function inboxPullChecksKnown(pull: Pick<InboxPull, "platform">): boolean {
+  return pull.platform !== "bitbucket";
 }
 
 /**
@@ -702,6 +760,8 @@ export const INBOX_PULL_ASKS: readonly InboxPullAsk[] = ["guide", "custom", "thr
 export const isInboxPullAsk = (value: unknown): value is InboxPullAsk => INBOX_PULL_ASKS.includes(value as InboxPullAsk);
 
 export const PULL_DETAILS_START = "You're being asked to help me review and understand a ";
+/** How the opening message of one review thread for several PRs begins (the window's `pullsHandoffMessage`). */
+export const PULLS_DETAILS_START = "You're being asked to help me review and discuss ";
 /** Only a Start a thread's details have this step (`pullHandoffMessage`'s `thread` kind). */
 export const PULL_THREAD_STEP = "We discuss it in this thread.";
 

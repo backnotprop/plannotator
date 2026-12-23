@@ -5,9 +5,11 @@ import { tooltipContainerOf } from '../HostTitle';
 
 /**
  * ui's cut check (a whole pixel, or the text's Range wider than its box). A
- * FileName (`.ib-fname`) counts as cut when its first part (`.ib-fname-h`) is.
+ * FileName (`.ib-fname`) counts as cut when its first part (`.ib-fname-h`) is; one drawn by its overlay
+ * (`data-fit`, fileNameFit.ts) when the overlay's text is not the whole name.
  */
 export function isTextCut(el: Element | null | undefined): boolean {
+  if (typeof HTMLElement !== 'undefined' && el instanceof HTMLElement && el.dataset.fit !== undefined) return el.querySelector('.ib-fname-fit')?.textContent !== el.dataset.name;
   return isTextCutIn(el, el?.classList.contains('ib-fname') ? '.ib-fname-h' : undefined);
 }
 
@@ -41,6 +43,7 @@ export function Tip({
   when,
   side = 'top',
   align,
+  sideOffset,
   wide = true,
   open,
 }: {
@@ -50,6 +53,8 @@ export function Tip({
   when?: (trigger: Element) => boolean;
   side?: 'top' | 'right' | 'bottom' | 'left';
   align?: 'start' | 'center' | 'end';
+  /** Its distance from the trigger, where the default would lay it over what is next to the trigger. */
+  sideOffset?: number;
   wide?: boolean;
   /**
    * Shown whatever the pointer does while true (the list rows' badges, while
@@ -87,6 +92,7 @@ export function Tip({
       content={content}
       side={side}
       align={align}
+      sideOffset={sideOffset}
       wide={wide}
       delayDuration={TIP_DELAY_MS}
       shouldOpen={shouldOpen}

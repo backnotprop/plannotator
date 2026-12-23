@@ -7,6 +7,7 @@ import type { TaggableModel, TaggableSession } from './api';
 import {
   TAG_READERS_GROUP,
   effectiveTagMode,
+  recipientTag,
   sendTagsByTarget,
   sentRecipientsWords,
   tagDeliveryLine,
@@ -19,6 +20,8 @@ import {
   type TagOption,
 } from './tags';
 import { tagTokenSpans } from './tagHighlight';
+import { mentionMatches, mentionToken, mentionTrigger } from '@plannotator/ui/utils/mentions';
+import { namedTagOptions } from './thread/useThreadSessions';
 
 const time = (iso: string) => iso.slice(11, 16);
 const live = (session: string, host: string, project: { id: string; name: string }, extra: Partial<TaggableSession> = {}): TaggableSession => ({
@@ -82,6 +85,19 @@ describe('the picker', () => {
     ]);
   });
 
+  test('typing the name the person gave an agent finds it, as its label does; the token stays the label', () => {
+    // The name the person gave, as the thread sets it on the options (useThreadSessions.ts `namedTagOptions`).
+    const options = namedTagOptions(tagOptions(model, 'cc-owner', billing.id, time), new Map([['pi-1', 'Rollback helper']]));
+    const people = tagPeople(options);
+    const found = (typed: string) => mentionMatches(people, mentionTrigger(`ask @${typed}`, `ask @${typed}`.length)!, new Set(), ['agent'], false).map((p) => p.id);
+    expect(found('rollback')).toEqual(['pi-1']);
+    expect(found('Pi')).toContain('pi-1');
+    // A row with no given name is not found by another row's.
+    expect(found('helper')).toEqual(['pi-1']);
+    const picked = people.find((p) => p.id === 'pi-1')!;
+    expect(mentionToken(picked)).toBe('@Pi');
+  });
+
   test('what a Send carries: the tagged sessions with their labels, never the owner, each once', () => {
     const options = tagOptions(model, 'cc-owner', billing.id, time);
     expect(tagsToSend(['pi-1', 'cc-owner', 'pi-1', 'codex-1', 'gone'], options, 'cc-owner')).toEqual([
@@ -110,6 +126,27 @@ describe('the picker', () => {
     expect(onlyComment.get('msg-b')).toEqual([{ host: 'pi', session: 'pi-1', label: 'Pi' }]);
     // The earlier target's owner tagged in a comment is tagged on the last reply; the last reply's owner never is.
     expect(sendTagsByTarget(targets, ['cc-owner'], new Map([['msg-a', ['cc-two']]]), options).get('msg-b')!.map((t) => t.session)).toEqual(['cc-two']);
+    // A coordinator's chat (no options: the pane's tagSeam): a tag in a comment or the words goes to no one.
+    const toNoOne = sendTagsByTarget(targets, ['pi-1'], new Map([['msg-a', ['codex-1']], ['msg-b', ['cc-two']]]), null);
+    expect([...toNoOne]).toEqual([['msg-a', []], ['msg-b', []]]);
+  });
+
+  test("the last reply's own agent, picked in the words or in a comment: named apart from the tags that wake", () => {
+    const options = tagOptions(model, 'cc-owner', billing.id, time);
+    const targets = [
+      { id: 'msg-a', owner: 'cc-two' },
+      { id: 'msg-b', owner: 'cc-owner' },
+    ];
+    const own = { recipient_tag: { host: 'claude-code', session: 'cc-owner', label: options.find((o) => o.id === 'cc-owner')!.label } };
+    expect(recipientTag(targets, ['pi-1', 'cc-owner'], new Map(), options)).toEqual(own);
+    expect(recipientTag(targets, [], new Map([['msg-a', ['cc-owner']]]), options)).toEqual(own);
+    expect(recipientTag(targets, ['pi-1'], new Map([['msg-a', ['cc-two']]]), options)).toEqual({});
+    expect(recipientTag(targets, ['cc-owner'], new Map(), null)).toEqual({});
+    // A long name is cut in the words: the label is what stands there, not the whole title.
+    const long = tagOptions({ ...model, sessions: model.sessions.map((s) => (s.session === 'cc-owner' ? { ...s, label: 'Move the billing webhooks to the new queue before Friday' } : s)) }, 'cc-owner', billing.id, time);
+    const cut = recipientTag(targets, ['cc-owner'], new Map(), long).recipient_tag!.label;
+    expect(cut).toContain('…');
+    expect(`@${cut}`).toBe(mentionToken(tagPeople(long).find((p) => p.id === 'cc-owner')!));
   });
 
   test('the heads-ups: one for a session that does not own the thread, another for one that cannot be woken', () => {
@@ -139,6 +176,7 @@ describe('a sent reply', () => {
     );
     const codex = { host: 'codex', session: 'c', wakes: false };
     expect(tagDeliveryLine(codex, 'Codex', undefined, time).text).toBe('Saved for Codex. It sees it the next time it reads this thread.');
+    expect(tagDeliveryLine({ ...codex, ended: true }, 'Codex', undefined, time).text).toBe("Codex was not woken. That session has ended; it gets this only if it's resumed.");
     expect(tagDeliveryLine({ ...codex, read_at: '2026-10-19T19:30:00.000Z' }, 'Codex', undefined, time).text).toBe('Codex read this thread, 19:30');
     // A woken Codex tag whose `codex queue` ran out of time may not have gone: saved, not queued.
     const woken = { host: 'codex', session: 'c', wakes: true };
@@ -168,6 +206,18 @@ describe('a sent reply', () => {
     const text = 'Ok. @Claude Code (another session) re-run it. @Pi raise it; @Pilot no; a@Pi no; (@Pi) yes.';
     const spans = tagTokenSpans(text, ['Pi', 'Claude Code', 'Claude Code (another session)']).map((s) => text.slice(s.start, s.end));
     expect(spans).toEqual(['@Claude Code (another session)', '@Pi', '@Pi']);
+  });
+
+  test('a painted token compares names in NFC: a decomposed accent is the stored name, and a mark never ends a shorter one', () => {
+    const text = 'Ask @René and @Zoë, not @Renée.';
+    const found = tagTokenSpans(text, ['René', 'Zoë', 'Rene']);
+    // Offsets are into the words as written; the label is the one the tag carries.
+    expect(found.map((s) => [text.slice(s.start, s.end), s.label])).toEqual([
+      ['@René', 'René'],
+      ['@Zoë', 'Zoë'],
+    ]);
+    // "Rene" alone is never painted inside "Rene" + a combining accent.
+    expect(tagTokenSpans('hi @René', ['Rene'])).toEqual([]);
   });
 });
 

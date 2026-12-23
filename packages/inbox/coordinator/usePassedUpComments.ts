@@ -1,0 +1,127 @@
+/**
+ * A passed-up question's comments on its card: the asking thread's own (data/queries/files.ts), drawn on the question's
+ * words and counted at its Send, as the thread's pane does for a message (components/Thread.tsx).
+ */
+import { useMemo, useState, type RefObject } from 'react';
+import { AnnotationType, type Annotation } from '@plannotator/ui/types';
+import type { InboxAnnotationRecord, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import { InboxApiError, inboxApi } from '../api';
+import { annotationOf, questionOfComment } from '../attachments';
+import type { AnnotationsListProps, CommentEdit, CommentsListAt } from '../components/AnnotationsChip';
+import { useHeldWrite } from '../components/heldWrite';
+import { useThreadAttachments } from '../data/queries/files';
+import { farMachine } from '../decisions/farThread';
+import { agentName, whenTime } from '../format';
+import { linkedMachineFacts, machineOf } from '../inboxUrl';
+import type { MessageBodyProps } from '../parts/MessageBody/types';
+import { commentsWithQuestion } from './passedUpComments';
+import { choiceSetOfPicture } from '../optionSets';
+
+const NONE: readonly InboxAnnotationRecord[] = [];
+
+export interface PassedUpComments {
+  /** The thread's waiting comments, whichever message they are on. */
+  records: readonly InboxAnnotationRecord[];
+  /** The question's words take comments, and show those made. */
+  body: NonNullable<MessageBodyProps['comments']>;
+  /** "N comments" beside Send: those that go with it, and their list. */
+  chip: AnnotationsListProps & { list: CommentsListAt | null; onList: (next: CommentsListAt | null) => void };
+  /** Why a comment was not saved, changed or removed, or that it waits for a linked computer. */
+  line: string | null;
+}
+
+export function usePassedUpComments({ thread, message, q, card, openFile }: {
+  thread: InboxThread;
+  message: InboxMessageWire;
+  q: InboxQuestion;
+  card: RefObject<HTMLElement | null>;
+  openFile?: (file: { id: string; name: string }, focus: string | null, set: string | null) => void;
+}): PassedUpComments {
+  // Read again when the thread is: a Send from its pane or another device took some.
+  const { model, saveRecord, removeComment } = useThreadAttachments(thread.thread_id, thread, 0);
+  const records = model?.annotations ?? NONE;
+  const files = useMemo(() => [...(model?.attachments ?? []), ...(model?.inline_images ?? [])], [model]);
+  const going = useMemo(() => commentsWithQuestion(records, thread, message.id, q.key), [records, thread, message.id, q.key]);
+  const onWords = useMemo(
+    () => records.filter((record) => record.message && record.message_id === message.id && questionOfComment(annotationOf(record), message.body)?.question.key === q.key).map(annotationOf),
+    [records, message.id, message.body, q.key],
+  );
+  const [line, setLine] = useState<string | null>(null);
+  const home = machineOf(thread.thread_id);
+  const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: thread.thread_id, shown: [] });
+  const [list, setList] = useState<CommentsListAt | null>(null);
+  const [editing, setEditing] = useState<CommentEdit | null>(null);
+  const [revealed, setRevealed] = useState<string | null>(null);
+
+  const save = async (annotation: Annotation): Promise<boolean> => {
+    try {
+      saveRecord((await inboxApi.saveMessageAnnotation(message.id, annotation)).annotation);
+      setLine(null);
+      return true;
+    } catch (cause) {
+      if (annotation.diagramAnchor?.family === 'plannotator-diagram') throw cause; // Its editor keeps the words and explains the refusal.
+      const far = home ? linkedMachineFacts(home) : null;
+      if (far && annotation.type === AnnotationType.DELETION && cause instanceof InboxApiError && cause.status === 422) setLine(`${far.name} needs an update to delete words`);
+      else held.say(cause, 'The comment was not saved.');
+      return false;
+    }
+  };
+  const edit = async (record: InboxAnnotationRecord, text: string) => {
+    try {
+      const next = { ...annotationOf(record), text };
+      const saved = record.message
+        ? await inboxApi.saveMessageAnnotation(record.message_id, next)
+        : record.live
+          ? await inboxApi.saveLiveAnnotation(thread.thread_id, record.live.site_id, next)
+          : await inboxApi.saveAnnotation(record.attachment_id, record.version, next);
+      saveRecord(saved.annotation);
+      setLine(null);
+    } catch (cause) {
+      held.say(cause, 'The comment was not saved.');
+    }
+  };
+  const remove = async (id: string): Promise<boolean> => {
+    try {
+      return await removeComment(id);
+    } catch (cause) {
+      held.say(cause, 'The comment was not removed.');
+      return false;
+    }
+  };
+  const open = (record: InboxAnnotationRecord) => {
+    if (!record.message) {
+      const file = files.find((f) => f.id === record.attachment_id);
+      if (file) openFile?.(file, record.id, choiceSetOfPicture(thread.messages, file.id));
+      return;
+    }
+    const id = CSS.escape(record.id);
+    const mark = card.current?.querySelector<HTMLElement>(`[data-bind-id="${id}"], [data-highlight-id="${id}"], [data-diagram-badge="${id}"]`);
+    (mark ?? card.current)?.scrollIntoView({ block: 'center' });
+    setRevealed(record.id);
+  };
+
+  return {
+    records,
+    line,
+    body: {
+      annotations: onWords,
+      onSave: save,
+      onDelete: remove,
+      onOpen: (id) => setList((now) => (id === null ? null : { at: id, press: (now?.press ?? 0) + 1 })),
+      openId: list?.at ?? null,
+      revealed,
+    },
+    chip: {
+      records: going,
+      attachments: files,
+      onEdit: edit,
+      onRemove: async (record) => void (await remove(record.id)),
+      onOpen: open,
+      messageName: (record) => `${agentName(message.author)}'s message, ${whenTime(record.message?.at ?? message.created_at)}`,
+      editing,
+      onEditing: setEditing,
+      list,
+      onList: setList,
+    },
+  };
+}

@@ -20,14 +20,6 @@ export const annotateSidebarShortcuts = defineShortcutScope({
       displayOrder: 20,
       preventDefault: true,
     },
-    toggleAgentTui: {
-      description: 'Toggle Agent TUI sidebar',
-      bindings: ['Shift Shift'],
-      section: 'Sidebar',
-      hint: 'Available when the Agent control is shown.',
-      displayOrder: 30,
-      preventDefault: true,
-    },
   },
 });
 

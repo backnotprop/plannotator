@@ -165,6 +165,8 @@ describe("every write that changes the open thread reads it; another thread's wr
     await write(s, () => s.store.markSeen(s.open.thread_id), "thread");
     expect((await write(s, () => s.store.markRead(s.open.thread_id, true), "thread")).changed).toBe(true);
     await write(s, () => s.store.markUnread(s.open.thread_id), "thread");
+    // Mark unread reopened the question Mark read set aside, and no 👍 goes while one waits: Mark read sets it aside again.
+    await write(s, () => s.store.markRead(s.open.thread_id, true), "thread");
     const latest = s.store.sendMessage({ project_id: s.web.id, author: agent("ses_open"), body: "Done.", reply_to: s.open.id }).message;
     expect((await write(s, () => s.store.ackMessage(latest.id, true), "thread")).changed).toBe(true);
   });

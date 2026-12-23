@@ -80,6 +80,15 @@ describe("Stopped:", () => {
     expect(only(["Stopped: no", "Stopped: waiting on the key"]).stopped).toBeNull();
     expect(only(["Stopped: waiting on the key", "Stopped: no"]).stopped).toBe("waiting on the key");
   });
+
+  test("a Stopped: or Holds up: line inside a code fence is code: the list reads no wait, as the card draws no row", () => {
+    const fenced = only(["```", "Stopped: worker 3 exited", "Holds up: queue", "```"]);
+    expect(fenced.stopped).toBeNull();
+    expect(fenced.holds_up).toEqual([]);
+    expect(fenced.parsed.context).toBe("```\nStopped: worker 3 exited\nHolds up: queue\n```");
+    // The first line outside the fence is the one that counts.
+    expect(only(["~~~", "Stopped: no", "~~~", "Stopped: waiting on the key"]).stopped).toBe("waiting on the key");
+  });
 });
 
 describe("Holds up:", () => {

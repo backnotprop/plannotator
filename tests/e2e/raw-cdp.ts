@@ -29,6 +29,8 @@ export interface RawPage {
   call<T = any>(method: string, params?: Record<string, unknown>): Promise<T>;
   /** Evaluate an expression in the page (promises awaited, value returned by value). Rejects after `timeoutMs`. */
   evaluate<T = any>(expression: string, timeoutMs?: number): Promise<T>;
+  /** Hear the page session's events (a screencast's frames); returns the way to stop. */
+  listen(fn: (method: string, params: any) => void): () => void;
   /** Navigate and wait for the load event. */
   goto(url: string, timeoutMs?: number): Promise<void>;
   /** Poll `expression` until it is truthy; false after `timeoutMs`. */
@@ -171,6 +173,13 @@ export async function launchRawChromium(options: { width?: number; height?: numb
   return {
     call,
     evaluate,
+    listen(fn) {
+      const heard = (m: Message) => {
+        if (m.method && m.sessionId === sessionId) fn(m.method, m.params);
+      };
+      listeners.add(heard);
+      return () => void listeners.delete(heard);
+    },
     async goto(url, timeoutMs = 60_000) {
       let off: (() => void) | undefined;
       const loaded = new Promise<void>((done) => {

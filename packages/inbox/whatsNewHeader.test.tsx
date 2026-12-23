@@ -11,6 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxUpdate } from '@plannotator/core/inbox-types';
 import type { WhatsNewModel, WhatsNewReleasesModel } from './api';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Updates.tsx draws the notes with ui's Viewer, which reads `window` at module-eval time.
@@ -135,7 +136,7 @@ test.skipIf(!hasDom)('behind: the meta names the version and the releases in bet
   expect(pageScrolled).toBe(false);
   // 600 px below the list's top, centred in its 200 px: 600 - (200 - 80) / 2.
   expect(listScrolls).toEqual([540]);
-  expect(document.activeElement).toBe(mine);
+  expectFocusOn(mine, 'your release in the panel');
   window.matchMedia = realMatch;
   // No Also box, whatever is skipped.
   expect(el.querySelector('[data-skipped-releases]')).toBeNull();
@@ -188,8 +189,8 @@ test.skipIf(!hasDom)('the bar: the way back on the left, the release on GitHub i
   expect(github.href).toBe(model().release_url);
   expect(github.target).toBe('_blank');
   expect(github.rel).toContain('noopener');
-  // The sidebar toggle stays on the page.
-  expect(bar.querySelector('[data-sidebar="trigger"]')).not.toBeNull();
+  // On a computer the sidebar toggle is the window strip's, not the bar's.
+  expect(bar.querySelector('[data-sidebar="trigger"]')).toBeNull();
   // One way back only: the old right-side "← Inbox" and the old meta line are gone.
   expect(el.querySelectorAll('[data-whats-new-back]')).toHaveLength(1);
   expect(el.querySelector('.ib-wn-head')).toBeNull();

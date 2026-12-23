@@ -716,13 +716,14 @@ export function createGuideStoreSession(options: GuideStoreSessionOptions): Guid
   let repoKeyPromise: Promise<string> | null = null;
   const resolveRepoKey = (): Promise<string> => {
     if (!repoKeyPromise) {
-      repoKeyPromise = (async () =>
-        resolveGuideRepoKey({
-          prUrl: getPRInfo()?.url,
-          gitCwd: getGitCwd(),
-          runGit,
-          fallbackDir: getFallbackDir(),
-        }))().catch(() => deriveGuideRepoKeyFallback(getFallbackDir()));
+      // The getters are read outside the fallback: an error there (a getter
+      // read before its state exists) must surface, not key the shelf by
+      // folder name. Only a failing git call falls back.
+      const prUrl = getPRInfo()?.url;
+      const gitCwd = getGitCwd();
+      const fallbackDir = getFallbackDir();
+      repoKeyPromise = resolveGuideRepoKey({ prUrl, gitCwd, runGit, fallbackDir })
+        .catch(() => deriveGuideRepoKeyFallback(fallbackDir));
     }
     return repoKeyPromise;
   };

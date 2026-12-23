@@ -21,6 +21,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardWire, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { BoardPageProps } from './board/BoardPage';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
@@ -159,7 +160,6 @@ function draw(over: Partial<BoardPageProps> = {}, cards: InboxCardWire[] = CARDS
     onChanged: () => {},
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     project: null,
     onProject: (next) => {
       picks.push(next);
@@ -233,7 +233,7 @@ test.if(hasDom)('a Board whose cards are all in one project: the filter offers i
   expect($('[data-board-filter-token]')).toBeNull();
   expect($('.ib-bfbar')).toBeNull();
   expect(shownCards()).toEqual(['web_backlog', 'web_design', 'web_look']);
-  expect($$('[data-card-project]')).toEqual([]);
+  expect($$('[data-card-project]')).toHaveLength(0);
   await press($('[data-board-filter-button]')!);
   expect(rows('data-board-project-option')).toEqual([]);
   expect(rows('data-board-initiative-option').map((r) => r.name)).toEqual(['All tags', 'Shape', 'Memory', 'No tag']);
@@ -251,7 +251,7 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   expect($('.ib-bcard[data-card-id="api_build"] .ib-bc-head .ib-bc-meta')).not.toBeNull();
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).toBeNull();
   // The title stays first in the card's name (it is the button's visible words), the project right after it.
-  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. api. In progress');
+  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. api. No agent. In progress');
 
   // Done lists every project too: its cards name theirs.
   drawn.rerender({ view: 'done' });
@@ -262,9 +262,9 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   // One project picked: no names, and the card is the title row it always was.
   drawn.rerender({ view: 'lanes', project: API });
   await settle();
-  expect($$('[data-card-project]')).toEqual([]);
+  expect($$('[data-card-project]')).toHaveLength(0);
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).not.toBeNull();
-  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. In progress');
+  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. No agent. In progress');
 });
 
 test.if(hasDom)('All projects shows every card; picking a project narrows the lanes, the counts and the links', async () => {
@@ -380,7 +380,7 @@ test.if(hasDom)('New card on a Board filtered to an initiative starts in it, and
 test.if(hasDom)('the opened card sets its initiative, and takes it out', async () => {
   scriptFetch();
   const changed: (InboxCardWire | undefined)[] = [];
-  draw({ openCard: 'web_look', onChanged: (card) => changed.push(card) });
+  draw({ openCard: 'web_look', onChanged: (card) => void (!card || 'id' in card ? changed.push(card) : changed.push(...card)) });
   await settle();
   const trigger = $('[data-card-panel="web_look"] [data-card-initiative]')!;
   expect(trigger.getAttribute('data-card-initiative')).toBe('none');
@@ -625,7 +625,7 @@ test.if(hasDom)('the dialog: a refused Undo stops offering it, the others still 
   expect(error()).toBe('There is already a tag named Memory.');
   expect(dialog.querySelector('.ib-toast')).toBeNull();
   expect(changed).toBeGreaterThan(before);
-  expect(document.activeElement).toBe(dialog.querySelector('[data-initiative-new-name]'));
+  expectFocusOn(dialog.querySelector('[data-initiative-new-name]'), 'the name field');
 
   // Refused first, with another waiting behind it: that one is still restored.
   await del(MEMORY);
@@ -768,7 +768,7 @@ test.if(hasDom)('Done and Cancelled list only the filtered project', async () =>
   drawn.rerender({ view: 'cancelled', project: API });
   await settle();
   expect(shownCards()).toEqual([]);
-  expect($$('[data-dropped-row]')).toEqual([]);
+  expect($$('[data-dropped-row]')).toHaveLength(0);
   // The empty line is the filtered one: it names the project.
   expect($('.ib-blist .ib-lane-empty')!.textContent).toContain('api');
 });

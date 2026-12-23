@@ -14,7 +14,7 @@ import { agentAsListed, agentIsNamed, withGivenNames } from '../agentsList';
 import { labelOf, sessionLabelsNow, setSessionLabels } from '../sessionLabels';
 import { withGivenSessionNames } from '../compose/useComposeSessions';
 import { machinesModel } from '../machines';
-import { threadSessions } from './model';
+import { agentRowName, threadSessions } from './model';
 
 afterEach(() => {
   setAgentNames(new Map());
@@ -61,6 +61,24 @@ test('the agents’ list: the same order over its rows, the agent as read kept, 
   const later = groups(agent('ses_a', { label: 'Ship the retry fix' }), agent('ses_b', { label: 'Docs pass' }));
   expect(withGivenNames(later, names)![0]!.agents[0]!.label).toBe('Retry worker');
   expect(withGivenNames(later, new Map())![0]!.agents[0]!.label).toBe('Ship the retry fix');
+});
+
+test('two Antigravity sessions: each by its conversation’s title (given over generated), a Rename… over both', () => {
+  const read = groups(
+    agent('6640fa39-c263-49df-b314-312ed85b242f', { host: 'antigravity', label: 'Add jitter to fern-api retries', title: 'Retry Jitter' }),
+    agent('2cb0b3d5-163d-4a94-a19b-5b564a906739', { host: 'antigravity', title: 'Write retry docs' }),
+  );
+  const shown = (names: Map<string, string>) => withGivenNames(read, names)![0]!.agents.map((a) => [agentRowName(a, 'thread'), agentRowName(a, 'list')]);
+  expect(shown(new Map())).toEqual([
+    ['Add jitter to fern-api retries', 'Add jitter to fern-api retries'],
+    ['Write retry docs', 'Write retry docs'],
+  ]);
+  expect(shown(new Map([['2cb0b3d5-163d-4a94-a19b-5b564a906739', 'Docs pass']]))).toEqual([
+    ['Add jitter to fern-api retries', 'Add jitter to fern-api retries'],
+    ['Docs pass', 'Docs pass'],
+  ]);
+  // A session with no title of its own yet keeps its agent's name inside a thread.
+  expect(agentRowName(agent('ses_x', { host: 'antigravity' }), 'thread')).toBe('Antigravity');
 });
 
 test('a continued session is named by its old session’s name at once; a launch by its launch id', () => {

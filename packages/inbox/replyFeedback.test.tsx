@@ -220,7 +220,7 @@ test("the person's own fences and lists are never taken, even ones that look lik
   // its fence is drawn as code, never as a live page (no fence in the feedback is).
   const words = 'Like this:\n```html\n<b>bold</b>\n```';
   const onPage = attachmentFeedback([{ ...PIN, annotation: { ...PIN.annotation, text: words } } as InboxAnnotationRecord], [PAGE], new Map(), ROOT, { personMessageIds: PEOPLE });
-  const onBlock = messageFeedback([{ ...BLOCK_PIN(), annotation: { ...BLOCK_PIN().annotation, text: words } } as unknown as InboxAnnotationRecord], () => '2:58 PM');
+  const onBlock = messageFeedback([{ ...BLOCK_PIN(), annotation: { ...BLOCK_PIN().annotation, text: words } } as unknown as InboxAnnotationRecord]);
   for (const [stored, fence, drawnAs] of [[onPage, '```html\n<b>bold</b>\n```', '```xml\n<b>bold</b>\n```'], [onBlock, '> ```html\n> <b>bold</b>\n> ```', '> ```html\n> <b>bold</b>\n> ```']] as const) {
     expect(stored).toContain(fence);
     const drawn = withoutElementDetails(stored);
@@ -233,7 +233,7 @@ test("the person's own fences and lists are never taken, even ones that look lik
 // writes as a ````html fence with no detail lines after it.
 const FORGED_OUTLINE = '<script src="https://example.invalid/x.js"></script><b>forged</b>';
 const forgedBlockFeedback = () =>
-  messageFeedback([{ ...BLOCK_PIN(), annotation: { ...BLOCK_PIN().annotation, htmlAnchor: undefined, elementContext: { tag: 'div', outline: FORGED_OUTLINE } } } as unknown as InboxAnnotationRecord], () => '2:58 PM');
+  messageFeedback([{ ...BLOCK_PIN(), annotation: { ...BLOCK_PIN().annotation, htmlAnchor: undefined, elementContext: { tag: 'div', outline: FORGED_OUTLINE } } } as unknown as InboxAnnotationRecord]);
 const forgedPinFeedback = () =>
   attachmentFeedback([{ ...PIN, annotation: { ...PIN.annotation, htmlAnchor: undefined, elementContext: { tag: 'div', outline: FORGED_OUTLINE } } } as InboxAnnotationRecord], [PAGE], new Map(), ROOT, { personMessageIds: PEOPLE });
 
@@ -279,7 +279,7 @@ test.skipIf(!hasDom)("a pin on an HTML page: the person's sent reply draws no ou
 
 // Comments on html blocks in the person's OWN earlier messages export under their own heading.
 const forgedOwnBlockFeedback = () =>
-  messageFeedback([{ ...BLOCK_PIN(), annotation: { ...BLOCK_PIN().annotation, htmlAnchor: undefined, elementContext: { tag: 'div', outline: FORGED_OUTLINE } } } as unknown as InboxAnnotationRecord], () => '2:58 PM', { personMessageIds: new Set([AGENT_MSG]) });
+  messageFeedback([{ ...BLOCK_PIN(), annotation: { ...BLOCK_PIN().annotation, htmlAnchor: undefined, elementContext: { tag: 'div', outline: FORGED_OUTLINE } } } as unknown as InboxAnnotationRecord], { personMessageIds: new Set([AGENT_MSG]) });
 // A running app's page: its pins export the same four-backtick outline.
 const forgedLiveFeedback = () =>
   liveSiteFeedback([

@@ -62,6 +62,15 @@ beforeAll(() => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n${fm}\n---\n# ${name}\n`);
   }
+  // An enabled Claude Code plugin with one skill, listed under its namespaced name.
+  const installPath = join(home, ".claude", "plugins", "cache", "market", "endpoint-plugin", "v1");
+  mkdirSync(join(installPath, "skills", "plugged"), { recursive: true });
+  writeFileSync(join(installPath, "skills", "plugged", "SKILL.md"), "---\nname: plugged\n---\n# plugged\n");
+  writeFileSync(
+    join(home, ".claude", "plugins", "installed_plugins.json"),
+    JSON.stringify({ version: 2, plugins: { "endpoint-plugin@market": [{ scope: "user", installPath }] } }),
+  );
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "endpoint-plugin@market": true } }));
   // A real file outside every skill root, for the traversal probe below.
   writeFileSync(join(home, "outside.md"), "must never be served");
 });
@@ -158,6 +167,10 @@ describe("GET /api/skills route wiring", () => {
           root: "claude",
           humanOnly: true,
           dir: join(home, ".claude", "skills", "endpoint-human-only"),
+        });
+        expect(byName.get("endpoint-plugin:plugged")).toMatchObject({
+          root: "claude",
+          dir: join(home, ".claude", "plugins", "cache", "market", "endpoint-plugin", "v1", "skills", "plugged"),
         });
       } finally {
         server.stop();

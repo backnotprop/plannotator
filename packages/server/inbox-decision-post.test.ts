@@ -21,6 +21,8 @@ import type { CommandResult } from "@plannotator/shared/pr-types";
 import { createFakePRRuntime, type FakePRCommand } from "../../tests/helpers/fake-pr-runtime";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { postThreadDecisions } from "./inbox-decision-post";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -403,7 +405,7 @@ test("the route posts where the setting says (the description until changed); th
     servers.push(server);
     const base = `http://127.0.0.1:${server.port}/api/inbox`;
     const send = (path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
-      fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ ...body, serverSession: server.serverSession }) });
+      fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", "sec-fetch-site": "same-origin", ...headers }, body: JSON.stringify({ ...body, serverSession: server.serverSession }) });
     expect(await (await fetch(`${base}/settings/decisions-post`)).json()).toMatchObject({ post_to: "description" });
     const first = await send(`/threads/${world.thread}/decisions/post`, { pull: "acme/notes#12", tz: "UTC" });
     expect(await first.json()).toMatchObject({ ok: true, action: "created", destination: "description", ref: "acme/notes#12" });

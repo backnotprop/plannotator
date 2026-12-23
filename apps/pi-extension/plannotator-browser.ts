@@ -25,10 +25,20 @@ import {
 	unstageFile,
 } from "./server.ts";
 import { BROWSER_SESSION_STOPPED } from "./browser-session-error.ts";
+import { hasCurrentPiSession, isCtxAlive } from "./current-pi-session.ts";
 import type { SessionBridge } from "./generated/ai/session-bridge.ts";
 import type { HostControl } from "./generated/host-control.ts";
 import type { AnnotateBundleFile } from "./generated/annotate-bundle.ts";
 import { openBrowser, isRemoteSession } from "./server/network.ts";
+import {
+	dismissPresentation,
+	presentUrl,
+	presenterDebug,
+	trackPresentation,
+	type PresentationKind,
+	type PresentUrlResult,
+} from "./generated/presenter.ts";
+import { resolveBrowserIntent } from "./generated/browser-intent.ts";
 import { detectProjectName } from "./server/project.ts";
 import { parsePRUrl, checkPRAuth, fetchPR } from "./server/pr.ts";
 import { reviewRuntimeWithEnv } from "./server/vcs.ts";
@@ -45,7 +55,7 @@ import {
 } from "./generated/pr-provider.ts";
 import { parseRemoteUrl } from "./generated/repo.ts";
 import { fetchRef, createWorktree, removeWorktree, ensureObjectAvailable } from "./generated/worktree.ts";
-import { loadConfig, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled } from "./generated/config.ts";
+import { loadConfig, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "./generated/config.ts";
 import {
 	WorkspaceReviewSession,
 	type WorkspaceDiffType,
@@ -114,7 +124,10 @@ export type AnnotateDecision = {
 	selectedMessageId?: string;
 	feedbackScope?: "message" | "messages";
 	nothingToSend?: boolean;
-} & AgentClosedFields;
+} & Omit<AgentClosedFields, "closedBy"> & {
+	/** "agent" as above; "tab": a gated session whose tab closed with no decision (client lease expired, draft kept). */
+	closedBy?: "agent" | "tab";
+};
 
 type CodeReviewOptions = {
 	/** "Ask this session": the bridge to the Pi session that opened this review. */
@@ -148,6 +161,8 @@ type CodeReviewOptions = {
 	 * `config.gitRemoteCheck`.
 	 */
 	gitRemoteCheck?: boolean;
+	/** `--guide <id>`: the page opens on that saved guide (checked by the server at start). */
+	guide?: string;
 	/** The caller shows the URL in its own in-turn message (`sessionOpenedMessage`). */
 	announcedInTurn?: boolean;
 };
@@ -274,7 +289,33 @@ export async function startServerWithSelfPreemption<T>(
  * only speaks up when the launch failed. The archive and the event API have
  * no in-turn message, so they get the URL here.
  */
-async function openBrowserForServer(serverUrl: string, ctx: ExtensionContext, announcedInTurn = false): Promise<void> {
+async function openBrowserForServer(
+	serverUrl: string,
+	ctx: ExtensionContext,
+	announcedInTurn = false,
+	presentation: { kind?: PresentationKind; isStopped?: () => boolean } = {},
+): Promise<void> {
+	// An external presenter (a terminal host's browser pane, generated/presenter.ts)
+	// goes first when one is configured; the session's stop dismisses it. One
+	// that fails or times out falls back to the browser below, quietly.
+	// PLANNOTATOR_BROWSER=none opens nothing, the presenter included.
+	const presented: PresentUrlResult = resolveBrowserIntent(process.env).kind === "none"
+		? { attempted: false, opened: false }
+		: await presentUrl(serverUrl, presentation.kind ?? "plan");
+	if (presented.opened) {
+		if (presentation.isStopped?.()) {
+			// The session stopped while the presenter was opening: close it now.
+			void presented.presentation.dismiss();
+			return;
+		}
+		trackPresentation(serverUrl, presented.presentation);
+		if (!announcedInTurn) ctx.ui.notify(`Plannotator session ready: ${serverUrl}`, "info");
+		return;
+	}
+	if (presented.attempted) {
+		presenterDebug(`External presenter failed; opening the default browser: ${presented.error}`);
+	}
+
 	const browserResult = await openBrowser(serverUrl);
 	// PLANNOTATOR_BROWSER=none is a choice, not a failure: the in-turn message
 	// already said so, and a caller without one says it here.
@@ -318,10 +359,14 @@ async function openBrowserAndWait<T>(
 	// The archive path never goes through startBrowserDecisionSession, so track
 	// its stop here for the session's lifetime: an abandoned archive tab would
 	// otherwise hold its fixed port beyond self-preemption's reach (#1159).
-	const unregister = registerSessionStop(server.stop);
+	const stop = () => {
+		server.stop();
+		void dismissPresentation(server.url);
+	};
+	const unregister = registerSessionStop(stop);
 	try {
-		await openBrowserForServer(server.url, ctx);
-		return await waitForDecisionWithCleanup(server, waitForResult);
+		await openBrowserForServer(server.url, ctx, false, { kind: "archive" });
+		return await waitForDecisionWithCleanup({ url: server.url, stop }, waitForResult);
 	} finally {
 		unregister();
 	}
@@ -345,7 +390,7 @@ export function startBrowserDecisionSession<T>(
 	ctx: ExtensionContext,
 	waitForResult: () => Promise<T>,
 	signal?: AbortSignal,
-	options: { announcedInTurn?: boolean } = {},
+	options: { announcedInTurn?: boolean; kind?: PresentationKind } = {},
 ): BrowserDecisionSession<T> {
 	let stopped = false;
 	let stopReject: ((err: Error) => void) | undefined;
@@ -356,6 +401,8 @@ export function startBrowserDecisionSession<T>(
 		unregister();
 		signal?.removeEventListener("abort", stop);
 		server.stop();
+		// The external presentation (if any) closes with its session.
+		void dismissPresentation(server.url);
 		stopReject?.(createStoppedError());
 		stopReject = undefined;
 	};
@@ -369,9 +416,12 @@ export function startBrowserDecisionSession<T>(
 		// Nothing may escape: an unhandled rejection here (a launcher that failed,
 		// or a `ctx` invalidated by a session replacement while the browser was
 		// opening) is an uncaught error that kills the whole pi process.
-		void openBrowserForServer(server.url, ctx, options.announcedInTurn === true).catch((err: unknown) => {
+		void openBrowserForServer(server.url, ctx, options.announcedInTurn === true, {
+			kind: options.kind,
+			isStopped: () => stopped,
+		}).catch((err: unknown) => {
 			console.error(
-				`Plannotator: could not announce the browser URL ${server.url}: ${err instanceof Error ? err.message : String(err)}`,
+				`Plannotator: could not announce the browser URL ${server.url} (${err instanceof Error ? err.message : String(err)})`,
 			);
 		});
 	}
@@ -420,10 +470,12 @@ export async function startPlanReviewBrowserSession(
 		htmlContent: planHtmlContent,
 		origin: "pi",
 		sharingEnabled: resolveSharingEnabled(loadConfig()),
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 		sessionBridge: options.sessionBridge,
 		planRevisions: options.planRevisions,
+		// The session's folder, not the one Pi was started in (#2438).
+		agentCwd: ctx.cwd,
 		// Pi delivers an approval's notes (deliverPlanDecision's approved-with-
 		// notes prompt; the event API's review result carries `feedback`).
 		approvalNotesSupported: true,
@@ -832,9 +884,16 @@ async function createCodeReviewBrowserSession(
 
 	const server = await startServerWithSelfPreemption(() => startReviewServer({
 		sessionBridge: options.sessionBridge,
+		// The decision goes to the session that opened the review, or to the
+		// one Pi switched to since (index.ts). With neither (the moment between
+		// two sessions) Send is refused as "away" and the draft kept; sending
+		// again a moment later works. The server lives in Pi's process, so it
+		// never outlives Pi itself.
+		agentPresence: () => (isCtxAlive(ctx) || hasCurrentPiSession() ? "here" : "away"),
 		liveReviewAgent: piLiveReviewAgent(ctx),
 		rawPatch,
 		gitRef,
+		patchCwd: options.patchFile !== undefined ? options.cwd ?? ctx.cwd : undefined,
 		error: diffError,
 		origin: "pi",
 		project: detectProjectName(options.includeReviewDirectory ? gitCtx?.cwd ?? workspace?.root ?? options.cwd : options.cwd),
@@ -860,13 +919,16 @@ async function createCodeReviewBrowserSession(
 		// approved prompt, so the advert is unconditional — same shape as the
 		// annotate session's advert below (spec §6.4).
 		approvalNotesSupported: true,
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 		onCleanup: worktreeCleanup,
+		guide: options.guide,
 	}));
 
-	return startBrowserDecisionSession(server, ctx, server.waitForDecision, undefined, {
+	// The browser and the agent get the reader's URL (`?guide=` when asked).
+	return startBrowserDecisionSession({ url: server.readerUrl, stop: server.stop, hostControl: server.hostControl }, ctx, server.waitForDecision, undefined, {
 		announcedInTurn: options.announcedInTurn,
+		kind: "review",
 	});
 }
 
@@ -981,8 +1043,8 @@ export async function startMarkdownAnnotationSession(
 		convertHtml,
 		htmlContent: planHtmlContent,
 		sharingEnabled: resolveSharingEnabled(loadConfig()),
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 		agentCwd: ctx.cwd,
 		project: detectProjectName(),
 	}));
@@ -991,7 +1053,7 @@ export async function startMarkdownAnnotationSession(
 		ctx.ui.notify(`Live app: ${liveTargetUrl} (proxy port ${server.liveProxyPort})`, "info");
 	}
 
-	return startBrowserDecisionSession(server, ctx, server.waitForDecision, undefined, { announcedInTurn });
+	return startBrowserDecisionSession(server, ctx, server.waitForDecision, undefined, { announcedInTurn, kind: "annotate" });
 }
 
 export async function openLastMessageAnnotation(
@@ -1055,8 +1117,8 @@ export async function openArchiveBrowserAction(
 		mode: "archive",
 		customPlanPath,
 		sharingEnabled: resolveSharingEnabled(loadConfig()),
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 	}));
 
 	return openBrowserAndWait(server, ctx, async () => {

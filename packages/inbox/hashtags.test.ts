@@ -83,6 +83,19 @@ test('URLs hold no tag; a tag starts at a line start, after whitespace or openin
 test('the picker offers only names that make a tag', () => {
   const odd = [ini('ini_n', '123'), ini('ini_p', '!!!'), SHAPE];
   expect(filterInitiatives(odd, '').map((i) => i.name)).toEqual(['Shape']);
+  expect(inboxHashtags('#١٢٣')).toEqual([]);
+});
+
+test('combining marks in Arabic, Indic and NFD names stay attached in tags and the picker', () => {
+  const arabic = ini('ini_ar', 'مُبَادَرَة');
+  const hindi = ini('ini_hi', 'हिंदी');
+  expect(inboxInitiativeTag('مُبَادَرَة')).toBe('#مُبَادَرَة');
+  expect(inboxInitiativeTag('हिंदी')).toBe('#हिंदी');
+  expect(inboxHashtags('تابع #مُبَادَرَة و #हिंदी').map((t) => t.tag)).toEqual(['مُبَادَرَة', 'हिंदी']);
+  expect(inboxTaggedInitiative('تابع #مُبَادَرَة', [arabic])?.id).toBe('ini_ar');
+  expect(inboxTaggedInitiative('देखें #हिंदी', [hindi])?.id).toBe('ini_hi');
+  expect(findHashtagTrigger('تابع #مُبَا', 'تابع #مُبَا'.length)).toEqual({ start: 5, query: 'مُبَا' });
+  expect(filterInitiatives([arabic, hindi], 'مُبَا').map((i) => i.id)).toEqual(['ini_ar']);
 });
 
 // A reply reads its tags on the server's one thread, on every Send: a long run of letters must not stall the Inbox.

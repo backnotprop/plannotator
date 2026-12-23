@@ -33,10 +33,12 @@ import {
   DEFAULT_REVIEW_APPROVED_WITH_NOTES_PROMPT,
   DEFAULT_REVIEW_DENIED_SUFFIX,
 } from "@plannotator/shared/prompts";
+import { inboxRuleLine } from "@plannotator/shared/inbox/dont-ask";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS } from "@plannotator/shared/guide";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
-import { inboxRulesModel } from "./inbox-rules";
+import { inboxRulesModel, type InboxRulesDelivery } from "./inbox-rules";
+import { inboxWritingStyleModel, parseWritingStyle, saveWritingStyle } from "./inbox-writing-style";
 
 type Group = InboxPromptItem["group"];
 
@@ -90,6 +92,7 @@ export function inboxPromptsModel(
   config: PlannotatorConfig,
   on: Record<InboxPromptHost, boolean>,
   wakes: Record<InboxPromptHost, boolean> = { "claude-code": true, pi: true, opencode: true },
+  delivery?: Pick<InboxRulesDelivery, "notes" | "mcp">,
 ): InboxPromptsSettings {
   const inbox = record(record(config.prompts)?.inbox);
   const prompts = record(config.prompts);
@@ -129,7 +132,8 @@ export function inboxPromptsModel(
     },
     others,
     guide: { text: readGuideInstructions() || null, max: GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS },
-    rules: inboxRulesModel(config, wakes),
+    rules: inboxRulesModel(config, wakes, delivery ? { notes: delivery.notes, on, mcp: delivery.mcp } : undefined),
+    writing_style: inboxWritingStyleModel(config),
   };
 }
 
@@ -143,8 +147,8 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
     throw new InboxError("validation_error", message, { field });
   };
   const top = record(input);
-  if (!top || Object.keys(top).length === 0 || Object.keys(top).some((key) => key !== "inbox" && key !== "guide")) {
-    fail("prompts: { inbox?: { reminder?, rules?, runtimes? }, guide? }, at least one.", "prompts");
+  if (!top || Object.keys(top).length === 0 || Object.keys(top).some((key) => key !== "inbox" && key !== "guide" && key !== "writing_style")) {
+    fail("prompts: { inbox?: { reminder?, rules?, remove_rule?, restore_rule?, replace_rule?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
   }
   const text = (value: unknown, field: string, max = INBOX_REMINDER_MAX_CHARS): string | null => {
     if (value === null) return null;
@@ -157,14 +161,36 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   };
   const change: InboxPromptsChange = {};
   if ("guide" in top!) change.guide = text(top!.guide, "prompts.guide", GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS);
+  if ("writing_style" in top!) change.writing_style = parseWritingStyle(top!.writing_style);
   if (!("inbox" in top!)) return change;
   const inbox = record(top!.inbox);
-  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes")) {
-    fail("prompts.inbox: { reminder?, rules?, runtimes? }, at least one.", "prompts.inbox");
+  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule" && key !== "restore_rule" && key !== "replace_rule")) {
+    fail("prompts.inbox: { reminder?, rules?, remove_rule?, restore_rule?, replace_rule?, runtimes? }, at least one.", "prompts.inbox");
   }
   change.inbox = {};
   if ("reminder" in inbox!) change.inbox.reminder = text(inbox!.reminder, "prompts.inbox.reminder");
-  if ("rules" in inbox!) change.inbox.rules = text(inbox!.rules, "prompts.inbox.rules");
+  // The person's rules have no length cap: the reminder carries as many whole rules as fit (owner: no limits).
+  if ("rules" in inbox!) change.inbox.rules = text(inbox!.rules, "prompts.inbox.rules", Infinity);
+  if ("remove_rule" in inbox!) {
+    if (typeof inbox!.remove_rule !== "string" || inbox!.remove_rule.trim() === "") fail("prompts.inbox.remove_rule: the rule, as written.", "prompts.inbox.remove_rule");
+    change.inbox.remove_rule = inbox!.remove_rule as string;
+  }
+  if ("restore_rule" in inbox!) {
+    const saved = record(inbox!.restore_rule);
+    if (Object.keys(inbox!).length !== 1 || !saved || typeof saved.text !== "string" || !saved.text || inboxRuleLine(saved.text) !== saved.text ||
+        typeof saved.session !== "string" || !saved.session.trim() || !(saved.host === null || typeof saved.host === "string") ||
+        typeof saved.at !== "string" || !Number.isFinite(Date.parse(saved.at)) || !Array.isArray(saved.slots) ||
+        !saved.slots.length || !saved.slots.every(slot => slot === "shared" || INBOX_PROMPT_HOSTS.includes(slot))) {
+      return fail("Expected a removed agent rule.", "prompts.inbox.restore_rule");
+    }
+    change.inbox.restore_rule = { text: saved.text, session: saved.session, host: saved.host, at: saved.at, slots: saved.slots };
+  }
+  if ("replace_rule" in inbox!) {
+    const rule = record(inbox!.replace_rule);
+    const line = typeof rule?.to === "string" ? inboxRuleLine(rule.to) : "";
+    if (typeof rule?.from !== "string" || rule.from.trim() === "" || line === "") fail("prompts.inbox.replace_rule: { from: the rule, as written, to: its new words }.", "prompts.inbox.replace_rule");
+    change.inbox.replace_rule = { from: rule!.from as string, to: line };
+  }
   if ("runtimes" in inbox!) {
     const runtimes = record(inbox!.runtimes);
     if (!runtimes || Object.keys(runtimes).length === 0) fail("prompts.inbox.runtimes: { <claude-code|pi|opencode>: { reminder } }.", "prompts.inbox.runtimes");
@@ -178,7 +204,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
       }
       const own: { reminder?: string | null; rules?: string | null } = {};
       if ("reminder" in fields!) own.reminder = text(fields!.reminder, `prompts.inbox.runtimes.${host}.reminder`);
-      if ("rules" in fields!) own.rules = text(fields!.rules, `prompts.inbox.runtimes.${host}.rules`);
+      if ("rules" in fields!) own.rules = text(fields!.rules, `prompts.inbox.runtimes.${host}.rules`, Infinity);
       change.inbox.runtimes[host as InboxPromptHost] = own;
     }
   }
@@ -188,6 +214,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
 /** Write a checked change: the guide file, and config.json (`prompts.inbox` only), read back. */
 export function saveInboxPromptsChange(change: InboxPromptsChange): void {
   if ("guide" in change) writeGuideInstructions(change.guide ?? "");
+  if ("writing_style" in change) saveWritingStyle(change.writing_style ?? null);
   if (!change.inbox) return;
   const inbox: NonNullable<PromptConfig["inbox"]> & Record<string, unknown> = {};
   // `undefined` deletes the key (saveConfig's prompts merge drops it, and an emptied entry with it).

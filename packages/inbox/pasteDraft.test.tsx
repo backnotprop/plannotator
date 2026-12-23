@@ -25,10 +25,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxMessage, InboxReplyDraft, InboxUpload } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -36,7 +38,6 @@ const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./A
 const { unsentReply } = (hasDom ? await import('./unsent') : {}) as typeof import('./unsent');
 const { DRAFT_NOT_SAVED_FAILED } = (hasDom ? await import('./components/DraftLabel') : {}) as typeof import('./components/DraftLabel');
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 /** A 40 KB log: over the 32 KB line, so it becomes a tile. */
 const LOG = Array.from({ length: 800 }, (_, i) => `2026-11-01T21:10:${String(i % 60).padStart(2, '0')}Z worker retry ${i} charged`).join('\n') + '\n';
 const BEFORE = 'Here is the log from the failing run.';
@@ -332,7 +333,7 @@ test.skipIf(!hasDom)('the reply draft keeps the tile; after a reload it is back,
   act(() => (tile.querySelector('[data-pasted-put-back]') as HTMLButtonElement).click());
   await until(() => pastedTiles(el).length === 0, 'the words back');
   expect(again.value).toBe(`Hi. ${BEFORE}${LOG}${AFTER}`);
-  expect(document.activeElement).toBe(again);
+  expectFocusOn(again, 'the reply box');
   expect(again.selectionStart).toBe(`Hi. ${BEFORE}${LOG}`.length);
   // The draft holds the words alone now.
   await until(async () => {
@@ -357,9 +358,9 @@ test.skipIf(!hasDom)("another window's save brings its tile into a box with no e
   );
   expect(saved.status).toBe(200);
   await act(async () => emit('drafts', { thread_id: world.waiting }));
-  await until(() => el.querySelector('[data-draft-restore]') !== null, 'the offer');
-  act(() => (el.querySelector('[data-draft-restore]') as HTMLButtonElement).click());
+  // Nothing typed in the box yet: it takes the draft, with no Restore draft to press.
   await until(() => pastedTiles(el).length === 1 && replyText(el)?.value === BEFORE + AFTER, 'the other window\'s draft');
+  expect(el.querySelector('[data-draft-restore]')).toBeNull();
   expect(pastedTiles(el)[0]!.querySelector('.ib-pt-nm')?.textContent).toBe('From the other window');
   act(() => (pastedTiles(el)[0]!.querySelector('[data-pasted-put-back]') as HTMLButtonElement).click());
   await until(() => pastedTiles(el).length === 0, 'the words back');

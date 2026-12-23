@@ -1,41 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
-import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_ICO_BYTES, YELLOW_FAVICON_PNG_BYTES } from "../packages/core/favicon";
+import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from "../packages/core/favicon";
 
 // The server-served entry points link /favicon.ico with its sizes and no type:
-// handleFavicon() answers Glass's multi-size .ico (the tab takes its
-// hand-pixelled 16 or 32 frame, as on plannotator.ai) or the Face or P PNG,
-// from the persisted style, so the response Content-Type is the truthful
-// declaration. A type="image/x-icon" would be a lie for Face users.
+// handleFavicon() answers the one multi-size .ico (Tater sitting), and its
+// response Content-Type is the declaration.
 const SERVED_FAVICON_LINK = '<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">';
-// The portal is a static site with no Plannotator server, so its favicon really
-// is always the Glass .ico the vite plugin emits and it keeps the typed hint.
+// The portal is a static site with no Plannotator server, so its favicon is
+// the .ico the vite plugin emits and it keeps the typed hint.
 const STATIC_FAVICON_LINK =
   '<link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico">';
-// The marketing site serves the brand studio's web set as plain files, linked
-// with the studio's own head snippet (the .ico first, so non-retina tabs get
-// the hand-pixelled 16). It has no web manifest, so the manifest line is left out.
+// The marketing site shows the apps' favicon (the owner, 2026-12-21: "the Plannotator inbox favicon should be the
+// main site favicon as well (laptop dude)"). It is a static site, so the icons are plain files: the Inbox's own
+// builds byte for byte. No SVG link: there is no vector of the sprite, and a linked SVG would win over the .ico.
 const MARKETING_FAVICON_LINKS = [
   '<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">',
-  '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
   '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
 ];
-// The studio's files, byte for byte. Never redrawn, resized or re-encoded here.
-const MARKETING_ICON_SHA256: Record<string, string> = {
-  "apps/marketing/public/favicon.ico":
-    "7402e8509ac4ab49194fa387ab0722766cfab5ab94230c798facfd0e97771c59",
-  "apps/marketing/public/favicon.svg":
-    "47cb128c12a479dd1f5d13fe56be141393b04c845e5a7fd6941538a951bd9fd6",
-  "apps/marketing/public/apple-touch-icon.png":
-    "5f5d84c3c72bf0acbcc6e634e037108754794ff9f9c8e3b596d0e7b7c088f4fb",
-  // Not linked from the head. Outside sites and caches still ask for
-  // https://plannotator.ai/favicon.png, so that URL keeps answering, now with
-  // the studio's web/icon-512.png.
-  "apps/marketing/public/favicon.png":
-    "801d533f995fa75efd4d3521fabeb90e98427a444b61f125d91a471c26745333",
-};
+// The touch icon is the sprite on an opaque white ground (a phone paints a transparent one black).
+const MARKETING_TOUCH_ICON_SHA256 = "beb01b4ec30f42cf97d8417cde1561c31e2a2fc463a48154fcd484718c5cd13b";
 
 interface PngStats {
   width: number;
@@ -146,7 +132,7 @@ describe("favicon surfaces", () => {
     // Only the Inbox is installed as an app: its server answers the manifest
     // and the touch icon (packages/server/inbox-app-icons.ts).
     const inbox = (await readRepoFile("apps/inbox/index.html")).toString();
-    expect(inbox).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    expect(inbox).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">');
     expect(inbox).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png">');
 
     for (const path of [
@@ -156,6 +142,7 @@ describe("favicon surfaces", () => {
       const html = (await readRepoFile(path)).toString();
       for (const link of MARKETING_FAVICON_LINKS) expect(html).toContain(link);
       expect(html).not.toContain("/favicon.png");
+      expect(html).not.toContain("/favicon.svg");
     }
   });
 
@@ -167,53 +154,23 @@ describe("favicon surfaces", () => {
     expect(portalConfig).toContain("source: FAVICON_PNG_BYTES");
   });
 
-  test("the apps' tab icon is the same .ico plannotator.ai serves, byte for byte", async () => {
-    // The bug this pins: the apps used the 192px PWA icon, a full square the
-    // browser shrank, while plannotator.ai showed the hand-pixelled 16 and 32.
-    const marketing = await readRepoFile("apps/marketing/public/favicon.ico");
-    expect(Buffer.from(FAVICON_ICO_BYTES).equals(marketing)).toBe(true);
-    expect(createHash("sha256").update(FAVICON_ICO_BYTES).digest("hex")).toBe(
-      "7402e8509ac4ab49194fa387ab0722766cfab5ab94230c798facfd0e97771c59",
-    );
-  });
-
-  test("/favicon.png is the studio's hand-pixelled 32 build", () => {
-    expect(createHash("sha256").update(FAVICON_PNG_BYTES).digest("hex")).toBe(
-      "02dd9afe0ab91344168142cc4aa7cdac952e2f88e1cd55c089798b7f79520d2b",
-    );
+  test("/favicon.png is the one icon as a square 64 PNG, the sprite padded on a transparent ground", () => {
     const stats = inspectPng(FAVICON_PNG_BYTES);
-    expect(stats).toMatchObject({ width: 32, height: 32 });
-    // The studio's slightly rounded tile: its corners are transparent.
+    expect(stats).toMatchObject({ width: 64, height: 64 });
+    // The sprite is taller than wide: padded, never stretched, so the sides are transparent.
     expect(stats.transparentPixels).toBeGreaterThan(0);
-    expect(stats.opaquePixels).toBeGreaterThan((32 * 32) / 2);
+    expect(stats.opaquePixels).toBeGreaterThan((64 * 64) / 4);
   });
 
-  test("the Yellow and Face styles are their pinned icons", () => {
-    // The other two things /favicon.png can answer with, so they belong in this
-    // enumeration alongside the default. Yellow is the yellow glass set's
-    // pixel/fav-32.png (and its web/favicon.ico for /favicon.ico); Face is the
-    // icon PR 2975 replaced (eede4aecf^1).
-    expect(createHash("sha256").update(YELLOW_FAVICON_PNG_BYTES).digest("hex")).toBe(
-      "22f9b788ee9ce33caf76521b7c1e8962b82964805c54cbc139b072e7b2ba73db",
-    );
-    expect(inspectPng(YELLOW_FAVICON_PNG_BYTES)).toMatchObject({ width: 32, height: 32 });
-    expect(createHash("sha256").update(YELLOW_FAVICON_ICO_BYTES).digest("hex")).toBe(
-      "2c5bbca9b41885f9d07b8b17b50b65e88e236760888ede779192ccb59ff1f8e4",
-    );
-    expect(createHash("sha256").update(FACE_FAVICON_PNG_BYTES).digest("hex")).toBe(
-      "8467d50dba314f3b72ab73ba37d406baabd8d74ed72529e853613442a8c65073",
-    );
-    expect(inspectPng(FACE_FAVICON_PNG_BYTES)).toMatchObject({ width: 64, height: 64 });
-  });
+  test("the marketing site's icons are the Inbox's favicon", async () => {
+    // Not linked from the head, but outside sites and caches still ask for https://plannotator.ai/favicon.png.
+    expect((await readRepoFile("apps/marketing/public/favicon.ico")).equals(Buffer.from(FAVICON_ICO_BYTES))).toBe(true);
+    expect((await readRepoFile("apps/marketing/public/favicon.png")).equals(Buffer.from(FAVICON_PNG_BYTES))).toBe(true);
+    expect(existsSync(new URL("../apps/marketing/public/favicon.svg", import.meta.url))).toBe(false);
 
-  test("the marketing site ships the studio's web icon set unchanged", async () => {
-    for (const [path, sha256] of Object.entries(MARKETING_ICON_SHA256)) {
-      const bytes = await readRepoFile(path);
-      expect(createHash("sha256").update(bytes).digest("hex"), path).toBe(sha256);
-    }
-    const touch = inspectPng(await readRepoFile("apps/marketing/public/apple-touch-icon.png"));
-    expect(touch).toMatchObject({ width: 180, height: 180 });
-    const legacy = inspectPng(await readRepoFile("apps/marketing/public/favicon.png"));
-    expect(legacy).toMatchObject({ width: 512, height: 512 });
+    const touchBytes = await readRepoFile("apps/marketing/public/apple-touch-icon.png");
+    expect(createHash("sha256").update(touchBytes).digest("hex")).toBe(MARKETING_TOUCH_ICON_SHA256);
+    const touch = inspectPng(touchBytes);
+    expect(touch).toMatchObject({ width: 180, height: 180, transparentPixels: 0, partialAlphaPixels: 0 });
   });
 });

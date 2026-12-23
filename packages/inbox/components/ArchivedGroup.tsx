@@ -11,11 +11,13 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ARCHIVED_MOST, ARCHIVED_STEP, useArchivedPage } from '../data/queries/archived';
 import { errorText, INBOX_UNREACHABLE } from '../toastError';
-import { Icon } from '../icons';
 import { GroupBand } from './GroupBand';
 import { SwipeToUnarchive } from './SwipeToUnarchive';
+import { rowElement, useSayListRows, type ListRowsGroup } from '../listRows';
 
 const NONE: readonly InboxListRow[] = [];
+const AT = 'archived';
+const sayHeader = (): readonly ListRowsGroup[] => [{ at: AT, name: 'Archived', head: 'band', ids: [] }];
 
 /** A row inside the Archived group: the group's header says Archived, so the row's words do not say it again. */
 export const InArchivedGroup = createContext(false);
@@ -23,25 +25,6 @@ export const InArchivedGroup = createContext(false);
 /** The row as the group draws it: its time is when it was archived, and nothing about a delivery or a snooze. */
 function asArchived(row: InboxListRow): InboxListRow {
   return { ...row, last_at: row.resolved_at ?? row.last_at, delivery: null, snooze_back: null, snoozed: null };
-}
-
-/** A wide or three-line row's hover action (keyboard focus shows it too). */
-export function UnarchiveAction({ row, label, onUnarchive }: { row: InboxListRow; label: string; onUnarchive: (row: InboxListRow) => void }) {
-  return (
-    <button
-      type="button"
-      className="ib-ract"
-      data-row-unarchive=""
-      aria-label={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onUnarchive(row);
-      }}
-    >
-      <Icon name="archive" size={15} />
-      Unarchive
-    </button>
-  );
 }
 
 interface GroupProps {
@@ -58,6 +41,7 @@ export function ArchivedGroup(props: GroupProps) {
   const groupRef = useRef<HTMLDivElement>(null);
   // The row keyboard focus was last in: when it leaves the group (an Unarchive), focus goes to the row after it.
   const focusedRow = useRef<string | null>(null);
+  useSayListRows('archived', sayHeader);
   return (
     <div
       ref={groupRef}
@@ -105,6 +89,7 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
     if (dropped) setWide(true);
   }, [dropped]);
   const shown = useMemo(() => kept.slice(0, count).map(asArchived), [kept, count]);
+  useSayListRows('archivedRows', () => [{ at: AT, name: 'Archived', head: null, ids: shown.map((row) => row.thread_id) }]);
   useEffect(() => onRows?.(shown), [onRows, shown]);
   useEffect(() => () => onRows?.(NONE), [onRows]);
   const more = count < ARCHIVED_MOST && kept.length > count;
@@ -115,7 +100,7 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
     const next = focusAt.current;
     if (next === null || shown.length <= next.at) return;
     focusAt.current = null;
-    next.group.querySelectorAll<HTMLElement>('[data-thread-id]')[next.at]?.focus();
+    rowElement(next.group, shown[next.at]!.thread_id)?.focus();
   }, [shown.length]);
   // The focused row left (an Unarchive) and took focus with it: the row after it takes focus, or the header.
   const drawnIds = useRef<readonly string[]>([]);
@@ -129,7 +114,7 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
     const active = document.activeElement;
     const group = groupRef.current;
     if (!group || (active && active !== document.body && active.isConnected)) return;
-    const next = shown[at] ? [...group.querySelectorAll<HTMLElement>('[data-thread-id]')].find((el) => el.getAttribute('data-thread-id') === shown[at]!.thread_id) : undefined;
+    const next = shown[at] ? rowElement(group, shown[at].thread_id) : null;
     (next ?? group.querySelector<HTMLElement>('.ib-band'))?.focus();
   }, [shown, focusedRow, groupRef]);
   return (

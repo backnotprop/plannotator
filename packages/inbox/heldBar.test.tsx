@@ -239,15 +239,16 @@ function layOut(body: HTMLElement): { scrollTop: () => number } {
   body.getBoundingClientRect = () => ({ top: 0, bottom: 400, left: 0, right: 380, width: 380, height: 400, x: 0, y: 0, toJSON() {} }) as DOMRect;
   const rect = Element.prototype.getBoundingClientRect;
   const rects = Element.prototype.getClientRects;
+  // A row and its box (`.ib-rw`, the box the list measures it by: holdView.ts `rowBox`) are in the same place.
   Element.prototype.getBoundingClientRect = function (this: Element) {
-    const id = this.getAttribute('data-thread-id');
+    const id = this.getAttribute('data-thread-id') ?? this.getAttribute('data-row');
     if (id === null || !body.contains(this)) return rect.call(this);
     const bar = body.querySelector('[data-held-bar]');
     const y = (bar ? (bar.getAttribute('data-lines') === '2' ? 96 : 50) : 0) + Number(id.slice(1)) * 80 - top;
     return { top: y, bottom: y + 80, left: 0, right: 380, width: 380, height: 80, x: 0, y, toJSON() {} } as DOMRect;
   };
   Element.prototype.getClientRects = function (this: Element) {
-    return (this.hasAttribute('data-thread-id') ? [this.getBoundingClientRect()] : rects.call(this)) as unknown as DOMRectList;
+    return (this.hasAttribute('data-thread-id') || this.hasAttribute('data-row') ? [this.getBoundingClientRect()] : rects.call(this)) as unknown as DOMRectList;
   };
   restore.push(() => {
     Element.prototype.getBoundingClientRect = rect;
@@ -282,4 +283,17 @@ test.skipIf(!hasDom)('the bar arriving while the list is scrolled down moves no 
   act(() => draw({ sections: ROWS, here: REPLY }));
   expect(box.scrollTop()).toBe(0);
   expect(placeOf(el, 't0')).toBe(50);
+});
+
+test.skipIf(!hasDom)('the list and its column say the bar is there (the marks the window\'s sheet keys on) exactly while it is, one line or two', () => {
+  const marks = (host: HTMLElement) => ['.ib-listcol', '.ib-lbody'].map((s) => host.querySelector(s)!.getAttributeNames().filter((name) => name.startsWith('data-ib-held')).sort());
+  const none = [[], []];
+  const one = [['data-ib-held-bar'], ['data-ib-held-bar']];
+  const two = [['data-ib-held-bar', 'data-ib-held-two'], ['data-ib-held-bar']];
+  const el = render({ onShowAll: () => {} });
+  expect(marks(el)).toEqual(none);
+  for (const [props, want] of [[{ here: REPLY }, one], [{ here: MIXED }, one], [{ here: REPLY, elsewhere: AWAY }, two], [{ elsewhere: AWAY }, one], [{ here: REPLY, elsewhere: AWAY }, two], [{}, none]] as const) {
+    act(() => draw({ onShowAll: () => {}, ...props }));
+    expect(marks(el)).toEqual(want.map((names) => [...names]));
+  }
 });

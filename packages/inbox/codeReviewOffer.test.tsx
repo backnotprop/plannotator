@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const reveal = (hasDom ? await import('./reveal') : {}) as typeof import('./reveal');
@@ -92,6 +93,8 @@ interface State {
   held: boolean;
   toast: boolean;
   thread: string | null;
+  /** Code review turned on elsewhere (Settings, another window): the settings say so. */
+  onElsewhere?: boolean;
 }
 
 /** Day 0: the line has it next, the first-run screen with the tour's entry screen up. */
@@ -114,7 +117,7 @@ function Harness({ state }: { state: State }) {
     place: state.thread ?? '',
     heldBack: () => state.held,
     toast: state.toast,
-    on: codeReviewOn,
+    on: codeReviewOn || state.onElsewhere === true,
   });
   agentNoteMayGo = offer.settled;
   return (
@@ -245,6 +248,28 @@ describe.skipIf(!hasDom)("Code review's offer on day 0", () => {
     expect(agentNoteMayGo).toBe(true);
   });
 
+  test('Code review already on (Settings, another window) before its moment: never opens, no claim, and the agent note need not wait', async () => {
+    const set = mount({ ...DAY0, onElsewhere: true });
+    set({ tourScreen: false });
+    await wait(TIMES.settledMs * 4);
+    expect(claims()).toHaveLength(0);
+    expect(dialog()).toBeNull();
+    expect(agentNoteMayGo).toBe(true);
+  });
+
+  test('its lines name nothing that is gone (Shape, System), and each icon is hidden from a screen reader', async () => {
+    await opened();
+    const lines = [...dialog()!.querySelectorAll('#ib-cro-feats li')];
+    expect(lines.length).toBeGreaterThan(0);
+    expect(dialog()!.textContent).not.toMatch(/\bshape\b|\bsystem\b/i);
+    for (const line of lines) {
+      const icons = [...line.querySelectorAll('svg')];
+      expect(icons).toHaveLength(1);
+      expect(icons[0]!.getAttribute('aria-hidden')).toBe('true');
+      expect(line.textContent!.trim()).not.toBe('');
+    }
+  });
+
   test('another one-time dialog on this load (an update, the sound): blocked, no claim', async () => {
     mount({ ...DAY0, tourScreen: false, blocked: true });
     await wait(TIMES.settledMs * 4);
@@ -300,21 +325,21 @@ describe.skipIf(!hasDom)("Code review's offer on day 0", () => {
     const notNow = d.querySelector<HTMLButtonElement>('[data-code-review-offer-close]')!;
     const tab = (shiftKey = false) => act(() => void (document.activeElement ?? d).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })));
     // First focus on the dialog itself (the approved Card: its name is read, no ring, Enter turns nothing on).
-    expect(document.activeElement).toBe(d);
+    expectFocusOn(d, 'the dialog');
     // Tab goes in at the first button, Shift+Tab at the last; from the edges it wraps, never out.
     tab();
-    expect(document.activeElement).toBe(notNow);
+    expectFocusOn(notNow, 'Not now (Tab from the dialog)');
     tab(true);
-    expect(document.activeElement).toBe(on);
+    expectFocusOn(on, 'Turn on (Shift+Tab wraps)');
     tab();
-    expect(document.activeElement).toBe(notNow);
+    expectFocusOn(notNow, 'Not now (Tab wraps)');
     act(() => d.focus());
     tab(true);
-    expect(document.activeElement).toBe(on);
+    expectFocusOn(on, 'Turn on (Shift+Tab from the dialog)');
     // The art is decoration only.
     expect(d.querySelector('.ib-cro-art')!.getAttribute('aria-hidden')).toBe('true');
     act(() => notNow.click());
-    expect(document.activeElement).toBe(document.querySelector('[data-opener]'));
+    expectFocusOn(document.querySelector('[data-opener]'), 'the opener');
   });
 });
 
@@ -332,7 +357,7 @@ describe.skipIf(!hasDom)('focus on a fresh load', () => {
       await until(() => dialog() !== null);
       act(() => way(dialog()!));
       expect(dialog()).toBeNull();
-      expect(document.activeElement).toBe(document.querySelector('.ib-main h1'));
+      expectFocusOn(document.querySelector('.ib-main h1'), "the page's heading");
     });
   }
 });

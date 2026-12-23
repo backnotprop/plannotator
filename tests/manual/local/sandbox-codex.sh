@@ -52,7 +52,7 @@ cd "$PROJECT_ROOT"
 bun scripts/require-bun.ts || exit 1
 bun run build:hook > /dev/null 2>&1
 bun run build:review > /dev/null 2>&1
-bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig --outfile ~/.local/bin/plannotator 2>&1
+bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --outfile ~/.local/bin/plannotator 2>&1
 echo "Binary compiled to ~/.local/bin/plannotator"
 echo ""
 

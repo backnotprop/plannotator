@@ -232,6 +232,24 @@ describe('useAnnotationHighlighter: a selection with nothing to quote (#881)', (
     expect(container.querySelectorAll('mark').length).toBe(0);
   });
 
+  test.skipIf(!hasDom)('a triple-click on the last block highlights it when an empty element follows the document', async () => {
+    // Chromium's triple-click on the LAST block ends at offset 0 of the element
+    // after the document. The Inbox puts an empty layer there after every
+    // message, and that end could not be serialized, so the guard dropped the
+    // selection and a triple-click selected nothing.
+    const { container, uncaught, hook } = await mount('selection');
+    const { second } = paragraphs(container);
+    const empty = document.createElement('div');
+    container.parentElement!.appendChild(empty);
+
+    select(second.firstChild!, 0, empty, 0);
+    await pointerEnd(container);
+
+    expect(uncaught).toEqual([]);
+    expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent).join('')).toBe(SECOND);
+    expect(hook.current!.toolbarState).not.toBeNull();
+  });
+
   test.skipIf(!hasDom)('a real selection still anchors exactly as it did', async () => {
     // The regression pin: the guards must be invisible to every selection that
     // has something in it. These values are web-highlighter's own serialization

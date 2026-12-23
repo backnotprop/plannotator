@@ -219,6 +219,17 @@ test('each file and content pair is worked out once', async () => {
   client.dispose();
 });
 
+test('a file with only ordinary edits draws nothing, yet its operations still reach the Semantic diff list', async () => {
+  const client = createSemDiffClient({ advert, origin: 'http://127.0.0.1:1', createWorker: fakeWorker('engine', { created: 0, terminated: 0 }) });
+  const plainBefore = 'export function total(items: number[]) {\n  return items.length;\n}\n';
+  const plainAfter = 'export function total(items: number[]) {\n  return items.length + 1;\n}\n';
+  const attempt = await client.attempt('src/total.ts', plainBefore, plainAfter);
+  expect(attempt.result).toBeNull();
+  expect(await client.diff('src/total.ts', plainBefore, plainAfter)).toBeNull();
+  expect(semDiffChanges('src/total.ts', attempt.operations ?? [], plainBefore, plainAfter).map((c) => [c.entityName, c.changeType])).toEqual([['total', 'modified']]);
+  client.dispose();
+});
+
 describe('semantic changes for the file badge', () => {
   test('a move becomes a non-structural "moved" change named by its first line', async () => {
     const r = await semanticDiffFile('typescript', before, moved, 'src/users.ts');
@@ -343,7 +354,7 @@ test('a slow first answer while the engine and its grammar arrive is not a failu
       terminate() {},
     }) as unknown as Worker;
   const client = createSemDiffClient({ advert, origin: 'http://x', createWorker: replyAfter(120), timeoutMs: 30, coldTimeoutMs: 400 });
-  expect(await client.attempt('a.ts', 'const a = 1;\n', 'const a = 2;\n')).toEqual({ result: null, failed: false });
+  expect(await client.attempt('a.ts', 'const a = 1;\n', 'const a = 2;\n')).toMatchObject({ result: null, failed: false });
   expect((await client.attempt('b.ts', 'const b = 1;\n', 'const b = 2;\n')).failed).toBe(true);
   client.dispose();
   for (const timer of timers) clearTimeout(timer);
@@ -448,7 +459,7 @@ test('the cold limit starts when the engine and its grammar have arrived, so a s
     } as unknown as Worker;
   };
   const client = createSemDiffClient({ advert, origin: 'http://x', createWorker, timeoutMs: 30, coldTimeoutMs: 60 });
-  expect(await client.attempt('a.ts', 'const a = 1;\n', 'const a = 2;\n')).toEqual({ result: null, failed: false });
+  expect(await client.attempt('a.ts', 'const a = 1;\n', 'const a = 2;\n')).toMatchObject({ result: null, failed: false });
   expect(made).toBe(1);
   client.dispose();
   for (const timer of timers) clearTimeout(timer);
@@ -492,7 +503,7 @@ test('a grammar download that never ends gives up after its bound: that language
   void first.then(() => settled++);
   void second.then(() => settled++);
   const other = client.attempt('c.tsx', 'const c = 1;\n', 'const c = 2;\n');
-  expect(await other).toEqual({ result: null, failed: false });
+  expect(await other).toMatchObject({ result: null, failed: false });
   // While the download runs, the only bound left is the download's own (the cold limit waits for the grammar).
   expect([...live.values()].map((t) => t.ms)).toEqual([40]);
   expect(settled).toBe(0);
@@ -502,7 +513,7 @@ test('a grammar download that never ends gives up after its bound: that language
   expect(await first).toEqual({ result: null, failed: true });
   expect(await second).toEqual({ result: null, failed: true });
   expect(await client.attempt('d.ts', 'const d = 1;\n', 'const d = 2;\n')).toEqual({ result: null, failed: true });
-  expect(await client.attempt('e.tsx', 'const e = 1;\n', 'const e = 2;\n')).toEqual({ result: null, failed: false });
+  expect(await client.attempt('e.tsx', 'const e = 1;\n', 'const e = 2;\n')).toMatchObject({ result: null, failed: false });
   expect(made).toBe(1);
   expect(posted).toEqual(['a.ts', 'b.ts', 'c.tsx', 'e.tsx']);
   client.dispose();

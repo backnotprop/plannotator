@@ -10,7 +10,10 @@ export type SourceSaveDisabledReason =
 	| "message-mode"
 	| "shared-session"
 	| "missing-file"
-	| "unreadable-file";
+	| "unreadable-file"
+	// The bytes on disk are not UTF-8 (Windows-1252, UTF-16…): the text shown
+	// replaced some of them with U+FFFD, so writing it back would damage them.
+	| "not-utf8";
 
 export type SourceSaveScope = "single-file" | "folder-file";
 

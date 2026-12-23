@@ -45,6 +45,9 @@ describe('plist', () => {
     expect(job.RunAtLoad).toBe(true);
     expect(job.EnvironmentVariables).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin:/bin', PLANNOTATOR_DATA_DIR: s.dataDir });
     expect(job.StandardErrorPath).toBe(join(s.dataDir, 'system', 'acme-1a2b3c', 'tick.err.log'));
+    // The tick is unattended work nobody waits on: it stays launchd's background class, unlike the Inbox's login item.
+    expect(job.ProcessType).toBe('Background');
+    expect(job.LowPriorityIO).toBe(true);
   });
 
   test('the data folder given always wins over one in env', () => {

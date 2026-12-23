@@ -1,15 +1,27 @@
 name: ZAP DAST
 
 on:
-  schedule:
-    - cron: "47 16 * * 0"
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
+  workflow_call:
+    inputs:
+      # The heavy run builds the apps once (heavy.yml, job apps) and names the
+      # artifact here; empty (a manual run) builds them in this workflow.
+      apps:
+        description: "Artifact of this run with the built apps (apps/hook, review and inbox dist); empty builds them here"
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A run of this workflow waits for the one before it on the same ref. Called
+# by a heavy run, `github` is the caller's (its workflow_ref names heavy.yml),
+# so the group is that heavy run's alone: a second heavy run at the same time
+# can never cancel this run's waiting DAST job.
 concurrency:
-  group: zap-dast-${{ github.ref }}
+  group: zap-dast-${{ contains(github.workflow_ref, '/.github/workflows/dast.yml@') && github.ref || format('run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 env:
@@ -44,7 +56,15 @@ jobs:
       - name: Test DAST evidence validator
         run: bun test scripts/dast/report.test.ts
 
+      - name: Get the built apps (built once for the heavy run)
+        if: inputs.apps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.apps }}
+          path: apps
+
       - name: Build disposable target UI
+        if: ${{ !inputs.apps }}
         run: bun run build:review && bun run build:hook
 
       - name: Pull and verify pinned runtime images
@@ -392,7 +412,7 @@ jobs:
 
       - name: Upload DAST evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zap-dast-${{ github.run_id }}-${{ github.run_attempt }}
           path: security-results/zap/

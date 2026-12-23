@@ -6,7 +6,7 @@
  */
 import type { InboxAgentsModel } from '@plannotator/core/inbox-types';
 import { HostMark, Icon } from '../icons';
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { connectPlan, PLUGIN_HOSTS } from '../connectSteps';
 import { tourAssetUrl } from './model';
 import { TourFitPicture, TourFitText } from './Fit';
@@ -46,7 +46,7 @@ export function TourEntry({ model, onStart, onConnect }: { model: TourEntryModel
   return (
     <section className="ib-listcol" aria-label="Inbox">
       <div className="ib-lhead">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1>Inbox</h1>
       </div>
       <div className="ib-lbody">

@@ -9,8 +9,9 @@
  */
 
 import { summarizeInboxQuestions } from '@plannotator/core/inbox-questions';
-import { inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
-import { agentName, plural, shortAgentName } from './format';
+import { guideHeldInNew, inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
+import { plural, shortAgentName } from './format';
+import { rowAgentName } from './scriptAuthor';
 
 /** How long the Undo toast stays (the server's set-aside note waits a little longer). */
 export const MARK_READ_UNDO_MS = 7_000;
@@ -38,11 +39,11 @@ export const waitsOnPerson = inboxRowWaitsOnPerson;
  * thread goes back to the archive.
  */
 export function canToggleRead(
-  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive'>,
+  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive' | 'guide_unanswered'>,
   drawn?: InboxListGroupId | null,
 ): boolean {
   if (row.resolved_at !== null && row.agent_after_archive !== true) return false;
-  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn);
+  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
 
 /**
@@ -50,9 +51,12 @@ export function canToggleRead(
  * hover action): on rows that wait on the person, never on Sent or Quiet,
  * except a row the list still draws in New (`seenHeldInNew`).
  */
-export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0], drawn?: InboxListGroupId | null): boolean {
-  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn);
+export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0] & Pick<InboxListRow, 'guide_unanswered'>, drawn?: InboxListGroupId | null): boolean {
+  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
+
+/** A thread held in New for an unanswered guided review: Mark read is offered on it (core `guideHeldInNew`). */
+export { guideHeldInNew };
 
 /**
  * A plain update the person opened, which the list still draws in New
@@ -74,21 +78,29 @@ export function seenHeldInNew(row: Pick<InboxListRow, 'section' | 'resolved_at'>
 
 /**
  * Mark unread (the owner's ask, 2026-10-31) is offered on the thread: it is
- * read (not bold, nothing waits on the person), not archived, and an agent
- * wrote after the person's last reply (`sent` is null; a reply is a look, so
- * there would be nothing to make new). The store's `markUnread` makes the
- * latest agent message new again: the row goes to New, bold. Never on a row
- * that waits on the person (Mark read's). A seen update the list still holds
- * in New takes it too, on the row's hover action and the header's read button
- * (the owner, 2026-11-02); its Mark read stays in the row menu and on `E`. A
- * phone has neither the row menu nor `E` (nor a read button in its bar), so
- * its thread ⋯ sheet offers Mark read and Mark unread there.
+ * read (not bold: the person has seen its latest agent message, `unseen` 0),
+ * not archived, and an agent wrote after the person's last reply (`sent` is
+ * null; a reply is a look, so there would be nothing to make new). The
+ * store's `markUnread` makes the latest agent message new again, so the row
+ * is bold: a row in New or Quiet goes to New; a row with questions still
+ * waiting (Stopped on you, Holding up work, Waiting on you) stays in its
+ * group with its questions and counts, bold again. That includes a thread
+ * with open questions the person has opened (the owner, 2026-11-25: on an
+ * opened thread with questions the row's button says Mark unread, like every
+ * other opened thread); one not opened yet is bold and keeps Mark read. On a
+ * read row that waits on the person, Mark read stays in the row menu, the
+ * header's ⋯ and on `E`. A seen update the list still holds in New takes it
+ * too (the owner, 2026-11-02); its Mark read stays in the row menu and on
+ * `E`. A phone has neither the row menu nor `E`, so its thread ⋯ sheet
+ * offers Mark read and Mark unread there. A thread marked read always takes
+ * it: Mark unread is the way back to the top (the owner, 2026-12-01: "drop
+ * 'Move back to the top'; Mark unread brings the thread back up"), and the
+ * store ends the Mark read too.
  */
-export function canMarkUnread(
-  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'unread' | 'sent'> & { read_at?: string | null },
-): boolean {
-  if (row.resolved_at !== null || row.unread) return false;
-  if (waitsOnPerson(row)) return false;
+export function canMarkUnread(row: Pick<InboxListRow, 'unseen' | 'resolved_at' | 'unread' | 'sent' | 'read_at'>): boolean {
+  if (row.resolved_at !== null) return false;
+  if ((row.read_at ?? null) !== null) return true;
+  if (row.unread || row.unseen > 0) return false;
   return row.sent === null;
 }
 
@@ -174,15 +186,9 @@ export function setAsideWarning(count: SetAsideCount, bulk: boolean): { title: s
   };
 }
 
-/**
- * The toast after Mark unread (the subject names the row, as the list's Mark read toast does). `moved`: the thread
- * was the open one, which closes, and the list settles with its row back in New, so the toast says so. From a row
- * the list holds still (approval "inbox-list-view", R7): the row is bold where it is and goes to New when the list
- * next settles, so the toast names it only.
- */
-export function markUnreadToast(before: Pick<InboxListRow, 'subject'>, moved: boolean): { lead: string; detail: string } {
-  const subject = `“${before.subject ?? '(no subject)'}”`;
-  return { lead: 'Marked unread', detail: moved ? `${subject} · back in New` : subject };
+/** The toast after Mark unread: the subject names the row, as the list's Mark read toast does. */
+export function markUnreadToast(before: Pick<InboxListRow, 'subject'>): { lead: string; detail: string } {
+  return { lead: 'Marked unread', detail: `“${before.subject ?? '(no subject)'}”` };
 }
 
 export interface MarkReadToast {
@@ -200,26 +206,17 @@ export interface MarkReadToast {
   speech?: string;
 }
 
-/**
- * Where the thread marked read was when the person marked it:
- * - `open`: it is the thread open on screen (its header names it);
- * - `held`: a row that is not the open thread (another thread open, or none):
- *   the list holds still (settle.ts; approval "inbox-list-view", R7) and the
- *   row has not moved yet;
- * - `list`: the row has moved (a seen update held in New, moved to Quiet beside
- *   an open thread, App.tsx `moveSeenToQuiet`).
- */
-export type MarkReadPlace = 'open' | 'held' | 'list';
+/** Where the thread marked read was when the person marked it: `open` on screen (its header names it), or `held`, any other row. */
+export type MarkReadPlace = 'open' | 'held';
 
 /**
  * The toast after Mark read (design record "inbox-toast", approved
- * 2026-10-14), from the row as it was before (`before`). On the open thread
- * it says where the row goes (the header names the thread); on any other row
- * the subject says which one, since the toast sits over the open thread's
+ * 2026-10-14), from the row as it was before (`before`). On any row but the
+ * open thread's the subject says which one, since the toast sits over the open thread's
  * pane. What the agent is told is the thread's Read banner's to say.
  */
 export function markReadToast(
-  before: Pick<InboxListRow, 'subject' | 'author' | 'questions'> & { resolved_at?: string | null; unsent?: InboxListRow['unsent'] },
+  before: Pick<InboxListRow, 'subject' | 'author' | 'questions' | 'participants'> & { resolved_at?: string | null; unsent?: InboxListRow['unsent']; scheduled_running?: true },
   place: MarkReadPlace,
 ): MarkReadToast {
   const subject = `“${before.subject ?? '(no subject)'}”`;
@@ -227,7 +224,8 @@ export function markReadToast(
   // Another thread is open: name the row marked, or the toast reads as if the open thread was.
   if (place === 'held') return { lead: 'Marked read', phoneLead: 'Read', detail: subject, warn };
   if (before.questions.stopped) {
-    const name = agentName(before.author);
+    // The row's agent as its tiles name it: a script's, or the session that took its thread over (scriptAuthor.ts).
+    const name = rowAgentName(before, before.author);
     const short = shortAgentName(name);
     return {
       lead: 'Marked read',
@@ -241,11 +239,10 @@ export function markReadToast(
   if (before.questions.holds_up.length > 0) {
     return { lead: 'Marked read', phoneLead: 'Read', detail: `Held up ${plural(before.questions.holds_up.length, 'thing')}`, warn: true };
   }
-  // A thread that came back from the archive goes back there; any other goes to Quiet.
+  // A thread that came back from the archive goes back there; any other stays where it is.
   const archived = (before.resolved_at ?? null) !== null;
   // Words typed in the reply box, or comments waiting, keep it out of Quiet (approval "inbox-reply-drafts"; Mark read closes the picks).
   const kept = !archived && before.unsent != null && (before.unsent.reply_at !== null || before.unsent.comments > 0);
-  if (kept) return { lead: 'Marked read', phoneLead: 'Read', detail: place === 'open' ? 'Your draft keeps it in New' : `${subject} · your draft keeps it in New`, warn: false };
-  if (place === 'open') return { lead: 'Marked read', phoneLead: 'Read', detail: archived ? 'Goes back to Archived' : 'Moves to Quiet', warn: false };
-  return { lead: archived ? 'Back in Archived' : 'Moved to Quiet', detail: subject, warn: false };
+  if (kept) return { lead: 'Marked read', phoneLead: 'Read', detail: 'Your draft is kept', warn: false };
+  return { lead: 'Marked read', phoneLead: 'Read', detail: archived ? 'Goes back to Archived' : subject, warn: false };
 }

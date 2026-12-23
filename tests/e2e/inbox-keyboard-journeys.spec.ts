@@ -15,6 +15,7 @@
  * takes the Full screen button, by Tab, which is a choice that is saved.
  */
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { createKeyboardWorld, type KeyboardWorld } from './inbox-keyboard-world';
@@ -314,12 +315,9 @@ test('S1: deep work in one thread, a detour, and back', async () => {
   await expect(messageOf(4)).not.toHaveAttribute('data-open', /.*/);
   await at('Enter folds 4', { focus: headOf(4), address: addr(rollout), view: 'thread' });
 
-  const expandAll = page.locator('section.ib-pane [data-expand-all]');
-  await tabTo(expandAll, { back: true });
-  await press('Enter');
+  await openEveryMessage(page.locator('section.ib-pane'));
   await expect.poll(foldedCount).toBe(0);
   await expect(articles()).toHaveCount(8);
-  await at('Expand all', { focus: expandAll, address: addr(rollout), view: 'thread' });
 
   await moveTo(headOf(7));
   await at('back on 7', { focus: headOf(7), address: addr(rollout), view: 'thread' });
@@ -508,11 +506,11 @@ test('S2: a morning of triage across the whole Inbox', async () => {
   await at('/ refund', { focus: inThread(), address: addr(refund), view: 'thread' });
   await backAndForward('search result', { focus: row(stopped), address: addr(stopped), view: 'thread' }, { focus: page.locator('section.ib-pane :focus, .ib-main .ib-lbody :focus'), address: addr(refund), view: 'thread' });
   await press('Escape');
-  await at('Refund closed', { focus: page.locator('.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band').filter({ visible: true }), address: addr(null), view: 'list' });
+  await at('Refund closed', { focus: row(refund), address: addr(null), view: 'list' });
 
   await press('g', 'b');
   await at('G B', { focus: boardHeading(), address: /^#board$/, view: 'board' });
-  await backAndForward('Board', { focus: page.locator('.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band, .ib-main .ib-lbody [data-thread-id]').filter({ visible: true }).first(), address: addr(null), view: 'list' }, { focus: boardHeading(), address: /^#board$/, view: 'board' });
+  await backAndForward('Board', { focus: page.locator('.ib-main .ib-lbody [data-thread-id]').filter({ visible: true }).first(), address: addr(null), view: 'list' }, { focus: boardHeading(), address: /^#board$/, view: 'board' });
   await tabTo(boardCard());
   const card = await boardCard().evaluate((el) => el.closest('[data-card-id]')!.getAttribute('data-card-id'));
   await press('Enter');
@@ -600,11 +598,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Escape');
   await at('map closed', { focus: pane(), address: addr(checkout, { view: 'side' }), view: 'side' });
 
-  // Show keys on buttons off, then Single-key shortcuts off, in Settings; Escape comes back each time.
+  // Show keys on buttons is off by default; Single-key shortcuts off in Settings; Escape comes back each time.
   await press('g', 's');
   await at('G S', { focus: settingsHeading(), address: /^#settings/, view: 'settings' });
   await tabTo(page.locator('[data-settings-key-hints]'));
-  await press('Space');
   await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'false');
   await tabTo(page.locator('[data-settings-single-keys]'), { back: true });
   await press('Space');
@@ -653,9 +650,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Space');
   await tabTo(page.locator('[data-settings-key-hints]'));
   await press('Space');
+  // On: no button here draws a keycap now (Search is an icon, its keys in its tip), so the switch is the proof.
+  await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await focusHeld();
-  await expect(keycaps().first()).toBeVisible();
   await press('g', 'i');
   await at('G I works again', { focus: firstRow(), address: addr(null), view: 'list' });
 
@@ -714,7 +712,7 @@ test('J1: triage the list and open the newest thread', async () => {
   await press('Home', 'Enter');
   await at('Stopped open', { focus: row(stopped), address: addr(stopped), view: 'thread' });
 
-  // J / K (the swap addendum): the next and previous thread in the list as it shows (folded Quiet left out),
+  // J / K (the swap addendum): the next and previous thread in the list as it shows (read ones included),
   // replacing the open one in history. From the list focus stays on the rows; from the thread it lands where N puts it.
   const order = await page.evaluate(() => {
     const ids: string[] = [];
@@ -725,7 +723,7 @@ test('J1: triage the list and open the newest thread', async () => {
     return ids;
   });
   expect(order[0]).toBe(stopped);
-  expect(order, 'folded Quiet is not in the order').not.toContain(world.threads.refund);
+  expect(order, 'a read thread is in the order').toContain(world.threads.refund);
   const entries = await page.evaluate(() => history.length);
   const live = page.locator('[data-inbox-live]');
   await press('j');
@@ -760,7 +758,7 @@ test('J1: triage the list and open the newest thread', async () => {
   await at('Back', { focus: row(order.at(-1)!), address: addr(null), view: 'list' });
 });
 
-/** The ids of the rows the list shows, top to bottom, once each (folded Quiet is not drawn). */
+/** The ids of the rows the list shows, top to bottom, once each. */
 const shownOrder = () =>
   page.evaluate(() => {
     const ids: string[] = [];
@@ -771,9 +769,7 @@ const shownOrder = () =>
     return ids;
   });
 
-test('J1b: J from a thread whose row left the list on screen steps from the slot it had', async () => {
-  // E on an opened update moves its row into folded Quiet while the thread stays open (#2265). J and K then go on
-  // from where the row was, never "not in the list".
+test('J1b: E on an opened update keeps its row, and J steps on from it', async () => {
   const { news } = world.threads;
   await load();
   await press('g', 'i');
@@ -784,16 +780,14 @@ test('J1b: J from a thread whose row left the list on screen steps from the slot
   await arrowTo(news);
   await press('Enter');
   await at('the update open', { focus: row(news), address: addr(news), view: 'thread' });
-  // The look lands (the server has the update in Quiet; the window holds its row in place), then E.
+  // The look lands (the server has the update as quiet; the window holds its row in place), then E.
   const sectionOf = async (id: string) => {
     const list = (await (await fetch(new URL('/api/inbox/threads?archived=exclude', world.url))).json()) as { sections: { id: string; threads: { thread_id: string }[] }[] };
     return list.sections.find((section) => section.threads.some((t) => t.thread_id === id))?.id ?? null;
   };
   await expect.poll(() => sectionOf(news), { timeout: 5000 }).toBe('quiet');
   await press('e');
-  // Mark read on a seen update held in New (#2265) moves its row into folded Quiet now, the thread still open:
-  // the row has left the rows on screen, so J / K must step from its slot.
-  await expect.poll(shownOrder, 'E took the row out of the rows on screen').not.toContain(news);
+  expect(await shownOrder(), 'E moved no row').toEqual(order);
   await expect.poll(hash).toMatch(addr(news));
   await press(key);
   await at('J after E', { focus: row(expected), address: addr(expected), view: 'thread' });
@@ -825,18 +819,16 @@ test('J2: read a thread and its files, and come back to exactly where you were',
   await press('f');
   await at('F', { focus: pane(), address: addr(checkout, { view: 'full' }), view: 'full' });
   expect(await fileName()).toBe(stepped);
-  // The tooltips name F once, where it does the same: full screen came from beside the thread, so Side by side, not ×.
+  // The exit now carries both shortcuts when it returns to side by side.
   const fHint = page.locator('[data-shortcut-hint="inbox-thread.fullScreen"]').filter({ visible: true });
-  await tabTo(page.locator('[data-full-view-exit="exit"]'));
-  await expect(fHint).toHaveCount(1);
   await tabTo(page.locator('[data-full-view-close]'));
   await expect(page.locator('[data-shortcut-hint$=".escape"]').filter({ visible: true })).toHaveCount(1);
-  await expect(fHint).toHaveCount(0);
+  await expect(fHint).toHaveCount(1);
   await press('f');
-  // Back beside the thread as Escape comes back (#2245): focus on the file's Side by side.
-  await at('F again', { focus: pane().locator('[data-view-side]'), address: addr(checkout, { view: 'side' }), view: 'side' });
+  // Back beside the thread as Escape comes back (#2245): focus on Full screen.
+  await at('F again', { focus: pane().locator('[data-full-screen-toggle]'), address: addr(checkout, { view: 'side' }), view: 'side' });
   expect(await fileName()).toBe(stepped);
-  // The view switch's Full screen tooltip names F.
+  // The Full screen tooltip names F.
   await tabTo(pane().locator('[data-full-screen-toggle]'));
   await expect(fHint).toHaveCount(1);
 
@@ -892,23 +884,34 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   await at('draft kept', { focus: page.locator('section.ib-pane [data-edit-draft]'), address: addr(stopped), view: 'thread' });
   await press('r');
   await expect(box).toHaveValue('e r o j k n ? / g i');
-  await press('ControlOrMeta+Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  const compose = page.getByRole('dialog', { name: /New message/ });
+  await page.keyboard.type('abc');
+  await expect(compose).toBeHidden();
+  // A `/` inside words that go on is one of them.
+  await page.keyboard.type('a/b');
+  await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
+  // Even unbound letters keep shortcuts quiet when typing outlasts the initial pause.
+  await page.keyboard.type('xxxxxxc', { delay: 130 });
+  await expect(compose).toBeHidden();
   await at('sent', { focus: articles().last().locator('[data-fold-head]'), address: addr(stopped), view: 'thread' });
+  await page.waitForTimeout(750);
+  await press('c');
+  await expect(compose).toBeVisible();
 });
 
 test('J4: search with / and open a result', async () => {
   const { refund } = world.threads;
-  const quiet = () => page.locator('.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band').filter({ visible: true });
   await load();
   await searchOpen('refund');
   await at('result open', { focus: inThread(), address: addr(refund), view: 'thread' });
   await press('Escape');
-  await at('closed: the Quiet band holds Refund', { focus: quiet(), address: addr(null), view: 'list' });
+  await at('closed: on its row', { focus: row(refund), address: addr(null), view: 'list' });
   await page.goBack();
   await expect.poll(hash).toMatch(addr(refund));
   await focusHeld();
   await press('Escape');
-  await at('closed again', { focus: quiet(), address: addr(null), view: 'list' });
+  await at('closed again', { focus: row(refund), address: addr(null), view: 'list' });
 });
 
 test('J5: jump with G, and come back', async () => {
@@ -935,6 +938,9 @@ test('J5: jump with G, and come back', async () => {
 test('J6: Decide mode stays its own', async () => {
   await load();
   const decidedIn = await openDecide(world.threads.stopped);
+  // The card is the thread's own question card, and focus opens on its prompt.
+  const card = decide().locator('[data-decision-card]');
+  await expect(decide().locator('[data-decision-question] [data-question-part="prompt"]')).toBeFocused();
   const entries = await page.evaluate(() => history.length);
   const before = hash();
   const unread = () => row(decidedIn).evaluate((el) => el.classList.contains('ib-u'));
@@ -946,20 +952,25 @@ test('J6: Decide mode stays its own', async () => {
   await expect(map()).toHaveCount(0);
   await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
   expect(hash()).toBe(before);
-  await tabTo(decide().getByRole('radio').first());
+  const shown = await card.getAttribute('data-decision-card');
+  const key = await card.locator('fieldset[data-question-key]').getAttribute('data-question-key');
+  const choice = decide().getByRole('radio').first();
+  await tabTo(choice);
   await press('Space');
-  // The answer stamps the card, then Decide moves to the next one and puts focus on its question: let it land
-  // before Escape, so the move does not take focus from where Escape puts it.
-  await expect(decide().locator('[data-decision-prompt]')).toBeFocused();
+  // A pick by the keyboard answers the card and stays on it (only a click or a tap moves on): focus stays on the
+  // choice, past the time a stamp would take to leave.
+  await expect(choice).toBeChecked();
+  await page.waitForTimeout(600);
+  await expect(card).toHaveAttribute('data-decision-card', shown!);
+  await expect(choice).toBeFocused();
+  // Escape closes at once: nothing is asked, nothing is sent.
   await press('Escape');
-  await expect(decide().locator('[data-decision-confirm]')).toBeVisible();
-  await press('Escape');
-  await expect(decide().locator('[data-decision-close]')).toBeFocused();
-  await press('Escape');
-  await tabTo(decide().locator('[data-decision-keep-draft]'));
-  await press('Enter');
   await expect(decide()).toBeHidden();
   await at('Decide closed', { focus: questionsButton(), address: addr(decidedIn), view: 'thread' });
+  // The answer waits as a draft on the thread's own card.
+  const threadCard = page.locator(`section.ib-pane fieldset[data-question-key="${key}"]`);
+  await expect(threadCard.locator('input[data-question-control]').first()).toBeChecked();
+  await expect(threadCard.locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
   expect(await page.evaluate(() => history.length), 'Decide adds no history: Back never reopens it').toBe(entries);
 });
 
@@ -1000,19 +1011,26 @@ test('J7: the shortcut map, from anywhere', async () => {
   await expect(map()).toHaveCount(0);
   await press('Escape');
 
-  // The keyboard button beside light and dark, and Show keys on buttons in the map's foot.
-  const button = page.locator('[data-shortcut-map-button]');
+  // Keyboard shortcuts in the "?" (Help) menu beside light and dark, and Show keys on buttons in the map's foot.
+  const button = page.locator('[data-help-button]');
   const beforeButton = await page.evaluate(() => history.length);
   await tabTo(button);
   await press('Enter');
+  const item = page.locator('[data-help-menu] [data-help-item="shortcuts"]');
+  for (let i = 0; i < 4 && !(await item.evaluate((el) => el === document.activeElement)); i++) await press('ArrowDown');
+  await expect(item).toBeFocused();
+  await press('Enter');
   await expect(map()).toBeVisible();
+  // Show keys on buttons starts off (its default); the map's switch turns it on, and the keycaps appear.
   await tabTo(map().locator('[data-map-hints]'));
-  await press('Space');
   await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'false');
+  await expect(keycaps()).toHaveCount(0);
+  await press('Space');
+  await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await at('map closed', { focus: button, address: addr(checkout), view: 'thread' });
-  await expect(keycaps()).toHaveCount(0);
-  expect(await page.evaluate(() => history.length), 'the map from its button adds no history').toBe(beforeButton);
+  await expect(keycaps().first()).toBeVisible();
+  expect(await page.evaluate(() => history.length), 'the map from the Help menu adds no history').toBe(beforeButton);
 });
 
 test('J8: Settings, both shortcut settings, and the keys honour them', async () => {
@@ -1036,8 +1054,9 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   await expect(map()).toHaveCount(0);
   await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
   await expect(page.locator('[data-toast-undo]')).toHaveCount(0);
-  // Single-key keycaps are not drawn; ⌘K's still is.
+  // Single-key keycaps are not drawn; the Search entry names only its chord now (`/` is a single key).
   expect(await keycaps().evaluateAll((caps) => caps.map((c) => c.getAttribute('data-keycap')).filter((k) => k && /^[A-Z?/[\]]$/.test(k)))).toEqual([]);
+  await expect(page.locator('.ib-side [data-open-search]')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
   await press('ControlOrMeta+k');
   await expect(searchInput()).toBeFocused();
   await press('Escape');
@@ -1105,7 +1124,6 @@ async function singleKeysDoNothing(p: Page): Promise<void> {
     await expect(p.locator('dialog[data-search-palette][open]'), `${where}: no search`).toHaveCount(0);
     await expect(p.locator('[data-toast-undo]'), `${where}: no toast (E, Z)`).toHaveCount(0);
     await expect(p.locator('kbd[data-shortcut-hint]').filter({ visible: true }), `${where}: no keycaps`).toHaveCount(0);
-    await expect(p.locator('[data-shortcut-map-button]').filter({ visible: true }), `${where}: no keyboard button`).toHaveCount(0);
   };
   await p.goto(world.url);
   await expect(p.locator('[data-thread-id]').filter({ visible: true }).first()).toBeVisible();
@@ -1136,7 +1154,7 @@ async function singleKeysDoNothing(p: Page): Promise<void> {
   await expect(map, '? opens the map').toBeVisible();
   await expect(map.locator('[data-map-row="inbox-app.openMap"]'), 'the map lists ?').toHaveCount(1);
   const caps = await map.locator('[data-map-row] kbd').allInnerTexts();
-  expect(caps.filter((cap) => /^[^\s⌘]$/.test(cap.trim()) && !['?', '↑', '↓', '←', '→', '↵'].includes(cap.trim())), 'the map lists no single key that does nothing here').toEqual([]);
+  expect(caps.filter((cap) => /^[^\s⌘]$/.test(cap.trim()) && !['?', '1', '9', '↑', '↓', '←', '→', '↵'].includes(cap.trim())), 'the map lists no single key that does nothing here (1–9 pick in decision mode)').toEqual([]);
   for (const action of ['inbox-thread.reply', 'inbox-thread.markRead', 'inbox-thread.undo', 'inbox-thread.nextThread']) {
     await expect(map.locator(`[data-map-row="${action}"]`), `no ${action} row`).toHaveCount(0);
   }
@@ -1146,11 +1164,27 @@ async function singleKeysDoNothing(p: Page): Promise<void> {
   await expect(map).toHaveCount(0);
 }
 
-test('a touch phone (WebKit, iPhone 15): no keycaps, no keyboard button, and no single key acts but ?, in the list or a thread', async () => {
+/** The phone layout's sidebar sheet: its Help sheet has no Keyboard shortcuts row (the keyboard button it never drew). */
+async function phoneHelpHasNoShortcuts(p: Page, where: string): Promise<void> {
+  await p.goto(world.url);
+  await expect(p.locator('.ib-main .ib-lbody [data-thread-id]').filter({ visible: true }).first()).toBeVisible();
+  await p.locator('.ib-lhead .ib-sb-trigger').click();
+  const sheet = p.locator('.ib-sb-sheet');
+  await sheet.locator('[data-help-button]').click();
+  const help = p.locator('[data-help-menu]');
+  await expect(help.locator('[data-help-item="feedback"]'), `${where}: the Help sheet is open`).toBeVisible();
+  await expect(help.locator('[data-help-item="shortcuts"]'), `${where}: no Keyboard shortcuts in the Help sheet`).toHaveCount(0);
+  await p.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+}
+
+test('a touch phone (WebKit, iPhone 15): no keycaps, no Keyboard shortcuts in the Help sheet, and no single key acts but ?, in the list or a thread', async () => {
   const own: Browser = await webkit.launch({ args: [] });
   try {
     const phoneContext = await own.newContext({ ...devices['iPhone 15'] });
-    await singleKeysDoNothing(await phoneContext.newPage());
+    const phonePage = await phoneContext.newPage();
+    await singleKeysDoNothing(phonePage);
+    await phoneHelpHasNoShortcuts(phonePage, 'a touch phone');
     await phoneContext.close();
   } finally {
     await own.close();
@@ -1177,9 +1211,8 @@ test('a desktop window narrower than 768 px keeps every single key (the phone la
     await p.goto(`${world.url}#thread=${checkout}`);
     await expect(p.locator('section.ib-pane')).toBeVisible();
     await p.locator('section.ib-pane h2.ib-subject').focus();
-    // No keycaps and no keyboard button: the phone layout draws none.
+    // No keycaps: the phone layout draws none (its Help sheet has no Keyboard shortcuts: checked at the end).
     await expect(p.locator('kbd[data-shortcut-hint]').filter({ visible: true })).toHaveCount(0);
-    await expect(p.locator('[data-shortcut-map-button]').filter({ visible: true })).toHaveCount(0);
     // O opens a file, ] steps to the next.
     await p.keyboard.press('o');
     const file = p.locator('[data-attachment-pane]').filter({ visible: true });
@@ -1215,6 +1248,8 @@ test('a desktop window narrower than 768 px keeps every single key (the phone la
     await p.keyboard.press('Escape');
     await expect.poll(() => new URL(p.url()).hash).toBe('');
     await expect(p.locator('.ib-main .ib-lbody [data-thread-id]').filter({ visible: true }).first()).toBeVisible();
+    // The phone layout: no Keyboard shortcuts row in the Help sheet (the keys still work: `?` above).
+    await phoneHelpHasNoShortcuts(p, 'a narrow window');
   } finally {
     await narrow.close();
   }

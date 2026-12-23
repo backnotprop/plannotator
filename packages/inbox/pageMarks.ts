@@ -1,7 +1,7 @@
 /**
  * The Inbox window's page marks: attributes its parts hold on the page's root or on `.pn-inbox` while they are in
  * the page, in place of the `:has()` rules inbox.css keys on them (`html:has(.pn-inbox)`, `.pn-inbox:has(.ib-dm-pill)`,
- * `body:has([data-shape-layer] .shp-dock)`, …).
+ * …).
  *
  * Why: Chromium has to look again at a `:has()` anchored on `html`, `body` or `.pn-inbox` whenever anything under
  * that element changes. On a long thread (hundreds of highlighted code fences, about 440,000 elements) that was about
@@ -27,20 +27,27 @@ export function markInboxPage(el: HTMLElement | null): (() => void) | undefined 
   };
 }
 
-/** A ref for an element a `.pn-inbox:has(…)` rule keys on: each `.pn-inbox` above it carries `name`. */
-const aboveInbox = (name: string) => (el: HTMLElement | null) => (el ? holdPageMarkAbove(el, '.pn-inbox', name) : undefined);
+/** A ref for an element a `scope:has(…)` rule keys on: each `scope` above it carries `name`. */
+const above = (scope: string, name: string) => (el: HTMLElement | null) => (el ? holdPageMarkAbove(el, scope, name) : undefined);
+const aboveInbox = (name: string) => above('.pn-inbox', name);
 
 /** `.ib-dm-pill`: `.pn-inbox:has(.ib-dm-pill)`. */
 export const markDecisionPill = aboveInbox('data-ib-dm-pill');
 /** `.ib-imgcompose`: `.pn-inbox:has(.ib-imgcompose)`. */
 export const markImageComposer = aboveInbox('data-ib-imgcompose');
-/** `.ib-rpick`: `.pn-inbox:has(.ib-rpick)`. */
-export const markRecipientList = aboveInbox('data-ib-rpick');
+/** `.ib-rpick`: `.pn-inbox:has(.ib-rpick)`; with the recipient list, in ui (inbox-thread/reply/recipients/recipientListMark.ts). */
+export { markRecipientList } from '@plannotator/ui/components/inbox-thread/reply';
 
-/** A ref for a part of a Shape board, inside the window's `[data-shape-layer]`: `<body>` carries `name`. */
-const onBody = (name: string) => (el: HTMLElement | null) => (el ? holdPageMark(el.ownerDocument.body, name) : undefined);
-
-/** The board's dock: `body:has([data-shape-layer] .shp-dock)`. */
-export const markShapeDock = onBody('data-ib-shape-dock');
-/** The board's update pill: `body:has([data-shape-layer] .shp-pill)`. */
-export const markShapePill = onBody('data-ib-shape-pill');
+/** `.ib-notice-stick`: `.ib-listcol:has(…)` and `.ib-lbody:has(…)`. */
+export const markHeldBar = above('.ib-listcol, .ib-lbody', 'data-ib-held-bar');
+/** `.ib-notice-stick[data-lines="2"]`: the same, and `.ib-listcol:has(.ib-notice-stick[data-lines="2"])`. */
+export function markHeldBarTwo(el: HTMLElement | null): (() => void) | undefined {
+  const bar = markHeldBar(el);
+  const two = above('.ib-listcol', 'data-ib-held-two')(el);
+  return () => {
+    bar?.();
+    two?.();
+  };
+}
+/** `.ib-relink`: `.ib-listcol:has(> .ib-relink)`. */
+export const markReconnecting = above('.ib-listcol', 'data-ib-relink');

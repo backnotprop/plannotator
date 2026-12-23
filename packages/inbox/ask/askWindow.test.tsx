@@ -26,6 +26,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../../../tests/helpers/no-browser';
+import { expectFocusWithin } from '../../../tests/helpers/focus';
 import { writeInboxAsk } from '../../shared/inbox/ask';
 import { PHONE_QUERY, TOUCH_QUERY } from '../phone';
 import { emitAskChange } from './askEvents';
@@ -217,9 +218,9 @@ const side = () => document.querySelector<HTMLButtonElement>('.annotation-toolba
 /** Selects the words of the thread's first message, as a drag does: the selection bar opens over them. */
 async function selectMessage() {
   // A thread with a reply folds the agent's earlier message: open it, so its words can be selected.
-  const expand = document.querySelector<HTMLButtonElement>('section.ib-pane [data-expand-all][aria-label="Expand all messages"]');
-  if (expand) {
-    act(() => expand.click());
+  const folded = document.querySelector<HTMLButtonElement>('section.ib-pane [data-message-article][data-folded] [data-fold-head]');
+  if (folded) {
+    act(() => folded.click());
     await wait(50);
   }
   const block = document.querySelector<HTMLElement>('section.ib-pane [data-block-id]');
@@ -315,7 +316,7 @@ async function writeReplyDraft(words: string): Promise<HTMLTextAreaElement> {
 
 /** Focus is in the window, and Mod+Enter from it leaves the reply draft a draft. */
 async function replyStaysDraft(box: HTMLTextAreaElement, words: string) {
-  expect(askWindow()!.contains(document.activeElement)).toBe(true);
+  expectFocusWithin(askWindow(), 'the ask window');
   pressEnter(document.activeElement as HTMLElement, true);
   await wait(150);
   expect(replySends()).toBe(0);

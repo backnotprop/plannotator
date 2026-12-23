@@ -301,8 +301,11 @@ export const BRIDGE_SCRIPT = `(function() {
   // same-origin wrapper page (LIVE.nested: the Inbox, whose own policy names
   // no proxy port) is the grandparent; everywhere else it is the parent.
   // (typeof: a harness that runs the bridge with no parent at all gets as far as the shim, as before.)
-  var EDITOR = typeof parent === 'undefined' ? null : LIVE && LIVE.nested ? parent.parent : parent;
-  if (LIVE && (window === window.parent || (LIVE.nested ? window.parent.parent : window.parent) !== window.top || (LIVE.nested && window.parent === window.top))) return;
+  // A host that is not a parent window (Plannotator Desktop's browser panel) hands the bridge a private channel
+  // instead (send, listen); the page's own scripts cannot reach it, so nothing rides the page's postMessage.
+  var CHANNEL = window.__plannotatorBridgeChannel || null;
+  var EDITOR = CHANNEL ? CHANNEL : typeof parent === 'undefined' ? null : LIVE && LIVE.nested ? parent.parent : parent;
+  if (LIVE && !CHANNEL && (window === window.parent || (LIVE.nested ? window.parent.parent : window.parent) !== window.top || (LIVE.nested && window.parent === window.top))) return;
   // The sandboxed frame's history and storage, made safe for a page that uses
   // them as it builds itself (sandboxShim.ts). A no-op when the inline path
   // already ran it first in <head>.
@@ -324,11 +327,18 @@ ${SANDBOX_SHIM_SCRIPT}
   function postToParent(msg) {
     if (LIVE) {
       msg.token = LIVE.token;
+      if (CHANNEL) { CHANNEL.send(msg); return; }
       var origins = LIVE.editorOrigins || [];
       for (var o = 0; o < origins.length; o++) EDITOR.postMessage(msg, origins[o]);
       return;
     }
     parent.postMessage(msg, '*');
+  }
+  function onEditorMessage(handler) {
+    if (!CHANNEL) { window.addEventListener('message', handler); return; }
+    CHANNEL.listen(function(data) {
+      handler({ source: EDITOR, origin: LIVE && LIVE.editorOrigins ? LIVE.editorOrigins[0] : '', data: data });
+    });
   }
 
   // --- Links go out through the link guard (linkGuard.ts; never live) ---
@@ -389,7 +399,7 @@ ${SANDBOX_SHIM_SCRIPT}
   // The author owns this document. Unless it opted in to host theming
   // (hostTheme), only viewer-namespaced --pn-* properties may be written to its
   // root, and its class list is never touched.
-  window.addEventListener('message', function(e) {
+  onEditorMessage(function(e) {
     if (e.source !== EDITOR) return;
     if (LIVE && (!isEditorOrigin(e.origin) || !e.data || e.data.token !== LIVE.token)) return;
     if (!e.data) return;
@@ -642,9 +652,18 @@ ${SANDBOX_SHIM_SCRIPT}
   // navigation reach the page untouched. Text drag-selection commenting stays
   // LIVE in both modes (a real drag opens the comment toolbar even in
   // Interact), committed overlay artifacts stay visible in both modes, and
-  // marker buttons keep their own clicks. BOTH surface kinds start ARMED —
-  // Esc (or the header pen) drops to Interact.
-  var annotateModeActive = true;
+  // marker buttons keep their own clicks. The page STARTS in the mode its
+  // host passed in with the bridge (live: the config prelude's startInteract;
+  // srcdoc: data-plannotator-start on this script's tag), so it is already
+  // armed, or already passive, before the parent's first set-annotate-mode.
+  // Armed unless told otherwise, on every load and navigation.
+  var startInteract = false;
+  if (LIVE) {
+    startInteract = LIVE.startInteract === true;
+  } else {
+    try { startInteract = !!document.currentScript && document.currentScript.getAttribute('data-plannotator-start') === 'interact'; } catch (ex) {}
+  }
+  var annotateModeActive = !startInteract;
   // A native host decides link navigations itself (HtmlViewer hostNavigates).
   var hostNavigates = false;
   // Forms and in-page links work as in a tab (the host's opt-in, \`pageNavigation\`).
@@ -716,6 +735,26 @@ ${SANDBOX_SHIM_SCRIPT}
     return text.slice(0, cut);
   }
 
+  var displayedContextAttributes = [];
+
+  function postWithDisplayedContext(message) {
+    // The parent validates the allowlist and validates the snapshot again.
+    // Cap at the source too, so a long attribute never crosses the frame boundary.
+    if (displayedContextAttributes.length && document.documentElement) {
+      var entries = [];
+      for (var i = 0; i < displayedContextAttributes.length; i++) {
+        var pair = displayedContextAttributes[i];
+        var value = document.documentElement.getAttribute(pair.attribute);
+        if (!value) continue;
+        if (value.length > 160) return postToParent(message);
+        entries.push({ key: pair.key, value: value });
+      }
+      var snapshot = { entries: entries };
+      if (entries.length && ctxBytes(snapshot) <= 2048) message.displayedContext = snapshot;
+    }
+    postToParent(message);
+  }
+
   function handleSelection(modeOverride, extras) {
     var sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) {
@@ -752,7 +791,7 @@ ${SANDBOX_SHIM_SCRIPT}
       endOffset: range.endOffset
     };
 
-    postToParent({
+    postWithDisplayedContext({
       type: PREFIX + 'selection',
       text: text,
       modeOverride: modeOverride || undefined,
@@ -811,7 +850,7 @@ ${SANDBOX_SHIM_SCRIPT}
   }, true);
 
   // --- Mark Creation ---
-  window.addEventListener('message', function(e) {
+  onEditorMessage(function(e) {
     if (e.source !== EDITOR) return;
     if (LIVE && (!isEditorOrigin(e.origin) || !e.data || e.data.token !== LIVE.token)) return;
     if (!e.data || !e.data.type) return;
@@ -821,6 +860,19 @@ ${SANDBOX_SHIM_SCRIPT}
     // keep their own print behavior; no parent DOM access or sandbox change.
     if (!LIVE && type === PREFIX + 'print') {
       window.print();
+      return;
+    }
+
+    if (type === PREFIX + 'set-displayed-context') {
+      var attributes = e.data.attributes;
+      displayedContextAttributes = Array.isArray(attributes) && attributes.length <= 8 ? attributes : [];
+      return;
+    }
+    if (type === PREFIX + 'displayed-context-request') {
+      var contextId = e.data.id;
+      if (typeof contextId === 'string' && contextId.length > 0 && contextId.length <= 64) {
+        postWithDisplayedContext({ type: PREFIX + 'displayed-context', id: contextId });
+      }
       return;
     }
 
@@ -944,6 +996,29 @@ ${SANDBOX_SHIM_SCRIPT}
         markersAbove = above;
         renderAnnotationOverlay();
       }
+    }
+
+    else if (type === PREFIX + 'set-marker-states') {
+      var rawStates = e.data.states;
+      var nextStates = null;
+      if (rawStates && typeof rawStates === 'object') {
+        nextStates = new Map();
+        var stateIds = Object.keys(rawStates).slice(0, MAX_SYNC_ANNOTATIONS);
+        for (var stateIndex = 0; stateIndex < stateIds.length; stateIndex++) {
+          var stateId = stateIds[stateIndex];
+          var stateValue = rawStates[stateId];
+          if (stateId.length > 256 || (stateValue !== 'selected' && stateValue !== 'resolved')) continue;
+          nextStates.set(stateId, stateValue);
+        }
+      }
+      markerStates = nextStates;
+      renderAnnotationOverlay();
+    }
+
+    else if (type === PREFIX + 'set-marker-layout') {
+      markerLayoutOn = e.data.active === true;
+      lastMarkerLayoutKey = '';
+      renderAnnotationOverlay();
     }
 
     else if (type === PREFIX + 'find-and-mark') {
@@ -1103,6 +1178,11 @@ ${SANDBOX_SHIM_SCRIPT}
       schedulePinpointReconcile();
     }
 
+    else if (type === PREFIX + 'pointer-left') {
+      // The host saw the pointer leave the frame.
+      clearHoverHighlight();
+      clearPinpointHover();
+    }
     else if (type === PREFIX + 'set-input-method') {
       // Live mode clamps the input method to pinpoint (what a plain click
       // does); text drag-selection commenting stays live regardless.
@@ -1202,7 +1282,7 @@ ${SANDBOX_SHIM_SCRIPT}
   // CSS anchor for later restoration, and element-only pins (SVG, icon
   // buttons) get a numbered badge. The semantic target graph below survives
   // as the vim-navigation vocabulary only; the pointer path never builds it.
-  var PINPOINT_SKIP_SELECTOR = 'script,style,noscript,[data-plannotator-vim-ui]';
+  var PINPOINT_SKIP_SELECTOR = 'script,style,noscript,[data-pinpoint-ignore],[data-plannotator-vim-ui]';
 
   // Identity set of every overlay node the viewer creates inside the page
   // (pin badges, pinpoint box/label, vim UI). Hit-testing excludes overlay
@@ -1309,7 +1389,10 @@ ${SANDBOX_SHIM_SCRIPT}
     if (!node || node.nodeType !== 1) return null;
     if (node === document.documentElement || node === document.body) return null;
     if (isViewerOverlayNode(node)) return null;
-    if (node.closest && node.closest('script,style,noscript')) return null;
+    // Same opt-out the markdown surface uses: an element marked
+    // data-pinpoint-ignore, and everything under it, is viewer chrome, not
+    // document content. Scripts/styles are never annotatable either.
+    if (node.closest && node.closest(PINPOINT_SKIP_SELECTOR)) return null;
     // SVG shape primitives promote to their nearest group: a <g> is the
     // authored unit of an SVG diagram, and its <path> fragments are not
     // individually meaningful annotation targets.
@@ -1806,10 +1889,19 @@ ${SANDBOX_SHIM_SCRIPT}
   var MARKER_SPREAD_EDGE = 28.5;   // effective edge clamp while spreading
   var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
   var MARKER_ABOVE_LIFT = 13;      // markersAbove: the bubble's tail just over the element's top edge
+  var MARKER_HALF_WIDTH = 12.5;    // a text highlight's marker starts where its last line ends, never over its words
   // The host's opt-in (set-markers-above): an element's marker sits on its
   // top edge, above it, at the clicked x, so it never covers a small element
   // (a chart's bar). Where that is not shown, the clicked point, as always.
   var markersAbove = false;
+  // The host's look per comment (set-marker-states: 'selected' or 'resolved'):
+  // a selected comment's element keeps a ring while it stays selected.
+  var markerStates = null;
+  var MARKER_RING_GAP = 4;
+  // The host asked where the markers are (set-marker-layout): posted after a
+  // pass whose positions changed.
+  var markerLayoutOn = false;
+  var lastMarkerLayoutKey = '';
   var MAX_HIGHLIGHT_RECTS = 48;    // highlight rects drawn per range target
   var MAX_SYNC_ANNOTATIONS = 512;  // parent-synced numbering entries
 
@@ -1826,8 +1918,13 @@ ${SANDBOX_SHIM_SCRIPT}
     '.pn-marker { position: fixed; width: 25px; height: 25px; border: 0; padding: 0; margin: 0; background: transparent; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: flex; align-items: center; justify-content: center; animation: pn-marker-in 0.2s ease-out both; }',
     '.pn-marker[data-selected="true"] { transform: translate(-50%, -50%) scale(1.08); }',
     '.pn-marker-icon { pointer-events: none; display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }',
-    '.pn-marker-icon path { fill: var(--pn-accent, #d97757); stroke: #fff; stroke-width: 1.65; }',
-    '.pn-marker-num { pointer-events: none; position: relative; transform: translate(-0.5px, -1.5px); color: #fff; font: 700 10px/1 system-ui, -apple-system, sans-serif; user-select: none; }',
+    '.pn-marker-icon path { fill: var(--pn-marker, var(--pn-accent, #d97757)); stroke: #fff; stroke-width: 1.65; }',
+    '.pn-marker-num { pointer-events: none; position: relative; transform: translate(-0.5px, -1.5px); color: var(--pn-marker-ink, #fff); font: 700 10px/1 system-ui, -apple-system, sans-serif; user-select: none; }',
+    '.pn-marker[data-state="selected"] .pn-marker-icon path { fill: var(--pn-marker-selected, var(--pn-focus-highlight, #4493f8)); }',
+    '.pn-marker[data-state="selected"] .pn-marker-num { color: var(--pn-marker-selected-ink, #fff); }',
+    '.pn-marker[data-state="resolved"] .pn-marker-icon path { fill: var(--pn-marker-resolved, #8a8a8a); }',
+    '.pn-marker[data-state="resolved"] .pn-marker-num { color: var(--pn-marker-resolved-ink, #fff); }',
+    '.pn-hl-ring { border: 2px solid var(--pn-marker-selected, var(--pn-focus-highlight, #4493f8)); border-radius: 8px; }',
     '@keyframes pn-marker-in { from { opacity: 0; } to { opacity: 1; } }',
     '@media (prefers-reduced-motion: reduce) { .pn-marker { animation: none; } }',
     ':host([data-pn-hittest]) .pn-marker, [data-plannotator-overlay-host][data-pn-hittest] .pn-marker { pointer-events: none !important; }',
@@ -2091,6 +2188,10 @@ ${SANDBOX_SHIM_SCRIPT}
       if (!s || !e) return false;
       if (typeof s.isConnected === 'boolean' && !s.isConnected) return false;
       if (typeof e.isConnected === 'boolean' && !e.isConnected) return false;
+      // A page that detaches and re-attaches the node (virtualized lists, e.g. Feishu docs) collapses the
+      // live Range onto the still-connected parent: connected but empty, so treat it as dead
+      // (refreshRecordTargets decides whether it comes back).
+      if (range.collapsed) return false;
       return true;
     } catch (ex) {
       return false;
@@ -2103,6 +2204,15 @@ ${SANDBOX_SHIM_SCRIPT}
   function findTextRange(text, root) {
     var scope = root || document.body;
     if (!text || !scope) return null;
+    var index = indexPageText(scope);
+    var idx = index.buffer.indexOf(text);
+    if (idx === -1) return null;
+    return rangeInPageText(index, idx, idx + text.length);
+  }
+
+  // The scope's text nodes, overlay text skipped, as one string plus where
+  // each node starts in it.
+  function indexPageText(scope) {
     var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
     var buffer = '';
     var nodes = [];
@@ -2112,9 +2222,11 @@ ${SANDBOX_SHIM_SCRIPT}
       nodes.push({ node: current, start: buffer.length });
       buffer += current.textContent;
     }
-    var idx = buffer.indexOf(text);
-    if (idx === -1) return null;
-    var endIdx = idx + text.length;
+    return { buffer: buffer, nodes: nodes };
+  }
+
+  function rangeInPageText(index, idx, endIdx) {
+    var nodes = index.nodes;
     var startEntry = null;
     var endEntry = null;
     for (var i = 0; i < nodes.length; i++) {
@@ -2132,6 +2244,205 @@ ${SANDBOX_SHIM_SCRIPT}
     } catch (ex) {
       return null;
     }
+  }
+
+  // --- A lost highlight coming back on rebuilt text ---
+  // Pages that build only what is near the screen (virtualized lists, docs
+  // such as Feishu) throw a row's nodes away when it scrolls off and build new
+  // ones when it comes back. The words are the same but the nodes are not, so
+  // identity (rangeAtPlace) cannot bring the highlight back. While in place a
+  // highlight therefore notes where its words sit: the whitespace-free text of
+  // the nearest block around them (widened while that block holds little more
+  // than the quote) as a digest, and the quote's offset in it. Once lost, it
+  // comes back on new nodes only where an occurrence of its words sits at the
+  // same offset in a block with the same text, and only when exactly one
+  // occurrence in the page does: two rows that share the words differ in
+  // their block's text, and two identical rows on the page are ambiguous and
+  // leave it unanchored. The search runs only when a page change added text
+  // containing the quote (noteRevivals), never per scroll frame.
+  var QUOTE_BLOCK_TAGS = /^(P|DIV|LI|SECTION|ARTICLE|MAIN|ASIDE|HEADER|FOOTER|NAV|TD|TH|TR|TABLE|TBODY|THEAD|UL|OL|DL|DT|DD|H1|H2|H3|H4|H5|H6|PRE|BLOCKQUOTE|FIGURE|FIGCAPTION|FORM|FIELDSET|DETAILS|SUMMARY)$/;
+  var QUOTE_CONTEXT_EXTRA = 24; // whitespace-free characters around the quote before the block is wide enough
+  var QUOTE_CONTEXT_LEVELS = 4; // blocks climbed at most
+  var QUOTE_CONTEXT_MAX_TEXT = 20000; // a block wider than this gives no context
+  var QUOTE_CONTEXT_MAX_RAW = 80000; // raw characters past which a block is too wide without reading its words
+  var QUOTE_CANDIDATES_MAX = 64; // occurrences checked; more than this is ambiguous
+
+  function wordsOnly(value) {
+    return String(value).replace(/\\s+/g, '');
+  }
+
+  // A block's whitespace-free text, or null when it is far too wide to give
+  // context (decided on its raw length, before any regex). cache: a Map for
+  // one search, so blocks the candidates share are read once.
+  function blockWords(el, cache) {
+    if (cache && cache.has(el)) return cache.get(el);
+    var raw = el.textContent || '';
+    var words = raw.length > QUOTE_CONTEXT_MAX_RAW ? null : wordsOnly(raw);
+    if (cache) cache.set(el, words);
+    return words;
+  }
+
+  function quoteBlock(node) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    var body = document.body;
+    var root = document.documentElement;
+    while (el && el !== body && el !== root && !QUOTE_BLOCK_TAGS.test(el.tagName)) el = el.parentElement;
+    return el && el !== body && el !== root ? el : null;
+  }
+
+  function quoteContext(range, quote, cache) {
+    try {
+      var quoteLength = wordsOnly(quote).length;
+      var block = quoteBlock(range.commonAncestorContainer);
+      if (!block || !quoteLength) return null;
+      var text = blockWords(block, cache);
+      if (text === null) return null;
+      for (var level = 1; level < QUOTE_CONTEXT_LEVELS && text.length - quoteLength < QUOTE_CONTEXT_EXTRA; level++) {
+        var wider = quoteBlock(block.parentElement);
+        if (!wider) break;
+        var widerText = blockWords(wider, cache);
+        if (widerText === null || widerText.length > QUOTE_CONTEXT_MAX_TEXT) break;
+        block = wider;
+        text = widerText;
+      }
+      if (text.length > QUOTE_CONTEXT_MAX_TEXT) return null;
+      var before = document.createRange();
+      before.setStart(block, 0);
+      before.setEnd(range.startContainer, range.startOffset);
+      return { digest: anchorDigest(text), length: text.length, offset: wordsOnly(before.toString()).length };
+    } catch (ex) {
+      return null;
+    }
+  }
+
+  function findQuoteInContext(quote, context) {
+    if (!quote || !context || !document.body) return null;
+    var index = indexPageText(document.body);
+    // Count the occurrences in the page text first: past the cap it is
+    // ambiguous, and no block around any of them is read.
+    var positions = [];
+    var from = 0;
+    for (;;) {
+      var idx = index.buffer.indexOf(quote, from);
+      if (idx === -1) break;
+      if (positions.length === QUOTE_CANDIDATES_MAX) return null;
+      positions.push(idx);
+      from = idx + 1;
+    }
+    // Each block's words, read once for this search and dropped with it.
+    var blocks = typeof Map === 'function' ? new Map() : null;
+    var match = null;
+    for (var n = 0; n < positions.length; n++) {
+      var range = rangeInPageText(index, positions[n], positions[n] + quote.length);
+      var found = range && quoteContext(range, quote, blocks);
+      if (found && found.digest === context.digest && found.length === context.length && found.offset === context.offset) {
+        if (match) {
+          match = null;
+          break;
+        }
+        match = range;
+      }
+    }
+    if (blocks) blocks.clear();
+    return match;
+  }
+
+  // Called with each batch of page mutations: a text target without a live
+  // highlight is marked for one search when the batch added (or rewrote) text
+  // that contains its quote. Per batch that is one textContent read per
+  // mutation (up to REVIVE_TEXT_BUDGET characters) and one indexOf per waiting
+  // target; a quote whose text never comes back costs only those failed
+  // lookups. Whole-document mutations (on <body> or the root) are left to the
+  // existing backoff-gated search.
+  var REVIVE_TEXT_BUDGET = 65536;
+  function noteRevivals(mutations, records) {
+    var waiting = null;
+    for (var r = 0; r < records.length; r++) {
+      var targets = records[r].targets;
+      for (var t = 0; t < targets.length; t++) {
+        var target = targets[t];
+        if (target.kind === 'range' && target.text && !target.revive && !rangeAlive(target.range)) {
+          (waiting || (waiting = [])).push(target);
+        }
+      }
+    }
+    if (!waiting) return;
+    var budget = REVIVE_TEXT_BUDGET;
+    for (var i = 0; i < mutations.length && waiting.length && budget > 0; i++) {
+      var mutation = mutations[i];
+      var host = null;
+      if (mutation.type === 'characterData') host = mutation.target.parentNode || mutation.target;
+      else if (mutation.type === 'childList' && mutation.addedNodes && mutation.addedNodes.length) {
+        // One added element: its own text. Several nodes, or one text node, may
+        // each hold only part of the quote: their parent's text.
+        host = mutation.addedNodes.length === 1 && mutation.addedNodes[0].nodeType === 1
+          ? mutation.addedNodes[0]
+          : mutation.target;
+      }
+      if (!host || host === document.body || host === document.documentElement || isViewerOverlayNode(host)) continue;
+      var text = host.textContent || '';
+      budget -= text.length;
+      for (var w = waiting.length - 1; w >= 0; w--) {
+        if (text.indexOf(waiting[w].text) !== -1) {
+          waiting[w].revive = true;
+          waiting.splice(w, 1);
+        }
+      }
+    }
+  }
+
+  // A search a page change asked for (revive) skips the dead-search gates
+  // and still spends the pass's budget. The first one after the words come
+  // back runs at once; after one fails (text that keeps changing, such as a
+  // ticking "CPU 43%" cell, adds the words in a block that no longer says
+  // the same) the target waits for its own revive backoff and a later page
+  // change (noteReviveResult), and a pass refused only by the backoff asks
+  // for one more pass when it ends.
+  function reviveSearchAllowed(target) {
+    if (!target.revive) return deadSearchAllowed(target);
+    if (target.reviveBackoffUntil) {
+      if (target.reviveFailedGeneration === domGeneration) return false;
+      var wait = target.reviveBackoffUntil - monotonicNow();
+      if (wait > 0) {
+        scheduleReviveRetry(wait);
+        return false;
+      }
+    }
+    if (deadSearchBudget <= 0) {
+      deadSearchSkipped = true;
+      return false;
+    }
+    target.revive = false;
+    return true;
+  }
+
+  // After a revive search: found resets the revive backoff; not found keeps
+  // revive set (a later page change may bring the words back as they were)
+  // and backs off 300ms, doubling to 5s (the dead-search values).
+  function noteReviveResult(target, found) {
+    if (found) {
+      target.revive = false;
+      target.reviveBackoffMs = 0;
+      target.reviveBackoffUntil = 0;
+      return;
+    }
+    target.revive = true;
+    target.reviveFailedGeneration = domGeneration;
+    target.reviveBackoffMs = target.reviveBackoffMs
+      ? Math.min(target.reviveBackoffMs * 2, DEAD_SEARCH_BACKOFF_MAX_MS)
+      : DEAD_SEARCH_BACKOFF_MS;
+    target.reviveBackoffUntil = monotonicNow() + target.reviveBackoffMs;
+  }
+
+  // One timer for all waiting targets: a pass when the backoff that asked
+  // first ends; a target still waiting then asks again.
+  var reviveRetryTimer = 0;
+  function scheduleReviveRetry(wait) {
+    if (reviveRetryTimer) return;
+    reviveRetryTimer = setTimeout(function() {
+      reviveRetryTimer = 0;
+      schedulePinpointReconcile();
+    }, Math.ceil(wait) + 1);
   }
 
   /**
@@ -2184,13 +2495,13 @@ ${SANDBOX_SHIM_SCRIPT}
         }
       }
     }
-    if (!record.targets.length && LIVE) {
-      // Live pages render late (lazy routes, data-dependent trees): a
-      // restore that resolves nothing keeps its record, seeded with
-      // unresolved placeholder targets built from the durable params, so
-      // the mutation-driven reconcile re-acquires them when the elements
-      // appear. Srcdoc documents are static (nothing would ever
-      // re-resolve), so the record is dropped below exactly as before.
+    if (!record.targets.length) {
+      // Pages render late (lazy routes, data-dependent trees) and build
+      // only what is near the screen (virtualized lists, live apps and
+      // HTML files alike): a restore that resolves nothing keeps its
+      // record, seeded with unresolved placeholder targets built from the
+      // durable params, so the mutation-driven reconcile re-acquires them
+      // when their text or elements appear.
       if (anchor) {
         record.targets.push({
           kind: 'element',
@@ -2223,8 +2534,8 @@ ${SANDBOX_SHIM_SCRIPT}
     if (!record.targets.length) {
       // The record is removed (nothing to retry), so the per-pass dead scan
       // cannot see this id: track it separately for the unanchored report.
-      // Live sessions only reach here when the durable params seeded no
-      // placeholder targets at all (nothing will ever re-resolve).
+      // Only reached when the durable params seeded no placeholder targets
+      // at all (nothing will ever re-resolve).
       removeAnnRecord(id);
       restoreFailedIds.add(id);
     }
@@ -2305,14 +2616,127 @@ ${SANDBOX_SHIM_SCRIPT}
     }
   }
 
+  // A text highlight that was in place and is then lost (the page removed its
+  // text node, which collapses the live Range onto the parent, or rewrote the
+  // node's data, which collapses it inside the node) comes back ONLY by
+  // identity: the very same text nodes, connected again and holding exactly
+  // the text they held while it was in place, get the very same offsets back.
+  // That covers pages that detach and re-attach the same nodes (keyed
+  // reordering, a moved subtree, show/hide by removal). Its words found
+  // anywhere else re-anchor it only where they sit in a block with the same
+  // text at the same offset (quoteContext), the one occurrence in the page
+  // that does: two rows can share the words, and a highlight on the other
+  // row would point at words the person did not comment on. Until then it
+  // stays unanchored and is reported so. While in place each pass notes where
+  // it is (notePlace); while lost each pass costs two isConnected reads and
+  // two string compares (rangeAtPlace). After LOST_PLACE_KEEP_MS lost, the
+  // node references are dropped so nodes the page threw away are not kept
+  // alive; the context, which holds no nodes, is kept.
+  var LOST_PLACE_KEEP_MS = 300000;
+
+  // anchored: the record has an anchor; its place only marks that the
+  // highlight was in place (refreshRecordTargets then searches only inside
+  // the anchor element), so no nodes are kept for it.
+  function notePlace(target, anchored) {
+    var place = target.place || (target.place = {
+      startNode: null, startOffset: 0, startText: '', endNode: null, endOffset: 0, endText: '', lostSince: -1,
+      context: null, contextNode: null, contextOffset: -1, contextText: ''
+    });
+    // Where its words sit, worked out again only when the highlight's start
+    // or its node's text changed (not on every pass).
+    if (!anchored) {
+      try {
+        var at = target.range.startContainer;
+        var atText = at.nodeType === 3 ? at.data : '';
+        if (place.contextNode !== at || place.contextOffset !== target.range.startOffset || place.contextText !== atText) {
+          place.context = quoteContext(target.range, target.text);
+          place.contextNode = at;
+          place.contextOffset = target.range.startOffset;
+          place.contextText = atText;
+        }
+      } catch (exContext) {}
+    }
+    place.lostSince = -1;
+    place.startNode = null;
+    place.endNode = null;
+    if (anchored) return;
+    try {
+      var range = target.range;
+      var s = range.startContainer;
+      var e = range.endContainer;
+      // A boundary outside a text node has no text to confirm it by: once
+      // lost, such a highlight stays unanchored.
+      if (s.nodeType !== 3 || e.nodeType !== 3) return;
+      place.startOffset = range.startOffset;
+      place.endOffset = range.endOffset;
+      place.startText = s.data;
+      place.endText = e.data;
+      place.startNode = s;
+      place.endNode = e;
+    } catch (ex) {}
+  }
+
+  function rangeAtPlace(place, quote) {
+    var now = monotonicNow();
+    if (place.lostSince < 0) place.lostSince = now;
+    if (now - place.lostSince > LOST_PLACE_KEEP_MS) {
+      place.startNode = null;
+      place.endNode = null;
+      place.startText = '';
+      place.endText = '';
+    }
+    var s = place.startNode;
+    var e = place.endNode;
+    if (!s || !e) return null;
+    try {
+      if (!s.isConnected || !e.isConnected || s.data !== place.startText || e.data !== place.endText) return null;
+      var range = document.createRange();
+      range.setStart(s, place.startOffset);
+      range.setEnd(e, place.endOffset);
+      // Nodes back in another order give an empty Range: not restored (and
+      // the lost timer keeps running, so the bound still drops them).
+      if (range.collapsed) return null;
+      // Two nodes can come back apart with other content between them: the
+      // Range must still cover exactly the quoted words.
+      if (s !== e && !sameWords(range.toString(), quote)) return null;
+      place.lostSince = -1;
+      return range;
+    } catch (ex) {
+      return null;
+    }
+  }
+
+  // A selection's text and its Range's text differ in whitespace (block
+  // breaks, trimming), so both drop it. A quote capped at MAX_SELECTION_TEXT
+  // (capSelectionText) only has to start the Range's text.
+  function sameWords(rangeText, quote) {
+    var words = String(rangeText).replace(/\\s+/g, '');
+    var quoted = String(quote || '').replace(/\\s+/g, '');
+    if (!quoted) return false;
+    // A quote at the cap was cut short, so it cannot confirm where the highlight ends: refuse.
+    if (String(quote).length >= MAX_SELECTION_TEXT - 1) return false;
+    return words === quoted;
+  }
+
+  function rangeCollapsed(range) {
+    try {
+      return range.collapsed === true;
+    } catch (ex) {
+      return false;
+    }
+  }
+
   // Re-resolve stale live targets from durable data. Element targets
   // re-acquire through their anchor; range targets re-run the text search
-  // (anchor-scoped first). Unresolvable targets stay hidden — never guessed
+  // (anchor-scoped first), except a highlight that was in place and got
+  // lost: without an anchor it comes back only by identity (rangeAtPlace),
+  // with one only from inside the anchor element. Unresolvable targets stay hidden — never guessed
   // — and each failed search is gated by the generation of its last attempt
   // PLUS the wall-clock backoff and per-pass budget above, so they retry
   // only after the document could actually have changed, and never per
   // frame.
   function refreshRecordTargets(record) {
+    var anchored = !!(record.params && record.params.anchor);
     for (var i = 0; i < record.targets.length; i++) {
       var target = record.targets[i];
       if (target.kind === 'element') {
@@ -2322,16 +2746,40 @@ ${SANDBOX_SHIM_SCRIPT}
           noteDeadSearchResult(target, !!target.element);
         }
       } else if (!rangeAlive(target.range)) {
+        // Only a collapse is the loss rangeAtPlace handles. A Range whose nodes
+        // left the document without collapsing (text in a shadow root whose
+        // host was removed) keeps the search below, as before.
+        if (target.place && target.range && !rangeCollapsed(target.range)) target.place = null;
         target.range = null;
-        if (target.text) {
-          if (!deadSearchAllowed(target)) continue;
+        if (target.place && !anchored) {
+          target.place.contextNode = null;
+          target.range = rangeAtPlace(target.place, target.text);
+          if (target.range) {
+            noteReviveResult(target, true);
+          } else if (!target.place.context) {
+            target.revive = false;
+          } else if (target.revive && reviveSearchAllowed(target)) {
+            // Its words came back in new nodes (a rebuilt row): back only
+            // where they sit as they did.
+            deadSearchBudget -= 1;
+            target.range = findQuoteInContext(target.text, target.place.context);
+            noteReviveResult(target, !!target.range);
+          }
+        } else if (target.text) {
+          var reviving = !!target.revive;
+          if (!reviveSearchAllowed(target)) continue;
           var scopeEl = record.params && record.params.anchor
             ? resolveAnchorElement(record.params.anchor)
             : null;
+          // An anchored highlight that was in place searches only inside its
+          // anchor element: never the whole document.
           target.range = (scopeEl && findTextRange(target.text, scopeEl))
-            || findTextRange(target.text, null);
+            || (target.place ? null : findTextRange(target.text, null));
           noteDeadSearchResult(target, !!target.range);
+          if (reviving) noteReviveResult(target, !!target.range);
         }
+      } else {
+        notePlace(target, anchored);
       }
     }
   }
@@ -2777,6 +3225,7 @@ ${SANDBOX_SHIM_SCRIPT}
     clearHoverHighlight();
   });
 
+
   function makeMarkerButton(annId) {
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -2840,6 +3289,9 @@ ${SANDBOX_SHIM_SCRIPT}
       btn.style.left = marker.x + 'px';
       btn.style.top = marker.y + 'px';
       btn.setAttribute('data-selected', focusedAnnotationId === marker.id ? 'true' : 'false');
+      var markerState = markerStates ? markerStates.get(marker.id) : null;
+      if (markerState) btn.setAttribute('data-state', markerState);
+      else btn.removeAttribute('data-state');
       btn.setAttribute('aria-label', 'Comment ' + marker.number);
       var num = btn.querySelector('.pn-marker-num');
       if (num) num.textContent = String(marker.number);
@@ -2852,6 +3304,27 @@ ${SANDBOX_SHIM_SCRIPT}
     });
   }
 
+  // Each comment's first shown marker and the selected comment's box, in
+  // this window's pixels; posted only when they change.
+  function emitMarkerLayout(markers, selectedBox) {
+    if (!markerLayoutOn) return;
+    var placed = [];
+    var seenIds = new Set();
+    for (var i = 0; i < markers.length && placed.length < MAX_SYNC_ANNOTATIONS; i++) {
+      var m = markers[i];
+      if (m.hidden || seenIds.has(m.id)) continue;
+      seenIds.add(m.id);
+      placed.push([m.id, Math.round(m.x * 100) / 100, Math.round(m.y * 100) / 100]);
+    }
+    var selected = selectedBox
+      ? { left: selectedBox.left, top: selectedBox.top, width: rectRight(selectedBox) - selectedBox.left, height: rectBottom(selectedBox) - selectedBox.top }
+      : null;
+    var key = JSON.stringify([placed, selected]);
+    if (key === lastMarkerLayoutKey) return;
+    lastMarkerLayoutKey = key;
+    postToParent({ type: PREFIX + 'marker-layout', markers: placed, selected: selected });
+  }
+
   function renderAnnotationOverlay() {
     var hasDraftRange = !!(pendingSelection && pendingRange);
     if (!annRecords.length && !hasDraftRange && !overlayHostEl) {
@@ -2859,6 +3332,7 @@ ${SANDBOX_SHIM_SCRIPT}
       // a session whose only annotations failed to restore never builds the
       // overlay host, and silence here would hide exactly that case.
       emitUnanchored([]);
+      emitMarkerLayout([], null);
       return;
     }
     ensureOverlayHost();
@@ -2866,6 +3340,7 @@ ${SANDBOX_SHIM_SCRIPT}
     queuedHighlights.length = 0;
     var unanchoredThisPass = [];
     var markers = [];
+    var selectedBox = null;
     // Fallback numbering by first-seen registration order — used only until
     // the parent's ordered sync arrives. Numbering NEVER derives from target
     // count: every target of one annotation shares one number.
@@ -2896,6 +3371,7 @@ ${SANDBOX_SHIM_SCRIPT}
         ? annNumbers.get(record.id)
         : fallbackNumbers.get(record.id);
       var focused = focusedAnnotationId === record.id;
+      var held = !!markerStates && markerStates.get(record.id) === 'selected';
       // One PLACED marker per resolved element per record: two anchors of
       // one annotation re-resolving to the same element must not render two
       // coincident same-number markers that then spread apart. Dedup runs
@@ -2928,10 +3404,19 @@ ${SANDBOX_SHIM_SCRIPT}
             : (markersAbove && markerViewportPoint(visibleRect, markerX, rect.top - MARKER_ABOVE_LIFT))
               || markerViewportPoint(visibleRect, markerX, rect.top + point.y * (rect.height || 0));
           if (placed && seenRecordElements.indexOf(el) >= 0) placed = null;
+          if (held && !selectedBox && visibleRect) selectedBox = rect;
           if (placed) {
             seenRecordElements.push(el);
             markers.push({ key: markerKey, id: record.id, number: number, x: placed.x, y: placed.y });
-            if (focused) {
+            if (held) {
+              var ringRect = clipRect({
+                left: rect.left - MARKER_RING_GAP,
+                top: rect.top - MARKER_RING_GAP,
+                width: (rect.width || 0) + MARKER_RING_GAP * 2,
+                height: (rect.height || 0) + MARKER_RING_GAP * 2
+              }, clipBoundsFor(el));
+              if (ringRect) takeHighlightRect('pn-hl-ring', ringRect, '');
+            } else if (focused) {
               // The focus flash is a painted rect too: clip-test it like
               // every other highlight so it never flashes over content
               // outside the target's scroll container.
@@ -2955,20 +3440,23 @@ ${SANDBOX_SHIM_SCRIPT}
             }
           }
           var geometry = rangeVisualGeometry(target.range);
+          if (held && !selectedBox && geometry.vis) selectedBox = geometry.vis;
           for (var rectIndex = 0; rectIndex < geometry.paint.length; rectIndex++) {
             takeHighlightRect(
               record.annType === 'deletion' ? 'pn-hl-deletion' : 'pn-hl-comment',
               geometry.paint[rectIndex],
               record.id
             );
-            if (focused) takeHighlightRect('pn-hl-focus', geometry.paint[rectIndex], record.id);
+            if (focused || held) takeHighlightRect('pn-hl-focus', geometry.paint[rectIndex], record.id);
           }
           if (!target.markerless) {
             var rangePlaced = null;
             if (geometry.last && geometry.vis) {
+              // Beside the highlight's end on its last line, not centred on it: centred, the bubble's
+              // left half hid the last characters of the highlighted words.
               rangePlaced = markerViewportPoint(
                 geometry.vis,
-                rectRight(geometry.last),
+                rectRight(geometry.last) + MARKER_HALF_WIDTH,
                 geometry.last.top + (geometry.last.height || 0) / 2
               );
             }
@@ -3000,6 +3488,7 @@ ${SANDBOX_SHIM_SCRIPT}
     // record.
     flushQueuedHighlights();
     placeMarkers(markers);
+    emitMarkerLayout(markers, selectedBox);
     // Budget-starved passes reschedule below and may still revive targets,
     // so only a complete pass may update the unanchored report.
     if (!deadSearchSkipped) emitUnanchored(unanchoredThisPass);
@@ -3031,6 +3520,12 @@ ${SANDBOX_SHIM_SCRIPT}
     var record = findAnnRecord(id);
     if (!record) return;
     beginDeadSearchPass(Infinity); // user-initiated one-shot: never budget-starved
+    // A highlight lost with its text looks for its words now, wherever the
+    // page put them back; when they are not built, nothing scrolls.
+    for (var lostIndex = 0; lostIndex < record.targets.length; lostIndex++) {
+      var lost = record.targets[lostIndex];
+      if (lost.kind === 'range' && lost.text && !rangeAlive(lost.range)) lost.revive = true;
+    }
     refreshRecordTargets(record);
     var scrollEl = null;
     var box = null;
@@ -4287,7 +4782,7 @@ ${SANDBOX_SHIM_SCRIPT}
     var box = createMultiTargetBox(el);
     pendingMultiTargets.push({ key: key, el: el, anchor: anchor, label: label, text: text, point: point, context: context, box: box });
     schedulePinpointReconcile();
-    postToParent({
+    postWithDisplayedContext({
       type: PREFIX + 'multi-target-added',
       key: key,
       label: label,
@@ -4476,7 +4971,7 @@ ${SANDBOX_SHIM_SCRIPT}
     pendingSelection = { element: true };
     pendingRange = null;
     skipNextClear = true; // don't let this click's mouseup clear the toolbar we just opened
-    postToParent({ type: PREFIX + 'selection', text: elText,
+    postWithDisplayedContext({ type: PREFIX + 'selection', text: elText,
       modeOverride: modeOverride || undefined,
       anchor: pendingPinAnchor || undefined,
       pinpoint: !!viaPinpoint || undefined,
@@ -5075,7 +5570,7 @@ ${SANDBOX_SHIM_SCRIPT}
     }, 0);
   }
   document.addEventListener('keydown', function(e) {
-    if (e.key !== 'Escape' || vimEnabled) return;
+    if (e.key !== 'Escape' || vimEnabled || e.isComposing || e.keyCode === 229) return;
     if (!annotateModeActive) {
       // Interact mode: Esc belongs to the page — except an open drag-comment
       // draft (drag-selection stays live in Interact) still closes first.
@@ -6438,7 +6933,10 @@ ${SANDBOX_SHIM_SCRIPT}
       for (var i = 0; i < mutations.length; i++) {
         if (!isOverlayOnlyMutation(mutations[i])) {
           domGeneration += 1; // page text may have changed: unlock dead-target re-search
-          if (reconcileHasWork()) schedulePinpointReconcile();
+          if (reconcileHasWork()) {
+            if (annRecords.length) noteRevivals(mutations, annRecords);
+            schedulePinpointReconcile();
+          }
           return;
         }
       }
@@ -6602,9 +7100,8 @@ ${SANDBOX_SHIM_SCRIPT}
       resizeObserver.observe(document.documentElement);
     }
     watchPageMutations();
-    // Armed is the default on both surfaces, and live sessions default to
-    // pinpoint: show the cursor affordance immediately instead of waiting for
-    // the parent's first set-input-method/set-annotate-mode round trip.
+    // Show the start mode's cursor affordance now (live sessions default to
+    // pinpoint) instead of waiting for the parent's first round trip.
     updatePinpointCursor();
     var readyMsg = { type: PREFIX + 'ready', protocolVersion: ${BRIDGE_PROTOCOL_VERSION} };
     if (LIVE) readyMsg.pageUrl = currentPageUrl();

@@ -16,7 +16,6 @@ import {
   loadConfig,
   saveConfig,
   getConfigLockPath,
-  isAgentTerminalSide,
   __setConfigSaveMergeWindowHookForTest,
   __setConfigLockTimingsForTest,
   __setConfigWriteForTest,
@@ -53,11 +52,11 @@ describe("vendored config write path", () => {
     __setConfigSaveMergeWindowHookForTest(() => {
       lockedDuringMerge = existsSync(lockPath);
     });
-    saveConfig({ agentTerminalSide: "right" });
+    saveConfig({ displayName: "Robin" });
 
     expect(lockedDuringMerge).toBe(true);
     expect(existsSync(lockPath)).toBe(false);
-    expect(loadConfig().agentTerminalSide).toBe("right");
+    expect(loadConfig().displayName).toBe("Robin");
   });
 
   // #2852 (case from #2998): the Pi server's star ask and settings saves go through this copy, so machine state must
@@ -77,7 +76,7 @@ describe("vendored config write path", () => {
   // A failed write must never empty the file: the Pi server's settings saves go through this copy too.
   test("a failed rename or fsync leaves config.json byte for byte; an empty config.json is saved over", () => {
     const configPath = join(tempDir, "config.json");
-    const bytes = JSON.stringify({ displayName: "me", agentTerminalSide: "left" }, null, 2) + "\n";
+    const bytes = JSON.stringify({ displayName: "Alex" }, null, 2) + "\n";
     writeFileSync(configPath, bytes);
     const enospc = () => {
       throw Object.assign(new Error("ENOSPC: simulated"), { code: "ENOSPC" });
@@ -87,21 +86,21 @@ describe("vendored config write path", () => {
     try {
       for (const seams of [{ rename: enospc }, { fsync: enospc }]) {
         __setConfigWriteForTest(seams);
-        expect(saveConfig({ agentTerminalSide: "right" })).toBe(false);
+        expect(saveConfig({ displayName: "Robin" })).toBe(false);
         expect(readFileSync(configPath, "utf-8")).toBe(bytes);
         expect(readdirSync(tempDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
       }
       __setConfigWriteForTest(null);
       writeFileSync(configPath, "");
-      expect(saveConfig({ agentTerminalSide: "right" })).toBe(true);
-      expect(loadConfig().agentTerminalSide).toBe("right");
+      expect(saveConfig({ displayName: "Robin" })).toBe(true);
+      expect(loadConfig().displayName).toBe("Robin");
     } finally {
       process.stderr.write = write;
     }
   });
 
   test("loadConfig reads an unchanged config.json once, and a save from this process at once", () => {
-    writeFileSync(join(tempDir, "config.json"), JSON.stringify({ agentTerminalSide: "left" }));
+    writeFileSync(join(tempDir, "config.json"), JSON.stringify({ displayName: "Alex" }));
     const reads: string[] = [];
     __setConfigReadForTest({
       read: (path) => {
@@ -111,19 +110,9 @@ describe("vendored config write path", () => {
       // A minute ahead: the file just written counts as settled.
       now: () => Date.now() + 60_000,
     });
-    for (let i = 0; i < 5; i++) expect(loadConfig().agentTerminalSide).toBe("left");
+    for (let i = 0; i < 5; i++) expect(loadConfig().displayName).toBe("Alex");
     expect(reads.filter((path) => path.endsWith("config.json"))).toHaveLength(1);
-    expect(saveConfig({ agentTerminalSide: "right" })).toBe(true);
-    expect(loadConfig().agentTerminalSide).toBe("right");
-  });
-
-  test("the side guard the annotate endpoint uses accepts exactly the core sides", () => {
-    // serverAnnotate.ts gates POST /api/config on this; it now delegates to
-    // the single definition vendored from @plannotator/core.
-    expect(isAgentTerminalSide("left")).toBe(true);
-    expect(isAgentTerminalSide("right")).toBe(true);
-    expect(isAgentTerminalSide("hidden")).toBe(true);
-    expect(isAgentTerminalSide("top")).toBe(false);
-    expect(isAgentTerminalSide(undefined)).toBe(false);
+    expect(saveConfig({ displayName: "Robin" })).toBe(true);
+    expect(loadConfig().displayName).toBe("Robin");
   });
 });

@@ -87,6 +87,11 @@ export interface ListLook {
    * no face picked shows its project's tile (agents/projectFace.tsx) wherever its icon is drawn. Never with `hideAgents`.
    */
   agentProjectIcons: boolean;
+  /**
+   * Settings → Rows only: "Computer names on projects" off. A project on a linked computer reads bare unless another
+   * project reads the same name (`projectMachineLabels`). Off by default: every linked computer's project names it.
+   */
+  hideMachineNames: boolean;
 }
 
 export type ListLookKey = keyof ListLook;
@@ -118,6 +123,7 @@ export const LIST_LOOK_OFF: ListLook = {
   boldNames: false,
   hidePulls: false,
   agentProjectIcons: false,
+  hideMachineNames: false,
 };
 
 /** The look for someone who chose none (core `INBOX_ROWS_DEFAULT`): smaller thread names on, every other option off. */
@@ -428,6 +434,11 @@ const change = (changes: Partial<ListLook>) => void writeListLookOptions(changes
 export function useListLook(remember = true): [ListLook, (changes: Partial<ListLook>) => void] {
   const look = useSyncExternalStore(remember ? subscribe : ignore, remember ? shown : defaults, defaults);
   return [look, remember ? change : noChange];
+}
+
+/** How many draws watch the look (a list's rows read it once for the list: letterMarks.tsx `ListRowMarks`). */
+export function listLookWatchersForTests(): number {
+  return listeners.size;
 }
 
 /** Tests only: a fresh page that has read nothing and saves nothing. */

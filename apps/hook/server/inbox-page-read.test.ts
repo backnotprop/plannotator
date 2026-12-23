@@ -12,8 +12,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const entry = resolve(import.meta.dir, "index.ts");
 const preload = resolve(import.meta.dir, "../../../tests/helpers/redirect-inbox-page.ts");
@@ -47,6 +49,8 @@ const agents = stubbedAgentClis();
 function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-page-read-")));
   roots.push(root);
+  // Its Inboxes are this test's own children; a killed runner orphans them, and they are stopped then.
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   mkdirSync(home);
   const dataDir = join(root, "data");
@@ -97,7 +101,7 @@ test.each([
 
 test("serving answers with the page it read", async () => {
   const box = sandbox();
-  writeFileSync(box.page, "<!doctype html><title>Inbox</title><p data-page-under-test></p>");
+  writeFileSync(box.page, Bun.zstdCompressSync(Buffer.from("<!doctype html><title>Inbox</title><p data-page-under-test></p>")));
   const proc = box.spawn(["inbox", "--no-open"]);
   let named: InboxEntry | null = null;
   for (let i = 0; i < 300 && !named && proc.exitCode === null; i++) {

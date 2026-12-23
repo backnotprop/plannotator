@@ -46,26 +46,30 @@ test('the edges: stacking starts exactly where a pane would get less than its mi
 
 test('the widths are the ones inbox.css draws the columns at', () => {
   const css = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8');
-  expect(css).toContain(`.ib-listcol.ib-resizable { position: relative; min-width: ${LIST_MIN_WIDTH}px; max-width: calc(100% - ${THREAD_MIN_WIDTH}px - var(--ib-gutter)); }`);
+  expect(css).toContain(`.ib-listcol.ib-resizable { position: relative; min-width: ${LIST_MIN_WIDTH}px; max-width: calc(100% - ${THREAD_MIN_WIDTH}px - var(--ib-pane-gap)); }`);
   expect(css).toContain(`.ib-pane.ib-withfile { flex: none; width: ${THREAD_BESIDE_FILE_WIDTH}px;`);
 });
 
-test('paneGutters: three gutters from --ib-gutter (Soft panes on), none when it is 0px or missing', () => {
+test('paneGutters: the left gutter and one --ib-pane-gap per pane after the list, none on the right; none when both are 0px or missing', () => {
   const g = globalThis as unknown as Record<string, unknown>;
   const saved = { document: Object.getOwnPropertyDescriptor(g, 'document'), getComputedStyle: Object.getOwnPropertyDescriptor(g, 'getComputedStyle') };
   const root = {};
   let gutter = '';
+  let gap = '';
   try {
     Object.defineProperty(g, 'document', { configurable: true, writable: true, value: { querySelector: (sel: string) => (sel === '.pn-inbox' ? root : null) } });
-    Object.defineProperty(g, 'getComputedStyle', { configurable: true, writable: true, value: (el: unknown) => ({ getPropertyValue: (name: string) => (el === root && name === '--ib-gutter' ? gutter : '') }) });
-    gutter = ' 8px';
-    expect(paneGutters()).toBe(24);
-    expect(paneGutters(root as Element)).toBe(24);
-    // Two thread panes: one more gutter between them.
-    expect(paneGutters(root as Element, 2)).toBe(32);
+    Object.defineProperty(g, 'getComputedStyle', { configurable: true, writable: true, value: (el: unknown) => ({ getPropertyValue: (name: string) => (el !== root ? '' : name === '--ib-gutter' ? gutter : name === '--ib-pane-gap' ? gap : '') }) });
+    gutter = ' 4px';
+    gap = ' 10px';
+    expect(paneGutters()).toBe(14);
+    expect(paneGutters(root as Element)).toBe(14);
+    // Two thread panes: one more gap between them.
+    expect(paneGutters(root as Element, 2)).toBe(24);
     gutter = '0px';
+    gap = '0px';
     expect(paneGutters()).toBe(0);
     gutter = '';
+    gap = '';
     expect(paneGutters()).toBe(0);
     Object.defineProperty(g, 'document', { configurable: true, writable: true, value: { querySelector: () => null } });
     expect(paneGutters()).toBe(0);

@@ -64,7 +64,7 @@ export const FileViewSwitch: React.FC<{
                   onClick={() => onSelect(key)}
                   data-file-view-option={key}
                   title={reasonOf(key) ?? LABELS[key].title}
-                  className={`h-7 flex items-center px-2 rounded-md text-xs outline-none data-[highlighted]:bg-muted data-[disabled]:opacity-40 ${view === key ? 'font-medium text-foreground' : 'text-muted-foreground'}`}
+                  className={`h-7 flex items-center px-2 rounded-md text-xs outline-none data-[highlighted]:bg-foreground/8 data-[disabled]:opacity-40 ${view === key ? 'font-medium text-foreground' : 'text-muted-foreground'}`}
                 >
                   {LABELS[key].label}
                 </Menu.Item>

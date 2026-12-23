@@ -4,7 +4,7 @@ Plannotator for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harne
 
 ## Requirements
 
-- DeepSeek Harness 0.2.1-rc.2 or newer, below 0.3.0.
+- DeepSeek Harness 0.2.1-rc.2 or newer, below 0.4.0.
 - The `plannotator` CLI:
 
 ```bash

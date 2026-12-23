@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { AgentToolAnnouncementDialog } from './AgentToolAnnouncementDialog';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const DIALOG = '[data-agent-tool-announcement-dialog]';
@@ -49,7 +50,7 @@ describe('AgentToolAnnouncementDialog', () => {
   test.skipIf(!hasDom)('"Not now" holds focus; Escape and the backdrop dismiss', async () => {
     let dismissed = 0;
     await mount(async () => {}, () => { dismissed += 1; });
-    expect(document.activeElement).toBe(button('No, I’ll just use slash commands'));
+    expectFocusOn(button('No, I’ll just use slash commands'));
 
     await act(async () => press('Escape'));
     expect(dismissed).toBe(1);
@@ -73,6 +74,6 @@ describe('AgentToolAnnouncementDialog', () => {
 
     await act(async () => finish());
     expect(document.querySelector(`${DIALOG} [data-agent-tool-status="saved"]`)).not.toBeNull();
-    expect(document.activeElement).toBe(button('Done'));
+    expectFocusOn(button('Done'));
   });
 });

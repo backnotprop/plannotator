@@ -6,7 +6,7 @@
  * to on request, anyone else's never; never a comment, approval or merge. Everything from the forge is its author's:
  * titles through `pullTitleLine`, branches only when safe, logins and links only when they are what they claim.
  */
-import { INBOX_THREAD_NAME_MAX, inboxPullLabel, type InboxPull } from '@plannotator/core/inbox-types';
+import { INBOX_THREAD_NAME_MAX, PULLS_DETAILS_START, inboxPullLabel, type InboxPull } from '@plannotator/core/inbox-types';
 import { PULL_HANDOFF_TALK, REPO, authorOf, branchIsMine, cutText, forkWords, pullNounOf, pullTitleLine, pullUrl, safeBranch } from './model';
 
 /** One PR's line: "- #12 <title> · <link> · branch <head> into <base> · by <login>". */
@@ -25,7 +25,7 @@ export function pullsHandoffMessage(pulls: readonly InboxPull[]): string {
   const nouns = `${noun}s`;
   const where = REPO.test(first.repo) ? (first.host === 'github.com' ? first.repo : `${first.host}/${first.repo}`) : null;
   const pushable = pulls.every(branchIsMine);
-  const opening = `You're being asked to help me review and discuss ${pulls.length} ${nouns}${where ? ` in ${where}` : ''}.${pushable ? '' : " Don't change any code unless I explicitly tell you to."}`;
+  const opening = `${PULLS_DETAILS_START}${pulls.length} ${nouns}${where ? ` in ${where}` : ''}.${pushable ? '' : " Don't change any code unless I explicitly tell you to."}`;
   const feedback = pushable
     ? `If I ask for changes, make them, push them to the branches if you can, and send me the updated review here. Don't comment on the ${nouns}, approve them or merge them.`
     : `Don't push to the branches, comment on the ${nouns}, approve them or merge them.`;

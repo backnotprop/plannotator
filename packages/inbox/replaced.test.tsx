@@ -12,9 +12,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
+const { resetReplyDraftPageForTests } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'billing-svc-abcdef', name: 'billing-svc', root: '/work/billing-svc', created_at: '2026-10-10T10:00:00.000Z' };
@@ -132,6 +134,9 @@ let picksAnswer: () => Response = () => Response.json({ questions: [] });
 
 beforeEach(() => {
   if (!hasDom) return;
+  // The case that answers the new question leaves a draft on this same thread id.
+  resetReplyDraftPageForTests();
+  localStorage.clear();
   savedFetch = globalThis.fetch;
   posted = [];
   replyAnswer = () => Response.json({ reply: {}, questions: [], replayed: false });
@@ -219,6 +224,10 @@ test.skipIf(!hasDom)('the replaced card: tag, the row naming the new question, t
   expect(old.textContent).not.toContain('Skip');
   expect(old.textContent).not.toContain('Add note');
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(true);
+  // Its chevron comes after the words, never left of them.
+  const fold = button(old, 'Show the old options');
+  expect(fold.querySelectorAll('svg').length).toBe(1);
+  expect(fold.lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   act(() => button(old, 'Show the old options').click());
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(false);
   // The other question of the message is still an answer card.
@@ -236,10 +245,10 @@ test.skipIf(!hasDom)('a link between the cards scrolls to the other card, focuse
   const [q1] = thread.messages[0]!.questions!;
   const fresh = card(el, M2, thread.messages[1]!.questions![0]!.key);
   act(() => (card(el, M1, q1!.key).querySelector('.ib-q-link') as HTMLButtonElement).click());
-  expect(document.activeElement).toBe(fresh);
+  expectFocusOn(fresh, 'the new card');
   expect(fresh.classList.contains('ib-q-target')).toBe(true);
   act(() => (fresh.querySelector('.ib-q-link') as HTMLButtonElement).click());
-  expect(document.activeElement).toBe(card(el, M1, q1!.key));
+  expectFocusOn(card(el, M1, q1!.key), 'the replaced card');
 });
 
 test.skipIf(!hasDom)('no replacement: "No longer applies", and the row links to the agent\'s message', async () => {
@@ -281,7 +290,7 @@ test.skipIf(!hasDom)('the stale guard: a pick replaced while the person writes s
   expect(guard.getAttribute('role')).toBe('alertdialog');
   expect(guard.querySelector('h3')?.textContent).toBe('Question 1 changed before you sent');
   expect(guard.textContent).toContain(`Your pick, ${PICK}, will not be sent.`);
-  expect(document.activeElement).toBe(guard);
+  expectFocusOn(guard, 'the stale guard');
   expect(posted.filter((p) => p.path.endsWith('/reply'))).toEqual([]);
   expect(guard.querySelector('[data-guard-send-rest]')?.textContent).toBe('Send your words only');
 
@@ -317,7 +326,7 @@ test.skipIf(!hasDom)('Answer the new question keeps the draft and goes to the ne
   await new Promise((resolve) => setTimeout(resolve, 20));
   const thread = after('replace');
   expect(el.querySelector('[data-stale-guard]')).toBeNull();
-  expect(document.activeElement).toBe(card(el, M2, thread.messages[1]!.questions![0]!.key));
+  expectFocusOn(card(el, M2, thread.messages[1]!.questions![0]!.key), 'the new card');
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).value).not.toBe('');
   expect(posted.filter((p) => p.path.endsWith('/reply'))).toEqual([]);
 });

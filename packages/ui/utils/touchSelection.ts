@@ -12,6 +12,14 @@ export const TOUCH_PRIMARY_QUERY = '(pointer: coarse)';
 /** How long a selection rests before the HTML viewer's bridge reports it (it changes nothing on the page). */
 export const TOUCH_SELECTION_SETTLE_MS = 400;
 
+/**
+ * The second way to select with a finger (off by default, `touchSelectionSwitch`;
+ * `useAnnotationHighlighterTouchOffer`) offers a resting selection unpainted,
+ * also after TOUCH_SELECTION_SETTLE_MS. Its toolbar, and the pickers it opens,
+ * carry this attribute: a press on them is not the person changing the selection.
+ */
+export const TOUCH_SELECTION_OFFER_SELECTOR = '[data-pn-touch-selection-offer]';
+
 /*
  * The Markdown viewer paints its highlight INTO the text (marks around the
  * selected words), under the system's live selection. Done while the person is

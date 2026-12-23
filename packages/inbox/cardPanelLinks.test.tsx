@@ -13,6 +13,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardRef, InboxCardWire } from '@plannotator/core/inbox-types';
 import type { CardPanelProps } from './board/CardPanel';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { CardPanel, LinkFavicon } = (hasDom ? await import('./board/CardPanel') : {}) as typeof import('./board/CardPanel');
@@ -83,7 +84,15 @@ function panel(more: Partial<CardPanelProps> = {}): HTMLElement {
     projectName: 'app',
     repo: null,
     state: null,
-    canAsk: false,
+    failed: null,
+    holderName: null,
+    givable: false,
+    give: { open: false, onToggle: noop, list: null },
+    before: null,
+    onTakeBack: null,
+    onAsk: null,
+    onTryAgain: noop,
+    onTitle: async () => true,
     rowOf: () => null,
     phone: false,
     now: Date.parse(AT),
@@ -92,15 +101,11 @@ function panel(more: Partial<CardPanelProps> = {}): HTMLElement {
     onShip: noop,
     onRestore: noop,
     onDrop: noop,
-    onSend: noop,
-    onStart: async () => null,
-    onAsk: async () => null,
     onNotes: async () => true,
     onLink: async () => null,
     onOpenThread: noop,
-    onCreateThread: noop,
     ...more,
-  } as CardPanelProps;
+  };
   return mount(createElement(CardPanel, props));
 }
 
@@ -168,7 +173,7 @@ describe('opened card links: Remove', () => {
     expect(host.querySelector(`[data-card-unlink="${YOUTRACK.url}"]`)!.getAttribute('aria-label')).toBe('Remove the link PROJ-123');
     await act(async () => remove.click());
     expect(removed).toEqual([MINE.url]);
-    expect(document.activeElement).toBe(host.querySelector('[data-card-link-field]'));
+    expectFocusOn(host.querySelector('[data-card-link-field]'), 'the field that adds a link');
     expect(host.querySelector('.ib-crdp-refs + [role="alert"]')).toBeNull();
   });
 

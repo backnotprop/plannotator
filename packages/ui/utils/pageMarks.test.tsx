@@ -77,6 +77,29 @@ describe.skipIf(!hasDom)('page marks', () => {
     expect(document.body.hasAttribute('data-pn-popout')).toBe(false);
   });
 
+  test('on: a diagram\'s popout also holds <body data-pn-diagram-popout>; another popout does not', () => {
+    // The Inbox lifts its Ask layer over a diagram's popout on this mark (inbox.css `body:has([data-diagram-popout])`).
+    setPageMarks(true);
+    mount(true);
+    expect(document.body.hasAttribute('data-pn-diagram-popout')).toBe(false);
+    act(() => root!.unmount());
+    root = null;
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    root = createRoot(el);
+    act(() =>
+      root!.render(
+        <popout.PopoutDialog open onClose={() => {}} title="Diagram" dataAttributes={{ 'data-diagram-popout': '' }}>
+          <p>parts</p>
+        </popout.PopoutDialog>,
+      ),
+    );
+    expect(document.body.hasAttribute('data-pn-diagram-popout')).toBe(true);
+    act(() => root!.unmount());
+    root = null;
+    expect(document.body.hasAttribute('data-pn-diagram-popout')).toBe(false);
+  });
+
   test('off (every other host): a popout marks nothing', async () => {
     mount(true);
     expect(dialogs()).toBe(1);

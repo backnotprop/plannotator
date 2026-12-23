@@ -17,8 +17,10 @@ import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_MESSAGE_I
 import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
 import { stubbedAgentClis } from '../../../../tests/helpers/agent-cli-guard'
-import { inboxEntryOf, isAlive, mustSignalInbox, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
+import { inboxEntryOf, isAlive, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
 import { INBOX_DISCOVER_TIMEOUT_MS, STORE_INBOX_TOOLS } from './inbox'
+import { realProcessTimeout } from '../../../../tests/helpers/real-process-timeout';
+realProcessTimeout();
 
 const entry = resolve(import.meta.dir, '../../server/index.ts')
 const binary = process.env.PLANNOTATOR_INBOX_TEST_BINARY
@@ -35,14 +37,26 @@ afterAll(() => {
   removeStubbedHtml(stubs)
 })
 afterEach(async () => {
-  for (const session of sessions.splice(0)) session.quit()
-  for (const root of roots.splice(0)) {
-    // Only an Inbox proven to be the one this world started (tests/helpers/inbox-process.ts).
-    const entry = inboxEntryOf(join(root, 'home', '.plannotator'))
-    if (entry) await stopProvenInboxes([{ entry, root }], { signal: 'SIGKILL' })
-    rmSync(root, { recursive: true, force: true })
+  try {
+    for (const session of sessions.splice(0)) {
+      try {
+        session.quit()
+      } catch {
+        // The world's Inbox is stopped below either way.
+      }
+    }
+  } finally {
+    for (const root of roots.splice(0)) {
+      // Only an Inbox proven to be the one this world started (tests/helpers/inbox-process.ts).
+      const entry = inboxEntryOf(join(root, 'home', '.plannotator'))
+      if (entry) await stopProvenInboxes([{ entry, root }], { signal: 'SIGKILL' })
+      // And any the registry does not name now: one the mod's tool call was still starting
+      // (`plannotator inbox --background` from `$.process.run`, which quit() does not end), or one it replaced.
+      await stopInboxesUnder(root)
+      rmSync(root, { recursive: true, force: true })
+    }
   }
-})
+}, 30_000)
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis()
 
@@ -66,6 +80,8 @@ interface World {
 function world(name: string): World {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-inbox-mod-')))
   roots.push(root)
+  // Its Inboxes run detached, in their own session: if this runner is killed before afterEach, they are stopped then.
+  stopInboxesUnderWhenGone(root)
   const home = join(root, 'home')
   const dataDir = join(home, '.plannotator')
   const project = join(root, 'refund-service')
@@ -198,7 +214,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const w = world('01-registry-and-tool-list')
     const silent = await open(w, 'session-silent')
     // Before this computer ever ran the Inbox: the list bundled with the mod (pinned to a real Inbox by inbox-default-tools.test.ts).
-    expect(silent.inboxTools?.map((tool) => tool.name)).toEqual(INBOX_TOOL_ACTIONS.filter((name) => name !== 'card' && name !== 'steps' && name !== 'routine'))
+    expect(silent.inboxTools?.map((tool) => tool.name)).toEqual(INBOX_TOOL_ACTIONS.filter((name) => name !== 'card' && name !== 'routine'))
     expect(silent.mod.inbox).not.toBeNull()
     await Bun.sleep(2_500)
     expect(silent.host.fetches).toEqual([])
@@ -264,20 +280,23 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const session = await open(w, 'session-long')
     const first = await send(session, w, `Round 1: the queue drains in order.\n\n${QUESTION}`)
     let last = first.message_id
+    const own = [first.message_id]
     for (let round = 2; round <= 20; round++) {
       const reply = await personSends(w, last, `Round ${round - 1}: go ahead.`)
       const answer = await session.callInbox({ action: 'send_message', reply_to: reply, body: `Round ${round}: the queue drains in order.${round === 13 ? ' The flamingo budget is set.' : ''}` }, w.project)
       if ('deny' in answer) throw new Error(answer.deny)
       last = JSON.parse(answer.text.slice(answer.text.indexOf('{'))).message_id
+      own.push(last)
     }
     const read = await session.callInbox({ action: 'read_thread', thread_id: first.thread_id }, w.project)
     if ('deny' in read) throw new Error(read.deny)
     expect(read.text.split('\n')[0]).toStartWith(`Thread ${first.thread_id} (What should the worker do on a Stripe 409?): 39 messages, 19 from the person.`)
     // The transcript is complete: the connection hands it over without the JSON.
     expect(read.text).not.toContain('{"thread"')
-    // The session reads its own messages marked as its own (core's read_thread "you").
-    expect(read.text).toContain(`- ${first.message_id} · Claude Code (you) · `)
-    expect(read.text).toContain(`Q1 `)
+    // The session reads its own messages marked as its own (core's read_thread "you"), here one of its one-line messages.
+    expect(read.text).toContain(`- ${own[9]} · Claude Code (you) · `)
+    expect(read.text).toContain(`- ${first.message_id}/`)
+    expect(read.text).toContain(`(Q1) open: What should the worker do on a Stripe 409?`)
     expect(read.text).toMatch(/\nCursor \d+: read_thread after: \d+ returns only what is new since this read\.$/)
     expect(Buffer.byteLength(read.text)).toBeLessThan(12_000)
     const found = await session.callInbox({ action: 'search', query: 'flamingo' }, w.project)
@@ -291,6 +310,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const w = world('03-send-wakes-the-session')
     startInbox(w)
     const session = await open(w, 'session-wake')
+    // The wake turn runs until ended here: a turn that ends having sent nothing posts its last words in the thread (#5925).
+    session.holdPluginTurns = true
     const asked = await send(session, w, QUESTION)
     const words = 'Retry with the same key.\n\nAnd log the 409 body so we can see why.'
     const replyId = await personSends(w, asked.message_id, words)
@@ -306,7 +327,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const reply = (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)!
     expect(withoutContext(text)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body) }))
     // The details line names the thread; the closing line ends the wake.
-    expect(lines[2]).toBe(`[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it. Your last message was just now]`)
+    expect(lines[2]).toBe(`[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`)
     expect(lines.at(-1)).toBe(INBOX_WAKE_CLOSING_LINE)
     // The body sits whole above the closing line, after the first lines.
     expect(text.endsWith(`\n\n${bodyInWake(reply.body)}\n\n${lines.at(-1)}`)).toBe(true)
@@ -322,6 +343,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
 
     const done = await session.callInbox({ action: 'send_message', body: 'Done: retries reuse the key and the 409 body is logged.', reply_to: replyId }, w.project)
     if ('deny' in done) throw new Error(done.deny)
+    session.endTurn()
     const after = await thread(w, asked.thread_id)
     expect(after.messages.at(-1)?.author).toMatchObject({ kind: 'agent', session: 'session-wake' })
     w.proof('thread shows: Replied (the asking session wrote after the delivered reply)')
@@ -333,6 +355,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const w = world('12-looks-good-wakes-the-session')
     startInbox(w)
     const session = await open(w, 'session-ack')
+    // The wake turn runs until ended here: a turn that ends having sent nothing posts its last words in the thread (#5925).
+    session.holdPluginTurns = true
     const sent = await send(session, w, 'Merged the refund fix. CI is green on main; nothing needs you here.')
     const { port } = registry(w)
     const health = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
@@ -368,6 +392,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     })
     // The note that carried it is not a message of the thread.
     expect((await thread(w, sent.thread_id)).messages.map((m) => m.id)).toEqual([sent.message_id])
+    session.endTurn()
     w.proof(`thread shows: 👍 Looks good · Delivered to Claude Code, ${ack.delivered_at}`)
     await Bun.sleep(2_500)
     expect(session.host.submits).toHaveLength(1)
@@ -468,6 +493,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const w = world('08-answer-after-wake')
     startInbox(w)
     const session = await open(w, 'session-answer')
+    // The wake turn runs until ended here: a turn that ends having sent nothing posts its last words in the thread (#5925).
+    session.holdPluginTurns = true
     const asked = await session.callInbox({ action: 'send_message', body: QUESTION, thread: 'refund-webhooks' }, w.project)
     if ('deny' in asked) throw new Error(asked.deny)
     const sent = JSON.parse(asked.text.slice(asked.text.indexOf('{'))) as { message_id: string; thread_id: string }
@@ -481,6 +508,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(wake.split('\n')[1]).toContain('reply_to set to the id in parentheses on the line above')
     const answer = await session.callInbox({ action: 'send_message', reply_to: header![1], body: 'Done: retries reuse the key.' }, w.project)
     if ('deny' in answer) throw new Error(answer.deny)
+    session.endTurn()
     const answered = JSON.parse(answer.text.slice(answer.text.indexOf('{'))) as { thread_id: string; new_thread: boolean }
     expect(answered.thread_id).toBe(sent.thread_id)
     expect(answered.new_thread).toBe(false)
@@ -539,6 +567,28 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(plainSent.attachments.map((a) => [a.name, a.kind])).toEqual([['minutes.md', 'markdown']])
     w.proof(`project_path "../refund-service" from ${notes} landed in ${w.project}; without it, also in ${w.project} (the session's folder), with notes/minutes.md attached`)
 
+    // Claude Code's guard (early-run.ts) refuses any process whose argv repeats a text of a call that has not run.
+    // A project_path is such a text. The mod checks it with `$.fs.stat` and doesn't start a process for it.
+    for (const given of ['../refund-service', w.project, '.']) {
+      session.host.onRun = (argv) => {
+        if (argv.includes(given)) throw new Error('plannotator: $.process.run: this repeats a Bash call that is not allowed; serve an allowed call at tool.run')
+      }
+      const guarded = await session.callInbox({ action: 'send_message', body: `Filed as ${given}.`, project_path: given }, given === '.' ? w.project : notes)
+      if ('deny' in guarded) throw new Error(guarded.deny)
+      const guardedSent = JSON.parse(guarded.text.slice(guarded.text.indexOf('{'))) as { thread_id: string }
+      expect((await thread(w, guardedSent.thread_id)).project.root, given).toBe(w.project)
+    }
+    session.host.onRun = () => undefined
+    w.proof(`behind the guard, project_path "../refund-service", "${w.project}" and "." all landed in ${w.project}`)
+
+    // An engine that will not look is reported as that, never as a missing folder.
+    session.host.onStat = () => {
+      throw new Error('plannotator: $.fs.stat: not allowed failed: DENIED')
+    }
+    const unchecked = await session.callInbox({ action: 'send_message', body: 'x', project_path: '../refund-service' }, notes)
+    expect('deny' in unchecked && unchecked.deny).toContain('could not check project_path ../refund-service')
+    session.host.onStat = () => undefined
+
     expect(await killInbox(w)).toBe(first.pid)
     for (const bad of ['../missing', join(w.project, 'replay.sh'), 'two\nlines']) {
       const refused = await session.callInbox({ action: 'send_message', body: 'x', project_path: bad }, notes)
@@ -596,7 +646,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     await waitFor('the wake turn', () => session.turns.find((t) => t.text.includes(replyId)))
     await Bun.sleep(3_000)
     expect(session.host.submits).toHaveLength(1)
-    expect(session.host.submits[0]!.split('\n')[2]).toBe(`[Thread ${update.thread_id}: 3 messages, 1 question open, don't re-ask it. Your last message was just now]`)
+    expect(session.host.submits[0]!.split('\n')[2]).toBe(`[Thread ${update.thread_id}: 3 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`)
   }, 120_000)
 
   test('New message: the polls make both sessions of the project live (the writer first); the message reaches the picked session once, as a turn; a gone session is refused', async () => {
@@ -773,6 +823,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const w = world('11-compose-new-thread')
     startInbox(w)
     const session = await open(w, 'session-compose')
+    // The wake turn runs until ended here: a turn that ends having sent nothing posts its last words in the thread (#5925).
+    session.holdPluginTurns = true
     const { port } = registry(w)
     // The mod's poll says where it works: listed under the project before it ever wrote.
     const listed = await waitFor('the session in the live list', async () => {
@@ -808,6 +860,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const answer = await session.callInbox({ action: 'send_message', body: "I'll add the chip after this fix.", reply_to: message.id, thread: 'Session chip' }, w.project)
     if ('deny' in answer) throw new Error(answer.deny)
     expect(JSON.stringify(answer)).toContain('Named this thread: Session chip.')
+    session.endTurn()
     const named = await thread(w, message.thread_id)
     expect(named.messages.map((m) => m.author.kind)).toEqual(['person', 'agent'])
     expect(named.thread_name).toBe('Session chip')

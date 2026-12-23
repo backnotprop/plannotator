@@ -3,6 +3,7 @@
  * and what is at its end (a check, a circle to add it). 56 px tall; the chosen row wears a fill, never a border.
  */
 import type { ReactNode } from 'react';
+import { RecipientRowName } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowName';
 import { HostMark } from '../icons';
 
 export function SheetRow({
@@ -11,6 +12,7 @@ export function SheetRow({
   agent,
   lead,
   title,
+  titleAdded,
   detail,
   end,
   selected = false,
@@ -29,6 +31,8 @@ export function SheetRow({
   /** In the mark's place, for a row that is not an agent. */
   lead?: ReactNode;
   title: string;
+  /** The name the reply's list added after a shared title (recipientNames.ts `added`): it stays in view when the title is cut. */
+  titleAdded?: string | null;
   detail?: string | null;
   end?: ReactNode;
   selected?: boolean;
@@ -63,9 +67,7 @@ export function SheetRow({
     >
       {lead !== undefined ? <span className="ib-sheet-lead">{lead}</span> : <span className="ib-sheet-mark">{host !== undefined && <HostMark host={host} agent={agent} />}</span>}
       <span className="ib-sheet-words">
-        <span className="ib-sheet-t" dir="auto">
-          {title}
-        </span>
+        <RecipientRowName className="ib-sheet-t" name={title} added={titleAdded} />
         {detail && <span className="ib-sheet-d">{detail}</span>}
       </span>
       {end !== undefined && end !== null && end !== false && <span className="ib-sheet-end">{end}</span>}

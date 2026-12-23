@@ -126,8 +126,9 @@ export function extractTags(markdown: string): string[] {
   const h1Match = markdown.match(/^#\s+(?:Implementation\s+Plan:|Plan:)?\s*(.+)$/im);
   if (h1Match) {
     const titleWords = h1Match[1]
+      .normalize('NFC')
       .toLowerCase()
-      .replace(/[^\w\s-]/g, ' ')  // Remove special chars except hyphens
+      .replace(/[^\p{L}\p{M}\p{N}_\s-]/gu, ' ')  // Remove special chars except hyphens and Unicode word chars
       .split(/\s+/)
       .filter(word => word.length > 2 && !stopWords.has(word));
 

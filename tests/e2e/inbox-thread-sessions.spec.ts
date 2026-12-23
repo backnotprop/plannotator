@@ -1,7 +1,8 @@
 /**
  * Who is in a thread with two or more sessions (issue #3108), in a real browser against the compiled binary: the
  * header's line shows the sessions' marks and "N sessions", and a mouse resting on it, a tap or keyboard focus opens
- * it in place into each session's name and state.
+ * it in place into each session's name and state. An agent with a status mark: the face beside the title names the
+ * agent and its state in its tooltip; its messages' icons stay still, and a click on one still folds the message.
  *
  * Nothing is mocked: the binary runs `plannotator inbox --background` under a temp PLANNOTATOR_DATA_DIR and HOME; the
  * threads are written through the Inbox's own /mcp and the live sessions poll its bridge with their titles, as the
@@ -14,7 +15,7 @@ import { expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { LONG_TITLE, seedSessionNamesWorld, type SessionNamesWorld } from '../helpers/inbox-session-names-world';
+import { LONG_TITLE, SESSION_NAMES, seedSessionNamesWorld, type SessionNamesWorld } from '../helpers/inbox-session-names-world';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
@@ -106,6 +107,35 @@ test('one session: no line of sessions in the header', async ({ page }) => {
   await open(page, world!.one);
   await expect(page.locator('section.ib-pane [data-thread-meta]')).toBeVisible();
   await expect(line(page)).toHaveCount(0);
+});
+
+test("an agent with a status mark: the title's face, mark included, names the agent and its state; its message's icon stays still, and a click on it folds the message", async ({ page }) => {
+  // The title's face carries Rex's mark only (agents/rexMark.tsx `useRexMarkOf`); no Rex runs here, so the agents list
+  // the window reads gets the record a Rex pane would put on the billing session (server/inbox-rex-status.ts).
+  await page.route('**/api/inbox/**', async (route) => {
+    if (route.request().method() !== 'GET' || route.request().url().includes('events')) return route.continue();
+    const response = await route.fetch();
+    if (!(response.headers()['content-type'] ?? '').includes('json')) return route.fulfill({ response });
+    const body = (await response.json()) as { agents?: { agents?: { session: string; rex_mark?: unknown }[] }[] };
+    for (const group of Array.isArray(body.agents) ? body.agents : []) for (const a of group.agents ?? []) if (a.session === SESSION_NAMES.billing) a.rex_mark = { state: 'blocked', kind: 'permission' };
+    return route.fulfill({ response, json: body });
+  });
+  await open(page, world!.three);
+  const pane = page.locator('section.ib-pane');
+  const article = pane.locator('[data-message-article]').filter({ has: page.locator('[data-open-head] [data-fold-head]') }).last();
+  const id = (await article.getAttribute('data-message-article'))!;
+  const mark = pane.locator('.ib-phead [data-title-face] .ib-rxm');
+  await expect(mark).toHaveAttribute('aria-label', 'Asking for permission');
+  await expect(article.locator('[data-open-head] .ib-mk')).toBeVisible();
+  await expect(pane.locator('[data-message-article] .ib-rxm')).toHaveCount(0);
+  // Over the badge's own corner, past the icon's edge: the pointer reaches the icon's one target.
+  const badge = (await mark.boundingBox())!;
+  await page.mouse.move(badge.x + badge.width - 2, badge.y + badge.height - 2);
+  await expect(page.locator('[data-side].bg-popover')).toHaveText('Claude Code, Asking for permission');
+  // A press on the message's icon folds the message (the icon takes no pointer; the fold button under the row does).
+  const icon = (await article.locator('[data-open-head] .ib-mk').boundingBox())!;
+  await page.mouse.click(icon.x + icon.width / 2, icon.y + icon.height / 2);
+  await expect(pane.locator(`[data-message-article="${id}"]`)).toHaveAttribute('data-folded', '');
 });
 
 test('a phone: the first tap opens it, one session per line, and nothing runs off the screen', async ({ browser }: { browser: Browser }) => {
