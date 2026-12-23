@@ -18,6 +18,8 @@ const repo = resolve(__dirname, '../..');
 
 export interface ControlsWorld {
   url: string;
+  /** The project's folder. */
+  project: string;
   /** The thread with the picture. */
   picture: string;
   /** The thread and message of the guided review. */
@@ -32,7 +34,7 @@ export interface ControlsWorld {
   agents: SimAgent[];
 }
 
-export async function seedControlsWorld(binary: string, prefix: string): Promise<ControlsWorld> {
+export async function seedControlsWorld(binary: string, prefix: string, extra: Record<string, string> = {}): Promise<ControlsWorld> {
   const root = inboxScratch(prefix);
   const home = join(root, 'home');
   const dataDir = join(root, 'data');
@@ -57,6 +59,7 @@ export async function seedControlsWorld(binary: string, prefix: string): Promise
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
     CODEX_HOME: join(root, 'codex'),
     XDG_CONFIG_HOME: join(root, 'xdg'),
+    ...extra,
   };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   if (started.status !== 0) throw new Error(`inbox --background: ${started.stderr}`);
@@ -78,6 +81,7 @@ export async function seedControlsWorld(binary: string, prefix: string): Promise
 
   return {
     url: started.stdout.trim(),
+    project,
     picture: sent.thread_id as string,
     questions: asked.thread_id as string,
     table: tabled.thread_id as string,

@@ -105,9 +105,9 @@
 .pn-inbox .ib-chat-context > [data-reply-answers] { display: contents; }
 .pn-inbox .ib-chat-context > [data-reply-answers] > :is(.ib-ranswers-line, .ib-ranswers-l) { flex: 1 1 0; min-width: 0; }
 .pn-inbox .ib-chat-context > [data-reply-answers] > .ib-ranswers-line + .ib-ranswers-l { flex: 1 1 calc(100% + 16px); order: -1; }
-.ib-chat-context > * ~ [data-reply-answers] > :is(.ib-ranswers-line, .ib-ranswers-l:first-child) { margin-left: 0; }
-.ib-chat-context > * ~ [data-reply-answers] > .ib-ranswers-line { justify-content: flex-end; }
-.ib-chat-context > * ~ [data-reply-answers] > .ib-ranswers-line > .ib-ic { margin-left: 0; }
+.ib-chat-context > [data-reply-answers]:where(:not(:first-child)) > :is(.ib-ranswers-line, .ib-ranswers-l:first-child) { margin-left: 0; }
+.ib-chat-context > [data-reply-answers]:where(:not(:first-child)) > .ib-ranswers-line { justify-content: flex-end; }
+.ib-chat-context > [data-reply-answers]:where(:not(:first-child)) > .ib-ranswers-line > .ib-ic { margin-left: 0; }
 .ib-chat-context > .ib-rto-wrap { max-width: 60%; }
 /* One answer beside a name: short of room, the question gives way whole. */
 .ib-chat-context > [data-reply-answers] > .ib-ranswers-l:first-child { container: co-answer / inline-size; }

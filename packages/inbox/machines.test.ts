@@ -9,7 +9,8 @@
  * like delivered before that machine answered (PLAN.md section 12).
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxListRow, InboxListSection, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { noteLeftBehind, withLeftBehind } from './commentSaves';
 import { idsIn, InboxApiError, inboxApi, resetListReads, type MachineView, type OutboxView } from './api';
 import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
@@ -227,6 +228,13 @@ describe('held answers', () => {
     expect(outboxLine(held, asleep)).toEqual({ tone: 'waiting', text: 'Will send when MacBook is back' });
     expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'sending'), online)).toEqual({ tone: 'waiting', text: 'Sending to MacBook…' });
     expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'delivered'), online)).toBeNull();
+    // A comment still held for that computer stayed behind: the reply's line says so, waiting and once it went.
+    noteLeftBehind('k1', 1);
+    expect(outboxLine(outbox('k1', 'messages/msg_1/reply', 'sending'), online)!.text).toBe('Sending to MacBook… · 1 comment waits for your next reply');
+    noteLeftBehind('k1', 2);
+    expect(withLeftBehind('k1', 'Delivered to Codex.')).toBe('Delivered to Codex · 2 comments wait for your next reply');
+    noteLeftBehind('k1', 0);
+    expect(withLeftBehind('k1', 'Delivered to Codex.')).toBe('Delivered to Codex.');
     for (const state of ['queued', 'sending'] as const) {
       for (const m of [asleep, online]) expect(outboxLine(outbox('k', 'messages/msg_1/reply', state), m)!.text).not.toMatch(/deliver/i);
     }
@@ -257,20 +265,34 @@ describe('held answers', () => {
     expect(outboxLine(moved, online)!.text).toBe('Not delivered: That session already took this message.');
   });
 
-  test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
+  test("a refusal about a question or action item says its own words, never an id, whatever the other computer's version wrote", () => {
+    const refused = (route: string, answer: Record<string, unknown>) => outbox('k7', route, 'refused', { notice: { kind: 'refused', at: 'x' }, answer });
+    const ask = refused('messages/msg_1/picks', { error: 'Question q-ffa3359b no longer applies (msg_01MAG9KQEPCYRRJFV9PCFRAN5Q); it can no longer be answered.', code: 'question_superseded', key: 'q-ffa3359b' });
+    const item = refused('messages/msg_1/actions/a-7ae106ee', { error: 'Action item a-7ae106ee is superseded: it can no longer be marked.', code: 'action_closed', key: 'a-7ae106ee', state: 'superseded' });
+    const messages = [{ id: 'msg_1', questions: [{ key: 'q-ffa3359b', prompt: 'When should `it` give up?' }, { key: 'a-7ae106ee', prompt: 'Turn on the alert for failed webhooks' }] }] as unknown as InboxMessageWire[];
+    expect(outboxLine(ask, online, messages)!.text).toBe('Not delivered: “When should it give up?” no longer applies.');
+    expect(outboxLine(item, online, messages)!.text).toBe('Not delivered: “Turn on the alert for failed webhooks” no longer applies.');
+    expect(outboxLine(ask, online)!.text).toBe('Not delivered: That question no longer applies.');
+    expect(outboxLine(item, online)!.text).toBe('Not delivered: That action item no longer applies.');
+    const gone = refused('messages/msg_1/look', { error: 'No message msg_01MAG9KQEPCYRRJFV9PCFRAN5Q.', code: 'message_not_found' });
+    expect(outboxLine(gone, online, messages)!.text).toBe('Not delivered: That message is no longer there.');
+  });
+
+  test('a pick refused because the question changed reads the approved line, by its code', () => {
     const laptop = machine(MAC, 'Laptop', 'online');
-    const raw = 'Question q-harbor1 changed since you read it (revision 1).';
+    const raw = 'Question q-4a7b0c1e changed since you read it (revision 1).';
     const changed = outbox('k3', 'messages/msg_harbor/answers', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: raw, code: 'question_revision_conflict', current_revision: 1 } });
     expect(outboxLine(changed, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
-    expect(outboxLine(changed, laptop)!.text).not.toMatch(/q-harbor1|revision/);
+    expect(outboxLine(changed, laptop)!.text).not.toMatch(/q-4a7b0c1e|revision/);
+    // A code this window does not know: that there was a refusal, never the id in its words.
     const other = { ...changed, answer: { error: raw, code: 'question_answered' } };
-    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Question q-harbor1 changed since you read it (revision 1).' });
+    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Laptop refused it.' });
     expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
   });
 
   test('a Send whose question was already sent on that machine reads the same line, never the question key', () => {
     const laptop = machine(MAC, 'Laptop', 'online');
-    const sent = outbox('k4', 'messages/msg_harbor/reply', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'The answer to q-harbor1 was already sent.', code: 'question_already_sent' } });
+    const sent = outbox('k4', 'messages/msg_harbor/reply', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'The answer to q-4a7b0c1e was already sent.', code: 'question_already_sent' } });
     expect(outboxLine(sent, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
   });
 
@@ -508,6 +530,38 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     expect(machineOf(REMOTE_PROJECT)).toBe(MAC);
     const asked = await withFetch(() => json({ read: [] }), () => inboxApi.markProjectRead(REMOTE_PROJECT, 'b1'));
     expect(asked).toEqual([`/api/inbox/m/${MAC}/projects/${REMOTE_PROJECT}/read`]);
+  });
+
+  test('saving and reading a reply draft leave a mentioned thread on its own machine', async () => {
+    const reply = 'msg_01K00000000000000000000001';
+    const target = 'msg_01K00000000000000000000002';
+    const mention = { thread_id: target, title: 'Notes', label: 'Notes', at: 0, project: 'billing-svc', machine: MINI };
+    await withFetch(() => json(listOf([ROW(reply, MAC), ROW(target, MINI)])), () => inboxApi.list());
+    const draft = `/api/inbox/m/${MAC}/threads/${reply}/draft`;
+    const asked = await withFetch(
+      (url) => url === draft ? json({ draft: { thread_id: reply, body: 'Notes', mentions: [mention] } }) : json({ thread: { thread_id: target, messages: [] }, cursor: 1 }),
+      async () => {
+        await inboxApi.saveReplyDraft(reply, 'Notes', null, null, undefined, undefined, null, [mention]);
+        await inboxApi.replyDraft(reply);
+        await inboxApi.thread(target);
+      },
+    );
+    expect(isContested(target)).toBe(false);
+    expect(asked).toEqual([draft, draft, `/api/inbox/m/${MINI}/threads/${target}`]);
+  });
+
+  test('a coordinator and a Combine can refer to another machine’s threads without claiming them', () => {
+    const worker = 'msg_01K00000000000000000000003';
+    const chat = 'msg_01K00000000000000000000004';
+    const combined = 'msg_01K00000000000000000000005';
+    rememberMachine([worker], MINI);
+    const question = { message_id: chat, stand_in: { thread_id: worker, machine: MINI, question: `${worker}/choice` } };
+    const coordinator = { id: 'coo_01K00000000000000000000001', thread_id: chat, managed: [{ thread_id: worker, machine: MINI }], activity: [{ thread_id: worker }] };
+    const combine = { id: 'cmb_01K00000000000000000000001', threads: [{ id: worker }], thread: { id: combined } };
+    for (const answer of [{ question }, { coordinator }, { combines: [combine] }]) rememberMachine(idsIn(answer), MAC);
+    expect(machineOf(worker)).toBe(MINI);
+    expect(machineOf(chat)).toBe(MAC);
+    expect(machineOf(combined)).toBe(MAC);
   });
 
   test('the server says an id is this machine\'s (id_is_local): the window stops forwarding it and asks this Inbox', async () => {

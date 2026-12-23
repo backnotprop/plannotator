@@ -399,6 +399,28 @@ export interface InboxCardRouteLaunch extends InboxLaunchChoice {
 /** Who a card is given to: a running session, or a new one. */
 export type InboxCardRouteTo = { session: string; host: string; name: string | null } | { launch: InboxCardRouteLaunch };
 
+/** The last agent that really had a card, not one whose give was taken back or never got there. */
+export interface InboxCardEarlier {
+  name: string;
+  session: string | null;
+  /** Its own thread for the card. Absent when it has none. */
+  thread?: string;
+  /** The `ibx_` id of the computer that holds that thread. Absent: the card's own. */
+  machine?: string;
+}
+
+export function readInboxCardEarlier(value: unknown): InboxCardEarlier | null {
+  const had = value as Record<string, unknown> | null | undefined;
+  if (!had || !routeText(had.name, 512)) return null;
+  const thread = routeText(had.thread, 64) && MESSAGE_ID.test(had.thread) ? had.thread : null;
+  return {
+    name: had.name,
+    session: routeText(had.session, 512) ? had.session : null,
+    ...(thread ? { thread } : {}),
+    ...(MACHINE_ID.test(String(had.machine)) ? { machine: had.machine as string } : {}),
+  };
+}
+
 /**
  * Who the person is giving the card to, written before anything is sent. `key` makes the send's idempotency key, so a
  * second press, another window or a retry after a lost answer sends one message; `card` is the id the card gets when the
@@ -412,6 +434,8 @@ export interface InboxCardRoute {
   machine_name?: string;
   card?: string;
   to: InboxCardRouteTo;
+  /** Who had the card before this give; the agent it goes to when that is the same one. */
+  earlier?: InboxCardEarlier;
 }
 
 /** On the message that gives a card: which card, by which route (InboxCardRoute.key), and its session's own name. */
@@ -444,6 +468,7 @@ export interface InboxCardMovedFrom {
   at: string;
   /** The threads it linked, each on the computer that holds it. */
   threads: { id: string; machine: string }[];
+  earlier?: InboxCardEarlier;
   /** What happened to it before, newest first: on the card's first line on disk only, never in memory or on the wire. */
   history?: InboxCardHistoryEntry[];
 }
@@ -497,6 +522,7 @@ export function readInboxCardAuthor(value: unknown): InboxAuthor | null {
 
 const CARD_ID = /^crd_[0-9A-HJKMNP-TV-Z]{26}$/;
 const MACHINE_ID = /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/;
+const MESSAGE_ID = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 export function readInboxCardMovedFrom(value: unknown): Omit<InboxCardMovedFrom, "at"> | null {
   const from = value as Record<string, unknown> | null | undefined;
@@ -504,12 +530,14 @@ export function readInboxCardMovedFrom(value: unknown): Omit<InboxCardMovedFrom,
   const list = (field: unknown) => (Array.isArray(field) ? field : []);
   const threads = (list(from.threads) as { id?: unknown; machine?: unknown }[]).filter((t) => routeText(t?.id, 64) && MACHINE_ID.test(String(t.machine)));
   const history = (list(from.history) as InboxCardHistoryEntry[]).filter((entry) => typeof entry?.at === "string" && typeof entry.kind === "string" && readInboxCardAuthor(entry.by) !== null);
+  const earlier = readInboxCardEarlier(from.earlier);
   return {
     machine: from.machine as string,
     machine_name: from.machine_name,
     card: from.card as string,
     before: list(from.before).filter((id): id is string => CARD_ID.test(String(id))),
     threads: threads.map(({ id, machine }) => ({ id: id as string, machine: machine as string })),
+    ...(earlier ? { earlier } : {}),
     ...(history.length > 0 ? { history } : {}),
   };
 }
@@ -787,6 +815,12 @@ export function normalizeInboxCardNotes(value: unknown): { notes: string | null 
   return { notes: trimmed };
 }
 
+/** Whose card it is while it is worked on: given to it, or an agent's own once that agent moved or spoke for it. */
+export function inboxCardHolder(card: InboxCard): Extract<InboxAuthor, { kind: "agent" }> | null {
+  if ((!card.sent && card.column !== "in_progress" && card.column !== "in_review" && card.column !== "done") || card.agent?.kind !== "agent") return null;
+  return card.sent || card.said || card.you || card.moved_by?.kind === "agent" ? card.agent : null;
+}
+
 /** Whether a card stands where giving it put it: In progress (Todo in an older Inbox), and not moved since. */
 export function isInboxCardSentWaiting(card: Pick<InboxCard, "sent" | "column" | "moved_at">): boolean {
   return card.sent !== null && card.sent !== undefined && (card.column === "in_progress" || card.column === "todo") && card.moved_at <= card.sent.at;
@@ -974,12 +1008,16 @@ export function inboxCardAskBody(card: { id: string; title: string }): string {
   return `Where is “${card.title}”? (Board card ${card.id}) Move the card, or say where it stands with the card action.`;
 }
 
-/** What an agent gets when the person gives it a card, from the card and from New card alike: the title, the notes and the links. */
-export function inboxCardStartBody(card: { id: string; title: string; notes: string | null; refs?: readonly InboxCardRef[] | null; prs?: readonly InboxCardPr[] }): string {
+/**
+ * What an agent gets when the person gives it a card, from the card and from New card alike: the title, the notes and the links.
+ * `earlier`: another agent had it before; `thread` only when this one can read it.
+ */
+export function inboxCardStartBody(card: { id: string; title: string; notes: string | null; refs?: readonly InboxCardRef[] | null; prs?: readonly InboxCardPr[] }, earlier: { name: string; thread: string | null } | null = null): string {
+  const had = earlier ? `\n\n${earlier.name} had this card before you.${earlier.thread ? ` Read its thread first (${earlier.thread}) and go on from what it did.` : ""}` : "";
   const notes = card.notes?.trim() ? `\n\n${card.notes.trim()}` : "";
   const urls = inboxCardRefsOf({ refs: card.refs ?? null, prs: card.prs ?? [] }).map((ref) => ref.url);
   const links = urls.length > 0 ? `\n\n${urls.join("\n")}` : "";
-  return `Please start on “${card.title}” (Board card ${card.id}).${notes}${links}\n\nMove the card as the work goes.`;
+  return `Please start on “${card.title}” (Board card ${card.id}).${had}${notes}${links}\n\nMove the card as the work goes.`;
 }
 
 // A card's title is one line (normalizeInboxCardText), so each shape's title ends where its line does.
@@ -987,7 +1025,7 @@ export function inboxCardStartBody(card: { id: string; title: string; notes: str
 const CARD_SENT = /^([\s\S]*)\n\n\(This is “([^\n]*)” on my Board(?:, card [A-Za-z0-9_-]+)?\. It is yours now: move it there as the work goes\.\)$/;
 const CARD_ASK = /^Where is “[^\n]*”\? \(Board card [A-Za-z0-9_-]+\) Move the card, or say where it stands with the card action\.$/;
 // Its links may be an agent's, so they are never the person's words; a paragraph of URLs ending the notes is read as links too.
-const CARD_START = /^Please start on “([^\n]*)” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n([\s\S]*?))??(?:\n\nhttps?:\/\/\S+(?:\nhttps?:\/\/\S+)*)?\n\nMove the card as the work goes\.$/;
+const CARD_START = /^Please start on “([^\n]*)” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n[^\n]+ had this card before you\.(?: Read its thread first \(msg_[A-Z0-9]+\) and go on from what it did\.)?)?(?:\n\n([\s\S]*?))??(?:\n\nhttps?:\/\/\S+(?:\nhttps?:\/\/\S+)*)?\n\nMove the card as the work goes\.$/;
 
 /**
  * Of a person's message the Board wrote from a card (the three above), the card's notes in it: the person's own words

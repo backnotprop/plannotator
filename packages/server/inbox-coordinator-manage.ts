@@ -8,6 +8,7 @@
  * the coordinator's agent is told are the window's. What is new here is only the names: an agent says "ledger on Mini",
  * the window's own words, where the press takes ids.
  */
+import { folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { realpathSync } from "node:fs";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, CoordinatorComputersWire, InboxCoordinatorSettings } from "@plannotator/shared/inbox/coordinator-types";
@@ -70,6 +71,7 @@ export interface CoordinatorManageDeps {
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
 const isAll = (names: readonly string[]) => names.length === 1 && names[0]!.trim().toLowerCase() === "all";
 const real = (path: string) => {
+  if (folderHeld(path)) return path;
   try {
     return realpathSync(path);
   } catch {

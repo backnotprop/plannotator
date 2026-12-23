@@ -1,7 +1,8 @@
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAnnotationRecord, InboxThread } from '@plannotator/core/inbox-types';
-import { inboxApi, type AttachmentsModel } from '../../api';
+import { inboxApi, type AttachmentsModel, type InboxEvent } from '../../api';
+import { machineOf } from '../../inboxUrl';
 import { createSignal, type Signal } from '../../signal';
 import { noteThreadMarks } from '../artifactMarks';
 
@@ -27,6 +28,18 @@ const placesOf = (threadId: string) => [...shown].filter((place) => place.thread
 export const shownThreadFiles = (threadId: string): AttachmentsModel | null => placesOf(threadId).map((place) => place.model()).find((model) => model !== null) ?? null;
 /** Read them again wherever they show: a Send took its comments. */
 export const rereadThreadFiles = async (threadId: string): Promise<void> => void (await Promise.all(placesOf(threadId).map((place) => place.load())));
+
+/** The record is a new message that sends a file these files hold too (the same path): it may have changed on disk. */
+export const sendsFileOf = (files: AttachmentsModel | null, event: InboxEvent | null): boolean =>
+  event?.kind === 'message' && event.first === true && !!event.message.attachments?.some((sent) => files?.attachments.some((file) => file.path === sent.path));
+
+/** Another thread on the same computer sent a file shown here: read it again, so an "Approved" never stands for newer bytes. */
+export function rereadFilesSentElsewhere(event: InboxEvent | null, machine: string | null): void {
+  if (event?.kind !== 'message') return;
+  for (const place of shown) {
+    if (place.threadId !== event.message.thread_id && (machineOf(place.threadId) ?? null) === machine && sendsFileOf(place.model(), event)) void place.load();
+  }
+}
 
 /**
  * The held copy of a coordinator chat's files: the chat waited for them before it drew (coordinator/chatReady.ts), and
@@ -108,10 +121,14 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
   return { model, failed, load, patch, saveRecord, dropRecord, removeComment };
 }
 
+/** A comment saved (or gone) where no pane made the write: every place showing its thread shows it. */
+export const saveShownRecord = (record: InboxAnnotationRecord): void => placesOf(record.thread_id).forEach((place) => place.change((list) => [...list.filter((r) => r.id !== record.id), record]));
+export const dropShownRecord = (threadId: string, id: string): void => placesOf(threadId).forEach((place) => place.change((list) => list.filter((r) => r.id !== id)));
+
 type FileCarrier = InboxThread['messages'][number];
 // A verdict on a file the agent asked to approve changes where that file stands (its tile, its header): read again.
 const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0 || !!m.attachment_verdict;
-const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null, m.attachment_verdict ?? null]);
+const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null, m.attachment_verdict ?? null, m.approval_waits ?? null]);
 
 export function sameThreadFiles(before: InboxThread, after: InboxThread): boolean {
   if (before === after) return true;
@@ -119,6 +136,8 @@ export function sameThreadFiles(before: InboxThread, after: InboxThread): boolea
   const was = new Map(before.messages.filter(carriesFiles).map((m) => [m.id, m] as const));
   const now = after.messages.filter(carriesFiles);
   if (now.length !== was.size) return false;
+  // The archive ends the wait of a file a Mark read already set aside.
+  if ((before.resolved_at === null) !== (after.resolved_at === null) && now.some((m) => m.attachments?.some((a) => a.needs_approval))) return false;
   return now.every((m) => {
     const b = was.get(m.id);
     return b !== undefined && (b === m || filesOf(b) === filesOf(m));

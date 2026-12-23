@@ -10,6 +10,7 @@ import {
   fitViewport,
   sameViewport,
   naturalBoxFromPoints,
+  naturalPinAt,
   overflows,
   paddingInset,
   panBy,
@@ -60,7 +61,7 @@ function hasFinePointer(): boolean {
   return window.matchMedia('(any-pointer: fine)').matches;
 }
 
-/** A box being drawn in Region mode (#2100), in the image's own pixels. */
+/** A box being drawn (#2100), in the image's own pixels; a press that went nowhere ends as a pin, 1 × 1. */
 export interface ZoomDraw {
   /** The box so far (`move`), the box drawn (`end`), or null on `cancel`. */
   box: NaturalBox | null;
@@ -145,7 +146,7 @@ interface Press {
   lastY: number;
   slop: number;
   moved: boolean;
-  /** Region mode: this press draws a box instead of panning. */
+  /** `drawing`: this press draws a box instead of panning. */
   draw?: boolean;
 }
 
@@ -244,11 +245,11 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
   stageAttributes?: Record<string, string>;
   /** The stage's accessible name (it takes focus, as a scroller would). */
   label: string;
-  /** A longer description of the stage (its `aria-describedby` text), e.g. how Region mode draws. */
+  /** A longer description of the stage (its `aria-describedby` text), e.g. how the Comment tool draws. */
   description?: string;
-  /** Region mode: a primary drag draws a box (`onDraw`) instead of panning. */
+  /** A primary drag draws a box (`onDraw`) instead of panning, and a click pins its pixel. */
   drawing?: boolean;
-  /** The box being drawn, its end, or its cancel (Region mode). */
+  /** The box being drawn, its end (or a pin), or its cancel. */
   onDraw?: (draw: ZoomDraw) => void;
   /** Every viewport the image takes, with the stage's size; `eased` when the image moves there over 180 ms (draw boxes the same way). */
   onViewChange?: (view: ZoomViewport, stage: ZoomSize, eased: boolean) => void;
@@ -767,6 +768,14 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     return naturalBoxFromPoints(view, { x: p.startX - box.left, y: p.startY - box.top }, { x: clientX - box.left, y: clientY - box.top }, image);
   };
 
+  /** A press that went nowhere (a click, a tap, a slip of the hand) pins the pixel it landed on. */
+  const pinned = (p: Press, clientX: number, clientY: number): NaturalBox | null => {
+    const box = boxRef.current;
+    if (!box || !viewRef.current || !dimsRef.current) return null;
+    if (p.moved && Math.hypot(clientX - p.startX, clientY - p.startY) >= Math.max(p.slop, MIN_DRAW_SCREEN_PX)) return null;
+    return naturalPinAt(viewRef.current, p.startX - box.left, p.startY - box.top, dimsRef.current);
+  };
+
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!pointers.current.has(event.pointerId)) return;
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -819,8 +828,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     if (!p || p.id !== event.pointerId) return;
     press.current = null;
     setPanning(false);
-    if (p.draw && p.moved) {
-      const drawn = cancelled ? null : drawnBox(p, event.clientX, event.clientY);
+    if (p.draw) {
+      const drawn = cancelled ? null : p.moved ? drawnBox(p, event.clientX, event.clientY) ?? pinned(p, event.clientX, event.clientY) : pinned(p, event.clientX, event.clientY);
       callbacks.current.onDraw?.(drawn ? { box: drawn, phase: 'end' } : { box: null, phase: 'cancel' });
       return;
     }

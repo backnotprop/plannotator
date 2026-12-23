@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { Annotation, Block } from '../types';
+import { AnnotationType, type Annotation, type Block } from '../types';
 import {
   __resetCodeHighlightCacheForTests,
   __setCodeHighlightModuleForTests,
@@ -67,20 +67,22 @@ afterEach(async () => {
 
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
-/** `keepsAdded`: the host lists each saved comment, as an app does. */
+/** `keepsAdded`: the host lists each saved comment, as an app does. `saved`: the ones it lists already. */
 async function mountViewer(
   blocks: Block[],
   markdown: string,
-  { keepsAdded = false }: { keepsAdded?: boolean } = {},
-): Promise<{ container: HTMLElement; added: Annotation[] }> {
+  { keepsAdded = false, saved = [] }: { keepsAdded?: boolean; saved?: Annotation[] } = {},
+): Promise<{ container: HTMLElement; added: Annotation[]; viewer: React.RefObject<import('./Viewer').ViewerHandle | null> }> {
   const Viewer = viewerModule!.Viewer;
+  const viewer = React.createRef<import('./Viewer').ViewerHandle>();
   const added: Annotation[] = [];
   host = document.createElement('div');
   document.body.appendChild(host);
   const Host: React.FC = () => {
-    const [annotations, setAnnotations] = React.useState<Annotation[]>([]);
+    const [annotations, setAnnotations] = React.useState<Annotation[]>(saved);
     return (
       <Viewer
+        ref={viewer}
         blocks={blocks}
         markdown={markdown}
         annotations={annotations}
@@ -103,7 +105,7 @@ async function mountViewer(
     root.render(<Host />);
   });
   await settle();
-  return { container: host!, added };
+  return { container: host!, added, viewer };
 }
 
 /** Select `length` characters from `offset` of `scope`'s text and end the drag. */
@@ -154,7 +156,7 @@ const codeIn = (container: HTMLElement, blockId: string): HTMLElement => {
 
 /** The pending highlight inside `code`: its text and where it starts in the code's text. */
 function paintedIn(code: HTMLElement): { text: string; start: number } | null {
-  const marks = [...code.querySelectorAll<HTMLElement>('[data-highlight-id]')];
+  const marks = [...code.querySelectorAll<HTMLElement>('[data-highlight-id], [data-bind-id]')];
   if (marks.length === 0) return null;
   const before = document.createRange();
   before.setStart(code, 0);
@@ -239,6 +241,22 @@ describe.if(hasDom)('a comment saved before the colours arrive keeps its highlig
     const mark = code.querySelector<HTMLElement>(`[data-highlight-id="${added[0]!.id}"]`);
     expect(mark?.classList.contains('comment')).toBe(true);
   });
+
+  test('a host that lists the comment only once it is saved keeps the highlight in between', async () => {
+    const { mod, release } = gatedPierre();
+    __setCodeHighlightModuleForTests(mod);
+    const blocks = parserModule!.codeDocumentBlocks(YAML, 'yaml');
+    const { container, added } = await mountViewer(blocks, YAML);
+    const code = codeIn(container, 'block-0');
+
+    const at = YAML.lastIndexOf(QUOTE);
+    await selectAt(code, at, QUOTE.length);
+    await save('Turn this one off.');
+    expect(added).toHaveLength(1);
+    await colorsArrive(release, code);
+
+    expect(paintedIn(code)).toEqual({ text: QUOTE, start: at });
+  });
 });
 
 const FENCE = 'const archived = true;\nconst kept = false;';
@@ -264,5 +282,94 @@ describe.if(hasDom)('a pending selection in a fenced code block survives the col
 
     expect(added).toHaveLength(1);
     expect(added[0]).toMatchObject({ blockId: fence.id, startOffset: at, originalText: quote });
+  });
+});
+
+const TWICE = 'const first = { retries: 3 };\nconst second = { retries: 3 };';
+const TWICE_DOC = `# Notes\n\n\`\`\`typescript\n${FENCE}\n\`\`\`\n\nThen:\n\n\`\`\`typescript\n${TWICE}\n\`\`\`\n`;
+const WORDS = 'retries: 3';
+const SECOND = TWICE.lastIndexOf(WORDS);
+
+describe.if(hasDom)('a saved comment on part of a fence, restored before the colours arrive', () => {
+  async function restored(positions?: (code: HTMLElement) => Partial<Annotation>) {
+    const { mod, release } = gatedPierre();
+    __setCodeHighlightModuleForTests(mod);
+    const blocks = parserModule!.parseMarkdownToBlocks(TWICE_DOC);
+    const fence = blocks.filter((b) => b.type === 'code')[1]!;
+    const comment: Annotation = {
+      id: 'saved-1', blockId: fence.id, startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT,
+      text: 'Five.', originalText: WORDS, createdA: 0,
+    };
+    const { container, viewer } = await mountViewer(blocks, TWICE_DOC, { saved: [comment] });
+    const code = codeIn(container, fence.id);
+    Object.assign(comment, positions?.(code));
+    await act(async () => { viewer.current!.applySharedAnnotations([comment]); });
+    expect(code.querySelector('span[style]')).toBeNull();
+    return { code, viewer, comment, release };
+  }
+
+  test('found by its words (a share link, an older comment): its highlight is put back', async () => {
+    const { code, release } = await restored();
+    const plain = paintedIn(code);
+    expect(plain).toEqual({ text: WORDS, start: TWICE.indexOf(WORDS) });
+    await colorsArrive(release, code);
+    expect(paintedIn(code)).toEqual(plain);
+    expect(code.textContent).toBe(TWICE);
+  });
+
+  test('saved at a token of the coloured code: on the copy it was made on once the tokens are there', async () => {
+    const { code, release } = await restored((plain) => {
+      // Two tokens a line: seven more spans before the one that will hold these words.
+      const before = [...plain.closest('article')!.querySelectorAll('span')]
+        .filter((span) => span.compareDocumentPosition(plain) & Node.DOCUMENT_POSITION_FOLLOWING).length;
+      const at = { parentTagName: 'SPAN', parentIndex: before + 7, textOffset: SECOND - TWICE.indexOf('\n') - 2 };
+      return { startMeta: at, endMeta: { ...at, textOffset: at.textOffset + WORDS.length } };
+    });
+    expect(paintedIn(code)?.text).toBe(WORDS);
+    await colorsArrive(release, code);
+    expect(paintedIn(code)).toEqual({ text: WORDS, start: SECOND });
+  });
+
+  test('removed while the code is plain: the code keeps all its text, and the highlight stays away', async () => {
+    const { code, viewer, comment, release } = await restored();
+    await act(async () => { viewer.current!.removeHighlight(comment.id); });
+    expect(code.textContent).toBe(TWICE);
+    await colorsArrive(release, code);
+    expect(paintedIn(code)).toBeNull();
+    expect(code.textContent).toBe(TWICE);
+  });
+});
+
+describe.if(hasDom)('a comment made on part of a fence', () => {
+  test('is saved at its place in the code, whatever the colours do', async () => {
+    const { mod, release } = gatedPierre();
+    __setCodeHighlightModuleForTests(mod);
+    const blocks = parserModule!.parseMarkdownToBlocks(TWICE_DOC);
+    const fence = blocks.filter((b) => b.type === 'code')[1]!;
+    const { container, added } = await mountViewer(blocks, TWICE_DOC, { keepsAdded: true });
+    const code = codeIn(container, fence.id);
+    await colorsArrive(release, code);
+    await selectAt(code, SECOND, WORDS.length);
+    await save('Five.');
+    expect(added[0]).toMatchObject({
+      startMeta: { parentTagName: 'CODE', parentIndex: 1, textOffset: SECOND },
+      endMeta: { parentTagName: 'CODE', parentIndex: 1, textOffset: SECOND + WORDS.length },
+    });
+  });
+
+  test('stays cleared when the colours arrive after every highlight was cleared', async () => {
+    const { mod, release } = gatedPierre();
+    __setCodeHighlightModuleForTests(mod);
+    const blocks = parserModule!.parseMarkdownToBlocks(TWICE_DOC);
+    const fence = blocks.filter((b) => b.type === 'code')[1]!;
+    // The host clears the page of a comment it no longer lists.
+    const { container, viewer } = await mountViewer(blocks, TWICE_DOC);
+    const code = codeIn(container, fence.id);
+    await selectAt(code, SECOND, WORDS.length);
+    await save('Five.');
+    expect(paintedIn(code)).not.toBeNull();
+    await act(async () => { viewer.current!.clearAllHighlights(); });
+    await colorsArrive(release, code);
+    expect(paintedIn(code)).toBeNull();
   });
 });
