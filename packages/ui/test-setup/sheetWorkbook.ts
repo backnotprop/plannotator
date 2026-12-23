@@ -45,15 +45,15 @@ export async function revenueWorkbook(extra?: (wb: Workbook) => void): Promise<U
 
 /**
  * Two sheets, Deals (a name in column B, a short date, built-in format 14, in column C) and Costs. `inserted`: a new
- * row 2, so every deal is one row lower; `added`: a new last row, so none moved.
+ * row 2, so every deal is one row lower; `added`: a new last row, so none moved; `removed`: Beta's row is gone.
  */
-export async function dealsWorkbook(change: { inserted?: boolean; added?: boolean } = {}): Promise<Uint8Array> {
+export async function dealsWorkbook(change: { inserted?: boolean; added?: boolean; removed?: boolean } = {}): Promise<Uint8Array> {
   const wb = createWorkbook();
   const deals = addWorksheet(wb, 'Deals');
   setCell(deals, 1, 2, 'Deal');
   setCell(deals, 1, 3, 'Closes');
   setColumnWidth(deals, 3, 20);
-  const names = [...(change.inserted ? ['Zenith'] : []), 'Acme', 'Beta', 'Core', ...(change.added ? ['Delta'] : [])];
+  const names = [...(change.inserted ? ['Zenith'] : []), 'Acme', ...(change.removed ? [] : ['Beta']), 'Core', ...(change.added ? ['Delta'] : [])];
   names.forEach((name, i) => {
     setCell(deals, i + 2, 2, name);
     setCellNumberFormat(wb, setCell(deals, i + 2, 3, 46_000), 'mm-dd-yy');

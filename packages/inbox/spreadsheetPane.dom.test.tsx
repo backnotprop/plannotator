@@ -5,7 +5,7 @@
  * refuses (not a workbook, password-protected) or a window with no reader shows the Download card with the reason.
  *
  * Words belong to the cell they were written on: they never move to another one because a comment was saved, a save was
- * refused, or the file changed under them.
+ * refused, or the file changed under them, and they are never out of reach.
  *
  * What would regress: an `.xlsx` offered only as a download, a comment saved without its `sheetAnchor`, a badge
  * lost on reopening, or a refused file shown as an empty grid instead of the Download card.
@@ -20,6 +20,7 @@ import { parseSheetWorkbook } from '@plannotator/ui/components/sheet/sheetModel'
 import { setSheetParser } from '@plannotator/ui/utils/sheet';
 import { resetCommentDrafts } from '@plannotator/ui/components/CommentPopover';
 import { clearFileDrafts } from './fileCommentDrafts';
+import { fileCommentsUnsaved } from './fileCommentsUnsaved';
 import { dealsWorkbook, revenueWorkbook } from '../ui/test-setup/sheetWorkbook';
 
 const hasDom = typeof document !== 'undefined';
@@ -360,7 +361,15 @@ test.skipIf(!hasDom)('words whose save is refused go back on their own cell, wha
   expect(field().value).toBe('Beta is wrong');
 });
 
-test.skipIf(!hasDom)('words kept from a closed file never open on another value; they are back once theirs is', async () => {
+const rewriteWith = async (change: Parameters<typeof dealsWorkbook>[0], sha: string) => {
+  serve(await dealsWorkbook(change));
+  await act(async () => rewrite(sha.repeat(64)));
+};
+const escape = () => act(async () => void field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })));
+const unsent = () => [...host!.querySelectorAll<HTMLElement>('[data-unsent-comment]')];
+const press = (within: HTMLElement, name: string) => act(async () => [...within.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
+
+test.skipIf(!hasDom)('words kept from a closed file open where their value is now', async () => {
   setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   serve(await dealsWorkbook());
   await openPane([]);
@@ -368,47 +377,114 @@ test.skipIf(!hasDom)('words kept from a closed file never open on another value;
   await type('Beta is wrong');
   await close();
 
-  // The agent inserted a row: B3 is Acme now.
+  // The agent inserted a row: B3 is Acme now, Beta is B4.
   serve(await dealsWorkbook({ inserted: true }));
   await openPane([]);
-  await settle(LONG_ENOUGH);
-  expect(cell('B3').textContent).toBe('Acme');
-  expect(popover()).toBeNull();
+  await until(() => popover() !== null);
+  expect(popover()!.textContent).toContain('Deals!B4 = Beta');
+  expect(field().value).toBe('Beta is wrong');
   await pick('B3');
   expect(field().value).toBe('');
-  await close();
-
-  serve(await dealsWorkbook());
-  await openPane([]);
-  await until(() => popover() !== null);
-  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
-  expect(field().value).toBe('Beta is wrong');
 });
 
-test.skipIf(!hasDom)('the file rewritten while a comment is written: its words stay on their value, or wait', async () => {
+test.skipIf(!hasDom)('the file rewritten under an open box: the box stays, and goes with its value', async () => {
   setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
   serve(await dealsWorkbook());
   await openPane([]);
   await pick('B3');
   await type('Beta is wrong');
+  const box = field();
 
-  serve(await dealsWorkbook({ added: true }));
-  await act(async () => rewrite('b'.repeat(64)));
-  await until(() => popover() !== null && cell('B5')?.textContent === 'Delta');
+  await rewriteWith({ added: true }, 'b');
+  await until(() => cell('B5')?.textContent === 'Delta');
+  expect(field()).toBe(box);
   expect(popover()!.textContent).toContain('Deals!B3 = Beta');
-  expect(field().value).toBe('Beta is wrong');
 
-  serve(await dealsWorkbook({ inserted: true }));
+  const calls = serve(await dealsWorkbook({ inserted: true }));
   await act(async () => rewrite('c'.repeat(64)));
   await until(() => cell('B3')?.textContent === 'Acme');
+  expect(field()).toBe(box);
+  expect(field().value).toBe('Beta is wrong');
+  expect(popover()!.textContent).toContain('Deals!B4 = Beta');
+  await send();
+  await until(() => comments(calls).length === 1);
+  expect(comments(calls)[0]).toMatchObject({ text: 'Beta is wrong', originalText: 'Deals!B4 = Beta', sheetAnchor: { range: 'B4', fingerprint: 'Beta' } });
+});
+
+test.skipIf(!hasDom)('the cell written on is gone: the box stays and says so, and its comment is saved Unanchored', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  serve(await dealsWorkbook());
+  await openPane([]);
+  await pick('B3');
+  await type('Beta is wrong');
+  const box = field();
+
+  // Half written, it cannot be read: nothing closes.
+  serve(new TextEncoder().encode('half a file'));
+  await act(async () => rewrite('b'.repeat(64)));
   await settle(LONG_ENOUGH);
+  expect(field()).toBe(box);
+
+  const bytes = await dealsWorkbook({ removed: true });
+  const calls = serve(bytes);
+  await act(async () => rewrite('c'.repeat(64)));
+  await until(() => cell('B3')?.textContent === 'Core');
+  expect(field()).toBe(box);
+  expect(field().value).toBe('Beta is wrong');
+  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
+  expect(popover()!.querySelector('[data-sheet-box-lost]')).not.toBeNull();
+  await send();
+  await until(() => comments(calls).length === 1);
+  expect(comments(calls)[0]).toMatchObject({ originalText: 'Deals!B3 = Beta', sheetAnchor: { range: 'B3', fingerprint: 'Beta' } });
+  await until(() => host!.textContent!.includes('Unanchored'));
+  expect(host!.querySelector('[data-sheet-badge]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('words in a closed box: their cell opens them wherever it is; with no such cell they are listed, to finish or discard', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  serve(await dealsWorkbook());
+  await openPane([]);
+  await pick('B3');
+  await type('Beta is wrong');
+  await escape();
   expect(popover()).toBeNull();
 
-  serve(await dealsWorkbook());
-  await act(async () => rewrite('d'.repeat(64)));
-  await until(() => popover() !== null);
-  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
+  await rewriteWith({ inserted: true }, 'b');
+  await until(() => cell('B3')?.textContent === 'Acme');
+  expect(unsent()).toEqual([]);
+  await pick('B3');
+  expect(field().value).toBe('');
+  await pick('B4');
   expect(field().value).toBe('Beta is wrong');
+  await escape();
+
+  await rewriteWith({ removed: true }, 'c');
+  await until(() => unsent().length === 1);
+  expect(unsent()[0]!.textContent).toContain('Deals!B4 = Beta');
+  expect(unsent()[0]!.textContent).toContain('Beta is wrong');
+  expect(fileCommentsUnsaved()).toBe(true);
+  await press(unsent()[0]!, 'Finish');
+  expect(field().value).toBe('Beta is wrong');
+  expect(unsent()).toEqual([]);
+  await escape();
+  await press(unsent()[0]!, 'Discard');
+  expect(unsent()).toEqual([]);
+  expect(fileCommentsUnsaved()).toBe(false);
+});
+
+test.skipIf(!hasDom)('a comment kept for a cell that is gone opens and says so', async () => {
+  setSheetParser(async () => (bytes) => parseSheetWorkbook(bytes));
+  serve(await dealsWorkbook());
+  await openPane([]);
+  await pick('B3');
+  await type('Beta is wrong');
+  await close();
+  serve(await dealsWorkbook({ removed: true }));
+  await openPane([]);
+  await until(() => popover() !== null);
+  expect(field().value).toBe('Beta is wrong');
+  expect(popover()!.textContent).toContain('Deals!B3 = Beta');
+  expect(popover()!.querySelector('[data-sheet-box-lost]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)("a comment on a date holds on a computer in another language, and the agent gets the date in none", async () => {

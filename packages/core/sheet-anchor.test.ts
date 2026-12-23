@@ -14,8 +14,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   normalizeRange,
   parseSheetAnchor,
+  rangeBounds,
   sheetAnchorLocationLine,
   sheetAnchorRestores,
+  sheetRangeLabels,
   sheetCode,
   sheetOriginalText,
   SHEET_ORIGINAL_TEXT_MAX,
@@ -152,6 +154,34 @@ describe('sheetAnchorRestores', () => {
     const amounts = parseSheetAnchor({ v: 1, sheet: 'Costs', range: 'B1:B3', fingerprint: 'Amount', headers: { lastRow: 'Beta' } })!;
     expect(sheetAnchorRestores(amounts, before)).toBe(true);
     expect(sheetAnchorRestores(amounts, inserted)).toBe(false);
+  });
+
+  // Rows keyed by a number and columns headed by a year, the same quantity everywhere.
+  const keyed = (ids: string[], years: string[]): SheetAnchorTarget => ({
+    name: 'Stock',
+    rows: 9,
+    cols: 6,
+    text: (r, c) => (r === 1 ? (c === 1 ? 'ID' : (years[c - 2] ?? '')) : ids[r - 2] === undefined ? '' : c === 1 ? ids[r - 2]! : years[c - 2] === undefined ? '' : '5'),
+  });
+  const stock = keyed(['1001', '1002'], ['2024', '2025']);
+
+  test('a row or column with only a number for a label is known by it', () => {
+    const range = rangeBounds('C3')!;
+    expect(sheetRangeLabels(stock, range)).toEqual({ row: '1002', col: '2025' });
+    const anchor = parseSheetAnchor({ v: 1, sheet: 'Stock', range: 'C3', fingerprint: '5', headers: sheetRangeLabels(stock, range) })!;
+    expect(sheetAnchorRestores(anchor, [stock])).toBe(true);
+    expect(sheetAnchorRestores(anchor, [keyed(['1000', '1001', '1002'], ['2024', '2025'])])).toBe(false);
+    expect(sheetAnchorRestores(anchor, [keyed(['1001', '1002'], ['2023', '2024', '2025'])])).toBe(false);
+    // The empty row under the list had no label at all.
+    const under = rangeBounds('D4')!;
+    const empty = parseSheetAnchor({ v: 1, sheet: 'Stock', range: 'D4', fingerprint: '', headers: sheetRangeLabels(stock, under) })!;
+    expect(sheetAnchorRestores(empty, [stock])).toBe(true);
+    expect(sheetAnchorRestores(empty, [keyed(['1000', '1001', '1002'], ['2024', '2025'])])).toBe(false);
+  });
+
+  test('an anchor stored before numbers were labels reads as it did', () => {
+    expect(sheetAnchorRestores(parseSheetAnchor({ v: 1, sheet: 'Stock', range: 'C3', fingerprint: '5' })!, [stock])).toBe(true);
+    expect(sheetAnchorRestores(parseSheetAnchor({ v: 1, sheet: 'Stock', range: 'D3', fingerprint: '' })!, [stock])).toBe(true);
   });
 
   test('an empty cell is known by its labels alone, also by one it did not have', () => {
