@@ -18,6 +18,7 @@ import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
 import { reasonOf } from './rowReason';
 import { StatusOnTop } from './statusOnTop';
+import { noteDeliveriesReads } from '../readCauses';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
@@ -188,6 +189,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   useEffect(() => {
     if (!visible) return;
     return host.stepsBus.subscribe((change) => {
+      if (change === 'presence' && launched) noteDeliveriesReads('launched');
       if (change === '*' || (change === 'presence' && launched)) retry();
     });
   }, [visible, launched, host.stepsBus, retry]);
