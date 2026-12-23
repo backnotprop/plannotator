@@ -73,3 +73,24 @@ export function themedLinesToHtml(lines: readonly (readonly ThemedTokenish[])[],
   }
   return plain === code ? html : null;
 }
+
+/**
+ * Shiki's time budget for one line (its default). A line that runs over it is
+ * cut short: the rest of the line is one token in the plain colour, and the
+ * lines after it start from the wrong state. A grammar compiles its regexes as
+ * its first fence is tokenized; in JavaScriptCore (Safari) that takes most of a
+ * second for TypeScript, which used to cut the first line of a page's first
+ * TypeScript fence short, so it coloured differently from every later fence.
+ */
+const TOKENIZE_TIME_LIMIT_MS = 500;
+/** Passes over a fence at most, while each one takes the budget. */
+const TOKENIZE_PASSES = 3;
+
+/** A fence's tokens, made again while a pass took so long that a line may have been cut short. Each pass compiles what it reached, so the next gets further. */
+export function tokenizeInFull<T>(tokenize: (timeLimit: number) => T): T {
+  for (let pass = 1; ; pass++) {
+    const started = performance.now();
+    const tokens = tokenize(TOKENIZE_TIME_LIMIT_MS);
+    if (pass === TOKENIZE_PASSES || performance.now() - started < TOKENIZE_TIME_LIMIT_MS - 10) return tokens;
+  }
+}
