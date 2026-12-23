@@ -20,8 +20,9 @@ import { expect, HELD_DRIFT_OFF, test, devices, type Browser, type Page } from '
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { writeAgentCliStubs } from './agent-cli-stubs';
 import { launchOff, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
@@ -91,12 +92,16 @@ const started: { dataDir: string; url: string; agent: SimAgent }[] = [];
 
 test.describe.configure({ mode: 'serial' });
 
+/** Stubs of its own first, so an agent CLI the Inbox asks for its version is never the runner's. */
+const ownPath = (at: string): string => [writeAgentCliStubs(join(at, 'agent-clis')), process.env.PATH ?? ''].join(delimiter);
+
 async function inbox(name: string, debug: boolean) {
   const dataDir = join(root, name);
   launchOff(dataDir);
   const env = {
-    PATH: process.env.PATH ?? '',
+    PATH: ownPath(root),
     HOME: root,
+    PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_BROWSER: NO_BROWSER,

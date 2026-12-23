@@ -61,6 +61,8 @@ const heard: number[] = [];
 /** The main-thread time this module itself has spent, in ms: a line's `self_us` is its share. */
 let spent = 0;
 let lastStall = -Infinity;
+/** When the request watch began. */
+let watchedFrom = 0;
 let observer: PerformanceObserver | null = null;
 let stopWatching: (() => void) | null = null;
 let stopShifts: (() => void) | null = null;
@@ -158,6 +160,7 @@ function heardFrames(entries: PerformanceEntryList): void {
 
 /** Starts the rings and the long-frame observer (perfMarks.ts, debug on). Returns the teardown. */
 export function startBreakdown(): () => void {
+  watchedFrom = clock();
   stopWatching = watchDebugRequests(watch);
   const types = typeof PerformanceObserver === 'undefined' ? [] : (PerformanceObserver.supportedEntryTypes ?? []);
   const type = types.includes('long-animation-frame') ? 'long-animation-frame' : types.includes('longtask') ? 'longtask' : null;
@@ -259,9 +262,27 @@ function frameFields(start: number, end: number): Record<string, unknown> {
   };
 }
 
+/**
+ * The reads that began before the watch, from the browser's own resource timing: the page's head starts the first list
+ * and settings reads (build/inbox-first-list.ts), which no recorder sees and first-list waits for.
+ */
+function readsBeforeWatch(from: number): Read[] {
+  if (from >= watchedFrom) return [];
+  const ours = `${location.origin}/api/inbox/`;
+  const early = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((entry) => entry.startTime >= from && entry.startTime < watchedFrom && entry.name.startsWith(ours));
+  return early.map((entry, at) => ({
+    label: debugRouteLabel(new URL(entry.name).pathname),
+    start: entry.startTime,
+    par: early.slice(0, at).filter((other) => other.responseEnd > entry.startTime).length,
+    head: entry.responseStart || undefined,
+    end: entry.responseEnd,
+    bytes: entry.decodedBodySize,
+  }));
+}
+
 /** The breakdown of one moment, from the rings. Every value a whole number of ms or a count, or a fixed word. */
 export function momentFields(span: MomentSpan): Record<string, unknown> {
-  const inside = reads.filter((read) => read.start >= span.start && read.start <= span.end);
+  const inside = [...readsBeforeWatch(span.start), ...reads.filter((read) => read.start >= span.start && read.start <= span.end)];
   const ended = inside.filter((read) => read.end !== undefined);
   const firstStart = inside.length > 0 ? Math.min(...inside.map((read) => read.start)) : undefined;
   const lastEnd = ended.length > 0 ? Math.max(...ended.map((read) => read.end!)) : undefined;
