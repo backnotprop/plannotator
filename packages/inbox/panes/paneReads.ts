@@ -390,7 +390,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
       const owner = machineOf(threadId);
       const cached = listsThread(deps.latest(), threadId) && (!owner || machineOnline(owner)) ? showableThread(client, threadId) : null;
       if (cached) setLoad(paneId, null);
-      else if (heldThread(client, threadId)) dropThread(client, threadId);
+      else if (heldThread(client, threadId)) dropThread(client, threadId, true);
     }
     /** Another read (the event stream's) already put this thread on screen. */
     const landed = () => (r.loaded?.thread_id === threadId ? r.loaded : null);

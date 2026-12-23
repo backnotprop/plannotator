@@ -70,19 +70,25 @@ export function applyStreamRecord(client: QueryClient, event: InboxEvent | null)
 }
 
 /**
- * A linked machine's record (an `event: machine` frame). It is never applied to a held copy here (its seq and cursor are
- * that machine's, and the frame says nothing of the thread's run line), so the copy it names is stale until read again,
- * and so is every copy of that machine's threads when it names none (a project, a card, a kind this build does not
- * know). A read already on its way that answers from before this record is stale as it lands (`noteMissed`): the
+ * A linked machine's record (an `event: machine` frame). A current copy takes it in place, as this Inbox's own do: its
+ * seq and the copy's cursor are both that machine's, and a frame missed (the machine away, a gap in this stream) has
+ * marked the copy stale. What cannot be applied makes the copy it names stale until read again, and every copy of that
+ * machine's threads when it names none (a project, a kind this build does not know). A read already on its way that answers from before this record is stale as it lands (`noteMissed`): the
  * thread read through the forward carries that machine's cursor.
  */
 export function staleMachineRecord(client: QueryClient, machine: string, seq: number, record: InboxEvent | null): void {
+  // Only the Board reads these, as App.tsx has it for this Inbox's own.
+  if (record?.kind === 'card' || record?.kind === 'initiative') return;
   const threadId = record ? threadOfRecord(record) : null;
   if (threadId === null) {
     staleMachineThreads(client, machine);
     return;
   }
-  if (Number.isSafeInteger(seq)) noteMissed(threadId, seq);
+  if (Number.isSafeInteger(seq)) {
+    const { kind } = applyStreamRecord(client, { ...record!, seq } as InboxEvent);
+    if (kind === 'applied' || kind === 'none') return;
+    noteMissed(threadId, seq);
+  }
   staleThread(client, threadId);
 }
 

@@ -22,7 +22,7 @@ import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvide
 import { WarmCodeHighlight } from './components/WarmCodeHighlight';
 import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { probedInboxQueryClient } from './data/heldProbe';
+import { probedInboxQueryClient } from './data/heldProbe'; import { trimThreadsWhileHidden } from './data/threadMemory';
 import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
@@ -5975,6 +5975,7 @@ function Inbox() {
 export function InboxApp() {
   // The window's one cache (data/client.ts): threads by id, the writes on their way.
   const [queryClient] = useState(probedInboxQueryClient);
+  useEffect(() => trimThreadsWhileHidden(queryClient), [queryClient]);
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="system">

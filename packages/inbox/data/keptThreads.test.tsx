@@ -1,0 +1,75 @@
+/** Read threads the window keeps to draw at once: never too many or too much, never a run line that is not so now. */
+import { expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClientProvider, QueryObserver, type QueryClient } from '@tanstack/react-query';
+import { createInboxQueryClient, THREAD_KEEP, THREAD_KEEP_BYTES, THREAD_KEEP_LOW, THREAD_KEEP_MS } from './client';
+import { inboxKeys } from './keys';
+import { putList } from './queries/list';
+import { heldThread, putThread, showableThread, trimThreads, useHeldThread } from './queries/thread';
+
+const model = (id: string, words = 10, extra: object = {}) =>
+  ({ serverSession: 's', cursor: 1, thread: { thread_id: id, project: { id: 'prj' }, subject: id, resolved_at: null, messages: [{ id, body: 'x'.repeat(words) }] }, ...extra }) as never;
+const ids = (client: QueryClient) => client.getQueryCache().findAll({ queryKey: inboxKeys.threads() }).map((q) => q.queryKey[2] as string);
+const put = (client: QueryClient, id: string, at: number, words?: number, extra?: object) => {
+  const now = Date.now;
+  Date.now = () => at;
+  try {
+    putThread(client, id, model(id, words, extra));
+  } finally {
+    Date.now = now;
+  }
+};
+const listed = (client: QueryClient, id: string, run: string | null) => putList(client, { serverSession: 's', cursor: 1, sections: [{ id: 'new', title: 'New', threads: [{ thread_id: id, run }] }] } as never);
+
+test('the least recently read go first, by count, by size and by age; the one on screen stays', () => {
+  const t = Date.now() - 1_000;
+  const many = createInboxQueryClient();
+  const stop = new QueryObserver(many, { queryKey: inboxKeys.thread('t0'), enabled: false }).subscribe(() => {});
+  for (let i = 0; i <= THREAD_KEEP + 2; i++) put(many, `t${i}`, t + i);
+  expect(ids(many)).toHaveLength(THREAD_KEEP + 1);
+  expect(['t0', 't1', 't2', 't3'].map((id) => ids(many).includes(id))).toEqual([true, false, false, true]);
+  trimThreads(many, true);
+  expect(ids(many)).toHaveLength(THREAD_KEEP_LOW + 1);
+  expect(ids(many)).toContain('t0');
+  stop();
+
+  const big = createInboxQueryClient();
+  for (let i = 0; i < 4; i++) put(big, `b${i}`, t + i, THREAD_KEEP_BYTES * 0.4);
+  expect(ids(big)).toEqual(['b2', 'b3']);
+
+  const old = createInboxQueryClient();
+  put(old, 'o', t);
+  trimThreads(old, false, t + THREAD_KEEP_MS + 1);
+  expect(ids(old)).toEqual([]);
+});
+
+test("a launched thread's copy is drawn only while the list's row says of its agent what the copy says", () => {
+  const client = createInboxQueryClient();
+  const now = Date.now();
+  put(client, 'rests', now, 10, { run: null });
+  put(client, 'works', now, 10, { run: { state: 'working', since: null } });
+  put(client, 'failed', now, 10, { run: { state: 'failed', since: null } });
+  const drawn = (id: string, run: string | null) => (listed(client, id, run), showableThread(client, id) !== null);
+  expect([drawn('rests', null), drawn('rests', 'working'), drawn('works', 'working'), drawn('works', null), drawn('failed', null)]).toEqual([true, false, true, false, false]);
+});
+
+test.skipIf(typeof document === 'undefined')("an old copy's Working line has no time until the open's read lands, also a read that changes nothing", () => {
+  const client = createInboxQueryClient();
+  const run = { state: 'working', since: '2026-12-23T09:00:00.000Z' };
+  put(client, 'w', Date.now() - 3_600_000, 10, { run });
+  listed(client, 'w', 'working');
+  const drawn: (string | null | undefined)[] = [];
+  function Pane() {
+    drawn.push(useHeldThread('w')?.run?.since);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  act(() => root.render(<QueryClientProvider client={client}><Pane /></QueryClientProvider>));
+  expect(drawn.at(-1)).toBeNull();
+  const before = heldThread(client, 'w');
+  act(() => void putThread(client, 'w', model('w', 10, { run })));
+  expect(heldThread(client, 'w')).toBe(before!);
+  expect(drawn.at(-1)).toBe(run.since);
+  act(() => root.unmount());
+});

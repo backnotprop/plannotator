@@ -376,6 +376,41 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   expect(errors).toEqual([]);
 });
 
+test("1b. a thread opened again after six minutes draws at once with the news that came meanwhile, here and on Laptop; unsent words stay", async () => {
+  const words = 'Hold the tide sync until noon';
+  for (const [thread, agent, news] of [[ownThread, own, 'The gateway limit is now 200.'], [far.harbor.thread, far.agent, 'The north berth is booked.']] as const) {
+    const other = thread === ownThread ? far.harbor.thread : ownThread;
+    await openFromList(page, thread, `thread=${thread}`);
+    const reply = page.getByRole('textbox', { name: 'Reply to Claude Code' });
+    await reply.fill(words);
+    await openFromList(page, other, `thread=${other}`);
+    await expect(reply).not.toHaveText(words);
+    await agent.send({ project_path: thread === ownThread ? join(studio.root, 'code', 'fern-api') : far.harbor.project, reply_to: thread, body: news });
+    // The news reached the window: the list says so, and the kept copy took the same record.
+    await expect(page.locator(`[data-thread-id="${thread}"]`).first()).toContainText(news, { timeout: 20_000 });
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 6 * 60_000;
+    });
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    const read = (url: URL) => url.pathname.endsWith(`/threads/${thread}`);
+    await page.route(read, async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.goto(`${studio.url}#thread=${thread}`);
+      await expect(page.locator('.ib-thread').getByText(news)).toBeVisible({ timeout: 3_000 });
+      await expect(reply).toHaveText(words);
+    } finally {
+      release();
+      await page.unroute(read);
+    }
+    await reply.fill('');
+  }
+});
+
 test("2. Laptop's guided review in Studio's window: expand arrows, a picture's preview, package changes and Viewed, all read on Laptop", async () => {
   await page.goto(`${studio.url}#thread=${far.review.thread}&guide=${far.review.message}`);
   await expect(pane(page)).toBeVisible({ timeout: 20_000 });
