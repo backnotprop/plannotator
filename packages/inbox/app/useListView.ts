@@ -4,7 +4,7 @@
  * project names and counts, the list's title, and the held "N new" line. Reads only; App holds the state.
  */
 
-import { drawListRows } from '../components/phoneRowMount';
+import { bringRow } from '../listRows';
 import { beforeDrafts } from '../data/apply/draft';
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
@@ -292,7 +292,7 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   // Drawn now, so focus can follow before the frame paints.
   flushSync(() => (leaveRecentView(), leaveSentView()));
   if (!column || (from?.isConnected && document.activeElement === from)) return;
-  if (row) drawListRows(column.querySelector('.ib-lbody'), [row]);
+  if (row) bringRow(column.querySelector('.ib-lbody')!, row);
   // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
   const rows = row ? [...column.querySelectorAll<HTMLElement>(`.ib-lbody [data-thread-id="${CSS.escape(row)}"]`)] : [];
   const again = rows.find((el) => el.getClientRects().length > 0) ?? rows.find((el) => getComputedStyle(el).display !== 'none');
