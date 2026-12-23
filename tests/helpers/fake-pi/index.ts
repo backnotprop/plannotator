@@ -166,6 +166,7 @@ export function installFakePi(input: { bin: string; state: string; home: string;
   const agentRoot = join(home, flavor === "omp" ? ".omp" : ".pi");
   for (const dir of [bin, state, join(agentRoot, "agent")]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(state, "config.json"), JSON.stringify(input.config ?? {}));
+  writeFileSync(join(state, "owner.pid"), String(process.pid));
   const pi = join(bin, command);
   /** `exec` off: the wrapper runs Pi as its child, as Volta's shim or `node …/cli.js "$@"` does. */
   let exec = true;

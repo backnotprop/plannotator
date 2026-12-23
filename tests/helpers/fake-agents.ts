@@ -25,6 +25,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { endsWithTest } from "./ends-with-test";
 
 export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp"] as const;
 export type FakeAgentBin = (typeof FAKE_AGENT_BINS)[number];
@@ -330,7 +331,7 @@ export function createFakeAgents(prefix = "plannotator-agents-"): FakeAgents {
   const pids = join(root, "pids");
   mkdirSync(pids, { recursive: true });
   const script = join(root, "fake-agent.js");
-  writeFileSync(script, FAKE);
+  writeFileSync(script, endsWithTest() + FAKE);
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,
