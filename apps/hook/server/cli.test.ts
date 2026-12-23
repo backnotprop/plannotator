@@ -459,7 +459,7 @@ describe("setup-goal dir through the entrypoint", () => {
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ goalsDir: "from-config" }));
       const entry = resolve(import.meta.dir, "index.ts");
       const run = async (argv: string[], extra: Record<string, string> = {}) => {
-        const env = { ...process.env, HOME: workDir, PLANNOTATOR_DATA_DIR: dataDir, ...extra };
+        const env = { ...process.env, HOME: workDir, USERPROFILE: workDir, PLANNOTATOR_DATA_DIR: dataDir, ...extra };
         delete env.PLANNOTATOR_GOALS_DIR;
         Object.assign(env, extra);
         const proc = Bun.spawn(["bun", "run", entry, ...argv], { cwd: workDir, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
