@@ -14,7 +14,8 @@
  *   to that session's computer (`POST far-wake`) through the outbox, as this Inbox's own held write, with the command
  *   this Inbox would hand that session if it polled here. Asleep: it waits there, and goes when the computer is back.
  * - Its answer: `POST agent-reply` from a computer writes as one of that computer's sessions only: one this thread
- *   names on that computer (`InboxStore.farSessions`). `POST far-delivered` records that session's delivery.
+ *   names on that computer (`InboxStore.farSessions`). `POST far-delivered` records that session's delivery, or says its
+ *   turn ended, which lets the alert of the question it asked here go (inbox-alert-hold.ts).
  */
 
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -332,8 +333,13 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
-  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`. */
+  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, or the turn it asked `message_id` in ended (`turn_ended`). */
   const delivered = (machine: string, body: Record<string, unknown>) => {
+    if (body.turn_ended === true) {
+      const { id, author } = messageOf(body.message_id, "message_id");
+      if (author.kind !== "agent" || author.session !== body.session || author.machine !== machine) throw new InboxError("not_your_session", "That session is not one of your computer's: nothing was written.");
+      return { ok: true, released: store.releaseAlert(id) };
+    }
     const message = messageOf(body.reply_id, "reply_id");
     const { host } = asSession(machine, message, body.session);
     // A hand-off's notice to the former owner is delivered by its own id (`<reply>-stop`).

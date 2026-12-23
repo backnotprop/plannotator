@@ -1888,9 +1888,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     running: (pid) => antigravityPidAlive(pid),
     moved: () => outsideSteps.sync(),
     take: (conversation, events) => outsideSteps.take(conversation, events),
+    ended: (conversation) => alertHold.turnEnded(conversation),
   });
-  /** Before the outside lines look again: the Antigravity conversations asked for their steps are the ones wanted now. */
-  const wantAntigravitySteps = (): void => antigravitySteps.want([...outsideSteps.wantedSessions()].filter(isAntigravityAgent));
+  // A question its agent was told it could settle alerts a moment later (inbox-alert-hold.ts).
+  const alertHold = createInboxAlertHold(store, {
+    onChange: () => wantAntigravitySteps(),
+    tellFar: ({ session, machine, messageId }) => void machines?.holdWrite(machine, FAR_DELIVERED_ROUTE, { idempotency_key: `turn-ended:${messageId}`, message_id: messageId, session, turn_ended: true }, null, 0),
+  });
+  /** Before the outside lines look again: the Antigravity conversations whose hooks are wanted now, by a window or by a held alert. */
+  const wantAntigravitySteps = (): void =>
+    antigravitySteps.want([...[...outsideSteps.wantedSessions()].filter(isAntigravityAgent), ...alertHold.waitingOn(INBOX_ANTIGRAVITY_HOST).filter(isAntigravityConversationId)]);
   const outsideWatchChanged = (): void => {
     wantAntigravitySteps();
     outsideSteps.watchChanged();
@@ -2605,8 +2612,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
   const spaceStore = SpaceStore.open(dataDir);
-  // A question its agent was told it could settle alerts a moment later (inbox-alert-hold.ts).
-  const alertHold = createInboxAlertHold(store);
   let coordinatorStandIn: CoordinatorStandIn | null = null;
   const artifactMarkBook = new InboxArtifactMarkBook(store);
   const mcpContext: InboxMcpContext = {
@@ -2724,6 +2729,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farReply: async (input, nextStep, working, sent) => {
       const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir, rankingOn), input, nextStep, working, sent) : null;
       if (said) farWakes.noteWriter(typeof input.agent_session === "string" ? input.agent_session.trim() : null, input.agent_host, input.project_path);
+      const asked = said?.structured as { message_id?: unknown; questions?: unknown; machine?: { id: string } } | undefined;
+      if (typeof asked?.message_id === "string" && asked.machine && Array.isArray(asked.questions) && asked.questions.length > 0 && typeof input.agent_session === "string" && typeof input.agent_host === "string") {
+        alertHold.askedFar({ session: input.agent_session.trim(), host: input.agent_host, machine: asked.machine.id, messageId: asked.message_id });
+      }
       return said;
     },
     // search and read_thread's list ask the linked machines too, naming a project by its git remote (inbox-mcp-far-find.ts).
@@ -9991,7 +10000,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         void antigravityHandovers.notice(body.conversation);
         return json({ ok: true });
       }
-      // An Antigravity hook's step (inbox-antigravity-steps.ts): taken only from a conversation a window wants now.
+      // An Antigravity hook's step (inbox-antigravity-steps.ts): taken only from a conversation wanted now.
       if (path === "/api/inbox/control/antigravity-steps") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const fact = readAntigravityHookFact(await req.json().catch(() => null));
