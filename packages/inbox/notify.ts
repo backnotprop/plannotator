@@ -106,6 +106,8 @@ export function returnedItems(rows: readonly InboxListRow[], wasSnoozed: Readonl
 export const NOTICE_CLAIMS_KEY = 'plannotator-inbox-notified';
 /** A claim is kept this long: longer than a hidden tab's timers may lag behind the event. */
 export const NOTICE_CLAIM_MS = 10 * 60_000;
+/** A new thread is news once: a tab that slept for days catches up on what another tab already told. */
+export const THREAD_CLAIM_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * Claim `keys` for this tab: answers the ones no other tab claimed first.
@@ -123,7 +125,7 @@ export async function claimNotices(keys: readonly string[], now: number = Date.n
       claims = {};
     }
     const kept: Record<string, number> = {};
-    for (const [key, at] of Object.entries(claims)) if (typeof at === 'number' && now - at < NOTICE_CLAIM_MS) kept[key] = at;
+    for (const [key, at] of Object.entries(claims)) if (typeof at === 'number' && now - at < (key.startsWith('thread:') ? THREAD_CLAIM_MS : NOTICE_CLAIM_MS)) kept[key] = at;
     const mine = keys.filter((key) => !(key in kept));
     for (const key of mine) kept[key] = now;
     try {
@@ -839,7 +841,8 @@ export function useInboxNotifications(options: {
       const threads = new Map<string, NotifyItem>();
       for (const item of back) threads.set(item.threadId, item);
       for (const threadId of fresh) {
-        if (snoozed.has(threadId)) continue;
+        // Snoozed, or read elsewhere while this page slept.
+        if (snoozed.has(threadId) || rowList.find((row) => row.thread_id === threadId)?.unseen === 0) continue;
         const root = messages.current.get(threadId);
         if (root) threads.set(threadId, { threadId, author: root.author, asks: false, fresh: true, keys: [`thread:${threadId}`] });
       }

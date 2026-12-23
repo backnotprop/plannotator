@@ -93,3 +93,71 @@ test("a question on this computer, and one on a linked computer, each reach the 
     laptop.stop();
   }
 }, 60_000);
+
+test("a linked computer that comes back brings its threads as old news: only one written after that is live, and rings", async () => {
+  const pushes: string[] = [];
+  const start = (name: string) => {
+    const dataDir = join(root, name);
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, "config.json"), "{}");
+    return startInboxServer({
+      dataDir,
+      binaryPath: null,
+      phones: false,
+      alertHoldMs: 0,
+      tailscale: () => ({ status: 1, stdout: "", stderr: "" }),
+      webPush: { graceMs: 500, fetch: (async () => (pushes.push(name), new Response(null, { status: 201 }))) as unknown as typeof fetch },
+    });
+  };
+  const desk = await start("desk");
+  let mac = await start("mac");
+  const stop = new AbortController();
+  try {
+    const at = (port: number) => `http://127.0.0.1:${port}`;
+    const post = (url: string, body: Json) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const offered = (await (await post(`${at(mac.port)}/api/inbox/machines/offer`, {})).json()) as Json;
+    expect((await post(`${at(desk.port)}/api/inbox/machines/link`, { link: offered.link, address: at(mac.port), back: at(desk.port) })).status).toBe(201);
+    expect((await post(`${at(desk.port)}/api/inbox/web-push`, { subscription: { endpoint: "https://web.push.apple.com/phone", keys } })).status).toBe(200);
+
+    /** Each new thread a window of the desk hears from the mac, and whether as live. */
+    const heard: [string, boolean][] = [];
+    void (async () => {
+      const response = await fetch(`${at(desk.port)}/api/inbox/events?machines=1`, { signal: stop.signal });
+      const decoder = new TextDecoder();
+      let text = "";
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        text += decoder.decode(chunk, { stream: true });
+        for (let cut = text.indexOf("\n\n"); cut >= 0; cut = text.indexOf("\n\n")) {
+          const block = text.slice(0, cut);
+          text = text.slice(cut + 2);
+          if (!block.startsWith("event: machine\n")) continue;
+          const frame = JSON.parse(/^data: (.+)$/m.exec(block)![1]!) as Json;
+          if (frame.record?.kind === "message" && frame.record.first) heard.push([frame.record.message.subject, frame.live]);
+        }
+      }
+    })().catch(() => {});
+    const write = (subject: string) => {
+      const project = mac.store.ensureProject({ name: "shop", root: "/work/shop" });
+      mac.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session: "ses_mac", name: "Codex" }, thread: subject, subject, body: "Done." });
+    };
+    const state = async (want: string) => ((await (await fetch(`${at(desk.port)}/api/inbox/machines`)).json()) as Json).machines.some((m: Json) => !m.self && m.state === want);
+    await waitFor("the mac online", () => state("online"), 20_000);
+    write("before");
+    await waitFor("the first thread's push", async () => pushes.length === 1, 15_000);
+    mac.stop();
+    await waitFor("the mac offline", () => state("offline"), 30_000);
+    mac = await start("mac");
+    write("while it was away");
+    await waitFor("the mac back", () => state("online"), 45_000);
+    await new Promise((done) => setTimeout(done, 1_500));
+    expect(heard.filter(([, live]) => live)).toEqual([["before", true]]);
+    expect(pushes).toEqual(["desk"]);
+    write("after");
+    await waitFor("the new thread's push", async () => pushes.length === 2, 15_000);
+    expect(heard.filter(([, live]) => live).map(([subject]) => subject)).toEqual(["before", "after"]);
+  } finally {
+    stop.abort();
+    desk.stop();
+    mac.stop();
+  }
+}, 150_000);

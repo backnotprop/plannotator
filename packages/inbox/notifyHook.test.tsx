@@ -163,7 +163,7 @@ function question(messageId: string, key: string): InboxEvent {
   };
 }
 
-function list(threads: { id: string; section: InboxSectionId; project?: string }[]): ListModel {
+function list(threads: { id: string; section: InboxSectionId; project?: string; unseen?: number }[]): ListModel {
   const rows = threads.map(
     (t) =>
       ({
@@ -171,6 +171,7 @@ function list(threads: { id: string; section: InboxSectionId; project?: string }
         project: { id: 'prj_1', name: t.project ?? 'billing-svc' },
         subject: `Subject ${t.id}`,
         section: t.section,
+        unseen: t.unseen ?? 1,
       }) as unknown as InboxListRow,
   );
   return { sections: [{ id: 'new', label: 'New', threads: rows }] } as unknown as ListModel;
@@ -463,6 +464,55 @@ describe.if(hasDom)('useInboxNotifications', () => {
     // The threads the page opened with never do.
     await batch([message('old', 'old')], both);
     expect(raised).toHaveLength(1);
+  });
+
+  /** The page is loaded again, or another tab opens: a new hook, whose first list is `first`. */
+  async function reopen(count: number, first: ListModel) {
+    act(() => root?.unmount());
+    host?.remove();
+    tabs.length = 0;
+    mountTabs(count);
+    await batch([], first, tabs);
+  }
+  /** Every claim was made `ms` ago. */
+  const claimsAged = (ms: number) => {
+    const claims = JSON.parse(localStorage.getItem(NOTICE_CLAIMS_KEY) ?? '{}') as Record<string, number>;
+    localStorage.setItem(NOTICE_CLAIMS_KEY, JSON.stringify(Object.fromEntries(Object.entries(claims).map(([key, at]) => [key, at - ms]))));
+  };
+  const HOURS = 60 * 60_000;
+
+  test('a page that reloads announces none of the threads it opens with, even with every claim forgotten', async () => {
+    const both = list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]);
+    await batch([message('t1', 't1')], both);
+    expect(raised).toHaveLength(1);
+    localStorage.removeItem(NOTICE_CLAIMS_KEY);
+    await reopen(1, both);
+    await batch([message('old', 'old'), message('t1', 't1')], both);
+    expect(raised).toHaveLength(1);
+  });
+
+  test('a second tab that slept for hours does not announce what the first one did', async () => {
+    await reopen(2, list([]));
+    const after = list([{ id: 't1', section: 'new' }]);
+    await batch([message('t1', 't1')], after, [tabs[0]!]);
+    expect(raised).toHaveLength(1);
+    claimsAged(5 * HOURS);
+    // Its catch-up: the list, then the events it missed.
+    await batch([], after, [tabs[1]!]);
+    await batch([message('t1', 't1')], after, [tabs[1]!]);
+    expect(raised).toHaveLength(1);
+  });
+
+  test('a reconnect after sleep announces only what is new and unread: not what it told before, nor what was read elsewhere', async () => {
+    await batch([message('t1', 't1')], list([{ id: 't1', section: 'new' }]));
+    expect(raised).toHaveLength(1);
+    claimsAged(5 * HOURS);
+    const after = list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }, { id: 'read', section: 'quiet', unseen: 0 }]);
+    await batch([], after);
+    await batch([message('old', 'old'), message('t1', 't1'), message('read', 'read')], after);
+    expect(raised).toHaveLength(1);
+    await batch([message('t2', 't2')], list([{ id: 't2', section: 'new' }]));
+    expect(raised).toHaveLength(2);
   });
 
   test('an Unarchive of a thread archived before the page loaded is not a new thread', async () => {
