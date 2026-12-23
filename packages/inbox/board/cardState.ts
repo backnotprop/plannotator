@@ -1,4 +1,4 @@
-import { INBOX_CARD_LIVE_COLUMNS, inboxAgentName, inboxLaunchStops, isInboxCardPersonColumn, isInboxCardSentWaiting, type InboxAgent, type InboxAgentsGroup, type InboxAuthor, type InboxCardColumn, type InboxCardRouteTo, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxLaunchStops, isInboxCardPersonColumn, isInboxCardSentWaiting, type InboxAgent, type InboxAgentsGroup, type InboxAuthor, type InboxCardColumn, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { Give } from './gives';
 import { waitingThread } from './model';
 
@@ -59,7 +59,7 @@ export function cardHolder(card: InboxCardWire): Extract<InboxAuthor, { kind: 'a
 function pickedUp(card: InboxCardWire, row: InboxListRow | null | undefined): boolean {
   if (!isInboxCardSentWaiting(card)) return true;
   const spoke = !!card.said || !!card.you || (card.heard_by?.kind === 'agent' && card.heard_at > card.sent!.at);
-  return spoke || row?.delivery?.state === 'delivered' || !!row?.delivery?.may_have_gone || row?.run === 'working' || row?.run === 'waiting_terminal';
+  return spoke || row?.delivery?.state === 'delivered' || !!row?.delivery?.may_have_gone || row?.run === 'working';
 }
 
 export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: CardAgents; give: Give | undefined; now: number; asleep: boolean; resting: (session: string) => boolean }): CardState | null {
@@ -91,9 +91,6 @@ export function stoppable(agent: InboxAgent | 'ended' | null): string | null {
   const launch = agent && agent !== 'ended' ? agent.launch : null;
   return launch && inboxLaunchStops(launch.started === true, launch.run ?? null, !!launch.rex, launch.t3 === true || launch.orca === true, launch.turn_error === true) ? launch.id : null;
 }
-
-/** Who a give goes to, in words. */
-export const routeName = (to: InboxCardRouteTo): string => ('launch' in to ? to.launch.name : inboxAgentName({ kind: 'agent', host: to.host, session: to.session, name: null }));
 
 /** The state in words, for a card's spoken name and its line. */
 export function stateWords(state: CardState, said: string | null): string {

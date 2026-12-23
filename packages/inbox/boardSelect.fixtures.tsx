@@ -157,7 +157,6 @@ export function draw(over: Partial<BoardPageProps> = {}): Drawn {
     onChanged: (changed) => void (changed && drawn.changed.push(('id' in changed ? [changed] : [...changed]).map((c) => `${c.id}:${c.column}`))),
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     onToast: (toast) => void drawn.toasts.push(toast),
     ...over,
   };

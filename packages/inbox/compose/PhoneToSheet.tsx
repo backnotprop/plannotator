@@ -117,7 +117,7 @@ export function PhoneToSheet({
     onClose();
   };
   const onKey = (event: ReactKeyboardEvent) => {
-    if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
+    if (event.defaultPrevented || holdsImeEscape(event) || isImeCompositionKey(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (navKeys.length === 0) return;

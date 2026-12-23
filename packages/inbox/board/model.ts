@@ -23,7 +23,6 @@ import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
   inboxAgentName,
-  inboxCardLine,
   inboxCardPriorityOf,
   inboxGroupWaitsOnPerson,
   isInboxCardDropUnseen,

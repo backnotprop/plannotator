@@ -85,7 +85,7 @@ async function send(input: GiveInput, card: InboxCardWire): Promise<InboxCardWir
     if (agent.kind === 'session' && input.thread) {
       const sent = await inboxApi.newMessage(input.thread, { session: agent.session, ...message });
       if (sent.held) throw new InboxHeldError(sent.held, null);
-      return at(sent.card ?? (await inboxApi.card(card.id)).card, agent.machine);
+      return at(('card' in sent && sent.card) || (await inboxApi.card(card.id)).card, agent.machine);
     }
     const sent = await inboxApi.startThread({ to: startTo(agent, trust), ...message }, agent.machine);
     return at(sent.card ?? (await inboxApi.card(card.id)).card, agent.machine);

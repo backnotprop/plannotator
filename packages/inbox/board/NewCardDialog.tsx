@@ -8,16 +8,13 @@ import { Icon } from '../icons';
 import { Modal } from '../components/Updates';
 import { HashtagFieldMenu } from '../components/HashtagFieldMenu';
 import { useHashtagPicker, useInitiativeTags } from '../hashtags';
-import { ToPicker } from '../compose/ToPicker';
-import { ToSessionWords } from '../compose/ToSessionWords';
-import { useSessionNames } from '../compose/sessionNames';
-import { toNamedWords } from '../compose/toName';
-import { HERE } from '../compose/toMachines';
-import { useToSessions } from '../compose/useToSessions';
-import { composeGroups, hostLabel, type ComposeTarget } from '../compose/model';
-
-/** Where a New card goes: Backlog by default, or straight to an agent (Todo). The Icebox folded into Backlog (Board columns v2). */
-export type NewCardMode = 'backlog' | 'send';
+import { parseInboxCardRef } from '../../shared/inbox/card-refs';
+import { useBoardLayout } from './boardColumns';
+import type { BoardColumnsLayout } from './boardColumnsModel';
+import { GiveButton } from './CardStatus';
+import type { CardAgent } from './cardRoute';
+import type { GivePlaces, GiveTrust } from './giveCard';
+import { GiveList } from './GiveList';
 
 const NO_MACHINES: readonly MachineView[] = [];
 
@@ -26,10 +23,12 @@ export interface NewCardInput {
   notes: string | null;
   /** Links, as typed (each `owner/repo#123` or a URL). */
   refs: string[];
-  mode: NewCardMode;
+  /** The person's column it goes in; given to an agent, it goes on to In progress. */
+  lane: string;
   project: string | null;
-  /** `machine`: the linked computer the agent runs on, where the card is made; null for this one. */
-  to: (ComposeTarget & { machine: string | null }) | null;
+  /** The agent it is given to: the card is made on that agent's computer. */
+  agent: CardAgent | null;
+  trust: GiveTrust | null;
   /** The initiative the card starts in (the Board's filter, approval "board-initiatives"), or null. */
   initiative: string | null;
 }
@@ -49,13 +48,9 @@ export function splitRefs(text: string): string[] {
 }
 
 /**
- * New card, as mocked (approval "inbox-board", step 2): a title, notes, the
- * project (or the agent, when sent), links (issues, PRs, any web page), and two plain
- * buttons for where it goes: Backlog (the default, sent to no agent) or Send
- * to an agent (compose's live-session picker; the notes are the message; the
- * card lands in Todo). The main button names the action: "Add to Backlog",
- * "Send to Claude Code". On a phone the dialog is a full screen with
- * Cancel and the action at the top.
+ * New card: a title, notes, links and its project; the column it goes in (Backlog unless the person picks another),
+ * and the same "Give to an agent" as on a card, which adds it and gives it at once. On a phone the dialog is a full
+ * screen with Cancel and Add at the top.
  */
 export function NewCardDialog({
   projects,
@@ -64,7 +59,8 @@ export function NewCardDialog({
   machines: allMachines = NO_MACHINES,
   home,
   phone,
-  initialMode = 'backlog',
+  cardId,
+  places,
   initiatives = [],
   defaultInitiative = null,
   onClose,
@@ -81,7 +77,9 @@ export function NewCardDialog({
   machines?: readonly MachineView[];
   home: string | null;
   phone: boolean;
-  initialMode?: NewCardMode;
+  /** The id the card gets: its message names it. */
+  cardId: string;
+  places: GivePlaces;
   onClose: () => void;
   /** Resolves to an error to show, or null when the card was made. */
   onCreate: (input: NewCardInput) => Promise<string | null>;
@@ -89,18 +87,17 @@ export function NewCardDialog({
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [links, setLinks] = useState('');
-  const [mode, setMode] = useState<NewCardMode>(initialMode);
+  const layout = useBoardLayout();
+  const [lane, setLane] = useState(() => (layout.columns.find((c) => c.counts_as === 'backlog') ?? layout.columns[0]!).id);
+  const column = layout.columns.find((c) => c.id === lane) ?? layout.columns[0]!;
   const [project, setProject] = useState<string | null>(defaultProject ?? projects[0]?.id ?? null);
   const [initiative, setInitiative] = useState<string | null>(defaultInitiative && initiatives.some((i) => i.id === defaultInitiative) ? defaultInitiative : null);
   const initiativeName = initiative ? (initiatives.find((i) => i.id === initiative)?.name ?? null) : null;
-  const [chosen, setChosen] = useState<string | null>(null);
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const nameOf = useSessionNames();
   const titleRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
-  const toRef = useRef<HTMLButtonElement>(null);
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   // `#` in the title or notes picks the card's initiative (approval "board-hashtags"): the token below says it, and
   // the tag leaves the text (cards show no mark, so a title carries none).
@@ -111,55 +108,23 @@ export function NewCardDialog({
   const notesHash = useHashtagPicker({ text: notes, setText: setNotes, fieldRef: notesRef, tags, onPick: pickInitiative, bareEscapeDismisses: true });
   useEffect(() => titleRef.current?.focus(), []);
   const projectRow = projects.find((p) => p.id === project) ?? null;
-  const groups = useMemo(() => composeGroups(sessions?.projects ?? [], projectRow ? { id: projectRow.id, root: projectRow.root } : null), [sessions, projectRow]);
-  const { target, targetOn, targetMachineName, targetApart: apart, machines, anyLive, settled } = useToSessions({ active: true, mark: 'card-create', all: allMachines, sessions, groups, home, chosen });
-  const targetName = target && !phone ? nameOf(target) : null;
-  // What tells it from another running session that reads the same (compose/sessionApart.ts): To's Tip and spoken name.
-  const targetApart = targetName ? apart : null;
-
-  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
-  const submit = async () => {
-    const text = title.replace(/\s+/g, ' ').trim();
-    if (!text) {
-      setError('Give the card a title.');
-      titleRef.current?.focus();
-      return;
-    }
-    if (mode === 'send' && !target) {
-      setError(anyLive ? 'Choose an agent to send it to.' : 'No agent is running. Add it to Backlog, and send it from the card when one is.');
-      (toRef.current ?? titleRef.current)?.focus();
-      return;
-    }
-    if (mode !== 'send' && !project) {
-      setError('A card needs a project: an agent’s first message makes one.');
-      return;
-    }
+  const words = { id: cardId, title: title.replace(/\s+/g, ' ').trim(), notes: notes.trim() || null, prs: [], refs: splitRefs(links).flatMap((ref) => parseInboxCardRef(ref) ?? []) };
+  const untitled = () => {
+    if (words.title) return false;
+    setError('Give the card a title.');
+    titleRef.current?.focus();
+    return true;
+  };
+  const submit = async (agent: CardAgent | null, trust: GiveTrust | null = null) => {
+    if (busy || untitled()) return;
+    if (!agent && !project) return setError('A card needs a project: an agent’s first message makes one.');
     setBusy(true);
     setError(null);
-    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' && target ? { ...target, machine: targetOn } : null, initiative });
+    const failed = await onCreate({ title: words.title, notes: words.notes, refs: splitRefs(links), lane, project, agent, trust, initiative });
     setBusy(false);
     if (failed) setError(failed);
   };
-
-  // One choice of two: native radios in one group (arrows move it), drawn as plain buttons.
-  const modeButton = (value: NewCardMode, icon: 'board' | 'send', label: string, short: string) => (
-    <label className="ib-ncd-mode" data-new-card-mode={value} data-on={mode === value ? '' : undefined}>
-      <input
-        type="radio"
-        name={`ib-ncd-mode-${uid}`}
-        value={value}
-        checked={mode === value}
-        aria-label={label}
-        onChange={() => {
-          setMode(value);
-          setError(null);
-          if (value === 'send' && !chosen && anyLive) setPicker(true);
-        }}
-      />
-      {value === 'backlog' ? <StatusMark column="backlog" size={15} /> : <Icon name={icon} size={15} />}
-      <span aria-hidden="true">{phone ? short : label}</span>
-    </label>
-  );
+  const dialog = () => titleRef.current?.closest<HTMLElement>('dialog') ?? null;
 
   return (
     <Modal labelledBy={`ib-ncd-t-${uid}`} testId="new-card" onClose={onClose} ownKeys className={`ib-ncd${phone ? ' ib-ncd-phone' : ''}`}>
@@ -167,7 +132,7 @@ export function NewCardDialog({
         className="ib-ncd-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          void submit(null);
         }}
       >
         <div className="ib-ncd-head">
@@ -179,7 +144,7 @@ export function NewCardDialog({
           <h2 id={`ib-ncd-t-${uid}`}>New card</h2>
           {phone ? (
             <button type="submit" className="ib-ncd-bar ib-strong" disabled={busy} data-new-card-add="">
-              {mode === 'send' ? 'Send' : 'Add'}
+              Add
             </button>
           ) : (
             <button type="button" className="ib-ncd-x" aria-label="Close" onClick={onClose}>
@@ -225,7 +190,7 @@ export function NewCardDialog({
               id={`ib-ncd-notes-${uid}`}
               ref={notesRef}
               className="ib-ncd-notes"
-              placeholder={mode === 'send' ? 'Notes: what the agent should do. They are the message it gets.' : 'Notes (optional)'}
+              placeholder="Notes (optional)"
               value={notes}
               onChange={(event) => {
                 setNotes(event.target.value);
@@ -256,41 +221,8 @@ export function NewCardDialog({
           </label>
         </div>
         <div className="ib-ncd-row">
-          {mode === 'send' ? (
-            <>
-              <span className="ib-ncd-l">To</span>
-              {sessions && !anyLive && settled ? (
-                <span className="ib-ncd-none" data-new-card-to="none">
-                  <Icon name="info" size={15} />
-                  No agent is running
-                </span>
-              ) : (
-                <button
-                  ref={toRef}
-                  type="button"
-                  className="ib-cp-tobtn"
-                  data-compose-to={target ? target.session : 'choose'}
-                  aria-haspopup="listbox"
-                  aria-expanded={picker}
-                  aria-label={target ? `To: ${toNamedWords(target, targetName, targetMachineName, targetApart)}. Change` : anyLive ? 'To: choose an agent' : 'To: looking for live agents'}
-                  onClick={() => anyLive && setPicker((open) => !open)}
-                >
-                  {/* Named first, as its list names it (compose/sessionNames.tsx); a phone as before. */}
-                  {target ? (
-                    <ToSessionWords target={target} name={targetName} machine={targetMachineName} apart={targetApart} />
-                  ) : (
-                    <span className="ib-cp-tod">{anyLive ? 'Choose an agent' : 'Looking for live agents…'}</span>
-                  )}
-                  <Icon name="chevD" size={14} />
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="ib-ncd-l">In</span>
-              <ProjectPicker projects={projects} project={projectRow} home={home} onPick={setProject} />
-            </>
-          )}
+          <span className="ib-ncd-l">In</span>
+          <ProjectPicker projects={projects} project={projectRow} home={home} onPick={setProject} />
           {initiativeName && (
             // Made on a Board filtered to an initiative: the card starts in it; × takes it out.
             <span className="ib-bflt-tok ib-ncd-ini" data-new-card-initiative={initiative ?? ''}>
@@ -304,58 +236,81 @@ export function NewCardDialog({
             </span>
           )}
         </div>
-        {picker && mode === 'send' && (
-          <div className="ib-ncd-pick">
-            <ToPicker
-              includeWorkers
-              groups={groups}
-              machines={machines}
-              opensOn={targetOn ?? HERE}
-              selected={chosen}
-              home={home}
-              phone={phone}
-              onPick={(picked) => {
-                setChosen(picked.session);
-                setPicker(false);
-                setError(null);
-                toRef.current?.focus();
-              }}
-              onClose={() => {
-                setPicker(false);
-                toRef.current?.focus();
-              }}
-            />
-          </div>
-        )}
         {error && (
           <p className="ib-error ib-ncd-err" role="alert" data-new-card-error="">
             {error}
           </p>
         )}
         <div className="ib-ncd-foot">
-          <div className="ib-ncd-modes" role="radiogroup" aria-label="Where it goes">
-            {modeButton('backlog', 'board', 'Backlog', 'Backlog')}
-            {modeButton('send', 'send', 'Send to an agent', 'Agent')}
-          </div>
+          <ColumnPicker lane={column} onPick={setLane} />
+          <span className="ib-bsp" />
           {!phone && (
-            <>
-              <span className="ib-bsp" />
-              <button type="button" className="ib-btn ib-ghost" onClick={onClose}>
-                Cancel
-              </button>
-              <button type="submit" className="ib-btn ib-pri" disabled={busy} data-new-card-add="">
-                {mode === 'send' && <Icon name="send" size={15} />}
-                {action}
-              </button>
-            </>
+            <button type="button" className="ib-btn ib-ghost" onClick={onClose}>
+              Cancel
+            </button>
           )}
+          <GiveButton words="Give to an agent" className="ib-btn ib-soft" open={picker} onToggle={() => (picker ? setPicker(false) : untitled() || setPicker(true))} />
+          {!phone && (
+            <button type="submit" className="ib-btn ib-pri" disabled={busy} data-new-card-add="">
+              Add to {column.name}
+            </button>
+          )}
+          <GiveList
+            open={picker}
+            words={words}
+            from={null}
+            project={projectRow}
+            places={places}
+            machines={allMachines}
+            sessions={sessions}
+            home={home}
+            phone={phone}
+            host={dialog()}
+            onClose={() => setPicker(false)}
+            onGive={(agent, trust) => {
+              setPicker(false);
+              void submit(agent, trust);
+            }}
+          />
         </div>
       </form>
     </Modal>
   );
 }
 
-/** The project a Backlog card goes in: a menu of the sidebar's projects. */
+/** The column the card goes in, at the dialog's foot: it opens upward. */
+function ColumnPicker({ lane, onPick }: { lane: BoardColumnsLayout['columns'][number]; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const layout = useBoardLayout();
+  return (
+    <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
+      <Menu.Trigger className="ib-cp-tobtn ib-ncd-col" aria-label={`Column: ${lane.name}. Change`} data-new-card-column={lane.id}>
+        <StatusMark column={lane.counts_as} tone={lane.color} size={15} />
+        <span dir="auto">{lane.name}</span>
+        <Icon name="chevD" size={14} />
+      </Menu.Trigger>
+      <Menu.Portal container={dialogElement()}>
+        <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={4}>
+          <Menu.Popup className="ib-pm" aria-label="Column">
+            <Menu.RadioGroup value={lane.id} onValueChange={onPick} aria-label="Column">
+              {layout.columns.map((c) => (
+                <Menu.RadioItem key={c.id} value={c.id} closeOnClick className="ib-pmi" label={c.name} data-new-card-lane={c.id}>
+                  <StatusMark column={c.counts_as} tone={c.color} size={15} />
+                  {c.name}
+                  {c.id === lane.id && <Icon name="check" size={15} className="ib-pmi-check" />}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+const dialogElement = () => (typeof document === 'undefined' ? undefined : (document.querySelector<HTMLElement>('dialog[data-dialog="new-card"]') ?? undefined));
+
+/** The project a card goes in: a menu of the sidebar's projects. */
 function ProjectPicker({ projects, project, home, onPick }: { projects: readonly ProjectFolder[]; project: ProjectFolder | null; home: string | null; onPick: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   if (!project) return <span className="ib-ncd-none">No project yet</span>;
@@ -375,7 +330,7 @@ function ProjectPicker({ projects, project, home, onPick }: { projects: readonly
         {label}
         <Icon name="chevD" size={14} />
       </Menu.Trigger>
-      <Menu.Portal container={typeof document !== 'undefined' ? (document.querySelector('dialog[data-dialog="new-card"]') as HTMLElement | null) ?? undefined : undefined}>
+      <Menu.Portal container={dialogElement()}>
         <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={4}>
           <Menu.Popup className="ib-pm" aria-label="Project">
             {projects.map((p) => (

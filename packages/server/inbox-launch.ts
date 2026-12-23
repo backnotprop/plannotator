@@ -2966,7 +2966,6 @@ ${result.text}`);
     }
     const { root, host } = launchById(match[1]!);
     const launch = root.launch!;
-    const state = stateOf(host);
     // From another machine: only what a person pressed in a window there (its Inbox checked; this door trusts its token),
     // or a command's Stop, Try again or Delete there, which carries who ran it (`by`; that Inbox's forward, `commandSendsNow`).
     const byCommand = commandByOf(body);
