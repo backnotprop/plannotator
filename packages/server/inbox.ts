@@ -2545,7 +2545,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     dataDir,
     networkDrives: async () => (await mounted.list()).filter((drive) => drive.network).map((drive) => drive.path),
     ...options.folderGate,
-    // What background work left out while the folder was closed: its projects' repository names, then the lists.
+    // Read as null while the folder was closed, and kept as that for a while.
     onOpened: (root) => {
       const inside = store.allProjects().filter((project) => project.root === root || project.root.startsWith(`${root}/`));
       for (const project of inside) void repos.refresh(project.root).then(learnGitlabRemote);
