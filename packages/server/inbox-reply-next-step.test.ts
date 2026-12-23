@@ -122,17 +122,14 @@ describe("the removed wait_for_reply, as an older plugin, skill or raw client st
     const client = new Client({ name: "inbox-old-wait-test", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
     clients.push(client);
-    const sent = (await client.callTool({ name: "send_message", arguments: { body: "Plain note", project_path: project, agent_session: "ses_asker" } })).structuredContent as { message_id: string; thread_id: string };
-    const tag = (key: string) =>
-      fetch(`http://127.0.0.1:${server.port}/api/inbox/messages/${sent.message_id}/reply`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: key, words: "See this.", tags: [{ session: "ses_only_old" }] }),
-      });
-    expect((await tag("k1")).status).toBeGreaterThanOrEqual(400);
+    const sent = (await client.callTool({ name: "send_message", arguments: { body: "Plain note", project_path: project, agent_session: "ses_asker" } })).structuredContent as { thread_id: string };
+    // The `@` list, not a tag's own answer: right after a start a plain tag to a session not heard from yet goes out too.
+    const offered = async () =>
+      ((await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${sent.thread_id}/taggable`)).json()) as { sessions: { session: string }[] }).sessions.find((one) => one.session === "ses_only_old");
+    expect(await offered()).toBeUndefined();
     const old = (await client.callTool({ name: "wait_for_reply", arguments: { thread_id: sent.thread_id, agent_session: "ses_only_old", agent_host: "codex", agent_name: "Codex" } })) as { isError?: boolean };
     expect(old.isError).toBe(true);
-    expect((await tag("k2")).status).toBe(200);
+    expect(await offered()).toMatchObject({ host: "codex", kind: "mcp", name: "Codex", taggable: true });
   });
 
   test("a body of several calls gets the MCP server's own answer, not a crash", async () => {

@@ -113,6 +113,8 @@ test("a folder that turns up inside a call is asked for before it is read, and n
   const threadOf = async (id: string) => (JSON.parse(await quick(`/api/inbox/threads/${id}`)) as { thread: { messages: { project_id: string; base_path?: string | null; attachments?: { id: string; sent_sha256: string }[] }[] } }).thread.messages[0]!;
   const first = idIn(await send(repo, ["page.html"], { approval: "page.html" }));
   const elsewhere = idIn(await send(open, []));
+  const keyed = () => send(worktree, [], { reply_to: elsewhere, body: "Saved before.", idempotency_key: "saved" });
+  const saved = idIn(await keyed());
   const { project_id, attachments } = await threadOf(first);
   const [page] = attachments!;
   const { serverSession } = JSON.parse(await quick("/api/inbox/health")) as { serverSession: string };
@@ -148,6 +150,9 @@ test("a folder that turns up inside a call is asked for before it is read, and n
   expect([fromWorktree!.isError, picture!.isError, archive!.isError, !!read!.isError]).toEqual([true, true, true, false]);
   expect(replies.map((reply) => reply.isError)).toEqual([true, true]);
   for (const thread of [first, elsewhere]) expect(await quick(`/api/inbox/threads/${thread}`)).not.toContain("From the worktree.");
+  // Sent again under its key: it was saved, so it is answered, never refused.
+  const again = await keyed();
+  expect([again.isError ?? false, idIn(again)]).toEqual([false, saved]);
   expect((await linked).ok).toBe(false);
   expect((await style).status).toBe(504);
   expect(await (await folders).json()).toMatchObject({ folders: expect.arrayContaining(["Documents"]) });

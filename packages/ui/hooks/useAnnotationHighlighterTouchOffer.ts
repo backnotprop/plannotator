@@ -30,8 +30,8 @@ import { getIdentity } from '../utils/identity';
 import { annotationOwnsHighlight } from '../utils/annotationOwnsHighlight';
 import { transformPlainText } from '../utils/inlineTransforms';
 import { quoteVariantsAsRendered } from '../utils/footnotes';
-import type { RichCopySource } from '../utils/richClipboard';
-import { markdownCopy, markdownCopySourceFromRange, rangeOverMarks, useSelectionMarkdownCopy } from '../utils/selectionMarkdown';
+import { richCopySourceFromRange, type RichCopySource } from '../utils/richClipboard';
+import { marksCopy, useSelectionCopy } from '../utils/selectionCopy';
 import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, TOUCH_SELECTION_OFFER_SELECTOR, TOUCH_SELECTION_SETTLE_MS } from '../utils/touchSelection';
 import { onCommentDraftsReset } from '../utils/commentDraftStore';
@@ -1047,11 +1047,10 @@ export function useAnnotationHighlighterTouchOffer({
     undefined,
     () => {
       const id = (toolbarState?.source ?? commentPopover?.source)?.id;
-      const range = id ? rangeOverMarks(highlighterRef.current?.getDoms(id) as Element[] | undefined) : null;
-      return range ? markdownCopy(range) : null;
+      return id ? marksCopy(highlighterRef.current?.getDoms(id) as Element[] | undefined) : null;
     },
   );
-  useSelectionMarkdownCopy(containerRef);
+  useSelectionCopy(containerRef);
 
   // Keep refs in sync
   useEffect(() => { modeRef.current = mode; }, [mode]);
@@ -1996,7 +1995,7 @@ export function useAnnotationHighlighterTouchOffer({
                 const range = document.createRange();
                 range.setStartBefore(first);
                 range.setEndAfter(last);
-                return markdownCopySourceFromRange(range, selectionText);
+                return richCopySourceFromRange(range, selectionText);
               },
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.
@@ -2519,7 +2518,7 @@ export function useAnnotationHighlighterTouchOffer({
         element: element ?? container,
         selectionText,
         getAnchorRect: () => unionToolbarRect(Array.from(range.getClientRects())),
-        getRichCopy: () => markdownCopySourceFromRange(range.cloneRange(), selectionText),
+        getRichCopy: () => richCopySourceFromRange(range.cloneRange(), selectionText),
       });
     };
     const endOfferPress = () => {

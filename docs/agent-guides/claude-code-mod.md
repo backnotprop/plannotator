@@ -1256,14 +1256,46 @@ that no hook answers fails with "no hook answered this call: add
 on("tool.run", ...)"). A refused call never reaches `tool.run`, so it opens
 nothing and Claude reads the refusal. If the guard refuses the start at
 `tool.run` too, another call it still holds shares this one's words (one
-refused or answered in this turn); Claude then reads `HELD_AT_RUN_TEXT` (what to
-do: the guard lets go at the person's next message), not the guard's advice to
+refused, or answered by a hook); Claude then reads `HELD_AT_RUN_TEXT` (what to
+do: the guard lets go when the person types in the session, an Inbox reply does
+not count, and allowing the Inbox tool ends it), not the guard's advice to
 serve at `tool.run`. The `tool.run` hook needs nothing from `tool.call` or
 `tool.check`: it answers every call of the mod's own tool that reaches it, and
 takes over a Bash command by the same rule as `tool.call`. It never answers
 `tool.check` or `tool.judge`, and never loosens or bypasses the guard; nothing
 hides the call's words from it (writing the arguments to a file would, and the
 mod must not).
+
+**The Inbox tool behind the guard.** `plannotator_inbox` starts nothing the
+guard refuses, so answered at `tool.call` it went through, and the guard kept
+the call, as one a hook answered, until the person's next prompt. The guard
+counts only a prompt the person typed (`composer`, `bridge`, `sdk`,
+`slack-ping`), never an Inbox reply's turn (`plugin`). So while the person
+worked from the Inbox, every later open whose start handed the shell one of an
+Inbox call's texts was refused at `tool.call` and again at `tool.run`
+(`HELD_AT_RUN_TEXT`): a review of the folder an Inbox call named in
+`project_path`, for one. Behind the guard the mod now passes an Inbox call on
+at `tool.call`, as it passes the tool on, and answers it at `tool.run`
+(`openForCompanion`, through `openAtRunOnce`, so a send handed over twice is
+sent once), where the guard has forgotten it. It never costs the person a
+question. Three checks decide it (`inboxCallWaitsForCheck`), so nothing changes
+anywhere else:
+- The guard is there. An Inbox call refuses nothing that would show it, so at
+  the first Inbox call of a module load the mod runs the guard probe
+  (`guardProbeArgv`): the probe script handed the call's `action` word, which
+  the guard refuses as a repeat only while it holds that call. Refused, every
+  Inbox call of that load is passed on; run, none is.
+- The companion hears the Inbox tool. The companion adds its own named action
+  in `engine.create`, `$.plannotatorRunCompanion.hears()`, which lists
+  `plannotator_inbox` from the release that hears it. An older companion adds
+  none, so its hook would never hear a passed-on Inbox call ("no hook answered
+  this call"): there the mod answers at `tool.call` as before, and the probe
+  does not run.
+- The session's own rules allow the call (`$.tool.check`, which runs nothing
+  and asks nobody): bypass mode, or a rule that covers
+  `mcp__plannotator__plannotator_inbox`, which sessions the Inbox starts have. A call they would ask about is
+  answered at `tool.call`, so there a review of a folder an Inbox call named
+  still waits for the person's next prompt in the terminal.
 
 **One hearer at `tool.run`, two plugins (#3915).** From Claude Code 2.1.329
 the engine raises `tool.run` only for a hook registered by that name (`tool.*`,
@@ -1301,8 +1333,8 @@ In both modules the event is a string literal and the hook a function literal,
 since the engine reads the source and refuses anything else in `on()` (a
 constant such as `RUN_EVENT` there made 2.1.330 refuse the module), and `$`
 goes only to functions declared at the top of the file. The companion matches
-`Bash` and `mcp__<server>__plannotator` (`isServedAtRun` is the mod's copy of
-that list). The companion's `register` imports nothing (the engine harness
+`Bash`, `mcp__<server>__plannotator` and `mcp__<server>__plannotator_inbox`
+(`isServedAtRun` is the mod's copy of that list). The companion's `register` imports nothing (the engine harness
 loads it as an inline plugin).
 
 **No glob in the mod (#4752, owner, 2026-12-08).** Until #4752 the mod also

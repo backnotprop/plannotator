@@ -12,7 +12,6 @@ import { useFenceTheme } from '../hooks/useFenceTheme';
 import { computeListIndices, extractFrontmatter, groupBlocks, selectionSourceLines, type Frontmatter, type FrontmatterValue } from '../utils/parser';
 import { buildHeadingSlugMap } from '../utils/slugify';
 import { copyTextToClipboard } from '../utils/clipboard';
-import { setMarkdownSource } from '../utils/selectionMarkdown';
 import { getRichCopyEnabled } from '../utils/richCopyPolicy';
 import { BlockRenderer } from './BlockRenderer';
 import { FootnoteList, FootnoteProvider, useFootnotes } from './footnotes/Footnotes';
@@ -1210,7 +1209,6 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const copyPlanRef = useRef(handleCopyPlan);
   copyPlanRef.current = handleCopyPlan;
   const containerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => setMarkdownSource(containerRef.current, markdown), [markdown]);
   // "Open in" opens the document's file at the picked comment's line, else the
   // selected text's, read at the click (documentOpenInLine). A plan diff view's
   // blocks are not the file's lines, so it sends none.
