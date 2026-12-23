@@ -246,9 +246,9 @@ describe("a card its agent has not picked up", () => {
     const card = made(w);
     const sent = send(w, card.id, "ses_a", "k1").sent!;
     const picked = () => w.store.cardWire(w.store.card(card.id)!).picked_up;
-    expect([picked(), w.store.cardsWaiting()]).toEqual([false, [card.id]]);
+    expect([picked(), w.store.cardsGiven()]).toEqual([false, [`${card.id} waits`]]);
     w.store.handover.hand(w.store.message(sent.thread_id)!, "ses_a", "poll");
-    expect([picked(), w.store.cardsWaiting()]).toEqual([true, []]);
+    expect([picked(), w.store.cardsGiven()]).toEqual([true, [`${card.id} picked up`]]);
     expect(() => w.store.unsendCard(card.id, sent.at, PERSON)).toThrow(/already has/);
     w.store.handover.giveBack(sent.thread_id, "ses_a");
     expect(picked()).toBe(false);

@@ -63,6 +63,11 @@ async function given(input: GiveInput): Promise<InboxCardWire> {
   const from = farMachine(input.card);
   if (!input.takes(from)) return givenByOlder(input);
   let card = input.card;
+  if (input.takeBack && card.sent && agent.kind === 'session' && agent.machine === from) {
+    // Its message waits for this very agent: an answer that was lost, tried again.
+    const { card: now } = await inboxApi.card(card.id);
+    if (now.sent?.at === card.sent.at && now.sent.to.kind === 'agent' && now.sent.to.session === agent.session) return at(now, from);
+  }
   if (input.takeBack && card.sent) onCard((card = at(await cardApi.unsend(card.id, card.sent.at), from)));
   card = await finishCarry(input, card);
   const across = agent.machine !== from;

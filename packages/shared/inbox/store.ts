@@ -15472,9 +15472,9 @@ export class InboxStore {
     return !!to && this.goneOrClaimed(message.id, to.session);
   }
 
-  /** The cards given to an agent that has not picked them up, for the server to tell the windows when one is. */
-  cardsWaiting(): string[] {
-    return [...this.cards.values()].flatMap((card) => (card.sent && !card.moved_to && isInboxCardGivable(card) && !this.cardPickedUp(card) ? [card.id] : []));
+  /** The cards given to an agent, each with whether it was picked up: when this changes the server tells the windows. */
+  cardsGiven(): string[] {
+    return [...this.cards.values()].flatMap((card) => (card.sent && !card.moved_to && isInboxCardGivable(card) ? [`${card.id} ${this.cardPickedUp(card) ? "picked up" : "waits"}`] : []));
   }
 
   /** The message that gave this card to its agent, while it is there. */

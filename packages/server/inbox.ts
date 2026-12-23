@@ -7195,7 +7195,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waiting on the person moves it through a store line, which the windows read the list for anyway.
   const deliveryListeners = new Set<(labels: boolean, moved: boolean, sessions: boolean, agents: boolean) => void>();
   let lastDeliverySignature = "";
-  let lastCardsWaiting = "";
+  let lastCardsGiven = "";
   let lastPresenceSignature = live.presenceSignature();
   let lastLabelVersion = live.labelVersion();
   /** A started Antigravity session's title changed (launch's `sessionTitle`, below): the Agents list names it. */
@@ -7215,10 +7215,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     syncSection("timer:delivery:cards", () => store.returnUnsentCards((root) => launch.notStarted(root)));
-    syncSection("timer:delivery:cards-waiting", () => {
-      const waiting = store.cardsWaiting().join();
-      if (waiting === lastCardsWaiting) return;
-      lastCardsWaiting = waiting;
+    syncSection("timer:delivery:cards-given", () => {
+      const given = store.cardsGiven().join();
+      if (given === lastCardsGiven) return;
+      lastCardsGiven = given;
       for (const listener of boardColumnListeners) listener();
     });
     if (deliveryListeners.size === 0) return;

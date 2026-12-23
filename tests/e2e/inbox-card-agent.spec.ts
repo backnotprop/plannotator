@@ -429,7 +429,14 @@ test('back in Todo while its agent works, it still shows that agent; the count s
   expect(await agent.deliver((await only(studio, WORKED)).sent!.thread_id)).toBe(200);
   await expect(count).toHaveText('In progress1· 1 working', { timeout: 30_000 });
   await page.setViewportSize({ width: 1000, height: 900 });
-  await expect(count.locator('.ib-lane-l')).toHaveJSProperty('scrollWidth', await count.locator('.ib-lane-l').evaluate((el) => el.clientWidth));
+  // Narrow: the name stands whole, the second number whole or not at all.
+  const cut = () =>
+    count.evaluate((el) => {
+      const [name, working] = [el.querySelector('.ib-lane-l')!, el.querySelector('.ib-lane-w')!];
+      const [box, words] = [working.getBoundingClientRect(), working.firstElementChild!.getBoundingClientRect()];
+      return { name: name.scrollWidth - name.clientWidth, half: words.top < box.bottom - 1 && words.right > box.right + 1, lane: Math.round(el.getBoundingClientRect().width) };
+    });
+  await expect.poll(cut, { timeout: 15_000 }).toMatchObject({ name: 0, half: false });
   await page.setViewportSize({ width: 1900, height: 1000 });
   await press(studio, `/api/inbox/cards/${(await only(studio, WORKED)).id}`, { op: 'move', column: 'todo' });
   await expect(page.locator('[data-lane="todo"]').locator('.ib-bcard', { hasText: WORKED }).locator('.ib-bc-who')).toBeVisible();
@@ -489,6 +496,7 @@ test('a copy left on a computer that went away never hides the card its own agen
   studio.url = cli(studio, '--background');
   const page = await wide(browser, studio);
   await open(page, studio, TITLE);
+  await expect(state(page, 'unsent')).toBeVisible({ timeout: 60_000 });
   await choosing(page, IMPORT);
   await row(page, IMPORT).click();
   await expect(state(page, 'waiting')).toBeVisible({ timeout: 30_000 });
