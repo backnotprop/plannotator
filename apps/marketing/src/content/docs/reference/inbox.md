@@ -390,8 +390,6 @@ An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Herm
 
 To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**. Pick its kind and a name, then send it the message Plannotator shows you. It sets itself up. A Claude Code routine gets four short pieces for its settings instead: [Claude Code routine](/inbox/agents/claude-code-routine/) says where each one goes.
 
-Claude Code cloud sessions pair once for a whole environment: pick **Claude Code**, then **Cloud sessions**, and paste the three pieces into the environment's settings on [claude.ai/code](https://claude.ai/code). Each session there is then its own agent, named for its repository and branch. A session you start from the Inbox runs in your default environment, so set that one up too. To choose which one is the default, run `/remote-env` in Claude Code on your computer.
-
 - **Messages pass through a locked mailbox.** Your computer and the agent each call out to the relay, so your computer opens no door to the internet. Only they hold the keys: the relay cannot read a word.
 - **It hears back when you reply.** With a wake address, your computer starts it within a minute of your reply. Without one, it reads your reply when it next checks. A wake goes straight from your computer to the agent's own service, such as Anthropic for a Claude Code routine or xAI for Grok Bot, and carries your reply's words there. It does not pass through the relay.
 - **Settings has no Cloud agents** until this computer has reached the relay. Check that the computer is online and open Settings again.
