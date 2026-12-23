@@ -483,11 +483,18 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       };
       // The browser scrolls by itself while the page draws: a page key's rows are drawn before it starts.
       let held = false;
+      let pressed = false;
+      const onPress = (e: Event) => void (pressed = root.contains(e.target as Node));
       const onKey = (e: KeyboardEvent) => {
         const on = e.target as Element;
+        const end = e.key === 'End' || (e.metaKey && e.key === 'ArrowDown');
+        const top = e.key === 'Home' || (e.metaKey && e.key === 'ArrowUp');
         const down = e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey);
-        if (!(down || e.key === 'PageUp' || e.key === ' ') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !root.clientHeight) return;
-        if (!(root.contains(on) || on === document.body) || on.closest(e.key === ' ' ? 'button, a, input, textarea, [contenteditable]' : 'input, textarea, [contenteditable]')) return;
+        if (!(end || top || down || e.key === 'PageUp' || e.key === ' ') || e.defaultPrevented || e.ctrlKey || e.altKey || (e.metaKey && !end && !top) || !root.clientHeight) return;
+        // With nothing focused the browser scrolls what was pressed last.
+        if (!(root.contains(on) || (on === document.body && pressed)) || on.closest(e.key === ' ' ? 'button, a, input, select, textarea, [contenteditable], [role="menu"]' : 'input, select, textarea, [contenteditable], [role="menu"]')) return;
+        // At once, as End on a focused row goes: the browser would glide past every row there is.
+        if (end || top) return e.preventDefault(), this.goTo(end ? lastTop(root) : 0);
         // A held key repeats faster than a slow machine draws: late repeats are dropped, or the list would go on after the key is up.
         if (e.repeat && performance.now() - e.timeStamp > LATE_KEY_MS) return e.preventDefault();
         // Held, it is drawn one page earlier still, so the browser has painted it by then.
@@ -512,6 +519,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       root.addEventListener('touchstart', touch, { passive: true });
       root.addEventListener('focusin', onFocus);
       document.addEventListener('keydown', onKey);
+      document.addEventListener('pointerdown', onPress, { capture: true, passive: true });
       const hid = () => void (document.hidden && rest());
       document.addEventListener('visibilitychange', hid);
       const size = new ResizeObserver(changed);
@@ -538,6 +546,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         root.removeEventListener('touchstart', touch);
         root.removeEventListener('focusin', onFocus);
         document.removeEventListener('keydown', onKey);
+        document.removeEventListener('pointerdown', onPress, { capture: true });
         document.removeEventListener('visibilitychange', hid);
         size.disconnect();
         lines.disconnect();

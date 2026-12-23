@@ -116,13 +116,11 @@ describe.skipIf(!hasDom)('Simple list', () => {
     const el = render();
     act(() => band(el, 'done').click());
     expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-steps', 'd-88', 'd-old']);
-    const end = (id: string) => el.querySelector(`[data-thread-id="${id}"] [data-done-end] .ib-done-w`)?.textContent;
-    expect(end('d-steps')).toBe('3 of 3 steps');
-    // What ended through its PR shows the mark and nothing else: no number, no "Merged" (the owner, 2026-12-16).
+    // No "3 of 3 steps" (the owner, 2026-12-23), no PR number, no "Merged" (2026-12-16).
     expect(el.querySelector('[data-thread-id="d-214"] [data-pr-mark]')).not.toBeNull();
     const seen = el.querySelector('[data-section-id="done"]')!.cloneNode(true) as HTMLElement;
     for (const hidden of seen.querySelectorAll('.ib-sr')) hidden.remove();
-    expect(seen.textContent).not.toMatch(/Merged|Closed|#\d/);
+    expect(seen.textContent).not.toMatch(/Merged|Closed|#\d|steps/);
   });
 
   test('done rows leave the run for one folded Done line under Snoozed, counted for this week', () => {

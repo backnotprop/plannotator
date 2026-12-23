@@ -271,6 +271,106 @@ test('a page key has the rows it goes to drawn before the browser starts to scro
   }
 });
 
+/** The list itself has the focus, as after a press on its empty space. */
+const focusList = () => body().evaluate((el) => ((el as HTMLElement).tabIndex = -1, (el as HTMLElement).focus({ preventScroll: true })));
+const scrolled = () => body().evaluate((el) => el.scrollTop);
+
+test('every press of a page key counts, five quick ones too; Space and Shift+Space go the same way', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await focusList();
+  await rested();
+  for (const [key, way] of [['PageDown', 1], ['PageUp', -1], ['Space', 1], ['Shift+Space', -1]] as const) {
+    let from = await scrolled();
+    await page.keyboard.press(key);
+    await page.waitForTimeout(600);
+    const one = (await scrolled()) - from;
+    expect(one * way, key).toBeGreaterThan(500);
+    from = await scrolled();
+    for (let i = 0; i < 5; i++) await page.keyboard.press(key);
+    await page.waitForTimeout(1200);
+    expect(Math.abs((await scrolled()) - from - 5 * one), `${key}: five presses against five times ${one} px`).toBeLessThanOrEqual(5);
+  }
+});
+
+test('a page key held on a slow machine stops when it is let go', async ({ browserName }) => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 4));
+  await focusList();
+  await rested();
+  const cdp = browserName === 'chromium' ? await context.newCDPSession(page) : null;
+  await cdp?.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  try {
+    const from = await scrolled();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.down('PageDown');
+      await page.waitForTimeout(33);
+    }
+    await page.keyboard.up('PageDown');
+    const up = await scrolled();
+    expect(up - from).toBeGreaterThan(2_000);
+    await page.waitForTimeout(500);
+    const stopped = await scrolled();
+    // The browser ends the glide of the last page.
+    expect(stopped - up).toBeLessThan(2 * (await body().evaluate((el) => el.clientHeight)));
+    await page.waitForTimeout(1_000);
+    expect(await scrolled()).toBe(stopped);
+  } finally {
+    await cdp?.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    await cdp?.detach();
+  }
+});
+
+test('only late repeats of a held page key are dropped, and only the list’s own', async () => {
+  await open();
+  await rested();
+  await page.locator('.ib-lhead [data-list-filter]').click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-title]').click();
+  /** A key said 500 ms ago: whether the list took it from the browser, and whether it drew for it. */
+  const late = (where: string, key: string, repeat: boolean) =>
+    page.evaluate(({ where, key, repeat }) => {
+      const target = where === 'body' ? document.body : document.querySelector(where)!;
+      const gaps = () => [...document.querySelectorAll('.ib-listcol .ib-gap')].map((gap) => (gap as HTMLElement).dataset.gap).join();
+      const had = gaps();
+      const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'timeStamp', { value: performance.now() - 500 });
+      target.dispatchEvent(event);
+      return { dropped: event.defaultPrevented, drew: gaps() !== had };
+    }, { where, key, repeat });
+  const nothing = { dropped: false, drew: false };
+  expect(await late('[data-title-filter-input]', 'PageDown', true)).toEqual(nothing);
+  await page.locator('[data-title-filter-input]').press('Escape');
+  await rested();
+  const row = '.ib-listcol .ib-group [data-thread-id]';
+  expect(await late(row, 'PageDown', true)).toEqual({ dropped: true, drew: false });
+  expect(await late(row, 'PageDown', false)).toEqual({ dropped: false, drew: true });
+  // Space on a row is its button's.
+  await rested();
+  expect(await late(row, ' ', true)).toEqual(nothing);
+  await page.locator(row).first().click();
+  const pane = 'section.ib-pane[data-thread-id]';
+  await expect(page.locator(pane)).toHaveCount(1);
+  await rested();
+  await rested();
+  expect(await late(pane, 'PageDown', true)).toEqual(nothing);
+  await page.locator(`${pane} .ib-body[data-message-id]`).first().click();
+  expect(await late('body', 'PageDown', true)).toEqual(nothing);
+});
+
+test('End and Home with the list itself focused go there at once, with rows in every frame', async () => {
+  await open();
+  await focusList();
+  await rested();
+  for (const key of ['End', 'Home']) {
+    await page.evaluate(() => void ((window as unknown as { __frames: unknown[] }).__frames.length = 0));
+    await page.keyboard.press(key);
+    await rested();
+    expect((await frames()).filter((f) => f.blank), key).toEqual([]);
+    const left = await body().evaluate((el, key) => (key === 'Home' ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop), key);
+    expect(left, key).toBeLessThanOrEqual(1);
+  }
+});
+
 test('a thread link to a row far down draws that row in the first frame', async () => {
   const far = world.waiting[900]!;
   await open(`#thread=${far}`);
@@ -516,16 +616,16 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
       const rows = [...document.querySelectorAll('.ib-lbody .ib-group [data-item]')];
       return rows[rows.findIndex((row) => row.getAttribute('data-item') === id) + 1]!.getAttribute('data-item')!;
     }, id);
-    const scrolled = () => on.evaluate(() => document.querySelector('.ib-lbody')!.scrollTop);
+    const phoneAt = () => on.evaluate(() => document.querySelector('.ib-lbody')!.scrollTop);
     await finger(on, 'touchstart');
     await leave(on, [...above, id]);
     await rest(on);
     expect(await on.evaluate(() => (window as unknown as { __touched: Element }).__touched.isConnected)).toBe(false);
-    const [y, at] = [await topIn(on, next), await scrolled()];
+    const [y, at] = [await topIn(on, next), await phoneAt()];
     expect(at).toBe(6_000);
     await leave(on, (await around(on)).above);
     await rest(on);
-    expect(await scrolled()).toBe(at);
+    expect(await phoneAt()).toBe(at);
     held((await topIn(on, next)) - y);
     await finger(on, 'touchend');
     await rest(on);
