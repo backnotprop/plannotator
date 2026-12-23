@@ -370,6 +370,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       if (root?.clientHeight) seen = { S: S(root), view: root.clientHeight };
       if (seen && placed.length) away ??= { rows: rowsAt(seen.S, seen.view), S: seen.S, view: seen.view, atTop: seen.S <= 0, atEnd: false };
       owed = 0;
+      stayEnd = false;
     },
     ask: () => (committing ? void (asked = true) : settle()),
     committed() {
