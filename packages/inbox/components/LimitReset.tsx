@@ -162,6 +162,21 @@ function waitingTitle(plan: string, at?: string | null, reading?: string | null)
   return `Waits for your ${plan} limit${back ? ', back ' + (/^\d/.test(back) ? 'at ' : '') + back : ''}`;
 }
 
+/** On boat it is boat's own login, which no one here can name: neither its account nor its resets are said. */
+export function ThreadBoatLimit({ beside, returnTime }: { beside: ReactNode; returnTime?: string | null }) {
+  const at = returnTime && Date.parse(returnTime) > Date.now() ? resetText(returnTime) : null;
+  return (
+    <div className="ib-u-stop" data-boat-limit="">
+      <div className="ib-u-stop-title" role="status">
+        <Icon name="clock" size={16} />
+        Claude Code’s login on boat reached its limit{at ? `, back ${/^\d/.test(at) ? 'at ' : ''}${at}` : ''}
+      </div>
+      <div className="ib-u-secondary">{at ? 'It goes on by itself then. If you switch logins on boat, press Try again.' : 'It waits for you. Press Try again when the limit is over, or after you switch logins on boat.'}</div>
+      <div className="ib-u-stop-acts">{beside}</div>
+    </div>
+  );
+}
+
 function claudeCount(n: number) {
   return n ? `${n} ${n === 1 ? 'agent will' : 'agents will'} go on when Claude has room.` : null;
 }

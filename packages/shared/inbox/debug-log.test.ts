@@ -65,6 +65,11 @@ describe('what may enter the debug log', () => {
     expect(clean).toEqual({ t: 1000, side: 'window', ev: 'req_start', page: PAGE, seq: 3, id: REQUEST, method: 'POST', route: '/api/inbox/search' });
   });
 
+  test("a minute's list reads keep our own cause names, joined ones too, and nothing else", () => {
+    const lists = { record: 5, 'deliveries+linked': 2, Zebraquartz: 1, 'record+Zebraquartz': 1, pins: 'Zebraquartz' };
+    expect(cleanWindowRecord({ t: 1, ev: 'list_reads', n: 7, lists, launched: 3 })).toEqual({ t: 1, side: 'window', ev: 'list_reads', n: 7, lists: { record: 5, 'deliveries+linked': 2 }, launched: 3 });
+  });
+
   test('the fields a page fills in take only their exact shape', () => {
     const words = { id: 'pthe-layoffs-start-1', page: 'pmy-private-note', error: 'Zebraquartz', protocol: 'zebra/1.1', thread: 'msg_zebraquartz-the-layoffs-start-monday', method: 'ZEBRA' };
     expect(cleanWindowRecord({ t: 1, ev: 'req_fail', ...words })).toEqual({ t: 1, side: 'window', ev: 'req_fail' });

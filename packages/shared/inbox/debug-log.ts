@@ -43,7 +43,7 @@ const ROUTE_WORDS = new Set(
   (
     "api inbox ack actions agents annotations apps archived assets attachments audio board bridge cards check checks close combine " +
     "connect content control debug decisions delete device devices dialog dismiss download draft drafts dropped embeds " +
-    "event events feedback fixture.json guide handoff health image intro key lan link linked-page list-intro log m " +
+    "event events feedback fixture.json guide handoff health image intro key lan link linked-page list-intro log m mcp " +
     "machines mark-unread markdown-image marks markups message messages name none notes offer open-in outbox page " +
     "pairing picks pin pins poll projects pulls reask read recent ref refs remove reopen reply resolve restart reviewed revoke search " +
     "seen send-now sessions settings skills snooze sound status stop tailnet taggable threads tidy to tour transcribe " +
@@ -154,6 +154,7 @@ const WINDOW_EVENTS = new Set([
   "slow_ui",
   "stall",
   "shift",
+  "list_reads",
   "mem",
   "renderer_gone",
 ]);
@@ -233,6 +234,24 @@ function cleanReads(value: unknown): Record<string, unknown>[] | undefined {
     const fields = { r: read.r, ms: count(read.ms), ttfb: count(read.ttfb), b: count(read.b), par: count(read.par), parse: count(read.parse) };
     return [Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))];
   });
+}
+/** What can start a list read (packages/inbox/readCauses.ts). */
+const READ_CAUSES = [
+  "first", "record", "own-save", "deliveries", "agents", "pins", "tags", "faces", "hidden-pulls", "thread-pulls", "drafts", "snoozes", "priority", "linked", "reconnect",
+  "catch-up", "link-retry", "look", "notification", "manual", "grid", "grid-seen", "coordinator", "own-act", "again", "unnamed",
+] as const;
+export type InboxReadCause = (typeof READ_CAUSES)[number];
+const CAUSES: ReadonlySet<string> = new Set(READ_CAUSES);
+/** The most mixes of causes one minute's line keeps. */
+const READ_MIXES = 40;
+/** A minute's list reads by what started them; `record+pins` is one read that both asked for. */
+function cleanReadCauses(value: unknown): Record<string, number> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const known = Object.entries(value).flatMap(([key, n]): [string, number][] => {
+    const reads = count(n);
+    return reads !== undefined && key.split("+").every((cause) => CAUSES.has(cause)) ? [[key, reads]] : [];
+  });
+  return Object.fromEntries(known.slice(0, READ_MIXES));
 }
 /** What moved in a layout shift: its tag, the place of ours it is or sits in, and how far. */
 function cleanMoved(value: unknown): Record<string, unknown>[] | undefined {
@@ -343,6 +362,10 @@ export function cleanWindowRecord(raw: unknown): Record<string, unknown> | null 
     score_input: score(record.score_input),
     els: cleanMoved(record.els),
     after: listed(record.after, ACTIONS),
+    // A minute's list reads (packages/inbox/readCauses.ts).
+    lists: cleanReadCauses(record.lists),
+    launched: count(record.launched),
+    steps: count(record.steps),
     pg: listed(record.pg, PAGES),
     vis: typeof record.vis === "boolean" ? record.vis : undefined,
   };

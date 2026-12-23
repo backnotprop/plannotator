@@ -881,7 +881,7 @@ export const INBOX_ATTACHMENTS_PICTURES_LINE =
 
 /** send_message's `approval` field (one file of `attachments` the person approves; the owner's words, 2026-12-09). */
 export const INBOX_APPROVAL_FIELD_DESCRIPTION =
-  "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way."
+  "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way. If you no longer need it, take it back: name that message's id in `supersedes`."
 
 /**
  * send_message's `look` and `look_name` (Review, docs/agent-guides/inbox-review.md): what the person sees of finished
