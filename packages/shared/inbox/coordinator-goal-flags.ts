@@ -120,6 +120,7 @@ export function coordinatorGoalFlags(input: {
     const threads = goal.threads ?? [];
     const facts = threads.map((id) => input.fact(id));
     const known = facts.every((f): f is GoalThreadFact => f !== null);
+    let waiting = false;
     if (threads.length && known && facts.every((f) => f.end !== null)) {
       const ids = [...threads].sort().join(",");
       const merged = facts.filter((f) => f.end === "merged");
@@ -128,7 +129,7 @@ export function coordinatorGoalFlags(input: {
       // A merge alone is not done (the person, 2026-12-16: "Until it's shipped it's in progress. Once it's shipped, it's
       // done"): where releases are known, a merged thread not out yet names nothing, and its goal waits for shipped.
       const late = merged.filter((f) => f.shipped === null && typeof f.since === "number" && input.at - f.since >= GOAL_RELEASE_WAIT_MS);
-      const waiting = merged.some((f) => f.shipped === null && !late.includes(f));
+      waiting = merged.some((f) => f.shipped === null && !late.includes(f));
       if (release) candidates.push({ kind: "shipped", fact: `shipped:${ids}:${release}`, detail: `it shipped in ${release} (${merged.map((f) => `${f.id}${f.prs.length ? ` ${f.prs.join(", ")}` : ""}`).join("; ")}); complete it with a result that names ${release} and what it changed for the person, in their words` });
       else if (waiting) {
         // Named once it ships, or once the wait for it ends.
@@ -150,6 +151,9 @@ export function coordinatorGoalFlags(input: {
       if (working.length && moved.every((m): m is number => m !== null)) {
         const base = Math.max(askedAt, lastKeep, ...moved);
         if (Number.isFinite(base) && input.at - base >= GOAL_QUIET_MS) candidates.push({ kind: "quiet", fact: `quiet:${base}`, detail: `nothing moved in its threads for ${ageWords(input.at - base)}` });
+      } else if (!working.length && !waiting && Number.isFinite(lastKeep) && input.at - lastKeep >= GOAL_QUIET_MS) {
+        // A finished-thread goal kept open still gets the daily quiet check once GOAL_QUIET_MS passes without new work.
+        candidates.push({ kind: "quiet", fact: `quiet:${lastKeep}`, detail: `no thread works on it, and nothing changed for ${ageWords(input.at - lastKeep)}` });
       }
     }
 
