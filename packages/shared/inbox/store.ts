@@ -14710,7 +14710,7 @@ export class InboxStore {
     if (!project) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
     // A give on to another failed (cardBack: the person's write), and since then the agent that has the card wrote on it.
     const { sent } = card;
-    if (sent && this.holderWrote(card)) card = { ...card, unsent: null, sent: { ...sent, spoken: true } };
+    if (sent && this.isHolder(sent, card.heard_by)) card = { ...card, unsent: null, sent: { ...sent, spoken: true } };
     else if (sent && sent.spoken === undefined) {
       // Given by an older Inbox: what counted until this write.
       const was = this.cards.get(card.id);
@@ -15505,15 +15505,15 @@ export class InboxStore {
     return card.sent!.spoken ?? this.anyoneWrote(card);
   }
 
-  /** The card's last write is by the agent it was given to, under its own session id or the one its conversation goes on under. */
-  private holderWrote(card: InboxCard): boolean {
-    const to = card.sent!.to.kind === "agent" ? card.sent!.to.session : null;
-    const by = card.heard_by?.kind === "agent" ? card.heard_by.session : null;
+  /** Whether `author` is the agent a card was given to, under its own session id or the one its conversation goes on under. */
+  private isHolder(sent: Pick<InboxCardSent, "to">, author: InboxAuthor | null | undefined): boolean {
+    const to = sent.to.kind === "agent" ? sent.to.session : null;
+    const by = author?.kind === "agent" ? author.session : null;
     return !!to && !!by && (by === to || this.deliveryPresence?.standsInFor?.(by).includes(to) === true);
   }
 
   private anyoneWrote(card: InboxCard): boolean {
-    return !!card.said || !!card.you || (card.heard_by?.kind === "agent" && card.heard_at > card.sent!.at);
+    return (card.moved_at > card.sent!.at && this.isHolder(card.sent!, card.moved_by)) || !!card.said || !!card.you || (card.heard_by?.kind === "agent" && card.heard_at > card.sent!.at);
   }
 
   private agentHas(message: InboxMessage): boolean {
@@ -15547,6 +15547,13 @@ export class InboxStore {
     return !!sent && sent.thread_id === message.thread_id && sent.to.kind === "agent" && isPersonAuthor(message.author) && !isInboxNote(message) && message.to?.session === sent.to.session && message.created_at <= sent.at;
   }
 
+  /** Who asked what the person owes on this card, when that was after its give. */
+  private askedSince(card: InboxCard): InboxAuthor | null {
+    const history = this.cardHistory(card.id);
+    const since = history.slice(0, history.findIndex((entry) => entry.kind === "sent"));
+    return since.find((entry) => (entry.kind === "you" ? entry.text : entry.kind === "moved" ? entry.you : null) === card.you)?.by ?? null;
+  }
+
   /** A card its agent does not have after all, as it stood before it was given; moved by hand since, in its column now. */
   private cardBack(card: InboxCard, unsent: InboxCardUnsent | null = null, owed: InboxMessage | null = null): void {
     const at = this.stamp();
@@ -15561,7 +15568,11 @@ export class InboxStore {
     const before = isInboxCardSentWaiting(card) ? { ...stood, said } : { agent: stood.agent, said, you: isInboxCardPersonColumn(card.column) ? (others?.you ?? stood.you) : null };
     // An agent that had it before this give has it still.
     const had = earlier && this.cardMessage({ ...card, sent: earlier });
-    this.appendCard({ ...card, ...before, sent: had && this.agentHas(had) ? earlier : null, threads, heard_at: at, heard_by: { kind: "person" }, ...(unsent ? { unsent } : {}), ...(owed ? { owed: { thread_id: owed.thread_id, message_id: owed.id } } : {}) }, at);
+    const back = had && this.agentHas(had) ? earlier : null;
+    const asked = !!unsent && !!back && !!before.you && this.isHolder(back, this.askedSince(card));
+    this.appendCard({ ...card, ...before, sent: back, threads, heard_at: at, heard_by: { kind: "person" }, ...(unsent ? { unsent } : {}), ...(owed ? { owed: { thread_id: owed.thread_id, message_id: owed.id } } : {}) }, at);
+    // The failed give is in the card's history; the question waits on the person.
+    if (asked) this.appendCard({ ...this.cards.get(card.id)!, unsent: null }, this.stamp());
   }
 
   /**

@@ -393,12 +393,13 @@ describe("the card is with whoever has the message that gave it", () => {
     ["a word", { say: "Tests next" }, "in_progress"],
     ["a move to In review", { column: "in_review", you: "Merge it", say: "Tests next" }, "in_review"],
   ] as const) {
-    test(`given on, and the first agent writes ${what} before the second takes it and ends: it is the first one's again and could not be sent`, () => {
+    test(`given on, and the first agent writes ${what} before the second takes it and ends: it is the first one's again, and its history says it could not be sent`, () => {
       const w = givenOn();
       w.store.updateCard(w.id, { by: AGENT, ...write });
       expect(w.store.cardWire(w.store.card(w.id)!).picked_up).toBe(false);
       expect(w.ends()).toBe(1);
-      expect(w.open().card(w.id)).toMatchObject({ column, agent: { session: "ses_a" }, said: "Tests next", you: "you" in write ? write.you : null, sent: { to: { session: "ses_a" } }, unsent: { to: { session: "ses_b" } } });
+      expect(w.open().card(w.id)).toMatchObject({ column, agent: { session: "ses_a" }, said: "Tests next", you: "you" in write ? write.you : null, sent: { to: { session: "ses_a" } }, unsent: "you" in write ? null : { to: { session: "ses_b" } } });
+      expect(w.store.cardHistory(w.id)[0]).toMatchObject({ kind: "unsent", to: { session: "ses_b" } });
       expect(owes(w.store, "ses_b")).toBe(0);
     });
   }
