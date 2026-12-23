@@ -16,6 +16,7 @@ import { perfFirstList, perfListBack, perfRecordHeard, perfRefreshPress, perfUnt
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
+import { typedBack, typedSettled } from './typedBack';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { WarmCodeHighlight } from './components/WarmCodeHighlight';
@@ -343,6 +344,7 @@ function Inbox() {
   const outboxRead = useRef(0);
   const outboxRef = useRef(outbox);
   outboxRef.current = outbox;
+  useEffect(() => typedSettled(outbox.values()), [outbox]);
   /** Read the held writes again; answers the machines whose pending writes settled meanwhile. */
   const reloadOutbox = useCallback(async (): Promise<Set<string>> => {
     const mine = ++outboxRead.current, asked = performance.now();
@@ -2865,11 +2867,12 @@ function Inbox() {
    * under the marked row saves quietly. Resolves the message's action items as
    * saved, or null when it was refused.
    */
-  const markAction = async (messageId: string, key: string, mark: ActionMark | null): Promise<InboxQuestion[] | null> => {
+  const markAction = async (messageId: string, key: string, mark: ActionMark | null, threadId: string): Promise<InboxQuestion[] | null> => {
     let actions: InboxQuestion[];
     try {
       ({ actions } = await inboxApi.markAction(messageId, key, mark, true));
     } catch (cause) {
+      void typedBack(cause, { threadId, messageId }, [mark?.note]);
       // A note typed while the item was sent elsewhere or replaced: the thread redraws it as it is now.
       if (!isMootNoteRefusal(mark, cause)) showError(cause);
       await afterWrite();

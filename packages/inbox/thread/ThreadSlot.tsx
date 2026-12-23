@@ -186,7 +186,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onMarkRead={(read) => void host.markRead(thread.thread_id, read)}
           onMarkUnread={() => void host.markUnread(thread.thread_id)}
           onAck={(messageId, on, agent, reaction, was) => void host.acknowledge(thread.thread_id, messageId, on, agent, reaction, was)}
-          onAction={(messageId, key, mark) => host.markAction(messageId, key, mark)}
+          onAction={(messageId, key, mark, threadId) => host.markAction(messageId, key, mark, threadId)}
           onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
           pinned={host.pinnedIds.has(thread.thread_id)}
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
