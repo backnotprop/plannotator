@@ -104,7 +104,7 @@
 .ib-rtag { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 14em; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; white-space: nowrap; }
 .ib-rtag-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-rtag-more { flex: none; white-space: pre; opacity: 0.75; }
-.ib-row .ib-cw > .ib-rtag { max-width: 100%; }
+.ib-row .ib-cw > .ib-rtag { max-width: 100%; flex-shrink: 1000000; }
 .ib-row .ib-cw > .ib-rtag + :not(:empty) { margin-left: 8px; }
 .ib-nrow .ib-l1 > .ib-rtag, .ib-mrow .ib-m1 > .ib-rtag { margin-left: auto; line-height: 17px; }
 .ib-mrow .ib-m1 > .ib-rtag { font-size: var(--ib-fs-13, 13px); }

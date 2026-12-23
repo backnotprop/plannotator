@@ -1,7 +1,8 @@
 /**
  * A thread row's time from another year ("Dec 26, 2026") ends inside the row, on the edge every row's time ends on,
  * whatever stands before it (open counts, a star): the preview gives up the room. In the list across projects and in
- * one project's list. Against the compiled binary; build it first (see inbox.spec.ts).
+ * one project's list. There, short of room, "Session ended" and a pull request mark never sit on the title or the preview.
+ * Against the compiled binary; build it first (see inbox.spec.ts).
  */
 import { expect, test } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -67,4 +68,23 @@ test("a time with its year ends on the row's right edge, with counts or a star b
       expect(end.past, `${hash || 'every project'}: ${JSON.stringify(ends)}`).toBe(0);
     }
   }
+
+  // The one part no agent here can give the row: its session over, and a pull request.
+  await page.route((to) => to.pathname === '/api/inbox/threads', async (route) => {
+    const to = new URL(route.request().url());
+    if (to.searchParams.has('since')) to.searchParams.set('since', '');
+    const response = await route.fetch({ url: to.href });
+    const list = (await response.json()) as { sections: { threads: Record<string, unknown>[] }[] };
+    for (const row of list.sections.flatMap((section) => section.threads)) Object.assign(row, { session_ended: true, pulls: { count: 4, headline: { key: 'github.com/a/b#1', state: 'open' } } });
+    await route.fulfill({ response, json: list });
+  });
+  await page.setViewportSize({ width: 790, height: 900 });
+  await page.goto('about:blank');
+  await page.goto(`${url}#project=${ledger}`);
+  await expect(page.locator('.ib-lbody .ib-row [data-row-ended]')).toHaveCount(3);
+  await page.evaluate(() => document.fonts.ready);
+  const gaps = await page.locator('.ib-lbody .ib-row').evaluateAll((all) =>
+    all.map((row) => row.querySelector('[data-row-ended]')!.getBoundingClientRect().left - row.querySelector('.ib-subj')!.getBoundingClientRect().right),
+  );
+  for (const gap of gaps) expect(gap, `the title cell ends before "Session ended": ${gaps}`).toBeGreaterThan(0);
 });
