@@ -3295,6 +3295,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const withCoordinator = coordinatorPanel(coordinators, store);
   const CARDS_WITH_AGENTS = new Set(INBOX_CARD_LIVE_COLUMNS);
+  /** The unfinished cards' agents, and which of them ended (`cards_ended`). */
+  const cardSessions = () => store.listCards({ columns: CARDS_WITH_AGENTS }).flatMap(({ agent }) => (agent?.kind === "agent" && agent.session ? [{ session: agent.session, ended: live.cardAgentEnded(agent.session, agent.host) }] : []));
   /** This Inbox's agents for the list model (inbox-agents-list.ts), from its own rows (decorated) and the live sessions. */
   const agentsOf = (own: InboxListRow[], now: Date, listed?: ReadonlySet<string>, agentsRead: "listed" | "held" | "every" = "listed", machineRead = false): InboxAgentsGroup => {
     const projectById = (id: string) => {
@@ -3346,7 +3348,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return wrote ? projectById(wrote.project_id) : null;
       },
       projectById,
-      cardSessions: store.listCards({ columns: CARDS_WITH_AGENTS }).flatMap(({ agent }) => (agent?.kind === "agent" && agent.session ? [{ session: agent.session, ended: live.cardAgentEnded(agent.session, agent.host) }] : [])),
+      cardSessions: cardSessions(),
       lastHeardOf: live.lastHeardOf,
       continuedBy: live.continuedBy,
       continuesOf: live.continuesOf,
@@ -7244,7 +7246,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
     const labels = live.labelVersion() !== lastLabelVersion;
-    const agentsSignature = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}`;
+    const agentsSignature = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
     const agents = agentsSignature !== lastAgentsSignature;
     lastAgentsSignature = agentsSignature;
     if (!moved && !labels && !agents) return;

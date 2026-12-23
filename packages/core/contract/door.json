@@ -657,6 +657,22 @@
       "relay": true
     },
     {
+      "name": "POST cards",
+      "method": "POST",
+      "path": "cards",
+      "params": [],
+      "call": "postCards",
+      "window": "/api/inbox/cards",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET cards/:id",
       "method": "GET",
       "path": "cards/{card}",
@@ -705,6 +721,24 @@
       "auth": "token",
       "kind": "hold",
       "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST cards/:id/moved",
+      "method": "POST",
+      "path": "cards/{card}/moved",
+      "params": [
+        "card"
+      ],
+      "call": "postCardMoved",
+      "window": "/api/inbox/cards/{card}/moved",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
       "key": "body",
       "answer": "json",
       "range": false,
