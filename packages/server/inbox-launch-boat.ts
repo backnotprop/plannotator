@@ -127,6 +127,8 @@ export interface LaunchBoat {
   machineOf(launchId: string): string | null;
   /** Where work of its is that isn't in the person's folder, from the files kept here; nothing is asked of boat. */
   notHere?(launchId: string): NonNullable<InboxCloudFacts["not_here"]>;
+  /** How long before each try for a renewed Claude sign-in, in ms (tests). Absent: the host's own. */
+  signInTries?: readonly number[];
   /** At the Inbox's start, and when boat is linked again: work an earlier turn still owes is asked for until it comes. */
   catchUp(launchId: string): void;
   /**
@@ -152,6 +154,7 @@ export function createLaunchBoat(options: {
   say?: BoatSay;
   /** A machine's home folder (tests: the fake's). */
   home?: (machine: string) => string;
+  signInTries?: readonly number[];
   /** Told which machine a launch is on (inbox-cloud-facts.ts). */
   placed?: (launchId: string, machine: string) => void;
 }): LaunchBoat {
@@ -395,6 +398,7 @@ export function createLaunchBoat(options: {
   };
 
   return {
+    signInTries: options.signInTries,
     async open(launch) {
       await bringing.get(launch.id);
       const had = placeOf(launch.id);

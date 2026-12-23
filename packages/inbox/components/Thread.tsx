@@ -2553,7 +2553,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const drawn = message && pressedPages(q, proto, message, thread.project.root);
     if (!message || !drawn) return null;
     const { shown, pages, shared } = drawn, letters = choiceLetters(shown.choices.map((c) => c.label));
-    const options: PrototypeOption[] = shown.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: 'recommended' in c && c.recommended === true, page: pages[i] ?? null }));
+    const options: PrototypeOption[] = shown.choices.map((c, i) => ({ label: c.label, ...letters[i]!, recommended: 'recommended' in c && c.recommended === true, page: pages[i] ?? null, pickable: q?.choices.some((x) => x.label === c.label) }));
     if (!options.some((o) => o.page)) return null;
     const start = openingOption(options);
     const answer = q ? answersOf(message).get(q.key) : undefined;
@@ -2570,7 +2570,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         records={records}
         attachments={allFiles}
         onSaved={saveRecord}
-        onPick={(label) => q && pick(message.id, q.key, chooseOption(message, q, answer, label))}
+        onPick={(label) => { const next = q && chooseOption(message, q, answer, label); if (q && next) pick(message.id, q.key, next); }}
         onClose={() => setProto(null)}
       />
     );
