@@ -867,7 +867,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
       } else if (does === 'finger') {
         // Beside an open thread nothing leaves the list.
         if ((await pane.count()) > 0) continue;
-        if (!(await around(page)).above.length) {
+        if ((await around(page)).above.length < 3) {
           await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
           await rested();
           from = (await reading())!;
