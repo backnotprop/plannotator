@@ -19,7 +19,8 @@ export interface ImageBoxesProps {
 }
 
 export default function ImageBoxes({ annotations, view, selectedId, draft, pending, drawing, onPick }: ImageBoxesProps) {
-  const numbers = imageRegionNumbers(annotations);
+  // All of one picture, whatever src each was made under.
+  const numbers = imageRegionNumbers(annotations.map((a) => (a.imageRegion ? { ...a, imageRegion: { ...a.imageRegion, src: 'picture' } } : a)));
   const regions: RegionBoxItem[] = annotations.flatMap((a) => {
     const region = regionOf(a);
     return region ? [{ id: a.id, n: numbers.get(a.id) ?? 0, box: region.box, text: a.text }] : [];

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { imageRegionFileName, imageRegionLocationLines, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
+import { imageRegionFileName, imageRegionLocationLines, imageRegionTitle, isImagePin, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
 import { AnnotationType, type Annotation, type ImageAttachment } from '../types';
 import type { MentionSource } from '../utils/mentions';
 import { getIdentity } from '../utils/identity';
@@ -8,9 +8,9 @@ import { hashDraftScope } from '../utils/draftScopeHash';
 import { AnnotationPanel } from './AnnotationPanel';
 import { CommentPopover, type CommentAskAIHandler } from './CommentPopover';
 import { ImagePeek, type ImagePeekHandle, type ImagePeekRow } from './ImagePeek';
-import { RegionBoxLayer, RegionToolStrip, regionOf, type RegionBoxItem } from './ImageRegions';
+import { ImageCommentTools, RegionBoxLayer, regionOf, type RegionBoxItem } from './ImageRegions';
 import { ImageZoomStage, type ImageZoomStageHandle, type WheelHintGate, type ZoomDraw, type ZoomMode } from './ImageZoomStage';
-import { canPanToward, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
+import { aroundPin, canPanToward, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useSwipeStep } from '../hooks/useSwipeStep';
 import type { LightboxImage } from './lightboxImages';
@@ -19,18 +19,19 @@ export { collectDocumentImages, type LightboxImage } from './lightboxImages';
 
 /**
  * Comments on part of an image (#2100, approval "image-region-comments",
- * variant C). Given, the viewer shows a Move | Region switch and a comment
- * count over each markdown image (one with a `writtenSrc` and `blockId`):
- * Region turns a drag into a box, the comment box opens beside it, Save adds
- * an ordinary COMMENT carrying `imageRegion`, and the count opens a drawer of
- * the image's region comments (a card zooms to its box). Absent: the viewer
- * is unchanged.
+ * variant C). Given, the viewer shows one Comment tool, and the count of the
+ * comments there are, for each image that takes them (one with a `writtenSrc`
+ * and `blockId`): with the tool on a click pins its spot and a drag draws a
+ * box, the comment box opens beside it, Save adds an ordinary COMMENT carrying
+ * `imageRegion`, and the count opens a drawer of the image's comments (a card
+ * zooms to its place). Absent: the viewer is unchanged.
  */
 export interface LightboxRegionComments {
   /** The document's annotations; the viewer shows the ones carrying `imageRegion`. */
   annotations: readonly Annotation[];
   /** Whether new boxes may be drawn (false on a read-only document: boxes and the drawer only). */
   canCreate: boolean;
+  /** The host keeps it from here on, a failed save's too. */
   onAdd: (annotation: Annotation) => void;
   onDelete?: (id: string) => void;
   onEdit?: (id: string, updates: Partial<Annotation>) => void;
@@ -39,6 +40,12 @@ export interface LightboxRegionComments {
   /** Ask AI from the comment box (the viewer closes once a question is taken, as the diagram popout does). */
   onAskAI?: CommentAskAIHandler;
   mentionSource?: MentionSource;
+  /** Comments on a whole image (by its `writtenSrc`), listed and counted with those on its parts. Additive: absent, none. */
+  wholeImage?: (writtenSrc: string) => readonly Annotation[];
+  /** A line under the image about the comments (one waiting for another computer, or not saved). Additive: absent, none. */
+  notice?: React.ReactNode;
+  /** The host's foot under a comment's card in the drawer. Additive: absent, none. */
+  cardFoot?: (id: string) => React.ReactNode;
 }
 
 /** The image a region draft is kept for: its src as written, or a hash of a data URL (which can be megabytes long). */
@@ -46,9 +53,9 @@ function imageRegionDraftScope(writtenSrc: string): string {
   return writtenSrc.startsWith('data:') ? `data:${hashDraftScope(writtenSrc)}` : writtenSrc;
 }
 
-/** `Region 3 · 356 × 486 px`, the comment box's header. */
-function regionHeader(n: number, box: NaturalBox): string {
-  return `Region ${n} · ${box.w} × ${box.h} px`;
+/** The unsent words' key: a box keeps its own; the pins of an image share one, so they come back at the next pin wherever it lands. */
+function regionDraftKey(scope: string, box: NaturalBox): string {
+  return `image-region:${scope}:${isImagePin(box) ? 'pin' : `${box.x},${box.y},${box.w},${box.h}`}`;
 }
 
 function newRegionAnnotationId(): string {
@@ -115,6 +122,8 @@ const CAPTION_GAP = 12;
 const CLOSE_ROW_GAP = 12;
 /** The framed viewer's round control (Previous, Next); the one-image overlay's close button on a phone. */
 const CIRCLE = 'flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-sm hover:bg-muted disabled:opacity-40 aria-disabled:opacity-35';
+
+const NO_ANNOTATIONS: readonly Annotation[] = [];
 
 const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
 
@@ -214,10 +223,11 @@ export const ImageLightbox: React.FC<{
 
   // --- Region comments (#2100) -------------------------------------------
   const phone = useIsMobile();
-  const regionsOn = !!regions && !!current.writtenSrc && !!current.blockId;
+  const regionsOn = !!regions && !!current.writtenSrc && !!current.blockId && !current.stage;
   const framed = stepping || regionsOn || !!current.stage;
   const canDraw = regionsOn && regions!.canCreate;
-  const [tool, setTool] = useState<'move' | 'region'>('move');
+  /** The Comment tool: on, a press comments; off, it moves the image. */
+  const [commenting, setCommenting] = useState(false);
   const [draft, setDraft] = useState<NaturalBox | null>(null);
   const [pending, setPending] = useState<NaturalBox | null>(null);
   const [pendingEl, setPendingEl] = useState<HTMLDivElement | null>(null);
@@ -303,15 +313,19 @@ export const ImageLightbox: React.FC<{
     for (const image of list ?? [current]) if (image.writtenSrc && !map.has(image.writtenSrc)) map.set(image.writtenSrc, image.src);
     return map;
   }, [list, current]);
-  const drawerAnnotations = useMemo(
-    () => (scope === 'image' ? here : allRegions.filter((r) => writtenToLoaded.has(r.region.src))).map((r) => r.ann),
-    [allRegions, here, scope, writtenToLoaded],
-  );
+  const wholeImage = regions?.wholeImage;
+  const wholeHere = regionsOn && wholeImage ? wholeImage(current.writtenSrc!) : NO_ANNOTATIONS;
+  const elsewhere = regionsOn && [...writtenToLoaded.keys()].some((written) => written !== current.writtenSrc && (allRegions.some((r) => r.region.src === written) || (wholeImage?.(written).length ?? 0) > 0));
+  const drawerAnnotations = useMemo(() => {
+    const parts = (scope === 'image' ? here : allRegions.filter((r) => writtenToLoaded.has(r.region.src))).map((r) => r.ann);
+    const wholes = !wholeImage ? [] : scope === 'image' ? wholeHere : [...writtenToLoaded.keys()].flatMap((written) => wholeImage(written));
+    return [...wholes, ...parts];
+  }, [allRegions, here, scope, wholeHere, wholeImage, writtenToLoaded]);
   const thumbFor = useMemo(() => (written: string) => writtenToLoaded.get(written) ?? null, [writtenToLoaded]);
 
   const zoomToComment = (id: string, animate = true) => {
     const hit = here.find((r) => r.ann.id === id);
-    if (hit) stageRef.current?.zoomTo(hit.region.box, animate);
+    if (hit) stageRef.current?.zoomTo(isImagePin(hit.region.box) ? aroundPin(hit.region.box, { width: hit.region.naturalWidth, height: hit.region.naturalHeight }) : hit.region.box, animate);
   };
 
   // Once an image has loaded, zoom to the comment that asked for it.
@@ -337,8 +351,9 @@ export const ImageLightbox: React.FC<{
   /** A card (or a box) was picked: select it, show its image, zoom to its box. */
   const pickComment = (id: string) => {
     const hit = allRegions.find((r) => r.ann.id === id);
-    if (!hit || waitingComment()) return;
+    if (waitingComment()) return;
     setSelectedId(id);
+    if (!hit) return;
     setPending(null);
     setDraft(null);
     if (hit.region.src === current.writtenSrc) {
@@ -351,24 +366,74 @@ export const ImageLightbox: React.FC<{
     go(target);
   };
 
+  // A phone: how much of the screen's foot the comment box (and the keyboard under it) takes.
+  const [foot, setFoot] = useState(0);
+  useLayoutEffect(() => {
+    if (!phone || !pendingEl) {
+      setFoot(0);
+      return;
+    }
+    const measure = () => {
+      const card = document.querySelector<HTMLElement>('[data-comment-popover]');
+      const overlay = overlayRef.current;
+      if (!card || !overlay) return;
+      // Only a box docked at the foot takes room; the full-screen writer covers the image anyway.
+      if (!card.hasAttribute('data-docked')) return setFoot(0);
+      const { bottom, height } = overlay.getBoundingClientRect();
+      // A box as tall as the screen covers the image whatever it does: the image keeps a strip.
+      setFoot(Math.round(Math.max(0, Math.min(bottom - card.getBoundingClientRect().top, height - 240))));
+    };
+    let frame = requestAnimationFrame(function wait() {
+      const card = document.querySelector<HTMLElement>('[data-comment-popover]');
+      if (!card) {
+        frame = requestAnimationFrame(wait);
+        return;
+      }
+      observer?.observe(card);
+      measure();
+    });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    const later = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    window.visualViewport?.addEventListener('resize', later);
+    window.visualViewport?.addEventListener('scroll', later);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.visualViewport?.removeEventListener('resize', later);
+      window.visualViewport?.removeEventListener('scroll', later);
+    };
+  }, [phone, pendingEl]);
+  // A zoomed image keeps its place as that room shrinks: the spot being commented on is brought back into it.
+  useEffect(() => {
+    if (!foot || !pending || !view) return;
+    const at = view.view.y + (pending.y + Math.min(pending.h, 1)) * view.view.scale;
+    if (at > view.stage.height - 8) stageRef.current?.follow({ ...view.view, y: view.view.y - (at - view.stage.height / 2) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [foot, view?.stage.height]);
+
   const onDraw = (event: ZoomDraw) => {
     // A box waiting for its comment keeps it: a new drag never throws away
-    // words being written (Save, or close the comment box, first).
-    if (pending) return;
+    // words being written (Save, or close the comment box, first). A pin moves,
+    // its words with it (one draft an image).
+    if (pending && !(isImagePin(pending) && event.phase === 'end' && event.box && isImagePin(event.box))) return;
     if (event.phase === 'move') {
       setSelectedId(null);
       setPending(null);
       setDraft(event.box);
     } else if (event.phase === 'end' && event.box) {
       setDraft(null);
+      setSelectedId(null);
       setPending(event.box);
-      setAnnounced(`Box drawn, ${event.box.w} by ${event.box.h} pixels. Write the comment.`);
+      setAnnounced(isImagePin(event.box) ? 'Pinned. Write the comment.' : `Box drawn, ${event.box.w} by ${event.box.h} pixels. Write the comment.`);
     } else {
       setDraft(null);
     }
   };
 
-  /** Keyboard: Enter in Region mode comments on the part of the image on screen. */
+  /** Keyboard: Enter with the Comment tool on comments on the part of the image on screen. */
   const boxFromScreen = () => {
     const box = stageRef.current?.visibleBox();
     if (!box) return;
@@ -406,7 +471,7 @@ export const ImageLightbox: React.FC<{
     };
     regions.onAdd(annotation);
     setPending(null);
-    setAnnounced(`Comment saved on region ${n}.${tool === 'region' ? ' Region is still on: drag to draw another box, or press Escape for Move.' : ''}`);
+    setAnnounced(`Comment ${n} saved.`);
   };
 
   const askAI: CommentAskAIHandler | undefined = regions?.onAskAI
@@ -462,8 +527,8 @@ export const ImageLightbox: React.FC<{
   const stepRef = useRef(step);
   stepRef.current = step;
   // A touch screen's swipe (`swipe`): heard on the image area, which stays put (so a finger that comes back while the
-  // last step is still sliding is heard), and only the picture follows the finger (`swipeTrackRef`), not the region
-  // strip over it. A box being drawn, Region, or the peek keep the touch. One image alone: a drag down still closes.
+  // last step is still sliding is heard), and only the picture follows the finger (`swipeTrackRef`), not the comment
+  // tool over it. The tool on, a comment being written, or the peek keep the touch. One image alone: a drag down still closes.
   const swipeAreaRef = useRef<HTMLDivElement>(null);
   const swipeTrackRef = useRef<HTMLDivElement>(null);
   /** The zoom stage, inside the track that follows the finger with `swipe`; without it, as before (no wrapper). */
@@ -480,7 +545,7 @@ export const ImageLightbox: React.FC<{
   const zoomModeRef = useRef(zoomMode);
   zoomModeRef.current = zoomMode;
   useSwipeStep(framed ? swipeAreaRef : overlayRef, {
-    enabled: !!swipe && !(canDraw && tool === 'region') && !peekOpen && !drawerOpen,
+    enabled: !!swipe && !(canDraw && commenting) && !peekOpen && !drawerOpen,
     canStep: (dir) => stepping && index + dir >= 0 && index + dir < (list?.length ?? 0),
     move: () => [swipeTrackRef.current],
     onStep: (dir) => stepRef.current(dir),
@@ -502,14 +567,16 @@ export const ImageLightbox: React.FC<{
       },
     },
   });
+  const indexRef = useRef(index);
+  indexRef.current = index;
   const steppingRef = useRef(stepping);
   steppingRef.current = stepping;
   const peekOpenRef = useRef(peekOpen);
   peekOpenRef.current = peekOpen;
   // The Escape ladder and Enter-to-comment read the region state through a ref
   // (the key listener is installed once).
-  const regionKeys = useRef({ pending: false, draft: false, tool, drawerOpen, canDraw, boxFromScreen, setTool, setDrawerOpen, setPending, setDraft });
-  regionKeys.current = { pending: pending !== null, draft: draft !== null, tool, drawerOpen, canDraw, boxFromScreen, setTool, setDrawerOpen, setPending, setDraft };
+  const regionKeys = useRef({ pending: false, draft: false, commenting, drawerOpen, canDraw, boxFromScreen, setCommenting, setDrawerOpen, setPending, setDraft });
+  regionKeys.current = { pending: pending !== null, draft: draft !== null, commenting, drawerOpen, canDraw, boxFromScreen, setCommenting, setDrawerOpen, setPending, setDraft };
 
   useEffect(() => () => {
     if (endTimer.current) clearTimeout(endTimer.current);
@@ -541,7 +608,7 @@ export const ImageLightbox: React.FC<{
       // The comment box owns its keys (Escape closes it, Mod+Enter saves);
       // the overlay's React handler keeps them from the page behind.
       if (target?.closest('[data-comment-popover]')) return;
-      // The strip's radio group takes its arrows; a text field in the drawer
+      // The tool's buttons take Enter and Space; a text field in the drawer
       // (a card's edit box) takes everything but Escape-less app keys, and
       // the drawer's cards take Enter / Space. Escape climbs the ladder below.
       const inOwnUi = target?.closest('[data-region-strip], [data-region-drawer]');
@@ -563,9 +630,9 @@ export const ImageLightbox: React.FC<{
         e.preventDefault();
       }
       if (e.key === 'Escape') {
-        // One thing per press: the box being drawn or waiting for its
-        // comment, the drawer when focus is in it, Region (back to Move),
-        // the drawer, then the viewer.
+        // One thing per press: the box being drawn or the comment being
+        // written, the drawer when focus is in it, the Comment tool, the
+        // drawer, then the viewer.
         if (r.draft || r.pending) {
           r.setDraft(null);
           r.setPending(null);
@@ -576,9 +643,9 @@ export const ImageLightbox: React.FC<{
           countRef.current?.focus({ preventScroll: true });
           return;
         }
-        if (r.tool === 'region') {
-          r.setTool('move');
-          setAnnounced('Move: drag moves the image.');
+        if (r.commenting) {
+          r.setCommenting(false);
+          setAnnounced('Comment off.');
           return;
         }
         if (r.drawerOpen) {
@@ -590,8 +657,8 @@ export const ImageLightbox: React.FC<{
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const stage = stageRef.current;
-      // Region mode, the stage focused: Enter comments on what is on screen.
-      if (e.key === 'Enter' && r.canDraw && r.tool === 'region' && stage?.element && e.target === stage.element) {
+      // The Comment tool on, the stage focused: Enter comments on what is on screen.
+      if (e.key === 'Enter' && r.canDraw && r.commenting && stage?.element && e.target === stage.element) {
         e.preventDefault();
         r.boxFromScreen();
         return;
@@ -728,21 +795,23 @@ export const ImageLightbox: React.FC<{
   const circle = CIRCLE;
   /** A pair on a phone takes the arrows' room: the pill under it steps too. */
   const wide = phone && !!current.stage;
-  const drawing = canDraw && tool === 'region';
+  const drawing = canDraw && commenting;
   const pendingNumber = here.length + 1;
-  const strip = regionsOn ? (
-    <RegionToolStrip
-      tool={tool}
-      onToolChange={(next) => {
-        setTool(next);
+  /** A phone's comment box docks at the foot, over the keyboard: the image has the room above it. */
+  const docked = phone && pending !== null;
+  const tools = regionsOn ? (
+    <ImageCommentTools
+      on={drawing}
+      onToggle={() => {
+        const next = !commenting;
+        setCommenting(next);
         setDraft(null);
-        if (next === 'region') setSelectedId(null);
-        setAnnounced(next === 'region'
-          ? 'Region: drag on the image to draw a box. Escape goes back to Move.'
-          : 'Move: drag moves the image.');
+        if (next) setSelectedId(null);
+        setAnnounced(next ? 'Comment on: click the image to pin a comment, or drag to mark an area.' : 'Comment off.');
       }}
       canDraw={canDraw}
-      count={here.length}
+      count={here.length + wholeHere.length}
+      elsewhere={elsewhere}
       drawerOpen={drawerOpen}
       onToggleDrawer={() => setDrawerOpen((v) => !v)}
       drawerId={drawerId}
@@ -810,10 +879,11 @@ export const ImageLightbox: React.FC<{
             if (id === selectedId) setSelectedId(null);
           }}
           onEdit={regions!.onEdit}
+          renderCardFooter={regions!.cardFoot && ((annotation) => regions!.cardFoot!(annotation.id))}
           readOnly={!regions!.onDelete}
           imageRegionSrc={thumbFor}
           mentionSource={regions!.mentionSource}
-          emptyHint={canDraw ? 'Choose Region, then drag over the image to comment on part of it' : 'No comments on this image'}
+          emptyHint={canDraw ? 'Choose Comment, then click a spot on the image or drag over an area' : 'No comments on this image'}
         />
       </div>
     </aside>
@@ -830,7 +900,8 @@ export const ImageLightbox: React.FC<{
       data-image-lightbox=""
       data-image-lightbox-stepping={stepping ? '' : undefined}
       // On a phone the drawer is a sheet over the lower part: the image sits above it.
-      className={`fixed inset-0 z-[200] flex flex-col bg-background text-foreground outline-none ${phone && drawer ? 'pb-[46vh]' : ''}`}
+      className={`fixed inset-0 z-[200] flex flex-col bg-background text-foreground outline-none ${phone && drawer && !docked ? 'pb-[46vh]' : ''}`}
+      style={docked ? { paddingBottom: foot } : undefined}
       // Keys the capture listener let through (the comment box, the strip,
       // the drawer) still never reach the page behind.
       onKeyDown={(e) => e.stopPropagation()}
@@ -851,6 +922,7 @@ export const ImageLightbox: React.FC<{
           </span>
         )}
         <span className="flex-1" />
+        {!phone && tools}
         {current.tools}
         {scale !== null && !wide && (
           <span className="text-[13px] tabular-nums text-muted-foreground" data-lightbox-zoom="">
@@ -891,21 +963,21 @@ export const ImageLightbox: React.FC<{
                   src={current.src}
                   alt={current.alt}
                   label={`Image: ${name}`}
-                  description={drawing ? 'Region: drag to draw a box and comment on it. Or frame the spot with Actual size and the scroll keys, then press Enter to comment on what is on screen.' : undefined}
+                  description={drawing ? 'Click to pin a comment, or drag to mark an area. Or frame the spot with Actual size and the scroll keys, then press Enter to comment on what is on screen.' : undefined}
                   mode={zoomMode}
                   onModeChange={setZoomMode}
                   onScaleChange={setScale}
                   onImageLoad={setDims}
                   // A single image keeps #2067's tap beside the image to close
-                  // (its click swallowed so the page beneath never gets it), in
-                  // Move only: in Region a press there may start a box.
+                  // (its click swallowed so the page beneath never gets it), but
+                  // not with the Comment tool on: a press there may start a box.
                   onBackgroundTap={(!stepping || closeBeside) && !drawing ? onClose : undefined}
                   onViewChange={regionsOn ? (v, stage, eased) => setView({ view: v, stage, eased }) : undefined}
                   drawing={drawing}
                   onDraw={drawing ? onDraw : undefined}
                   className="absolute inset-0"
                   imageClassName="shadow-xl"
-                  stageAttributes={{ 'data-lightbox-stage': zoomMode, ...(regionsOn ? { 'data-region-tool-active': tool } : {}) }}
+                  stageAttributes={{ 'data-lightbox-stage': zoomMode, ...(regionsOn ? { 'data-region-tool-active': drawing ? 'comment' : 'move' } : {}) }}
                   wheelHint={wheelHint}
                 >
                   {regionsOn && (
@@ -927,14 +999,10 @@ export const ImageLightbox: React.FC<{
                   )}
                 </ImageZoomStage>
               )}
-              {strip && (
-                <div className={`pointer-events-none absolute inset-x-0 z-[3] flex justify-center ${phone ? 'bottom-2.5' : 'top-2.5'}`}>{strip}</div>
+              {phone && tools && !docked && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-[3] flex justify-center">{tools}</div>
               )}
-              {regionsOn && phone && drawing && (
-                <div className="pointer-events-none absolute left-1/2 top-2.5 z-[3] -translate-x-1/2 whitespace-nowrap rounded-full border border-border bg-popover px-3 py-1.5 text-[12px] shadow-[0_8px_24px_-12px_rgb(0_0_0/0.4)]" data-region-hint="">
-                  One finger draws · two fingers move the image
-                </div>
-              )}
+              {regions?.notice}
             </div>
             {stepping && !wide && (
               <button type="button" className={circle} onClick={() => step(1)} aria-label="Next image" aria-disabled={last || undefined} data-lightbox-next="">
@@ -944,7 +1012,7 @@ export const ImageLightbox: React.FC<{
               </button>
             )}
           </div>
-          <div className="flex flex-none flex-col items-center gap-2 px-4 pb-4 pt-3">
+          <div className={`flex flex-none flex-col items-center gap-2 px-4 pb-4 pt-3 ${docked ? 'hidden' : ''}`}>
             {current.alt && <div className="max-w-[90vw] truncate text-[14px] font-medium">{current.alt}</div>}
             {stepping && (
               <div className="relative flex items-center gap-3">
@@ -1015,18 +1083,18 @@ export const ImageLightbox: React.FC<{
           key={`${pending.x},${pending.y},${pending.w},${pending.h}`}
           anchorEl={pendingEl}
           contextText={current.writtenSrc!}
-          headerText={regionHeader(pendingNumber, pending)}
+          headerText={imageRegionTitle(pendingNumber, pending)}
           isGlobal={false}
           placement="side"
           zIndex={210}
           allowImages={false}
-          // The words typed for this box survive a close (Escape, X) and come back when the same box is drawn again.
-          draftKey={`image-region:${regionDraftScope}:${pending.x},${pending.y},${pending.w},${pending.h}`}
+          // The words typed survive a close (Escape, X) and come back with the same box, or the next pin.
+          draftKey={regionDraftKey(regionDraftScope!, pending)}
           mentionSource={regions!.mentionSource}
           onAskAI={askAI}
           askAIContext={askAI ? {
             kind: 'selection',
-            label: `Region ${pendingNumber} of ${imageRegionFileName(current.writtenSrc!)}`,
+            label: `${isImagePin(pending) ? 'Pin' : 'Region'} ${pendingNumber} of ${imageRegionFileName(current.writtenSrc!)}`,
             text: current.writtenSrc!,
             detail: imageRegionLocationLines({
               v: 1,
