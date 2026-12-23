@@ -24,6 +24,8 @@
  * Its cost rules
  * - Off screen, under a covered pane or in a hidden tab: every animation of the icon pauses, no gesture is
  *   scheduled and it does not follow the pointer; back on screen they play again.
+ * - The window not in front (another app or another browser window is): the icons rest the same way, since a window
+ *   left beside other work drew 60 frames a second all day. Marks that say something (working, needs you) keep moving.
  * - Reduced motion (or no Web Animations): no loops, no turn, no gestures, no following; each part holds its rest
  *   pose. A swap of faces is a 160 ms fade.
  * - The pointer: one passive `pointermove` listener for the page while any icon shows, handled once a frame. A frame
@@ -799,16 +801,24 @@ const icons = new Map<HTMLElement, Icon>();
 
 // A covered page still has layout and can intersect the viewport. Keep the three
 // gates together, including for a host's own rig with no pointer tracker or agent tile.
-type MarkWatch = { outside: boolean; update: (off: boolean) => void };
+type MarkWatch = { outside: boolean; restsAway: boolean; update: (off: boolean) => void };
 const watched = new Map<Element, MarkWatch>();
+/** The window lost the front. Set only by a blur, so a browser that never reports focus keeps its marks moving. */
+let away = false;
 
 function checkVisibility(el: Element, watch: MarkWatch) {
-  watch.update(watch.outside || document.hidden || !!el.closest('[data-marks-covered]'));
+  watch.update(watch.outside || document.hidden || (away && watch.restsAway) || !!el.closest('[data-marks-covered]'));
 }
 
-export function watchMarkMotion(el: Element, update: (off: boolean) => void): () => void {
-  if (!watched.size) document.addEventListener('visibilitychange', pageVisibilityChanged);
-  const watch = { outside: false, update };
+/** `restsAway`: a mark that is only decoration, so it also rests while the window is not in front. */
+export function watchMarkMotion(el: Element, update: (off: boolean) => void, { restsAway = false } = {}): () => void {
+  if (!watched.size) {
+    away = false;
+    document.addEventListener('visibilitychange', pageVisibilityChanged);
+    window.addEventListener('blur', frontChanged);
+    window.addEventListener('focus', frontChanged);
+  }
+  const watch = { outside: false, restsAway, update };
   watched.set(el, watch);
   checkVisibility(el, watch);
   screenWatch()?.observe(el);
@@ -820,6 +830,8 @@ function unwatch(el: Element) {
   watched.delete(el);
   if (!watched.size) {
     document.removeEventListener('visibilitychange', pageVisibilityChanged);
+    window.removeEventListener('blur', frontChanged);
+    window.removeEventListener('focus', frontChanged);
     observer?.disconnect();
     observer = undefined;
   }
@@ -830,6 +842,8 @@ function syncMotion(icon: Icon, off: boolean): void {
   icon.off = off;
   icon.el.toggleAttribute('data-off', off);
   for (const an of icon.anims) {
+    // A resting icon may be in view: a swap of faces under way ends, so it never stops half turned.
+    if (off && icon.swap.includes(an)) continue;
     if (off) an.pause();
     else an.play();
   }
@@ -852,6 +866,16 @@ function pageVisibilityChanged(): void {
   for (const [el, watch] of watched) checkVisibility(el, watch);
   watchPointer();
   if (document.hidden) sleep();
+}
+
+// Focus moving into a file's iframe blurs the window too, but the page still has focus: not away.
+// shortcut: leaving for another app from inside an iframe tells this window nothing, so the marks keep moving then.
+function frontChanged(event: Event): void {
+  const next = event.type === 'blur' && !document.hasFocus();
+  if (next === away) return;
+  away = next;
+  for (const [el, watch] of watched) checkVisibility(el, watch);
+  watchPointer();
 }
 
 let observer: IntersectionObserver | null | undefined;
@@ -932,7 +956,7 @@ function onMoved(): void {
 }
 /** Listen while any icon shows and may move; stop when none does. */
 function watchPointer(): void {
-  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined' && !document.hidden;
+  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined' && !document.hidden && !away;
   if (want === watching) return;
   watching = want;
   if (want) {
@@ -1217,7 +1241,7 @@ export function mountAgentMark(el: HTMLElement, options: { rig: AgentRigKind | n
     look: { layer, x: 0, y: 0, vx: 0, vy: 0, omega: 5 + 5 * R(), cx: 0, cy: 0, zone: null, shown: false },
   };
   icons.set(el, icon);
-  watchMarkMotion(el, off => syncMotion(icon, off));
+  watchMarkMotion(el, off => syncMotion(icon, off), { restsAway: true });
   el.dataset.face = 'agent';
   startFace(icon, 'agent');
   watchPointer();
@@ -1283,7 +1307,8 @@ function showFace(icon: Icon, to: AgentFace, withMotion: boolean): void {
     icon.swap.push(an);
     return an;
   };
-  if (!withMotion || typeof Element.prototype.animate !== 'function') {
+  // At rest the swap would wait on its first frame, the old face still showing.
+  if (!withMotion || icon.off || typeof Element.prototype.animate !== 'function') {
     done();
     return;
   }
