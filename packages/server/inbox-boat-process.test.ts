@@ -480,6 +480,25 @@ describe("what an earlier start left never blocks the next, and never costs anot
       }
     }
   }, 60_000);
+
+  test("one that can't be ended keeps the next from starting, but not the others from being ended", async () => {
+    const { boat, calls, machine, proc } = await machineWith();
+    const agents = await Promise.all([0, 1].map(async () => {
+      const { h, on } = heard();
+      const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", "echo $$; while :; do sleep 1; done"] }, on);
+      await until(() => h.out !== "" && existsSync(join(proc, p.ref.name, "pid")));
+      return { name: p.ref.name, pid: Number(h.out), runner: Number(readFileSync(join(proc, p.ref.name, "pid"), "utf8").split(" ")[1]) };
+    }));
+    const [stays, goes] = agents.sort((a, b) => (a.name < b.name ? -1 : 1)) as [(typeof agents)[0], (typeof agents)[0]];
+    const env = join(boat.machines.get(machine)!.home, "env.sh");
+    writeFileSync(env, `kill() { case "$*" in "-0 "*) ;; *" ${stays.runner}"|*" -${stays.pid}") return 1;; esac; builtin kill "$@"; }\n`);
+    const f: BoatFetch = (url, init) => boat.fetch(url, { ...init, body: JSON.stringify({ ...JSON.parse(String(init.body)), env: { BASH_ENV: env } }) });
+    await expect(endBoatProcesses({ ...calls, fetch: f }, machine)).rejects.toThrow("could not be ended");
+    expect([alive(stays.pid), alive(goes.pid)]).toEqual([true, false]);
+    expect(readdirSync(proc)).toEqual([stays.name]);
+    await endBoatProcesses(calls, machine);
+    expect(alive(stays.pid)).toBe(false);
+  }, 40_000);
 });
 
 describe("the machines", () => {
