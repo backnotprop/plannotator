@@ -968,6 +968,8 @@ function Inbox() {
     },
     [armSlide],
   );
+  /** A snooze or a Priority change made while the page was not listening: its event is never sent again. */
+  const settleMissed = useCallback((next: ListModel) => settleChanged(next, (shown, latest) => [...new Set([...snoozeChangedRows(shown, latest), ...priorityChangedRows(shown, latest)])]), [settleChanged]);
   const refreshSnoozes = useCallback(async () => {
     const next = await refreshList(false);
     if (next) flushNotifications(next);
@@ -1353,6 +1355,7 @@ function Inbox() {
     // Pins, deliveries and legacy draft frames share a trailing read. A record's later read covers it.
     let eventListTimer: ReturnType<typeof setTimeout> | null = null;
     let pinsHeard = false;
+    let away = false;
     const listAfterEvents = (delay: number, failed = 0) => {
       if (eventListTimer) clearTimeout(eventListTimer);
       eventListTimer = setTimeout(() => {
@@ -1360,9 +1363,15 @@ function Inbox() {
         // The stream stayed up, so nothing else would read again.
         const pins = pinsHeard;
         pinsHeard = false;
+        const missed = away;
+        away = false;
         void refreshList(false).then((next) => {
-          if (next !== null) return void (pins && shownReads.afterDeletion(next));
+          if (next !== null) {
+            if (missed) settleMissed(next);
+            return void (pins && shownReads.afterDeletion(next));
+          }
           pinsHeard ||= pins;
+          away ||= missed;
           if (!eventListTimer) listAfterEvents(Math.min(30_000, 2_000 * 2 ** failed), failed + 1);
         });
       }, delay);
@@ -1679,6 +1688,7 @@ function Inbox() {
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
           if (connected) draftsAfterGap();
           connected = true;
+          away = true;
           listAfterEvents(80);
           reportWindow();
           emitAskChange(null);
@@ -1692,7 +1702,11 @@ function Inbox() {
         onCatchUp: () => {
           staleThreads(queryClient);
           emitAskChange(null);
-          void refreshList(false).then((next) => next && flushNotifications(next));
+          void refreshList(false).then((next) => {
+            if (!next) return;
+            flushNotifications(next);
+            settleMissed(next);
+          });
           void refreshDecisions();
           void shownReads.all();
           draftsAfterGap();
@@ -1775,7 +1789,7 @@ function Inbox() {
       machinesPause.stop();
       shownReads.stop();
     };
-  }, [refreshList, refreshSnoozes, refreshPriority, refreshSettings, refreshThread, refreshDrafts, refreshCards, refreshDecisions, observeEvent, flushNotifications, setNotifyReach, windowReport, reportWindow, queryClient, takeRecordList]);
+  }, [refreshList, refreshSnoozes, settleMissed, refreshPriority, refreshSettings, refreshThread, refreshDrafts, refreshCards, refreshDecisions, observeEvent, flushNotifications, setNotifyReach, windowReport, reportWindow, queryClient, takeRecordList]);
 
   // The active pane opened a thread (panes/usePaneOpens.ts, scope.ts): record the look (the page's own thread waits, loadLook.ts), and update its row in place.
   // While any thread is open the list holds still (settle.ts): the look
