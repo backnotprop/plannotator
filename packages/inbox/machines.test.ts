@@ -9,7 +9,7 @@
  * like delivered before that machine answered (PLAN.md section 12).
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxListRow, InboxListSection, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { idsIn, InboxApiError, inboxApi, resetListReads, type MachineView, type OutboxView } from './api';
 import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
@@ -257,14 +257,28 @@ describe('held answers', () => {
     expect(outboxLine(moved, online)!.text).toBe('Not delivered: That session already took this message.');
   });
 
-  test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
+  test("a refusal about a question or action item says its own words, never an id, whatever the other computer's version wrote", () => {
+    const refused = (route: string, answer: Record<string, unknown>) => outbox('k7', route, 'refused', { notice: { kind: 'refused', at: 'x' }, answer });
+    const ask = refused('messages/msg_1/picks', { error: 'Question q-ffa3359b no longer applies (msg_01MAG9KQEPCYRRJFV9PCFRAN5Q); it can no longer be answered.', code: 'question_superseded', key: 'q-ffa3359b' });
+    const item = refused('messages/msg_1/actions/a-7ae106ee', { error: 'Action item a-7ae106ee is superseded: it can no longer be marked.', code: 'action_closed', key: 'a-7ae106ee', state: 'superseded' });
+    const messages = [{ id: 'msg_1', questions: [{ key: 'q-ffa3359b', prompt: 'When should `it` give up?' }, { key: 'a-7ae106ee', prompt: 'Turn on the alert for failed webhooks' }] }] as unknown as InboxMessageWire[];
+    expect(outboxLine(ask, online, messages)!.text).toBe('Not delivered: “When should it give up?” no longer applies.');
+    expect(outboxLine(item, online, messages)!.text).toBe('Not delivered: “Turn on the alert for failed webhooks” no longer applies.');
+    expect(outboxLine(ask, online)!.text).toBe('Not delivered: That question no longer applies.');
+    expect(outboxLine(item, online)!.text).toBe('Not delivered: That action item no longer applies.');
+    const gone = refused('messages/msg_1/look', { error: 'No message msg_01MAG9KQEPCYRRJFV9PCFRAN5Q.', code: 'message_not_found' });
+    expect(outboxLine(gone, online, messages)!.text).toBe('Not delivered: MacBook refused it.');
+  });
+
+  test('a pick refused because the question changed reads the approved line, by its code', () => {
     const laptop = machine(MAC, 'Laptop', 'online');
     const raw = 'Question q-harbor1 changed since you read it (revision 1).';
     const changed = outbox('k3', 'messages/msg_harbor/answers', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: raw, code: 'question_revision_conflict', current_revision: 1 } });
     expect(outboxLine(changed, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
     expect(outboxLine(changed, laptop)!.text).not.toMatch(/q-harbor1|revision/);
+    // A code this window does not know: that there was a refusal, never the id in its words.
     const other = { ...changed, answer: { error: raw, code: 'question_answered' } };
-    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Question q-harbor1 changed since you read it (revision 1).' });
+    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Laptop refused it.' });
     expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
   });
 
