@@ -365,6 +365,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     commit: () => void (committing = true),
     /** Another page covers the list: its rows can change unseen, and it comes back with these in place. */
     cover() {
+      const root = body.current;
+      // A scroll just made is not heard yet.
+      if (root?.clientHeight) seen = { S: S(root), view: root.clientHeight };
       if (seen && placed.length) away ??= { rows: rowsAt(seen.S, seen.view), S: seen.S, view: seen.view, atTop: seen.S <= 0, atEnd: false };
       owed = 0;
     },
