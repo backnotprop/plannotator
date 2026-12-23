@@ -453,6 +453,18 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(heard).toEqual([true]);
   });
 
+  test('a new thread that a list read brings before its event still notifies, once', async () => {
+    const both = list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]);
+    await batch([], both);
+    expect(raised).toHaveLength(0);
+    await batch([message('t1', 't1')], both);
+    await batch([message('t1', 't1')], both);
+    expect(raised).toHaveLength(1);
+    // The threads the page opened with never do.
+    await batch([message('old', 'old')], both);
+    expect(raised).toHaveLength(1);
+  });
+
   test('an Unarchive of a thread archived before the page loaded is not a new thread', async () => {
     // Unknown to the page (the window's list leaves archived threads out), created before load, open again, never looked at.
     const unarchived = message('arch', 'arch', { created_at: '2026-10-01T09:00:00.000Z', resolved_at: null }, false);
@@ -962,6 +974,22 @@ describe.if(hasDom)('useInboxNotifications', () => {
     test('a tab whose Notification constructor throws (Chrome on Android) shows the notice through the worker', async () => {
       await remount({ installed: false, throws: true });
       await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.options.data).toEqual({ thread: 't1' });
+    });
+
+    test('a notice that comes while the worker is still installing (a first visit) is shown once it runs, not lost', async () => {
+      await remount({ installed: false, throws: true });
+      const container = navigator.serviceWorker as unknown as { ready: Promise<unknown>; getRegistration: () => Promise<unknown> };
+      const running = container.ready;
+      let run = () => {};
+      container.ready = new Promise((resolve) => (run = () => resolve(running)));
+      container.getRegistration = async () => ({ active: null, installing: {} });
+      await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(shown).toHaveLength(0);
+      run();
       await settle();
       expect(shown).toHaveLength(1);
       expect(shown[0]!.options.data).toEqual({ thread: 't1' });

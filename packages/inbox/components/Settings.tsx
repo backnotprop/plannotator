@@ -324,7 +324,7 @@ function GeneralSection({
                 {place ? 'Notifications' : 'Desktop notifications'}
               </span>
               <span className="ib-desc" data-notify-status={status} aria-live="polite">
-                {problem ? problem.status : `${notifyStatusText(status, browser)} (${address})`} · new threads and questions
+                {problem ? problem.status : `${notifyStatusText(status, browser)} (${address}) · new threads and questions`}
               </span>
             </span>
             <span className="ib-ctl">

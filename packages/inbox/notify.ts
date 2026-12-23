@@ -242,6 +242,9 @@ function installedUnderWorker(): boolean {
   );
 }
 
+/** `ready` never settles where the worker could not be registered. */
+const WORKER_READY_MS = 10_000;
+
 /**
  * Show a notice through the page's service worker, whose `notificationclick` handles its tap. False when the page has
  * no active worker or the worker refused.
@@ -250,7 +253,8 @@ async function showThroughWorker(title: string, options: InboxNotificationOption
   const container = serviceWorkerContainer();
   if (!container) return false;
   try {
-    const registration = await container.getRegistration();
+    // On a first visit the worker is still installing: a notice that comes meanwhile waits for it.
+    const registration = await Promise.race([container.ready, new Promise<null>((done) => setTimeout(done, WORKER_READY_MS, null))]);
     if (!registration?.active) return false;
     await registration.showNotification(title, options);
     return true;
@@ -432,8 +436,8 @@ export function useInboxNotifications(options: {
   onFailedTurnRef.current = options.onFailedTurn;
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor; command?: string | null }>());
   const counted = useRef(new Set<string>());
-  /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
-  const known = useRef(new Set<string>());
+  /** The threads the page's first list showed: a later line of one of those roots is never a new thread. */
+  const known = useRef<Set<string> | null>(null);
   /** The threads snoozed at the last list read: only their return can ring. */
   const snoozedSeen = useRef<ReadonlySet<string>>(new Set());
   /** New questions (message id and claim key), waiting for the list read. */
@@ -687,7 +691,7 @@ export function useInboxNotifications(options: {
         pendingNews.current.push(message.thread_id);
       }
       const id = `thread:${message.thread_id}`;
-      if (!counted.current.has(id) && isNewAgentThread(message, event.first, known.current)) {
+      if (!counted.current.has(id) && isNewAgentThread(message, event.first, known.current ?? new Set())) {
         counted.current.add(id);
         pendingThreads.current.push(message.thread_id);
       }
@@ -809,8 +813,8 @@ export function useInboxNotifications(options: {
       // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
       // nothing notifies for them; what they asked rings when they come back, by the rule below.
       const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
-      for (const row of rowList) known.current.add(row.thread_id);
-      for (const threadId of snoozed) known.current.add(threadId);
+      // Only the page's first list: a later read can bring a new thread before its event, which still has to notify.
+      known.current ??= new Set([...rowList.map((row) => row.thread_id), ...snoozed]);
       if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
       // Until the settings are read nobody knows whether to notify or ring: what is new waits for them (the effect below).
       if (!settingsRef.current) {

@@ -203,7 +203,13 @@ test('Settings says who is told with the Inbox closed, on the computer and on th
     await expect(block).toContainText(reads);
     await expect(block.getByRole('switch', { name: place === 'computer' ? 'Desktop notifications' : 'Notifications', exact: true })).toBeVisible();
     await block.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-    if (place !== 'computer') await block.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    if (place !== 'computer') {
+      await block.evaluate((el: HTMLElement) => {
+        // Below the page's own header.
+        el.style.scrollMarginTop = '72px';
+        el.scrollIntoView({ block: 'start' });
+      });
+    }
     await at.waitForTimeout(400);
     await at.screenshot({ path: join(shots, `${name}.png`) });
     await look.close();
