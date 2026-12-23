@@ -40,7 +40,7 @@ function shownBy(q: InboxQuestion, message: InboxMessageWire, thread: InboxThrea
 }
 
 /** Those of the thread's waiting comments that go with this question's Send, in the order they were made. */
-export function commentsWithQuestion(records: readonly InboxAnnotationRecord[], thread: InboxThread, messageId: string, key: string): InboxAnnotationRecord[] {
+export function commentsWithQuestion<R extends InboxAnnotationRecord>(records: readonly R[], thread: InboxThread, messageId: string, key: string): R[] {
   const message = thread.messages.find((m) => m.id === messageId);
   const q = message?.questions?.find((x) => x.key === key);
   if (!message || !q || records.length === 0) return [];
@@ -83,6 +83,7 @@ export async function carriedComments(thread: InboxThread | null, messageId: str
     personMessageIds: new Set(thread.messages.filter((m) => isPersonAuthor(m.author)).map((m) => m.id)),
     messageBodies: new Map(thread.messages.map((m) => [m.id, m.body])),
     prototypeNames: prototypeNames(thread.messages, thread.project.root),
+    all,
   });
   const feedback = withSkillsBlock(written, await inboxSkillsBlock(annotationSkillTexts(records), INBOX_REPLY_SKILL_AUDIENCE, undefined, undefined, thread.thread_id));
   const uploads = withPictures([], records);

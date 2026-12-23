@@ -14,6 +14,7 @@
  *    is gone. A claim from an older wake names no process: it is stuck once the session is gone, or once a wake that
  *    started after the claim polls for the session (that wake settles the claim and never delivers it).
  * `delivered` in a claim: it went in (the acknowledgement is on its way). `reported`: the connection gave it up.
+ * `no_turn` (the mod only): Claude Code took it and started no turn, so it never ran and may go to that session again.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -60,6 +61,13 @@ function processGone(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
+}
+
+/** What `session`'s Claude Code claim on reply `replyId` says: `no_turn` (taken, never run), `open` (anything else), or null (no claim). */
+export function inboxModClaimState(inboxDir: string, replyId: string, session: string): "no_turn" | "open" | null {
+  const dir = inboxModClaimDir(inboxDir, replyId, session);
+  if (!dir || !existsSync(dir)) return null;
+  return existsSync(join(dir, "no_turn")) && !existsSync(join(dir, "delivered")) ? "no_turn" : "open";
 }
 
 /** Whether `session`'s connection claimed reply `replyId` and will never deliver it. `inboxDir`: the store's folder. */

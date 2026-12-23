@@ -8,13 +8,14 @@
  * or on the linked computer.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_ANTIGRAVITY_STEPS_ROUTE } from "@plannotator/core/inbox-types";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer } from "./inbox";
+import { INBOX_OUTBOX_DIR, type OutboxEntry } from "./inbox-outbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
 
@@ -34,6 +35,17 @@ afterAll(() => {
   }
   rmSync(root, { recursive: true, force: true });
 });
+
+// A stopped Inbox lets a write on its way end by itself (its key makes the next start's try safe), so one still out
+// would write its answer into the folder removed below.
+const outboxesEmpty = (...names: string[]) =>
+  waitFor("the writes between the two are answered", () =>
+    names.every((name) => {
+      const dir = join(root, name, "inbox", INBOX_OUTBOX_DIR);
+      const lines = existsSync(dir) ? readdirSync(dir).flatMap((file) => readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean)) : [];
+      const latest = new Map(lines.map((line) => JSON.parse(line) as OutboxEntry).map((entry) => [entry.key, entry.state]));
+      return [...latest.values()].every((state) => state !== "queued" && state !== "sending");
+    }), 10_000);
 
 const ASK = (what: string) => `:::question\n${what}\n\n- [ ] Keep them\n- [ ] Archive them\n\nRecommended: Archive them\n:::`;
 
@@ -76,6 +88,7 @@ test("the other computer hears of a question only once its moment is up, and nev
     expect(laptop.store.questionsOf(String(withdrawn.message_id))[0]!.state).toBe("superseded");
   } finally {
     await client.close().catch(() => {});
+    await outboxesEmpty("studio", "laptop").catch(() => {});
     studio.stop();
     laptop.stop();
   }
@@ -136,6 +149,7 @@ test("an Antigravity conversation's Stop lets go of what it asked here and on th
     }
   } finally {
     await client.close().catch(() => {});
+    await outboxesEmpty("agy-studio", "agy-laptop").catch(() => {});
     studio.stop();
     laptop.stop();
   }

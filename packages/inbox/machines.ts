@@ -9,6 +9,7 @@
 import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { cutAtWord, plainLabel } from '@plannotator/core/inbox-folding';
 import { refusalWords } from './apiError';
+import { withLeftBehind } from './commentSaves';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { projectMachineLabels, windowProjectNames } from './projectLabels';
@@ -286,12 +287,13 @@ function askedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = [
  * refusal about a question or action item says its own words.
  */
 export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null, messages?: readonly InboxMessageWire[]): { tone: 'waiting' | 'failed'; text: string } | null {
+  const waits = (text: string) => ({ tone: 'waiting' as const, text: withLeftBehind(entry.key, text) });
   const name = machine?.name ?? 'the other machine';
   if (outboxPending(entry)) {
     // Online or still connecting: on its way. Asleep or out of date: it waits for the machine.
-    if (!machine || machine.state === 'online' || machine.state === 'connecting') return { tone: 'waiting', text: `Sending to ${name}…` };
-    if (machine.state === 'needs_update') return { tone: 'waiting', text: `Will send when ${name} is updated` };
-    return { tone: 'waiting', text: `Will send when ${name} is back` };
+    if (!machine || machine.state === 'online' || machine.state === 'connecting') return waits(`Sending to ${name}…`);
+    if (machine.state === 'needs_update') return waits(`Will send when ${name} is updated`);
+    return waits(`Will send when ${name} is back`);
   }
   if (entry.dismissed || !entry.notice) return null;
   switch (entry.notice.kind) {
