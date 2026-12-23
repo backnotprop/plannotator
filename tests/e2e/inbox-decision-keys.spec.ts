@@ -174,8 +174,9 @@ for (const engine of [chromium, webkit]) {
     await expect(note).toHaveValue('19\n2');
     expect(await choices(page).evaluateAll((els) => els.filter((el) => (el as HTMLInputElement).checked).length)).toBe(0);
     expect(await stateOf(thread, Q1)).not.toBe('sent');
-    // Focus on a choice (Tab from the title): 3 picks the third, the focused one stays as it is.
+    // Focus on a choice (Tab from the title, past Enlarge): 3 picks the third, the focused one stays as it is.
     await prompt(page).focus();
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(choices(page).first()).toBeFocused();
     await page.keyboard.press('3');
@@ -189,6 +190,34 @@ for (const engine of [chromium, webkit]) {
     await expect.poll(() => stateOf(thread, Q1), { timeout: 15_000 }).toBe('sent');
     expect((await questions(thread)).find((q) => q.prompt === Q1)?.answer?.selected).toEqual(['Yes, ship both']);
     await expect(prompt(page)).toHaveText(Q2);
+    await done();
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test(`decision mode, ${engine.name()}: Enlarge opens over Decide; its keys rest, a pick stays there, and Escape closes it alone`, async () => {
+    const { page, done } = await desk(engine);
+    const thread = await seed();
+    await openDecideByKeys(page, thread);
+    const enlarge = dialog(page).locator('[data-decision-question] [data-question-enlarge]');
+    const large = page.locator('[data-question-enlarged] [role="dialog"]');
+    await enlarge.click();
+    await expect(large).toBeVisible();
+    await expect(large.locator('[data-question-enlarge]')).toHaveCount(0);
+    // Drawn over the modal, not behind it: its Close is what a press there reaches.
+    expect(await large.locator('[data-question-enlarged-close]').evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+    await page.keyboard.press('2');
+    await expect(large.locator('[data-question-control]:checked')).toHaveCount(0);
+    await large.locator('label[data-question-option]').nth(1).click();
+    await expect(large.locator('[data-question-control]').nth(1)).toBeChecked();
+    await page.waitForTimeout(800);
+    await expect(large).toContainText(Q1);
+    await page.keyboard.press('Escape');
+    await expect(large).toHaveCount(0);
+    await expect(dialog(page)).toBeVisible();
+    await expect(prompt(page)).toHaveText(Q1);
+    await expect(choices(page).nth(1)).toBeChecked();
+    await expect(enlarge).toBeFocused();
     await done();
   });
 }
@@ -235,6 +264,7 @@ test('a thread: landing on a card by keys focuses it with no ring; Tab rings the
   const landed = page.locator('section.ib-pane fieldset[data-question-key]', { hasText: Q1 });
   await expect.poll(() => landed.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   expect(await page.evaluate(() => { const a = document.activeElement!; return a.matches(':focus-visible') && getComputedStyle(a).outlineStyle !== 'none'; })).toBe(false);
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   const choice = page.locator('section.ib-pane fieldset[data-question-key]', { hasText: Q1 }).locator('[data-question-control]').first();
   await expect(choice).toBeFocused();

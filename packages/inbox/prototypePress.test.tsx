@@ -11,6 +11,7 @@ import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/c
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { INBOX_DEBUG_ON_HEADER, INBOX_DEBUG_PATH } from '../shared/inbox/debug-log';
 import { learnDebugLog } from './debugLog';
+import { chooseOption } from './thread/pictureChoices';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -91,12 +92,16 @@ function thread(questions: unknown[] | undefined): InboxThread {
   return { thread_id: ID, project: PROJECT, subject: 'Layout', thread_name: null, resolved_at: null, messages: [message] };
 }
 
+const picksSent: string[] = [];
+
 function stubFetch(debug: boolean) {
   const saved = globalThis.fetch;
+  picksSent.length = 0;
   // While recording, every answer carries the debug mark: a good answer without it ends the recording.
   const headers: Record<string, string> = debug ? { [INBOX_DEBUG_ON_HEADER]: '1' } : {};
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    if (path.includes('/picks') && init?.method === 'POST') picksSent.push(String(init.body));
     if (path.includes(INBOX_DEBUG_PATH)) return new Response('', { status: 503, headers });
     if (path.includes('/attachments') && !path.includes('/attachments/')) return Response.json({ serverSession: 's', attachments: [], annotations: [] }, { headers });
     if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] }, { headers });
@@ -157,13 +162,37 @@ test.skipIf(!hasDom)('a message with no stored questions: the press still opens 
   expect(window!.getAttribute('data-prototype-kind')).toBe('web');
 });
 
-test.skipIf(!hasDom)('a question stored under its own key but without the prototype lines: the window draws the tab\'s pages, with Pick', async () => {
+const withoutPages = (relabel: (label: string) => string = (label) => label) => {
   const bare = stored(parseInboxQuestionBlocks(BODY)[0]!.key);
-  bare.choices = bare.choices.map(({ prototype: _prototype, ...choice }) => choice);
-  const window = await pressTab([bare]);
+  bare.choices = bare.choices.map(({ prototype: _prototype, ...choice }) => ({ ...choice, label: relabel(choice.label) }));
+  return bare;
+};
+const settlePick = async () => {
+  for (let i = 0; i < 25 && picksSent.length === 0; i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+};
+
+test.skipIf(!hasDom)('a stored question without the prototype lines: the window draws the tab\'s pages, and Pick saves the stored choice', async () => {
+  const window = await pressTab([withoutPages()]);
   expect(window).not.toBeNull();
   expect(window!.getAttribute('data-prototype-kind')).toBe('web');
-  expect(window!.querySelector('[data-prototype-pick]')).not.toBeNull();
+  const pick = window!.querySelector<HTMLButtonElement>('[data-prototype-pick]');
+  expect(pick).not.toBeNull();
+  await act(async () => pick!.click());
+  await settlePick();
+  expect(picksSent.join()).toContain('"selected":["A · Wide"]');
+});
+
+test.skipIf(!hasDom)('a stored question whose choice is worded differently: that option has no Pick, and nothing is saved', async () => {
+  const window = await pressTab([withoutPages((label) => `${label} page`)]);
+  expect(window).not.toBeNull();
+  expect(window!.getAttribute('data-prototype-kind')).toBe('web');
+  expect(window!.querySelector('[data-prototype-pick]')).toBeNull();
+  await settlePick();
+  expect(picksSent).toEqual([]);
+  // The save itself refuses it too, for any other way in (Decide's window, a later control).
+  const relabeled = withoutPages((label) => `${label} page`);
+  expect(chooseOption(thread([relabeled]).messages[0]!, relabeled as never, undefined, 'A · Wide')).toBeNull();
+  expect(chooseOption(thread([relabeled]).messages[0]!, relabeled as never, undefined, 'A · Wide page')?.selected).toEqual(['A · Wide page']);
 });
 
 test.skipIf(!hasDom)('a question stored under its own key: the window opens with Pick', async () => {

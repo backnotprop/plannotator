@@ -160,7 +160,7 @@ for (const phone of [true, false]) {
       await expect(box.getByRole('button', { name: 'Send 2 answers', exact: true })).toBeEnabled();
       // A phone keeps the two answers behind one line, so they never take the room to type; a press opens them.
       if (phone) {
-        const line = box.getByRole('button', { name: '2 answers go with this reply' });
+        const line = box.getByRole('button', { name: '2 answers', exact: true });
         await expect(box.locator('[data-reply-answer]').first()).toBeHidden();
         await line.tap();
         await expect(box.locator('[data-reply-answer]')).toHaveCount(2);
