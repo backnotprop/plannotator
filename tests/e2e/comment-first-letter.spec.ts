@@ -214,6 +214,17 @@ test('html: a draft is saved when you type in its box', async ({ page }) => {
   await expect(box(page)).toHaveValue('it breaksHis');
 });
 
+test('html: letters that reached the page together are not saved before you type in the box', async ({ page }) => {
+  await leaveDraft(page, 'html', 'it breaks');
+  await page.frameLocator('iframe').first().locator('body').evaluate((body) => {
+    for (const key of 'qwer') body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+  await expect(box(page)).toHaveValue('it breaksqwer');
+  await closeAndSelect(page, 'html');
+  await page.keyboard.press('s');
+  await expect(box(page)).toHaveValue('it breakss');
+});
+
 /** Drags across the HTML page's heading: words the open box does not lie over. */
 async function selectHeading(page: Page): Promise<void> {
   const heading = (await page.frameLocator('iframe').first().locator('h1').boundingBox())!;

@@ -224,17 +224,15 @@ export function hasCommentDraft(draftKey: string): boolean {
 const NO_IMAGES: ImageAttachment[] = [];
 
 /** Mirrors the latest text + images into `draftStore[draftKey]` so they outlive popover unmount. No-op without a key. */
-function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, unsaved: React.RefObject<StoredCommentDraft | null>) {
+function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, saving: boolean) {
   useEffect(() => {
-    if (!draftKey) return;
-    if (unsaved.current?.text === text && unsaved.current.images === images) return;
-    unsaved.current = null;
+    if (!draftKey || !saving) return;
     if (hasUnsavedCommentContent(text, images)) {
       draftStore.set(draftKey, { text, images }, openedAt);
     } else {
       draftStore.delete(draftKey);
     }
-  }, [draftKey, text, images, openedAt]);
+  }, [draftKey, text, images, openedAt, saving]);
 }
 
 interface CommentPopoverPosition {
@@ -516,8 +514,11 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const lettersRef = useRef({ at: text.length - letters.length, letters });
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
   const keptImages = allowImages ? images : NO_IMAGES;
-  /** What is shown and not saved: a draft is saved when you type in the box. Null once saving. */
-  const unsavedRef = useRef<StoredCommentDraft | null>(typed?.inFrame && initialDraft ? { text, images: keptImages } : null);
+  /** What is shown and not saved: a draft is saved when you type in the box. State, so it always belongs to the text drawn with it. */
+  const [unsaved, setUnsaved] = useState<StoredCommentDraft | null>(() => typed?.inFrame && initialDraft ? { text, images: keptImages } : null);
+  const saving = unsaved?.text !== text || unsaved.images !== keptImages;
+  // Once saving, going back to the same words is saved too.
+  if (unsaved && saving) setUnsaved(null);
   const [picturesPending, setPicturesPending] = useState(false);
   const hostDraft = useHostCommentDraft(isGlobal ? draftKey : undefined, text, allowImages ? images : [], (draft) => {
     setText(draft.text);
@@ -619,15 +620,15 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       const { at, letters: before } = lettersRef.current;
       if (text.slice(at, at + before.length) !== before) return;
       const next = text.slice(0, at) + letters + text.slice(at + before.length);
-      if (unsavedRef.current) unsavedRef.current = { text: next, images: keptImages };
+      if (!saving) setUnsaved({ text: next, images: keptImages });
       lettersRef.current = { at, letters };
       setText(next);
       return;
     }
     if (same && typedAgain) {
-      const before = typed.inFrame && unsavedRef.current ? text.slice(0, lettersRef.current.at) : text;
+      const before = typed.inFrame && !saving ? text.slice(0, lettersRef.current.at) : text;
       const next = before + letters;
-      unsavedRef.current = typed.inFrame && draftKey && draftStore.has(draftKey) ? { text: next, images: keptImages } : null;
+      setUnsaved(typed.inFrame && draftKey && draftStore.has(draftKey) ? { text: next, images: keptImages } : null);
       lettersRef.current = { at: before.length, letters };
       setText(next);
       textareaRef.current?.focus();
@@ -640,14 +641,14 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       const before = nextDraft?.text ?? initialText.slice(0, initialText.length - added.length);
       setText(before + added);
       lettersRef.current = { at: before.length, letters: added };
-      unsavedRef.current = null;
+      setUnsaved(null);
       // The box is another comment's now: it takes the focus as it does when it opens.
       if (typedAgain || (!same && shouldAutoFocus && was.anchorEl !== anchorEl)) textareaRef.current?.focus();
     }
     setImages(allowImages ? nextDraft?.images ?? [] : []);
   }, [draftKey, initialText, allowImages, typed?.id]);
 
-  useCommentDraftSync(draftKey, text, keptImages, openedAt, unsavedRef);
+  useCommentDraftSync(draftKey, text, keptImages, openedAt, saving);
   // `resetCommentDrafts()` (a host's change of person) while this box is open: the last person's words go from the
   // screen, and what is typed next is kept as the new session's.
   const initialTextRef = useRef(initialText);
@@ -757,7 +758,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   const handleClose = useCallback(
     (focusDisposition: 'restore-opener' | 'preserve-pointer-target' = 'restore-opener') => {
-      if (draftKey && unsavedRef.current === null) {
+      if (draftKey && saving) {
         if (hasUnsavedCommentContent(text, allowImages ? images : [])) {
           draftStore.set(draftKey, { text, images: allowImages ? images : [] }, openedAt);
         } else {
@@ -767,7 +768,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       onClose();
       if (focusDisposition === 'restore-opener') restoreOpeningFocus();
     },
-    [allowImages, draftKey, images, onClose, openedAt, restoreOpeningFocus, text],
+    [allowImages, draftKey, images, onClose, openedAt, restoreOpeningFocus, saving, text],
   );
 
   // Click-outside for popover mode
