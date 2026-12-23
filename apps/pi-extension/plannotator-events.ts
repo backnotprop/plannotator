@@ -14,6 +14,7 @@ import {
 	hasReviewBrowserHtml,
 	loadPlannotatorBrowser,
 } from "./plannotator-browser-runtime.ts";
+import type { PRNoteLists } from "./generated/pr-types.ts";
 import { isBrowserSessionStoppedError } from "./browser-session-error.ts";
 import { getProcessPiReviewRegistry } from "./plannotator-tool-host.ts";
 import {
@@ -193,14 +194,10 @@ export interface PlannotatorCodeReviewPayload {
 	guide?: string;
 }
 
-export interface PlannotatorCodeReviewResult {
+export interface PlannotatorCodeReviewResult extends PRNoteLists {
 	approved: boolean;
 	feedback?: string;
 	annotations?: unknown[];
-	/** Notes on the PR description, when there are any. */
-	descriptionAnnotations?: unknown[];
-	/** Notes on PR comments, when there are any: `commentId`, `commentUrl` and `commentAuthor` name the comment. */
-	commentAnnotations?: unknown[];
 	agentSwitch?: string;
 	/**
 	 * Present (true) only when the reviewer posted the review to the PR
