@@ -10,7 +10,9 @@
  * `onRepainted` hands the host the new first mark, to re-anchor what it
  * placed on the old one (the comment box, the toolbar). While one of those is
  * open on a fence (`openOn`, the mark it stands on), waiting colours stay away:
- * they would split the mark, and what stands on it would move.
+ * they would split the mark, and what stands on it would move. They land as it
+ * closes, which can be before a host that saves first names the annotation: a
+ * mark that had something open on it is kept until it is removed.
  */
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type Highlighter from '@plannotator/web-highlighter';
@@ -35,6 +37,7 @@ export function useCodeMarksAcrossSwaps(
   keepsRef.current = keeps;
   const onRepaintedRef = useRef(onRepainted);
   onRepaintedRef.current = onRepainted;
+  const openedRef = useRef(new Set<string>());
 
   useEffect(() => onCodeHighlightSwap((codeEl) => {
     const highlighter = highlighterRef.current;
@@ -42,13 +45,17 @@ export function useCodeMarksAcrossSwaps(
     if (!highlighter || !root || marksRef.current.size === 0 || !root.contains(codeEl)) return;
     // A repaint's CREATE re-measures its id (`remember`): walk a copy.
     for (const mark of [...marksRef.current.values()].flat()) {
-      if (!keepsRef.current(mark.id)) continue;
+      if (!keepsRef.current(mark.id) && !openedRef.current.has(mark.id)) continue;
       const doms = repaintCodeMark(highlighter, root, codeEl, mark);
       if (doms) onRepaintedRef.current(mark.id, doms[0]!);
     }
   }), [containerRef, highlighterRef]);
 
   const openFence = openOn?.closest(`.${CODE_BLOCK_CLASS}`) ?? null;
+  const openId = openOn?.dataset.highlightId;
+  useEffect(() => {
+    if (openId) openedRef.current.add(openId);
+  }, [openId]);
   useEffect(() => (openFence ? holdHighlight(openFence) : undefined), [openFence]);
 
   const remember = useCallback((highlighter: Highlighter, ids: readonly (string | undefined)[]) => {
@@ -60,7 +67,10 @@ export function useCodeMarksAcrossSwaps(
     }
   }, []);
   const forget = useCallback((ids: readonly string[]) => {
-    for (const id of ids) marksRef.current.delete(id);
+    for (const id of ids) {
+      marksRef.current.delete(id);
+      openedRef.current.delete(id);
+    }
   }, []);
   return { remember, forget };
 }

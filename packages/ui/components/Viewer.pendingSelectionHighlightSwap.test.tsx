@@ -239,6 +239,22 @@ describe.if(hasDom)('a comment saved before the colours arrive keeps its highlig
     const mark = code.querySelector<HTMLElement>(`[data-highlight-id="${added[0]!.id}"]`);
     expect(mark?.classList.contains('comment')).toBe(true);
   });
+
+  test('a host that lists the comment only once it is saved keeps the highlight in between', async () => {
+    const { mod, release } = gatedPierre();
+    __setCodeHighlightModuleForTests(mod);
+    const blocks = parserModule!.codeDocumentBlocks(YAML, 'yaml');
+    const { container, added } = await mountViewer(blocks, YAML);
+    const code = codeIn(container, 'block-0');
+
+    const at = YAML.lastIndexOf(QUOTE);
+    await selectAt(code, at, QUOTE.length);
+    await save('Turn this one off.');
+    expect(added).toHaveLength(1);
+    await colorsArrive(release, code);
+
+    expect(paintedIn(code)).toEqual({ text: QUOTE, start: at });
+  });
 });
 
 const FENCE = 'const archived = true;\nconst kept = false;';
