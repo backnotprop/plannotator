@@ -206,14 +206,15 @@ test('html: a draft is saved when you type in its box', async ({ page }) => {
 
 test('html: one box at a time', async ({ page }) => {
   await selectWords(page, 'html', false);
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: /global comment/i }).first().click();
-  await box(page).fill('For all of it');
+  await page.keyboard.type(TYPED, { delay: 45 });
+  await expect(box(page)).toHaveValue(TYPED);
+  // Past the time a late letter of the first words may take.
+  await page.waitForTimeout(400);
   await select(page, 'html');
   await page.keyboard.press('q');
   await page.waitForTimeout(500);
   await expect(box(page)).toHaveCount(1);
-  await expect(box(page)).toHaveValue('For all of it');
+  await expect(box(page)).toHaveValue(TYPED);
 });
 
 test('annotate, the box on a code block still open: typing on the block again goes after what is there', async ({ page }) => {
@@ -232,8 +233,8 @@ test('annotate, the box on a code block still open: typing on the block again go
   await page.locator('article h1').click();
   await expect(box(page)).toHaveValue(TYPED);
   await hover();
-  await page.keyboard.type(' x', { delay: 45 });
-  await expect(box(page)).toHaveValue(`${TYPED} x`);
+  await page.keyboard.type('xyz', { delay: 45 });
+  await expect(box(page)).toHaveValue(`${TYPED}xyz`);
   await expect(box(page)).toBeFocused();
 });
 
