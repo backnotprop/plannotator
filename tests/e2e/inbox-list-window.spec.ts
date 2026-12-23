@@ -436,7 +436,7 @@ test('at the very end, threads leaving above a resting finger move no row, thoug
     await body().evaluate((el) => void (el.scrollTop = el.scrollHeight));
     await rested();
   }
-  const line = body().getByText('Snoozed', { exact: true });
+  const line = body().getByRole('button', { name: /^Snoozed/ });
   await expect(line).toHaveCount(0);
   const { id, top, above } = await around(page);
   const at = await body().evaluate((el) => el.scrollTop);
