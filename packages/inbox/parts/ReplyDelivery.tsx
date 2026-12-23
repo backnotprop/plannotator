@@ -1,3 +1,4 @@
+import type { LiveSessionsModel } from '../api';
 import type { DeliveryLine, RestartNote } from '../deliveryLine';
 import { DeliveryLineText } from '../components/DeliveryLineText';
 import { RestartLine } from '../components/RestartNote';
@@ -15,6 +16,12 @@ interface DeliveryProps {
   restartName: string;
   /** The run line above says the agent is working. */
   underRun?: boolean;
+}
+
+/** What the sessions route says of the person's last item on the session that owes it: `stuck` (it may move), `noTurn` (Try again). */
+export function askerMarks(live: LiveSessionsModel | null | undefined, session: string | null, last: { id: string; delivery?: unknown }): { stuck: boolean; noTurn: boolean } {
+  const asker = !!session && !last.delivery && live?.asker?.session === session ? live.asker : null;
+  return { stuck: asker?.stuck?.includes(last.id) === true, noTurn: asker?.no_turn?.includes(last.id) === true };
 }
 
 /** The current delivery and its recovery actions stay together, including when the chat folds older receipts. */
@@ -39,7 +46,7 @@ export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendi
     <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} data-link-command={delivered.command ? '' : undefined} tabIndex={-1}>
       <DeliveryLineText line={delivered} icon>
         {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
-        {/* Claude Code took it and started no turn: the same press sends it to that session again (store.sendAgain). */}
+        {/* Claude Code took it and started no turn: the same press sends it to that session again (store.sendNotRun). */}
         {delivered.noTurn && (
           <button type="button" className="ib-sendnow" data-try-again="" disabled={sendingNow} onClick={() => void sendNow()}>
             Try again

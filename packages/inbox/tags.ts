@@ -352,6 +352,7 @@ export function tagDeliveryLine(
     sendingNow: !!tag.deliver_now_at,
     connection,
     handed: !!messageId && handedItem(connection, messageId),
+    noTurn: !!messageId && connection?.no_turn?.includes(messageId) === true,
     ...(messageId ? waitInputs(connection, messageId, { ...tag, into_turn: tag.delivery?.into_turn ?? null }) : {}),
   });
 }

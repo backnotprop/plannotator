@@ -119,7 +119,7 @@ import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, unsentWords } from './Dr
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
-import { ReplyDelivery } from '../parts/ReplyDelivery'; import { askerMarks } from '../thread/askerMarks';
+import { askerMarks, ReplyDelivery } from '../parts/ReplyDelivery';
 import { shownFeed, useFloatingFoot } from '../coordinator/floatingFoot';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
@@ -5066,16 +5066,16 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
                         <HostMark host={tag.host} agent={tag.session} noStatus />
                         {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <DeliveryLineText line={line} />}
-                        {line.sendNow && (
+                        {(line.sendNow || line.noTurn) && (
                           <button
                             type="button"
                             className="ib-sendnow"
                             data-send-now={tag.session}
-                            aria-label={`Send now to ${name}`}
+                            aria-label={line.noTurn ? `Try again with ${name}` : `Send now to ${name}`}
                             disabled={tagSendNow?.id === last.id && tagSendNow.session === tag.session && tagSendNow.busy}
                             onClick={() => void sendTagNow(tag.session)}
                           >
-                            Send now
+                            {line.noTurn ? 'Try again' : 'Send now'}
                           </button>
                         )}
                       </li>
@@ -5088,7 +5088,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.noTurn || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                {message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.noTurn || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && (delivered?.wait || delivered?.noTurn))) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
                   <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
                     sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}

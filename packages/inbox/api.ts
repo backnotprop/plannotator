@@ -502,7 +502,7 @@ export interface LiveSessionsModel {
     connection?: RecipientConnection | null;
     /** Items its connection took and will never deliver (its wake stopped mid-delivery): not delivered; they may move. */
     stuck?: string[];
-    /** Its item Claude Code took and started no turn for: not delivered, with Try again. Absent when none. */
+    /** The thread's items Claude Code took for it and never ran: not delivered, with Try again. Absent when none. */
     no_turn?: string[];
   };
   /**

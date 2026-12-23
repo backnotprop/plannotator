@@ -139,7 +139,7 @@ import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
-import { INBOX_TAKEN_NO_TURN_MS, takenWakeOf, type TakenWake } from './inbox-taken-wake'
+import { INBOX_TAKEN_NO_TURN_MS, namesReply, takenWakeOf, type TakenWake } from './inbox-taken-wake'
 
 /**
  * The first Claude Code whose published hooks-module API documents
@@ -1903,10 +1903,7 @@ export class InboxLink {
     this.timer = null
     if (this.leader) void this.host.writeFile(this.leasePath, JSON.stringify({ owner: null, at: 0, touchedAt: 0 })).catch(() => undefined)
     this.leader = false
-    // A taken wake goes back to the rule before #5897: delivered. Nobody renews its claim from here, and a claim read as
-    // abandoned could go to another session while the held submit still runs here: twice. One still submitting is
-    // marked once the engine answers (`deliverNext`).
-    for (const wake of this.taken.splice(0)) if (!wake.submitting) void this.markDelivered(wake.group.map((one) => one.id))
+    for (const wake of this.taken.splice(0)) if (!wake.submitting && !wake.flagged) void this.leaveTaken(wake)
   }
 
   /** The person acted in this process: replies should land here, from now on. */
@@ -2229,22 +2226,98 @@ export class InboxLink {
 
   /**
    * A wake Claude Code took whose turn has not started after INBOX_TAKEN_NO_TURN_MS of idle (inbox-taken-wake.ts),
-   * idle counted as `watchHandover` counts it, a compaction counted as busy: the poll says `taken_no_turn` and the next
-   * reply may go. Its claim stays held (the submit may still run), and it is never submitted again here.
+   * idle counted as `watchHandover` counts it, a compaction counted as busy: `no_turn` goes in its claims and the next
+   * reply may go.
    */
   private async watchTaken(busy: boolean, now: number): Promise<void> {
     const quiet = !busy && !this.compacting(now)
-    for (const wake of this.taken) {
+    for (const wake of [...this.taken]) {
       if (wake.submitting || wake.flagged) continue
       const step = idleStepOf(now - wake.seenAt)
       wake.seenAt = now
       wake.idleMs = quiet ? wake.idleMs + step : 0
       if (wake.idleMs < INBOX_TAKEN_NO_TURN_MS) continue
+      const ran = await this.ran(wake)
+      if (wake.started || this.disposed) continue
+      const ids = wake.group.map((one) => one.id)
+      if (ran !== false) {
+        this.host.debug(`inbox: ${ids.join(', ')} ${ran ? 'is in the conversation' : 'may be in the conversation (not readable)'}; delivered`)
+        this.dropTaken(wake)
+        await this.markDelivered(ids)
+        continue
+      }
       wake.flagged = true
-      const id = wake.group[0]!.id
-      this.host.debug(`inbox: ${id} was taken by Claude Code ${now - wake.since} ms ago and started no turn; its claim is kept`)
-      void this.breadcrumbs.write('taken_no_turn', { id, session: this.agent.session, waited_ms: now - wake.since })
+      for (const id of ids) this.held.delete(id)
+      await this.noteNoTurn(wake)
+      this.host.debug(`inbox: ${ids.join(', ')} was taken by Claude Code ${now - wake.since} ms ago and started no turn; its claim is kept`)
+      void this.breadcrumbs.write('taken_no_turn', { id: ids[0]!, session: this.agent.session, waited_ms: now - wake.since })
     }
+  }
+
+  /** How many rows of the conversation name one of these replies as their wake does; null: it cannot be read. */
+  private async rowsNaming(group: readonly InboxReplyCommand[]): Promise<number | null> {
+    try {
+      return (await this.host.messages()).filter((row) => row.role === 'user' && namesReply(row.text, group)).length
+    } catch {
+      return null
+    }
+  }
+
+  /** Whether the conversation holds a taken wake; null: it cannot be told. A disposed link may read another conversation. */
+  private async ran(wake: TakenWake): Promise<boolean | null> {
+    const rows = await this.rowsNaming(wake.group)
+    return rows === null ? null : rows > (this.disposed ? 0 : wake.before)
+  }
+
+  private async noteNoTurn(wake: TakenWake): Promise<void> {
+    for (const { id } of wake.group) {
+      const dir = this.claimDir(id)
+      // Gone: the Inbox took it back meanwhile.
+      if (await this.host.exists(dir)) await this.host.writeFile(`${dir}/no_turn`, String(wake.since)).catch(() => undefined)
+    }
+  }
+
+  /** This link ends with a wake taken: its claims say whether it ran, for the Inbox and the session's next process. */
+  private async leaveTaken(wake: TakenWake): Promise<void> {
+    if ((await this.ran(wake)) === false) await this.noteNoTurn(wake)
+    else await this.markDelivered(wake.group.map((one) => one.id))
+  }
+
+  /**
+   * A reply another process of this session took with no turn started (`no_turn` in its claim): this one says so from
+   * now on, and hands it over with a later reply of its thread. False: the claim says no such thing.
+   */
+  private async adopt(command: InboxReplyCommand): Promise<boolean> {
+    const dir = this.claimDir(command.id)
+    if (!(await this.host.exists(`${dir}/no_turn`)) || (await this.host.exists(`${dir}/delivered`))) return false
+    await this.host.writeFile(`${dir}/by`, this.options.instanceId)
+    const since = Number(await this.host.readFile(`${dir}/no_turn`).catch(() => '')) || (await this.host.now())
+    const wake: TakenWake = { text: '', group: [command], since, seenAt: since, idleMs: 0, submitting: false, started: false, flagged: true, claimed: true, before: 0 }
+    this.pending.delete(command.id)
+    this.settled.add(command.id)
+    this.taken.push(wake)
+    if ([...this.pending.values()].some((one) => one.thread_id === command.thread_id)) {
+      await this.takeBackTaken(wake)
+      if (!this.settled.has(command.id)) this.pending = new Map([[command.id, command], ...this.pending])
+    }
+    return true
+  }
+
+  /** A wake that never ran goes in again: its claims are given back, and each reply is new here. One not given back stays. */
+  private async takeBackTaken(wake: TakenWake): Promise<void> {
+    const kept: InboxReplyCommand[] = []
+    for (const one of wake.group) {
+      await this.release(one.id)
+      if (wake.started) return
+      if (await this.host.exists(this.claimDir(one.id))) kept.push(one)
+      else this.settled.delete(one.id)
+    }
+    this.keepTaken(wake, kept)
+  }
+
+  private keepTaken(wake: TakenWake, group: readonly InboxReplyCommand[]): void {
+    wake.group = group
+    if (group.length === 0) this.dropTaken(wake)
   }
 
   /** A taken wake no longer waited for here (its turn started, or the Inbox took it back): the next reply may go. */
@@ -2257,14 +2330,14 @@ export class InboxLink {
    * Every one is marked before the Inbox is told of any: a quit in between leaves none to go in twice. A group that
    * went in as one turn is one unit.
    */
-  private async markDelivered(ids: readonly string[]): Promise<void> {
+  private async markDelivered(ids: readonly string[], began = false): Promise<void> {
     for (const id of ids) {
       await this.host.writeFile(`${this.claimDir(id)}/delivered`, String(await this.host.now())).catch(() => undefined)
       this.settle(id)
       this.unacked.add(id)
       if (ids.length > 1) this.wentTogether.set(id, ids.length)
     }
-    for (const id of ids) await this.acknowledge(id)
+    for (const id of ids) await this.acknowledge(id, began)
   }
 
   private steerableTurn(): string | null {
@@ -2325,7 +2398,7 @@ export class InboxLink {
     if (wake.submitting) return
     this.dropTaken(wake)
     if (wake.flagged) this.host.debug(`inbox: ${wake.group[0]!.id} started its turn after all; delivered`)
-    void this.markDelivered(wake.group.map((one) => one.id))
+    void this.markDelivered(wake.group.map((one) => one.id), true)
   }
 
   /** The person stopped a main turn: a refusal from now until their input waits for it, whatever its reason. */
@@ -2650,13 +2723,17 @@ export class InboxLink {
       // while a poll is held, so no answer without it cleared it first. It is new here. (This process wins its own
       // claim again, so a claim that still stands keeps it settled.)
       for (const id of [...this.settled]) if (!(await this.host.exists(this.claimDir(id)))) this.settled.delete(id)
-      // A taken wake the Inbox no longer hands out, or whose claim it removed (Try again: `store.sendAgain`), is not
-      // waited for here: handed out again, it is new.
+      // A taken reply the Inbox no longer hands out, or whose claim it removed (Try again), is not waited for here.
       for (const wake of [...this.taken]) {
-        if (wake.submitting || wake.group.every((one) => handedOut.has(one.id) && (this.settled.has(one.id) || !wake.claimed))) continue
-        this.dropTaken(wake)
-        for (const one of wake.group) if (!this.settled.has(one.id)) this.held.delete(one.id)
+        if (wake.submitting) continue
+        const kept = wake.group.filter((one) => handedOut.has(one.id) && (this.settled.has(one.id) || !wake.claimed))
+        for (const one of wake.group) if (!kept.includes(one) && !this.settled.has(one.id)) this.held.delete(one.id)
+        this.keepTaken(wake, kept)
       }
+      // One that never ran goes in with the next reply of its thread, never behind it unseen.
+      const isNew = ({ id }: InboxReplyCommand) => ![this.settled, this.elsewhere, this.stuckHandovers, this.held, this.pending].some((known) => known.has(id))
+      const nextIn = new Set(commands.filter((one) => isNew(one) && !this.goesDirect(one)).map((one) => one.thread_id))
+      for (const wake of [...this.taken]) if (wake.flagged && nextIn.has(wake.group[0]!.thread_id)) await this.takeBackTaken(wake)
       for (const command of commands) {
         if (this.settled.has(command.id) || this.elsewhere.has(command.id)) continue
         // Handed to Claude Code and not answered yet: never submitted again, even if a poll left it out meanwhile.
@@ -2678,8 +2755,7 @@ export class InboxLink {
 
   private undeliverableField(): { [INBOX_UNDELIVERABLE_POLL_FIELD]?: InboxUndeliverable } {
     const failing = this.failing.current()
-    // One per poll. `taken_no_turn` first: it is the one the window shows ("Not delivered", Try again); the others are
-    // diagnosis only. Its id is the group's newest, the one the thread's line is for.
+    // One per poll, for the Inbox's log. The window reads every reply that never ran from its claim (`no_turn`).
     const noTurn = this.taken.find((one) => one.flagged)
     if (noTurn) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: noTurn.group.at(-1)!.id, reason: 'taken_no_turn', since: noTurn.since } }
     if (failing) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: failing }
@@ -2748,6 +2824,7 @@ export class InboxLink {
     })
     if (claim?.exitCode === INBOX_CLAIM_EXIT.lost) {
       this.failing.clear(command.id)
+      if (this.options.turnStarts && (await this.adopt(command))) return
       this.pending.delete(command.id)
       this.elsewhere.set(command.id, { command, since: await this.host.now() })
       return this.notDelivering(command.id, 'claim_lost', 'another process claimed it')
@@ -2766,6 +2843,7 @@ export class InboxLink {
     const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent).slice(1)))]
     const also = group.slice(1)
     const ids = group.map((one) => one.id)
+    const before = this.options.turnStarts ? ((await this.rowsNaming(group)) ?? 0) : 0
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
     const owed = this.options.owedSentence?.() ?? null
@@ -2827,7 +2905,7 @@ export class InboxLink {
           .catch(() => undefined)
       } else {
         if (this.options.turnStarts) {
-          taken = { text: wake, group, since, seenAt: since, idleMs: 0, submitting: true, started: false, flagged: false, claimed }
+          taken = { text: wake, group, since, seenAt: since, idleMs: 0, submitting: true, started: false, flagged: false, claimed, before }
           this.taken.push(taken)
         }
         // Resolves once Claude is idle and took the turn; the turn itself starts just after (or just before).
@@ -2840,7 +2918,7 @@ export class InboxLink {
       const late = answered()
       if (late) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: error instanceof PromptDropped ? 'dropped' : 'failed' })
       // Its turn started before the engine answered: it went in, whatever the answer says.
-      if (taken?.started) return this.markDelivered(ids)
+      if (taken?.started) return this.markDelivered(ids, true)
       if (error instanceof PromptDropped) {
         // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
         // Held BEFORE the release: input that arrives while it runs must clear the hold, not be overwritten by it.
@@ -2890,8 +2968,9 @@ export class InboxLink {
         return
       }
       this.dropTaken(taken)
+      if (!taken.started) return this.leaveTaken(taken)
     }
-    await this.markDelivered(ids)
+    await this.markDelivered(ids, taken !== null)
   }
 
   /** A reply for one subagent, handed to it and not to the session; one it could not be handed to goes to the session. */
@@ -3054,13 +3133,16 @@ export class InboxLink {
     await this.script(inboxReleaseArgv(this.claimDir(id), this.options.instanceId)).catch(() => null)
   }
 
-  /** Tell the Inbox a reply was delivered (retried every tick until it answers). */
-  private async acknowledge(id: string): Promise<void> {
+  /**
+   * Tell the Inbox a reply was delivered (retried every tick until it answers). `began`: the turn that just started is
+   * its own, also when the Inbox heard of that turn first.
+   */
+  private async acknowledge(id: string, began = false): Promise<void> {
     const together = this.wentTogether.get(id)
     // With the ids this conversation continues: an item taken for one of them is recorded for it even when the Inbox no
     // longer has this session standing in for it (it restarted, or another session stands in now). An older Inbox ignores it.
     const continues = this.lastContinues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...this.lastContinues] } : {}
-    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...continues })
+    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(began ? { began_turn: true } : {}), ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...continues })
     if (!response) return
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {

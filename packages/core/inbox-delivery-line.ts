@@ -57,6 +57,8 @@ export interface RecipientConnection {
    * Absent from an older Inbox and when none.
    */
   uncertain?: string[];
+  /** Items Claude Code took for this session and never ran: not delivered, with Try again. Absent: none. */
+  no_turn?: string[];
   handed?: string[];
   polls?: boolean;
   /** An agy CLI conversation not handed over yet: the command its agent runs once. The line says so, with Copy. Absent: none. */

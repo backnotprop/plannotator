@@ -4,10 +4,12 @@
  * starting no turn for it: the reply read as delivered and nobody answered.
  *
  * So a wake that goes in as a turn of its own is delivered (`claims/<id>/delivered`, the bridge's `delivered`) only
- * when its main-loop turn starts (`InboxLink.onMainTurnStart`). Until then it is taken: its claim is held. No turn
- * after INBOX_TAKEN_NO_TURN_MS of idle (counted as the hand-over watch counts it, `idleStepOf`; busy time and a
- * compaction never count) and the poll says so (`undeliverable`, reason `taken_no_turn`); the claim is kept, since the
- * held submit may still run, and nothing is submitted again. A late start delivers it then, once.
+ * when its main-loop turn starts (`InboxLink.onMainTurnStart`). After INBOX_TAKEN_NO_TURN_MS of idle with no turn
+ * (counted as the hand-over watch counts it, `idleStepOf`) the conversation itself is asked (`InboxLink.ran`): it holds
+ * the row of every prompt that ran, so a start this process missed still counts. Only when it holds none is
+ * `claims/<id>/no_turn` written, for every reply of the wake. The claim stays, nothing is submitted again by itself,
+ * and the Inbox reads that file (inbox-stuck-delivery.ts), so it outlives this process: the next one of the session
+ * takes the wake over (`InboxLink.adopt`).
  *
  * Only the mod's own main turns count: never one `prompt.submit` announced as someone else's (`fromUs: false`),
  * a question's, or one the mod aborts. A turn counts for a taken wake when its words match it, or when it names one
@@ -21,12 +23,17 @@ import { sameQuestion } from './turns'
 /** Idle time a taken wake may go without its turn starting before the poll says `taken_no_turn`. */
 export const INBOX_TAKEN_NO_TURN_MS = 60_000
 
+/** Whether `text` names one of these replies as a wake does. */
+export function namesReply(text: string, group: readonly InboxReplyCommand[]): boolean {
+  return group.some((reply) => text.includes(`(${reply.id})`))
+}
+
 /** A wake handed to `$.prompt.submit` as a turn of its own, until its turn starts. */
 export interface TakenWake {
-  /** The words submitted. */
+  /** The words submitted; empty for one another process handed over (its reply ids alone match its turn). */
   readonly text: string
   /** The replies that go in as its turn, the first one leading: one unit. */
-  readonly group: readonly InboxReplyCommand[]
+  group: readonly InboxReplyCommand[]
   /** When it was handed over, and the tick that last counted its idle time. */
   readonly since: number
   seenAt: number
@@ -35,10 +42,12 @@ export interface TakenWake {
   submitting: boolean
   /** Its turn started. */
   started: boolean
-  /** No turn after INBOX_TAKEN_NO_TURN_MS of idle: said on the poll. */
+  /** No turn after INBOX_TAKEN_NO_TURN_MS of idle: `no_turn` is in its claims. */
   flagged: boolean
   /** Its lead's claim was seen on disk when it was handed over: gone later, the Inbox removed it (Try again). */
   readonly claimed: boolean
+  /** Rows of the conversation that named its replies before it went in: one sent again after a turn that failed has some. */
+  readonly before: number
 }
 
 /**
@@ -48,6 +57,7 @@ export interface TakenWake {
  */
 export function takenWakeOf(taken: readonly TakenWake[], turnText: string): TakenWake | null {
   const waiting = taken.filter((one) => !one.started)
-  const whole = waiting.filter((one) => turnText.includes(one.text.trim())).sort((a, b) => b.text.length - a.text.length)[0]
-  return whole ?? waiting.find((one) => sameQuestion(turnText, one.text)) ?? waiting.find((one) => one.group.some((reply) => turnText.includes(`(${reply.id})`))) ?? null
+  const worded = waiting.filter((one) => one.text.trim())
+  const whole = worded.filter((one) => turnText.includes(one.text.trim())).sort((a, b) => b.text.length - a.text.length)[0]
+  return whole ?? worded.find((one) => sameQuestion(turnText, one.text)) ?? waiting.find((one) => namesReply(turnText, one.group)) ?? null
 }

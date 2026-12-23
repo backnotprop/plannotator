@@ -12804,15 +12804,13 @@ export class InboxStore {
   /**
    * Try again on a launched session's turn that ended in an error: the person's message that session took goes to
    * it once more, as a new delivery (no `delivery`, no old mark or claim on it, the Claude Code mod's included), and
-   * waits for it as it did before it went in. Only a message of the person's that `session` itself took. `notStarted`:
-   * one not delivered yet that `session`'s connection holds and Claude Code started no turn for (`taken_no_turn`).
+   * waits for it as it did before it went in. Only a message of the person's that `session` itself took.
    */
-  sendAgain(messageId: string, session: string, limitWaitId?: string, options: { notStarted?: boolean } = {}): InboxMessage {
+  sendAgain(messageId: string, session: string, limitWaitId?: string): InboxMessage {
     const message = this.messages.get(messageId);
     const pause = message && this.messages.get(message.thread_id)?.launch?.limit_pause;
     const ownTell = message?.coordinator_note?.kind === "tell" && pause?.phase === "sending" && pause.id === limitWaitId && pause.session === session && pause.items.some(item => item.id === messageId && item.at === message.delivery?.at);
-    const took = message?.delivery ? message.delivery.session === session : options.notStarted === true && !!message && this.isOwner(message, session);
-    if (!message || !isPersonAuthor(message.author) || (isInboxNote(message) && !ownTell) || !took) {
+    if (!message || !isPersonAuthor(message.author) || (isInboxNote(message) && !ownTell) || message.delivery?.session !== session) {
       throw new InboxError("message_not_found", `No message ${messageId} that session took.`);
     }
     for (const claim of inboxClaimDirs(this.dir, message.id, session)) {
@@ -12827,6 +12825,20 @@ export class InboxStore {
     const again: InboxMessage = { ...rest, sent_again_to: session, deliver_now_at: null, deliver_now_by: null, wait_started_at: null };
     this.appendMessage(again, at);
     return again;
+  }
+
+  /**
+   * Try again on an item `session` waits for that Claude Code took and never ran (`no_turn` in its claim): its claims
+   * are removed (`claimants`: that session and the one it goes on under), so it goes in there as a new one.
+   */
+  sendNotRun(messageId: string, session: string, claimants: readonly string[]): void {
+    const message = this.messages.get(messageId);
+    const tag = message && !this.isOwner(message, session) ? tagOf(message, session) : null;
+    if (!message || message.taken_back_at || (tag ? tag.delivery : message.delivery || !this.isOwner(message, session))) return;
+    for (const one of claimants) for (const claim of inboxClaimDirs(this.dir, message.id, one)) rmSync(claim, { recursive: true, force: true });
+    const waits = { deliver_now_at: null, deliver_now_by: null, wait_started_at: null };
+    const at = this.stamp();
+    this.appendMessage(tag ? { ...message, tags: message.tags!.map((t) => (t.session === session ? { ...t, ...waits } : t)) } : { ...message, ...waits }, at);
   }
 
   /** Whether a message of this session came through a waking connection: only such a session can be called ended. */

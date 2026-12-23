@@ -50,7 +50,7 @@ import type { InboxSessionReopen } from "@plannotator/core/inbox-session-reopen"
 import { createReloadHold } from "./inbox-reload-hold";
 import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
-import { inboxClaimAbandoned } from "./inbox-stuck-delivery";
+import { inboxClaimAbandoned, inboxClaimNoTurn } from "./inbox-stuck-delivery";
 import type { InboxTurnWaits } from "./inbox-vibe-wake";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
 
@@ -527,11 +527,6 @@ export function createInboxLiveSessions(options: {
   uncertainItemsOf?: (session: string) => string[];
   /** An agy CLI conversation nothing wakes until its agent hands over: the command it runs once; null otherwise. */
   linkCommandOf?: (session: string) => string | null;
-  /**
-   * Whether `session`'s connection said Claude Code took item `itemId` and started no turn for it (`taken_no_turn`,
-   * inbox-undeliverable.ts), and forgetting that once Try again sent it again. Absent: never.
-   */
-  noTurn?: { has: (session: string, itemId: string) => boolean; forget: (session: string) => void };
   /** Each poll, with the sessions its conversation continues (nearest first): the agent icons' faces link it (inbox-agent-faces.ts). */
   onPoll?: (session: string, continues: readonly string[]) => void;
   /** Each Claude Code poll, with the Orca chat it named (INBOX_ORCA_CHAT_POLL_FIELD) or null: the Orca wake keeps it (inbox-orca-chat-wake.ts). */
@@ -902,12 +897,13 @@ export function createInboxLiveSessions(options: {
   /**
    * The session took an item as a turn (`delivered`). A turn shorter than its connection's look at its own state
    * (the mod's 1 s tick) is never said busy; this count still moves, so a launch reads that turn's end (`taken`).
+   * `began`: the connection says the turn that runs began with it, which `busy` may have told first.
    */
-  const tookItem = (session: string, id: string) => {
+  const tookItem = (session: string, id: string, began = false) => {
     const entry = sessions.get(session);
     if (!entry) return;
     entry.taken = (entry.taken ?? 0) + 1;
-    if (entry.busy !== true) {
+    if (entry.busy !== true || began) {
       entry.turnItem = id;
       entry.turnAt = now();
     }
@@ -1149,15 +1145,22 @@ export function createInboxLiveSessions(options: {
    */
   const stuck = (session: string, itemId: string): boolean =>
     inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
-  /**
-   * The thread's latest person item `session` owes, when that session claimed it and will never deliver it (`stuck`),
-   * or when Claude Code took it and started no turn for it (`no_turn`: Try again sends it again).
-   */
-  const stuckField = (threadId: string, session: string): { stuck?: string[]; no_turn?: string[] } => {
+  /** The session that claims `session`'s items: itself, or the one its conversation goes on under. */
+  const claimants = (session: string): string[] => [session, continuations.heirOf(session)].filter((one): one is string => one !== null);
+  /** Whether Claude Code took item `itemId` for `session` and never ran it: Try again sends it there again. */
+  const noTurn = (session: string, itemId: string): boolean => claimants(session).some((one) => inboxClaimNoTurn(store.dir, itemId, one));
+  /** The thread's items for `session` that never ran, oldest first. */
+  const noTurnIn = (threadId: string, session: string): string[] =>
+    store.pendingReplies(session, { tags: true }).filter((m) => m.thread_id === threadId && noTurn(session, m.id)).map((m) => m.id);
+  const noTurnField = (threadId: string, session: string): { no_turn?: string[] } => {
+    const ids = noTurnIn(threadId, session);
+    return ids.length > 0 ? { no_turn: ids } : {};
+  };
+  const withNoTurn = <C extends object>(threadId: string, session: string, connection: C | null) => connection && { ...connection, ...noTurnField(threadId, session) };
+  /** The thread's latest person item `session` owes, when that session claimed it and will never deliver it (`stuck`). */
+  const stuckField = (threadId: string, session: string): { stuck?: string[] } => {
     const owed = (store.thread(threadId)?.messages ?? []).filter((m) => isPersonAuthor(m.author) && store.isOwner(m, session)).at(-1);
-    if (!owed || owed.delivery) return {};
-    if (stuck(session, owed.id)) return { stuck: [owed.id] };
-    return options.noTurn?.has(session, owed.id) ? { no_turn: [owed.id] } : {};
+    return owed && !owed.delivery && stuck(session, owed.id) ? { stuck: [owed.id] } : {};
   };
 
   /**
@@ -1776,10 +1779,10 @@ export function createInboxLiveSessions(options: {
         sessions: live.sessions,
         // `connection` (additive): how that session is connected now, for the line under the person's message ("Queued", "Sending", Send now).
         // `stuck` (additive, absent when none): its items that session claimed and will never deliver. `no_turn` (additive):
-        // its item Claude Code took and started no turn for.
-        ...(asker ? { asker: { session: asker, live: askerLive(asker), connection: askerConnection, ...stuckField(sessionsMatch[1]!, asker) } } : {}),
+        // its items in this thread Claude Code took and never ran.
+        ...(asker ? { asker: { session: asker, live: askerLive(asker), connection: askerConnection, ...stuckField(sessionsMatch[1]!, asker), ...noTurnField(sessionsMatch[1]!, asker) } } : {}),
         // `recipients` (additive, "inbox-tag-agents"): how each session a reply tags is connected now, for its own line.
-        ...(recipients.size > 0 ? { recipients: Object.fromEntries([...recipients].map((session) => [session, session === asker ? askerConnection : connectionOf(session)])) } : {}),
+        ...(recipients.size > 0 ? { recipients: Object.fromEntries([...recipients].map((session) => [session, withNoTurn(sessionsMatch[1]!, session, session === asker ? askerConnection : connectionOf(session))])) } : {}),
         // `reopen` (additive): how a person gets back to each session named, for the thread's Details.
         ...(reopen.length > 0 && options.reopen ? { reopen: await options.reopen(sessionsMatch[1]!, reopen) } : {}),
       });
@@ -1844,10 +1847,11 @@ export function createInboxLiveSessions(options: {
     if (tag ? tag.delivery : message.delivery) return message;
     const recipient = tag ? { host: tag.host, session: tag.session } : store.recipientOf(message);
     if (!recipient) throw new InboxError("not_addressed", "Only your reply or message to an agent session can be sent now.");
-    // Try again on one Claude Code took and started no turn for: it goes to that session once more, its claim removed.
-    if (!tag && options.noTurn?.has(recipient.session, message.id)) {
-      options.noTurn.forget(recipient.session);
-      return store.sendAgain(message.id, recipient.session, undefined, { notStarted: true });
+    // Try again on one Claude Code never ran: every one of the thread's goes to that session once more, the pressed one last.
+    if (noTurn(recipient.session, message.id)) {
+      const others = noTurnIn(message.thread_id, recipient.session).filter((id) => id !== message.id);
+      for (const id of [...others, message.id]) store.sendNotRun(id, recipient.session, claimants(recipient.session));
+      return store.message(message.id)!;
     }
     const connection = connectionOf(recipient.session);
     if (!connection?.send_now) {
@@ -1947,6 +1951,7 @@ export function createInboxLiveSessions(options: {
     /** Every session id `session`'s conversation continues, nearest first. */
     continuesOf: continuations.lineOf,
     stuck,
+    noTurn,
     inboxOff: (session: string): boolean => {
       const entry = standInOf(session)?.entry;
       if (entry) return isLive(entry) && entry.inboxOff === true;

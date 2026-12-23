@@ -2,8 +2,9 @@
  * A wake Claude Code takes but never runs (#5897, inbox-taken-wake.ts). Seen with Claude Code 2.1.353: `$.prompt.submit`
  * resolved and no turn started; the reply read as delivered and nobody answered. The failures these catch, each
  * "sent twice or never": a reply recorded delivered before its turn starts; a taken reply never said not started, or
- * submitted again; a late start not delivered; the person's own turn read as the wake's; a rewritten own turn missed;
- * busy time, a compaction or a clock jump counted as a minute of idle; a claim given back on dispose.
+ * submitted again by itself; a late start not delivered; the person's own turn read as the wake's; a rewritten own turn
+ * missed; a reply that ran said not delivered; busy time, a compaction or a clock jump counted as a minute of idle; the
+ * word lost with the process that had it; Try again leaving one of the wake's replies behind.
  * The real controller over a memory host, no Inbox.
  */
 import { describe, expect, test } from 'bun:test'
@@ -39,12 +40,19 @@ async function ticks(host: FakeHost, n: number) {
   }
 }
 
-function world(commands: readonly InboxReplyCommand[] = [REPLY]) {
+/** `from`: the next process of the same session, over the first one's files. */
+function world(commands: readonly InboxReplyCommand[] = [REPLY], from?: FakeHost) {
   const host = fakeHost()
+  if (from) {
+    host.files = from.files
+    host.clock = from.clock
+    host.randomHex = (bytes) => 'cd'.repeat(bytes)
+  }
   host.files.set(inboxRegistryPathOf(DATA), REGISTRY)
   const polls: Record<string, unknown>[] = []
   // Every `delivered` the Inbox is told, as sent: a reply delivered twice shows twice.
   const delivered: string[] = []
+  const events: Record<string, unknown>[] = []
   const waiting = new Map(commands.map((one) => [one.id, one]))
   host.onFetch = (url, body) => {
     const record = body as Record<string, unknown>
@@ -53,6 +61,7 @@ function world(commands: readonly InboxReplyCommand[] = [REPLY]) {
       return { status: 200, ok: true, text: JSON.stringify({ commands: [...waiting.values()] }) }
     }
     if (url.endsWith(INBOX_BRIDGE_EVENT_PATH) && record.type === 'delivered') {
+      events.push(record)
       if (waiting.has(String(record.id))) delivered.push(String(record.id))
       waiting.delete(String(record.id))
     }
@@ -76,7 +85,12 @@ function world(commands: readonly InboxReplyCommand[] = [REPLY]) {
   const wakes = () => host.submits.filter((text) => text.includes(REPLY.body))
   const log = () => host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`) ?? ''
   const said = () => polls.at(-1)?.[INBOX_UNDELIVERABLE_POLL_FIELD] as { id: string; reason: string } | undefined
-  return { host, mod, link, delivered, start, typed, wakes, log, said }
+  /** Try again in the Inbox (`store.sendNotRun`): the claim is removed. */
+  const tryAgain = (id: string) => {
+    for (const path of [...host.files.keys()]) if (path === `${DIR}/claims/${id}` || path.startsWith(`${DIR}/claims/${id}/`)) host.files.delete(path)
+  }
+  const noTurn = (id: string) => host.files.has(`${DIR}/claims/${id}/no_turn`)
+  return { host, mod, link, waiting, events, tryAgain, noTurn, delivered, start, typed, wakes, log, said }
 }
 
 describe('a wake is delivered when its turn starts', () => {
@@ -189,18 +203,121 @@ describe('a wake is delivered when its turn starts', () => {
     w.link.dispose()
   })
 
-  // Nobody renews a disposed link's claim: read as abandoned it could go to another session while the held submit
-  // still runs here. So it is delivered, as before #5897, never given back.
-  test('disposed while taken (session end, /clear, a reload): delivered once, the claim never given back', async () => {
+  test('the Inbox is told the turn began with it, so one that heard "busy" first still ties the turn to it', async () => {
     const w = world()
     w.link.start()
     await ticks(w.host, 3)
-    expect(w.host.files.has(`${CLAIM}/by`)).toBe(true)
+    await w.start(framed(w.wakes()[0]!))
+    await ticks(w.host, 1)
+    expect(w.events).toEqual([expect.objectContaining({ id: REPLY.id, began_turn: true })])
+    w.link.dispose()
+  })
+
+  test('a reply that ran is never said not delivered: its start missed, the conversation holds it; or the conversation cannot be read', async () => {
+    const missed = world()
+    missed.link.start()
+    await ticks(missed.host, 3)
+    missed.host.transcript = [{ role: 'user', text: framed(missed.wakes()[0]!) }]
+    await ticks(missed.host, 70)
+    expect(missed.delivered).toEqual([REPLY.id])
+    expect(missed.noTurn(REPLY.id)).toBe(false)
+    missed.link.dispose()
+    const unread = world()
+    unread.host.messages = async () => Promise.reject(new Error('no session'))
+    unread.link.start()
+    await ticks(unread.host, 73)
+    expect(unread.delivered).toEqual([REPLY.id])
+    expect(unread.log()).toBe('')
+    unread.link.dispose()
+  })
+
+  test('sent again after a turn that failed, then taken and never run: the row of its first turn does not read as this one', async () => {
+    const w = world()
+    w.host.transcript = [{ role: 'user', text: framed(`Plannotator Inbox: Runner (${REPLY.id})`) }]
+    w.link.start()
+    await ticks(w.host, 73)
+    expect(w.delivered).toEqual([])
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    w.link.dispose()
+  })
+
+  test('the session ends with it taken and never run: not delivered, not given back; the next process says so and does not submit it, and Try again sends it once', async () => {
+    const first = world()
+    first.link.start()
+    await ticks(first.host, 3)
+    first.link.dispose()
+    await ticks(first.host, 3)
+    expect(first.delivered).toEqual([])
+    expect(first.noTurn(REPLY.id)).toBe(true)
+    const next = world([REPLY], first.host)
+    next.link.start()
+    await ticks(next.host, 90)
+    expect(next.wakes()).toEqual([])
+    expect(next.said()?.reason).toBe('taken_no_turn')
+    expect(next.host.files.has(`${CLAIM}/reported`)).toBe(false)
+    next.tryAgain(REPLY.id)
+    await ticks(next.host, 5)
+    expect(next.wakes()).toHaveLength(1)
+    await (await next.start(framed(next.wakes()[0]!))).end()
+    await ticks(next.host, 70)
+    expect(next.wakes()).toHaveLength(1)
+    expect(next.delivered).toEqual([REPLY.id])
+    next.link.dispose()
+  })
+
+  test('the session ends as its turn began unseen: the conversation holds it, delivered', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 3)
+    w.host.transcript = [{ role: 'user', text: framed(w.wakes()[0]!) }]
     w.link.dispose()
     await ticks(w.host, 3)
-    expect(w.host.files.has(`${CLAIM}/delivered`)).toBe(true)
-    expect(w.host.runs.some((run) => run.argv.includes('plannotator-inbox-release'))).toBe(false)
     expect(w.delivered).toEqual([REPLY.id])
+    expect(w.noTurn(REPLY.id)).toBe(false)
+  })
+
+  test('Try again on two replies that went in as one wake: both go in again, once, together', async () => {
+    const later = { ...REPLY, id: 'msg_later', body: 'And pin the image.' } as InboxReplyCommand
+    const w = world([REPLY, later])
+    w.link.start()
+    await ticks(w.host, 73)
+    expect([w.noTurn(REPLY.id), w.noTurn(later.id)]).toEqual([true, true])
+    w.tryAgain(REPLY.id)
+    w.tryAgain(later.id)
+    await ticks(w.host, 5)
+    expect(w.host.submits).toHaveLength(2)
+    expect(w.host.submits[1]).toContain(REPLY.body)
+    expect(w.host.submits[1]).toContain(later.body)
+    await (await w.start(framed(w.host.submits[1]!))).end()
+    await ticks(w.host, 70)
+    expect(w.host.submits).toHaveLength(2)
+    expect(w.delivered).toEqual([REPLY.id, later.id])
+    w.link.dispose()
+  })
+
+  test('a new reply in the thread takes the one that never ran along, first and once; one in another thread leaves it', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    const other = { ...REPLY, id: 'msg_other', thread_id: 'msg_thread2', body: 'Other thread.' } as InboxReplyCommand
+    w.waiting.set(other.id, other)
+    await ticks(w.host, 5)
+    expect(w.host.submits.at(-1)).toContain(other.body)
+    expect(w.host.submits.at(-1)).not.toContain(REPLY.body)
+    await (await w.start(framed(w.host.submits.at(-1)!))).end()
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    const next = { ...REPLY, id: 'msg_next', body: 'Any news?' } as InboxReplyCommand
+    w.waiting.set(next.id, next)
+    await ticks(w.host, 6)
+    expect(w.host.submits).toHaveLength(3)
+    const together = w.host.submits[2]!
+    expect(together.indexOf(REPLY.body)).toBeGreaterThan(0)
+    expect(together.indexOf(next.body)).toBeGreaterThan(together.indexOf(REPLY.body))
+    await (await w.start(framed(together))).end()
+    await ticks(w.host, 70)
+    expect(w.host.submits).toHaveLength(3)
+    expect(w.delivered).toEqual([other.id, REPLY.id, next.id])
+    w.link.dispose()
   })
 
   test('a turn with neither its words nor this plugin\'s frame (the person\'s "hello?" with no prompt hook) never delivers it', async () => {

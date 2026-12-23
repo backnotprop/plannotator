@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_POLL_PATH, inboxClaimName, INBOX_TAGS_POLL_FIELD } from "@plannotator/shared/inbox/connection";
@@ -37,7 +37,7 @@ function world() {
   const later = (ms: number) => void (offset += ms);
   const live = createInboxLiveSessions({ store, serverSession: SERVER, resolveRoot: async (path) => path, now: () => Date.now() + offset });
   // The rows read the sessions as the server wires them (inbox.ts `setDeliveryPresence`).
-  store.setDeliveryPresence({ connection: live.deliveryConnectionOf, askerLive: live.askerLive, hostOf: live.hostOf, stuck: live.stuck });
+  store.setDeliveryPresence({ connection: live.deliveryConnectionOf, askerLive: live.askerLive, hostOf: live.hostOf, stuck: live.stuck, noTurn: live.noTurn });
   const compose = createInboxCompose({
     store,
     serverSession: SERVER,
@@ -67,7 +67,7 @@ function world() {
   const asker = async (threadId: string, session: string) => {
     const path = `/api/inbox/threads/${threadId}/sessions`;
     const response = await live.route(new Request(`http://127.0.0.1${path}?asker=${session}`), path);
-    return ((await response!.json()) as { asker: { live: boolean; stuck?: string[] } }).asker;
+    return ((await response!.json()) as { asker: { live: boolean; stuck?: string[]; no_turn?: string[] } }).asker;
   };
   /** A Pi wake's claim on a reply (`InboxWake`): named for the session, or an older version's by the reply id alone. */
   const piClaim = (replyId: string, session: string, files: Record<string, string> = {}, name = inboxClaimName(replyId, session)) => {
@@ -242,6 +242,62 @@ describe("a reply its session's wake took and never delivered", () => {
     w.later(120_000);
     await w.poll("ses-b", "pi", Date.now());
     expect(await w.reading(toCc, "ses-cc")).toEqual({ row: true, thread: true });
+  });
+
+  // #5897: the mod writes `no_turn` in the claim of each reply Claude Code took and never ran.
+  test("Try again on a reply Claude Code never ran sends every one of the thread's, once each, and nothing twice", async () => {
+    const w = world();
+    await w.poll("ses-cc", "claude-code", Date.now());
+    const asked = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses-cc", name: null }, body: "CSV or Parquet?", wakes: true }).message;
+    const first = w.store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "r1" }).reply!;
+    const newest = w.store.sendReply(asked.id, { words: "And zstd.", idempotency_key: "r2" }).reply!;
+    const elsewhere = w.sendTo(CC, "other-thread");
+    const claims = [first, newest, elsewhere].map((m) => w.modClaim(m.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), no_turn: String(Date.now()) }));
+    const press = async () => {
+      const path = `/api/inbox/messages/${newest.id}/send-now`;
+      const response = await w.live.route(new Request(`http://127.0.0.1${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: SERVER }) }), path);
+      return response!.status;
+    };
+    expect(w.store.listRow(asked.thread_id)!.delivery).toMatchObject({ state: "undelivered", reason: "no_turn" });
+    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toEqual([first.id, newest.id]);
+    expect(await press()).toBe(200);
+    expect(claims.map((dir) => existsSync(dir))).toEqual([false, false, true]);
+    expect(w.store.pendingReplies("ses-cc").map((m) => m.id).sort()).toEqual([first.id, newest.id, elsewhere.id].sort());
+    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toBeUndefined();
+    // Taken again: a second press (a linked computer's outbox sends it twice) never takes the new claim away.
+    const again = w.modClaim(newest.id, "ses-cc", { by: "instance-1", alive: String(Date.now()) });
+    await press().catch(() => 0);
+    expect(existsSync(again)).toBe(true);
+    // One that ran after all is not said not delivered.
+    writeFileSync(join(claims[2]!, "delivered"), "1");
+    expect(w.live.noTurn("ses-cc", elsewhere.id)).toBe(false);
+  });
+
+  test("a delivery heard after \"busy\" still ties the turn to its reply when the connection says it began with it", async () => {
+    const w = world();
+    await w.poll("ses-cc", "claude-code", Date.now());
+    const reply = w.sendTo(CC, "tie");
+    (await w.live.pollStarted("ses-cc", "claude-code", { busy: true }))();
+    w.live.tookItem("ses-cc", reply.id);
+    expect(w.live.runStateOf("ses-cc")?.turnItem).toBeUndefined();
+    w.live.tookItem("ses-cc", reply.id, true);
+    expect(w.live.runStateOf("ses-cc")?.turnItem).toBe(reply.id);
+  });
+
+  test("a tagged session that never ran a reply gets it again by its own Try again", async () => {
+    const w = world();
+    await w.poll("ses-a", "pi", Date.now());
+    await w.poll("ses-cc", "claude-code", Date.now());
+    const asked = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "pi", session: "ses-a", name: null }, body: "Ship it?", wakes: true }).message;
+    const reply = w.store.sendReply(asked.id, { words: "Yes, both of you.", idempotency_key: "r1", tags: [{ ...CC, wakes: true }] }).reply!;
+    const claim = w.modClaim(reply.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), no_turn: String(Date.now()) });
+    const at = `/api/inbox/threads/${asked.thread_id}/sessions`;
+    const read = await w.live.route(new Request(`http://127.0.0.1${at}?recipients=ses-cc`), at);
+    expect(((await read!.json()) as { recipients: Record<string, { no_turn?: string[] }> }).recipients["ses-cc"]!.no_turn).toEqual([reply.id]);
+    const path = `/api/inbox/messages/${reply.id}/send-now`;
+    await w.live.route(new Request(`http://127.0.0.1${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: SERVER, session: "ses-cc" }) }), path);
+    expect(existsSync(claim)).toBe(false);
+    expect(w.store.pendingReplies("ses-cc", { tags: true }).map((m) => m.id)).toEqual([reply.id]);
   });
 
   test("a delivery still in flight keeps refusing the move, and the Inbox still says it is on its way", async () => {
