@@ -19,7 +19,7 @@ const hold = join(root, "hold");
 const start = () =>
   Bun.spawn([process.execPath, join(import.meta.dir, "../../tests/helpers/folder-hold-inbox.ts"), home, hold], {
     cwd: root,
-    env: { PATH: process.env.PATH, HOME: home, PLANNOTATOR_DATA_DIR: join(root, "data"), PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER },
+    env: { PATH: process.env.PATH, HOME: home, PLANNOTATOR_DATA_DIR: join(root, "data"), PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9" },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "inherit",
