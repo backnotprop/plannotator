@@ -111,7 +111,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
 type FileCarrier = InboxThread['messages'][number];
 // A verdict on a file the agent asked to approve changes where that file stands (its tile, its header): read again.
 const carriesFiles = (m: FileCarrier) => (m.attachments?.length ?? 0) > 0 || (m.inline_images?.length ?? 0) > 0 || !!m.attachment_verdict;
-const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null, m.attachment_verdict ?? null]);
+const filesOf = (m: FileCarrier) => JSON.stringify([m.attachments ?? null, m.inline_images ?? null, m.attachment_verdict ?? null, m.approval_waits ?? null]);
 
 export function sameThreadFiles(before: InboxThread, after: InboxThread): boolean {
   if (before === after) return true;
@@ -119,6 +119,8 @@ export function sameThreadFiles(before: InboxThread, after: InboxThread): boolea
   const was = new Map(before.messages.filter(carriesFiles).map((m) => [m.id, m] as const));
   const now = after.messages.filter(carriesFiles);
   if (now.length !== was.size) return false;
+  // The archive ends the wait of a file a Mark read already set aside.
+  if ((before.resolved_at === null) !== (after.resolved_at === null) && now.some((m) => m.attachments?.some((a) => a.needs_approval))) return false;
   return now.every((m) => {
     const b = was.get(m.id);
     return b !== undefined && (b === m || filesOf(b) === filesOf(m));
