@@ -10,7 +10,7 @@ function chat(length = 972): ThreadModel {
     cursor: 23,
     thread: {
       thread_id: "desk",
-      messages: Array.from({ length }, (_, i) => ({ id: String(i), seq: i, body: "Report " + i + " .".repeat(800) })),
+      messages: Array.from({ length }, (_, i) => ({ id: String(i), seq: i, body: "Report " + i + " .".repeat(length > 1_000 ? 1 : 800) })),
     },
   } as ThreadModel;
 }
@@ -121,4 +121,16 @@ test("a server without patch support can still answer even when the window has a
   await read(path, async () => ({ ...chat(40), message_stamp: "previous" }));
   const current = chat(41);
   expect(await read(path, async () => current)).toEqual(current);
+});
+
+test("the server forgets the longest-unread threads once they hold too many messages, and answers whole", () => {
+  const answer = createThreadUpdates();
+  const read = (id: string, known: string | null) => {
+    const model = chat(20_000);
+    model.thread.thread_id = id;
+    return answer(model, known) as ThreadModel & { message_stamp: string; message_patch?: object };
+  };
+  const stamps = Object.fromEntries(["a", "b", "a", "c"].map((id) => [id, read(id, null).message_stamp]));
+  expect(read("a", stamps.a!).message_patch).toBeDefined();
+  expect(read("b", stamps.b!).message_patch).toBeUndefined();
 });
