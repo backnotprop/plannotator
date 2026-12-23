@@ -72,7 +72,7 @@ import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
 import { useShowArchived } from '../showArchived';
 import { revealListRows, usePhoneRowMount } from './phoneRowMount';
-import { holdListRows, ListRowsStoreContext, makeListRows, type ListRowsGroup } from '../listRows';
+import { holdListRows, ListRowsStoreContext, makeListRows, SayListRows, type ListRowsGroup } from '../listRows';
 import { useCoveredMarks } from '../agents/motion';
 export { rowAgent, titleOf } from './rowParts';
 export interface InboxListProps {
@@ -783,9 +783,9 @@ export function InboxList(props: InboxListProps) {
   useLayoutEffect(() => {
     if (bodyRef.current) holdListRows(bodyRef.current, listRows);
     listRows.titleOf = (id) => { const row = rowOf(id); return row && titleOf(row); };
-    listRows.say('list', () => (flat && flat.rows.length > 0 ? [{ at: 'list', name: null, head: null, ids: flat.rows.map((item) => item.row.thread_id) }] : []));
-    listRows.say('bands', () => listBands.map((section): ListRowsGroup => ({ at: section.id, name: section.label, head: 'band', ids: groups.state(section.id).open ? section.threads.map((row) => row.thread_id) : [] })));
   });
+  const sayList = () => (flat && flat.rows.length > 0 ? [{ at: 'list', name: null, head: null, ids: flat.rows.map((item) => item.row.thread_id) }] : []);
+  const sayBands = () => listBands.map((section): ListRowsGroup => ({ at: section.id, name: section.label, head: 'band', ids: groups.state(section.id).open ? section.threads.map((row) => row.thread_id) : [] }));
   // The band comes back folded: it shows only while something is snoozed, and each time it is new.
   const bandShown = visible.some((s) => s.id === 'snoozed');
   const resetGroup = groups.reset;
@@ -1079,7 +1079,7 @@ export function InboxList(props: InboxListProps) {
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
-          <ListRowsStoreContext.Provider value={listRows}><ListRows timeBy={infos ? undefined : props.sort?.by}>
+          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? undefined : props.sort?.by}>
           {flat && flat.rows.length > 0 && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
             <div className="ib-group" data-section-id="list" data-flat-list="" data-priority-list={infos ? '' : undefined}>

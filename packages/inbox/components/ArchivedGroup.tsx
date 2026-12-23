@@ -114,7 +114,7 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
     const active = document.activeElement;
     const group = groupRef.current;
     if (!group || (active && active !== document.body && active.isConnected)) return;
-    const next = shown[at] ? [...group.querySelectorAll<HTMLElement>('[data-thread-id]')].find((el) => el.getAttribute('data-thread-id') === shown[at]!.thread_id) : undefined;
+    const next = shown[at] ? rowElement(group, shown[at].thread_id) : null;
     (next ?? group.querySelector<HTMLElement>('.ib-band'))?.focus();
   }, [shown, focusedRow, groupRef]);
   return (

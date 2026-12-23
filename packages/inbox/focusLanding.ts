@@ -14,9 +14,15 @@ function rowTarget(id: string | null): HTMLElement | null {
   return row ? bringRow(body, row) : null;
 }
 
+/** The target's element on screen, a row drawn first when it is not yet. */
+export function targetElement(target: FocusTarget): HTMLElement | null {
+  if (typeof target !== 'string') return rowTarget(target.row);
+  return [...document.querySelectorAll<HTMLElement>(target)].find((candidate) => candidate.getClientRects().length > 0) ?? null;
+}
+
 export function focusFirst(targets: readonly FocusTarget[]): boolean {
   for (const target of targets) {
-    const el = typeof target === 'string' ? [...document.querySelectorAll<HTMLElement>(target)].find((candidate) => candidate.getClientRects().length > 0) : rowTarget(target.row);
+    const el = targetElement(target);
     if (el) {
       el.focus(el.closest('.ib-pbody') ? { preventScroll: true } : undefined);
       return true;

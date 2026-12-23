@@ -72,6 +72,12 @@ export function useSayListRows(part: ListRowsPart, groups: () => readonly ListRo
   useLayoutEffect(() => () => store?.say(part, null), [store, part]);
 }
 
+/** The same, as a child: it commits before the component that draws the list, whose own effects ask. */
+export function SayListRows({ part, groups }: { part: ListRowsPart; groups: () => readonly ListRowsGroup[] }): null {
+  useSayListRows(part, groups);
+  return null;
+}
+
 const stores = new WeakMap<object, ListRowsStore>();
 export const holdListRows = (body: Element, store: ListRowsStore): void => void stores.set(body, store);
 

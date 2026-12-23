@@ -35,7 +35,7 @@ const hasDom = typeof document !== 'undefined';
 setDefaultTimeout(20_000);
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { threadLink, rowMenuActions } = await import('./rowMenu');
-const { holdListRows, makeListRows } = (hasDom ? await import('./listRows') : {}) as typeof import('./listRows');
+const { holdListRows, ListRowsStoreContext, makeListRows, SayListRows } = (hasDom ? await import('./listRows') : {}) as typeof import('./listRows');
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -719,12 +719,12 @@ test.skipIf(!hasDom)('the row leaves while its menu is open: focus goes to the r
     setRows = set;
     const [said] = useState(makeListRows);
     useLayoutEffect(() => {
-      said.say('list', () => [{ at: '', name: null, head: null, ids: rows }]);
       holdListRows(document.querySelector('.ib-lbody')!, said);
     });
     return (
       <div className="pn-inbox">
         <ThreadRowMenu className="ib-lbody" rowOf={(id) => (rows.includes(id) ? rowOf(id) : null)} canMarkRead={false} held={false} onAction={() => {}} onTarget={() => {}}>
+          <ListRowsStoreContext.Provider value={said}><SayListRows part="list" groups={() => [{ at: '', name: null, head: null, ids: rows }]} /></ListRowsStoreContext.Provider>
           <button type="button" className="ib-band">Quiet</button>
           {rows.map((id) => (
             <div key={id} data-row={id}>
