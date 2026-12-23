@@ -92,6 +92,84 @@ describe('given on to one that ended before taking it: the failed give shows unt
   }
 });
 
+/**
+ * One table for a card that A has and the person gives on to B, whose session then ends. `before`, `since`: what A did
+ * before that give, and between it and B's end; `after`: once the card was back. A question since the give
+ * waits on the person and shows; a word does not hide that the give failed.
+ */
+type Did = '-' | 'word' | 'asks';
+type Row = { before: Did | 'nobody'; since?: Did; b?: Did | 'moves, older Inbox' | 'word, older Inbox'; c?: Did; after?: Did; has: 'A' | 'B' | null; shows: string };
+const TABLE: Row[] = [
+  { before: 'nobody', has: null, shows: 'unsent' },
+  { before: 'word', has: 'A', shows: 'unsent' },
+  { before: 'asks', has: 'A', shows: 'unsent' },
+  { before: 'word', after: 'word', has: 'A', shows: 'working' },
+  { before: 'word', after: 'asks', has: 'A', shows: 'needs' },
+  { before: 'asks', after: 'word', has: 'A', shows: 'needs' },
+  { before: 'word', since: 'word', has: 'A', shows: 'unsent' },
+  { before: 'word', since: 'asks', has: 'A', shows: 'needs' },
+  { before: 'asks', since: 'word', has: 'A', shows: 'unsent' },
+  { before: 'asks', since: 'asks', has: 'A', shows: 'needs' },
+  { before: 'word', c: 'word', has: 'A', shows: 'unsent' },
+  { before: 'asks', c: 'word', has: 'A', shows: 'unsent' },
+  { before: 'word', c: 'asks', has: 'A', shows: 'unsent' },
+  { before: 'word', since: 'word', c: 'word', has: 'A', shows: 'unsent' },
+  { before: 'word', since: 'asks', c: 'word', has: 'A', shows: 'needs' },
+  { before: 'word', b: 'word', has: 'B', shows: 'ended' },
+  { before: 'word', b: 'asks', has: 'B', shows: 'needs' },
+  { before: 'word', since: 'word', b: 'word', has: 'B', shows: 'ended' },
+  { before: 'word', b: 'word, older Inbox', has: 'B', shows: 'ended' },
+  { before: 'word', b: 'moves, older Inbox', has: 'B', shows: 'ended' },
+];
+const rowName = (row: Row) => `A before: ${row.before} | A since: ${row.since ?? '-'} | B: ${row.b ?? '-'} | another: ${row.c ?? '-'} | A after: ${row.after ?? '-'}`;
+
+test('a card given on to an agent that ends: who has it and what the Board shows, row by row', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plannotator-card-table-'));
+  try {
+    const wrong = TABLE.flatMap((row, n) => {
+      const store = InboxStore.open(join(dir, String(n)));
+      const live = new Set(['ses_a', 'ses_b']);
+      store.setDeliveryPresence({ connection: () => null, askerLive: (session) => live.has(session) });
+      const project_id = store.ensureProject({ name: 'app', root: '/work/app' }).id;
+      const { id } = store.createCard({ project_id, by: PERSON, title: 'x', column: 'todo' }).card;
+      const start = (session: string, key: string) => store.startPersonThread({ project_id, body: 'Do it.', to: { host: 'claude-code', session }, idempotency_key: key }).message;
+      const does = (session: string, did: Did | undefined, text: string) => {
+        const by = { ...CLAUDE, session };
+        if (did === 'word') store.updateCard(id, { by, say: text });
+        if (did === 'asks') store.updateCard(id, { by, column: 'in_review', you: text });
+      };
+      if (row.before !== 'nobody') {
+        store.recordDelivery(store.sendCard(id, { thread_id: start('ses_a', 'k1').id }).sent!.thread_id, { host: 'claude-code', session: 'ses_a' });
+        does('ses_a', row.before, 'before');
+      }
+      const had = store.card(id)!.sent;
+      const { key } = store.setCardRoute(id, { to: { session: 'ses_b', host: 'claude-code', name: null }, ...(had ? { sent: had.at } : {}) }, PERSON).route!;
+      store.cardGiven({ id, key }, start('ses_b', `card-start:${key}`));
+      does('ses_a', row.since, 'since');
+      does('ses_c', row.c, 'another');
+      if (row.b === 'word' || row.b === 'asks') does('ses_b', row.b, 'B');
+      else if (row.b) {
+        const card = store.card(id)!;
+        const { spoken: _spoken, ...sent } = card.sent!;
+        const late = new Date(Date.parse(sent.at) + 1).toISOString();
+        const did = row.b.startsWith('word') ? { said: 'B' } : { moved_by: { ...CLAUDE, session: 'ses_b' }, moved_at: late };
+        (store as unknown as { cards: { set(id: string, card: InboxCardWire): void } }).cards.set(id, { ...card, sent, heard_by: PERSON, heard_at: late, ...did });
+      }
+      store.updateCard(id, { by: PERSON, title: 'y' });
+      live.delete('ses_b');
+      store.returnUnsentCards(() => null);
+      does('ses_a', row.after, 'after');
+      const card = store.cardWire(store.card(id)!);
+      const has = card.sent ? { ses_a: 'A', ses_b: 'B' }[card.sent.to.kind === 'agent' ? card.sent.to.session! : ''] : null;
+      const shows = state(card, [group([agent(), agent({ id: 'b', session: 'ses_b', state: 'ended' })])]);
+      return has === row.has && shows === row.shows ? [] : [`${rowName(row)}: ${row.has ?? 'nobody'} has it, "${row.shows}"; was ${has ?? 'nobody'}, "${shows}"`];
+    });
+    expect(wrong).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('what the card’s own Inbox says of the pickup stands, over its thread’s row and in Todo as in In progress', () => {
   const row = { delivery: { state: 'delivered' }, run: 'working' } as never;
   expect(state(card({ picked_up: false }), [group([agent()])], { row })).toBe('waiting');
