@@ -1,7 +1,8 @@
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAnnotationRecord, InboxThread } from '@plannotator/core/inbox-types';
-import { inboxApi, type AttachmentsModel } from '../../api';
+import { inboxApi, type AttachmentsModel, type InboxEvent } from '../../api';
+import { machineOf } from '../../inboxUrl';
 import { createSignal, type Signal } from '../../signal';
 import { noteThreadMarks } from '../artifactMarks';
 
@@ -27,6 +28,18 @@ const placesOf = (threadId: string) => [...shown].filter((place) => place.thread
 export const shownThreadFiles = (threadId: string): AttachmentsModel | null => placesOf(threadId).map((place) => place.model()).find((model) => model !== null) ?? null;
 /** Read them again wherever they show: a Send took its comments. */
 export const rereadThreadFiles = async (threadId: string): Promise<void> => void (await Promise.all(placesOf(threadId).map((place) => place.load())));
+
+/** The record is a new message that sends a file these files hold too (the same path): it may have changed on disk. */
+export const sendsFileOf = (files: AttachmentsModel | null, event: InboxEvent | null): boolean =>
+  event?.kind === 'message' && event.first === true && !!event.message.attachments?.some((sent) => files?.attachments.some((file) => file.path === sent.path));
+
+/** Another thread on the same computer sent a file shown here: read it again, so an "Approved" never stands for newer bytes. */
+export function rereadFilesSentElsewhere(event: InboxEvent | null, machine: string | null): void {
+  if (event?.kind !== 'message') return;
+  for (const place of shown) {
+    if (place.threadId !== event.message.thread_id && (machineOf(place.threadId) ?? null) === machine && sendsFileOf(place.model(), event)) void place.load();
+  }
+}
 
 /**
  * The held copy of a coordinator chat's files: the chat waited for them before it drew (coordinator/chatReady.ts), and
