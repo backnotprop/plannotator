@@ -403,7 +403,9 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     await openFromList(page, others[0]!, `thread=${others[0]}`);
     await expect(pane).toHaveCount(0);
     await agent.send({ project_path: project, reply_to: thread, body: news });
-    await expect(page.locator(`[data-thread-id="${thread}"]`).first()).toContainText(news, { timeout: 20_000 });
+    // The row keeps naming the waiting question, so nothing on screen says the news reached the copy.
+    await expect.poll(async () => JSON.stringify(await read(on, `/api/inbox/threads/${thread}`)).includes(news), { timeout: 20_000 }).toBe(true);
+    await page.waitForTimeout(2_000);
     await page.evaluate(() => {
       const now = Date.now;
       Date.now = () => now() + 6 * 60_000;
