@@ -243,8 +243,8 @@ test('a New message to the Inbox assistant while the page still reads the restar
     await send;
     await expect(dialog).toBeHidden();
     const holding = async () => {
-      const list = (await (await page.request.get(`${world.inbox}/api/inbox/threads`)).json()) as { threads: unknown[] };
-      return list.threads.filter((row) => JSON.stringify(row).includes(words)).length;
+      const list = (await (await page.request.get(`${world.inbox}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] };
+      return new Set(list.sections.flatMap((section) => section.threads).filter((row) => JSON.stringify(row).includes(words)).map((row) => row.thread_id)).size;
     };
     await expect.poll(holding, { timeout: 30_000 }).toBe(1);
     await page.waitForTimeout(1_500);
