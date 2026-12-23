@@ -254,7 +254,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   const wait = e.launch.limit_pause;
   if (wait && wait.phase !== "cancelled" && !e.launch.stopped_by_person_at && !e.launch.stopped_by_coordinator_at) {
     const { id, host, since, resets_at } = wait;
-    return line("waiting_limit", { since, usage_limit: host, limit_wait: { id, host, since, resets_at } });
+    return line("waiting_limit", { since, usage_limit: host, ...(e.launch.boat ? { usage_limit_boat: true as const } : {}), limit_wait: { id, host, since, resets_at } });
   }
   if (clone && clone.state === "cloning") {
     // A clone the Inbox no longer runs (it was restarted meanwhile): failed, with Try again.
@@ -291,7 +291,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
-    if (e.turnErrorAt != null && (!e.turnWaiting || e.turnErrorLine)) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorLine ? { cause: e.turnErrorLine } : {}), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? { usage_limit: e.turnErrorLimit } : {}) });
+    if (e.turnErrorAt != null && (!e.turnWaiting || e.turnErrorLine)) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorLine ? { cause: e.turnErrorLine } : {}), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? { usage_limit: e.turnErrorLimit, ...(e.launch.boat ? { usage_limit_boat: true as const } : {}) } : {}) });
     return e.turnWaiting && inGrace ? starting() : null;
   }
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;

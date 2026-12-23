@@ -1476,8 +1476,7 @@ export function createInboxLaunch(options: {
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       turnErrorNoRetry: memo.turnError?.item === null,
       turnErrorLine: memo.turnError?.line ?? null,
-      // On boat it runs on that machine's own login, whose resets are not this computer's.
-      turnErrorLimit: memo.turnError?.limit === true && !launch.boat && (launch.agent === "codex" || launch.agent === "claude-code") ? launch.agent : null,
+      turnErrorLimit: memo.turnError?.limit === true && (launch.agent === "claude-code" || (launch.agent === "codex" && !launch.boat)) ? launch.agent : null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: memo.stoppedByCoordinator && launch.stopped_by_command ? INBOX_STOPPED_BY_COMMAND : inRex ? null : (host.stoppedNote?.(launch) ?? null),
       heldAfterBoot: !inRex && memo.rexCheck?.held === "may_run",
@@ -1598,6 +1597,8 @@ export function createInboxLaunch(options: {
     if (pause?.phase !== "waiting") delete memo.limitGap;
     if (pause?.phase === "waiting") {
       if (personPending(session).some(m => supersedesWait(root, m))) return;
+      // On boat it waits with no process: its machine sleeps, and the next one starts it (`maybeRespawn`).
+      if (!live && launch.boat) return;
       if (!live && memo.seenLive) {
         const at = now();
         const gap = memo.limitGap ?? { last: at, awake: 0 };
@@ -1608,7 +1609,8 @@ export function createInboxLaunch(options: {
         return;
       }
       if (live && memo.limitGap) delete memo.limitGap;
-      if (live?.busy || (live?.tookAt != null && live.tookAt > Date.parse(pause.since))) {
+      // A turn of its own, at a background job's end, is not the one that waits.
+      if ((live?.busy && !launch.boat) || (live?.tookAt != null && live.tookAt > Date.parse(pause.since))) {
         limits.cancel(root);
         memo.turnError = null;
         return;
@@ -1619,6 +1621,7 @@ export function createInboxLaunch(options: {
     let found = !live || live.busy === true ? null : readTurnError(host, root, session, live, memo);
     if (!live || live.busy === true) memo.turnErrorRead = null;
     if (found && found.key === memo.turnErrorTried) found = null;
+    if (pause?.phase === "waiting" && launch.boat && (!found || found.limit)) return void (memo.turnError = null);
     if (pause?.phase === "waiting" && live && !found && live.idleSince != null && live.idleSince > Date.parse(pause.since)) {
       limits.cancel(root);
       return;
@@ -1711,7 +1714,7 @@ export function createInboxLaunch(options: {
   });
   const limitCount = (host: string) => roots().filter(root => {
     const l = root.launch!;
-    return l.agent === host && !!l.limit_pause && l.limit_pause.phase === "waiting" && !l.deleted_at && !l.stopped_by_person_at && !l.stopped_by_coordinator_at;
+    return l.agent === host && !l.boat && !!l.limit_pause && l.limit_pause.phase === "waiting" && !l.deleted_at && !l.stopped_by_person_at && !l.stopped_by_coordinator_at;
   }).length;
   /** A reply's `deliver` under way, by launch id: a Stop or Delete stops it at its next step and waits for it. */
   const delivering = new Map<string, Set<{ controller: AbortController; done: Promise<unknown> }>>();
@@ -3205,7 +3208,7 @@ ${result.text}`);
     const pause = launch.limit_pause;
     if (pause && pause.phase !== "cancelled") {
       const live = liveOf(host, root, memoOf(launch));
-      if (live && !live.busy && pause.phase === "waiting" && !personPending(pause.session).some(m => supersedesWait(root, m))) limits.retry(root);
+      if ((live ? !live.busy : launch.boat) && pause.phase === "waiting" && !personPending(pause.session).some(m => supersedesWait(root, m))) limits.retry(root);
       return runOfRoot(store.message(root.id)!);
     }
     // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).

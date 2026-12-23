@@ -7531,6 +7531,10 @@
             }
           ]
         },
+        "boat": {
+          "type": "boolean",
+          "const": true
+        },
         "window": {
           "anyOf": [
             {
@@ -9317,6 +9321,10 @@
             "codex"
           ],
           "x-open": true
+        },
+        "usage_limit_boat": {
+          "type": "boolean",
+          "const": true
         },
         "no_retry": {
           "type": "boolean",

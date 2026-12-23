@@ -6,7 +6,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
 import { useWaitingAgents } from '../planRecovery';
-import { ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
+import { ThreadBoatLimit, ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
@@ -540,6 +540,8 @@ function AgentRunLine({
       </span>}
       {(paused || run.turn_error) && run.usage_limit === 'codex' ? (
         <ThreadLimitReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} tryAgain={paused || run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
+      ) : (paused || run.turn_error) && run.usage_limit_boat ? (
+        <ThreadBoatLimit returnTime={run.limit_wait?.resets_at} beside={actions} />
       ) : (paused || run.turn_error) && run.usage_limit === 'claude-code' ? (
         <ThreadClaudeReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} beside={actions} />
       ) : (
