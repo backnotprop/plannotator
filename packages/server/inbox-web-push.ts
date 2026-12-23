@@ -23,13 +23,15 @@ const LOOK_EVERY_MS = 60_000;
 /** A phone that is off this long hears nothing of it: the badge and the list say what waits. */
 const TTL_SECONDS = 24 * 60 * 60;
 const RETRY_AFTER_MS = [5_000, 60_000];
-const TOLD_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** After its question was last seen waiting: a linked computer away for less brings back nothing already told. */
+const TOLD_KEPT_MS = 30 * DAY_MS;
 
 interface Saved {
   v: 1;
   key: WebPushKey;
   phones: WebPushSubscription[];
-  /** Questions the phones were told of: when, and the thread. */
+  /** Questions the phones were told of: when each was last seen waiting (to the day), and its thread. */
   told: Record<string, { at: number; thread: string }>;
 }
 
@@ -119,18 +121,21 @@ export function createInboxWebPush(context: InboxWebPushContext) {
   const lookNow = async (): Promise<void> => {
     if (stopped || saved.phones.length === 0) return;
     const at = now();
-    const queue = await context.queue();
+    const listed = await context.queue();
     if (stopped) return;
+    const snoozed = context.snoozed();
+    // A sleeping linked computer's last list still holds what was snoozed there since.
+    const queue = listed.filter((item) => !snoozed.has(item.thread.id));
     const young = (message: string) => at - (came.get(message) ?? -Infinity) < graceMs;
     const messageOf = (question: string) => question.slice(0, question.indexOf("/"));
 
     let changed = false;
     // A snoozed thread's question is news again when the thread comes back.
-    const snoozed = context.snoozed();
     const waiting = new Set(queue.map((item) => item.id));
     for (const [id, told] of Object.entries(saved.told)) {
-      if (!snoozed.has(told.thread) && (waiting.has(id) || at - told.at < TOLD_KEPT_MS)) continue;
-      delete saved.told[id];
+      if (snoozed.has(told.thread) || (!waiting.has(id) && at - told.at >= TOLD_KEPT_MS)) delete saved.told[id];
+      else if (waiting.has(id) && at - told.at >= DAY_MS) told.at = at;
+      else continue;
       changed = true;
     }
 
@@ -194,7 +199,7 @@ export function createInboxWebPush(context: InboxWebPushContext) {
       if (saved.phones.some((held) => held.endpoint === phone.endpoint && held.keys.p256dh === phone.keys.p256dh && held.keys.auth === phone.keys.auth)) return;
       if (saved.phones.length === 0) {
         const at = now();
-        saved.told = Object.fromEntries((await context.queue()).map((item) => [item.id, { at, thread: item.thread.id }]));
+        for (const item of await context.queue()) saved.told[item.id] = { at, thread: item.thread.id };
       }
       saved.phones = [...saved.phones.filter((held) => held.endpoint !== phone.endpoint), phone];
       save();

@@ -13505,6 +13505,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       },
       // Each flip newer than this computer's is taken (inbox-capability-set.ts); a switch not saved stays until the next read.
       capabilitySetSaid: (value) => void capabilitySet.take(value).catch(() => {}),
+      recordCame: (record) => webPush?.observe(record),
       sentFrom: sentFromOf,
       timings: options.machineLinkTimings,
     });
@@ -13520,9 +13521,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
     store.subscribe((line) => {
       if (webPush!.phones() > 0 && (line.kind === "message" || line.kind === "question")) webPush!.observe(eventPayload(line));
-    });
-    machines.subscribe((frame) => {
-      if (frame.event === "machine" && frame.data.live) webPush!.observe(frame.data.record);
     });
     webPush.start();
     relay = createInboxRelay({

@@ -50,6 +50,8 @@ function world() {
     enabled: true,
     questions: [] as { id: string; thread: { id: string }; command_preview?: string }[],
     snoozed: new Set<string>(),
+    /** A sleeping linked computer's last list: what happened there since is not in it. */
+    stale: false,
     rows: new Map<string, Partial<InboxListRow>>(),
     answer: (_endpoint: string): number => 201,
   };
@@ -59,7 +61,7 @@ function world() {
     const push = createInboxWebPush({
       file,
       enabled: () => state.enabled,
-      queue: async () => state.questions.filter((q) => !state.snoozed.has(q.thread.id)),
+      queue: async () => state.questions.filter((q) => state.stale || !state.snoozed.has(q.thread.id)),
       snoozed: () => state.snoozed,
       rows: () => [...state.rows.values()] as InboxListRow[],
       held: () => new Set(),
@@ -189,6 +191,70 @@ test("a snoozed thread's question is told when the thread comes back", async () 
   await w.settle(push);
   await w.settle(push);
   expect(w.got.length).toBe(2);
+});
+
+test("snoozed on a linked computer that then sleeps: its last list still holds the question, and nothing rings until the snooze ends", async () => {
+  const w = world();
+  const push = w.start();
+  await push.add(w.phones[0]!.subscription);
+  w.ask(push, "msg_1");
+  await w.settle(push);
+  w.state.stale = true;
+  w.state.snoozed.add("msg_1");
+  for (let look = 0; look < 4; look++) await w.settle(push);
+  expect(w.got.length).toBe(1);
+  // Another question's push does not count it either.
+  w.ask(push, "msg_2");
+  await w.settle(push);
+  expect(w.got.slice(1).map((n) => [n.title, n.thread])).toEqual([["1 waiting on you", "msg_2"]]);
+  w.state.snoozed.clear();
+  for (let look = 0; look < 3; look++) await w.settle(push);
+  expect(w.got.length).toBe(3);
+});
+
+test("a list that loses a question told before and brings it back never rings twice: weeks later, after a restart, with a new phone", async () => {
+  const w = world();
+  const DAY = 24 * 60 * 60 * 1000;
+  let push = w.start();
+  await push.add(w.phones[0]!.subscription);
+  w.ask(push, "msg_1");
+  await w.settle(push);
+  expect(w.posts()).toBe(1);
+  const listed = w.state.questions;
+  const away = async () => {
+    w.state.questions = [];
+    await w.settle(push);
+  };
+  const back = async () => {
+    w.state.questions = listed;
+    await w.settle(push);
+    await w.settle(push);
+    expect(w.posts()).toBe(1);
+  };
+  await away();
+  await back();
+  // Told 40 days ago, waiting all along, then its computer unlinked or asleep for a while.
+  for (let day = 0; day < 40; day++) {
+    w.state.at += DAY;
+    await push.look();
+  }
+  push.stop();
+  push = w.start();
+  await away();
+  await back();
+  // The only phone goes and subscribes anew while that computer is away.
+  w.state.questions = [];
+  w.state.answer = () => 410;
+  w.row("msg_2");
+  push.observe(w.message("msg_2", "msg_2"));
+  await w.settle(push);
+  expect([push.phones(), w.posts()]).toEqual([0, 2]);
+  w.state.answer = () => 201;
+  await push.add(w.phones[1]!.subscription);
+  w.state.questions = listed;
+  await w.settle(push);
+  await w.settle(push);
+  expect(w.posts()).toBe(2);
 });
 
 test("a phone whose subscription is gone is forgotten, after a restart too; the other still hears", async () => {
