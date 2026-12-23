@@ -189,13 +189,17 @@ const bounce = (on: Page, going: boolean) =>
   on.evaluate((going) => {
     const w = window as unknown as { __bounce?: ReturnType<typeof setInterval> };
     const el = document.querySelector('.ib-listcol .ib-lbody') as HTMLElement;
-    let past = 60;
+    // The rows are that far down on the screen, as the browser draws them.
+    const at = (past: number) => {
+      for (const child of el.children) (child as HTMLElement).style.translate = past ? `0 ${past}px` : '';
+      if (past) Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => -past, set: () => {} });
+      else delete (el as { scrollTop?: number }).scrollTop;
+      el.dispatchEvent(new Event('scroll'));
+    };
     clearInterval(w.__bounce);
-    if (going) {
-      Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => -past, set: () => {} });
-      w.__bounce = setInterval(() => ((past = past === 60 ? 59 : 60), el.dispatchEvent(new Event('scroll'))), 30);
-    } else delete (el as { scrollTop?: number }).scrollTop;
-    el.dispatchEvent(new Event('scroll'));
+    let past = 60;
+    if (going) w.__bounce = setInterval(() => at((past = past === 60 ? 59 : 60)), 30);
+    at(going ? past : 0);
   }, going);
 
 test('the list is as tall in its first frame as it stays, and holds a few screens of rows', async () => {
@@ -673,7 +677,11 @@ test('news coming straight in above a reader moves no row they see', async () =>
   const turn = async (on: boolean) => {
     await page.goto('about:blank');
     await page.goto(`${world.url}/#settings/general`);
-    if ((await toggle.getAttribute('aria-checked')) !== String(on)) await toggle.click();
+    if ((await toggle.getAttribute('aria-checked')) !== String(on)) {
+      const saved = page.waitForResponse((res) => res.request().method() !== 'GET' && res.url().includes('/api/'));
+      await toggle.click();
+      expect((await saved).ok()).toBe(true);
+    }
     await expect(toggle).toHaveAttribute('aria-checked', String(on));
   };
   try {
