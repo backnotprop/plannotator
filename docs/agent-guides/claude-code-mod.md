@@ -1256,8 +1256,9 @@ that no hook answers fails with "no hook answered this call: add
 on("tool.run", ...)"). A refused call never reaches `tool.run`, so it opens
 nothing and Claude reads the refusal. If the guard refuses the start at
 `tool.run` too, another call it still holds shares this one's words (one
-refused or answered in this turn); Claude then reads `HELD_AT_RUN_TEXT` (what to
-do: the guard lets go at the person's next message), not the guard's advice to
+refused, or answered by a hook); Claude then reads `HELD_AT_RUN_TEXT` (what to
+do: the guard lets go when the person types in the session, an Inbox reply does
+not count, and allowing the Inbox tool ends it), not the guard's advice to
 serve at `tool.run`. The `tool.run` hook needs nothing from `tool.call` or
 `tool.check`: it answers every call of the mod's own tool that reaches it, and
 takes over a Bash command by the same rule as `tool.call`. It never answers
@@ -1292,7 +1293,7 @@ anywhere else:
   does not run.
 - The session's own rules allow the call (`$.tool.check`, which runs nothing
   and asks nobody): bypass mode, or a rule that covers
-  `mcp__plannotator__plannotator_inbox`. A call they would ask about is
+  `mcp__plannotator__plannotator_inbox`, which sessions the Inbox starts have. A call they would ask about is
   answered at `tool.call`, so there a review of a folder an Inbox call named
   still waits for the person's next prompt in the terminal.
 

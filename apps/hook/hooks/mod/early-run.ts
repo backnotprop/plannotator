@@ -71,11 +71,12 @@ export const RUN_EVENT = 'tool.run'
  * What Claude reads when the guard refuses the start at `tool.run`, where its
  * own advice ("serve an allowed call at tool.run") no longer applies. The
  * call was allowed and the guard forgot it there, so another call it still
- * holds shares this one's words. That is a call refused in this turn, or one
- * a hook answered, and the guard keeps it until the person's next message.
+ * holds shares this one's words. That is a call refused, or one a hook
+ * answered, and the guard keeps it until the person types in this session (an
+ * Inbox reply is not that).
  */
 export const HELD_AT_RUN_TEXT =
-  'Plannotator could not start: Claude Code\'s guard is still holding an earlier call with the same words (one refused or answered in this turn), so it refused this start. It lets go at the person\'s next message: ask them to send one, then call again.'
+  'Plannotator could not start: Claude Code\'s guard is still holding an earlier call with the same words (one refused, or one a plugin answered, such as a plannotator_inbox call that named this folder), so it refused this start. It lets go only when the person types a message in this session\'s own chat; a reply in the Plannotator Inbox does not count. Tell them, where they are talking to you: type any message in this session, and the review opens. If this follows plannotator_inbox calls, allowing the plannotator_inbox tool in /permissions stops it from happening again. Call again after they typed, not before.'
 
 /** The answer at `tool.run`: the guard's refusal there reads as HELD_AT_RUN_TEXT, anything else as it was. */
 export function answerAtRun<A extends object>(answer: A | { deny: string }): A | { deny: string } {
