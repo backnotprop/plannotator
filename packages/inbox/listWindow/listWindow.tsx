@@ -75,7 +75,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   let reader: Reader | null = null;
   let change: Change | null = null;
   /** Writing the scroll position is safe at rest only. */
-  let phase: 'rest' | 'moving' | { finger: Element } = 'rest';
+  let phase: 'rest' | 'finger' | 'moving' = 'rest';
   let owed = 0;
   /** The next change keeps the rows in view in place at the very top too. */
   let keepsRows = false;
@@ -172,7 +172,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   const hear = (root: HTMLElement) => {
     if (change?.covered || !scrolled(root)) return;
     change = null;
-    if (typeof phase === 'string') glide();
+    if (phase !== 'finger') glide();
     // The top was reached with rows gone above it: the space still held for them goes as it comes into view.
     if (owed < 0 && root.scrollTop + owed < 0) {
       owed = -Math.max(0, root.scrollTop);
@@ -295,8 +295,6 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     if (change?.at) hear(root);
     // A change still waiting for its rows' final shape takes the next one in, and what it holds stays.
     const one = (change ??= begin('change'));
-    // The row under the finger left the page: the end of that touch may never be said.
-    if (typeof phase === 'object' && !phase.finger.isConnected) glide();
     if (now.open) lastOpen = now.open;
     const { reshaped, learnt } = measure(root, one);
     one.fresh ||= learnt;
@@ -461,14 +459,14 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         if (root.clientHeight) drawNow(root, 'scroll', LEAST);
         if (wants(root)) soon();
       };
-      // Heard on the row itself: one that leaves the page still gets the end of its touch, the list does not.
+      // Heard on the touched element: once its row has left the page, the end of the touch reaches only it.
       const lift = (e: Event) => {
         if ((e as TouchEvent).touches?.length) return;
         for (const type of ['touchend', 'touchcancel']) e.currentTarget!.removeEventListener(type, lift);
         glide();
       };
       const touch = (e: Event) => {
-        phase = { finger: e.target as Element };
+        phase = 'finger';
         clearTimeout(idle);
         for (const type of ['touchend', 'touchcancel']) e.target!.addEventListener(type, lift, { passive: true });
       };

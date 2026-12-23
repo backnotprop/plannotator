@@ -463,13 +463,28 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
         document.dispatchEvent(new Event('visibilitychange'));
       });
     });
-    // The row under the finger leaves too: the browser says the touch's end to a row no longer in the page, or to nobody.
+    // The row under a finger that rests leaves too: nothing moves until that touch ends, which only the removed row hears.
     await on.evaluate(() => void (document.querySelector('.ib-lbody')!.scrollTop = 6_000));
     await rest(on);
     const { id, above } = await around(on);
+    const next = await on.evaluate((id) => {
+      const rows = [...document.querySelectorAll('.ib-lbody .ib-group [data-item]')];
+      return rows[rows.findIndex((row) => row.getAttribute('data-item') === id) + 1]!.getAttribute('data-item')!;
+    }, id);
+    const scrolled = () => on.evaluate(() => document.querySelector('.ib-lbody')!.scrollTop);
     await finger(on, 'touchstart');
     await leave(on, [...above, id]);
     await rest(on);
+    expect(await on.evaluate(() => (window as unknown as { __touched: Element }).__touched.isConnected)).toBe(false);
+    const [y, at] = [await topIn(on, next), await scrolled()];
+    expect(at).toBe(6_000);
+    await leave(on, (await around(on)).above);
+    await rest(on);
+    expect(await scrolled()).toBe(at);
+    expect(Math.abs((await topIn(on, next)) - y)).toBeLessThanOrEqual(HELD_PX);
+    await finger(on, 'touchend');
+    await rest(on);
+    expect(Math.abs((await topIn(on, next)) - y)).toBeLessThanOrEqual(HELD_PX);
     expect(await firstTop(on)).toBeCloseTo(top, 0);
     expect(errors).toEqual([]);
   } finally {
