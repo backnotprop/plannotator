@@ -8,7 +8,7 @@ import { applyListRecord } from '../../packages/inbox/data/apply/list';
 import { applyStreamRecord } from '../../packages/inbox/data/apply/stream';
 import { createInboxQueryClient } from '../../packages/inbox/data/client';
 import { inboxKeys } from '../../packages/inbox/data/keys';
-import { sameThreadFiles } from '../../packages/inbox/data/queries/files';
+import { sameThreadFiles, sendsFileOf } from '../../packages/inbox/data/queries/files';
 import { heldThread, isThreadStale, putThread } from '../../packages/inbox/data/queries/thread';
 import { startInboxServer, type InboxServer } from '../../packages/server/inbox';
 import { comparableFiles, heldDrift, listDrift, threadDrift } from './inbox-held-drift';
@@ -119,6 +119,7 @@ export class WindowCopy {
     }
     const outcome = applyStreamRecord(this.client, event);
     this.count(`${event.kind}:${outcome.kind}`);
+    if (this.open && sendsFileOf(this.files, event)) this.filesDue = true;
     if (this.open && outcome.threadId === this.open && outcome.kind !== 'any' && outcome.files) this.filesDue = true;
     if (this.list) {
       const next = applyListRecord(this.list, event);
