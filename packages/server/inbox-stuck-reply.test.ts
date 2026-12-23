@@ -275,7 +275,11 @@ describe("a reply its session's wake took and never delivered", () => {
 
   test("a conversation that goes on under a new id never sends a reply that never ran by itself: Try again, or a newer reply, does, once", async () => {
     const w = world();
-    const goesOnAs = async (session: string, before: string) => (await w.live.pollStarted(session, "claude-code", { continues: [before], handed_over: [before] }))();
+    // Every session before it is gone by then.
+    const goesOnAs = async (session: string, before: string) => {
+      w.later(10 * 60_000);
+      (await w.live.pollStarted(session, "claude-code", { continues: [before] }))();
+    };
     const handed = (session: string) => w.live.pendingOf(session).map((item) => item.message.id);
     const pressed = async (id: string) => {
       const path = `/api/inbox/messages/${id}/send-now`;
@@ -303,11 +307,21 @@ describe("a reply its session's wake took and never delivered", () => {
     expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toEqual([first.id]);
     const newer = w.store.sendReply(asked.id, { words: "Any news?", idempotency_key: "r2" }).reply!;
     expect(handed("ses-3")).toEqual([first.id, newer.id]);
-    expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toEqual([first.id]);
     // Both taken: still handed to the session that has them, which settles them.
     for (const id of [first.id, newer.id]) w.modClaim(id, "ses-3", { by: "i", alive: String(Date.now()) });
     expect(handed("ses-3")).toEqual([first.id, newer.id]);
     expect((await w.asker(asked.thread_id, "ses-cc")).no_turn).toBeUndefined();
+  });
+
+  test("the old session polls again after its reply was lost under the new id: not sent there by itself either", async () => {
+    const w = world();
+    const reply = w.sendTo(CC, "back");
+    (await w.live.pollStarted("ses-2", "claude-code", { continues: ["ses-cc"] }))();
+    w.modClaim(reply.id, "ses-2", { by: "i", no_turn: `${Date.now()} 0` });
+    w.later(10 * 60_000);
+    await w.poll("ses-cc", "claude-code", Date.now());
+    expect(w.live.pendingOf("ses-cc")).toEqual([]);
+    expect(w.live.noTurn("ses-cc", reply.id)).toBe(true);
   });
 
   test("a later reply that went does not hide the one before it that never ran: the row says Not delivered", async () => {
