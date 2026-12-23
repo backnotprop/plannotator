@@ -41,9 +41,10 @@ export function CloudSetup({ agent, setup, busy, onRetry, onDone }: { agent: Inb
       ) : (
         <>
           <p className="ib-cl-step-t">Add these to {agent.name}’s routine</p>
-          <p className="ib-cl-p">In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Then Save changes.</p>
+          <p className="ib-cl-p">In the routine: Edit → Cloud environment (or Advanced settings → General) → point at the environment → its settings icon. Then Save changes.</p>
           <CopyBox text={setup.variable} data="variable" label="Environment variables · shown only now" />
           <CopyBox text={setup.domains} data="domains" label="Network access: Limited. Allowed domains" />
+          <CopyBox text={setup.script} data="script" label="Setup script" />
           <CopyBox text={setup.instructions} data="instructions" label="Add to the routine’s instructions" />
         </>
       )}
