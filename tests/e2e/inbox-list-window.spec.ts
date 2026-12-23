@@ -7,6 +7,7 @@
  *  - a view thrown to the middle, or walked down, shows rows in every frame, never a blank;
  *  - a thread link to a row far down draws that row in the first frame, the open row in place;
  *  - End goes to the very last row; Select all picks every row;
+ *  - each row says its place and the total, and the focused row, scrolled away, keeps the focus and the arrows go on from it;
  *  - Filter by typing, closed, puts the list back where it was;
  *  - at rest nothing in the list changes, frame after frame;
  *  - news coming straight in above a reader moves no row they see;
@@ -87,7 +88,7 @@ test.beforeAll(async ({ browser }) => {
     w.__frames = [];
     const look = () => {
       const body = document.querySelector('.ib-listcol .ib-lbody');
-      const rows = body ? body.querySelectorAll('.ib-group > [data-row]').length : 0;
+      const rows = body ? body.querySelectorAll('.ib-group [data-row]').length : 0;
       if (body && rows > 0) {
         const view = body.getBoundingClientRect();
         const link = /^#thread=(msg_[\w]+)/.exec(location.hash)?.[1];
@@ -95,7 +96,7 @@ test.beforeAll(async ({ browser }) => {
           const box = gap.getBoundingClientRect();
           return Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top) > 1;
         });
-        w.__frames.push({ rows, height: body.scrollHeight, open: !!link && !!body.querySelector(`.ib-group > [data-row="${link}"]`), top: body.scrollTop, blank });
+        w.__frames.push({ rows, height: body.scrollHeight, open: !!link && !!body.querySelector(`.ib-group [data-row="${link}"]`), top: body.scrollTop, blank });
       }
       if (w.__frames.length > 900) w.__frames.shift();
       requestAnimationFrame(look);
@@ -121,7 +122,7 @@ const rested = () => page.waitForTimeout(400);
 async function open(hash = '') {
   await page.goto('about:blank');
   await page.goto(world.url + '/' + hash);
-  await expect(body().locator('.ib-group > [data-row]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(body().locator('.ib-group [data-row]').first()).toBeVisible({ timeout: 30_000 });
 }
 
 test('the list is as tall in its first frame as it stays, and holds a few screens of rows', async () => {
@@ -164,16 +165,52 @@ test('a thread link to a row far down draws that row in the first frame', async 
 
 test('End goes to the very last row; Select all picks every row', async () => {
   await open();
-  const firstRow = body().locator('.ib-group > [data-row] [data-thread-id]').first();
+  const firstRow = body().locator('.ib-group [data-row] [data-thread-id]').first();
   await firstRow.focus();
   await page.keyboard.press('End');
-  const lastId = await body().evaluate((el) => [...el.querySelectorAll('.ib-group > [data-row]')].pop()!.getAttribute('data-row'));
+  const lastId = await body().evaluate((el) => [...el.querySelectorAll('.ib-group [data-row]')].pop()!.getAttribute('data-row'));
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-thread-id') ?? null), { timeout: 15_000 }).toBe(lastId);
   await expect(body().locator(`[data-row="${lastId}"]`)).toBeInViewport();
   await open();
   await firstRow.click({ modifiers: ['ControlOrMeta'] });
   await page.locator('[data-pick-bar] [aria-label="Select all"]').click();
   await expect(page.locator('[data-pick-bar] [data-pick-count]')).toHaveAttribute('data-pick-count', String(WAITING + NEW));
+});
+
+test('a screen reader hears each row\'s place in the whole list, and the focused row keeps the focus once it is out of view', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  const said = await body().evaluate((el) => ({
+    alone: [...el.querySelectorAll('[data-row]')].filter((row) => row.parentElement!.getAttribute('role') !== 'listitem' || row.parentElement!.parentElement!.getAttribute('role') !== 'list').length,
+    other: [...el.querySelectorAll('[role="list"] > *')].filter((item) => item.getAttribute('role') !== 'listitem' && item.getAttribute('aria-hidden') !== 'true').length,
+    rows: [...el.querySelectorAll('[role="listitem"]')].map((item) => ({ id: item.querySelector('[data-row]')!.getAttribute('data-row')!, at: Number(item.getAttribute('aria-posinset')), of: Number(item.getAttribute('aria-setsize')) })),
+  }));
+  expect(said.alone).toBe(0);
+  expect(said.other).toBe(0);
+  expect(said.rows.length).toBeGreaterThan(20);
+  expect([...new Set(said.rows.map((row) => row.of))]).toEqual([WAITING + NEW]);
+  const places = said.rows.map((row) => row.at);
+  expect(places).toEqual([...new Set(places)].sort((a, b) => a - b));
+  expect(places[places.length - 1]).toBe(WAITING + NEW);
+  for (const row of said.rows.filter((r) => world.waiting.includes(r.id))) expect(row.at).toBe(world.waiting.indexOf(row.id) + 1);
+
+  const focused = () => page.evaluate(() => document.activeElement?.closest('[data-row]')?.getAttribute('data-row') ?? null);
+  const middle = await body().evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('[data-row]')!;
+    row.querySelector<HTMLElement>('[data-thread-id]')!.focus({ preventScroll: true });
+    return row.getAttribute('data-row')!;
+  });
+  expect(await focused()).toBe(middle);
+  await body().evaluate((el) => void (el.scrollTop = 0));
+  await rested();
+  expect(await focused()).toBe(middle);
+  await page.keyboard.press('ArrowDown');
+  await rested();
+  const next = world.waiting[world.waiting.indexOf(middle) + 1]!;
+  expect(await focused()).toBe(next);
+  await expect(body().locator(`[data-row="${next}"]`)).toBeInViewport();
 });
 
 test('Filter by typing, closed, puts the list back where it was', async () => {
@@ -183,7 +220,7 @@ test('Filter by typing, closed, puts the list back where it was', async () => {
   const place = () =>
     body().evaluate((el) => {
       const box = el.getBoundingClientRect();
-      const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('.ib-group > [data-row]')!;
+      const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)!.closest('.ib-group [data-row]')!;
       return { id: row.getAttribute('data-row'), top: Math.round(row.getBoundingClientRect().top) };
     });
   const before = await place();
@@ -235,7 +272,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
   const reading = () =>
     body().evaluate((el) => {
       const box = el.getBoundingClientRect();
-      const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)?.closest('.ib-group > [data-row]');
+      const row = document.elementFromPoint(box.left + 80, box.top + box.height / 2)?.closest('.ib-group [data-row]');
       return row ? { id: row.getAttribute('data-row')!, top: row.getBoundingClientRect().top - box.top } : null;
     });
   const topOf = (id: string) => body().evaluate((el, id) => (el.querySelector(`[data-row="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top, id);
@@ -308,7 +345,7 @@ test('news coming straight in above a reader moves no row they see', async () =>
     const read = () =>
       body().evaluate((el) => {
         const view = el.getBoundingClientRect();
-        const inView = [...el.querySelectorAll('.ib-group > [data-row]')].map((row) => ({ id: row.getAttribute('data-row'), box: row.getBoundingClientRect() })).filter(({ box }) => box.bottom > view.top && box.top < view.bottom);
+        const inView = [...el.querySelectorAll('.ib-group [data-row]')].map((row) => ({ id: row.getAttribute('data-row'), box: row.getBoundingClientRect() })).filter(({ box }) => box.bottom > view.top && box.top < view.bottom);
         return { rows: inView.map(({ id, box }) => [id, Math.round(box.top)]), height: el.scrollHeight };
       });
     const before = await read();

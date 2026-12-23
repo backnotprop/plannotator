@@ -38,6 +38,7 @@ interface ListGroup {
   kinds: readonly string[];
   range: Range;
   set(range: Range): void;
+  /** The element of its rows. */
   readonly mark: HTMLElement | null;
 }
 interface Placed { group: ListGroup; tops: Float64Array; top: number }
@@ -45,7 +46,7 @@ interface Note { rows: { id: string; y: number }[]; S: number; view: number; atT
 /** `look`: what else can move or resize rows (their shape, the bar's lines). */
 export interface WindowNow { look: string; /** Every row of every open group. */ total: number; open: string | null; beside: boolean; scope: string; epoch: string; firsts: ReadonlySet<string> }
 
-const idOfEl = (el: Element) => el.getAttribute('data-row') ?? el.getAttribute('data-thread-id');
+const idOfEl = (el: Element) => el.getAttribute('data-item');
 
 function makeWindow(body: RefObject<HTMLElement | null>) {
   const groups = new Map<string, ListGroup>();
@@ -117,12 +118,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   /** Each group's rows' top in the scrolled content, read from the page after its blanks are set; what is owed is above the view, so it is added back. */
   const place = (root: HTMLElement, tops: Map<ListGroup, Float64Array>): Placed[] => {
     const origin = root.getBoundingClientRect().top - root.scrollTop;
-    return ordered().map((group) => {
-      const el = group.mark!.parentElement!;
-      let top = el.getBoundingClientRect().top - origin;
-      for (let sib = group.mark!.previousElementSibling; sib; sib = sib.previousElementSibling) top += sib.getBoundingClientRect().height;
-      return { group, tops: tops.get(group)!, top };
-    });
+    return ordered().map((group) => ({ group, tops: tops.get(group)!, top: group.mark!.getBoundingClientRect().top - origin }));
   };
   const S = (root: HTMLElement) => root.scrollTop + owed;
   const at = (tops: Float64Array, y: number) => {
@@ -161,7 +157,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   const blanks = (root: HTMLElement, tops: Map<ListGroup, Float64Array>) => {
     for (const group of ordered()) {
       const t = tops.get(group)!;
-      for (const el of group.mark!.parentElement!.querySelectorAll<HTMLElement>(':scope > [data-gap]')) {
+      for (const el of group.mark!.querySelectorAll<HTMLElement>(':scope > [data-gap]')) {
         const [from, to] = el.dataset.gap!.split(',').map(Number) as [number, number];
         const height = `${t[to]! - t[from]!}px`;
         if (el.style.height !== height) el.style.height = height;
@@ -197,7 +193,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       lastScroll = -Infinity;
     }
     // The rows can take their other shape a commit after the thread opens (narrower.ts), still before the paint.
-    const drawnShape = /ib-(row|nrow|mrow)\b/.exec(ordered()[0]?.mark?.parentElement?.querySelector('[data-thread-id]')?.className ?? '')?.[1] ?? shape;
+    const drawnShape = /ib-(row|nrow|mrow)\b/.exec(ordered()[0]?.mark?.querySelector('[data-thread-id]')?.className ?? '')?.[1] ?? shape;
     const reshaped = shape !== '' && drawnShape !== shape;
     shape = drawnShape;
     if (now.open) lastOpen = now.open;
@@ -210,7 +206,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const drawn = new Set<Element>();
     for (const group of ordered()) {
       const index = indexOf(group.ids);
-      for (let el = group.mark!.nextElementSibling; el; el = el.nextElementSibling) {
+      for (const el of group.mark!.children) {
         const id = idOfEl(el);
         if (!id) continue;
         drawn.add(el);
@@ -462,7 +458,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       };
       const wheel = () => void (stayEnd = false);
       const onFocus = (e: Event) => {
-        const row = (e.target as Element).closest('[data-row], [data-thread-id]');
+        const row = (e.target as Element).closest('[data-item]');
         const id = row && idOfEl(row);
         if (!id || id === focused) return;
         focused = id;
@@ -507,7 +503,7 @@ const windows = new WeakMap<object, ListWindow>();
 /** The window of the list whose scroller is `body`; undefined where every row is always drawn. */
 export const listWindowOf = (body: ParentNode | null | undefined): ListWindow | undefined => (body ? windows.get(body) : undefined);
 
-function Rows({ win, name, items, idOf, draw }: { win: ListWindow; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode }) {
+function Rows({ win, name, label, items, idOf, draw }: { win: ListWindow; name: string; label?: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const ids = useMemo(() => items.map(idOf), [items]);
   const rowKinds = useMemo(() => items.map(kindOf), [items]);
@@ -557,8 +553,13 @@ function Rows({ win, name, items, idOf, draw }: { win: ListWindow; name: string;
   kept.draw = draw;
   kept.rows = new Map();
 
-  const out: ReactNode[] = [<i key={'\u0000mark'} hidden ref={mark.set} />];
-  if (win.now.total <= DRAW_ALL) return <>{out}{items.map(draw)}</>;
+  const out: ReactNode[] = [];
+  const put = (i: number, row: ReactNode) => out.push(<div key={ids[i]} role="listitem" aria-posinset={i + 1} aria-setsize={ids.length} data-item={ids[i]}>{row}</div>);
+  const list = () => <div role="list" aria-label={label} ref={mark.set}>{out}</div>;
+  if (win.now.total <= DRAW_ALL) {
+    items.forEach((item, i) => put(i, draw(item)));
+    return list();
+  }
   const want = new Set<number>([0, ids.length - 1, ...firstOfKind]);
   for (let i = Math.max(0, range.start); i < Math.min(ids.length, range.end); i++) want.add(i);
   const { open, firsts } = win.now;
@@ -573,13 +574,13 @@ function Rows({ win, name, items, idOf, draw }: { win: ListWindow; name: string;
   let next = 0;
   for (const i of [...want].sort((a, b) => a - b)) {
     if (i > next) out.push(<div key={`\u0000gap${out.length}`} data-gap={`${next},${i}`} style={{ height: tops[i]! - tops[next]! }} className="ib-gap" aria-hidden="true" />);
-    out.push(rowOf(items[i]));
+    put(i, rowOf(items[i]));
     next = i + 1;
   }
-  return <>{out}</>;
+  return list();
 }
 
-type DrawRows = <T>(key: string, items: readonly T[], idOf: (item: T) => string, draw: (item: T) => ReactNode) => ReactNode;
+type DrawRows = <T>(key: string, items: readonly T[], idOf: (item: T) => string, draw: (item: T) => ReactNode, label?: string) => ReactNode;
 /** The list's window, for the parts that draw rows of their own (Agents, Archived). Without one every row is drawn. */
 export const ListWindowContext = createContext<DrawRows>((_key, items, _idOf, draw) => items.map(draw));
 
@@ -602,8 +603,8 @@ export function useListWindow(body: RefObject<HTMLElement | null>, next: Omit<Wi
     if (!root) return;
     return win.attach(root);
   }, [body, win]);
-  const [rows] = useState((): DrawRows => (key, items, idOf, draw) => (
-    <Rows key={key} win={win} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} />
+  const [rows] = useState((): DrawRows => (key, items, idOf, draw, label) => (
+    <Rows key={key} win={win} name={key} label={label} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} />
   ));
   return {
     /** Said while the list renders, before its groups do. */

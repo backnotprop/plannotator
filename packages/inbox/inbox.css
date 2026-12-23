@@ -1174,10 +1174,10 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* A row that left the rows on screen when the list settled (settle.ts): a copy drawn where it was, fading
    out under the rows sliding past it (they are opaque and sit above it while they move). */
 .ib-lbody .ib-settle-ghost { position: absolute; margin: 0; z-index: 0; pointer-events: none; background: var(--card); }
-.ib-lbody > .ib-group > .ib-rw { background: var(--card); }
+.ib-lbody > .ib-group .ib-rw { background: var(--card); }
 /* Each row is painted alone: without this, a row put in at one end paints every row again. What a row draws stays in its
    box, or within 48px of it (the hover action's shadow); its tooltips are portaled. */
-.ib-lbody > .ib-group > .ib-rw, .ib-lbody > .ib-group > .ib-mrow { contain: layout style paint; overflow-clip-margin: 48px; }
+.ib-lbody > .ib-group .ib-rw, .ib-lbody > .ib-group .ib-mrow { contain: layout style paint; overflow-clip-margin: 48px; }
 /* A mouse (the owner, 2026-12-18): only the air above and below a row's words gives way, wide rows 50 to
    44 px, rows beside a thread 4 px. Touch, the phone and Roomy keep theirs. */
 @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
@@ -4134,9 +4134,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    script) over one action layer the script puts under it: Quiet (or Mark unread) on the left, Archive on the right.
    A vertical drag stays the browser's (pan-y; a pinch still zooms). The layer is hidden until a swipe shows a side
    (`data-side`), so its buttons are out of reach and out of the accessibility tree until then. */
-.ib-lbody > .ib-group > :is(.ib-mrow, .ib-rw) { touch-action: pan-y pinch-zoom; }
+.ib-lbody > .ib-group :is(.ib-mrow, .ib-rw) { touch-action: pan-y pinch-zoom; }
 /* Opaque at once (a button's colour transition would let the layer show through the row as it starts to move). */
-.ib-lbody > .ib-group > .ib-mrow[data-swipe] { background: var(--card); transition: none; }
+.ib-lbody > .ib-group .ib-mrow[data-swipe] { background: var(--card); transition: none; }
 .ib-swl { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .ib-swl[data-side] { visibility: visible; }
 .ib-swa { position: absolute; inset: 0; display: flex; align-items: stretch; padding: 0; border: 0; font: inherit; visibility: hidden; pointer-events: auto; -webkit-tap-highlight-color: transparent; }
@@ -10256,8 +10256,8 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 /* Dividers (.ib-lk-div): a hairline in the theme's border colour between two rows, inset to the row's text on both
    sides. A separator, never a row's outline: it is the next row's background image at its top edge, under the hover
    and selection pill (3 px inside the row), so it moves nothing and the pill never touches it. */
-.ib-lk-div .ib-rw + .ib-rw > :is(.ib-nrow, .ib-row), .ib-lk-div :is(.ib-mrow + .ib-mrow, .ib-mrow + [hidden] + .ib-mrow) { background-image: linear-gradient(var(--border), var(--border)); background-repeat: no-repeat; background-position: center top; background-size: calc(100% - 24px) 1px; }
-.ib-lk-div :is(.ib-mrow + .ib-mrow, .ib-mrow + [hidden] + .ib-mrow) { background-size: calc(100% - 32px) 1px; }
+.ib-lk-div :is(.ib-rw + .ib-rw, [data-item] + [data-item] > .ib-rw) > :is(.ib-nrow, .ib-row), .ib-lk-div :is(.ib-mrow + .ib-mrow, .ib-mrow + [hidden] + .ib-mrow, [data-item] + [data-item] > .ib-mrow) { background-image: linear-gradient(var(--border), var(--border)); background-repeat: no-repeat; background-position: center top; background-size: calc(100% - 24px) 1px; }
+.ib-lk-div :is(.ib-mrow + .ib-mrow, .ib-mrow + [hidden] + .ib-mrow, [data-item] + [data-item] > .ib-mrow) { background-size: calc(100% - 32px) 1px; }
 /* Show → Status mark (RowStatus.tsx): one 16 px mark in place of the open counts. Waiting on you in the warning hue,
    done in the success hue, each mixed a little toward the text so a pale theme hue still reads on the page. */
 .ib-stm { display: inline-flex; align-items: center; flex: none; line-height: 0; }
