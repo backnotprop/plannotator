@@ -7,6 +7,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
+import { heldWords } from './api';
 import { annotationOf, imageCommentAnnotation } from './attachments';
 import { HeldLine, useHeldWrite } from './components/heldWrite';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
@@ -124,7 +125,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
           </span>
         )}
         {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
-          <div role="status" className={pill} data-held-line=""><HeldLine text="" machine={machine} /></div>
+          <div role="status" className={pill} data-held-line=""><HeldLine text={heldWords(machine)} machine={machine} /></div>
         )}
       </div>
     ),
