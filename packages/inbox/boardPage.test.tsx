@@ -491,7 +491,7 @@ const ONE_COMPUTER: [string, Partial<InboxCardWire>, object | null, string | nul
   ['could not be sent', { ...TAKEN, sent: null, column: 'todo', unsent: { why: null } } as never, { state: 'idle' }, 'Could not be sent'],
   ['no agent', { column: 'in_progress', agent: null, created_by: PERSON }, null, 'No agent'],
   ['asks, its agent gone', { ...TAKEN, column: 'in_review', you: 'Merge it' }, null, 'Needs you: Merge it'],
-  ['done, its agent gone', { ...TAKEN, column: 'done' }, null, null],
+  ['done, its agent gone', { ...TAKEN, column: 'done', moved_at: new Date().toISOString() }, null, null],
 ];
 for (const [name, over, agent, words] of ONE_COMPUTER) {
   test.skipIf(!hasDom)(`no computer linked: ${name}`, () => {
