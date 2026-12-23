@@ -125,7 +125,12 @@ test.afterAll(async () => {
 type Frame = { rows: number; height: number; open: boolean; top: number; blank: boolean };
 const frames = () => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames);
 const body = () => page.locator('.ib-listcol .ib-lbody');
-const rested = () => page.waitForTimeout(400);
+/** 400 ms, and a frame: WebKit gives none for up to 3 s now and then (main's list too), and hears no scroll until it does. */
+const rest = async (on: Page) => {
+  await on.waitForTimeout(400);
+  await on.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+};
+const rested = () => rest(page);
 /** Opens the Inbox fresh at `hash`, and waits for its first rows. */
 async function open(hash = '') {
   await page.goto('about:blank');
@@ -165,7 +170,8 @@ const topIn = (on: Page, id: string) => on.evaluate((id) => {
 const firstTop = (on: Page) => on.evaluate(async () => {
   const el = document.querySelector('.ib-listcol .ib-lbody')!;
   el.scrollTop = 0;
-  await new Promise((done) => setTimeout(done, 500));
+  await new Promise((done) => setTimeout(done, 400));
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   return el.querySelector('.ib-group [data-item]')!.getBoundingClientRect().top - el.getBoundingClientRect().top;
 });
 /** A finger's event on the middle row, sent by script: both engines, and on that row even once it left the page. */
@@ -424,20 +430,20 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
     const on = await phone.newPage();
     await on.goto(world.url + '/');
     await expect(on.locator('.ib-lbody .ib-group [data-item]').first()).toBeVisible({ timeout: 30_000 });
-    await on.waitForTimeout(400);
+    await rest(on);
     const errors: string[] = [];
     on.on('pageerror', (error) => errors.push(error.message));
     const top = await firstTop(on);
     const settled = async (hold: () => Promise<void>) => {
       await on.evaluate(() => void (document.querySelector('.ib-lbody')!.scrollTop = 6_000));
-      await on.waitForTimeout(500);
+      await rest(on);
       const { id, top: y, above } = await around(on);
       expect(above).toHaveLength(3);
       await finger(on, 'touchstart');
       await leave(on, above);
       expect(Math.abs((await topIn(on, id)) - y)).toBeLessThanOrEqual(HELD_PX);
       await hold();
-      await on.waitForTimeout(500);
+      await rest(on);
       expect(Math.abs((await topIn(on, id)) - y)).toBeLessThanOrEqual(HELD_PX);
       expect(await firstTop(on)).toBeCloseTo(top, 0);
     };
@@ -453,12 +459,12 @@ test('on a phone, threads leaving above a finger move no row and leave no hole a
     });
     // The row under the finger leaves too: its touch ends on a row no longer in the page.
     await on.evaluate(() => void (document.querySelector('.ib-lbody')!.scrollTop = 6_000));
-    await on.waitForTimeout(500);
+    await rest(on);
     const { id, above } = await around(on);
     await finger(on, 'touchstart');
     await leave(on, [...above, id]);
     await finger(on, 'touchend');
-    await on.waitForTimeout(500);
+    await rest(on);
     expect(await firstTop(on)).toBeCloseTo(top, 0);
     expect(errors).toEqual([]);
   } finally {
@@ -596,9 +602,11 @@ test('random steps: never a blank, never more than a few screens, and the row be
         const y = await topIn(page, opened);
         const inView = y >= 0 && y < 860;
         from = inView ? { id: opened, top: y } : null;
-        holds = inView;
         await page.keyboard.press('Escape');
         await expect(pane, at).toHaveCount(0);
+        await rested();
+        // One-line rows make the list shorter: at an end of it the row cannot stay.
+        holds = inView && (await body().evaluate((el) => el.scrollTop > 0 && el.scrollTop < el.scrollHeight - el.clientHeight - 1));
       } else await page.setViewportSize({ width: 1300 + Math.round(share * 600), height: 1000 });
       done[does] = (done[does] ?? 0) + 1;
       trail.push(does);
