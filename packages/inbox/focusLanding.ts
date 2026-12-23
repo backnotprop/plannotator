@@ -1,7 +1,7 @@
 import { focusLost } from './backFocus';
 import { actedSince, inputMark } from './lastInput';
 import { listBody } from './settle';
-import { bringRow, listRowOrder, saysListRows } from './listRows';
+import { bringRow, listRowOrder } from './listRows';
 
 /** A place focus may go: a selector, or a row of the list by its thread (null: its first row), asked of the list's order (listRows.ts). */
 export type FocusTarget = string | { row: string | null };
@@ -9,8 +9,7 @@ export type FocusTarget = string | { row: string | null };
 function rowTarget(id: string | null): HTMLElement | null {
   const body = listBody(document);
   if (!body) return null;
-  // Reviews' list says no order: all its rows are in the page.
-  const row = id ?? (saysListRows(body) ? listRowOrder(body)[0] : body.querySelector('[data-thread-id]')?.getAttribute('data-thread-id'));
+  const row = id ?? listRowOrder(body)[0];
   return row ? bringRow(body, row) : null;
 }
 

@@ -88,10 +88,26 @@ export function rowElement(body: ParentNode, threadId: string): HTMLElement | nu
 }
 
 type Body = ParentNode | null | undefined;
-const NOTHING: Read = { groups: [], order: [], groupOf: new Map() };
-const readOf = (body: Body): Read => (body ? stores.get(body)?.read() : null) ?? NOTHING;
 
-export const saysListRows = (body: Element): boolean => stores.has(body);
+/** A list that says no rows of its own (Reviews') has them all in the page. */
+function pageRows(body: ParentNode): Read {
+  const groupOf = new Map<string, ListRowsGroup>();
+  const groups = new Map<Element | null, ListRowsGroup & { ids: string[] }>();
+  for (const el of body.querySelectorAll('[data-thread-id]')) {
+    const id = el.getAttribute('data-thread-id')!;
+    if (groupOf.has(id)) continue;
+    const at = el.closest('[role="group"]');
+    const group = groups.get(at) ?? { at: String(groups.size), name: at?.getAttribute('aria-label') ?? null, head: null, ids: [] };
+    groups.set(at, group);
+    group.ids.push(id);
+    groupOf.set(id, group);
+  }
+  return { groups: [...groups.values()], order: [...groupOf.keys()], groupOf };
+}
+
+const NOTHING: Read = { groups: [], order: [], groupOf: new Map() };
+const readOf = (body: Body): Read => (body ? (stores.get(body)?.read() ?? pageRows(body)) : NOTHING);
+
 /** The ids of the list's rows, top to bottom, once each. */
 export const listRowOrder = (body: Body): readonly string[] => readOf(body).order;
 export const inList = (body: Body, id: string): boolean => readOf(body).groupOf.has(id);

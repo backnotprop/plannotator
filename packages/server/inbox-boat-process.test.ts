@@ -369,6 +369,33 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     expect(running(boat, machine)).toBe(0);
   }, 60_000);
 
+  test("an agent whose input file is gone is ended and lost, at once; a write it took before that is not refused", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const proc = join(boat.machines.get(machine)!.home, ".plannotator/proc");
+    const { h, on } = heard();
+    let gone = false;
+    // The answer to the first write is lost, and its input with it, before it is sent again.
+    const f: BoatFetch = async (url, init) => {
+      const res = await boat.fetch(url, init);
+      if (gone || init.method !== "POST" || !JSON.parse(String(init.body)).stdin) return res;
+      gone = true;
+      await until(() => h.out.includes("got one"));
+      rmSync(join(proc, p.ref.name, "in"));
+      throw new Error("connection lost");
+    };
+    const p = await startBoatProcess({ ...calls, fetch: f }, machine, { argv: ECHO }, on);
+    await until(() => h.out !== "");
+    await p.write("one\n");
+    expect(h.exit).toBeNull();
+    const from = Date.now();
+    await expect(p.write("two\n")).rejects.toThrow("has ended");
+    expect(Date.now() - from).toBeLessThan(5_000);
+    expect(h.exit).toEqual({ code: null, signal: null, lost: true });
+    expect(h.out).toBe("hello \ngot one\n");
+    await until(() => running(boat, machine) === 0);
+  });
+
   test("a stop is asked for until boat has it", async () => {
     const { boat, fleet, calls } = await world();
     const { h, on } = heard();

@@ -23,7 +23,7 @@ import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
 import { QuestionSeen, questionSeen, seenContext } from './QuestionSeen';
-import { Icon } from '../inbox-thread/icons';
+import { PlanIcon } from '../inbox-thread/planIcons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
@@ -407,7 +407,7 @@ export type QuestionStatusMark = 'open' | 'picked' | 'answered' | 'skipped';
 export const QuestionStatusIcon: React.FC<{ mark: QuestionStatusMark; label: string }> = ({ mark, label }) => (
   <HostTitle title={label}>
     <span className="annotation-exclude select-none relative inline-flex" data-pinpoint-ignore="" data-question-tag={mark === 'answered' ? 'ok' : mark === 'skipped' ? 'skip' : 'open'} data-question-mark={mark}>
-      {mark === 'skipped' ? <Icon name="forward" size={16} /> : <StepIcon status={mark === 'answered' ? 'done' : mark === 'picked' ? 'doing' : 'todo'} />}
+      {mark === 'skipped' ? <PlanIcon name="forward" size={16} /> : <StepIcon status={mark === 'answered' ? 'done' : mark === 'picked' ? 'doing' : 'todo'} />}
       <span className="sr-only">{label}</span>
     </span>
   </HostTitle>
@@ -1094,7 +1094,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       <span className="inline-flex" data-question-irreversible="">
         {ledger && question.stakes
           ? <span className="annotation-exclude inline-flex select-none items-center gap-1 whitespace-nowrap text-[12px] font-medium" data-pinpoint-ignore="">
-              <Icon name="lock" size={12} />Can&rsquo;t be undone
+              <PlanIcon name="lock" size={12} />Can&rsquo;t be undone
             </span>
           : <Tag tone="warn">Can&rsquo;t be undone</Tag>}
         {question.reversible.why && <span className="sr-only">: {question.reversible.why}</span>}

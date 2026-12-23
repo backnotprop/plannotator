@@ -41,6 +41,8 @@ boot() { boot=; read -r boot 2>/dev/null < /proc/sys/kernel/random/boot_id; born
  * nowhere: bash on Linux says there how a job ended, and the agent's errors are the agent's alone. There its `wait` also
  * returns for a job that is only paused, so it is over when it is gone. `CALL_OFF` knows a runner by its `mkfifo` line.
  *
+ * It holds `chan` open as its fd 4 to the end: there the agent's Inbox tools reach it, whatever becomes of its name.
+ *
  * No `$( )` here once the trap is set: bash 5.2 parses each one as it comes to it and runs a waiting trap from inside
  * that parse, where the trap's own text is a syntax error. The TERM is gone then, and the agent goes on (2026-12-23).
  */
@@ -53,11 +55,11 @@ trap '{ kill -TERM -- -$! || kill $!; kill $r $c; } 2>/dev/null; exit 143' TERM;
 cat < "$d/chan" >&2 3<&- 4>&- & c=$!
 set -m
 "$@" <&3 3<&- 2>&4 4>&- &
-p=$!; exec 3<&- 4>&- 2>/dev/null
+p=$!; exec 3<&- 2>/dev/null
 boot; { echo "$boot"; born $p; echo "$born"; born $$; echo "$born"; } > "$d/born"
 echo "$p $$" > "$d/pid.new"; mv "$d/pid.new" "$d/pid"
 while wait $p; code=$?; kill -0 $p 2>/dev/null; do sleep 0.2; done
-kill $r 2>/dev/null
+exec 4>&-; kill $r 2>/dev/null
 n=0; while kill -0 $c 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done; kill $c 2>/dev/null
 exit $code`;
 
@@ -111,9 +113,14 @@ done
 
 /**
  * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. boat says a
- * command started before it did anything, so the first write may be here before its folder is.
+ * command started before it did anything, so the first write may be here before its folder is. `in` is there before
+ * anything else of the runner's: without it beside them, it is gone, and nothing written would be read (exit 3).
  */
-const WRITE = `n=0; until [ -f "${DIR}/$1/in" ]; do [ $n -ge 100 ] && exit 1; sleep 0.1; n=$((n+1)); done
+const WRITE = `n=0; until [ -f "${DIR}/$1/in" ]; do
+  [ -e "${DIR}/$1/w.$2" ] && exit 0
+  for f in go pid born chan reader; do [ -e "${DIR}/$1/$f" ] && exit 3; done
+  [ $n -ge 100 ] && exit 1; sleep 0.1; n=$((n+1))
+done
 cd "${DIR}/$1" || exit 1
 cat > "t.$$"
 if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in; fi
@@ -145,7 +152,7 @@ export interface BoatProcessRef {
   stderr: number;
 }
 
-/** How it ended. `lost`: boat no longer has it (its machine stopped or was deleted). */
+/** How it ended. `lost`: boat no longer has it (its machine stopped or was deleted), or its input was gone and it was ended. */
 export interface BoatExit {
   code: number | null;
   signal: string | null;
@@ -259,8 +266,11 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   let failures = 0;
   const stderr = channelSplitter(on);
 
+  /** Its input is gone: it ends, and that is no end of its own. */
+  let cut = false;
   const finish = (exit: BoatExit) => {
     if (over) return;
+    if (cut) exit = { code: null, signal: null, lost: true };
     over = true;
     closeStream();
     drop(ENDED());
@@ -405,6 +415,14 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
       if (over) throw ENDED();
       try {
         const taken = await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(WRITE)} _ ${ref.name} ${name}`, stdin: text });
+        if (taken.exitCode === 3) {
+          cut = true;
+          await stop();
+          gone();
+          // Its host hears that it is lost before it hears that this did not go in, and sends it to the next one.
+          await Bun.sleep(0);
+          throw ENDED();
+        }
         if (taken.exitCode !== 0) throw new Error("boat: the agent's input could not be written.");
         hear();
         return;
@@ -413,6 +431,19 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         if (over) throw ENDED();
         // Nothing the same write sent again could change.
         if (!(error instanceof BoatLineError) && !(error instanceof BoatError && (error.status >= 500 || [401, 402, 403, 404, 408, 409, 429].includes(error.status)))) throw error;
+        await pause(error, tries);
+      }
+    }
+  };
+  const stop = async (): Promise<void> => {
+    asked++;
+    for (let tries = 0; !over; tries++) {
+      try {
+        await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`);
+        return hear();
+      } catch (error) {
+        // Asleep it is not woken to be ended: whoever wakes the machine ends it first (inbox-launch-boat.ts).
+        if (refused(error) && ((error as BoatError).status === 404 || (await machineIs()) !== "up")) return gone();
         await pause(error, tries);
       }
     }
@@ -446,19 +477,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
       await sending;
       if (!over) await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(END)} _ ${ref.name}` }).catch(() => {});
     },
-    async stop() {
-      asked++;
-      for (let tries = 0; !over; tries++) {
-        try {
-          await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`);
-          return hear();
-        } catch (error) {
-          // Asleep it is not woken to be ended: whoever wakes the machine ends it first (inbox-launch-boat.ts).
-          if (refused(error) && ((error as BoatError).status === 404 || (await machineIs()) !== "up")) return gone();
-          await pause(error, tries);
-        }
-      }
-    },
+    stop,
     up,
     detach() {
       over = true;
