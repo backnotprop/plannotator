@@ -183,7 +183,8 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
 }
 
 test('a picture the Inbox did not keep has no Comment tool', async ({ browser }) => {
-  const remote = 'https://pictures.example.invalid/checkout.png';
+  // The one outside place a window may load pictures from (WINDOW_CSP); this one is answered by the test.
+  const remote = 'https://plannotator.ai/assets/hosted/checkout.png';
   const sent = (await claude.send({ project_path: project, subject: 'From the web', thread: 'remote', body: `![Checkout](${remote})\n\n![Ours](checkout.png)` })) as { thread_id: string };
   const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
   const page = await context.newPage();
@@ -208,7 +209,7 @@ test('a phone: a tap pins the spot in the file viewer', async ({ browser }) => {
   await spot.tap();
   await expect(spot).toHaveAttribute('aria-pressed', 'true');
   await page.waitForTimeout(400);
-  const place = await at(viewer, 1260, 296);
+  const place = await at(viewer, 1330, 330);
   await page.touchscreen.tap(place.x, place.y);
   await expect(viewer.locator('[data-region-pending][data-region-pin]')).toBeVisible();
   await viewer.getByRole('textbox', { name: /^Comment on / }).first().fill('Show the fee before the total.');
