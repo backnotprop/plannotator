@@ -22,7 +22,7 @@ import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat } from "./inbox-launch-boat";
 import { boatFiles } from "./inbox-launch-boat-files";
-import { createLaunchBoatTools, NO_ANSWER, NO_CHANNEL, SCRIPT } from "./inbox-launch-boat-tools";
+import { createLaunchBoatTools, NO_ANSWER, SCRIPT } from "./inbox-launch-boat-tools";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { agentMessage } from "./inbox-mcp-read";
 import { createInboxSearchRoutes } from "./inbox-search";
@@ -626,7 +626,7 @@ test("a call that can't leave the machine: the agent hears so at once, and nothi
     if (instead) writeFileSync(chan, "");
     send({ jsonrpc: "2.0", id: "seven", method: "tools/call" });
     const { value } = await Promise.race([said.read(), Bun.sleep(5_000).then(() => ({ value: undefined }))]);
-    expect(value && JSON.parse(new TextDecoder().decode(value))).toEqual({ jsonrpc: "2.0", id: "seven", error: { code: -32001, message: NO_CHANNEL } });
+    expect(value && JSON.parse(new TextDecoder().decode(value))).toEqual({ jsonrpc: "2.0", id: "seven", error: { code: -32001, message: NO_ANSWER } });
     expect(existsSync(chan) && readFileSync(chan, "utf8")).toBe(instead ? "" : false);
   }
 }, 30_000);
