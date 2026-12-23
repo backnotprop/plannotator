@@ -158,6 +158,10 @@ export function BoardPage(props: BoardPageProps) {
   const homeProjects = props.homeProjects ?? props.projects;
   const offered = boardProjects(allCards, props.projects, project);
   const projectName = project ? (names.get(project) ?? null) : null;
+  // A card names its project while the Board spans projects and none is picked, the Project button's own rule
+  // (owner, 2026-11-05): on a row of its own above the title, with the marks and the age.
+  // A linked machine's card always names its project, with that machine (the quiet " · Mac-mini" of a list row).
+  const cardsShowProject = project === null && (offered.length > 1 || allCards.some((c) => farMachine(c) !== null));
   const across = props.tagsAcross ?? null;
   const initiatives = useMemo(() => boardTags(across, liveInitiatives(model?.initiatives)), [across, model?.initiatives]);
   const cards = cardsInInitiative(projectCards, initiative, initiatives, props.projects);
@@ -570,6 +574,7 @@ export function BoardPage(props: BoardPageProps) {
     rowOf: props.rowOf,
     markOf,
     projectOfCard: (card) => {
+      if (!cardsShowProject) return null;
       const name = names.get(card.project_id);
       return name ? { name, root: projectOf(card)?.root ?? '' } : null;
     },

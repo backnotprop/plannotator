@@ -212,11 +212,11 @@ export function CardPanel(props: CardPanelProps) {
               type="button"
               className="ib-btn ib-sm ib-crdp-open"
               data-card-open-thread={threadAt}
-              // Named by its words, "Open thread" (WCAG 2.5.3); what the person owes describes it.
+              aria-label="Open thread"
               aria-describedby={you ? `${headingId}-you` : undefined}
               onClick={() => props.onOpenThread(threadAt)}
             >
-              <span className="ib-crdp-open-l">Open thread</span>
+              <span className="ib-crdp-open-l">{phone ? 'Thread' : 'Open thread'}</span>
               <Icon name="arrowUpRight" size={14} />
             </button>
           </Tip>
@@ -240,16 +240,16 @@ export function CardPanel(props: CardPanelProps) {
             <span className="ib-crdp-wg" dir="auto">
               {!offers && cardHolder(card) && <span className="ib-tdot" aria-hidden="true" />}
               {props.projectName}
+              {((props.onInitiative && card.column !== 'dropped' && (liveInitiatives.length > 0 || card.initiative)) || props.onPriority) && <span className="ib-tdot" aria-hidden="true" />}
             </span>
           {props.onInitiative && card.column !== 'dropped' && (liveInitiatives.length > 0 || card.initiative) && (
             <span className="ib-crdp-wg">
-              <span className="ib-tdot" aria-hidden="true" />
               <CardInitiativeMenu initiatives={liveInitiatives} value={card.initiative ?? null} onPick={props.onInitiative} />
+              {props.onPriority && <span className="ib-tdot" aria-hidden="true" />}
             </span>
           )}
           {props.onPriority && (
             <span className="ib-crdp-wg">
-              <span className="ib-tdot" aria-hidden="true" />
               <CardPriorityMenu card={card} onPick={props.onPriority} />
             </span>
           )}
@@ -315,6 +315,7 @@ export function CardPanel(props: CardPanelProps) {
                   <span className="ib-crdp-ht">
                     <b dir="auto">{inboxAgentName(card.agent)}</b> ended
                   </span>
+                  {state.at && <span className="ib-crdp-hat">{cardAge(state.at, props.now).short.replace(' ago', '')}</span>}
                 </li>
               )}
               {shownHistory(props.history, state, card).map((entry, index) => {

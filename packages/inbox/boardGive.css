@@ -37,7 +37,7 @@
 .ib-crdp-you > span { min-width: 0; }
 
 .ib-give { position: absolute; top: 36px; left: 0; z-index: 40; width: min(520px, 100%); }
-.ib-give > .ib-cp-picker:not(.ib-cp-lch) { position: static; width: 100%; }
+.ib-give > .ib-cp-picker:not(.ib-cp-lch) { position: static; width: 100%; max-height: min(560px, 62vh); }
 .ib-give > .ib-cp-picker.ib-cp-lch { top: auto; bottom: 40px; right: 8px; z-index: 41; width: min(340px, calc(100% - 16px)); }
 .ib-give .ib-cp-list { display: block; }
 .ib-give .ib-cp-opt { display: flex; gap: 9px; }
@@ -47,20 +47,23 @@
 .ib-give-row[aria-disabled] { opacity: 0.6; }
 .ib-give-go { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--primary); font-weight: 600; }
 .ib-give-row > .ib-give-go:nth-last-child(1):not(.ib-cp-stend + .ib-give-go) { margin-left: auto; }
-.ib-give-model { flex: 0 1 auto; min-width: 0; margin-left: auto; display: inline-flex; }
+.ib-give-model { flex: 0 1 auto; min-width: 0; margin: 0 -6px 0 auto; display: inline-flex; }
+.ib-give .ib-give-model ~ .ib-cp-check { display: none; }
 .pn-inbox .ib-give-modelb { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 220px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
 .pn-inbox .ib-give-modelb:is(:hover, [aria-expanded="true"]) { color: var(--foreground); background: var(--ib-hover); }
 .ib-give-told { flex: none; padding: 4px 6px; border-top: 1px solid var(--ib-hair); }
 .pn-inbox .ib-give-told > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer; }
 .pn-inbox .ib-give-told > button:hover { color: var(--foreground); }
-.ib-give-body { max-height: 180px; overflow-y: auto; padding: 4px 8px 8px; font-size: var(--ib-fs-13, 13px); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ib-give-body { max-height: min(180px, 24vh); overflow-y: auto; padding: 4px 8px 8px; font-size: var(--ib-fs-13, 13px); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ib-give-say { margin: 6px 14px; }
 .ib-give-trust { padding: 14px; gap: 12px; }
-.ib-give-trust .ib-cp-trustask { position: static; width: auto; margin: 0; }
+.ib-give .ib-give-trust .ib-cp-trustask, .ib-give-trust .ib-state.ib-cp-trustask { position: static; width: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 .ib-give-trustacts { display: flex; justify-content: flex-end; gap: 8px; }
 
 .ib-crdp-foot { justify-content: flex-end; }
 .ib-ncd-foot { position: relative; }
+.pn-inbox .ib-ncd-col { align-items: center; }
+.ib-ncd-col > .ib-smark { align-self: center; }
 .ib-ncd-foot > .ib-give { top: auto; bottom: calc(100% + 6px); left: auto; right: 14px; width: min(520px, calc(100% - 28px)); }
 .pn-inbox .ib-ncd-foot .ib-give-b { gap: 5px; }
 
@@ -68,11 +71,14 @@
   .pn-inbox .ib-give-b:not(.ib-btn), .pn-inbox button.ib-crdp-ag { min-height: 44px; }
   .ib-give-at { gap: 4px; }
   .ib-crdp-phone .ib-crdp-st { flex-wrap: wrap; }
-  .ib-crdp-phone .ib-crdp-st .ib-cst-do { flex-basis: 100%; min-height: 44px; margin-left: 20px; justify-content: flex-start; }
+  .ib-crdp-phone .ib-crdp-st { row-gap: 0; }
+  .ib-crdp-phone .ib-crdp-st .ib-cst-do { flex-basis: calc(100% - 20px); min-height: 44px; margin: -4px 0 -10px 20px; justify-content: flex-start; }
   .ib-crdp-phone .ib-crdp-you { flex-direction: column; gap: 0; }
   .ib-crdp-phone .ib-crdp-you .ib-cst-do { min-height: 44px; margin-left: 0; }
   .ib-crdp-phone .ib-crdp-foot > .ib-ghost > svg { display: none; }
-  .ib-crdp-phone .ib-crdp-foot > .ib-ghost { padding: 0 8px; }
+  .ib-crdp-phone .ib-crdp-foot { flex-wrap: wrap; gap: 0 4px; }
+  .ib-crdp-phone .ib-crdp-foot > .ib-bsp { display: none; }
+  .ib-crdp-phone .ib-crdp-foot > .ib-ghost { padding: 0 8px; font-size: var(--ib-fs-14, 14px); }
   .pn-inbox .ib-crdp-pen { width: 44px; height: 44px; margin: -10px 0; }
   .ib-bstack .ib-bc-bot:has(.ib-cst-do, .ib-cst-ask) { align-items: center; margin: -4px 0 -10px; }
   .ib-bstack :is(.ib-cst-do, .ib-cst-ask) { min-height: 44px; }

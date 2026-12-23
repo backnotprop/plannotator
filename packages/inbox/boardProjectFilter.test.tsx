@@ -160,7 +160,6 @@ function draw(over: Partial<BoardPageProps> = {}, cards: InboxCardWire[] = CARDS
     onChanged: () => {},
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     project: null,
     onProject: (next) => {
       picks.push(next);

@@ -17,7 +17,7 @@ export type CardState =
   | { kind: 'waiting' }
   | { kind: 'needs'; text: string; thread: string | null }
   | { kind: 'working'; resting: boolean }
-  | { kind: 'ended' }
+  | { kind: 'ended'; at: string | null }
   | { kind: 'none' };
 
 /** A give another window started and never finished shows as not sent after this long. */
@@ -26,6 +26,8 @@ const GIVE_LOST_MS = 30_000;
 export interface CardAgents {
   /** Its agent as the agents list has it, `ended` when it is gone from it, or null while that is not known. */
   of: (card: InboxCardWire) => InboxAgent | 'ended' | null;
+  /** When an ended one was last seen, when the list still has it. */
+  endedAt: (card: InboxCardWire) => string | null;
 }
 
 /** `self`: this computer's id in the merged list. A session past a list's cap is not known to have ended. */
@@ -38,12 +40,17 @@ export function cardAgents(groups: readonly InboxAgentsGroup[] | null, self: str
     }
     machines.set(group.machine && group.machine !== self ? group.machine : '', { by, whole: group.agents.length >= group.total || group.agents.some((agent) => agent.state === 'ended') });
   }
+  const find = (card: InboxCardWire) => {
+    const list = machines.get(card.machine ?? '');
+    const session = card.agent?.kind === 'agent' ? card.agent.session : null;
+    return list && session ? (list.by.get(session) ?? (card.sent ? list.by.get(card.sent.thread_id) : undefined)) : undefined;
+  };
   return {
+    endedAt: (card) => find(card)?.last_seen_at ?? null,
     of: (card) => {
       const list = machines.get(card.machine ?? '');
-      const session = card.agent?.kind === 'agent' ? card.agent.session : null;
-      if (!list || !session) return null;
-      const found = list.by.get(session) ?? (card.sent ? list.by.get(card.sent.thread_id) : undefined);
+      if (!list || card.agent?.kind !== 'agent') return null;
+      const found = find(card);
       return found ? (found.state === 'ended' ? 'ended' : found) : list.whole ? 'ended' : null;
     },
   };
@@ -56,8 +63,10 @@ export function cardHolder(card: InboxCardWire): Extract<InboxAuthor, { kind: 'a
 }
 
 /** An agent said something, moved it or got its message since it was given. */
-function pickedUp(card: InboxCardWire, row: InboxListRow | null | undefined): boolean {
+function pickedUp(card: InboxCardWire, row: InboxListRow | null | undefined, agent: InboxAgent | 'ended' | null): boolean {
   if (!isInboxCardSentWaiting(card)) return true;
+  // A session started for the card has it as its first message.
+  if (agent && agent !== 'ended' && agent.launch?.started && agent.launch.thread_id === card.sent!.thread_id) return true;
   const spoke = !!card.said || !!card.you || (card.heard_by?.kind === 'agent' && card.heard_at > card.sent!.at);
   return spoke || row?.delivery?.state === 'delivered' || !!row?.delivery?.may_have_gone || row?.run === 'working';
 }
@@ -73,9 +82,9 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   if (asks) return { kind: 'needs', text: rowOf(asks)?.latest_preview || rowOf(asks)?.subject || 'a question', thread: asks };
   if (card.column !== 'in_progress') return null;
   if (!cardHolder(card)) return { kind: 'none' };
-  if (!pickedUp(card, card.sent ? rowOf(card.sent.thread_id) : null)) return { kind: 'waiting' };
   const agent = facts.agents.of(card);
-  if (agent === 'ended' && !facts.asleep) return { kind: 'ended' };
+  if (!pickedUp(card, card.sent ? rowOf(card.sent.thread_id) : null, agent)) return { kind: 'waiting' };
+  if (agent === 'ended' && !facts.asleep) return { kind: 'ended', at: facts.agents.endedAt(card) };
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
   return { kind: 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
 }

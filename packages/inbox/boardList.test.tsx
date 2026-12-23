@@ -120,7 +120,6 @@ function draw(over: Partial<BoardPageProps> = {}) {
     onChanged: () => {},
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     ...over,
   };
   act(() => root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>));
@@ -144,7 +143,7 @@ test.if(hasDom)('List shows the lanes’ cards by status, Done folded to its wee
   expect(row('crd_week')!.closest('ul')!.hidden).toBe(true);
   act(() => $('[data-board-list-fold="done"]')!.click());
   expect(row('crd_week')!.closest('ul')!.hidden).toBe(false);
-  expect(row('crd_review')!.querySelector('.ib-brow-state')!.textContent).toBe('You: Read the copy, then say go');
+  expect(row('crd_review')!.querySelector('.ib-brow-state')!.textContent).toBe('Needs you: Read the copy, then say go');
   expect(row('crd_review')!.querySelector('[data-row-project]')).toBeNull();
   expect(row('crd_todo')!.hasAttribute('data-unread')).toBe(true);
   expect(row('crd_review')!.querySelector('[data-card-open]')!.getAttribute('aria-label')).toContain('In review');
