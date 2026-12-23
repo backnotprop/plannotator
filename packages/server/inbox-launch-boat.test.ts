@@ -244,7 +244,8 @@ test("Codex's input file gone from the machine: the next reply goes on in the sa
   await t.reply("Are you there?");
   await t.idle();
   expect(deliveryOf(t, "Are you there?")).not.toBeNull();
-  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual([t.store.message(t.first.id)!.launch!.session_ref]);
+  // On Linux the same process still hears it.
+  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual(process.platform === "linux" ? [] : [t.store.message(t.first.id)!.launch!.session_ref]);
   expect(t.fake.turnTexts().filter((text) => text.includes("Are you there?"))).toHaveLength(1);
   expect(t.thread()).toHaveLength(before.length + 1);
 }, 20_000);

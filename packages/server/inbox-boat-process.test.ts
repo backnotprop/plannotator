@@ -369,7 +369,65 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     expect(running(boat, machine)).toBe(0);
   }, 60_000);
 
-  test("an agent whose input file is gone is ended and lost, at once; a write it took before that is not refused", async () => {
+  // /proc shows the file the reader holds; a Mac has only its name.
+  const linux = test.skipIf(process.platform !== "linux");
+  const echoAt = async (path?: string) => {
+    const { boat, fleet, calls } = await world({ path });
+    const machine = await fleet.up(null, "agent");
+    const { h, on } = heard();
+    const p = await startBoatProcess(calls, machine, { argv: ECHO }, on);
+    await p.write("one\n");
+    await until(() => h.out.includes("got one"));
+    return { boat, machine, h, p, dir: join(boat.machines.get(machine)!.home, ".plannotator/proc", p.ref.name) };
+  };
+
+  for (const [what, spoil] of [
+    ["is gone", (dir: string) => rmSync(join(dir, "in"))],
+    ["is another file now", (dir: string) => (rmSync(join(dir, "in")), writeFileSync(join(dir, "in"), ""))],
+    ["and `reader` are gone", (dir: string) => (rmSync(join(dir, "in")), rmSync(join(dir, "reader")))],
+  ] as const)
+    linux(`its input file ${what}: the same agent hears each write once, and its end`, async () => {
+      const { h, p, dir } = await echoAt();
+      spoil(dir);
+      await p.write("two\n");
+      await p.write("three\n");
+      await until(() => h.out.includes("got three"));
+      await p.end();
+      await until(() => h.exit !== null);
+      expect(h.out).toBe("hello \ngot one\ngot two\ngot three\n");
+      expect(h.exit).toEqual({ code: 0, signal: null, lost: false });
+    });
+
+  linux("its input file goes in the middle of a write: the agent hears that write, once", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "boat-cat-"));
+    ends.push(() => rmSync(bin, { recursive: true, force: true }));
+    // The write reads its text with a bare `cat` in the process's folder: the file goes just before.
+    writeFileSync(join(bin, "cat"), `#!/bin/sh\n[ $# = 0 ] && [ -e spoil ] && rm -f in spoil\nexec ${Bun.which("cat")} "$@"\n`);
+    chmodSync(join(bin, "cat"), 0o755);
+    const { h, p, dir } = await echoAt(`${bin}:${process.env.PATH}`);
+    writeFileSync(join(dir, "spoil"), "");
+    await p.write("two\n");
+    expect(existsSync(join(dir, "spoil"))).toBe(false);
+    await p.write("three\n");
+    await until(() => h.out.includes("got three"));
+    expect(h.out).toBe("hello \ngot one\ngot two\ngot three\n");
+  });
+
+  linux("nobody reads its input any more and it goes on: a write is refused, and it is ended and lost", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const { h, on } = heard();
+    const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", "cat; echo deaf; sleep 60"] }, on);
+    await p.write("one\n");
+    await until(() => h.out === "one\n");
+    process.kill(Number(readFileSync(join(boat.machines.get(machine)!.home, ".plannotator/proc", p.ref.name, "reader"), "utf8")), "SIGKILL"); // inbox-guard: own child
+    await until(() => h.out === "one\ndeaf\n");
+    await expect(p.write("two\n")).rejects.toThrow("has ended");
+    expect(h.exit).toEqual({ code: null, signal: null, lost: true });
+    await until(() => running(boat, machine) === 0);
+  });
+
+  test.skipIf(process.platform === "linux")("an agent whose input file is gone is ended and lost, at once; a write it took before that is not refused", async () => {
     const { boat, fleet, calls } = await world();
     const machine = await fleet.up(null, "agent");
     const proc = join(boat.machines.get(machine)!.home, ".plannotator/proc");
