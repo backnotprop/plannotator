@@ -4608,7 +4608,7 @@ export class InboxStore {
       if (record.removed_at !== null || record.sent_reply_id === null) continue;
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
-    const approvals = new Set(this.approvalFacts(threadId).filter((fact) => this.approvalOpen(fact)).map((fact) => fact.message_id));
+    const approvals = new Set(this.approvalWaitIds(threadId));
     return {
       ...thread,
       archive_seq: this.archiveSeq(threadId),
@@ -4648,6 +4648,17 @@ export class InboxStore {
   approvalTrashed(fact: InboxApprovalFact): boolean {
     const threadId = this.messageThread(fact.message_id);
     return !!threadId && inboxFileTrashState(this, threadId, fact.attachment_id) !== null;
+  }
+
+  /**
+   * The messages whose file waits (`approvalOpen`): the thread's read and every message record on the event stream say
+   * it from here. A thread with none reads no message (a catch-up asks for every message's thread).
+   */
+  approvalWaitIds(threadId: string): string[] {
+    if (!this.messageIndexes.threadMarks.get(threadId)?.approvalAsks) return [];
+    const kept = this.keptFacts.get(threadId);
+    if (kept && !kept.row.questions.approvals) return [];
+    return [...new Set(this.approvalFacts(threadId).filter((fact) => this.approvalOpen(fact)).map((fact) => fact.message_id))];
   }
 
   /** The files that wait on the person's verdict (`approvalOpen`). */

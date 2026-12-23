@@ -846,6 +846,12 @@
         "message": {
           "$ref": "#/$defs/InboxMessageWire"
         },
+        "approval_waits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "thread_id": {
           "type": "string"
         },
