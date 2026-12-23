@@ -2688,6 +2688,8 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   .pn-inbox:has([data-sheet-view]) .ib-toast { bottom: 64px; }
 }
+/* A phone's comment box docks over the file's bar without covering all of it: the bar steps aside while one is written. */
+.ib-view.ib-phone:has([data-sheet-composing]) .ib-fvbar { visibility: hidden; }
 .ib-docscroll:has([data-popout]) { z-index: 7; }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a

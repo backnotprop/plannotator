@@ -326,7 +326,7 @@ describe.if(hasDom)('SheetViewer', () => {
       setFreezePanes(ws, 'B1');
     });
     const host = await mount(<SheetViewer data={bytes} />);
-    expect(cell(host, 'A4').querySelector('[data-sheet-spill]')).toBeNull();
+    expect(cell(host, 'A4').querySelector<HTMLElement>('[data-sheet-spill]')!.style.right).toMatch(/^-?0(px)?$/u);
     expect(host.querySelector('[data-sheet-layer] [data-sheet-spill]')!.textContent).toBe('A note on the regions, longer than its column');
   });
   test('a range over several columns carries the label of its last column', async () => {

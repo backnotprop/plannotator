@@ -47,6 +47,7 @@ import { cn } from '../../lib/utils';
 import { AnnotationType, type Annotation, type ImageAttachment } from '../../types';
 import type { AnnotationRestoreReport } from '../../hooks/useAnnotationHighlighter';
 import type { MentionSource } from '../../utils/mentions';
+import { hasPrimaryCoarsePointer } from '../../hooks/useViewportEnvironment';
 import { loadSheetParser, sheetsOn } from '../../utils/sheet';
 import { CommentPopover, restoreCommentDraft } from '../CommentPopover';
 import { cellAlign, cellCss, GRID_HEIGHT_MAX, numberFillText, scrollScale, SheetAxis, textCss } from './sheetGrid';
@@ -313,10 +314,12 @@ function cellContent(cell: SheetCell | undefined): ReactNode {
 }
 
 type Box = { left: number; top: number; width: number; height: number };
+/** How far a cell's text runs over its neighbours. `edge`: on past the frozen columns, so it is drawn over their line. */
+type Spill = { left: number; right: number; edge?: boolean };
 type Workbook = Pick<SheetWorkbookModel, 'styles' | 'base'>;
 
 /** One cell (or a merged range, `range`). `spill`: how far its text runs over its neighbours. `ghost`: its text alone, for a cell outside the pane. */
-function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at: Box, options: { paper: boolean; line: boolean; spill?: { left: number; right: number }; range?: SheetMerge; clip?: string; ghost?: boolean }): ReactNode {
+function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at: Box, options: { paper: boolean; line: boolean; spill?: Spill; range?: SheetMerge; clip?: string; ghost?: boolean }): ReactNode {
   const { spill, range, ghost } = options;
   const cell = readCell(sheet.data.cells, r, c);
   const style = cell?.s !== undefined ? book.styles[cell.s] : undefined;
@@ -331,7 +334,7 @@ function drawCell(sheet: IndexedSheet, book: Workbook, r: number, c: number, at:
   const over = spill && (
     <span
       className="pointer-events-none absolute overflow-hidden"
-      style={{ top: 0, bottom: 0, left: -spill.left, right: -spill.right, display: 'flex', flexDirection: 'column', justifyContent: css.justifyContent, paddingLeft: css.paddingLeft, paddingRight: css.paddingRight }}
+      style={{ top: 0, bottom: 0, left: -spill.left, right: -spill.right, zIndex: spill.edge ? 1 : undefined, display: 'flex', flexDirection: 'column', justifyContent: css.justifyContent, paddingLeft: css.paddingLeft, paddingRight: css.paddingRight }}
       data-sheet-spill=""
     >
       {text}
@@ -390,7 +393,7 @@ const SheetRow = memo(function SheetRow({ sheet, book, r, top, from, to, paper, 
   const empty = (c: number) => cellBlank(cells, r, c) && !covered(c);
   // Text that is not wrapped runs over into empty neighbours, as far as it is estimated to reach; the gridlines it
   // crosses are not drawn.
-  const spillOf = (c: number): { left: number; right: number } | undefined => {
+  const spillOf = (c: number): Spill | undefined => {
     const cell = readCell(cells, r, c);
     if (cell === undefined || cell.text === '' || cell.kind === 'n' || covered(c)) return undefined;
     const style = cell.s !== undefined ? book.styles[cell.s] : undefined;
@@ -401,20 +404,25 @@ const SheetRow = memo(function SheetRow({ sheet, book, r, top, from, to, paper, 
     const toRight = h === 'left' ? need : h === 'center' ? need / 2 : 0;
     const toLeft = h === 'right' ? need : h === 'center' ? need / 2 : 0;
     let right = 0;
-    // Past the frozen columns, the scrolling pane draws the rest (`ghost`), so it scrolls under them.
-    for (let n = c + 1; right < toRight && n <= Math.min(head ? to : sheet.cols, c + SPILL_MAX) && empty(n); n += 1) {
-      right += colAxis.size(n);
+    let edge = false;
+    for (let n = c + 1; right < toRight && n <= Math.min(sheet.cols, c + SPILL_MAX) && empty(n); n += 1) {
       crossed.add(n - 1);
+      // Past the frozen columns, the scrolling pane draws the rest (`ghost`), so it scrolls under them.
+      if (head && n > to) {
+        edge = true;
+        break;
+      }
+      right += colAxis.size(n);
     }
     let left = 0;
     for (let n = c - 1; left < toLeft && n >= Math.max(1, c - SPILL_MAX) && empty(n); n -= 1) {
       left += colAxis.size(n);
       crossed.add(n);
     }
-    return left > 0 || right > 0 ? { left, right } : undefined;
+    return left > 0 || right > 0 || edge ? { left, right, edge } : undefined;
   };
   const crossed = new Set<number>();
-  const spills = new Map<number, { left: number; right: number }>();
+  const spills = new Map<number, Spill>();
   // The text of a cell before this pane (scrolled out, or in the frozen columns) that runs into it.
   let before = from - 1;
   while (before >= 1 && before >= from - SPILL_MAX && empty(before)) before -= 1;
@@ -615,14 +623,14 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   const dragging = useRef(false);
   const canComment = !readOnly && onAddAnnotation !== undefined;
 
+  // With nothing picked yet, the sheet's first cell is, as in Excel.
   const range = useMemo(() => {
-    if (selection === null || sheet === undefined || selection.sheet !== active) return null;
-    const raw = {
-      top: Math.min(selection.a.r, selection.b.r),
-      left: Math.min(selection.a.c, selection.b.c),
-      bottom: Math.max(selection.a.r, selection.b.r),
-      right: Math.max(selection.a.c, selection.b.c),
-    };
+    if (sheet === undefined) return null;
+    const first = { r: 1, c: 1 };
+    while (first.r < sheet.rows && sheet.rowAxis.hidden(first.r)) first.r += 1;
+    while (first.c < sheet.cols && sheet.colAxis.hidden(first.c)) first.c += 1;
+    const { a, b } = selection?.sheet === active ? selection : { a: first, b: first };
+    const raw = { top: Math.min(a.r, b.r), left: Math.min(a.c, b.c), bottom: Math.max(a.r, b.r), right: Math.max(a.c, b.c) };
     return coverMerges(raw, sheet.data.merges);
   }, [active, selection, sheet]);
 
@@ -690,7 +698,6 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
     const was = selection;
     const key = draftKeyOf(sheet.data.name, range);
     setComposing(false);
-    setSelection(null);
     const answer = onAddAnnotation(commentOn(sheet, range, words, images, mentions));
     // Not saved (the host said why): the words go back in the box, open again on the same cells unless another is.
     void Promise.resolve(answer).then((saved) => {
@@ -807,7 +814,7 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
   });
   const selectionParts = range === null ? [] : paneParts(drawn, range);
 
-  /** One pane: its rows, its merged ranges over the cells they cover, then the comments' marks and the selection. */
+  /** One pane: its rows, its merged ranges over the cells they cover, then the selection and the comments' marks. */
   const pane = (name: Pane) => {
     const rows = isFrozenRow(name) ? span(1, freezeRows) : span(firstRow, lastRow);
     const frozenCols = name === 'cols' || name === 'corner';
@@ -824,6 +831,12 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
           const bottom = isFrozenRow(name) ? Math.max(0, rowAxis.start(m.bottom + 1) - frozenH) : 0;
           return drawCell(sheet, book, m.top, m.left, boxOf(name, m), { paper: true, line: true, range: m, clip: right > 0 || bottom > 0 ? `inset(0 ${right}px ${bottom}px 0)` : undefined });
         })}
+        {selectionParts.map((part, index) =>
+          part.pane !== name ? null : (
+            // The first part is the one that scrolls, where there is one: the comment box is placed by it.
+            <div key="selection" ref={index === 0 ? setSelectionEl : undefined} className="pointer-events-none absolute border-primary bg-primary/10" style={{ ...boxOf(name, part.range), ...edges('2px', part.cut), zIndex: 1 }} data-sheet-selection="" />
+          ),
+        )}
         {onSheet.map(({ ann, anchor, number }) => {
           const bounds = rangeBounds(anchor!.range)!;
           const parts = paneParts(drawn, bounds);
@@ -853,18 +866,12 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
             </div>
           );
         })}
-        {selectionParts.map((part, index) =>
-          part.pane !== name ? null : (
-            // The first part is the one that scrolls, where there is one: the comment box is placed by it.
-            <div key="selection" ref={index === 0 ? setSelectionEl : undefined} className="pointer-events-none absolute border-primary bg-primary/10" style={{ ...boxOf(name, part.range), ...edges('2px', part.cut), zIndex: 1 }} data-sheet-selection="" />
-          ),
-        )}
       </>
     );
   };
 
   return (
-    <div className={cn('flex h-full min-h-[240px] w-full min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background', className)} data-sheet-viewer="">
+    <div className={cn('flex h-full min-h-[240px] w-full min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background', className)} data-sheet-viewer="" data-sheet-composing={composing ? '' : undefined}>
       <div className="flex min-h-8 items-center gap-2 border-b border-border px-2 text-xs">
         <span className="min-w-[4rem] font-mono text-muted-foreground">{range !== null ? formatRange(range) : ''}</span>
         <span className="min-w-0 flex-1 truncate font-mono" title={focusText || undefined} data-sheet-formula-bar="">
@@ -907,6 +914,8 @@ export const SheetViewer = forwardRef<SheetViewerHandle, SheetViewerProps>(funct
             <div className="absolute box-border" style={{ ...headingCss, left: 0, top: 0, width: ROW_HEAD_W, height: HEAD_H }} />
           </div>
         </div>
+        {/* A phone's comment box covers the foot of the sheet: room for its last rows to scroll clear of it. */}
+        {composing && hasPrimaryCoarsePointer() && <div aria-hidden="true" style={{ height: '60vh' }} data-sheet-foot-room="" />}
       </div>
       {composing && range !== null && selectionEl !== null && (
         <CommentPopover
