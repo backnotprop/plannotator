@@ -10,6 +10,6 @@ export const takeCause = (): Cause => {
   cause = 'data';
   return was;
 };
-/** At the very top the bar, a close, an open and Back let the rows move. A start and a Refresh with the mouse off the rows let them move anywhere. */
+/** At the very top only Show, straight-in news and a Refresh with the mouse on a row hold: anything else puts new rows in view. Further down the rows in view stay, whatever comes in above. */
 export const holdsAt = (why: Cause | 'open' | 'back', atTop: boolean): boolean =>
-  why !== 'start' && why !== 'refresh' && !(atTop && (why === 'bar' || why === 'close' || why === 'open' || why === 'back'));
+  why !== 'start' && (!atTop || why === 'show' || why === 'straight-in' || why === 'refresh-hover');

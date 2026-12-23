@@ -281,7 +281,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
           blanks(root, tops);
           s = root.scrollHeight - root.clientHeight;
         }
-      } else s = why === 'refresh' || why === 'start' ? before.S : 0;
+      } else s = why === 'start' ? before.S : 0;
       s = Math.max(0, s);
       const due = s - root.scrollTop;
       if (Math.abs(due) > 0.01) {
