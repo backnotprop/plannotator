@@ -3589,6 +3589,9 @@
         },
         "together": {
           "type": "number"
+        },
+        "slash": {
+          "$ref": "#/$defs/InboxSlashOutcome"
         }
       },
       "required": [
@@ -6995,6 +6998,10 @@
             }
           ]
         },
+        "pressed": {
+          "type": "boolean",
+          "const": true
+        },
         "launch": {
           "$ref": "#/$defs/InboxLaunchRecord"
         },
@@ -10039,6 +10046,23 @@
       "required": [
         "emoji",
         "skill"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxSlashOutcome": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ran": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "ran"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

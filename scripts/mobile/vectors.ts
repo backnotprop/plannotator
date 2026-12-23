@@ -21,7 +21,7 @@
 import { deriveRelayKeys } from '../../packages/core/crypto';
 import { inboxPushCollapseId } from '../../packages/core/inbox-push';
 import { INBOX_PUSH_VECTOR_PAIRING as INBOX_PUSH_PAIRING, inboxPushVectorPlaintexts, inboxPushVectors } from '../../packages/core/inbox-push-vectors';
-import { autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
+import { autoAfterText, reaskRowLine, sentRowLine, withSlashOutcome } from '../../packages/core/inbox-delivery-line';
 import { formatCount, plural, questionCount, waitCount } from '../../packages/core/inbox-format';
 import type { InboxListRow, InboxQuestion } from '../../packages/core/inbox-types';
 import { choiceAnswer, inboxPickBody, otherAnswer, skipAnswer, textAnswer } from '../../packages/core/inbox-answers';
@@ -111,6 +111,7 @@ export function listVectors(): unknown {
 export function wordVectors(): unknown {
   const words = buildWords();
   const name = 'Claude Code';
+  const delivered = 'Delivered to Claude Code, 10:02 AM';
   const filled = (key: string, made: string, parts: Record<string, string | number>) => {
     const word = words[key];
     if (!word) throw new Error(`vectors.ts: no word ${key}`);
@@ -125,6 +126,8 @@ export function wordVectors(): unknown {
       filled('delivery.reask_queued', reaskRowLine(name, null, true), { name }),
       filled('delivery.reask_saved', reaskRowLine(name, null, false), { name }),
       filled('delivery.auto_after', autoAfterText(5), { minutes: 5 }),
+      filled('delivery.slash_started', withSlashOutcome(delivered, { name: 'grill-me', ran: true }), { line: delivered, name: 'grill-me' }),
+      filled('delivery.slash_not_run', withSlashOutcome(delivered, { name: 'grill-me', ran: false }), { line: delivered, name: 'grill-me' }),
     ],
     counts: [0, 1, 2, 9, 1284].map((n) => ({
       n,
