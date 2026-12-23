@@ -500,11 +500,10 @@ export interface LiveSessionsModel {
      * person's message reads it ("Queued", "Sending", Send now).
      */
     connection?: RecipientConnection | null;
-    /**
-     * The thread's items that session's connection took and will never deliver (its wake stopped mid-delivery):
-     * their line says not delivered, and they may move. Absent when none, and from an older Inbox.
-     */
+    /** Items its connection took and will never deliver (its wake stopped mid-delivery): not delivered; they may move. */
     stuck?: string[];
+    /** The thread's items Claude Code took for it and never ran: not delivered, with Try again. Absent when none. */
+    no_turn?: string[];
   };
   /**
    * Asked for with `?recipients=a,b` (approval "inbox-tag-agents"): how each

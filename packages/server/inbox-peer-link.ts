@@ -26,7 +26,7 @@
  */
 
 import { INBOX_SECTIONS, inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxRankedThread, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
-import { newestFirst } from "@plannotator/core/inbox-list";
+import { inboxRowAfterDraft, newestFirst } from "@plannotator/core/inbox-list";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
@@ -677,12 +677,12 @@ export class PeerLink {
   }
 
   /** Keep this machine's decorations (including optional Grid fields). Draft words stay out of list responses. */
-  private applyDraft({ thread_id, unsent, acted_at, section, unread, session_ended }: InboxReplyDraftRow) {
-    const index = this.rowIndex.get(thread_id);
+  private applyDraft(heard: InboxReplyDraftRow) {
+    const index = this.rowIndex.get(heard.thread_id);
     if (!this.list || index === undefined) return;
     const { rows } = this.list;
-    const moved = rows[index]!.section !== section;
-    rows[index] = { ...rows[index]!, unsent, acted_at, section, unread, session_ended };
+    const moved = rows[index]!.section !== heard.section;
+    rows[index] = inboxRowAfterDraft(rows[index]!, heard);
     if (!moved) return;
     rows.sort((a, b) => SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section) || newestFirst(a, b));
     this.indexRows();
