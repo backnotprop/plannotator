@@ -1,0 +1,95 @@
+/**
+ * What a person does in the Inbox, timed on one or more builds in turn on this machine: README.md, "Actions".
+ *
+ *   bun scripts/inbox-perf/actions/run.ts --out <new folder> [--build label=<checkout>]... [--engine chromium|webkit] [--size computer|phone] [--slow 1]
+ *     [--rounds 10] [--only send,open-heavy] [--trace] [--delay '<path>:<ms>'] [--prove]
+ *
+ * Each checkout is installed and has apps/inbox built. Every round starts each build's Inbox on its own fresh copy of one
+ * world, so a thread sent to, archived or read in one round is as it was in the next. Prints the table, and writes
+ * presses.jsonl (every press) and table.md.
+ */
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { E2E_LAUNCH_OFF } from "../../../tests/e2e/inbox-scratch";
+import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import { refuseRealDataDir } from "../../../tests/helpers/real-data-dir";
+import { markTourDecided } from "../../../tests/helpers/tour-decided";
+import { seedPerfInbox } from "../seed";
+import { report } from "./report";
+import { addThreads } from "./world";
+
+const args = process.argv.slice(2);
+const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const repo = resolve(import.meta.dir, "../../..");
+const builds = args.flatMap((arg, i) => (args[i - 1] === "--build" ? [{ label: arg.split("=")[0]!, checkout: resolve(arg.slice(arg.indexOf("=") + 1)) }] : []));
+if (!builds.length) builds.push({ label: "now", checkout: repo });
+for (const { checkout } of builds) if (!existsSync(join(checkout, "apps/inbox/dist/index.html"))) throw new Error(`${checkout}: build apps/inbox first`);
+const out = resolve(flag("--out")!);
+mkdirSync(out, { recursive: true });
+const trace = args.includes("--trace") ? join(out, "traces") : undefined;
+if (trace) mkdirSync(trace, { recursive: true });
+const [delayPath, delayMs] = flag("--delay")?.split(/:(?=\d+$)/) ?? [];
+const job = {
+  threads: {} as Awaited<ReturnType<typeof addThreads>>, project: "", engine: flag("--engine") ?? "chromium", size: flag("--size") ?? "computer", slow: Number(flag("--slow") ?? 1), out, trace,
+  only: flag("--only")?.split(","), ...(delayPath ? { delay: { path: delayPath, ms: Number(delayMs) } } : {}),
+};
+
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "inbox-actions-")));
+const manifest = await seedPerfInbox({ out: join(scratch, "world"), preset: "sweep", launched: 0.4 });
+job.threads = await addThreads(manifest);
+job.project = manifest.projects.find((p) => p.exists)!.root;
+writeFileSync(join(manifest.dataDir, "config.json"), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxScheduledThreads: false, inboxBoard: true, inboxBoardIntro: { shownAt: "2026-10-01T10:00:00.000Z" } }));
+markTourDecided(manifest.dataDir);
+
+async function serve(label: string, checkout: string, round: number) {
+  const home = join(scratch, `${label}-${round}`);
+  const dataDir = join(home, "data");
+  cpSync(manifest.dataDir, dataDir, { recursive: true });
+  refuseRealDataDir(dataDir, "scripts/inbox-perf/actions/run.ts");
+  for (const dir of ["home", "bin", "gh", "xdg", "codex"]) mkdirSync(join(home, dir), { recursive: true });
+  symlinkSync(process.execPath, join(home, "bin", "bun"));
+  const proc = Bun.spawn([join(home, "bin", "bun"), join(import.meta.dir, "../loop-server.ts"), checkout, dataDir, join(home, "server")], {
+    cwd: checkout, stdin: "ignore", stdout: Bun.file(join(home, "out.log")), stderr: Bun.file(join(home, "err.log")),
+    env: {
+      HOME: join(home, "home"), PATH: `${home}/bin:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: tmpdir(), PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: "1",
+      PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0", PLANNOTATOR_UPDATE_CHECK: "0", PLANNOTATOR_INBOX_NOTES: "0", NO_ANON_PING: "1",
+      PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GH_CONFIG_DIR: join(home, "gh"), GH_TOKEN: "sandbox-not-a-token", GH_PROMPT_DISABLED: "1", XDG_CONFIG_HOME: join(home, "xdg"), CODEX_HOME: join(home, "codex"),
+    },
+  });
+  for (let i = 0; !existsSync(join(home, "server.ready")); i++) {
+    if (proc.exitCode !== null || i > 1_200) throw new Error(`${label}: the Inbox did not start\n${readFileSync(join(home, "err.log"), "utf8").slice(-3_000)}`);
+    await Bun.sleep(50);
+  }
+  await Bun.sleep(100);
+  const origin = `http://127.0.0.1:${JSON.parse(readFileSync(join(home, "server.ready"), "utf8")).port}`;
+  return { label, origin, stop: async () => { proc.kill("SIGTERM"); await Promise.race([proc.exited, Bun.sleep(5_000)]); if (proc.exitCode === null) proc.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); } };
+}
+
+try {
+  const rounds = Number(flag("--rounds") ?? 10);
+  const first = Number(flag("--first-round") ?? 0);
+  for (let round = first; round < first + rounds; round++) {
+    const up = [];
+    for (const { label, checkout } of builds) up.push(await serve(label, checkout, round));
+    if (round === first) for (const { label, origin } of up) {
+      const bytes = (await (await fetch(`${origin}/api/inbox/threads/${job.threads.heavy}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).arrayBuffer()).byteLength;
+      const rows = (await (await fetch(`${origin}/api/inbox/threads?archived=exclude&snoozed=exclude`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { sections: { threads: unknown[] }[] };
+      const world = { label, heavyMb: Math.round(bytes / 1e5) / 10, rows: rows.sections.reduce((n, s) => n + s.threads.length, 0) };
+      console.log(JSON.stringify(world));
+      if (world.heavyMb < 3.6) throw new Error(`the heavy thread is ${world.heavyMb} MB, under the 3.6 it stands for`);
+    }
+    const child = Bun.spawn([Bun.which("node")!, "--no-warnings", join(import.meta.dir, args.includes("--prove") ? "prove.ts" : "drive.ts")], { stdin: new TextEncoder().encode(JSON.stringify({ ...job, round, builds: up.map(({ label, origin }) => ({ label, origin })) })), stdout: "inherit", stderr: "inherit" });
+    const code = await child.exited;
+    for (const one of up) await one.stop();
+    if (code !== 0) throw new Error(`the ${job.engine} run failed`);
+  }
+  if (!args.includes("--prove")) {
+    const table = report(readFileSync(join(out, "presses.jsonl"), "utf8"));
+    writeFileSync(join(out, "table.md"), table);
+    console.log(table);
+  }
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
+process.exit(0);
