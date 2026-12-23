@@ -1054,7 +1054,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     ? !question.why && <span className="mt-0.5 block">{ledgerRecommendation}</span>
     : <> <Tag tone="rec">Recommended</Tag></>;
   const reasoning = reasoningUnder !== null && (question.why || assumptions) && (
-    <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px]" data-question-reasoning="">
+    <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px] [overflow-wrap:anywhere]" data-question-reasoning="">
       {question.why && (ledgerRecommendation ? (
         <p id={whyId} className="m-0 text-[13px] leading-[19px] text-foreground/90" data-question-part="why" dir="auto">
           <span className="annotation-exclude select-none" data-pinpoint-ignore="" dir="auto">

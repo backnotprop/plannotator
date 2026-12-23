@@ -411,6 +411,7 @@
   "inbox-thread-scroll-return.spec.ts": 103,
   "inbox-thread-sessions.spec.ts": 6,
   "inbox-thread-tags.spec.ts": 3,
+  "inbox-thread-width-webkit.spec.ts": 14,
   "inbox-tidy.spec.ts": 21,
   "inbox-title-face-frames.spec.ts": 5,
   "inbox-title-face.spec.ts": 6,
