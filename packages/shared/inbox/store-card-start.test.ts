@@ -373,6 +373,18 @@ describe("the card is with whoever has the message that gave it", () => {
     expect(w.store.cardHistory(card.id)[0]!.kind).toBe("taken_back");
   });
 
+  test("a window that still shows it as not picked up cannot give it to a second agent; one that saw it picked up can, and so can an older window", () => {
+    const w = world();
+    const card = made(w);
+    const { at } = send(w, card.id, "ses_a", "k1").sent!;
+    const route = (saw: { picked_up?: boolean }) => w.store.setCardRoute(card.id, { to: to("ses_b"), sent: at, ...saw }, PERSON);
+    takes(w.store, "ses_a");
+    expect(() => route({ picked_up: false })).toThrow(/already has/);
+    expect(w.store.card(card.id)).toMatchObject({ route: null, sent: { at, to: { session: "ses_a" } } });
+    const { key } = route({ picked_up: true }).route!;
+    expect(route({}).route!.key).toBe(key);
+  });
+
   test("a delivery recorded with no hold before it brings the card back too", () => {
     const w = cameBack("a later message");
     w.store.recordDelivery(w.first, { host: "claude-code", session: "ses_a" });

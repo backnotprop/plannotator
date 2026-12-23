@@ -8,7 +8,7 @@ const write = (id: string, body: Record<string, unknown>, rest = '') => post<{ c
 
 export const cardApi = {
   /** Who it goes to, before anything is sent. `sent`, `instead`: the give and the route this window saw, so another window's stands. */
-  route: (id: string, route: { to: InboxCardRouteTo; machine?: string; machine_name?: string; sent?: string; instead?: string }) => write(id, { op: 'route', route }),
+  route: (id: string, route: { to: InboxCardRouteTo; machine?: string; machine_name?: string; sent?: string; picked_up?: boolean; instead?: string }) => write(id, { op: 'route', route }),
   /** Taken back: refused once its agent has it. */
   unsend: (id: string, sent: string) => write(id, { op: 'unsend', sent }),
   /** An older Inbox marks the card after the message. */

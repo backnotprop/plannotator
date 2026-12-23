@@ -14706,6 +14706,8 @@ export class InboxStore {
   private appendCard(card: InboxCard, at: string): void {
     const project = this.projectsById.get(card.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
+    // A give on to another failed (cardBack: the person's write), and since then the agent that has the card wrote on it.
+    if (card.unsent && card.sent && card.heard_by?.kind === "agent" && card.agent?.kind === "agent" && card.heard_by.session === card.agent.session) card = { ...card, unsent: null };
     this.write(project, {
       v: INBOX_RECORD_VERSION,
       seq: this.seq + 1,
@@ -15062,7 +15064,7 @@ export class InboxStore {
     const added = threads.filter((thread) => !card.threads.includes(thread));
     const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added) : null;
     if (tagged) return this.setCardInitiative(id, tagged, { kind: "person" });
-    return next;
+    return this.cards.get(id) ?? next;
   }
 
   /**
@@ -15317,7 +15319,7 @@ export class InboxStore {
    * one held (`instead`, its key), and a card sent already only from one that saw that send (`sent`) and after its
    * message was taken back: what the first agent has never goes to a second. `callOff`: as in `unsendCard`.
    */
-  setCardRoute(id: string, route: { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown; instead?: unknown } | null, by: InboxAuthor, callOff?: (message: InboxMessage) => void): InboxCard {
+  setCardRoute(id: string, route: { to: unknown; machine?: unknown; machine_name?: unknown; sent?: unknown; picked_up?: unknown; instead?: unknown } | null, by: InboxAuthor, callOff?: (message: InboxMessage) => void): InboxCard {
     if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person gives a card to an agent.");
     let card = this.cardToWrite(id);
     if (route === null) {
@@ -15327,6 +15329,8 @@ export class InboxStore {
     }
     if (!isInboxCardGivable(card)) throw new InboxError("card_not_givable", `This card is in ${INBOX_CARD_COLUMN_LABELS[card.column]}: only a card that is not finished is given to an agent.`);
     if (card.sent && route.sent !== card.sent.at) throw new InboxError("card_sent", "This card was given already.");
+    // The person gave it on because the window showed nobody had taken it (absent: an older window).
+    if (route.picked_up === false && this.cardPickedUp(card)) throw new InboxError("agent_has_it", "The agent already has this message.");
     // An Inbox that stopped between the message and the card's own line: the card was given by it.
     const written = card.route ? this.keyed(`card-start:${card.route.key}`).find((m) => !m.taken_back_at) : undefined;
     if (written && this.cardGiven({ id, key: card.route!.key }, written)) throw new InboxError("card_sent", "This card was given already.");
