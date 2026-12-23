@@ -140,12 +140,12 @@ test('off by default; the ⋮ menu item moves the starred threads from the sideb
 
   await expect.poll(() => pillOrder(page)).toEqual(starred);
   await expect(page.locator('[data-pinned-section]')).toHaveCount(0);
-  // Above the first section, under the header.
+  // Above the first row, under the header.
   const nav = (await page.locator('[data-starred-pills]').boundingBox())!;
   const head = (await page.locator('.ib-listcol .ib-lhead').boundingBox())!;
-  const band = (await page.locator('.ib-listcol .ib-band').first().boundingBox())!;
+  const first = (await page.locator('.ib-listcol .ib-lbody [data-row]').first().boundingBox())!;
   expect(nav.y).toBeGreaterThanOrEqual(head.y + head.height - 1);
-  expect(nav.y + nav.height).toBeLessThanOrEqual(band.y + 1);
+  expect(nav.y + nav.height).toBeLessThanOrEqual(first.y + 1);
 
   await page.reload();
   await expect.poll(() => pillOrder(page)).toEqual(starred);

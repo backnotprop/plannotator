@@ -252,7 +252,7 @@ test('opening a card, then its thread, then the way back lands on the same filte
   await expect(panel).toBeVisible();
   expect(await hashOf(page)).toBe(`#board&project=${project.workspaces}&card=${ids.design}`);
   await expect(page.locator('.ib-blanes .ib-bcard')).toHaveCount(4);
-  await panel.locator('[data-card-thread]').first().click();
+  await panel.locator('[data-card-open-thread]').click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   expect(await hashOf(page)).toContain(`board-project=${project.workspaces}`);
   await page.locator('[data-thread-card]').click();
@@ -327,7 +327,7 @@ test('initiatives: made from the filter, set from a card\'s menu and the opened 
 
   // A card's thread and back: the same filtered Board.
   await cardEl(page, ids.design).locator('[data-card-open]').click();
-  await page.locator(`[data-card-panel="${ids.design}"] [data-card-thread]`).first().click();
+  await page.locator(`[data-card-panel="${ids.design}"] [data-card-open-thread]`).click();
   await expect(page.locator('[data-thread-card]')).toBeVisible();
   expect(await hashOf(page)).toContain(`board-initiative=${design}`);
   await page.locator('[data-thread-card]').click();

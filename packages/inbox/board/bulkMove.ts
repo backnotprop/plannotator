@@ -150,6 +150,13 @@ export function bulkMovePartial(
   return `${head} ${left.length === 1 ? `“${left[0]!.title}” did not.` : `${left.length} did not.`}${again}`;
 }
 
+/** The cards that stayed where they are because their agents keep them, by name, each with why. */
+export function cardsStayed(stayed: readonly { card: InboxCardWire; why: string }[]): string {
+  const names = stayed.map(({ card }) => `“${card.title}”`);
+  const all = names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `${all} did not move. ${[...new Set(stayed.map(({ why }) => why))].join(' ')}`;
+}
+
 /** The toast after a bulk move, with Undo: "Moved to In review · 3 cards". `name`: the person's column's. */
 export function bulkMoveToast(moved: number, column: InboxCardColumn, name: string = INBOX_CARD_COLUMN_LABELS[column]): { lead: string; detail: string } {
   return { lead: `Moved to ${name}`, detail: cardsWord(moved) };

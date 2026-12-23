@@ -6,6 +6,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { rowMenuActions, type RowMenuAction } from '../rowMenu';
+import { priorityRemoveLabel } from '../priority';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
@@ -23,6 +24,7 @@ import type { BandMenuAction } from '../markAllRead';
 import { ListDrops, RowDragHelp, THREAD_DRAG_HELP_ID, useRowsDraggable } from './listDrops';
 import { canRenameThread } from '../data/actions/renameThread';
 import { startThreadRename } from '../thread/threadRename';
+import { focusRow, inList, listRowOrder } from '../listRows';
 export { useRowDragA11y } from './listDrops';
 
 export interface ThreadRowMenuProps {
@@ -70,7 +72,7 @@ export interface ThreadRowMenuProps {
   picks?: MenuPicks;
   /**
    * The group bands' menu (markAllRead.ts): a right-click, a held finger or the menu key on a band opens Mark all as
-   * read, Archive all and (on a band of open questions) Re-ask all for that band's threads, each where it has something to take. A band with neither, or none
+   * read and Archive all for that band's threads, each where it has something to take. A band with neither, or none
    * of this (absent): the browser's own menu, and its click is the band's toggle as ever.
    */
   bands?: BandMenu;
@@ -90,7 +92,6 @@ export interface BandMenu {
 const BAND_LABELS: Record<BandMenuAction, { label: string; icon: IconName }> = {
   read: { label: 'Mark all as read', icon: 'checkCircle' },
   archive: { label: 'Archive all', icon: 'archive' },
-  reask: { label: 'Re-ask all', icon: 'refresh' },
 };
 
 /** A band's id in the menu (a thread's is its own `msg_…` id). */
@@ -156,7 +157,6 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     if (band !== null) return body.current?.querySelector<HTMLElement>(`.ib-group[data-section-id="${CSS.escape(band)}"] > button.ib-band`) ?? null;
     return body.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`) ?? null;
   };
-  const rowOrder = () => [...(body.current?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!);
   const bandOrder = () => [...(body.current?.querySelectorAll('.ib-group[data-section-id] > button.ib-band') ?? [])].map((el) => bandMenuId(el.parentElement!.getAttribute('data-section-id')!));
   const firstBand = () => body.current?.querySelector<HTMLElement>('button.ib-band') ?? null;
   const bands = props.bands;
@@ -170,15 +170,20 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
       return band !== null ? (bands?.actionsOf(band).length ?? 0) > 0 : !!props.rowOf(id) && !props.rowOf(id)!.later;
     },
     buttonFor,
+    listed: (id) => (bandOf(id) !== null ? buttonFor(id) !== null : inList(body.current, id)),
+    focusItem: (id) => {
+      if (bandOf(id) !== null) buttonFor(id)?.focus({ preventScroll: true });
+      else if (body.current) focusRow(body.current, id);
+    },
     // A row that left the rows on screen: the row now in its slot, else the first band. A band that left: the band now
     // in its slot.
-    slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : rowOrder(), fallback: firstBand }),
+    slotOf: (id) => ({ order: bandOf(id) !== null ? bandOrder() : listRowOrder(body.current), fallback: firstBand }),
     // What a write (Mark read, Mark unread, Archive, Remove from) changes on a row: once it differs, the write has landed.
     stateOf: (id) => {
       const band = bandOf(id);
       if (band !== null) return bands?.stateOf(band) ?? '';
       const row = props.rowOf(id);
-      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.snoozed?.until ?? ''}|${row.priority ? 'p' : ''}|${row.tags?.join(',') ?? ''}` : '';
+      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.snoozed?.until ?? ''}|${row.priority ? 'p' : row.ranked ? 'r' : ''}|${row.tags?.join(',') ?? ''}` : '';
     },
     disabled: props.disabled,
     held: props.held,
@@ -273,7 +278,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     [],
   );
   // Hide pull request names how many (and "merge request" on GitLab).
-  const labelOf = (action: RowMenuAction) => (action === 'hide-pulls' && target ? hideKeysWords(target.hide_pulls ?? []) : LABELS[action].label);
+  const labelOf = (action: RowMenuAction) => (action === 'hide-pulls' && target ? hideKeysWords(target.hide_pulls ?? []) : action === 'priority-remove' && target ? priorityRemoveLabel(target) : LABELS[action].label);
   const item = (action: RowMenuAction) =>
     action === 'snooze' && snoozeBlocked ? (
       <Menu.Item key={action} className="ib-pmi" label={`Snooze: update ${snoozeBlocked.name} first`} data-row-action="snooze" data-snooze-blocked="" onClick={() => target && props.onSnoozeBlocked?.(target)}>

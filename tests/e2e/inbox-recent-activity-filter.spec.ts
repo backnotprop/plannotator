@@ -5,7 +5,7 @@
  *
  *  - before anything else, three threads seeded with the person's replies minutes apart (Ada Novak's 4 min ago, Bob
  *    Tully's 18, Charlie Dunn's 41, which its agent has answered since, 30 min ago): with the pick on they draw newest
- *    first, though Smart groups put Charlie Dunn's first, and each row shows the time of the person's act, the time the
+ *    first, and each row shows the time of the person's act, the time the
  *    list is sorted by, so the times read 4, 18 and 41 minutes ago down the list (never Charlie Dunn's agent's 30), on
  *    a desktop and on a phone 390 and 320 wide (no row wider than the screen);
  *  - the person opens two threads by clicking their rows (Charlie Dunn's, then Bob Tully's: both wait on them): a look
@@ -21,7 +21,7 @@
  *    is while the thread is open and through the list read after it, and a thread acted in meanwhile (a film played
  *    in another window) is not drawn yet; closing the thread settles the list, both now at the top, the view still on;
  *  - Escape, one layer at a time: with a thread open it closes the thread and the view stays; the next leaves the
- *    view; Done leaves it too: the Smart groups back as they were, every thread in the list's own order, no badge;
+ *    view; Done leaves it too: the list back as it was, every thread in its own order, no badge;
  *  - a reply being typed, then the mouse resting on the funnel and a click on the short list's Recent activity: the
  *    view switches and the reply box keeps focus, its words and caret, never blurred.
  *
@@ -50,6 +50,7 @@ import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { InboxStore } from '../../packages/shared/inbox/store';
 import { TITLE_FILTER_LABEL } from '../../packages/inbox/listTitleFilter';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -110,11 +111,11 @@ async function shotBoth(page: Page, dark: string, light: string) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
-/** The list's group bands (none while the list is one list). */
+/** The bands folded under the list. */
 const bands = (page: Page) => page.locator('.ib-lbody .ib-band');
 
 /** The ⋮ menu's View choice. */
-async function chooseView(page: Page, view: 'grouped' | 'list' | 'agents') {
+async function chooseView(page: Page, view: 'list' | 'agents') {
   await page.locator('.ib-listcol [data-tidy-menu]').first().click();
   await page.locator(`[data-tidy-menu-popup] [data-list-view="${view}"]`).click();
   await expect(page.locator(`[data-tidy-menu-popup] [data-list-view="${view}"]`)).toHaveAttribute('aria-checked', 'true');
@@ -122,18 +123,10 @@ async function chooseView(page: Page, view: 'grouped' | 'list' | 'agents') {
   await expect(page.locator('[data-tidy-menu-popup]')).toHaveCount(0);
 }
 
-/** Quiet's band, opened when it is folded. */
-async function openQuiet(page: Page) {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] .ib-band');
-  await expect(band).toBeVisible();
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
-
 /**
  * Three threads whose last act is the person's own reply, minutes apart, so the row times read the order: Ada Novak's
  * reply 4 min ago (Sent), Bob Tully's 18 (Sent), Charlie Dunn's 41, which its agent answered 30 min ago with a
- * question (Waiting on you, so Smart groups draw it first). Written before the Inbox starts, as inbox-tidy.spec.ts does.
+ * question. Written before the Inbox starts, as inbox-tidy.spec.ts does.
  */
 function seed(dataDir: string, project: string): World['seeded'] {
   const now = Date.now();
@@ -160,17 +153,6 @@ function seed(dataDir: string, project: string): World['seeded'] {
   reply(ada.id, 'Thanks, these read well.', 'seed-ada');
   for (const id of [ada.thread_id, bob.thread_id, charlie.thread_id, again.thread_id]) store.markSeen(id);
   return { ada: ada.thread_id, bob: bob.thread_id, charlie: charlie.thread_id };
-}
-
-/**
- * A time zone where it is about noon now (12:00 to 12:59), so every seeded act (three hours back at most) and the
- * whole run fall on one day there, and each row writes its time as a time of day. Run near midnight in the runner's
- * zone, Charlie Dunn's act (41 min ago) and his agent's message (30 min ago) both fell on the day before: both read
- * "Nov 23", and the row could not show which of the two it draws.
- */
-function noonZone(now = new Date()): string {
-  const east = 12 - now.getUTCHours();
-  return east === 0 ? 'Etc/GMT' : `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`;
 }
 
 const ask = (prompt: string) => ['The draft is ready for a look.', '', ':::question', prompt, '', '- [ ] Yes', '- [ ] Not yet', ':::'].join('\n');
@@ -358,7 +340,6 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   // Its button again leaves it for what follows.
   await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
-  await expect(bands(page).first()).toBeVisible();
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
@@ -412,7 +393,7 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Needs you', 'Today']);
+  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Priority', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
@@ -439,18 +420,17 @@ test('on: only the six, one list newest first by the act, no group bands, no bad
   await still(page);
   await shot(page, '02-filter-on.png');
 
-  // The Agents view draws the same one list while the view is on, and the groups' view is chosen back.
+  // The Agents view draws the same one list while the view is on, and the list is chosen back.
   await chooseView(page, 'agents');
   await expect.poll(() => listOrder(page)).toEqual(newestFirst);
   await expect(bands(page)).toHaveCount(0);
-  await chooseView(page, 'grouped');
+  await chooseView(page, 'list');
   await expect(recentBar(page)).toBeVisible();
 
   // A reload: kept nowhere, so the list comes back as it was.
   await page.reload();
   await expect(rowButton(page, threads.bob)).toBeVisible();
   await expect(recentBar(page)).toHaveCount(0);
-  await expect(bands(page).first()).toBeVisible();
   // Leaving the list (Artifacts) and coming back: off too.
   await viewOn(page);
   await page.evaluate(() => void (location.hash = 'artifacts'));
@@ -523,14 +503,12 @@ test('Escape, one layer at a time: search closed first leaves no hold; the open 
   await expect.poll(focusedRow).toBe(threads.bob);
   await page.keyboard.press('Escape');
   await expect(recentBar(page)).toHaveCount(0);
-  // The groups drawn back: focus stays on Bob Tully's row (it waits on the person, so a group shows it), never on the page.
+  // The list drawn back: focus stays on Bob Tully's row, never on the page.
   await expect.poll(focusedRow).toBe(threads.bob);
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
-  await openQuiet(page);
   for (const id of Object.values(threads)) await expect(rowButton(page, id)).toBeVisible();
-  // The groups again: Ada Novak's in Quiet, and Charlie Dunn's newer message above Bob Tully's.
-  await expect(page.locator(`.ib-lbody [data-section-id="quiet"] [data-thread-id="${threads.ada}"]`)).toBeVisible();
+  // The list again: Charlie Dunn's newer message above Bob Tully's.
   const order = await listOrder(page);
   expect(order.indexOf(threads.charlie)).toBeLessThan(order.indexOf(threads.bob));
   await shot(page, '03-filter-off.png');
@@ -604,8 +582,9 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
-  await page.keyboard.press('Tab');
-  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) waiting on you$/);
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads waiting on you, ranked');
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const beside of [false, true]) {
     if (beside) {
@@ -614,7 +593,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
     }
     await expect(chip('sent')).toHaveCount(0);
     const rest = await xs();
-    for (const key of ['recent', 'notSeen', 'needsYou']) {
+    for (const key of ['priority', 'recent', 'notSeen']) {
       await chip(key).click();
       await expect(chip(key)).toHaveAttribute('aria-pressed', 'true');
       await expect(fresh).toHaveAttribute('aria-pressed', 'false');
@@ -635,7 +614,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
     await expect(chip('sent')).toHaveCount(0);
     await expect(fresh).toBeFocused();
     expect(await xs(), 'Last sent off').toEqual(rest);
-    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['New', 'Recent', 'Not seen', 'Needs you']);
+    await expect(page.locator('.ib-listcol [data-view-bar] .ib-vsw-b')).toHaveText(['New', 'Priority', 'Recent', 'Not seen']);
   }
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
   // "Filter row" hides the chips, the list rising into their room, and shows them again.

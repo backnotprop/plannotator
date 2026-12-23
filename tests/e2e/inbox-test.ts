@@ -25,13 +25,6 @@ async function prepare(context: BrowserContext): Promise<BrowserContext> {
   context.on('close', () => contexts.delete(context));
   await context.addInitScript(() => {
     (window as { __plannotatorInboxHeld?: object }).__plannotatorInboxHeld = {};
-    // The specs were written for Smart groups, the default until Simple list took its place (listView.ts): each
-    // browser starts as a person who picked Smart groups, unless the spec picked a view itself.
-    try {
-      if (!/(?:^|; )plannotator-inbox-list-view=/.test(document.cookie)) document.cookie = 'plannotator-inbox-list-view=grouped; path=/; max-age=31536000; SameSite=Lax';
-    } catch {
-      // A page with no cookies (about:blank, a data: URL).
-    }
   });
   return context;
 }

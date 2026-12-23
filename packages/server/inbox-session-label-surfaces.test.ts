@@ -186,7 +186,7 @@ describe("the routes carry each session's own label", () => {
     const list = await read(server, "local", "/api/inbox/threads");
     expect(Object.keys(list.session_labels).sort()).toEqual(["ses-login", "ses-plain"]);
     expect(list.session_labels["ses-login"]).toBe("Login, take two");
-    expect(list.session_labels["ses-plain"]).toBe(`Evil ${"x".repeat(55)}`);
+    expect(list.session_labels["ses-plain"]).toBe(`Evil ${"x".repeat(54)}…`);
     expect(liveLabels(await read(server, "local", `/api/inbox/threads/${threadId}/taggable`))["ses-docs"]).toBeUndefined();
   });
 

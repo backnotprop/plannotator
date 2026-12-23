@@ -111,12 +111,6 @@ export function listCovered(): boolean {
   return isPhone() || covering.thread;
 }
 
-/** A row of the list on screen, by its thread (one element per row: the wide, three-line or phone row). */
-export function rowElement(body: ParentNode, threadId: string): HTMLElement | null {
-  // The one on screen: a list draws some rows twice (one hidden), and a row in folded Quiet is not drawn at all.
-  return [...body.querySelectorAll<HTMLElement>(`[data-thread-id="${CSS.escape(threadId)}"]`)].find((el) => el.getClientRects().length > 0) ?? null;
-}
-
 /** The tab is visible and has focus: what the tour's replay needs to stand in for notifications with its chip. */
 export function tourPageInFront(): boolean {
   return document.visibilityState === 'visible' && document.hasFocus();

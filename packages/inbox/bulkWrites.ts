@@ -260,7 +260,7 @@ export function bulkWrites(host: BulkHost) {
     finish(
       'snooze',
       outcomes,
-      undoWith(outcomes, ({ row }) => inboxApi.snooze(row.thread_id, row.snoozed && inboxSnoozeRunning(row.snoozed.until) ? row.snoozed.until : null, row.snoozed?.at), putBack(drawnBefore)),
+      undoWith(outcomes, ({ row }) => inboxApi.snooze(row.thread_id, row.snoozed && inboxSnoozeRunning(row.snoozed.until) ? row.snoozed.until : null, { at: row.snoozed?.at }), putBack(drawnBefore)),
       inboxSnoozeWhen(until),
     );
   };

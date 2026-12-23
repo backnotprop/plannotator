@@ -10,7 +10,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { idsIn, InboxApiError, inboxApi, type MachineView, type OutboxView } from './api';
+import { idsIn, InboxApiError, inboxApi, resetListReads, type MachineView, type OutboxView } from './api';
 import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
 import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine } from './machines';
@@ -394,6 +394,43 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     // A first thread in the local group still belongs here, even if another machine later claims it.
     rememberMachine([held], MAC);
     expect(machineOf(held)).toBeNull();
+  });
+
+  test("a ranked thread of a linked machine stays that machine's: the ranking names no machine", async () => {
+    const model = { ...listOf([ROW(REMOTE, MAC)]), ranking: [{ thread_id: REMOTE, blocks: [], blocked_by: [] }] };
+    await withFetch(() => json(model), () => inboxApi.list());
+    expect(machineOf(REMOTE)).toBe(MAC);
+  });
+
+  test('a list read as changes teaches the same routes and rows as whole lists: a row changed, came, left, and a new list', async () => {
+    const [CAME, CAME_FAR, PICKED] = ['thr_01KCAME00000000000000001', 'thr_01KCAMEFAR000000000000001', 'att_01KPICKED0000000000000001'];
+    const FAR_PROJECT = { project: { id: 'prj_01KFAR00000000000000000001', name: 'far' } };
+    // Two rows the window mends (no last_at; tags that are no list), so a row it kept is compared too.
+    const start = [ROW(LOCAL, undefined, { last_at: null }), ROW(REMOTE, MAC, { tags: 5 })];
+    const changed = ROW(LOCAL, undefined, { subject: 'Changed', latest_message: { attachment_id: PICKED } });
+    const steps = [start, [changed, start[1]!], [ROW(CAME), changed, start[1]!, ROW(CAME_FAR, MAC, FAR_PROJECT)], [ROW(CAME), start[1]!], [ROW(CAME_FAR, MINI), ROW(LOCAL)]];
+    const ids = [LOCAL, REMOTE, CAME, CAME_FAR, PICKED, LOCAL_PROJECT, REMOTE_PROJECT, FAR_PROJECT.project.id];
+    const run = async (delta: boolean) => {
+      resetMachineRoutes();
+      resetListReads();
+      const seen: unknown[] = [];
+      for (const [at, rows] of steps.entries()) {
+        const whole = { ...listOf(rows), list_version: `v${at}` };
+        const before = new Set((steps[at - 1] ?? []).map((row) => JSON.stringify(row)));
+        const { sections, ...rest } = whole;
+        // The last step is a whole new list to both.
+        const answer = delta && at > 0 && at < steps.length - 1 ? { ...rest, delta: { since: `v${at - 1}`, rows: rows.filter((row) => !before.has(JSON.stringify(row))), sections: sections.map((section) => ({ ...section, threads: section.threads.map((row) => row.thread_id) })), lists: {} } } : whole;
+        let model!: Awaited<ReturnType<typeof inboxApi.list>>;
+        await withFetch(() => json(answer), async () => void (model = await inboxApi.list()));
+        seen.push({ rows: model.sections, routes: ids.map((id) => [id, machineOf(id), isKnownLocal(id), isContested(id)]) });
+      }
+      return seen;
+    };
+    const asChanges = await run(true);
+    expect(asChanges).toEqual(await run(false));
+    // The last list's other machine claims a thread MacBook had: the steps do reach every kind of answer.
+    expect(isContested(CAME_FAR)).toBe(true);
+    expect(isKnownLocal(PICKED)).toBe(true);
   });
 
   test('a peer listing a local active id: the id stays local, and no later answer or frame from a linked machine claims it', async () => {

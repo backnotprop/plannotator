@@ -159,6 +159,13 @@ describe('the palette\'s Actions', () => {
     expect(composeActions('relay timeout', targets, null)).toEqual([]);
   });
 
+  test('a linked computer\'s session names its computer, is found by it, and is the last one sent to', () => {
+    const far = { ...targets.find((t) => t.host === 'pi')!, session: 'ses-far', machine_name: 'Laptop' };
+    const all = [...targets, far];
+    expect(composeActions('laptop', all, null).map(actionLabel)).toEqual([`Message Pi in ${far.project.name} · Laptop`]);
+    expect(composeActions('', all, 'ses-far').map(actionLabel)).toEqual(['New message…', `Message Pi in ${far.project.name} · Laptop`]);
+  });
+
   test('a word calls an action whole or by 3 letters of its start; two letters, or words off the brief\'s list, do not', () => {
     const offersNew = (q: string) => composeActions(q, targets, null).some((a) => a.kind === 'new');
     for (const word of ['re', 'co', 'me', 'as', 'compose', 'draft', 'write']) expect(offersNew(word)).toBe(false);

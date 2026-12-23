@@ -81,7 +81,7 @@ function listRow(n: number, extra: Partial<InboxListRow> = {}): InboxListRow {
     subject: `Fix the totals ${n}`,
     author: { kind: 'agent', host: 'claude-code', session: `ses_${n % 3}`, name: null },
     created_at: '2026-11-07T10:00:00.000Z',
-    last_at: '2026-11-07T10:00:00.000Z',
+    last_at: new Date(Date.UTC(2026, 10, 7, 10, 0, -n)).toISOString(),
     last_author: 'agent',
     message_count: 1,
     resolved_at: null,

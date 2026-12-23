@@ -10,12 +10,9 @@
  * (components/StraightInRow.tsx) or by the line's one-time tip (app/heldTip.tsx), both through `saveStraightIn`.
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { post, type SettingsModel } from '../../api';
 import { inboxUrl } from '../../inboxUrl';
 import { holdView, restoreView, type ViewHold } from '../../holdView';
-import { showLandsIn } from '../../held';
-import type { useListGroups } from '../../listGroups';
 
 type WithStraightIn = { straight_in?: { on?: unknown } };
 
@@ -55,23 +52,20 @@ export function setStraightInShower(next: (() => void) | null): void {
 }
 
 /** The list's groups, as InboxList holds them (listGroups.ts `useListGroups`). */
-type ListGroupsOpen = Pick<ReturnType<typeof useListGroups>, 'state' | 'open'>;
-
 /**
  * InboxList's part of a straight-in arrival, as its Show (InboxList `showNew`): the reader never moves (holdView.ts:
- * browser scroll anchoring cannot be relied on), and a closed group the rows land in opens, so they come in in sight.
- * `groups`: null where the list has none to open (List, Agents). `arrive`: what else Show does there (Agents' opens).
- * The view is noted as the read is taken; the commit that draws the rows puts it back before App's slide is measured,
- * then opens the groups they landed in (held.ts `showLandsIn`), and that commit is held too.
+ * browser scroll anchoring cannot be relied on).
+ * `arrive`: what else Show does there (Agents opens the agents the rows land under).
+ * The view is noted as the read is taken; the commit that draws the rows puts it back before App's slide is measured.
  */
-export function useStraightInShow(body: RefObject<HTMLElement | null>, sections: readonly InboxListSection[], groups: ListGroupsOpen | null, arrive: () => void): void {
-  const now = useRef({ sections, arrive });
-  now.current = { sections, arrive };
-  const pending = useRef<{ hold: ViewHold | null; from: readonly InboxListSection[] | null } | null>(null);
+export function useStraightInShow(body: RefObject<HTMLElement | null>, arrive: () => void): void {
+  const now = useRef(arrive);
+  now.current = arrive;
+  const pending = useRef<{ hold: ViewHold | null } | null>(null);
   useEffect(() => {
     const mine = () => {
-      pending.current = { hold: body.current ? holdView(body.current) : null, from: now.current.sections };
-      now.current.arrive();
+      pending.current = { hold: body.current ? holdView(body.current) : null };
+      now.current();
     };
     setStraightInShower(mine);
     return () => {
@@ -83,10 +77,6 @@ export function useStraightInShow(body: RefObject<HTMLElement | null>, sections:
     if (!was) return;
     pending.current = null;
     if (was.hold && body.current) restoreView(body.current, was.hold);
-    const closed = was.from && groups ? showLandsIn(was.from, sections).filter((id) => !groups.state(id).open) : [];
-    if (closed.length === 0) return;
-    pending.current = { hold: was.hold, from: null };
-    groups!.open(closed);
   });
 }
 

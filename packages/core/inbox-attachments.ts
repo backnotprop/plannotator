@@ -488,7 +488,8 @@ export function formatInboxVideoTime(seconds: number): string {
  * A comment on a video (contract: `adr/implementation/inbox-mobile.md`):
  * Plannotator's `Annotation` with this `blockId` and `inboxVideo: { time }`,
  * the moment in seconds from the start (millisecond precision). The frame the
- * window grabbed, when there is one, rides `images[0]`. A comment on a
+ * window grabbed, when there is one, rides `images[0]`. On a stretch,
+ * `inboxVideo.end` is where it ends and `images[1]` its last frame. A comment on a
  * recording (`audio`) is the same shape, with no frame: one contract for every
  * comment at a moment, so a reader that knows videos reads recordings too.
  */
@@ -501,6 +502,33 @@ export function readInboxVideoTime(annotation: unknown): number | null {
   if (!video || typeof video !== "object") return null;
   const time = (video as { time?: unknown }).time;
   return typeof time === "number" && Number.isFinite(time) && time >= 0 ? time : null;
+}
+
+/**
+ * Where the stretch a comment is on ends (`inboxVideo.end`, seconds, after its `time`), or null: it is on a moment.
+ * Optional and additive: a reader that does not know it reads the comment at its start.
+ */
+export function readInboxVideoEnd(annotation: unknown): number | null {
+  const time = readInboxVideoTime(annotation);
+  if (time === null) return null;
+  const end = (annotation as { inboxVideo: { end?: unknown } }).inboxVideo.end;
+  return typeof end === "number" && Number.isFinite(end) && end > time ? end : null;
+}
+
+/** "0:42", or a stretch, "0:42 to 0:51"; within one second, to the tenth: "0:42.3 to 0:42.9". */
+export function formatInboxVideoStretch(time: number, end: number | null | undefined): string {
+  const from = formatInboxVideoTime(time);
+  if (end == null) return from;
+  const to = formatInboxVideoTime(end);
+  if (from !== to) return `${from} to ${to}`;
+  const tenth = (seconds: number) => Math.floor((Math.round(seconds * 1000) % 1000) / 100);
+  return `${from}.${tenth(time)} to ${to}.${tenth(end)}`;
+}
+
+/** When a stored comment is on the film, in words; null when it is not at a moment. */
+export function inboxVideoWhen(annotation: unknown): string | null {
+  const time = readInboxVideoTime(annotation);
+  return time === null ? null : formatInboxVideoStretch(time, readInboxVideoEnd(annotation));
 }
 
 /**

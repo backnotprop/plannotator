@@ -431,10 +431,10 @@ test.skipIf(!hasDom)('two copies of one raw clip both stay the same players acro
   expect(videos).toHaveLength(2);
   expect(host!.querySelector('span[data-inline-media][data-inline-media-src]')!.hasAttribute('src')).toBe(false);
   await redraw(body('Clip'), [{ ...B, width: 3200 }], []);
-  expect([...host!.querySelectorAll('video[data-inline-media]')]).toEqual(videos);
+  expect([...host!.querySelectorAll('video[data-inline-media]')].map((el, i) => el === videos[i])).toEqual([true, true]);
   expect(host!.querySelector('span[data-inline-media-src]')!.textContent).toBe('decoy');
   await redraw(body('Renamed'), [{ ...B, width: 3200 }], []);
-  expect([...host!.querySelectorAll('video[data-inline-media]')]).toEqual(videos);
+  expect([...host!.querySelectorAll('video[data-inline-media]')].map((el, i) => el === videos[i])).toEqual([true, true]);
   expect(videos[0]!.getAttribute('aria-label')).toBe('Renamed');
 });
 

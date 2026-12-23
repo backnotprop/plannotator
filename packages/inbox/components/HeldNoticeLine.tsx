@@ -1,8 +1,8 @@
 import { Component, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Icon } from '../icons';
 import { holdView, restoreView, type ViewHold } from '../holdView';
-import type { InboxListGroupId } from '@plannotator/core/inbox-types';
 import { countLine, type NewsLine } from '../newsWords';
+import { markHeldBar, markHeldBarTwo } from '../pageMarks';
 import { isTextCut, Tip } from './Tip';
 import { HeldTip, type HeldTipHost } from '../app/heldTip';
 
@@ -13,7 +13,6 @@ type NoticeIcon = 'inbox' | 'refresh';
 export interface ListNotice {
   count: number;
   project?: string | null;
-  lands?: readonly InboxListGroupId[];
   /** What came in this list (newsWords.ts `hereLine`); absent: "N new in <project>", the words before it said what came. */
   here?: NewsLine | null;
   /** What came outside this project or filter view (`elsewhereLine`): drawn only where the list can go to the Inbox. */
@@ -83,7 +82,7 @@ export function HeldNoticeLine({ here, elsewhere, onShow, onShowAll, icon = 'inb
   const lines = (here ? 1 : 0) + (elsewhere && onShowAll ? 1 : 0);
   if (lines === 0) return null;
   return (
-    <div className="ib-notice-stick" data-held-bar="" data-lines={lines}>
+    <div ref={lines === 2 ? markHeldBarTwo : markHeldBar} className="ib-notice-stick" data-held-bar="" data-lines={lines}>
       {here && <NewsButton line={here} onPress={onShow} elsewhere={false} icon={icon} />}
       {elsewhere && onShowAll && <NewsButton line={elsewhere} onPress={onShowAll} elsewhere icon={icon} />}
       {/* The one-time "straight into the list" tip (app/heldTip.tsx), hanging from this line's Show. */}

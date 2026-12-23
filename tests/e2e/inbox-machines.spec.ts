@@ -554,6 +554,32 @@ test('4. MacBook asleep: greyed rows under "MacBook asleep since"; an answer wai
   expect((await back.nextReply(macHeldThread, 15)).body).toContain('Split it per account first');
 });
 
+test("4a. Studio restarts as the person answers MacBook's thread: the refused answer goes by itself, once", async () => {
+  await page.goto(`${studio.url}#thread=${macHeldThread}`);
+  await expect(page.locator('section.ib-pane .ib-subject')).toHaveText('Nightly reconcile is slow');
+  await page.waitForTimeout(1_500);
+  let letGo = () => {};
+  const gate = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route('**/api/inbox/drafts', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const catchingUp = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/inbox/drafts', { timeout: 30_000 });
+  await stopScratchInbox(studio.dataDir);
+  start(studio);
+  await catchingUp;
+  const refused = page.waitForResponse((res) => /\/reply$/.test(new URL(res.url()).pathname) && res.status() === 409, { timeout: 30_000 });
+  await reply('Start with the largest account.');
+  await refused;
+  letGo();
+  const there = async () => (await json<{ thread: { messages: { body: string }[] } }>(macbook, `/api/inbox/threads/${macHeldThread}`)).thread.messages.filter((m) => m.body.includes('Start with the largest account.')).length;
+  await expect.poll(there, { timeout: 45_000 }).toBe(1);
+  await page.waitForTimeout(1_500);
+  expect(await there()).toBe(1);
+  await expect(page.getByText(/This Inbox page is out of date/)).toHaveCount(0);
+  await page.unroute('**/api/inbox/drafts');
+});
+
 test('4b. a pick for MacBook while it sleeps says it is waiting, stays picked, and is saved there when MacBook is back', async () => {
   await page.goto(`${studio.url}#thread=${macWaiting}`);
   const pane = page.locator('section.ib-pane');

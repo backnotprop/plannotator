@@ -73,7 +73,7 @@ export const SETTLE_EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
  */
 export const SHOW_LIT_AFTER_SLIDE_MS = Math.max(SETTLE_MOVE_MS, SETTLE_ENTER_DELAY_MS + SETTLE_ENTER_MS);
 export const SHOW_LIT_MS = 3000;
-/** The id every settle animation carries, so a new settle can cancel the last one's. */
+/** The id every settle animation carries. */
 export const SETTLE_ANIMATION_ID = 'ib-settle';
 
 export interface Box {
@@ -162,6 +162,9 @@ export interface SettleSnapshot {
   scrollTop: number;
 }
 
+/** The animations each list's last settle started. Asking the list for them (`getAnimations`) walks every row it draws. */
+const playing = new WeakMap<HTMLElement, Animation[]>();
+
 /**
  * Stop a settle that is still playing (its rows jump to their places) and
  * drop its fading copies: a new settle starts, or a thread opens and the list
@@ -169,8 +172,8 @@ export interface SettleSnapshot {
  */
 export function stopSettle(body: HTMLElement): void {
   for (const ghost of body.querySelectorAll('.ib-settle-ghost')) ghost.remove();
-  if (typeof body.getAnimations !== 'function') return;
-  for (const animation of body.getAnimations({ subtree: true })) if (animation.id === SETTLE_ANIMATION_ID) animation.cancel();
+  for (const animation of playing.get(body) ?? []) animation.cancel();
+  playing.delete(body);
 }
 
 /**
@@ -198,22 +201,24 @@ export function playSettle(body: HTMLElement, before: SettleSnapshot): SettlePla
   const bodyBox = boxOf(body);
   const plan = planSettle(before.boxes, after, { top: bodyBox.top, bottom: bodyBox.top + bodyBox.height });
   if (typeof HTMLElement.prototype.animate !== 'function') return plan;
+  const started: Animation[] = [];
+  playing.set(body, started);
   for (const { key, dx, dy } of plan.moves) {
     // Above what is fading in or out on its way (a row is positioned; z-index holds only while it moves).
-    now.get(key)!.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], {
+    started.push(now.get(key)!.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], {
       id: SETTLE_ANIMATION_ID,
       duration: SETTLE_MOVE_MS,
       easing: SETTLE_MOVE_EASE,
-    });
+    }));
   }
   for (const key of plan.enters) {
-    now.get(key)!.animate([{ opacity: 0 }, { opacity: 1 }], {
+    started.push(now.get(key)!.animate([{ opacity: 0 }, { opacity: 1 }], {
       id: SETTLE_ANIMATION_ID,
       duration: SETTLE_ENTER_MS,
       delay: SETTLE_ENTER_DELAY_MS,
       easing: SETTLE_EASE_OUT,
       fill: 'backwards',
-    });
+    }));
   }
   for (const key of plan.leaves) {
     const source = before.elements.get(key);
@@ -236,8 +241,10 @@ export function playSettle(body: HTMLElement, before: SettleSnapshot): SettlePla
     ghost.style.left = `${was.left - before.bodyBox.left}px`;
     ghost.style.width = `${was.width}px`;
     ghost.style.height = `${was.height}px`;
-    body.appendChild(ghost);
+    // Never the list's own last child: the section before it would have every row styled again (WebKit: 0.9 s at 3,000 rows).
+    (body.querySelector(':scope > .ib-settle-end') ?? body).append(ghost);
     const fade = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { id: SETTLE_ANIMATION_ID, duration: SETTLE_LEAVE_MS, easing: SETTLE_EASE_OUT, fill: 'forwards' });
+    started.push(fade);
     const drop = () => ghost.remove();
     fade.onfinish = drop;
     fade.oncancel = drop;

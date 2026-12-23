@@ -344,7 +344,7 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
-  /** Agents rank Priority (experimental `priority-ranking`). Off (the default), the guide says nothing of it. */
+  /** Agents rank Priority (experimental `priority-ranking`, on by default). Off, the guide says nothing of it. */
   ranking?: boolean;
   /** Swarm is on (config `experimental.swarm`). Off (the default), the guide has no Swarm section; its capability is still named. */
   swarm?: boolean;
@@ -710,8 +710,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     // No line for a thread's canvas: an agent hears of it only from a reply sent from the canvas, whose last line
     // names `plannotator inbox canvas --help` (the owner, 2026-11-29).
     // Routines from a shell: one line whatever the setting, so an agent asked for one finds the command (its help says
-    // they must be on). Not on Windows, where there are no routines.
-    ...(ctx.platform !== "windows" ? ["", INBOX_ROUTINE_COMMAND_LINE] : []),
+    // they must be on).
+    "", INBOX_ROUTINE_COMMAND_LINE,
     "```",
     "",
     "`--tailscale` is the person's choice: never add it to a start you run. The MCP server and the agent tools answer only on this computer.",

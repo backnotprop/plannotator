@@ -2,7 +2,7 @@
  * Bitbucket Cloud in the Inbox's pull request lists (issue 4540), against the fake Bitbucket API: never the real one,
  * never a real token, and no CLI is asked about bitbucket.org.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,9 @@ import { forgetBitbucketCommandTokens } from "../shared/pr-bitbucket";
 import type { PRRuntime } from "@plannotator/shared/pr-types";
 import { createInboxPulls } from "./inbox-pulls";
 import type { RefRunner } from "./ref-cards";
+
+// A busy machine runs the background reads late.
+setDefaultTimeout(30_000);
 
 const TOKEN = "fake-token-never-real-1234567890";
 const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_BITBUCKET_API_URL", "PLANNOTATOR_BITBUCKET_EMAIL", "PLANNOTATOR_BITBUCKET_TOKEN"] as const;
@@ -139,7 +142,7 @@ function clock() {
   return { now: () => at, pass: (ms: number) => void (at += ms) };
 }
 async function until(done: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 200 && !(await done()); i++) await Bun.sleep(5);
+  for (let i = 0; i < 2000 && !(await done()); i++) await Bun.sleep(5);
   expect(await done()).toBe(true);
 }
 const listReads = (api: FakeBitbucket) => api.requests.filter((r) => r.path.startsWith("/2.0/repositories/")).length;

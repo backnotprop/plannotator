@@ -99,6 +99,10 @@ export function useDesktopRowLayout(props: ListRowProps & { skipped?: boolean })
   // A wide list with pins measures every counts column before paint.
   const immediate = !props.skipped || props.pinColumn || props.selected || props.menu || typeof ResizeObserver === 'undefined';
   if (immediate && drawn !== wanted) draw(wanted);
+  // A skipped row keeps the star's cell of the format it still draws, so opening a thread changes nothing in it.
+  const drawnPinColumn = useRef(props.pinColumn);
+  const pinColumn = drawn === wanted || immediate ? props.pinColumn : drawnPinColumn.current;
+  useLayoutEffect(() => { drawnPinColumn.current = pinColumn; }, [pinColumn]);
   useLayoutEffect(() => {
     if (drawn === wanted) return;
     const button = buttonRef.current;
@@ -115,5 +119,5 @@ export function useDesktopRowLayout(props: ListRowProps & { skipped?: boolean })
       }
     };
   }, [drawn, wanted]);
-  return { buttonRef, drawn };
+  return { buttonRef, drawn, pinColumn };
 }

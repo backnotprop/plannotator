@@ -9,7 +9,7 @@ import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
-import { FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { FAKE_BOAT_KEY, loseInput } from "../../tests/helpers/fake-boat";
 import { boatCall } from "./inbox-boat-machine";
 import type { LaunchBoatWork } from "./inbox-launch-boat";
 import { claudeBoatArgv, claudeStreamSteps } from "./inbox-launch-claude-boat";
@@ -175,6 +175,35 @@ for (const kept of [true, false]) {
   }, 60_000);
 }
 
+test("its input file gone from the machine: the next reply goes on in the same conversation, once", async () => {
+  const { w, first, machine } = await idleAgent();
+  const before = threadOf(w, first.id);
+  loseInput(w.boat.machines.get(machine)!.home);
+  reply(w, first.id, "Are you there?");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  // On Linux the same process still hears it.
+  expect(startsOn(w, "--resume")).toEqual(process.platform === "linux" ? [] : [sessionOf(w, first.id)]);
+  expect(startsOn(w, "--session-id")).toHaveLength(1);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  // The person reads their reply and its answer, nothing else.
+  expect(threadOf(w, first.id)).toHaveLength(before.length + 2);
+}, 60_000);
+
+test.skipIf(process.platform !== "linux")("its input file gone while a permission is asked: the answer arrives and the turn goes on", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ prompts: [BASH] });
+  const first = w.begin("Fix the build.");
+  await until("the card", () => (w.look(), w.store.threadMessageIds(first.id).some((id) => w.store.questionsOf(id).length > 0)));
+  loseInput(w.boat.machines.get([...w.boat.machines.keys()][0]!)!.home);
+  await answerCard(w, first.id);
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toEndWith("[Bash ran]");
+  expect(w.stream.starts()).toHaveLength(1);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
+
 test("this computer was off and boat put the agent to sleep in the middle of its turn: back, the turn goes on", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ workMs: 1_500 });
@@ -252,7 +281,7 @@ test("its machine asleep under background work: the line reads stopped at once, 
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
 }, 60_000);
 
-test("boat renewed its Claude sign-in under a running agent: the process starts again and the turn goes again, nothing said", async () => {
+test("boat renewed its Claude sign-in under a running agent: the turn goes on in a new process, its message told once, nothing said", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ hold: true });
   const first = w.begin("Fix the build.");
@@ -264,7 +293,7 @@ test("boat renewed its Claude sign-in under a running agent: the process starts 
   await idle(w, first.id);
   expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toStartWith("Done: Fix the build.");
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
-  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
   // No failure: no note, no failed line.
   expect(threadOf(w, first.id).some((m) => m.body.includes("OAuth"))).toBe(false);
   expect(await runOf(w, first.id)).toBeNull();
@@ -301,16 +330,154 @@ test("a background agent's line between turns is no turn: the agent stays idle a
   await answered(w, first.id, 2);
 }, 60_000);
 
-test("a sign-in refused again after the restart is the turn's error, said once; it is not started a third time", async () => {
-  const w = await claudeWorld({ onBoat: true, cleanup: push });
+/** Tries this often for a renewed sign-in, for about `ms`. */
+const triesFor = (ms: number) => [0, ...Array.from({ length: Math.ceil(ms / 200) }, () => 200)];
+const pressTryAgain = (w: ClaudeWorld, launchId: string) =>
+  w.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+const saysSignIn = (w: ClaudeWorld, rootId: string) => threadOf(w, rootId).filter((m) => /OAuth|setup-token|sign-in/.test(m.body));
+/** Refused, and refused again by the first check: it waits for the new sign-in. */
+const waitsForSignIn = (w: ClaudeWorld) => until("the sign-in checked", () => (w.look(), w.stream.probes().some((p) => p.refused)));
+
+test("a renewed sign-in that reaches the machine late: the turn waits, reads working, and goes on by itself, each message told once", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ revokedBefore: Date.now() + 4_000 });
+  const first = w.begin("Fix the build.");
+  await waitsForSignIn(w);
+  expect((await runOf(w, first.id))?.state).toBe("working");
+  // Written while it waits: it goes in after the turn that waits.
+  reply(w, first.id, "And the lint.");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).map((m) => m.body.split(" (")[0])).toEqual(["Done: Fix the build.", "Done: And the lint."]);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+  expect(timesTold(w, "And the lint.")).toBe(1);
+  expect(saysSignIn(w, first.id)).toEqual([]);
+}, 60_000);
+
+test("a sign-in refused to the end of the tries: said once, with nothing for the person to run, and Try again works", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: [0, 100, 100] });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });
   const first = w.begin("Fix the build.");
-  await until("the failure's note", () => (w.look(), threadOf(w, first.id).some((m) => m.body.includes("OAuth token revoked"))));
   await until("failed", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
   await Bun.sleep(500);
-  expect(w.stream.starts()).toHaveLength(2);
-  expect(timesTold(w, "Fix the build.")).toBe(2);
-  expect(threadOf(w, first.id).filter((m) => m.body.includes("OAuth token revoked"))).toHaveLength(1);
+  w.look();
+  expect(w.stream.probes()).toHaveLength(3);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+  expect(saysSignIn(w, first.id)).toHaveLength(1);
+  expect(saysSignIn(w, first.id)[0]!.body).not.toMatch(/OAuth|setup-token/);
+  w.set({});
+  await pressTryAgain(w, first.launch!.id);
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
+
+test("a message long after the sign-in was given up reaches a process started afresh, on the same conversation", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: [0, 100] });
+  w.set({ revokedBefore: Date.now() + 10 * 60_000 });
+  const first = w.begin("Fix the build.");
+  await until("failed", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+  // The refused process is gone; one started from here on has the new sign-in, an older one never gets it.
+  expect(w.stream.starts().filter((s) => w.stream.alive(s.pid))).toHaveLength(0);
+  w.set({ revokedBefore: Date.now() });
+  reply(w, first.id, "Are you there?");
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  expect(saysSignIn(w, first.id)).toHaveLength(1);
+}, 60_000);
+
+test("a permission answered after the sign-in was renewed counts: its tool runs once, it is not asked again, and the turn goes on in a new process", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ prompts: [BASH] });
+  const first = w.begin("Fix the build.");
+  const cards = () => w.store.threadMessageIds(first.id).flatMap((id) => w.store.questionsOf(id));
+  await until("the card", () => (w.look(), cards().length === 1));
+  w.set({ prompts: [BASH], revokedBefore: Date.now() });
+  await Bun.sleep(400);
+  w.look();
+  expect(cards().map((q) => q.state)).toEqual(["open"]);
+  expect(startsOn(w, "--resume")).toEqual([]);
+  await answerCard(w, first.id);
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toEndWith("[Bash ran]");
+  expect(cards()).toHaveLength(1);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
+
+test("a machine that slept through the renewal wakes with the old process: the next message is answered in a new one, told once", async () => {
+  const { w, first, machine } = await idleAgent();
+  w.boat.sleep(machine);
+  await until("asleep", () => w.boat.machines.get(machine)!.state === "archived");
+  w.set({ revokedBefore: Date.now() });
+  reply(w, first.id, "Are you there?");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  expect(saysSignIn(w, first.id)).toEqual([]);
+}, 60_000);
+
+test("the process with the old sign-in is gone: the next message resumes the same conversation in a new one, told once", async () => {
+  let later = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + later });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  // Past the minute a start has to connect.
+  later = 5 * 60_000;
+  w.set({ revokedBefore: Date.now() });
+  process.kill(w.stream.starts()[0]!.pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
+  await until("gone", () => !w.stream.alive(w.stream.starts()[0]!.pid));
+  await Bun.sleep(300);
+  reply(w, first.id, "Did the tests pass?");
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(new Set(w.stream.turns().map((t) => t.session)).size).toBe(1);
+  expect(timesTold(w, "Did the tests pass?")).toBe(1);
+  expect(saysSignIn(w, first.id)).toEqual([]);
+}, 60_000);
+
+test("Stop while it waits for the sign-in ends the wait: nothing starts after it, and the next reply does", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ revokedBefore: Date.now() + 10 * 60_000 });
+  const first = w.begin("Fix the build.");
+  await waitsForSignIn(w);
+  await pressStop(w, first.launch!.id);
+  await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped"));
+  const checks = w.stream.probes().length;
+  w.set({});
+  await Bun.sleep(800);
+  w.look();
+  expect(w.stream.probes()).toHaveLength(checks);
+  expect(w.stream.starts().filter((s) => w.stream.alive(s.pid))).toHaveLength(0);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+  reply(w, first.id, "Do it now.");
+  await answered(w, first.id, 1);
+  expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toStartWith("Done: Do it now.");
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+}, 60_000);
+
+test("the Inbox stops while it waits for the sign-in: the next one goes on with the wait, and the message is told once", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  w.set({ revokedBefore: Date.now() + 10 * 60_000 });
+  const first = w.begin("Fix the build.");
+  await waitsForSignIn(w);
+  const next = w.stopInbox();
+  await Bun.sleep(300);
+  next.start();
+  w.look();
+  expect((await runOf(w, first.id))?.state).toBe("working");
+  w.set({});
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  await Bun.sleep(500);
+  expect(timesTold(w, "Fix the build.")).toBe(1);
+  expect(saysSignIn(w, first.id)).toEqual([]);
 }, 60_000);
 
 test("nothing of this computer goes over: not the login shell's variables, not its folders, not the person's settings", async () => {

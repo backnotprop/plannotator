@@ -348,7 +348,7 @@ test('Close is the last action, in the warning look, after the field and outside
   expect(field.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(close.nextElementSibling).toBeNull();
   expect($('.ib-prs-acts')!.nextElementSibling).toBe($('[data-pr-select="done"]'));
-  expect($$('[data-danger]')).toEqual([close]);
+  expect($$('[data-danger]').map((el) => el === close)).toEqual([true]);
   // #8 alone can't (failing checks): no Merge, Close still last; the why is on its own line under the bar.
   click(tile(key(7))!);
   click(tile(key(8))!);

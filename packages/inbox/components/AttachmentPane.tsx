@@ -5,9 +5,9 @@ import { diagramFileReader } from './DiagramFileReader';
 import { commentsEmptyHint } from './commentsEmptyHint';
 import { useFileQuestions } from '../ask/useFileQuestions';
 import {
-  formatInboxVideoTime,
   inboxAttachmentKindLabel,
   inboxVideoMeta,
+  inboxVideoWhen, readInboxVideoEnd,
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachmentState,
@@ -109,7 +109,7 @@ import { CopyFileButton } from './CopyFileButton';
 import { LinkedMarkdown } from './LinkedMarkdown';
 import { PAGE_DESKTOP_WIDTH, desktopFitScale, pageIsWide, readPageSize, shownPageSize, writePageSize, type PageSize } from '../pageSize';
 import { tapNearSizeIcon, useSizeIconFade } from '../sizeIconFade';
-import { useFileQuestionViewerProps, type FileQuestions } from '../fileQuestions';
+import { FileQuestionEnlarge, useFileQuestionViewerProps, type FileQuestions } from '../fileQuestions';
 import { whenStill } from '../whenStill';
 import { unsavedComposer, unsavedComposers } from './unsavedComposers';
 import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
@@ -2617,7 +2617,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               ref={setScrollViewport}
             >
               <ScrollViewportProvider viewport={scrollViewport}>{kind === 'markdown' && <AttachmentRefCards key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`} root={scrollViewport} />}
-              <ImageResolverContext.Provider value={resolveImage}>
+              <ImageResolverContext.Provider value={resolveImage}><FileQuestionEnlarge>
               <Viewer
                 key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}
                 ref={viewerRef}
@@ -2656,7 +2656,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 onRestoreReport={reportUnanchored}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}
               />
-              </ImageResolverContext.Provider>
+              </FileQuestionEnlarge></ImageResolverContext.Provider>
               </ScrollViewportProvider>
             </div>
           )}
@@ -2732,12 +2732,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             renderCardHeader={
               isVideo
                 ? (annotation) => {
-                    const time = readInboxVideoTime(annotation);
-                    if (time === null) return null;
+                    const when = inboxVideoWhen(annotation);
+                    if (when === null) return null;
                     const frame = markupOf(annotation);
                     return (
-                      <span className="ib-vcardtop">
-                        <Tip content={`Go to ${formatInboxVideoTime(time)}`}>
+                      <span className="ib-vcardtop" data-stretch={readInboxVideoEnd(annotation) === null ? undefined : ''}>
+                        <Tip content={`Go to ${when}`}>
                           <button
                             type="button"
                             className="ib-vtime"
@@ -2745,10 +2745,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                               setSelectedId(annotation.id);
                               videoRef.current?.seekTo(annotation.id);
                             }}
-                            aria-label={`Go to ${formatInboxVideoTime(time)}`}
+                            aria-label={`Go to ${when}`}
                             data-video-card-time={annotation.id}
                           >
-                            {formatInboxVideoTime(time)}
+                            {when}
                           </button>
                         </Tip>
                         {frame && !isWordlessMarkup(annotation) && (

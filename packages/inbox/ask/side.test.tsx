@@ -325,7 +325,7 @@ test.skipIf(!hasDom)("an Antigravity thread: Side is Antigravity's own mark, nam
 });
 
 for (const agent of [
-  { host: 'kiro', name: 'Kiro' },
+  { host: 'amp', name: 'Amp' },
   { host: 'some-new-agent', name: 'some-new-agent' },
   { host: null, name: 'An agent' },
 ]) {

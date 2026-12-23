@@ -12,10 +12,11 @@
  * is switches in its state: signed out, a CLI without the ACP command, `loadSession`, and the version it names. MCP servers passed in `session/new` and
  * `session/load` are logged as an `mcp` event with only the entry's own env.
  *
- * Runs under Bun and node. POSIX only.
+ * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFakeProgram } from "./fake-program";
 
 export interface FakeAcpCli {
   bin: string;
@@ -182,8 +183,7 @@ export function installFakeAcpCliLaunch(root: string, cli: FakeAcpCli, state: Fa
   set(state);
   writeFileSync(file("cli.json"), JSON.stringify(cli));
   writeFileSync(file("fake-acp-cli-launch.cjs"), SCRIPT);
-  writeFileSync(file(cli.bin), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-acp-cli-launch.cjs")}" "$@"\n`);
-  chmodSync(file(cli.bin), 0o755);
+  writeFakeProgram(bin, cli.bin, "fake-acp-cli-launch.cjs");
   const calls = (): FakeAcpCliLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")

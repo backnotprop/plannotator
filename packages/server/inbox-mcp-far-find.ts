@@ -169,8 +169,8 @@ export async function farThreads(context: InboxMcpContext, ask: FarThreadsAsk, b
   return { rows, total, lines: farNotAskedLines(found.notAsked, "list") };
 }
 
-/** The linked machines' Priority ranking, each row marked with its computer. Null: none linked. */
-export async function farPriority(context: InboxMcpContext): Promise<{ rows: (InboxRankedThread & { machine: FarMachine })[]; lines: string[] } | null> {
+/** The linked machines' Priority ranking, each row marked with its computer; `notRead`: the ones it says nothing, or not all, of. Null: none linked. */
+export async function farPriority(context: InboxMcpContext): Promise<{ rows: (InboxRankedThread & { machine: FarMachine })[]; lines: string[]; notRead: string[] } | null> {
   const find = finder(context);
   if (!find) return null;
   const found = await find.priority();
@@ -181,7 +181,8 @@ export async function farPriority(context: InboxMcpContext): Promise<{ rows: (In
       return { ...r, name: line(r.name), project: line(r.project), why: r.why === null ? null : line(r.why), blocks: r.blocks.map((b) => line(b)), blocked_by: r.blocked_by.map((b) => line(b)), machine };
     }),
   );
-  return { rows, lines: farNotAskedLines(found.notAsked, "list") };
+  const cut = found.answers.filter(({ answer }) => answer.some((r) => both.has(r.thread_id) || !farOnly(context, r.thread_id))).map(({ machine }) => machine.id);
+  return { rows, lines: farNotAskedLines(found.notAsked, "list"), notRead: [...found.notAsked.flatMap((n) => n.machine ?? []), ...cut] };
 }
 
 /**

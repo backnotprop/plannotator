@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
@@ -23,8 +23,9 @@ export interface PinnedRowProps {
   last: boolean;
   /** A phone: ⋯ always shown, the menu a sheet from the bottom edge titled by the row's label, no right-click. */
   phone: boolean;
-  onOpen: () => void;
-  onAction: (action: PinnedAction) => void;
+  /** Both stay the same function between draws, so a click redraws only the rows it changes. */
+  onOpen: (row: InboxListRow) => void;
+  onAction: (row: InboxListRow, action: PinnedAction) => void;
 }
 
 /**
@@ -40,7 +41,7 @@ export interface PinnedRowProps {
  * is a bottom sheet titled by the row's label, and the row has two lines: the
  * name in full (up to two lines), then its project and its state in words.
  */
-export function PinnedRow(props: PinnedRowProps) {
+export const PinnedRow = memo(function PinnedRow(props: PinnedRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
@@ -59,7 +60,7 @@ export function PinnedRow(props: PinnedRowProps) {
       onAction={(action) => {
         setMenuOpen(false);
         setContextOpen(false);
-        props.onAction(action);
+        props.onAction(row, action);
       }}
     />
   );
@@ -105,7 +106,7 @@ export function PinnedRow(props: PinnedRowProps) {
         <button
           type="button"
           className={`ib-pin${row.unread ? ' ib-u' : ''}${state.calm ? ' ib-calm' : ''}${props.on ? ' ib-on' : ''}`}
-          onClick={props.onOpen}
+          onClick={() => props.onOpen(row)}
           aria-label={pinnedRowName(row, project)}
           aria-current={props.on ? 'true' : undefined}
           data-pinned-row={row.thread_id}
@@ -163,7 +164,7 @@ export function PinnedRow(props: PinnedRowProps) {
       </ContextMenu.Portal>
     </ContextMenu.Root>
   );
-}
+});
 
 function PinnedMenuItems({ subject, first, last, onAction }: { subject: string; first: boolean; last: boolean; onAction: (action: PinnedAction) => void }) {
   return (

@@ -14,7 +14,7 @@ import { inboxApi } from './api';
 import { archiveLeave, keepLeft, leftOnBack, noticeLatest, rowsBack } from './archiveLeave';
 import { archiveWrites } from './archiveWrites';
 import { bulkWrites, type BulkHost } from './bulkWrites';
-import { heldNotice, settleOwn, showLandsIn } from './held';
+import { heldNotice, settleOwn } from './held';
 
 const row = (id: string, section: InboxListRow['section'], minute: number) =>
   ({ thread_id: id, subject: `Subject ${id}`, section, last_at: `2026-11-29T10:${String(minute).padStart(2, '0')}:00Z`, last_author: 'person', sent: null, unseen: 0, resolved_at: null, project: { id: 'prj_harbor', name: 'harbor' } }) as unknown as InboxListRow;
@@ -130,7 +130,7 @@ describe('"N new · Show" while the rows leave (app/useListView.ts reads the lat
   const agents = (): InboxListSection[] => list().map((s) => ({ ...s, threads: s.threads.map((r) => ({ ...r, last_author: 'agent', questions: { open: 0, picked: 0 } }) as InboxListRow) }));
   const bar = (shown: readonly InboxListSection[] | null, latest: InboxListSection[], leaving: ReadonlySet<string>) => {
     const read = noticeLatest(latest, leaving);
-    return { count: heldNotice(shown!, read, new Set()).count, lands: showLandsIn(shown!, read) };
+    return { count: heldNotice(shown!, read, new Set()).count };
   };
 
   // The failure this guards: until the list read after the write, the latest list still had the archived thread, so
@@ -140,12 +140,12 @@ describe('"N new · Show" while the rows leave (app/useListView.ts reads the lat
     s.leave.leave(['w2']);
     // The latest list has not caught up: read as it is, that would be one new thread.
     expect(heldNotice(s.ref.current!, agents(), new Set()).count).toBe(1);
-    expect(bar(s.ref.current, agents(), s.leaving)).toEqual({ count: 0, lands: [] });
+    expect(bar(s.ref.current, agents(), s.leaving)).toEqual({ count: 0 });
     expect(order(s.ref.current)).toEqual(['waiting:w1,w3', 'quiet:q1']);
     // The read lands without it: still no bar once the rows are no longer leaving.
     s.leave.done(['w2']);
     const caughtUp = agents().map((sec) => ({ ...sec, threads: sec.threads.filter((r) => r.thread_id !== 'w2') }));
-    expect(bar(s.ref.current, caughtUp, s.leaving)).toEqual({ count: 0, lands: [] });
+    expect(bar(s.ref.current, caughtUp, s.leaving)).toEqual({ count: 0 });
   });
 
   test('Archive all on a band: no "N new" while the writes are on their way', async () => {
@@ -177,7 +177,7 @@ describe('"N new · Show" while the rows leave (app/useListView.ts reads the lat
         const going = bulkWrites(host).archiveAll(agents()[0]!.threads);
         await flush();
         expect(order(s.ref.current)).toEqual(['waiting:', 'quiet:q1']);
-        expect(bar(s.ref.current, agents(), s.leaving)).toEqual({ count: 0, lands: [] });
+        expect(bar(s.ref.current, agents(), s.leaving)).toEqual({ count: 0 });
         for (const land of lands) land();
         await going;
       },

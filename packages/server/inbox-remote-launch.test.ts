@@ -26,7 +26,7 @@
  *  6. Readiness: A's machine list says B takes launches; B's Claude Code signed out shows in B's launch block, read
  *     through the forward, with the SSH cause when B's Inbox was started over SSH; a launch is refused in words that
  *     name B, nothing starts, and once signed in it starts at once. Launch off on B: its health says 0.
- *  7. A permission prompt of an agent started on B: answered from A's window, never by an agent's bare call through
+ *  7. A safety check of a full-permission agent started on B: approved from A's window, runs on B, never by an agent's bare call through
  *     the forward, which B refuses in words that name A.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -253,7 +253,7 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       const own = await getJson(there, `/api/inbox/threads/${thread.thread_id}`);
       const launchId = (own.thread.messages as Json[])[0]!.launch.id as string;
       await waitFor("it started", async () => (await getJson(there, `/api/inbox/threads/${thread.thread_id}`)).thread.messages[0].launch.session_ref !== null);
-      // A permission card's Continue in Terminal: it opens on the computer the agent runs on, only for a press in a window.
+      // A permission card's Answer in Terminal: it opens on the computer the agent runs on, only for a press in a window.
       const opened = [here.fake.osascript().length, there.fake.osascript().length];
       const open = `/api/inbox/m/${there.id}/launch/${launchId}/open`;
       expect((await barePost(here, open, { idempotency_key: `k-bare-open-${here.name}` })).status).toBe(403);
@@ -473,17 +473,24 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       expect((await getJson(there, "/api/inbox/health")).launch_from_machines).toBe(1);
     }
   }, 90_000);
-  test("7. a permission prompt of an agent started there: A's window answers it, an agent's bare call through the forward does not", async () => {
+  test("7. a full-permission agent's safety check on the other machine: approved from this machine's window, and it runs there; an agent's bare call does not answer it", async () => {
     for (const [here, there] of both()) {
       await waitFor(`${here.name} sees ${there.name} online`, async () => (await stateOf(here, there)) === "online", 30_000);
-      there.fake.configure({ prompts: [{ tool_name: "Bash", tool_input: { command: "bun run build" } }] });
+      const config = join(there.w.dataDir, "config.json");
+      const settings = join(agentsHome(there), ".claude", "settings.json");
+      const before = [config, settings].map((path) => [path, readFileSync(path, "utf8")] as const);
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(before[0]![1]), inboxLaunch: { enabled: true, fullPermissions: true } }));
+      writeFileSync(settings, JSON.stringify({ ...JSON.parse(before[1]![1]), skipDangerousModePermissionPrompt: true }));
+      const asked = there.fake.permissions().length;
+      there.fake.configure({ prompts: [{ tool_name: "Bash", tool_input: { command: "rm -rf logs/*/*" }, safetyCheck: true }] });
       try {
         const sent = (await (await windowPost(here, `/api/inbox/m/${there.id}/messages`, launchBody(`k-perm-${here.name}`, there.project.id))).json()) as Json;
         const card = async () => ((await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages as Json[]).find((m) => String(m.author?.session ?? "").startsWith("perm:") && m.questions?.length);
         await waitFor(`the prompt on ${there.name}`, async () => (await card()) !== undefined, 30_000);
         const message = (await card())!;
         const question = (message.questions as Json[])[0]!;
-        const pick = (key: string) => ({ idempotency_key: key, questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: "single", prompt: question.prompt, selected: ["Deny"] } }] });
+        const pick = (key: string) => ({ idempotency_key: key, questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: "single", prompt: question.prompt, selected: ["Allow once"] } }] });
+        expect((question.choices as Json[]).map((c) => c.label)).toEqual(["Allow once", "Deny", "Approve in Terminal"]);
 
         const bare = await barePost(here, `/api/inbox/m/${there.id}/messages/${message.id}/picks`, pick(`k-perm-bare-${here.name}`));
         expect(bare.status).toBe(403);
@@ -494,9 +501,14 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
 
         const pressed = await windowPost(here, `/api/inbox/m/${there.id}/messages/${message.id}/picks`, pick(`k-perm-press-${here.name}`));
         expect(pressed.status).toBe(200);
-        expect(((await card())!.questions as Json[])[0]!.state).not.toBe("open");
+        const { revision } = ((await card())!.questions as Json[])[0]!;
+        const replied = await windowPost(here, `/api/inbox/m/${there.id}/messages/${message.id}/reply`, { idempotency_key: `k-perm-reply-${here.name}`, words: "", questions: [{ key: question.key, revision }], seen_through_seq: (await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).cursor });
+        expect(replied.status).toBe(200);
+        await waitFor(`the call ran on ${there.name}`, async () => there.fake.permissions().length > asked);
+        expect(there.fake.permissions()[asked]).toMatchObject({ outcome: "ran", mode: "bypassPermissions", input: { command: "rm -rf logs/*/*" } });
       } finally {
         there.fake.configure({ prompts: [] });
+        for (const [path, text] of before) writeFileSync(path, text);
       }
     }
   }, 120_000);

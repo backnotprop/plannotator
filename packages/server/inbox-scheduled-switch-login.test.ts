@@ -24,7 +24,7 @@ test("Routines on, then off: saved, told once each way, answered with only `on`,
   try {
     let saved: boolean | undefined;
     const told: boolean[] = [];
-    const cap = scheduledSwitch({ platform: "darwin", saved: () => saved, save: (on) => void (saved = on), changed: (on) => void told.push(on) });
+    const cap = scheduledSwitch({ saved: () => saved, save: (on) => void (saved = on), changed: (on) => void told.push(on) });
     expect(await cap.answer({ scheduled_threads: { on: true } })).toEqual({ scheduled_threads: { on: true } });
     expect([saved, told]).toEqual([true, [true]]);
     expect(await cap.answer({ scheduled_threads: { on: false } })).toEqual({ scheduled_threads: { on: false } });
