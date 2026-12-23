@@ -262,7 +262,7 @@ test('a phone: the ⋯ menu opens it, and the field takes the bar', async ({ bro
 /** A coordinator on Studio whose thread is the checkout. */
 async function coordinator(): Promise<string> {
   const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
-    const res = await fetch(`${here.url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: here.url, ...headers }, body: JSON.stringify(body) });
+    const res = await fetch(`${here.url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
     const text = await res.text();
     expect(res.ok, text).toBe(true);
     return text;
@@ -272,7 +272,7 @@ async function coordinator(): Promise<string> {
   } } }, { Accept: 'application/json, text/event-stream' });
   const chat = (JSON.parse(sent.startsWith('{') ? sent : sent.split('\n').find((line) => line.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
   const { serverSession } = await json<{ serverSession: string }>(`${here.url}/api/inbox/health`);
-  await post('/api/inbox/coordinators', { serverSession, thread_id: chat, name: 'Release desk' });
+  await post('/api/inbox/coordinators', { serverSession, thread_id: chat, name: 'Release desk' }, { Origin: here.url });
   await post('/api/inbox/coordinator', { by: { host: 'claude-code', session: COORDINATOR }, verb: 'adopt', thread: checkout.thread });
   return chat;
 }
