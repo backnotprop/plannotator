@@ -878,8 +878,6 @@ export interface InboxServerOptions {
   feedbackUrl?: string;
   /** Tests: the debug log on or off. Default: `PLANNOTATOR_INBOX_DEBUG=1` or the config's `inboxDebug`. */
   debug?: boolean;
-  /** Started at login (inbox-login-start.ts): whether the person's shell was read, and the later read when it was not. For the debug log. */
-  loginShell?: { read: boolean; retried?: Promise<unknown> };
   /** Tests: how long a window's record outlives its last event stream (default `WINDOW_GRACE_MS`). */
   windowGraceMs?: number;
   /** Tests: the clock (epoch ms) send_message's "not read since" line reads (packages/server/inbox-session-reads.ts). Default: the wall clock. */
@@ -9731,10 +9729,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const debugLog = (options.debug ?? resolveInboxDebug(loadConfig(), process.env)) ? createInboxDebugLog(join(dataDir, "inbox")) : null;
   // Read only with the log on: from source, its table is built as it loads.
   const routeName = debugLog ? (await import("./inbox-route-names")).inboxRouteName : debugRoute;
-  if (options.loginShell) {
-    debugLog?.note("login_shell", { read: options.loginShell.read });
-    void options.loginShell.retried?.then(() => debugLog?.note("login_shell", { read: true }));
-  }
   if (debugLog) t3Routes.note = (route) => debugLog.note("t3_route", { ...route });
 
   /**

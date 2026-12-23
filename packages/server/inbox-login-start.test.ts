@@ -35,6 +35,25 @@ test("a shell that does not answer: no ping and no sharing, until a later read b
   expect(done).toEqual({ read: true, names: ["PLANNOTATOR_SHARE_URL"] });
 });
 
+test("a shell too slow at a Restart: the values of the last read stay, PATH too, and the next Restart reads again", async () => {
+  const profile = { PATH: "/opt/bin:/usr/bin", NO_ANON_PING: "1", PLANNOTATOR_SHARE_URL: "https://share.example.com" };
+  const first = await loginStartEnv(ITEM, mark(ITEM), async (base) => ({ ...base, ...profile }));
+  const slow = await loginStartEnv(first, mark(first), async () => null);
+  expect(slow).toEqual(first);
+  const next = await loginStartEnv(slow, mark(slow), async (base) => base);
+  expect([next.NO_ANON_PING, next.PLANNOTATOR_SHARE_URL]).toEqual([undefined, undefined]);
+});
+
+test("an unread shell: nothing with the person's words goes to a default service that they may have replaced", async () => {
+  const words = ["PLANNOTATOR_RELAY_URL", "PLANNOTATOR_FEEDBACK_URL", "PLANNOTATOR_OPINION_URL"];
+  const env = (await loginStartEnv(ITEM, mark(ITEM), async () => null)) as NodeJS.ProcessEnv;
+  expect(words.map((name) => env[name])).toEqual(["off", "off", "off"]);
+  const done = await retryLoginStart(env, mark(env), async (base) => ({ ...base, PLANNOTATOR_RELAY_URL: "https://relay.example.com", PLANNOTATOR_INBOX_PUBLIC_URL: "https://inbox.example.com/" }), async () => {});
+  expect(words.map((name) => env[name])).toEqual(["https://relay.example.com", undefined, undefined]);
+  expect(env.PLANNOTATOR_INBOX_PUBLIC_URL).toBeUndefined();
+  expect(done.read).toBe(true);
+});
+
 test("an opt-out the computer itself sets outlives a shell that did not answer", async () => {
   const env = (await loginStartEnv({ ...ITEM, NO_ANON_PING: "yes" }, mark(ITEM), async () => null)) as NodeJS.ProcessEnv;
   await retryLoginStart(env, mark(env), async (base) => base, async () => {});

@@ -505,17 +505,15 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
       process.exit(1);
     }
-    if (loginStart && !loginStart.read) process.stderr.write("Inbox: your login shell did not answer in time; no ping and no sharing until it is read.\n");
-    const retried =
-      loginStart && !loginStart.read
-        ? retryLoginStart(process.env, loginStart).then((next) => {
-            loginStart = next;
-            process.stderr.write("Inbox: your login shell is read; its settings are in force.\n");
-          })
-        : undefined;
+    if (loginStart && !loginStart.read) {
+      process.stderr.write("Inbox: your login shell did not answer in time; no ping and no sharing until it is read.\n");
+      void retryLoginStart(process.env, loginStart).then((next) => {
+        loginStart = next;
+        process.stderr.write("Inbox: your login shell is read; its settings are in force.\n");
+      });
+    }
     inbox = await startInboxServer({
       dataDir,
-      ...(loginStart ? { loginShell: { read: loginStart.read, ...(retried ? { retried } : {}) } } : {}),
       version: getCliVersion() ?? "dev",
       htmlContent,
       // Live sites (packages/server/inbox-live.ts): the live bridge's sources, as annotate's live sessions get them.

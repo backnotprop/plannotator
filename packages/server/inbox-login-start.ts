@@ -19,12 +19,13 @@ export interface LoginStart {
   names: string[];
 }
 
-const READ_MS = 5_000;
+/** The start lock is held meanwhile, and another starter takes it over after 30 s: never more than this. */
+const READ_MS = 10_000;
 const RETRY_READ_MS = 60_000;
 const RETRY_FIRST_MS = 10_000;
 const RETRY_MAX_MS = 60 * 60_000;
-/** The shell's own, and what the item decides. */
-const NOT_SETTINGS = new Set(["_", "PWD", "OLDPWD", "SHLVL", "PLANNOTATOR_DATA_DIR", LOGIN_START_ENV]);
+/** The shell's own, what the item decides, and what no detached start takes (`detachedInboxEnv`). */
+const NOT_SETTINGS = new Set(["_", "PWD", "OLDPWD", "SHLVL", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_PUBLIC_URL", LOGIN_START_ENV]);
 
 export function loginStartOf(value: string | undefined): LoginStart | null {
   if (!value) return null;
@@ -52,14 +53,26 @@ function settingsOf(shell: Env, base: Env): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(shell).filter(([name, value]) => !NOT_SETTINGS.has(name) && value !== base[name]));
 }
 
+/** The person's opt-outs and own servers are not known: no ping or usage totals, no sharing, and their words go to no default service. */
+function held(base: Env): Record<string, string> {
+  const out: Record<string, string> = { PLANNOTATOR_SHARE: "disabled" };
+  if (!parseTelemetryEnvOff(base as NodeJS.ProcessEnv)) out.NO_ANON_PING = "1";
+  for (const name of ["PLANNOTATOR_RELAY_URL", "PLANNOTATOR_FEEDBACK_URL", "PLANNOTATOR_OPINION_URL"]) if (!base[name]) out[name] = "off";
+  return out;
+}
+
 /**
- * The environment of the Inbox about to start. A shell that does not answer in time: no ping or usage totals and no
- * sharing, since the person's opt-outs are not known, until `retryLoginStart` has read it.
+ * The environment of the Inbox about to start. A shell that does not answer in time: at a Restart the last read's values
+ * stay; without one, `held` until `retryLoginStart` has read it.
  */
 export async function loginStartEnv(env: Env, start: LoginStart, read: ReadLoginShell = readLoginShell): Promise<Record<string, string | undefined>> {
   const base = without(env, start.names);
   const shell = await read(base, READ_MS);
-  const set = shell ? settingsOf(shell, base) : { ...(parseTelemetryEnvOff(base as NodeJS.ProcessEnv) ? {} : { NO_ANON_PING: "1" }), PLANNOTATOR_SHARE: "disabled" };
+  if (!shell && start.read) {
+    process.stderr.write("Inbox: your login shell did not answer in time; its settings from the last start stay.\n");
+    return { ...without(env, []), [LOGIN_START_ENV]: JSON.stringify(start) };
+  }
+  const set = shell ? settingsOf(shell, base) : held(base);
   return { ...base, ...set, [LOGIN_START_ENV]: JSON.stringify({ read: shell !== null, names: Object.keys(set) } satisfies LoginStart) };
 }
 
