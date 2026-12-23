@@ -421,7 +421,7 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
         // The last step is a whole new list to both.
         const answer = delta && at > 0 && at < steps.length - 1 ? { ...rest, delta: { since: `v${at - 1}`, rows: rows.filter((row) => !before.has(JSON.stringify(row))), sections: sections.map((section) => ({ ...section, threads: section.threads.map((row) => row.thread_id) })), lists: {} } } : whole;
         const model = await withFetch(() => json(answer), () => inboxApi.list());
-        seen.push({ rows: model.sections, routes: ids.map((id) => [id, machineOf(id), isKnownLocal(id), isContested(id)]) });
+        seen.push({ rows: (model as unknown as { sections: unknown }).sections, routes: ids.map((id) => [id, machineOf(id), isKnownLocal(id), isContested(id)]) });
       }
       return seen;
     };
