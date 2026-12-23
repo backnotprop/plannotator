@@ -42,6 +42,7 @@
  */
 
 import { inboxFileTrashState, inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { commandByOf } from "./inbox-command-by";
 import { isWindowRequest } from "./inbox-cross-site";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -264,6 +265,13 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   };
 
   /** Open in for a file a reference names: its project-relative path, in a scope; never a root from the request. */
+  /** The folder that hasn't answered of those a path in a message leads into, or null. */
+  const waitsOn = (message: unknown, path: string | null): Promise<string | null> => {
+    const sender = typeof message === "string" ? store.message(message) : null;
+    return askFolders([path && /^~[\\/]/.test(path) ? join(givenHome, path.slice(2)) : path, sender?.base_path, sender && store.project(sender.project_id)?.root, sender?.from_project?.root]);
+  };
+  const notResponding = (folder: string) => json({ error: `${folder} isn't responding.`, code: "folder_slow" }, 504);
+
   const fileRoute = async (req: Request): Promise<Response> => {
     if (!codeReviewOn()) return json({ error: "Code review is off.", code: "code_review_off" }, 409);
     if (req.method === "GET") {
@@ -281,6 +289,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (typeof body.path !== "string" || body.path === "") throw new InboxError("validation_error", "path: a path in the project.", { field: "path" });
     if (typeof body.app_id !== "string" || body.app_id === "") throw new InboxError("validation_error", "app_id: an app id.", { field: "app_id" });
+    const waits = await waitsOn(body.message, body.path);
+    if (waits) return notResponding(waits);
     const file = await projectFileOf(body, body.path);
     if (!file.ok) {
       if (file.code === "refused") throw new InboxError("open_not_allowed", `${body.path} is not a file of this project.`);
@@ -303,7 +313,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (notFromWindow(req)) return json(INBOX_MACHINE_FILE_WINDOW_ONLY_BODY, 403);
     const { scope } = scopeFor(req, url.searchParams);
     const named = url.searchParams.get("path") ?? "";
-    const places = placesOf(scope, named);
+    const waits = await waitsOn(url.searchParams.get("message"), named);
+    const places = waits ? [] : placesOf(scope, named);
     const pulls = typeof scope.pull === "string" ? [scope.pull] : typeof scope.thread === "string" ? threadPulls(scope.thread) : [];
     if (pulls.length > 0) {
       const clean = posix.normalize(named.replace(/\\/g, "/"));
@@ -315,6 +326,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
         }
       }
     }
+    if (waits) return notResponding(waits);
     const file = await projectFileOf(scope, named);
     if (!file.ok) {
       const held = await heldText(req, scope, named);
@@ -652,6 +664,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
       }
       if (!namedBy(scope, body.path)) throw new InboxError("validation_error", "path: the message does not name that file.", { field: "path" });
     }
+    const waits = await waitsOn(scope.message, body.path);
+    if (waits) return notResponding(waits);
     const roots = press ? reachOf(req, scope, body.path) : threadFolders(scope);
     const file = await locate(req, roots, scope, body.path, false);
     if (!file.ok) throw new InboxError("attachment_missing", file.code === "refused" ? `${body.path} does not show here.` : notFoundSentence(req, scope, body.path, away(file)));
@@ -694,6 +708,11 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   return async function handle(req: Request, path: string, via: "local" | "tailnet"): Promise<Response | null> {
     if (path === INBOX_OPEN_IN_CODE_PATH) return codeRoute(req);
     // A file a message names: read only, and attached when commented on.
+    if (path === INBOX_OPEN_IN_VIEW_PATH || path === INBOX_OPEN_IN_RAW_PATH || path === INBOX_OPEN_IN_FILE_PATH) {
+      const params = new URL(req.url).searchParams;
+      const waits = await waitsOn(params.get("message"), params.get("path"));
+      if (waits) return notResponding(waits);
+    }
     if (path === INBOX_OPEN_IN_VIEW_PATH) return viewRoute(req);
     if (path === INBOX_OPEN_IN_RAW_PATH) return rawRoute(req);
     if (path === INBOX_OPEN_IN_ATTACH_PATH) return attachRoute(req);
