@@ -198,7 +198,7 @@ export function selectionRangeToHtml(range: Range): string | null {
  */
 function visibleTextOfHtml(html: string): string {
   const box = document.createElement('div');
-  box.style.cssText = 'position:fixed;top:0;left:-9999px;white-space:normal';
+  box.style.whiteSpace = 'normal';
   box.innerHTML = html;
   const items = Array.from(box.querySelectorAll('li')).filter((item) => item.textContent?.trim());
   if (items.length > 1 || (items[0] && items[0].textContent !== box.textContent)) {
@@ -213,11 +213,15 @@ function visibleTextOfHtml(html: string): string {
       at.prepend(marker);
     }
   }
-  document.body.appendChild(box);
+  // In a shadow root the page's own CSS neither slows this nor changes the words (an uppercase heading).
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;top:0;left:-9999px;contain:content';
+  host.attachShadow({ mode: 'open' }).appendChild(box);
+  document.body.appendChild(host);
   try {
     return box.innerText;
   } finally {
-    box.remove();
+    host.remove();
   }
 }
 
