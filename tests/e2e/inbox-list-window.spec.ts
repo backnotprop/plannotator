@@ -59,7 +59,7 @@ function seedWorld(dataDir: string): string[] {
 }
 
 /** What a held row may be off by: WebKit scrolls in whole pixels, a row's height has fractions. */
-const HELD_PX = 1.5;
+const HELD_PX = 1;
 const held = (off: number, at?: string) => {
   if (Math.abs(off) > 1) console.log(`HELD ${off.toFixed(3)} px at ${at ?? test.info().title}`);
   expect(Math.abs(off), at).toBeLessThanOrEqual(HELD_PX);
@@ -343,6 +343,8 @@ test('only late repeats of a held page key are dropped, and only the list’s ow
   await rested();
   const row = '.ib-listcol .ib-group [data-thread-id]';
   expect(await late(row, 'PageDown', true)).toEqual({ dropped: true, drew: false });
+  // The first page is drawn already, as always; the second is not.
+  expect(await late(row, 'PageDown', false)).toEqual(nothing);
   expect(await late(row, 'PageDown', false)).toEqual({ dropped: false, drew: true });
   // Space on a row is its button's.
   await rested();

@@ -16,6 +16,8 @@ const FIRST = 60;
 const AROUND = 30;
 const GUESS = 50;
 const LATE_KEY_MS = 50;
+/** Screens. */
+const MOST_AHEAD = 3;
 const SCROLLING_MS = 150;
 const END_PX = 1;
 /** Heights kept past the rows the list has, for rows a filter hides for a while. */
@@ -308,10 +310,11 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     }
     blanks(root);
     placed = place(root);
+    let meant: number | null = null;
     if (one.at) {
       const hold = (one.hold = choose(one, one.at, reshaped));
       if (one.from === 'change') keepsRows = false;
-      const to = Math.max(0, target(root, hold, one.rows, one.at));
+      const to = (meant = Math.max(0, target(root, hold, one.rows, one.at)));
       const had = owed;
       const writes = phase === 'rest' || hold === 'top' || hold === 'end';
       owed = writes ? 0 : to - topOf(root);
@@ -322,6 +325,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     }
     was = now;
     reader = read(root);
+    // The pixel written is up to half a pixel off: the next change starts from the place meant, or the two would add up.
+    if (meant !== null && Math.abs(reader.S - meant) < 1) reader.S = meant;
     if (one.passes < PASSES - 1 && draw(root, 0)) return void one.passes++;
     if (wants(root) && one.fresh) soon(one.from === 'frame');
     one.passes = 0;
@@ -495,8 +500,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
         if (!(root.contains(on) || (on === document.body && pressed)) || on.closest(e.key === ' ' ? 'button, a, input, select, textarea, [contenteditable], [role="menu"]' : 'input, select, textarea, [contenteditable], [role="menu"]')) return;
         // At once, as End on a focused row goes: the browser would glide past every row there is.
         if (end || top) return e.preventDefault(), this.goTo(end ? lastTop(root) : 0);
-        // A held key repeats faster than a slow machine draws: late repeats are dropped, or the list would go on after the key is up.
-        if (e.repeat && performance.now() - e.timeStamp > LATE_KEY_MS) return e.preventDefault();
+        // A held key repeats faster than a slow machine draws or scrolls: repeats it cannot follow are dropped, or the list would go on after the key is up.
+        const behind = performance.now() - e.timeStamp > LATE_KEY_MS || (aim !== null && Math.abs(aim - S(root)) > MOST_AHEAD * root.clientHeight);
+        if (e.repeat && behind) return e.preventDefault();
         // Held, it is drawn one page earlier still, so the browser has painted it by then.
         const pages = e.repeat && !held ? 2 : 1;
         held = e.repeat;
