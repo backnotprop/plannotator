@@ -60,7 +60,7 @@ export const RegionThumb: React.FC<{
     <div
       aria-hidden="true"
       data-region-thumb=""
-      className="relative flex-none rounded-[5px] bg-white bg-no-repeat ring-1 ring-border/80"
+      className={`${pin ? 'relative ' : ''}flex-none rounded-[5px] bg-white bg-no-repeat ring-1 ring-border/80`}
       style={{
         width,
         height,
