@@ -258,7 +258,10 @@ test('random steps: never a blank, never more than a few screens, and the row be
         holds = true;
       } else if (does === 'show') {
         if ((await bar.count()) === 0) continue;
-        await bar.click();
+        // The mouse itself: Playwright's click first scrolls its target into view, which moves WebKit's list under a stuck bar.
+        const box = (await bar.boundingBox())!;
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await expect(bar, at).toHaveCount(0);
         holds = true;
       } else if (does === 'open') {
         if (!from || (await pane.count()) > 0) continue;
