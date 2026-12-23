@@ -1136,7 +1136,7 @@ export function DecisionMode(props: DecisionModeProps) {
     const q = message?.questions?.find((x) => x.key === key) ?? decision.question;
     const kept = message?.inline_images?.find((image) => image.ref === q.choices[choice]?.image?.src);
     if (kept) openPicture(decision, kept.id, { messageId: decision.message.id, key, choice });
-    else setLightbox(choicePictures(message ?? decision.message, q.choices, choice));
+    else setLightbox(choicePictures(message ?? decision.message, q.choices, choice, undefined, decision.thread.id));
   };
 
   return (

@@ -3923,3 +3923,10 @@ Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block
 - **`layout: 'ledger'`** (the Inbox) draws Open, Answered and Skipped as icons (`QuestionStatusIcon`, exported, with the word as tooltip and `sr-only` text). Settled keeps its word. Every other layout is unchanged.
 - **`QuestionStatusLabel`** gains **`mark?: 'open' | 'picked' | 'answered' | 'skipped'`**: in the ledger layout a host's own label is drawn as that icon. Absent, the label stays words.
 - **`QuestionFootTools`** gains **`heading?`**: a tool drawn after the state at the card's top right. Absent, nothing is drawn.
+
+## Picture comments: one Comment tool, and pins (next ui and core release; every host with `imageRegionComments`)
+
+- **The Move | Region switch is now one Comment button** (`ImageCommentTools` replaces `RegionToolStrip`; `HandIcon` and `RegionIcon` are gone, `components/CommentPinIcon` is new): in the viewer's header on a desktop, at the image's foot on a phone. The count shows once the image has comments.
+- **A click pins a spot.** The annotation is the same `imageRegion` with a box of 1 × 1 pixel, so stores and validators need nothing new. `@plannotator/core/image-region` adds `isImagePin`; a pin's location line reads `Point: x=812 y=344 (of W×H)` in place of `Region: …`. Release core with ui.
+- **`ImageZoomStage` with `drawing`**: a press that goes nowhere ends as `onDraw({ box: { w: 1, h: 1, … }, phase: 'end' })`. It used to be a tap.
+- **`LightboxRegionComments`**, additive: `onAdd` may answer a promise (`false`: not kept, its words come back in the comment box), `wholeImage(writtenSrc)` lists comments on the whole image in the drawer and the count, `notice` is a line over the image's foot.

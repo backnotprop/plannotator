@@ -323,15 +323,15 @@ export interface ViewerProps {
   imageLightboxStepping?: boolean;
   /**
    * Comments on part of an image (#2100, approval "image-region-comments"):
-   * the lightbox gets a Move | Region switch over each markdown image, a
-   * drag in Region mode draws a box, and Save adds an ordinary COMMENT through
+   * the lightbox gets a Comment tool for each markdown image, a click pins
+   * a spot and a drag draws a box, and Save adds an ordinary COMMENT through
    * `onAddAnnotation` carrying `imageRegion`. Selecting such a comment from
    * outside (the document's annotations panel) opens the lightbox zoomed to
    * its box. Absent or false: the lightbox is unchanged.
    */
   imageRegionComments?: boolean;
   /** With `imageRegionComments`: false turns off making picture comments
-   *  alone (no Move | Region switch, a drag on the picture draws nothing);
+   *  alone (no Comment tool, a drag on the picture draws nothing);
    *  the boxes and the drawer's list still show and can be picked, and the
    *  rest of the page (marks on words, the selection toolbar, Copy, the
    *  header) is unchanged. It never turns creating on under `readOnly` or

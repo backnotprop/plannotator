@@ -86,6 +86,8 @@ export interface MessageBodyProps {
   onOpenUncapturedImage?: (src: string, alt: string) => void;
   /** A host whose own lightbox shows the body's pictures (decision mode's, inside its modal dialog). Absent: the body's. */
   onOpenPictures?: (set: LightboxPictures) => void;
+  /** The body's pictures take comments in the lightbox (an agent's message that can still be answered). */
+  pictureComments?: boolean;
   readOnly: boolean;
   /** The thread's questions moved to another thread (its root's `moved_to`): a card the archive closed reads "Closed". */
   movedThread?: boolean;

@@ -16,6 +16,8 @@
  *   null when the writer could not place it.
  * - `box` is in the image's own (natural) pixels, integers, inside the
  *   image: the agent can crop the exact spot whatever zoom the reviewer used.
+ * - A pin (a click, not a drag) is a box of one pixel, `w: 1, h: 1`: a reader
+ *   from before pins still accepts it and finds the spot (`isImagePin`).
  *
  * Same contract as `diagram-anchor.ts`: the types here are what
  * `@plannotator/ui/types`'s `Annotation.imageRegion` carries, and
@@ -107,14 +109,21 @@ export function imageRegionFileName(src: string): string {
   }
 }
 
-/** `420 × 160 px`: the box's size in the image's own pixels. */
+/** Whether a region is a pin: one pixel of the image, not an area. */
+export function isImagePin(box: Pick<ImageRegionBox, 'w' | 'h'>): boolean {
+  return box.w === 1 && box.h === 1;
+}
+
+/** `420 × 160 px`: the box's size in the image's own pixels; a pin's place, `at 812, 344`. */
 export function imageRegionSize(region: Pick<ImageRegion, 'box'>): string {
+  if (isImagePin(region.box)) return `at ${region.box.x}, ${region.box.y}`;
   return `${region.box.w} × ${region.box.h} px`;
 }
 
-/** `Region: x=1820 y=380 w=420 h=160 (of 3664×1453)`. */
+/** `Region: x=1820 y=380 w=420 h=160 (of 3664×1453)`; a pin's `Point: x=812 y=344 (of 3664×1453)`. */
 export function imageRegionBoxLine(region: ImageRegion): string {
   const { x, y, w, h } = region.box;
+  if (isImagePin(region.box)) return `Point: x=${x} y=${y} (of ${region.naturalWidth}×${region.naturalHeight})`;
   return `Region: x=${x} y=${y} w=${w} h=${h} (of ${region.naturalWidth}×${region.naturalHeight})`;
 }
 

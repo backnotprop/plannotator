@@ -1,13 +1,13 @@
 /**
  * Comments on part of an image (#2100, approval "image-region-comments",
  * variant C), proved in Chromium against the compiled binary, in annotate and
- * in plan review: in the image viewer Region turns a drag into a box, the
+ * in plan review: in the image viewer the Comment tool turns a drag into a box, the
  * comment box opens beside it, Save adds a comment whose box is drawn on the
- * image, Region stays on, Escape goes back to Move, the count opens a drawer
+ * image, the tool stays on, Escape turns it off, the count opens a drawer
  * whose card zooms to the box, the comment lists in the document's panel,
  * survives a reload through the draft, and reaches the agent with the image as
  * written, its line, and the box in the image's own pixels. On a phone the
- * switch sits at the bottom and one finger draws.
+ * tool sits at the bottom and one finger draws.
  *
  * Every CLI runs under a temp PLANNOTATOR_DATA_DIR and HOME, opens no browser,
  * and is closed by this test. Screenshots go to PLANNOTATOR_IMAGE_REGION_SHOTS
@@ -199,18 +199,13 @@ test('annotate: draw a box, comment, see it drawn and listed, zoom to it from th
       await page.locator('article img.cursor-zoom-in').click();
       const viewer = page.locator('[data-image-lightbox]');
       await expect(viewer).toBeVisible();
-      const region = viewer.getByRole('radio', { name: 'Region' });
-      const move = viewer.getByRole('radio', { name: 'Move' });
-      await expect(viewer.getByRole('radiogroup', { name: 'Image tool' })).toBeVisible();
-      await expect(move).toHaveAttribute('aria-checked', 'true');
-      // The radio group moves with the arrows, as a segmented control.
-      await move.focus();
-      await page.keyboard.press('ArrowRight');
-      await expect(region).toHaveAttribute('aria-checked', 'true');
-      await expect(region).toBeFocused();
+      const region = viewer.getByRole('button', { name: 'Comment', exact: true });
+      await expect(region).toHaveAttribute('aria-pressed', 'false');
+      await region.click();
+      await expect(region).toHaveAttribute('aria-pressed', 'true');
 
       const before = scheme === 'light' ? 0 : 1;
-      await expect(viewer.locator('[data-region-count]')).toHaveText(String(before));
+      await expect(viewer.locator('[data-region-count]')).toHaveCount(before);
       // Light: the "paused" chip; dark: the Legend (image pixels at 2×).
       const target: [[number, number], [number, number]] = scheme === 'light' ? [[1240, 300], [1660, 470]] : [[2380, 290], [2750, 730]];
       await drawBox(page, target[0], target[1], async () => {
@@ -236,11 +231,11 @@ test('annotate: draw a box, comment, see it drawn and listed, zoom to it from th
       await expect(composer).toBeHidden();
       await expect(viewer.locator('[data-region-count]')).toHaveText(String(before + 1));
       await expect(viewer.locator('[data-region-box]')).toHaveCount(before + 1);
-      // Region stays on; Escape goes back to Move and leaves the viewer open.
-      await expect(region).toHaveAttribute('aria-checked', 'true');
+      // The tool stays on; Escape turns it off and leaves the viewer open.
+      await expect(region).toHaveAttribute('aria-pressed', 'true');
       await viewer.locator('[data-lightbox-stage]').focus();
       await page.keyboard.press('Escape');
-      await expect(move).toHaveAttribute('aria-checked', 'true');
+      await expect(region).toHaveAttribute('aria-pressed', 'false');
       await expect(viewer).toBeVisible();
       await shot(page, `desk-saved-${scheme}`);
 
@@ -294,7 +289,7 @@ test('plan review: a region comment reaches the agent when feedback is sent', as
     const { context, page } = await open(browser, session.url);
     await page.locator('article img.cursor-zoom-in').click();
     const viewer = page.locator('[data-image-lightbox]');
-    await viewer.getByRole('radio', { name: 'Region' }).click();
+    await viewer.getByRole('button', { name: 'Comment', exact: true }).click();
     await drawBox(page, [1240, 300], [1660, 470]);
     const composer = page.locator('[data-comment-popover]');
     await composer.locator('textarea').fill('Grey, not orange.');
@@ -314,7 +309,7 @@ test('plan review: a region comment reaches the agent when feedback is sent', as
   }
 });
 
-test('phone: the switch sits at the bottom, one finger draws, the composer and the drawer are sheets', async ({ browser }) => {
+test('phone: the tool sits at the bottom, one finger draws, the composer and the drawer are sheets', async ({ browser }) => {
   for (const scheme of ['light', 'dark'] as const) {
     const session = await start('annotate', browser);
     try {
@@ -327,9 +322,8 @@ test('phone: the switch sits at the bottom, one finger draws, the composer and t
       const stageBox = (await viewer.locator('[data-lightbox-stage]').boundingBox())!;
       // At the bottom of the stage, in thumb reach.
       expect(stripBox.y).toBeGreaterThan(stageBox.y + stageBox.height / 2);
-      await viewer.getByRole('radio', { name: 'Region' }).tap();
-      await expect(viewer.locator('[data-region-hint]')).toHaveText('One finger draws · two fingers move the image');
-      // In Region a tap beside the image does not close the viewer (in Move it does, #2067).
+      await viewer.getByRole('button', { name: 'Comment', exact: true }).tap();
+      // With the tool on a tap beside the image does not close the viewer (off, it does, #2067).
       await page.touchscreen.tap(stageBox.x + stageBox.width / 2, stageBox.y + 90);
       await page.waitForTimeout(400);
       await expect(viewer).toBeVisible();
