@@ -334,6 +334,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // A New card for an agent there: made while that machine is online or not at all. One held would land later in its
   // Backlog, with the message it was made for never sent.
   "POST cards": "now",
+  // The card is already on another machine: it leaves here now, or the person is told; a held one could drop an edit unseen.
+  "POST cards/(crd_[^/]+)/moved": "now",
   // The Board's bulk move (select mode): every card named to its column on that machine, every one or none.
   "POST cards/move": "set",
   "POST cards/seen": "set",

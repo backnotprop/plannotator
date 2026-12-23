@@ -663,9 +663,10 @@ for (const engine of ENGINES) {
         const made = await world.agent.card({ op: 'create', project_path: world.project, title: `The promo field, ${engine.name}` });
         const id = (made.card as { id: string }).id;
         const page = await phone(size);
-        await page.goto(`${world.url}#board`);
-        await page.locator(`[data-card-id="${id}"] [data-card-open]`).filter({ visible: true }).first().tap();
-        await page.locator('[data-card-create-thread]').filter({ visible: true }).first().tap();
+        const draft = `drf_${id.slice(4)}`;
+        expect((await post(`drafts/${draft}`, { body: 'Which field?', base: null, card: { id, title: 'The promo field' } })).ok).toBe(true);
+        await page.goto(`${world.url}#drafts`);
+        await page.locator(`[data-draft-id="${draft}"] .ib-draft-open`).tap();
         const sheet = sheetOf(page);
         const line = sheet.locator(`[data-compose-card="${id}"]`);
         await expect(line).toBeVisible();

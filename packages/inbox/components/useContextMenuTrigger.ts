@@ -32,6 +32,10 @@ export interface ContextMenuTriggerOptions {
   has: (id: string) => boolean;
   /** The item's own button now (it may have been drawn again, or elsewhere, while the menu was open). */
   buttonFor: (id: string) => HTMLElement | null;
+  /** Whether the item is among the items now, drawn or not. Left out: it has a button. */
+  listed?: (id: string) => boolean;
+  /** Focus an item that is listed, drawn or not. Left out: its button. */
+  focusItem?: (id: string) => void;
   /** The slot the item sits in now: kept when the menu opens and when an item writes. */
   slotOf: (id: string) => MenuSlot;
   /** What a write changes on the item: once it differs, the write has landed. */
@@ -102,12 +106,18 @@ export function useContextMenuTrigger(options: ContextMenuTriggerOptions) {
     setOpenNow(false);
     aim(null);
   };
-  /** The item's button, else (it left the items on screen) the item in its slot, else the slot's fallback. */
-  const focusTarget = (id: string | null, slot: MenuSlot | null): HTMLElement | null => {
-    const own = id ? options.buttonFor(id) : null;
-    if (own || !id) return own;
-    const next = slot ? rowInSlot(slot.order, id, (other) => options.buttonFor(other) !== null) : null;
-    return next ? options.buttonFor(next) : (slot?.fallback() ?? null);
+  const listed = options.listed ?? ((id: string) => options.buttonFor(id) !== null);
+  const focusItem = options.focusItem ?? ((id: string) => options.buttonFor(id)?.focus({ preventScroll: true }));
+  /** The item, else (it left the items) the item in its slot. */
+  const landingItem = (id: string | null, slot: MenuSlot | null) => (!id || listed(id) ? id : slot ? rowInSlot(slot.order, id, listed) : null);
+  /** Where focus goes as the menu closes: the item's button, else the slot's fallback; false once an item not drawn yet is asked to take it. */
+  const landing = (id: string | null, slot: MenuSlot | null): HTMLElement | false | null => {
+    const item = landingItem(id, slot);
+    const button = item ? options.buttonFor(item) : null;
+    if (button || !id) return button;
+    if (!item) return slot?.fallback() ?? null;
+    focusItem(item);
+    return false;
   };
   // The item aimed at left while its menu was open: nothing left to act on.
   useEffect(() => {
@@ -123,17 +133,18 @@ export function useContextMenuTrigger(options: ContextMenuTriggerOptions) {
       pendingFocus.current = null;
       return;
     }
-    const own = options.buttonFor(pending.id);
-    if (own) {
+    if (listed(pending.id)) {
       // The write landed and the item is still on screen.
       if (options.stateOf(pending.id) === pending.state) return;
       pendingFocus.current = null;
-      if (options.followMoves && focusFell()) own.focus({ preventScroll: true });
+      if (options.followMoves && focusFell()) focusItem(pending.id);
       return;
     }
     pendingFocus.current = null;
     if (!focusFell()) return;
-    focusTarget(pending.id, pending.slot)?.focus({ preventScroll: true });
+    const next = landingItem(pending.id, pending.slot);
+    if (next) focusItem(next);
+    else pending.slot.fallback()?.focus({ preventScroll: true });
   });
   useEffect(
     () => () => {
@@ -364,7 +375,7 @@ export function useContextMenuTrigger(options: ContextMenuTriggerOptions) {
   };
   const popup: Pick<Menu.Popup.Props, 'finalFocus' | 'onKeyDown'> = {
     // Focus goes back to the item (Escape, Tab, an item), never where it was before the right-click.
-    finalFocus: () => (keepFocus.current ? false : (focusTarget(focusId.current, openSlot.current) ?? true)),
+    finalFocus: () => (keepFocus.current ? false : (landing(focusId.current, openSlot.current) ?? true)),
     onKeyDown: (event) => {
       // Tab leaves the menu for the item it came from (Base UI keeps focus in a context menu).
       if (event.key !== 'Tab') return;

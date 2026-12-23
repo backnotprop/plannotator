@@ -816,7 +816,7 @@ function StoreTable({
   return (
     <table className="ib-stbl">
       <tbody>
-        {shown.map((project) => {
+        {shown.flatMap((project) => {
           const isOpen = open === project.id;
           return [
             // The whole row opens and closes it; its Delete keeps its own click.

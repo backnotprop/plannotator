@@ -7,7 +7,7 @@ import { Button } from '../ui/button';
 import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import type { DiagramComposerDraft } from './useDiagramComments';
 import { getCommentCardEnabled } from '../../utils/commentCardPolicy';
-import { Icon } from '../inbox-thread/icons';
+import { PlanIcon } from '../inbox-thread/planIcons';
 import { CommentDraftScopeContext } from '../../utils/commentDraftScope';
 import { commentDraftEpoch, diagramCardDrafts, onCommentDraftsReset } from '../../utils/commentDraftStore';
 
@@ -199,7 +199,7 @@ export function DiagramComposer({
         onKeyDown={(event) => event.stopPropagation()}
       >
         <button type="button" className="pn-cbox-close" onClick={onCancel} aria-label="Close (your words are kept)" title="Close (your words are kept)" data-comment-card-close="">
-          <Icon name="chevD" size={16} />
+          <PlanIcon name="chevD" size={16} />
         </button>
         <div className="pn-cbox-quote">
           On {on} ({diagramTargetName(target)}){draft.sourceLine !== null && ` · line ${draft.sourceLine[0]}`}{draft.additional.length > 0 && ` · +${draft.additional.length} more`}
@@ -235,7 +235,7 @@ export function DiagramComposer({
               title="Discard this comment"
               data-comment-card-discard=""
             >
-              <Icon name="trash" size={15} />
+              <PlanIcon name="trash" size={15} />
             </button>
           )}
           <button type="button" className="pn-cbox-save" disabled={!canWrite || submitting || asking || text.trim() === ''} onClick={submit} data-comment-card-submit="">

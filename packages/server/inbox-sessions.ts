@@ -37,7 +37,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, isInboxRecipientSessionId, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_AUTO_SEND_AFTER_MS, INBOX_MCP_WAKING_HOSTS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, isInboxRecipientSessionId, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId, isAgentAuthor, isPersonAuthor, readInboxCardGive } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
 import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_RUNS_ON_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
@@ -409,7 +409,7 @@ export const INBOX_SESSION_LABEL_MAX = 60;
 /**
  * A poll's `label` as the window may draw it: control characters, line
  * separators and bidi controls stripped (the same characters a thread name
- * refuses), trimmed, at most INBOX_SESSION_LABEL_MAX characters. Null for
+ * refuses), trimmed, at most INBOX_SESSION_LABEL_MAX characters (a longer one ends in "…"). Null for
  * anything that is not a string, that leaves nothing visible, or that reads
  * as the person (`readsAsYou`).
  */
@@ -429,7 +429,8 @@ export function cleanInboxSessionLabel(value: unknown): string | null {
     input += part;
   }
   const text = input.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, "").trim();
-  const label = graphemesOf(text).slice(0, INBOX_SESSION_LABEL_MAX).join("").trimEnd();
+  const shown = graphemesOf(text);
+  const label = shown.length > INBOX_SESSION_LABEL_MAX ? `${shown.slice(0, INBOX_SESSION_LABEL_MAX - 1).join("").trimEnd()}…` : text;
   const visible = label.replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim();
   return visible && !readsAsYou(visible) ? label : null;
 }
@@ -1801,14 +1802,17 @@ export function createInboxLiveSessions(options: {
     }
     const threadId = messageMatch[1]!;
     const target = liveFor(threadId).sessions.find((candidate) => candidate.session === body.session) ?? null;
+    const give = readInboxCardGive(body.card);
+    if (give) store.checkCardGive(give);
     const result = store.sendNewMessage(threadId, {
       body: body.body,
       idempotency_key: body.idempotency_key,
       to: target ? { host: target.host, session: target.session } : null,
       sent_from: sentFrom(body),
     });
+    const given = give ? store.cardGiven(give, result.message) : null;
     if (!result.replayed) options.onSent?.(req, body, result.message);
-    return answer({ message: result.message, replayed: result.replayed });
+    return answer({ message: result.message, replayed: result.replayed, ...(given ? { card: store.cardWire(given) } : {}) });
   };
 
   /**
@@ -1861,6 +1865,22 @@ export function createInboxLiveSessions(options: {
     return !!entry && entry.wakeOnly === undefined && !isLive(entry);
   };
 
+  /**
+   * Whether this Inbox knows that a card's agent ended: a session it followed (its polls, in this run or an earlier
+   * one) that is gone, or one it wakes itself whose host says so. Never one it hears only through tool calls, one that
+   * has called since its polls stopped, or another computer's.
+   */
+  const cardAgentEnded = (session: string, host: string | null): boolean => {
+    const woken = options.wakeOnlyStatus?.(session) ?? null;
+    if (woken !== null) return woken === "dead";
+    const entry = sessions.get(session);
+    const called = mcpSeen.get(session)?.lastSeen;
+    if (entry?.wakeOnly !== undefined || (called !== undefined && called > (entry?.lastSeen ?? 0))) return false;
+    if (entry) return !isLive(entry) && continuations.heirOf(session) === null;
+    if (host === null || INBOX_MCP_WAKING_HOSTS.includes(host) || !store.hasWakingMessage(session) || askerLive(session)) return false;
+    return ["here", null].includes(store.sessionMachine(session));
+  };
+
   /** When `session` last polled, and whether it holds a poll now; null for one that never polls (only the Inbox wakes it). */
   const lastPollOf = (session: string): { at: number; holding: boolean } | null => {
     const entry = sessions.get(session);
@@ -1891,6 +1911,7 @@ export function createInboxLiveSessions(options: {
     lastHeardOf,
     lastPollOf,
     endedOf,
+    cardAgentEnded,
     pollStarted,
     placeOf,
     saidPlaceOf,

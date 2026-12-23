@@ -74,7 +74,7 @@ import { takeArrivalFocus } from '../threadStep';
 import { AnnotationsChip, AnnotationsList, type AnnotationsListProps, type CommentEdit, type CommentsListAt } from './AnnotationsChip';
 import { agentName, formatCount, fullTime, plural, whenTime } from '../format';
 import { inboxRowSnoozed, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
-import { foldSnippet, holdingsOf, isDelivered, isPersonLook, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, planFolds, snippetText } from '../folding';
+import { foldSnippet, holdingsOf, isDelivered, isPersonLook, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, planFolds, snippetText, startWithdrawn } from '../folding';
 import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
@@ -227,7 +227,7 @@ import { useReplyQuote } from '../useReplyQuote';
 import { useTileArrows } from '../useTileArrows';
 import type { ThreadPaneProps } from '../thread/paneProps';
 export type { ThreadPaneProps };
-import { DeliveredLine, EndedActions } from '../parts/EndedActions';
+import { DeliveredLine, EndedActions, WithdrawnLine } from '../parts/EndedActions';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
 import { newestAgentMessage } from '../thread/footAck';
 import { ClosedReplyButtons } from '../thread/ClosedReplyButtons';
@@ -3478,7 +3478,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // its own state and Send now, under the owner's line. Their connections are read while one still waits.
   const lastTags = isPersonAuthor(last.author) && !isInboxNote(last) ? messageTags(last) : [];
   // A reply waiting on a gone launched agent can still move: not taken, not archived. The line offers it while another session could take it.
-  const waitingCanMove = !!lastTo && !isDelivered(last, thread.messages[0]!) && !resolved;
+  const waitingCanMove = !!lastTo && !startWithdrawn(last) && !isDelivered(last, thread.messages[0]!) && !resolved;
   const anotherCanTake = (pendingLive?.sessions ?? []).some((s) => s.session !== lastTo?.session && !lastTags.some((tag) => tag.session === s.session && tag.delivery && !tag.handed_away));
   const runLineEl = shownRun && <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />;
   const ownerHost = lastTo?.host ?? (repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? null) : null);
@@ -3490,7 +3490,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
   };
   const deliveredNow: DeliveryLine | null =
-    !isPersonAuthor(last.author) || inboxTagsOnly(last, askedBy(last))
+    !isPersonAuthor(last.author) || inboxTagsOnly(last, askedBy(last)) || startWithdrawn(last)
       ? null
       : lastTo
         ? deliveryLine({
@@ -5085,7 +5085,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   </ul>
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {earlier !== null && <DeliveredLine text={earlier} />}
+                {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>

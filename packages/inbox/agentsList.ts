@@ -11,7 +11,7 @@
  * the agent as read, and `inboxAgentsNow` is the list as read.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { inboxBadgeIdsChecked, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
@@ -34,6 +34,13 @@ const isAgent = (value: unknown): value is InboxAgent => {
   const agent = value as Partial<InboxAgent> | null;
   return !!agent && typeof agent === 'object' && typeof agent.id === 'string' && typeof agent.session === 'string' && STATES.has(agent.state as InboxAgent['state']);
 };
+
+/** An agent that reads as it did keeps its object: its sidebar row is not drawn again. */
+function withKeptAgents() {
+  const kept = new Map((current ?? []).flatMap((group) => [...group.agents, ...(group.past_cap ?? [])]).map((agent) => [JSON.stringify(agent), agent] as const));
+  const same = (agents: readonly InboxAgent[]) => agents.map((agent) => kept.get(JSON.stringify(agent)) ?? agent);
+  return (group: InboxAgentsGroup): InboxAgentsGroup => ({ ...group, agents: same(group.agents), ...(group.past_cap ? { past_cap: same(group.past_cap) } : {}) });
+}
 
 /** The groups a list read brought (`agents`); a group or agent that does not parse is dropped. Unchanged: no redraw. */
 export function setInboxAgents(next: unknown): void {
@@ -62,12 +69,13 @@ export function setInboxAgents(next: unknown): void {
             // A coordinator's agents the list leaves out (`useInboxAgents(true)`).
             ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
             ...inboxBadgeIdsChecked(group),
+            ...inboxCardsEndedChecked(group),
           };
         })
     : null;
   const json = JSON.stringify(clean);
   if (json !== currentJson) {
-    current = clean === null ? null : Object.freeze(clean);
+    current = clean === null ? null : Object.freeze(clean.map(withKeptAgents()));
     currentJson = json;
     for (const listener of listeners) listener();
     for (const listener of quiet) listener();
@@ -120,6 +128,8 @@ export function dropRexShow(session: string): void {
 
 /** A named agent (its given name as `label`) → the agent as the list read it. */
 const asListed = new WeakMap<InboxAgent, InboxAgent>();
+/** An agent as read → it with its given name: the same object while both are the same. */
+const namedAs = new WeakMap<InboxAgent, InboxAgent>();
 const namedCache = new WeakMap<readonly InboxAgentsGroup[], { names: AgentNames; out: readonly InboxAgentsGroup[] }>();
 
 /** The groups with given names as labels: the same groups and agent objects while neither the list nor the names change. */
@@ -135,7 +145,10 @@ export function withGivenNames(groups: readonly InboxAgentsGroup[] | null, names
       const name = givenName(names, agent.id, agent.session, ...(agent.continues ?? []));
       if (!name) return agent;
       any = true;
+      const before = namedAs.get(agent);
+      if (before?.label === name) return before;
       const named = { ...agent, label: name };
+      namedAs.set(agent, named);
       asListed.set(named, agent);
       return named;
     });

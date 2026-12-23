@@ -1993,6 +1993,14 @@
               "type": "boolean",
               "const": true
             },
+            "stopped": {
+              "type": "string",
+              "enum": [
+                "other",
+                "you"
+              ],
+              "x-open": true
+            },
             "scratch": {
               "anyOf": [
                 {
@@ -2483,6 +2491,9 @@
         "ended_today": {
           "type": "number"
         },
+        "sessions_rev": {
+          "type": "integer"
+        },
         "faces": {
           "type": "object",
           "properties": {},
@@ -2534,6 +2545,12 @@
             }
           },
           "additionalProperties": true
+        },
+        "cards_ended": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -3521,6 +3538,10 @@
           "type": "string"
         },
         "inbox_off": {
+          "type": "boolean",
+          "const": true
+        },
+        "reads_now": {
           "type": "boolean",
           "const": true
         }
@@ -9003,6 +9024,9 @@
             "sign_in_again"
           ],
           "x-open": true
+        },
+        "may_have_gone": {
+          "type": "boolean"
         }
       },
       "required": [

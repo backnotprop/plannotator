@@ -14,7 +14,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -35,6 +35,7 @@ const hasDom = typeof document !== 'undefined';
 setDefaultTimeout(20_000);
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { threadLink, rowMenuActions } = await import('./rowMenu');
+const { holdListRows, ListRowsStoreContext, makeListRows, SayListRows } = (hasDom ? await import('./listRows') : {}) as typeof import('./listRows');
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -716,9 +717,14 @@ test.skipIf(!hasDom)('the row leaves while its menu is open: focus goes to the r
   function Harness() {
     const [rows, set] = useState(['a', 'b', 'c']);
     setRows = set;
+    const [said] = useState(makeListRows);
+    useLayoutEffect(() => {
+      holdListRows(document.querySelector('.ib-lbody')!, said);
+    });
     return (
       <div className="pn-inbox">
         <ThreadRowMenu className="ib-lbody" rowOf={(id) => (rows.includes(id) ? rowOf(id) : null)} canMarkRead={false} held={false} onAction={() => {}} onTarget={() => {}}>
+          <ListRowsStoreContext.Provider value={said}><SayListRows part="list" groups={() => [{ at: '', name: null, head: null, ids: rows }]} /></ListRowsStoreContext.Provider>
           <button type="button" className="ib-band">Quiet</button>
           {rows.map((id) => (
             <div key={id} data-row={id}>
