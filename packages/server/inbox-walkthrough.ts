@@ -3,10 +3,11 @@
  * from the project when it is sent. They become a patch of context lines only, stored with the review like any other,
  * so the same viewers draw the code as it was then, with nothing marked as changed.
  */
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inboxAttachmentNameRefusal } from "@plannotator/core/inbox-types";
+import { guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import { inboxOwnSecretRefusal } from "@plannotator/shared/inbox/own-secrets";
 import { MAX_REVIEW_FILE_CONTENT_BYTES } from "@plannotator/shared/review-core";
 
@@ -24,6 +25,7 @@ export const INBOX_WALKTHROUGH_TOTAL_MAX_BYTES = 16 * 1024 * 1024;
 export const INBOX_WALKTHROUGH_SCAN_MAX_BYTES = 256 * 1024 * 1024;
 
 const MB = 1024 * 1024;
+const { openSync, realpathSync } = guardedFs("walkthrough");
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 export type InboxWalkthroughRead = { ok: true; guide: Record<string, unknown>; patch: string } | { ok: false; error: string };

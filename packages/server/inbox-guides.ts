@@ -57,6 +57,7 @@ import {
 import { checkGuideNotes, readGuideDiffNotes, type GuideDiffNote } from "@plannotator/core/inbox-context-notes";
 import { readInboxWalkthrough, walkthroughRootTooWide } from "./inbox-walkthrough";
 import { inboxBlobPath, writeBlob } from "@plannotator/shared/inbox/attachments";
+import { askFolders } from "@plannotator/shared/inbox/folder-guard";
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -709,6 +710,7 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
           // A cloud agent's: inside the project only (its project_path names one), never a hidden folder, and nothing
           // when the project is the home folder or above it.
           const folders = context.noLocalReads ? (walkthroughRootTooWide(project.root) ? [] : [project.root]) : [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder));
+          await askFolders(folders);
           const read = readInboxWalkthrough(input.guide, folders, undefined, !context.noLocalReads);
           if (!read.ok) throw new InboxError("invalid_guide", read.error);
           submitted = { guide: read.guide, patch: read.patch };

@@ -24,8 +24,9 @@
  * is served, so tests and scratch runs never ask GitHub.
  */
 
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { askFolders, guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import { sniffImageContentType } from "@plannotator/shared/review-image";
 import { isInboxOwnFace, isInboxSetFace, type InboxProjectRepo } from "@plannotator/core/inbox-types";
 import { readCapped } from "./inbox-card-favicons";
@@ -141,6 +142,9 @@ export function githubOwner(repo: InboxProjectRepo | null | undefined): string |
   return GITHUB_LOGIN.test(owner) ? owner : null;
 }
 
+const guarded = guardedFs("logo");
+const { realpathSync } = guarded;
+
 /** The project's folder as a real path, or null (gone, not a folder). */
 function realRoot(root: string): string | null {
   if (!root || !isAbsolute(root)) return null;
@@ -161,7 +165,7 @@ function readInside(root: string, path: string): { type: string; body: Uint8Arra
     if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
     const stat = statSync(real);
     if (!stat.isFile() || stat.size === 0 || stat.size > REPO_LOGO_MAX_BYTES) return null;
-    const bytes = readFileSync(real);
+    const bytes = guarded.readFileSync(real);
     const body = new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)) as Uint8Array<ArrayBuffer>;
     const type = sniffImageContentType(body);
     return type && PICTURE_TYPES.has(type) ? { type, body } : null;
@@ -209,7 +213,7 @@ function findIn(root: string, base: string): { type: string; body: Uint8Array<Ar
       if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) continue;
       const stat = statSync(real);
       if (!stat.isFile() || stat.size > 512 * 1024) continue;
-      html = readFileSync(real, "utf8");
+      html = guarded.readFileSync(real, "utf8");
     } catch {
       continue;
     }
@@ -239,7 +243,7 @@ export function findRepoLogo(root: string): { type: string; body: Uint8Array<Arr
     try {
       const full = join(real, dir);
       if (!lstatSync(full).isDirectory()) continue;
-      children = readdirSync(full, { withFileTypes: true })
+      children = guarded.readdirSync(full)
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
         .map((entry) => entry.name)
         .sort()
@@ -515,7 +519,7 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
         const upload = readPicture(join(uploadDir, project.id), UPLOAD_TYPES);
         if (upload) return { type: upload.type, body: upload.body, from: "upload" };
       }
-      if (use.logo) {
+      if (use.logo && (await askFolders([project.root], "background"))) {
         const logo = repoLogo(project.root);
         if (logo) return { ...logo, from: "repo" };
       }

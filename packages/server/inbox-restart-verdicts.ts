@@ -26,6 +26,7 @@
 
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import type { InboxSessionOutdated } from "@plannotator/core/inbox-types";
 import { AGENT_FILE_MAX_BYTES } from "./agent-files";
 import { claudeConfigDir, type AgentEnvironment } from "./inbox-agents";
@@ -54,7 +55,7 @@ async function readText(path: string): Promise<string | null> {
 
 export const pluginVerdictFs: PluginVerdictFs = {
   readText,
-  realpath: (path) => fsp.realpath(path),
+  realpath: guardedFs("plugin-verdicts").realpath,
   stat: (path) => fsp.stat(path),
   lstat: (path) => fsp.lstat(path),
 };

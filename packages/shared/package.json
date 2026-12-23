@@ -283,6 +283,7 @@
     "./inbox/attachments": "./inbox/attachments.ts",
     "./inbox/blob-copies": "./inbox/blob-copies.ts",
     "./inbox/folder-files": "./inbox/folder-files.ts",
+    "./inbox/folder-guard": "./inbox/folder-guard.ts",
     "./inbox/video": "./inbox/video.ts",
     "./inbox/audio": "./inbox/audio.ts",
     "./inbox/message-images": "./inbox/message-images.ts",

@@ -32,7 +32,7 @@ import type { InboxLineBy } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { FileHandle } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, readlink, realpath } from "node:fs/promises";
+import { lstat, open, readlink } from "node:fs/promises";
 import { basename, dirname, relative as relativeTo, resolve as resolvePath, sep } from "node:path";
 import { htmlAssetPathRefused, isWithinDirectory } from "@plannotator/shared/html-assets-node";
 import { HTML_ASSET_DOCUMENT_CSP, htmlAssetDocumentHeaders, htmlAssetHeaders, MAX_HTML_ASSET_DOCUMENT_BYTES, refusesHiddenHtmlAssetPath } from "@plannotator/shared/html-assets";
@@ -46,6 +46,7 @@ import {
   openInboxAttachmentVersion,
   readInboxAttachmentText,
 } from "@plannotator/shared/inbox/attachments";
+import { askFolders, guardedFs } from "@plannotator/shared/inbox/folder-guard";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
 import { inboxVideoStill } from "./inbox-video-still";
 import { inboxImageScales, inboxImageWidth, pictureCacheControl, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
@@ -65,6 +66,8 @@ import { deleteOldArchived, oldArchivedPreview } from "./inbox-old-archived";
 import { createHtmlAssetRegistry } from "./html-assets";
 import { listingHash, withApprovalStates } from "./inbox-attachment-approval";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
+
+const { realpath } = guardedFs("attachments");
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -186,6 +189,7 @@ export async function readInboxLinkedPage(attachedPath: string, relativePath: st
   }
   let real: string;
   try {
+    await askFolders([target]);
     real = await realpath(target);
   } catch {
     throw new InboxError("linked_page_missing", `${name} is not there.`);

@@ -83,6 +83,7 @@ import {
   type HomeFolderRefusal,
 } from "./inbox-home-folders";
 import { createFolderReader, outsideHome } from "./inbox-folder-reader";
+import type { InboxFolderGate } from "./inbox-folder-gate";
 import { createDriveList } from "./inbox-drives";
 import { checkGitRemote, cloneTarget, defaultCloneFolder, originKeyOf, readLastCloneFolder, runGitClone, tildeOf, writeLastCloneFolder, type CloneRun } from "./inbox-launch-clone";
 import { COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
@@ -107,6 +108,7 @@ import { loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/
 import { terminalWindowArgv } from "./inbox-launch-terminal-window";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { askFolders } from "@plannotator/shared/inbox/folder-guard";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
 import { createAgentEnvironmentFor, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
@@ -510,6 +512,8 @@ export function createInboxLaunch(options: {
   version?: string;
   /** The machine's system and drive folders (`folderPlacesFor`; tests name their own). */
   folderPlaces?: FolderPlaces;
+  /** The folders in home macOS asks about: read off this process until they answered (inbox-folder-gate.ts). */
+  folderGate?: InboxFolderGate;
   /** How long a read of a folder outside home may take (`FOLDER_READ_TIMEOUT_MS`; tests shorten it). */
   folderReadTimeoutMs?: number;
   /** macOS's folder dialog ("Choose in Finder…"): the folder picked, or null when the person cancelled (tests stand in). */
@@ -574,15 +578,32 @@ export function createInboxLaunch(options: {
   /**
    * Folders outside home (approval "inbox-launch-any-folder"): any folder but a system or hidden one, so a folder on
    * another drive works. Read off this process with a short timeout (`inbox-folder-reader.ts`), so a drive that
-   * doesn't answer never freezes the Inbox; folders in home are read here, as always.
+   * doesn't answer never freezes the Inbox; folders in home are read here, once the ones macOS asks about have answered.
    */
   const places = options.folderPlaces ?? folderPlacesFor(options.platform);
   const drives = createDriveList({ platform: options.platform });
   const reader = createFolderReader({ home: options.homeDir, platform: options.platform, places, timeoutMs: options.folderReadTimeoutMs, drives: () => drives.known().map((d) => d.path) });
   const resolveFolder = (typed: string): HomeFolder => resolveHomeFolder(options.homeDir, typed, places);
   /** A typed folder, read where it is: in process in home, off it outside home (a slow drive answers `slow` with its name). */
-  const resolveFolderAnywhere = async (typed: string): Promise<{ ok: true; value: HomeFolder } | { ok: false; slow: string }> =>
-    outsideHome(options.homeDir, typed) ? await reader.resolve(typed) : { ok: true, value: resolveFolder(typed) };
+  const resolveFolderAnywhere = async (typed: string): Promise<{ ok: true; value: HomeFolder } | { ok: false; slow: string }> => {
+    if (outsideHome(options.homeDir, typed)) return reader.resolve(typed);
+    const path = pathInHome(typed);
+    const slow = await options.folderGate?.slow(path);
+    if (slow) return { ok: false, slow };
+    return options.folderGate?.closed(path) ? reader.resolve(typed) : { ok: true, value: resolveFolder(typed) };
+  };
+  /** A typed folder in home as a path (`~/code`, `code`). */
+  const pathInHome = (typed: string): string => resolve(options.homeDir, typed.trim().replace(/^~\/*/, ""));
+  /** A folder in home that is, or whose list would look into, one that hasn't answered: home itself, or one with links. */
+  const looksIntoClosed = (gate: InboxFolderGate, path: string): boolean => {
+    if (gate.closed(path)) return true;
+    try {
+      const atHome = realOrSelf(path) === realOrSelf(options.homeDir);
+      return readdirSync(path, { withFileTypes: true }).some((entry) => (atHome || entry.isSymbolicLink()) && gate.closed(join(path, entry.name)));
+    } catch {
+      return false;
+    }
+  };
   /** A refused listing's answer: the same words here and through a linked machine's forward. */
   const refusedListing = (refused: HomeFolderRefusal): Response =>
     refused === "hidden"
@@ -1088,10 +1109,12 @@ export function createInboxLaunch(options: {
   /** The folders of this computer's projects that are there, in home, not on a network drive: where To's check looks for a plugin turned on. */
   const offerProjects = async (): Promise<string[]> => {
     const mounted = options.platform === "win32" ? [] : await drives.list();
-    return store
+    const roots = store
       .listProjects()
       .filter((p) => !outsideHome(options.homeDir, p.root) && !onNetworkDrive(p.root, mounted) && isFolder(p.root))
       .map((p) => p.root);
+    const open = await Promise.all(roots.map((root) => askFolders([root], "background")));
+    return roots.filter((_, i) => open[i]);
   };
   /** New message's check of `host` (kept in `offer`: waited on only for its first answer). */
   const offerCheck = async (host: LaunchHost): Promise<LaunchAvailability> => {
@@ -2729,7 +2752,16 @@ ${result.text}`);
       const off = await reader.list(typed, query.get("fresh") === "1");
       if (!off.ok) return slowAnswer(off.slow);
       listed = off.value;
-    } else listed = listHomeFolders(options.homeDir, typed, places);
+    } else {
+      const path = pathInHome(typed);
+      const slow = await options.folderGate?.slow(path);
+      if (slow) return slowAnswer(slow);
+      if (options.folderGate && looksIntoClosed(options.folderGate, path)) {
+        const off = await reader.list(typed, true);
+        if (!off.ok) return slowAnswer(basename(path));
+        listed = off.value;
+      } else listed = listHomeFolders(options.homeDir, typed, places);
+    }
     if ("refused" in listed) return refusedListing(listed.refused);
     return json(listed);
   };
@@ -3547,6 +3579,8 @@ ${result.text}`);
         const there = await reader.resolve(chosen.root);
         if (!there.ok) throw new InboxError("folder_unavailable", `${there.slow} isn't responding. Nothing was sent.`, { field: "to.launch" });
       }
+      const asking = chosen && !outsideHome(options.homeDir, chosen.root) ? await options.folderGate?.slow(chosen.root) : null;
+      if (asking) throw new InboxError("folder_unavailable", `${asking} isn't responding. Nothing was sent.`, { field: "to.launch" });
       if (chosen && !isFolder(chosen.root)) {
         throw new InboxError("folder_missing", `${options.displayFolder(chosen.root)} isn't there any more. Pick another project. Nothing was sent.`, { field: "to.launch" });
       }

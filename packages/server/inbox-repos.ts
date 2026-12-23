@@ -19,6 +19,7 @@
  */
 
 import { INBOX_REPO_TTL_MS, type InboxProjectRepo } from "@plannotator/core/inbox-types";
+import { askFolders } from "@plannotator/shared/inbox/folder-guard";
 import { parseRemoteHost, parseRemoteUrl } from "@plannotator/shared/repo";
 import { runtime } from "./git";
 
@@ -102,7 +103,7 @@ export function createInboxRepoCache(options: {
     if (running >= maxConcurrent) await new Promise<void>((resolve) => waiting.push(resolve));
     else running++;
     try {
-      return await read(root);
+      return (await askFolders([root], "background")) ? await read(root) : null;
     } finally {
       const next = waiting.shift();
       if (next) next();

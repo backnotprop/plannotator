@@ -36,15 +36,18 @@
  *     the magic bytes (code review's sniffer), never taken from the name.
  */
 
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, readSync, statSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isDotenvFileName } from "@plannotator/core/annotatable";
+import { askFolders, guardedFs } from "./folder-guard";
 import { inboxOwnSecretRefusal } from "./own-secrets";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS, isReviewImagePath } from "../diff-paths";
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
+
+const { openSync, realpathSync } = guardedFs("pictures");
 
 /** The longest `path` the route takes. */
 export const INBOX_MESSAGE_IMAGE_PATH_MAX = 2048;
@@ -486,6 +489,14 @@ function isOnDisk(path: string): boolean {
   }
 }
 
+/** Every path `locateInboxMessageImage` may look at. */
+export function inboxMessageImagePaths(input: Pick<InboxMessageImageInput, "root" | "base" | "path">): string[] {
+  const { root, base, path: src } = input;
+  if (typeof src !== "string" || src === "" || hasScheme(src)) return [];
+  const starts = base ? [base, root] : [root];
+  return [...starts, ...pathCandidates(src).flatMap((path) => starts.map((start) => resolve(start, path)))];
+}
+
 /** Rule 4's last part: the bytes read are an image (not an LFS pointer), within the pixel cap. */
 function finishImage(bytes: Buffer, located: { real: string; named: string }, mtime: string): InboxMessageImageResult {
   if (isLfsPointer(bytes)) return refuse(415, "not_an_image", "That image is stored in Git LFS.");
@@ -519,6 +530,7 @@ export function readInboxMessageImage(input: InboxMessageImageInput): InboxMessa
  * holds the event loop (inline-images.ts). Never throws.
  */
 export async function readInboxMessageImageAsync(input: InboxMessageImageInput): Promise<InboxMessageImageResult> {
+  await askFolders(inboxMessageImagePaths(input));
   const located = locateInboxMessageImage(input);
   if (!located.ok) return located;
   const read = await readImageFileAsync(located.real);
@@ -541,6 +553,7 @@ export async function readInboxPictureAsync(named: string, refused: (path: strin
   if (refused(named)) return refuse(403, "image_hidden", HIDDEN_ANYWHERE);
   let real: string;
   try {
+    await askFolders([named]);
     real = realpathSync(named);
   } catch (error) {
     if (isPermissionError(error)) return failRead(403, "image_unreadable", UNREADABLE);
