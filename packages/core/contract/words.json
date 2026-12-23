@@ -372,6 +372,11 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES hermes"
     },
+    "host.amp": {
+      "text": "Amp",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES amp"
+    },
     "host.orca": {
       "text": "Orca",
       "parts": [],
@@ -421,6 +426,36 @@
       "text": "Devin",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-devin"
+    },
+    "host.cloud-capy": {
+      "text": "Capy",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-capy"
+    },
+    "host.cloud-manus": {
+      "text": "Manus",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-manus"
+    },
+    "host.kiro": {
+      "text": "Kiro",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES kiro"
+    },
+    "host.copilot": {
+      "text": "Copilot CLI",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES copilot"
+    },
+    "host.devin": {
+      "text": "Devin CLI",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES devin"
+    },
+    "host.droid": {
+      "text": "Droid",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES droid"
     }
   }
 }

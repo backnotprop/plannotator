@@ -243,7 +243,6 @@ test('layout corners are one step smaller; buttons keep theirs', async () => {
   expect(await r('.ib-main > .ib-pane')).toBe('0px');
   expect(await r('.ib-main > .ib-listcol')).toBe('10px');
   expect(await r('.ib-nrow', '::before')).toBe('8px');
-  expect(await r('.ib-band')).toBe('8px');
   expect(await r('.ib-att-t')).toBe('10px');
   expect(await r('.pn-inbox fieldset.question-block')).toBe('12px');
   // Buttons are not layout: the header's and the foot's keep their corners.

@@ -1,3 +1,4 @@
+import { MANAGED_SETTING_WORDS } from '@plannotator/core/managed-settings';
 import type { UpdateCheckSetting } from '../hooks/useUpdateCheckSetting';
 import { cookieHostDescription, type CookieHostSetting } from '../hooks/useCookieHostSetting';
 import type { PackageChangesSetting } from '../hooks/usePackageChangesSetting';
@@ -1230,7 +1231,7 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                           label="Tell me when a new version is out"
                           description={
                             updateCheckSetting.env !== undefined
-                              ? 'Set by PLANNOTATOR_UPDATE_CHECK in your environment.'
+                              ? configStore.peek('managedOffline') === true ? MANAGED_SETTING_WORDS.locked : 'Set by PLANNOTATOR_UPDATE_CHECK in your environment.'
                               : 'This computer asks GitHub every few minutes, never your browser. Off makes no request at all.'
                           }
                         />
@@ -1250,7 +1251,7 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                           label="Keep Plannotator up to date"
                           description={
                             autoUpdateSetting.env !== undefined
-                              ? 'Set by PLANNOTATOR_AUTO_UPDATE in your environment.'
+                              ? configStore.peek('managedOffline') === true ? MANAGED_SETTING_WORDS.locked : 'Set by PLANNOTATOR_AUTO_UPDATE in your environment.'
                               : !updateChecksOn
                                 ? 'Needs update checks (above).'
                                 : 'Installs new releases in the background, at most once a day, never while another review is open.'

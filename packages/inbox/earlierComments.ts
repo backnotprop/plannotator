@@ -4,7 +4,7 @@
  * Read only; nothing here rides a Send.
  */
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
-import { formatInboxVideoTime, readInboxVideoTime, type InboxAnnotationRecord, type InboxAttachmentState } from '@plannotator/core/inbox-types';
+import { inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { annotationOf, annotationQuote, annotationTag, codeRangeOf, compareVideoTimes } from './attachments';
 import { clockTime, dateTime, dayWords } from './format';
 import { isWordlessMarkup } from './markup';
@@ -42,8 +42,8 @@ function wordsOf(annotation: Annotation): string {
 
 /** Where the comment is, when the record keeps it. An image's comment is on the whole image, so it has none. */
 function spotOf(annotation: Annotation): string | null {
-  const time = readInboxVideoTime(annotation);
-  if (time !== null) return `At ${formatInboxVideoTime(time)}`;
+  const when = inboxVideoWhen(annotation);
+  if (when !== null) return `At ${when}`;
   const lines = codeRangeOf(annotation);
   if (lines) return lines.lineStart === lines.lineEnd ? `Line ${lines.lineStart}` : `Lines ${lines.lineStart}–${lines.lineEnd}`;
   if (annotation.type === AnnotationType.GLOBAL_COMMENT || annotation.blockId === 'image') return null;

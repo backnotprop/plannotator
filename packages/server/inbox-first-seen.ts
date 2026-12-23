@@ -7,8 +7,9 @@
  *
  * The time only ever moves earlier, and the thread is kept as first written. An entry is refreshed at most once an
  * hour while its session is seen; one not refreshed for INBOX_FIRST_SEEN_FORGET_MS is forgotten (its agent left the
- * list long before), and at most INBOX_FIRST_SEEN_KEPT are kept, the most recently refreshed. A file that cannot be
- * read or written is none: the list then goes by what the connections and messages say.
+ * list long before). Past INBOX_FIRST_SEEN_KEPT, the ones refreshed longest ago go first, but never one still listed
+ * (refreshed within two hours): it would be written again on the next list read. A file that cannot be read or written
+ * is none: the list then goes by what the connections and messages say.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -69,8 +70,17 @@ export function createInboxFirstSeen(dir: string | null): InboxFirstSeen {
   const file = dir ? join(dir, "agents-first-seen.json") : null;
   const entries = file ? readEntries(file) : new Map<string, Entry>();
   let writing = false;
+  let changedAt = 0;
+  const forget = () => {
+    for (const [session, entry] of entries) if (changedAt - entry.at > INBOX_FIRST_SEEN_FORGET_MS) entries.delete(session);
+    const over = entries.size - INBOX_FIRST_SEEN_KEPT;
+    if (over <= 0) return;
+    const unlisted = [...entries].filter(([, entry]) => changedAt - entry.at > 2 * REFRESH_MS).sort((a, b) => a[1].at - b[1].at);
+    for (const [session] of unlisted.slice(0, over)) entries.delete(session);
+  };
   const write = () => {
     writing = false;
+    forget();
     if (!file || !dir) return;
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -82,13 +92,8 @@ export function createInboxFirstSeen(dir: string | null): InboxFirstSeen {
     }
   };
   const changed = (at: number) => {
-    for (const [session, entry] of entries) if (at - entry.at > INBOX_FIRST_SEEN_FORGET_MS) entries.delete(session);
-    if (entries.size > INBOX_FIRST_SEEN_KEPT) {
-      const newest = [...entries].sort((a, b) => b[1].at - a[1].at).slice(0, INBOX_FIRST_SEEN_KEPT);
-      entries.clear();
-      for (const [session, entry] of newest) entries.set(session, entry);
-    }
-    // One write for every change a list read or poll makes at once.
+    changedAt = at;
+    // One clean-up and one write for every change a list read or poll makes at once.
     if (!writing) {
       writing = true;
       queueMicrotask(write);

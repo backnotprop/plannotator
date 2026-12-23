@@ -17,7 +17,7 @@ import { coordinatorEvents } from './coordinatorEvents';
 import { tabsByCoordinator } from './coordinatorFiles';
 // Type only: the clear rules never load with the window (kept for older windows' summary lines; Recap is gone).
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
-import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import type { CoordinatorFacePick } from '../../shared/inbox/coordinator-tot';
 
 /** The clear rules (coordinator-cleared.ts), from the lazy part that draws the lines. */
 export interface ClearRules {
@@ -71,7 +71,7 @@ export function withoutCoordinators(sections: readonly InboxListSection[], ids: 
 /** The record as its owners last said it: an answer or a read, never a Tot still on its way (`picks`). */
 let all: InboxCoordinator[] = [];
 /** The Tot last picked for a coordinator, until its save is answered: drawn over the record. */
-const picks = new Map<string, { tot: CoordinatorTot | null; saved: Promise<unknown> }>();
+const picks = new Map<string, { tot: CoordinatorFacePick | null; saved: Promise<unknown> }>();
 /** Hides and Unhides not answered yet, per coordinator by `kind:id`, drawn over the record so a row never flickers back. */
 const hides = new Map<string, Map<string, { what: InboxCoordinatorHidden; hidden: boolean }>>();
 function withHides(coordinator: InboxCoordinator): InboxCoordinator {
@@ -250,8 +250,8 @@ export const coordinatorWrites = {
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
   /** The person hides a thread or goal in its panel, or shows it again: drawn at once, put back when refused. */
   hide: (id: string, what: InboxCoordinatorHidden, hidden: boolean) => hide(id, what, hidden),
-  /** The Tot its face shows (null: the automatic one): drawn at once, put back when refused. */
-  tot: (id: string, tot: CoordinatorTot | null) => pickTot(id, tot),
+  /** The Tot its face shows, or `agent` for its agent's own icon (null: the automatic one): drawn at once, put back when refused. */
+  tot: (id: string, tot: CoordinatorFacePick | null) => pickTot(id, tot),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),
   /** Another agent runs it from here on (a running one at once; a new one once it took the chat, `switching` until then). */
@@ -262,7 +262,7 @@ export const coordinatorWrites = {
  * The face changes at once, on every face of it. Picks for one coordinator are saved in the order they were made, and
  * only the newest is drawn until it is answered: then, or refused, the face is the one its owner last said it kept.
  */
-async function pickTot(id: string, tot: CoordinatorTot | null): Promise<InboxCoordinator> {
+async function pickTot(id: string, tot: CoordinatorFacePick | null): Promise<InboxCoordinator> {
   const before = picks.get(id)?.saved ?? Promise.resolve();
   const saved = before.catch(() => {}).then(() => write(`/coordinators/${id}/tot`, { tot }));
   const pick = { tot, saved };
@@ -300,7 +300,7 @@ async function hide(id: string, what: InboxCoordinatorHidden, hidden: boolean): 
   };
   draw();
   try {
-    return await write(`/coordinators/${id}/hide`, what.kind === 'ask' ? { ask: what.id, hidden } : { thread_id: what.id, hidden });
+    return await write(`/coordinators/${id}/hide`, what.kind === 'ask' ? { ask: what.id, hidden } : what.kind === 'part' ? { part: what.id, hidden } : { thread_id: what.id, hidden });
   } finally {
     settle();
   }

@@ -3,13 +3,13 @@
  * as the page draws (SpacesPage.tsx), so nothing moves when it swaps in. `failed`: the chunk did not load (the list's
  * own words for a failed read); the next press of Spaces tries again.
  */
-import { SidebarTrigger } from '../shell/sidebar';
+import { PhoneSidebarTrigger } from '../shell/sidebar';
 
 export const SpacesFrame = ({ failed = false }: { failed?: boolean }) => (
   <>
     <div className="ib-spc-list" aria-busy={failed ? undefined : true}>
       <div className="ib-lhead ib-spc-head">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
         <h1>Spaces</h1>
       </div>
       {failed && <p className="ib-spc-quiet">Spaces could not be read.</p>}
@@ -22,7 +22,7 @@ export const SpaceFrame = () => (
   <div className="ib-spc" aria-busy="true">
     <section className="ib-spc-state">
       <div className="ib-phead ib-spc-head">
-        <SidebarTrigger />
+        <PhoneSidebarTrigger />
       </div>
     </section>
     <section className="ib-spc-side">

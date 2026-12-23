@@ -287,7 +287,8 @@ test('Delete removes the scratch folder and runs claude purge for it only', asyn
     return { status: response.status, body: await response.json() };
   }, first!.launchId);
   expect(again).toEqual({ status: 200, body: { ok: true } });
-  expect(fake.calls()).toHaveLength(callsBefore);
+  // Only what acts on a session or folder counts: the Inbox's own reads of claude (its version, its agents) go on meanwhile.
+  expect(fake.calls().slice(callsBefore).filter((c) => ['stop', 'rm', 'purge'].includes(c.argv[0]!)).map((c) => c.argv)).toEqual([]);
   expect(readdirSync(first!.folder)).toEqual(['keep.txt']);
   for (const folder of [second!.folder, thirdFolder]) {
     expect(lstatSync(folder).isDirectory()).toBe(true);

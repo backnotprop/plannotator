@@ -235,6 +235,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   const tagsPart = parts?.tags;
   const options = tagsPart ? tags?.options : undefined;
   const onTagsChange = tags?.onChange;
+  const tagsRestore = tags?.restore;
   const tagsNone = words?.tagsNone ?? REPLY_BOX_WORDS.tagsNone;
   const tagsCount = words?.tagsCount ?? REPLY_BOX_WORDS.tagsCount;
   const people = useMemo(() => (options && tagsPart ? tagsPart.people(options) : NO_PEOPLE), [options, tagsPart]);
@@ -249,11 +250,12 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
             emptyNotice: options.length === 0 ? tagsNone : null,
             tokenClassName: TAG_TOKEN_CLASS,
             onMentionsChange: (ids) => onTagsChange?.(ids),
+            ...(tagsRestore && tagsRestore.length > 0 ? { restoreIds: tagsRestore } : {}),
             // A session on an older Plannotator: nothing is inserted; say why.
             onPickBlocked: (person) => setAnnounce(`${person.label}: ${tagsPart.updateWords}.`),
           }
         : undefined,
-    [options, tagsPart, people, onTagsChange, tagsNone],
+    [options, tagsPart, people, onTagsChange, tagsNone, tagsRestore],
   );
   const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.

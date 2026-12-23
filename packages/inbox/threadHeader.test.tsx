@@ -98,7 +98,9 @@ const restore: (() => void)[] = [];
 const snoozed: string[] = [];
 const calls: string[] = [];
 /** The ⋯ menu's Priority item for the next render; none, as from an older Inbox, unless a test sets it. */
-let priority: { on: boolean; onToggle: () => void } | undefined;
+let priority: { on: boolean; label: string; onToggle: () => void } | undefined;
+/** The thread's files for the next render: the six, unless a test empties it. */
+let attachments: unknown[] = ATTACHMENTS;
 
 afterEach(() => {
   if (!hasDom) return;
@@ -109,6 +111,7 @@ afterEach(() => {
   snoozed.length = 0;
   calls.length = 0;
   priority = undefined;
+  attachments = ATTACHMENTS;
   for (const undo of restore.splice(0).reverse()) undo();
 });
 
@@ -141,7 +144,7 @@ async function settle() {
 async function render(state: InboxListRow, phone = false, thread: InboxThread = THREAD, drawn: 'quiet' | 'new' = 'quiet', reviewView: ReviewView | null = null, over: Partial<Parameters<typeof ThreadPane>[0]> = {}) {
   const savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    if (String(input).includes('/attachments')) return Response.json({ serverSession: 's', attachments: ATTACHMENTS, annotations: [] });
+    if (String(input).includes('/attachments')) return Response.json({ serverSession: 's', attachments, annotations: [] });
     return Response.json({});
   }) as typeof fetch;
   restore.push(() => {
@@ -180,7 +183,7 @@ async function render(state: InboxListRow, phone = false, thread: InboxThread = 
     );
   });
   await settle();
-  await until(() => !!host!.querySelector(over.coordinatorChat ? '.ib-phead' : '[data-artifacts-button]'), 'the header');
+  await until(() => !!host!.querySelector(over.coordinatorChat || attachments.length === 0 ? '.ib-phead' : '[data-artifacts-button]'), 'the header');
 }
 
 async function until(check: () => boolean, what: string, ms = 3000) {
@@ -245,12 +248,15 @@ test.skipIf(!hasDom)("a coordinator's chat has no PR button, here or on a linked
   }
 });
 
-test.skipIf(!hasDom)("a coordinator's chat has no Artifacts button, here or on a linked computer; an ordinary thread keeps it", async () => {
+test.skipIf(!hasDom)("a coordinator's chat: Artifacts counts the chat's and its threads' artifacts, here or on a linked computer; none or not read yet, no button", async () => {
   const far = { id: 'ibx_01JZSTVD10000000000000000S', name: 'Studio', state: 'online', marks: ['pulls'] } as NonNullable<Parameters<typeof ThreadPane>[0]['machine']>;
+  const view = () => null;
   for (const machine of [null, far]) {
-    for (const coordinatorChat of [false, true]) {
-      await render(OPENED, false, THREAD, 'quiet', null, { machine, coordinatorChat });
-      expect(!!head().querySelector('[data-artifacts-button]')).toBe(!coordinatorChat);
+    for (const [coordinatorArtifacts, shown] of [[null, false], [{ count: 0, view }, false], [{ count: 163, view }, true], [{ count: null, view }, false]] as const) {
+      await render(OPENED, false, THREAD, 'quiet', null, { machine, coordinatorChat: true, coordinatorArtifacts });
+      const button = head().querySelector('[data-artifacts-button]');
+      expect(!!button).toBe(shown);
+      if (coordinatorArtifacts?.count) expect(button?.getAttribute('aria-label')).toBe(`Artifacts, ${coordinatorArtifacts.count}`);
       act(() => root!.unmount());
       host!.remove();
     }
@@ -267,6 +273,33 @@ test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop an
   await render(OPENED, true);
   expect(bar()).toEqual(['‹ Inbox', 'subject', 'Artifacts', 'Expand', 'More']);
   expect(head().querySelector('.ib-readbtn, [data-mark-read], [data-mark-unread], [data-thread-snooze]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a plain thread (no file, no PR, nothing open): the bar is the subject, Expand, ⋯ and × alone, desktop and phone', async () => {
+  attachments = [];
+  for (const phone of [false, true]) {
+    await render(OPENED, phone);
+    expect(bar()).toEqual(phone ? ['‹ Inbox', 'subject', 'Expand', 'More'] : ['subject', 'Expand', 'More', '|', 'Close the thread']);
+    act(() => root!.unmount());
+    host!.remove();
+  }
+});
+
+test.skipIf(!hasDom)('a busy bar draws its counts on the icons: 20 PRs, open questions and files each carry their number, and their names too', async () => {
+  const busy = { ...OPENED, pulls: { count: 20, headline: { key: 'harbor/harbor#12', state: 'open' } } } as InboxListRow;
+  attachments = ATTACHMENTS.map((file) => ({ ...file, message_id: askingThread().messages[0]!.id }));
+  for (const phone of [false, true]) {
+    await render(busy, phone, askingThread());
+    await until(() => !!head().querySelector('[data-pr-button]') && !!head().querySelector('[data-questions-only-switch]') && !!head().querySelector('[data-artifacts-button]'), 'the bar\'s three content buttons');
+    for (const at of ['[data-pr-button]', '[data-questions-only-switch]', '[data-artifacts-button]']) expect(head().querySelector(`${at} .ib-artbtn-n`)).not.toBeNull();
+    expect(head().querySelector('[data-pr-button] .ib-artbtn-n')!.textContent).toBe('20');
+    expect(head().querySelector('[data-artifacts-button] .ib-artbtn-n')!.textContent).toBe('6');
+    expect(head().querySelector('[data-pr-button]')!.getAttribute('aria-label')).toStartWith('20 pull requests');
+    expect(head().querySelector('[data-questions-only-switch]')!.getAttribute('aria-label')).toMatch(/^Only questions, \d+ open$/);
+    expect(head().querySelector('[data-artifacts-button]')!.getAttribute('aria-label')).toBe('Artifacts, 6');
+    act(() => root!.unmount());
+    host!.remove();
+  }
 });
 
 test.skipIf(!hasDom)("a thread's questions switch sits after its pull requests button, right before Artifacts (the owner, 2026-12-17), desktop and phone", async () => {
@@ -308,14 +341,14 @@ for (const phone of [false, true]) {
   });
 
   test.skipIf(!hasDom)(`${where} offers Add to Priority right after Star thread, and Remove from Priority for a thread in it`, async () => {
-    priority = { on: false, onToggle: () => calls.push('priority') };
+    priority = { on: false, label: 'Add to Priority', onToggle: () => calls.push('priority') };
     await render(OPENED, phone);
     expect(menuItems(await openMore()).slice(0, 6)).toEqual(['Mark unread', 'Snooze', '—', 'Star thread', 'Add to Priority', '—']);
     await press(threadMenu()!.querySelector('[data-thread-priority-item]')!);
     expect(calls).toEqual(['priority']);
     act(() => root!.unmount());
     host!.remove();
-    priority = { on: true, onToggle: () => {} };
+    priority = { on: true, label: 'Remove from Priority', onToggle: () => {} };
     await render(OPENED, phone);
     expect(menuItems(await openMore()).slice(3, 5)).toEqual(['Star thread', 'Remove from Priority']);
   });
@@ -414,7 +447,7 @@ test.skipIf(!hasDom)('desktop: a Snooze leaves the read action as it was; Escape
 /**
  * happy-dom has no layout: lay the phone bar out as the browser does (inbox.css's phone rules), one flex row inside
  * the header's 4 px end padding. ‹ Inbox is its chevron (22), "Inbox" (40) and its paddings (4, then 10, 6 when
- * tight); Artifacts is 52 with its count, 44 without; every other control is 44; the subject takes what is left.
+ * tight); every other control is 44; the subject takes what is left.
  */
 function layOutPhoneBar(width: number) {
   const bar = head();
@@ -422,7 +455,6 @@ function layOutPhoneBar(width: number) {
   const widthOf = (el: Element): number => {
     const fit = bar.getAttribute('data-fit') ?? '';
     if (el.classList.contains('ib-pback')) return fit.includes('back') ? 44 : 4 + 22 + 40 + (fit.includes('tight') ? 6 : 10);
-    if (el.classList.contains('ib-artbtn')) return fit.includes('count') ? 44 : 52;
     if (el.classList.contains('ib-phsubj')) return 0;
     if (el.hasAttribute('data-co-head')) return 200;
     return 44;
@@ -458,7 +490,7 @@ function layOutPhoneBar(width: number) {
 }
 
 for (const width of [320, 390]) {
-  test.skipIf(!hasDom)(`a phone at ${width} px: the title has room to read it, "Inbox" whole and the count kept`, async () => {
+  test.skipIf(!hasDom)(`a phone at ${width} px: the title has room to read it, "Inbox" whole`, async () => {
     for (const [thread, shown] of [[THREAD, `customize row look ${SUBJECT}`], [{ ...THREAD, thread_name: null }, SUBJECT]] as const) {
       await render(OPENED, true, thread);
       layOutPhoneBar(width);
@@ -497,7 +529,7 @@ test.skipIf(!hasDom)("a phone: the bar gives way again when what its sketchHeade
     />
   );
   act(() => root!.render(pane(false)));
-  layOutPhoneBar(390);
+  layOutPhoneBar(340);
   // Fitted at its width: nothing gives way.
   act(() => root!.render(pane(false)));
   expect(head().getAttribute('data-fit')).toBeNull();

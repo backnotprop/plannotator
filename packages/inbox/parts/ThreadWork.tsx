@@ -1,6 +1,6 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { RunStopSlot } from '../components/RunStop';
-import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxMessageWire, InboxRun } from '@plannotator/core/inbox-types';
 import { useSubagentsSwitch, useThreadSubagents } from '../data/subagents';
 import { useCoordinatorRexWait } from '../coordinator/rexWait';
 import { useOutsideRun } from './outsideRun';
@@ -40,6 +40,10 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   const live = running?.length ? { thread: threadId, since: Math.min(...running.map(one => one.started_at)) } : undefined;
   // Its subagents at work here speak in the checklist beside Reply, or in its place (SubagentWords.tsx), never in a line of their own.
   const subs = !!live && !coordinator;
+  // A coordinator's panel the person opened outlasts the turn: its line stays, as the finished summary, until they close it.
+  const [panelIn, setPanelIn] = useState<string | null>(null);
+  const lastRun = useRef<{ thread: string; run: InboxRun } | null>(null);
+  const onPanelOpen = (open: boolean) => setPanelIn(open ? threadId : null);
 
   function markersAt(index: number) {
     const gap = gaps?.get(index);
@@ -59,7 +63,9 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
 
   function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
     // While its subagents work here, the agent's own line speaks only for a run the Inbox started (it carries their actions too).
-    const run = subs ? line.run : line.run ?? outside;
+    const now = subs ? line.run : line.run ?? outside;
+    if (now) lastRun.current = { thread: threadId, run: now };
+    const run = now ?? (coordinator && panelIn === threadId && lastRun.current?.thread === threadId ? lastRun.current.run : null);
     if (!run && !line.pending && !(coordinator && workers) && !waiting) return empty;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
@@ -67,7 +73,7 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} />}
         {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>

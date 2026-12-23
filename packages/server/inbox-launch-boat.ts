@@ -16,6 +16,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { InboxCloudFacts, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
+import { boatFolderSwap } from "./inbox-boat-paths";
 import type { BoatFleet } from "./inbox-boat-fleet";
 import { boatCall, BoatError, BoatLineError, boatMachine } from "./inbox-boat-machine";
 import { attachBoatProcess, boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess, type BoatProcessEvents, type BoatProcessRef } from "./inbox-boat-process";
@@ -126,6 +127,8 @@ export interface LaunchBoat {
   machineOf(launchId: string): string | null;
   /** Where work of its is that isn't in the person's folder, from the files kept here; nothing is asked of boat. */
   notHere?(launchId: string): NonNullable<InboxCloudFacts["not_here"]>;
+  /** How long before each try for a renewed Claude sign-in, in ms (tests). Absent: the host's own. */
+  signInTries?: readonly number[];
   /** At the Inbox's start, and when boat is linked again: work an earlier turn still owes is asked for until it comes. */
   catchUp(launchId: string): void;
   /**
@@ -151,6 +154,7 @@ export function createLaunchBoat(options: {
   say?: BoatSay;
   /** A machine's home folder (tests: the fake's). */
   home?: (machine: string) => string;
+  signInTries?: readonly number[];
   /** Told which machine a launch is on (inbox-cloud-facts.ts). */
   placed?: (launchId: string, machine: string) => void;
 }): LaunchBoat {
@@ -394,6 +398,7 @@ export function createLaunchBoat(options: {
   };
 
   return {
+    signInTries: options.signInTries,
     async open(launch) {
       await bringing.get(launch.id);
       const had = placeOf(launch.id);
@@ -504,13 +509,6 @@ export function createLaunchBoat(options: {
   };
 }
 
-/** `from` as `to` in JSON text: the folder itself or a path in it, never another folder whose name goes on. */
-function folderSwap(from: string, to: string): (text: string) => string {
-  const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
-  const found = new RegExp(`${inJson(from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "g");
-  return (text) => text.replace(found, () => inJson(to));
-}
-
 /** How long the work of a turn that did not come back waits before it is asked for again. */
 const LATE_MS = [10_000, 30_000, 60_000, 300_000];
 /** Failures of one turn's work that are its machine's own, after which it is left to sleep. */
@@ -565,8 +563,7 @@ export function lateChild(coming: Promise<LaunchChild>): LaunchChild {
 
 /** A process on boat with the parts of a local child a launch host uses. */
 async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProcessEvents) => Promise<BoatProcess>, folder: BoatPlace, from: number, works: () => boolean, files?: BoatFiles): Promise<LaunchChild> {
-  const toHere = folderSwap(folder.there, folder.here);
-  const toThere = folderSwap(folder.here, folder.there);
+  const { toHere, toThere } = boatFolderSwap(folder.here, folder.there);
   const bytes = new TextEncoder();
   const pipe = () => {
     let to!: ReadableStreamDefaultController<Uint8Array>;

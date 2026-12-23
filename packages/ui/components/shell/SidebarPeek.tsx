@@ -6,7 +6,8 @@
 // turns `visibility: hidden` once its slide-out ends (inbox.css), so the page
 // holds one visible navigation.
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { holdPageMark } from "../../utils/pageMarks";
 import { useSidebar } from "./sidebar";
 
 // Hover-intent: how long the cursor must rest on the left edge before the peek
@@ -18,6 +19,9 @@ const HIDE_DELAY_MS = 150;
 
 /** Large screens only (>=1024px): the peek is a hover-intent affordance. */
 const DESKTOP_LG_QUERY = "(min-width: 1024px)";
+
+/** The window strip lies over the panel's top row: the pointer on it is still on the panel. */
+const onWindowStrip = (target: EventTarget | null) => target instanceof Element && target.closest("[data-window-strip]") !== null;
 
 function useIsDesktopLg(): boolean {
 	return useSyncExternalStore(subscribe, snapshot);
@@ -83,6 +87,9 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 		hideTimeout.current = setTimeout(() => setVisible(false), HIDE_DELAY_MS);
 	}, [clearShow, clearHide]);
 
+	// The root says so, and the window strip rises over the panel (windowStrip.css) without a :has() on the page.
+	useLayoutEffect(() => (visible ? holdPageMark(document.documentElement, "data-sidebar-peeking") : undefined), [visible]);
+
 	// If the real sidebar opens, drop any pending peek state.
 	useEffect(() => {
 		if (open) {
@@ -98,7 +105,7 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 		const away = (event: PointerEvent) => {
 			if (event.pointerType !== "mouse" || hideTimeout.current) return;
 			// React's root listener runs before this one on `document`, so the panel has marked its own moves.
-			if (event === moveInPanel.current || stripRef.current?.contains(event.target as Node)) return;
+			if (event === moveInPanel.current || stripRef.current?.contains(event.target as Node) || onWindowStrip(event.target)) return;
 			hide();
 		};
 		document.addEventListener("pointermove", away);
@@ -137,7 +144,7 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 				className="ib-peek"
 				onPointerMove={(event) => { moveInPanel.current = event.nativeEvent; }}
 				onMouseEnter={keepOpen}
-				onMouseLeave={hide}
+				onMouseLeave={(event) => { if (!onWindowStrip(event.relatedTarget)) hide(); }}
 			>
 				<div className="ib-peek-in">{children}</div>
 			</div>

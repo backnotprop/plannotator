@@ -35,6 +35,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { InboxListRow, InboxListSection, InboxThreadPullState } from '@plannotator/core/inbox-types';
+import { inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import { countUsage } from './usageApi';
 import { agentName } from './tags';
@@ -102,6 +103,11 @@ export function rowPullMatches(row: Pick<InboxListRow, 'pulls'>, pick: PullPick)
   return states.includes(pick);
 }
 
+/** The row waits on the person: Priority lists it whether an agent ranked it or not (core's `inboxSectionWaitsOnPerson`, the sidebar's and Decide's rule). */
+export function rowNeedsYou(row: Pick<InboxListRow, 'section'>): boolean {
+  return inboxSectionWaitsOnPerson(row.section);
+}
+
 /** The row is kept by Not seen: the list draws it bold. */
 export function rowNotSeen(row: Pick<InboxListRow, 'unread'>): boolean {
   return row.unread === true;
@@ -124,6 +130,8 @@ export interface ListFilter {
   pulls: readonly PullPick[];
   /** Only the rows drawn bold. */
   notSeen: boolean;
+  /** The Priority view is on (priorityView/): a view, never a pick, so no rule here reads it. */
+  priority?: boolean;
   /** Tag ids; empty: every thread. */
   tags: readonly string[];
   /** Routine picks; empty: every thread. Apply only while Routines are on (`appliedFilter`'s `routinesOn`). */
@@ -280,7 +288,9 @@ export function parseListFilter(raw: string | null): ListFilter {
     const pulls = strings(value.pulls).filter((p): p is PullPick => (PULL_PICKS as readonly string[]).includes(p));
     const routines = strings(value.routines).filter((p): p is RoutinePick => (ROUTINE_PICKS as readonly string[]).includes(p));
     const supers = strings(value.supers);
-    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: value.notSeen === true, tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
+    // `needsYou`: Priority's name in a filter saved before 2026-12-21.
+    const priority = value.priority === true || value.needsYou === true;
+    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: value.notSeen === true, ...(priority ? { priority: true } : {}), tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
   } catch {
     return NO_LIST_FILTER;
   }
@@ -310,8 +320,8 @@ export function writeListFilter(next: ListFilter): void {
   if (next.routines?.length) countUsage('inbox.filters.routines');
   if (next.pulls.length) countUsage('inbox.filters.pulls');
   try {
-    if (pickCount(next) === 0) storage.removeItem(LIST_FILTER_COOKIE);
-    else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, notSeen: next.notSeen, tags: next.tags, routines: next.routines, ...(next.supers?.length ? { supers: next.supers } : {}), ...(next.swarm ? { swarm: true } : {}) }));
+    if (pickCount(next) === 0 && !next.priority) storage.removeItem(LIST_FILTER_COOKIE);
+    else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, notSeen: next.notSeen, ...(next.priority ? { priority: true } : {}), tags: next.tags, routines: next.routines, ...(next.supers?.length ? { supers: next.supers } : {}), ...(next.swarm ? { swarm: true } : {}) }));
   } catch {
     // A page with no cookies: the filter holds until it reloads.
   }

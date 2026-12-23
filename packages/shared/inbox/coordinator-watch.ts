@@ -26,7 +26,7 @@
  * - The record keeps a short hash of each key and digest field (`coordinatorWatchHash`), never the text, so a long key
  *   compares the same after it is written.
  */
-import { INBOX_HOST_NAMES, isInboxNote, type InboxMessageWire, type InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, isInboxNote, type InboxMessageWire, type InboxRun, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { CoordinatorEvent, InboxCoordinatorThread } from "./coordinator-types";
 import { agentHadLastWord } from "./coordinator-stuck";
@@ -51,7 +51,7 @@ const ms = (iso: string | null | undefined) => {
 };
 
 /** The person's own words in the thread: not an Inbox note, not a coordinator's message. */
-const personWords = (m: InboxMessageWire) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of;
+const personWords = (m: InboxMessageWire) => isPersonAuthor(m.author) && !isInboxNote(m) && !m.coordinator_note && !m.ack_of;
 /** The agent's own words: not an Inbox note, not its permission prompt. */
 const agentWords = (m: InboxMessageWire) => m.author.kind === "agent" && !isInboxNote(m) && !permissionPrompt(m);
 const permissionPrompt = (m: InboxMessageWire | undefined) => !!m && m.author.kind === "agent" && isInboxPermissionSession(m.author.session);

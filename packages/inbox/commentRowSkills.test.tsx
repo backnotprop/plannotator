@@ -95,6 +95,7 @@ afterEach(async () => {
   root = null;
   host?.remove();
   host = null;
+  sessionStorage.clear();
   for (const restore of restores.splice(0).reverse()) restore();
   catalog.resetSkillCatalogTransport();
   catalog.resetSkillCatalogCache();

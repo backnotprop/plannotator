@@ -12,24 +12,28 @@ import { parseInboxUndeliverable } from "@plannotator/shared/inbox/connection";
 const KEEP = 200;
 
 export function inboxUndeliverableNotes(log: (line: string) => void = (line) => process.stderr.write(`${line}\n`)) {
-  const said = new Map<string, string>();
-  const noted = (session: string, value: unknown): void => {
-    const note = parseInboxUndeliverable(value);
-    if (!note) {
+  const said = new Map<string, { key: string; since: number }>();
+  const note = (session: string, value: unknown): void => {
+    const word = parseInboxUndeliverable(value);
+    if (!word) {
       said.delete(session);
       return;
     }
-    const key = `${note.id} ${note.reason}`;
-    if (said.get(session) === key) return;
+    const key = `${word.id} ${word.reason}`;
+    if (said.get(session)?.key === key) return;
     said.delete(session);
-    said.set(session, key);
+    said.set(session, { key, since: word.since });
     if (said.size > KEEP) said.delete(said.keys().next().value as string);
-    log(`Inbox: session ${session} has not delivered ${note.id} since ${new Date(note.since).toISOString()} (${note.reason}).`);
+    log(`Inbox: session ${session} has not delivered ${word.id} since ${new Date(word.since).toISOString()} (${word.reason}).`);
   };
-  return Object.assign(noted, {
-    /** Whether `session`'s connection last said Claude Code took `itemId` and started no turn for it. */
-    noTurn: (session: string, itemId: string): boolean => said.get(session) === `${itemId} taken_no_turn`,
-    /** Try again sent it to `session` once more: not said any more until its connection says it again. */
-    forget: (session: string): void => void said.delete(session),
-  });
+  /** Since when a session `is` accepts has not taken a message, as its connection last said; null: it says none. */
+  const since = (is: (session: string) => boolean): number | null => {
+    for (const [session, word] of said) if (is(session)) return word.since;
+    return null;
+  };
+  /** Whether `session`'s connection last said Claude Code took `itemId` and started no turn for it. */
+  const noTurn = (session: string, itemId: string): boolean => said.get(session)?.key === `${itemId} taken_no_turn`;
+  /** Try again sent it to `session` once more: not said any more until its connection says it again. */
+  const forget = (session: string): void => void said.delete(session);
+  return { note, since, noTurn, forget };
 }

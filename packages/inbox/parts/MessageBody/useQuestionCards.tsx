@@ -14,10 +14,11 @@ import { prototypePageCount } from '../../prototypes';
 import type { MessageBodyProps } from './types';
 import { useAcceptedUndo } from '../../useAcceptedUndo';
 import { ARCHIVE_CLOSED_STATUS, closedByArchive } from '../../fileQuestions';
+import { endedWithoutAnswer } from '../endedElsewhere';
 
 /** An unsent pick's tag on its card (statusLabel). */
 // A pick saved and not sent is part of the person's draft (approval "inbox-reply-drafts": "Draft" replaces "Not sent").
-const NOT_SENT_STATUS = { label: 'Draft', tone: 'open' } as const;
+const NOT_SENT_STATUS = { label: 'Draft', tone: 'open', mark: 'picked' } as const;
 
 /** What the body's question cards, action items and context notes draw from the host. */
 export function useQuestionCards({
@@ -54,9 +55,11 @@ export function useQuestionCards({
   const footerEnd = useContext(DontAskFooterEnd);
   const footerEndRef = useRef(footerEnd);
   footerEndRef.current = footerEnd;
+  // An ended card says why under its prompt (statusLabel's `ended`), not again in its foot.
+  const endedOf = (question: IndexedQuestion) => endedWithoutAnswer(message.questions?.find((q) => q.key === question.question.key), !!movedThread);
   const renderFooter = useCallback(
-    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? statusFooter(question),
-    [statusFooter, footerEnd],
+    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? (endedOf(question) ? null : statusFooter(question)),
+    [statusFooter, footerEnd, message.questions, movedThread],
   );
   // Replaced questions: the host's Quiet card in place of the answer card, and
   // the newer card's "Replaces …" line. Kept stable across renders.
@@ -141,7 +144,7 @@ export function useQuestionCards({
     (indexed: IndexedQuestion) => {
       // "Try prototypes" when the window steps between several options' pages.
       const pages = prototypePageCount(indexed.question, message, projectRoot);
-      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key)} /> : null;
+      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key, indexed.question)} /> : null;
     },
     [message, projectRoot],
   );
@@ -162,7 +165,9 @@ export function useQuestionCards({
   const statusLabel = useCallback(
     (question: IndexedQuestion, status: QuestionStatus) => {
       const wire = message.questions?.find((q) => q.key === question.question.key);
-      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return ARCHIVE_CLOSED_STATUS;
+      const ended = endedOf(question);
+      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return { ...ARCHIVE_CLOSED_STATUS, ended };
+      if (ended) return { label: 'Skipped', tone: 'skip' as const, mark: 'skipped' as const, ended };
       if (status !== 'answered' && status !== 'skipped') return undefined;
       return wire && (wire.state === 'open' || wire.state === 'picked') ? NOT_SENT_STATUS : undefined;
     },

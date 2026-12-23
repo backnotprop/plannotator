@@ -199,7 +199,7 @@ export function createVibePermissions(
   const pending = new Map<string, Pending>();
   const { host: INBOX_VIBE_HOST, name: INBOX_VIBE_NAME, event: vibePermissionEvent, decision: vibeDecision, declinedNote: VIBE_DECLINED_NOTE } = agent;
   const vibeApprovalKey = (target: VibeTarget, rpcId: number | string, toolCallId: string) => `${agent.keyPrefix}-${approvalHash(target.ref, target.nonce, rpcId, toolCallId)}`;
-  const questions = createLaunchQuestions({ store, name: INBOX_VIBE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log });
+  const questions = createLaunchQuestions({ store, name: INBOX_VIBE_NAME, displayFolder: options.displayFolder, onChange: options.onChange, log, remembered: options.remembered });
   const terms: InboxPermissionOptions = { ...agent.terms, shownPath: options.displayFolder };
   const rootOf = (ref: string): InboxMessage | null => options.roots().find((root) => root.launch!.session_ref === ref && root.launch!.agent === INBOX_VIBE_HOST) ?? null;
   /** Each request left open is answered cancelled (Vibe's own turn waits on it), and its question withdrawn. */
@@ -228,6 +228,10 @@ export function createVibePermissions(
         return;
       }
       const event = root ? vibePermissionEvent(target.ref, cwd, call, offered) : null;
+      if (root && event && questions.allowedBefore(root, event, terms)) {
+        options.respond(target, id, vibeDecision("once", offered));
+        return;
+      }
       const question = root && event ? questions.questionFor(root, event, terms) : null;
       const key = vibeApprovalKey(target, id, call?.toolCallId ?? String(params.toolCall?.toolCallId ?? id));
       const decline = () => options.respond(target, id, vibeDecision("deny", offered));

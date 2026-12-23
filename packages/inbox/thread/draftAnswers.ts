@@ -1,3 +1,4 @@
+import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import { draftAnswerWords, type DraftAnswer } from '../components/ReplyAnswers';
@@ -12,7 +13,7 @@ import { fileGroupName } from '../sentReply';
  */
 export function draftAnswersOf(messages: readonly InboxMessageWire[], pending: ReadonlyMap<string, QuestionAnswer | null>, nameOf: (message: InboxMessageWire) => string): DraftAnswer[] {
   return messages.flatMap((m) =>
-    m.author.kind !== 'agent'
+    !isAgentAuthor(m.author)
       ? []
       : (m.questions ?? []).flatMap((q) => {
           if (q.state !== 'open' && q.state !== 'picked') return [];

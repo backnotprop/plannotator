@@ -183,8 +183,11 @@ test('words: the Where first, Now and After marked, the kept choice carries toda
   await expect(radio).toHaveAccessibleDescription(/After: You are viewing the version Claude Code sent at 5:40 PM\./);
   await shot(page, 'words-desktop', card);
 
-  // See it opens the place picture in the thread's viewer.
+  // See it opens the place picture in the lightbox, the viewer one step away.
   await where.locator('[data-question-see-it]').click();
+  await expect(page.locator('[data-image-lightbox]')).toBeVisible();
+  await page.locator('[data-lightbox-open-viewer]').click();
+  await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
   await expect(page.locator('.ib-view')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');

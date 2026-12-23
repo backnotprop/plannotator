@@ -266,6 +266,8 @@ function window(machine: Machine, query: string) {
     /** A whole read of its own (never one shared with a window's), by a server that forgot its kept rows. */
     whole: () => {
       Object.assign(machine.server.store, { rowsMemo: null });
+      // Finished rows are kept by the row they were made from (inbox-kept-rows.ts): new ones, and nothing kept answers.
+      for (const peer of live) if (peer.list) peer.list.rows = peer.list.rows.map((row) => ({ ...row }));
       return ask("", `&alone=${++reads}`);
     },
   };
@@ -322,6 +324,13 @@ function firstRead(options: PeerLinkOptions) {
   return new PeerLink({ ...options, transport: plain, onChange: () => {}, onRecord: () => {} });
 }
 
+/** What a machine tells the other of: not its shared rules and reactions, nor when an agent was last heard, which every poll moves (`agentsSignature`). */
+function told(peer: PeerLink) {
+  const { rules: _rules, reactions: _reactions, ...list } = held(peer);
+  for (const agent of [...(list.agents?.agents ?? []), ...(list.agents?.past_cap ?? [])] as Json[]) delete agent.last_seen_at;
+  return list;
+}
+
 /** What `here` holds of `there`, with no refresh asked for, against a first read of its whole list. */
 async function checkPeer(here: Machine, thereId: string, what: string) {
   const peer = [...live].find((one) => one.id === thereId && (one as unknown as { options: PeerLinkOptions }).options.link.id === thereId);
@@ -332,11 +341,9 @@ async function checkPeer(here: Machine, thereId: string, what: string) {
   while (Date.now() < until) {
     const first = firstRead(options);
     if (await first.refreshList()) {
-      const { rules: _a, reactions: _b, ...mine } = held(peer);
-      const { rules: _c, reactions: _d, ...whole } = held(first);
-      last = difference(mine, whole);
+      last = difference(told(peer), told(first));
       if (last === null) {
-        // The shared rules and saved reactions settle with no word to the other side, which reads them with its next list: so ask.
+        // The rest settles with no word to the other side, which reads it with its next list: so ask.
         await peer.refreshList();
         last = difference(held(peer), held(first));
         if (last === null) return;
@@ -458,6 +465,93 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
     }
   }, 600_000);
 }
+
+/** Two linked Inboxes, both online. */
+async function linkedPair(name: string) {
+  process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator,grid";
+  const next = random(1);
+  const options: InboxServerOptions = { binaryPath: null, phones: false, tailscale, readProjectRepo: async () => null, launchHosts: () => [], machineLinkTimings: { backoffMinMs: 20, backoffMaxMs: 60 } as never };
+  const here = await machine(`${name}-here`, 1, next, options);
+  const there = await machine(`${name}-there`, 1, next, options);
+  const offered = await post(there.server, "/api/inbox/machines/offer", {});
+  await post(here.server, "/api/inbox/machines/link", { link: offered.link, address: there.door.url, back: here.door.url });
+  await waitFor("both links", () => live.size === 2 && [...live].every((peer) => peer.state === "online"), 15_000);
+  const id = await there.id;
+  const peer = [...live].find((one) => one.id === id)!;
+  const send = (body: string, on = there) => on.server.store.sendMessage({ project_id: on.home(), author: { kind: "agent", host: "codex", session: `ses_${crypto.randomUUID()}`, name: null }, body }).message.id;
+  const stop = () => {
+    here.stop();
+    there.stop();
+  };
+  return { here, there, peer, send, stop };
+}
+
+// Seed 530, round 40: a reply draft moves a quiet thread to New, and no list read follows.
+test("a reply draft that moves a linked row leaves the list in order", async () => {
+  const { there, peer, send, stop } = await linkedPair("draft");
+  try {
+    const fresh = send("New");
+    // Newer: in New it goes above the other.
+    const quiet = send("Read already");
+    there.server.store.markRead(quiet, true);
+    await waitFor("both rows", () => peer.row(quiet)?.section === "quiet" && peer.row(fresh)?.section === "new", 10_000);
+    // Every list answer is lost from here: only the draft's own event can bring it.
+    there.door.state.lose = Number.POSITIVE_INFINITY;
+    await post(there.server, `/api/inbox/threads/${quiet}/draft`, { serverSession: there.server.serverSession, body: "Later", base: null }, own(there.server));
+    await waitFor("the draft", () => !!peer.row(quiet)?.unsent, 10_000);
+    const first = firstRead((peer as unknown as { options: PeerLinkOptions }).options);
+    expect(await first.refreshList()).toBe(true);
+    expect(peer.list!.rows.map((row) => [row.thread_id, row.section])).toEqual(first.list!.rows.map((row) => [row.thread_id, row.section]));
+    expect(peer.row(fresh)?.thread_id).toBe(fresh);
+  } finally {
+    stop();
+  }
+}, 60_000);
+
+// inbox.ts `linkedRow` keeps a finished row by what it was made from: each case changes one of those alone.
+test("a kept linked row is made again when anything it was made from changes", async () => {
+  const { here, there, peer, send, stop } = await linkedPair("kept");
+  const far = there.server.store;
+  const mine = here.server.store;
+  const list = window(here, "machines=1&grid=1");
+  const row = async (id: string) => ((await list.read())!.sections as { threads: Json[] }[]).flatMap((section) => section.threads).find((one) => one.thread_id === id);
+  const changes = async (id: string, field: (row: Json) => unknown, change: () => unknown) => {
+    await waitFor("the row", () => !!peer.row(id), 10_000);
+    const before = field((await row(id))!);
+    await change();
+    await waitFor("the change", async () => !Bun.deepEquals(field((await row(id))!), before), 10_000);
+  };
+  /** With every list answer lost: a row sent again would hide the miss. */
+  const alone = async (id: string, field: (row: Json) => unknown, change: () => unknown) => {
+    await changes(id, field, () => {
+      there.door.state.lose = Number.POSITIVE_INFINITY;
+      return change();
+    });
+    there.door.state.lose = 0;
+  };
+  try {
+    const renamed = send("What that computer sent");
+    await changes(renamed, (one) => one.thread_name, () => far.renameThread(renamed, "New name"));
+
+    const tagged = send("The tag's id on this computer");
+    far.setThreadTagNamed(tagged, "shared", true);
+    await waitFor("its tag", () => !!peer.row(tagged)?.tags?.length, 10_000);
+    await alone(tagged, (one) => one.tags, () => mine.setThreadTagNamed(send("Mine", here), "shared", true));
+
+    const acted = send("Acted on from this computer");
+    await alone(acted, (one) => one.acted_at, () => post(here.server, `/api/inbox/threads/${acted}/acted`, { serverSession: here.server.serverSession }, own(here.server)));
+
+    const snoozed = send("A snooze that ends while its computer is away");
+    far.setSnooze(snoozed, new Date(Date.now() + 3_000).toISOString());
+    await waitFor("its snooze", () => !!peer.row(snoozed)?.snoozed, 10_000);
+    await changes(snoozed, (one) => one.snooze_back, () => {
+      there.door.state.down = true;
+      there.door.cut();
+    });
+  } finally {
+    stop();
+  }
+}, 60_000);
 
 test("the runs made the changes", () => {
   if (process.env.LIST_RANDOM_PRINT) console.log(Object.fromEntries([...taken].sort((a, b) => a[1] - b[1])));

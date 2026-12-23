@@ -765,7 +765,8 @@ test('leaving full screen keeps the file beside the thread with ‹ Inbox leadin
   await expect(nav).toBeHidden();
   await expect(page.locator('.ib-listcol')).toHaveCount(0);
   const backBox = (await back.boundingBox())!;
-  expect(backBox.x).toBeLessThan(40);
+  // It leads on the heads' shared edge, after the window strip.
+  expect(Math.round(backBox.x)).toBe(112);
   expect(backBox.y).toBeLessThan(20);
   await shot('2.4b-after-full-screen-back-to-inbox');
 
@@ -982,6 +983,8 @@ test('the header says the message has files: its count opens the same tiles unde
   expect(Math.round((await page.locator('section.ib-pane').first().boundingBox())!.width)).toBe(440);
   expect(await cutInHeadRow(count)).toBeNull();
   expect(await cutInHeadRow(count.locator('.ib-hflag'))).toBeNull();
+  // First on that line, the count has no dot before it.
+  await expect(page.locator('.ib-fl-files > .ib-to-sep').first()).toBeHidden();
   await pane.getByRole('button', { name: 'Close retry-plan.md' }).click();
   await expect(pane).toHaveCount(0);
   await count.click();

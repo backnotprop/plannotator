@@ -1,23 +1,18 @@
 /**
- * The Context tab beside Threads (docs/agent-guides/inbox-coordinator.md, "Context"; the owner, 2026-12-18): the
- * coordinator's instructions, the first card's choices, and files it reads in every thread. Every part writes the
- * coordinator's own fields, the same ones the first card and Instructions and setup write.
+ * The Context tab beside Threads (docs/agent-guides/inbox-coordinator.md, "Context"; the owner, 2026-12-18 and -19):
+ * one row to the coordinator's Instructions and setup, and the files it reads in every thread.
  */
 import { useRef, useState, type DragEvent } from 'react';
 import { formatBytes } from '@plannotator/core/inbox-format';
-import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import { SpaceFileIcon } from '@plannotator/ui/components/space';
-import { COORDINATOR_CAPS } from '../../../shared/inbox/coordinator-fields';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../../shared/inbox/coordinator-types';
 import { uploadFile } from '../../api';
 import { Icon } from '../../icons';
 import { inboxUrl } from '../../inboxUrl';
-import { useCoordinatorComputers } from '../coordinatorComputers';
 import { fileKindOf } from '../coordinatorFiles';
+import { openCoordinatorPage } from '../coordinatorPageOpen';
 import { coordinatorWrites } from '../coordinatorStore';
-import { CloudChoices, WorkerPicker } from '../CoordinatorWelcome';
-import { welcomeOf, type WelcomeValue } from '../welcomeValue';
 import css from './context.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-context-styles')) {
@@ -27,51 +22,16 @@ if (typeof document !== 'undefined' && !document.getElementById('ib-context-styl
   document.head.appendChild(style);
 }
 
-/** Unsaved instructions by coordinator, in this window: they outlive a tab or chat switch. */
-const drafts = new Map<string, string>();
-
-function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
-  const saved = coordinator.instructions?.text ?? '';
-  const [draft, setDraftState] = useState<string | null>(() => drafts.get(coordinator.id) ?? null);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const setDraft = (next: string | null) => {
-    if (next === null) drafts.delete(coordinator.id);
-    else drafts.set(coordinator.id, next);
-    setDraftState(next);
-  };
-  const text = draft ?? saved;
-  const changed = draft !== null && draft.trim() !== saved.trim();
-  const save = () => {
-    setSaving(true);
-    setError(null);
-    coordinatorWrites
-      .instructions(coordinator.id, text.trim() ? text : null)
-      .then(() => setDraft(null))
-      .catch(() => setError('Not saved. Try again.'))
-      .finally(() => setSaving(false));
-  };
+/** The coordinator's own page holds its instructions and setup; this card opens it (the owner's reference, 2026-12-19). */
+function Setup({ coordinator }: { coordinator: InboxCoordinator }) {
+  const first = coordinator.instructions?.text.trim().split('\n')[0] ?? '';
   return (
-    <div className="ib-wc-instructions" data-cx-instructions="">
-      <label className="ib-wc-label" htmlFor={`ib-cx-instr-${coordinator.id}`}>Instructions</label>
-      <textarea
-        id={`ib-cx-instr-${coordinator.id}`}
-        className={`${QUESTION_FIELD} ib-wc-field ib-cx-field`}
-        rows={3}
-        dir="auto"
-        maxLength={COORDINATOR_CAPS.instructions}
-        placeholder={'Merge small fixes without asking.\nUse German in chat.'}
-        value={text}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-      />
-      {changed && (
-        <span className="ib-cx-bar">
-          <button type="button" className="ib-co-btn ib-co-primary" disabled={saving} onClick={save} data-cx-save="">Save</button>
-          <button type="button" className="ib-co-btn ib-co-quiet" disabled={saving} onClick={() => setDraft(null)}>Cancel</button>
-          {error && <span className="ib-wc-error" role="alert">{error}</span>}
-        </span>
-      )}
-    </div>
+    <button type="button" className="ib-cx-setup" onClick={() => openCoordinatorPage(coordinator.thread_id, 'context')} data-cx-setup={coordinator.thread_id}>
+      <span className="ib-cx-sheet">
+        <span className="ib-cx-setup-t">Instructions</span>
+        <span className="ib-cx-setup-d" dir="auto">{first || 'Tell me how you want me to work.'}</span>
+      </span>
+    </button>
   );
 }
 
@@ -93,6 +53,7 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
   return (
     <div className="ib-wc-roster" role="group" aria-labelledby={`ib-cx-files-${coordinator.id}`} data-cx-files="">
       <span className="ib-wc-label" id={`ib-cx-files-${coordinator.id}`}>Files</span>
+      <p className="ib-wc-hint" data-cx-files-how="">Files your coordinator uses as context in every project.</p>
       {(coordinator.files ?? []).map((file) => (
         <div className="ib-cx-file" key={file.id} data-cx-file={file.id}>
           <a className="ib-cx-open" href={inboxUrl(`/coordinators/${coordinator.id}/files/${file.id}`, undefined, machine)} target="_blank" rel="noopener">
@@ -100,7 +61,7 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
             <span className="ib-wc-name" dir="auto">{file.name}</span>
             <span className="ib-cx-size">{formatBytes(file.size)}</span>
           </a>
-          <button type="button" className="ib-cx-x" aria-label={`Remove ${file.name}`} title="Remove" onClick={() => remove(file.id)}>
+          <button type="button" className="ib-cx-x" aria-label={`Remove ${file.name}`} onClick={() => remove(file.id)}>
             <Icon name="x" size={14} />
           </button>
         </div>
@@ -113,7 +74,7 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
             <span className={one.failed ? 'ib-wc-error' : 'ib-cx-size'} role={one.failed ? 'alert' : undefined}>{one.failed ?? `${Math.round(one.done * 100)}%`}</span>
           </span>
           {one.failed && (
-            <button type="button" className="ib-cx-x" aria-label={`Dismiss ${one.name}`} title="Dismiss" onClick={() => dismiss(one.key)}>
+            <button type="button" className="ib-cx-x" aria-label={`Dismiss ${one.name}`} onClick={() => dismiss(one.key)}>
               <Icon name="x" size={14} />
             </button>
           )}
@@ -129,7 +90,6 @@ function Files({ coordinator, sending, add, dismiss }: { coordinator: InboxCoord
           if (picked.length) add(picked);
         }} />
       </span>
-      <p className="ib-wc-hint">I read these in every thread, whatever its project.</p>
       {error && <p role="alert" className="ib-wc-error">{error}</p>}
     </div>
   );
@@ -144,18 +104,11 @@ export interface CoordinatorContextProps {
   phone: boolean;
 }
 
-export function CoordinatorContext({ coordinator, visible }: CoordinatorContextProps) {
+export function CoordinatorContext({ coordinator }: CoordinatorContextProps) {
   const machine = coordinator.machine ?? null;
-  const computers = useCoordinatorComputers(visible, machine);
-  const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState<Sending[]>([]);
   const [over, setOver] = useState(false);
   const depth = useRef(0);
-  const value = welcomeOf(coordinator);
-  const onChange = (choice: WelcomeValue) => {
-    setError(null);
-    void coordinatorWrites.welcome(coordinator.id, value, choice, false).catch((e) => setError(e instanceof Error ? e.message : 'Not saved. Try again.'));
-  };
   const patch = (key: number, change: Partial<Sending> | null) =>
     setSending((all) => (change ? all.map((one) => (one.key === key ? { ...one, ...change } : one)) : all.filter((one) => one.key !== key)));
 
@@ -214,10 +167,7 @@ export function CoordinatorContext({ coordinator, visible }: CoordinatorContextP
       }}
     >
       <div className="ib-wc ib-cx-in">
-        <Instructions key={coordinator.id} coordinator={coordinator} />
-        <WorkerPicker machine={machine} computers={computers} value={value} onChange={onChange} />
-        <CloudChoices machine={machine} value={value} onChange={onChange} />
-        {error && <p role="alert" className="ib-wc-error">{error}</p>}
+        <Setup coordinator={coordinator} />
         <Files coordinator={coordinator} sending={sending} add={add} dismiss={(key) => patch(key, null)} />
       </div>
     </div>

@@ -147,7 +147,16 @@ test('a caption brings its picture up in the same frame; the pick and the note s
       await expect.poll(() => shownAlt(page)).toEqual([alt]);
       expect(await frame(page).boundingBox()).toEqual(box);
     }
-    await frame(page).locator('[data-question-seen-open]:not(.pointer-events-none)').click();
+    const large = frame(page).locator('[data-question-seen-open]:not(.pointer-events-none)');
+    const lightbox = page.locator('[data-image-lightbox]');
+    await large.click();
+    await expect(lightbox).toBeVisible();
+    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(lightbox).toHaveCount(0);
+    await large.click();
+    await lightbox.locator('[data-lightbox-open-viewer]').click();
+    await expect(lightbox).toHaveCount(0);
     await expect(page.locator('[data-attachment-pane].ib-full')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-attachment-pane].ib-full')).toHaveCount(0);

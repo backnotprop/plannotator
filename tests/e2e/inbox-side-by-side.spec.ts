@@ -163,12 +163,14 @@ test.afterAll(async () => {
   }
 });
 
-test('an image from the text opens full screen, with "Side by side" named in More; pressing it puts the file beside the thread and remembers it', async () => {
+test('an image from the text opens in the lightbox, and Open in viewer opens it full screen, with "Side by side" named in More; pressing it puts the file beside the thread and remembers it', async () => {
   const p = world.page;
   expect(await choiceOf()).toBeNull();
   const inline = p.locator(`.ib-body img[data-inline-image="${world.ids['checkout.png']}"]`);
   await expect(inline).toBeVisible();
   await inline.click();
+  await expect(p.locator('[data-image-lightbox]')).toBeVisible();
+  await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveClass(/ib-full/);
   await bar().locator('[data-full-view-more]').click();
   const side = p.getByRole('menuitem', { name: 'Side by side' });

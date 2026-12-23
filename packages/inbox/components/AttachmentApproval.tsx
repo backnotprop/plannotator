@@ -20,6 +20,7 @@ import { DecisionControl, type DecisionHandler } from '@plannotator/ui/component
 import { buildDecisionSpec, type DecisionActionId } from '@plannotator/ui/utils/decisionSpec';
 import { inboxApi, InboxApiError, type AttachmentView } from '../api';
 import { attachmentFeedback } from '../attachments';
+import { commentPictureUploads } from '../commentPictureFiles';
 import { threadFilesStale } from '../data/queries/files';
 import { Icon } from '../icons';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
@@ -101,10 +102,12 @@ export function AttachmentApproval({ attachment, version, view, records, project
         const words = [inboxAttachmentVerdictWords(plan.verdict, attachment.name, carried.length), note?.trim() ?? ''].filter((part) => part !== '').join('\n\n');
         const texts = new Map(view ? [[`${attachment.id}\0${view.version}`, view.text] as const] : []);
         const feedback = carried.length > 0 ? attachmentFeedback(carried, [attachment], texts, projectRoot) : '';
+        const uploads = commentPictureUploads(carried);
         const input = {
           words,
           questions: [],
           ...(feedback ? { feedback, annotation_ids: carried.map((record) => record.id) } : {}),
+          ...(uploads.length > 0 ? { uploads } : {}),
           attachment_verdict: { attachment_id: attachment.id, sha256: digest, verdict: plan.verdict },
         };
         const result = await inboxApi.reply(attachment.message_id, { idempotency_key: keys.current.keyFor(input), ...input });

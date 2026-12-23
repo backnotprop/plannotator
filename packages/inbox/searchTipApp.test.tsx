@@ -141,11 +141,11 @@ test.skipIf(!hasDom)('the window hands the palette the Inbox\'s Search tip: the 
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => host!.querySelector('.ib-sp-entry') !== null && settingsAnswered > 0, 'the window and its settings');
+  await until(() => host!.querySelector('[data-open-search]') !== null && settingsAnswered > 0, 'the window and its settings');
   await act(async () => {
     await new Promise((r) => setTimeout(r, 100));
   });
-  act(() => (host!.querySelector('.ib-sp-entry') as HTMLButtonElement).click());
+  act(() => (host!.querySelector('[data-open-search]') as HTMLButtonElement).click());
   await until(() => document.querySelector('dialog[data-search-palette]') !== null, 'the palette');
   await until(() => document.querySelector('dialog[data-search-palette] [data-search-tip]') !== null, 'the Search tip');
   await until(() => typeof saved().inboxReveals?.search_tip?.shownAt === 'string', 'inboxReveals.search_tip stamped');

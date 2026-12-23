@@ -848,3 +848,19 @@ describe("every form of id T3 gives a thread", () => {
     expect(w.server.t3Wake.uncertainItems(THREAD)).toEqual([]);
   });
 });
+
+test("a reply T3 did not take goes before the next one, at once, and both are delivered", async () => {
+  let clock = Date.now();
+  const w = await world({ now: () => clock });
+  const sent = await w.send("Ship?");
+  const words = () => w.t3.sends.map((call) => /FIRST|SECOND/.exec(String(call.message))![0]);
+  w.t3.state.fail = "connection reset";
+  await w.reply(sent.message_id, "FIRST", "a");
+  await w.server.t3Wake.sweep();
+  w.t3.state.fail = null;
+  clock += 2_000;
+  await w.reply(sent.message_id, "SECOND", "b");
+  await w.server.t3Wake.sweep();
+  expect(words()).toEqual(["FIRST", "SECOND"]);
+  expect((await w.thread(sent.thread_id)).messages.slice(1).map((m) => !!m.delivery)).toEqual([true, true]);
+});

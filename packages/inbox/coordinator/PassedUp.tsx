@@ -3,11 +3,12 @@
  * thread's, over that thread's own draft: its answer, note, files and the comments on it are the same here and there.
  * Its Send is the person's reply in the worker's thread with this item and its comments, never the thread's other drafts.
  */
+import type { PrototypePress } from '../prototypes';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
-import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { inboxApi, type ThreadModel } from '../api';
@@ -118,7 +119,7 @@ function questionAt(q: InboxQuestion, thread: InboxThread): string | null {
 /** The Start or Send back, or with `inWords` the person's first reply after the plan. */
 function planReplyAt(thread: InboxThread, messageId: string, inWords: boolean): string | null {
   const at = thread.messages.findIndex((m) => m.id === messageId);
-  const later = thread.messages.slice(at + 1).filter((m) => m.author.kind === 'person');
+  const later = thread.messages.slice(at + 1).filter((m) => isPersonAuthor(m.author));
   return (inWords ? later.find((m) => !isInboxNote(m)) : later.find((m) => m.plan_result?.message_id === messageId))?.created_at ?? null;
 }
 
@@ -185,7 +186,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   const cardRef = useRef<HTMLDivElement | null>(null);
   const sendRef = useRef<HTMLButtonElement | null>(null);
   const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile: openFile && ((file, focus, set) => openFile(file, focus, set ? 'full' : null, set)) });
-  const [trying, setTrying] = useState<string | null>(null);
+  const [trying, setTrying] = useState<PrototypePress | null>(null);
   // Words being said into one of its fields: Send waits for them.
   const voice = useOtherFieldVoice();
   const going = away ? 0 : comments.chip.records.length;
@@ -211,7 +212,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
     },
     openFile: openFile ? (file, view) => openFile(file, null, view ?? null) : undefined,
     openChoice: openFile ? (messageId, key, image, choice) => (viewerOpenedOver(thread.thread_id), openFile({ id: image.id, name: image.name }, null, 'full', optionSetAddress({ id: optionSetId(messageId, key) }, choice))) : undefined,
-    tryPrototype: (key) => setTrying(key),
+    tryPrototype: (key, question) => setTrying({ messageId: message.id, key, question }),
     openThread: () => onOpen(thread.thread_id),
     comments: comments.body,
   };
@@ -272,7 +273,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
         )}
       </div>
       {trying && createPortal(
-        <DecisionPrototype proto={{ messageId: message.id, key: trying }} held={held} answers={answerOf(message.questions!.find((x) => x.key === trying) ?? q)} onPick={(next) => wire.change(trying, next)} onClose={() => setTrying(null)} />,
+        <DecisionPrototype proto={trying} held={held} answers={answerOf(message.questions?.find((x) => x.key === trying.key) ?? q)} onPick={(next) => wire.change(trying.key, next)} onClose={() => setTrying(null)} />,
         cardRef.current?.closest('.pn-inbox') ?? document.body,
       )}
     </div>
@@ -306,7 +307,7 @@ function PlanItem({ message, thread, onOpen, onSent }: { message: InboxMessageWi
   }, [message.id, thread.messages, thread.thread_id, onOpen, onSent]);
   if (!plan || !state) return null;
   return (
-    <div className="ib-co-pu-card ib-co-pu-plan" data-co-passed-up-plan={message.id}>
+    <div className="ib-co-pu-card ib-pc-slot" data-co-passed-up-plan={message.id}>
       <PlanCard message={message} plan={plan} state={state} share={share} live />
     </div>
   );

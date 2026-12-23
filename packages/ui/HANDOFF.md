@@ -3917,3 +3917,9 @@ Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block
 ## `ImageLightbox`: its keys are heard from the moment it shows (next ui release; every host, no API change)
 
 - The key listener is installed in a layout effect. Before, an Escape between the first paint and the passive effect (the chunk's first arrival) reached the page under the picture. Pinned by `components/ImageLightbox.single.test.tsx`.
+
+## Questions: the ledger card's state as an icon, and a heading tool (next ui release; additive)
+
+- **`layout: 'ledger'`** (the Inbox) draws Open, Answered and Skipped as icons (`QuestionStatusIcon`, exported, with the word as tooltip and `sr-only` text). Settled keeps its word. Every other layout is unchanged.
+- **`QuestionStatusLabel`** gains **`mark?: 'open' | 'picked' | 'answered' | 'skipped'`**: in the ledger layout a host's own label is drawn as that icon. Absent, the label stays words.
+- **`QuestionFootTools`** gains **`heading?`**: a tool drawn after the state at the card's top right. Absent, nothing is drawn.

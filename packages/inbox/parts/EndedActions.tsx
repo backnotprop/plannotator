@@ -33,3 +33,14 @@ export function DeliveredLine({ text }: { text: string | null }) {
     </div>
   );
 }
+
+export function WithdrawnLine({ name }: { name: string }) {
+  return (
+    <div className="ib-delivered" data-delivery="withdrawn">
+      <span className="ib-dl-main">
+        <Icon name="xCircle" size={14} />
+        <span className="ib-dl-text">Taken back. {name} never got it.</span>
+      </span>
+    </div>
+  );
+}

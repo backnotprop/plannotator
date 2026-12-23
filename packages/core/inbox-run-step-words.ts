@@ -27,7 +27,7 @@ const NAMES: Record<string, Kind> = {
   webfetch: "fetch", fetch: "fetch", read_url_content: "fetch", web_fetch: "fetch",
   websearch: "websearch", web_search: "websearch", search_web: "websearch",
   task: "agent", agent: "agent", subagent: "agent", spawn_agent: "agent",
-  todowrite: "todo", todoread: "todo", update_plan: "todo", todo_write: "todo",
+  todowrite: "todo", todoread: "todo", update_plan: "todo", todo_write: "todo", update_steps: "todo",
   think: "think",
 };
 const KINDS: Record<string, Kind> = { read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", execute: "command", fetch: "fetch", think: "think" };
@@ -74,9 +74,9 @@ export function inboxDiffCounts(diff: string): string | null {
   return add || del ? `+${add} −${del}` : null;
 }
 
-const PATH_KEYS = ["file_path", "filePath", "path", "notebook_path", "TargetFile", "AbsolutePath", "target_file", "file"] as const;
+const PATH_KEYS = ["file_path", "filePath", "path", "notebook_path", "TargetFile", "AbsolutePath", "DirectoryPath", "target_file", "file"] as const;
 const COMMAND_KEYS = ["command", "cmd", "CommandLine", "commandLine", "script"] as const;
-const PATTERN_KEYS = ["pattern", "query", "Query", "regex", "glob", "SearchPath"] as const;
+const PATTERN_KEYS = ["pattern", "Pattern", "query", "Query", "regex", "glob", "SearchPath"] as const;
 
 function kindOf(call: InboxToolCall): Kind {
   const name = (call.name ?? "").toLowerCase();
@@ -86,10 +86,23 @@ function kindOf(call: InboxToolCall): Kind {
   return "other";
 }
 
+// Antigravity titles a call "Running <tool>", or "Run mcp_<server>_<tool>" from agy 1.5.8; a permission prompt's ends in "?".
+const TITLED_TOOL = /^Run(?:ning)? ([^\s?]+)\??$/;
+
+/** The tool a title such as "Running search_web" names, or "". */
+export const inboxTitledTool = (title: string): string => TITLED_TOOL.exec(title.trim())?.[1] ?? "";
+
 /** Whether a step's label is a command's (`inboxToolStepWords`). */
 export const inboxStepIsCommand = (label: string): boolean => label.startsWith("Ran ");
 
 export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
+  const words = stepWords(call);
+  // Antigravity says what each call is for (`toolSummary`), as Claude Code does for a command (`description`).
+  const summary = words.description ? null : pick(call.input, ["toolSummary"]);
+  return summary ? { ...words, description: summary } : words;
+}
+
+function stepWords(call: InboxToolCall): InboxStepWords {
   const input = call.input;
   const path = pick(input, PATH_KEYS) ?? str(call.path);
   const fileChanges = input && typeof input === "object" && Array.isArray((input as { changes?: unknown }).changes) ? ((input as { changes: { path?: unknown }[] }).changes.map((c) => str(c?.path)).filter(Boolean) as string[]) : [];
@@ -142,11 +155,12 @@ export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
       return { label: "Thinking" };
   }
   const title = str(call.title);
-  if (title) return { label: title };
+  if (title && !(call.name && inboxTitledTool(title) === call.name)) return { label: title };
   const name = str(call.name);
   if (!name) return { label: "Used a tool" };
   // How a Claude Code subagent ends: the tool that hands its answer to the agent that started it.
   if (name === "SubagentHandback") return { label: "Reported back" };
-  const mcp = /^mcp__.+?__(.+)$/.exec(name);
+  // Claude Code's `mcp__<server>__<tool>`, Antigravity's `mcp_<server>_<tool>`.
+  const mcp = /^mcp__.+?__(.+)$/.exec(name) ?? /^mcp_[^_]+_(.+)$/.exec(name);
   return { label: `Used ${mcp ? mcp[1] : name}` };
 }

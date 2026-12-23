@@ -120,7 +120,6 @@ function draw(over: Partial<BoardPageProps> = {}) {
     onChanged: () => {},
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     ...over,
   };
   act(() => root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>));
@@ -144,7 +143,7 @@ test.if(hasDom)('List shows the lanes’ cards by status, Done folded to its wee
   expect(row('crd_week')!.closest('ul')!.hidden).toBe(true);
   act(() => $('[data-board-list-fold="done"]')!.click());
   expect(row('crd_week')!.closest('ul')!.hidden).toBe(false);
-  expect(row('crd_review')!.querySelector('.ib-brow-state')!.textContent).toBe('You: Read the copy, then say go');
+  expect(row('crd_review')!.querySelector('.ib-brow-state')!.textContent).toBe('Needs you: Read the copy, then say go');
   expect(row('crd_review')!.querySelector('[data-row-project]')).toBeNull();
   expect(row('crd_todo')!.hasAttribute('data-unread')).toBe(true);
   expect(row('crd_review')!.querySelector('[data-card-open]')!.getAttribute('aria-label')).toContain('In review');
@@ -228,7 +227,7 @@ test.if(hasDom)('the opened card’s Priority menu sets a level; a value from a 
     trigger.click();
   });
   await wait(20);
-  expect($$('[data-card-priority-menu] [aria-checked="true"]')).toEqual([]);
+  expect($$('[data-card-priority-menu] [aria-checked="true"]')).toHaveLength(0);
   act(() => $('[data-card-priority-menu] [data-card-priority-option="none"]')!.click());
   await wait(20);
   expect(drawn.moves).toEqual([{ id: 'crd_hero', move: { op: 'priority', priority: null } }]);

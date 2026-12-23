@@ -2,11 +2,11 @@
  * Fitting a phone's opened Board card's top bar on one line (the owner,
  * 2026-11-02, from a phone: the column pill read "In / progress" on two lines
  * and "+ Create thread" ran off the right edge). The bar is ‹ Board, the
- * column pill and the card's thread action (Create thread, or Open thread).
+ * column pill and the card's thread action (Open thread).
  *
  * Every control keeps its 44 px target and the pill its words. When the row is
  * short it gives way in this order, keeping the first way that fits:
- *   icon  the thread action shows its icon alone ("Create thread" stays its name)
+ *   icon  the thread action shows its icon alone ("Open thread" stays its name)
  *   back  the way back shows its chevron alone ("Board" stays its name)
  * A way fits when nothing ends past the row's edge and the pill's label is
  * drawn whole (it may only end in "…" when even the last way is short).
