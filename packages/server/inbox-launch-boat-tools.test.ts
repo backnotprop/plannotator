@@ -575,6 +575,62 @@ test("the tools started before their agent's pid file is written still find thei
   expect(await script.exited).toBe(0);
 }, 20_000);
 
+// What Linux's /proc shows; the machines are Linux, a Mac only runs tests.
+test.skipIf(process.platform !== "linux")("a machine that lost the files of the agent's process: tools started before and after both reach the Inbox", async () => {
+  const boat = await fakeBoat();
+  const streams = boatStreams(FAKE_BOAT_KEY, { origin: boat.origin });
+  const fleet = boatFleet(FAKE_BOAT_KEY, boat.fetch, { wait: () => Bun.sleep(5) });
+  cleanup.push(boat.stop, streams.close, fleet.close);
+  const machine = await fleet.up(null, "agent");
+  const { home } = boat.machines.get(machine)!;
+  writeFileSync(join(home, "mcp.sh"), SCRIPT);
+  // An agent in small: a line `new` starts its tools (again), any other goes to them.
+  const agent = 'echo up; while IFS= read -r l; do case "$l" in new) exec 5> >(exec sh "$HOME/mcp.sh" "$HOME");; *) printf "%s\\n" "$l" >&5;; esac; done';
+  let out = "";
+  let wire = "";
+  const p = await startBoatProcess({ key: FAKE_BOAT_KEY, fetch: boat.fetch, streams }, machine, { argv: ["bash", "-c", agent] }, { stdout: (t) => void (out += t), channel: (l) => void (wire += `${l}\n`), exit: () => {} });
+  const heard = (n: number) => until(`${n} calls`, () => (wire.match(/ \. 1\n/g) ?? []).length === n, 5_000);
+  const call = (id: number) => p.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call" })}\n`);
+  await p.write("new\n");
+  await call(1);
+  await heard(1);
+  const dir = join(home, ".plannotator/proc", p.ref.name);
+  for (const file of ["pid", "chan"]) rmSync(join(dir, file));
+  await call(2);
+  await heard(2);
+  await p.write("new\n");
+  await call(3);
+  await heard(3);
+  expect(existsSync(join(dir, "chan"))).toBe(false);
+  expect(out).toBe("up\n");
+}, 30_000);
+
+test("a call that can't leave the machine: the agent hears so at once, and nothing is written in the channel's place", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "boat-tools-gone-")));
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  const proc = join(home, ".plannotator", "proc", "agent");
+  mkdirSync(proc, { recursive: true });
+  const chan = join(proc, "chan");
+  expect(Bun.spawnSync(["mkfifo", chan]).exitCode).toBe(0);
+  writeFileSync(join(proc, "pid"), `0 ${process.pid}\n`);
+  writeFileSync(join(home, "mcp.sh"), SCRIPT);
+  const holds = Bun.spawn(["sh", "-c", 'exec 3<> "$1"; exec head -n 2 <&3', "_", chan], { stdout: "pipe" });
+  const script = Bun.spawn(["sh", join(home, "mcp.sh"), home], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  cleanup.push(() => (script.kill(), holds.kill()));
+  const send = (message: unknown) => (script.stdin.write(`${JSON.stringify(message)}\n`), script.stdin.flush());
+  send({ jsonrpc: "2.0", method: "notifications/initialized" });
+  await new Response(holds.stdout).text();
+  const said = script.stdout.getReader();
+  for (const instead of [false, true]) {
+    rmSync(chan, { force: true });
+    if (instead) writeFileSync(chan, "");
+    send({ jsonrpc: "2.0", id: "seven", method: "tools/call" });
+    const { value } = await Promise.race([said.read(), Bun.sleep(5_000).then(() => ({ value: undefined }))]);
+    expect(value && JSON.parse(new TextDecoder().decode(value))).toEqual({ jsonrpc: "2.0", id: "seven", error: { code: -32001, message: NO_ANSWER } });
+    expect(existsSync(chan) && readFileSync(chan, "utf8")).toBe(instead ? "" : false);
+  }
+}, 30_000);
+
 test("an Inbox that never answers: the call goes out again every 20 s, and after 90 s the agent hears so instead of hanging; a long answer the Inbox said it is making is waited for", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "boat-tools-late-")));
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));

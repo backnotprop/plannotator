@@ -8,7 +8,7 @@
  * (a write to its input, its end, calling it off, clearing the machine) are done in memory too, with what they promise:
  * a write's name is taken once. A turn runs until `codex.finish()`, or `turnMs` when given.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +50,12 @@ export interface FakeCodexTurn {
   text: string;
   at: number;
   steered: boolean;
+}
+
+/** The input file of what runs in a machine's home is gone, as boat has lost files. */
+export function loseInput(home: string): void {
+  const proc = join(home, ".plannotator/proc");
+  for (const name of readdirSync(proc)) rmSync(join(proc, name, "in"), { force: true });
 }
 
 export async function fakeBoat(options: { answer?: (command: string) => string; codex?: { turnMs?: number }; /** How long boat takes to answer each call (ms). */ delay?: (method: string, path: string) => number; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number; /** After a wake, how long until boat has filled its home again (`hydrated`). */ hydrateMs?: number } = {}) {
