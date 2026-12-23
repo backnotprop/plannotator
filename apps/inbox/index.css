@@ -156,6 +156,7 @@
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
 @import "../../packages/inbox/phoneComposer.css";
+@import "../../packages/inbox/boardGive.css";
 /* A touch tablet's bar under the open file (packages/inbox/touchStepBar.ts). */
 @import "../../packages/inbox/touchStepBar.css";
 @import "../../packages/inbox/scheduled/scheduled.css";

@@ -100,7 +100,7 @@ import type {
   InboxMachineAccountsRead,
   InboxAgentsModel,
   InboxAnnotationRecord,
-  InboxCardColumn,
+  InboxCardColumn, InboxCardGive,
   InboxCardHistoryEntry,
   InboxCardRef,
   InboxCardWire,
@@ -1558,7 +1558,7 @@ export const inboxApi = {
     get<{ reach: CloneReach }>(inboxUrl('/launch/clone-check', new URLSearchParams({ url }).toString(), machine), signal),
   /** `machine`: start the agent on that linked machine (remote launch), through the forward; a `202` is `InboxHeldError`. */
   startThread: (input: StartThreadInput, machine?: string | null) =>
-    post<{ coordinator_error?: string; coordinator?: InboxCoordinator; thread_id: string; message: InboxMessage; project?: { id: string; name: string; root: string }; replayed: boolean; launch?: { id: string; state: 'starting' | 'failed' } }>(inboxUrl('/messages', undefined, machine), { ...input }, withinFor(input.to)),
+    post<{ coordinator_error?: string; coordinator?: InboxCoordinator; thread_id: string; message: InboxMessage; project?: { id: string; name: string; root: string }; replayed: boolean; launch?: { id: string; state: 'starting' | 'failed' }; card?: InboxCardWire }>(inboxUrl('/messages', undefined, machine), { ...input }, withinFor(input.to)),
   // Launch (behind `inboxLaunch.enabled`, on unless false): the run line's buttons and Settings → Agents' switches.
   launchStop: (launchId: string, machine?: string | null) => post<{ run: InboxRun | null }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/stop`, undefined, machine), {}),
   launchOpen: (launchId: string, machine?: string | null) => post<{ ok: true; command: string }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/open`, undefined, machine), {}),
@@ -1608,17 +1608,17 @@ export const inboxApi = {
   /** The Board's cards (approval "inbox-board", step 2): every card, the agents' unseen drops, the person's last look. */
   cards: () => get<CardsModel>(inboxUrl('/cards', 'machines=1')).then((model) => learnCards(model, localIdsIn(model))),
   /**
-   * The person's New card: a title, notes and links, in Backlog (or Todo); or sent: `thread_id` is
-   * the thread compose's Send just started for it (the card lands in Todo, in that thread's project).
+   * The person's New card: a title, notes and links, in any column but Cancelled. `id`: a `crd_` id the window made.
+   * `session`: in the project of that running session.
    * `machine`: made on that linked computer. `initiative`: the tag it starts in, `{ name }` when that computer has none of the name yet.
    */
   createCard: (input: {
     project?: string | null;
     title: string;
     notes?: string | null;
-    column?: 'backlog' | 'todo';
+    column?: InboxCardColumn;
     refs?: string[];
-    thread_id?: string;
+    id?: string; session?: string;
     idempotency_key?: string;
   }, machine?: string | null, initiative?: string | null | { name: string }) => post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards', undefined, machine), { ...input, initiative }),
   /** The card's initiative (an `ini_` id), or none (null); on a linked machine's card, `{ name }` when that machine has no tag of the name yet. */
@@ -1836,8 +1836,8 @@ export const inboxApi = {
   sendNow: (messageId: string, session?: string | null) =>
     post<{ message: InboxMessage }>(messageUrl(messageId, `/send-now`), session ? { session } : {}),
   takeBack: (messageId: string) => post<{ message: InboxMessage; draft: InboxReplyDraft | null; compose: InboxDraft | null }>(messageUrl(messageId, '/take-back'), {}),
-  newMessage: (threadId: string, input: { session: string; body: string; idempotency_key: string }) =>
-    post<{ message: InboxMessage | null; replayed: boolean; held?: OutboxView }>(threadUrl(threadId, `/message`), input, WITHIN).catch((cause) => {
+  newMessage: (threadId: string, input: { session: string; body: string; idempotency_key: string; card?: InboxCardGive }) =>
+    post<{ message: InboxMessage | null; replayed: boolean; held?: OutboxView; card?: InboxCardWire }>(threadUrl(threadId, `/message`), input, WITHIN).catch((cause) => {
       // To another machine: held in the outbox, as a reply is; the thread shows it waiting.
       if (cause instanceof InboxHeldError) return { message: null, replayed: false, held: cause.outbox };
       throw cause;

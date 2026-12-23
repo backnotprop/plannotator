@@ -160,7 +160,6 @@ function draw(over: Partial<BoardPageProps> = {}, cards: InboxCardWire[] = CARDS
     onChanged: () => {},
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onCreateThread: () => {},
     project: null,
     onProject: (next) => {
       picks.push(next);
@@ -252,7 +251,7 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   expect($('.ib-bcard[data-card-id="api_build"] .ib-bc-head .ib-bc-meta')).not.toBeNull();
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).toBeNull();
   // The title stays first in the card's name (it is the button's visible words), the project right after it.
-  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. api. In progress');
+  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. api. No agent. In progress');
 
   // Done lists every project too: its cards name theirs.
   drawn.rerender({ view: 'done' });
@@ -265,7 +264,7 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   await settle();
   expect($$('[data-card-project]')).toHaveLength(0);
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).not.toBeNull();
-  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. In progress');
+  expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. No agent. In progress');
 });
 
 test.if(hasDom)('All projects shows every card; picking a project narrows the lanes, the counts and the links', async () => {

@@ -5,7 +5,7 @@
  * claim `POST /api/inbox/reveal` `id: "launch_tip"`).
  *
  *  - Only the first plain open of New message (the sidebar's pencil, the list header's, the Drafts page's, the
- *    palette's New message). Never + on a project row, a reopened draft, Message <host>, a Board card's Create thread,
+ *    palette's New message). Never + on a project row, a reopened draft, Message <host>,
  *    a pull request's Launch an agent, the review box or the tour; none of those uses it up.
  *  - It comes `delayMs` after the box opens, once To has read that it can start an agent (`canStart`), and only while
  *    nothing is in To yet and To was never opened. It shows in the same render the claim is sent (a stamp always means
@@ -42,7 +42,7 @@ const EDGE = 12;
 const ARROW_Y = 26;
 
 /**
- * A plain New message: nothing in the request (no draft, session, card, pull requests, start, review, clone or words).
+ * A plain New message: nothing in the request (no draft, session, pull requests, start, review, clone or words).
  * Any field a later opener adds makes it not plain, so a new way in never uses the tip up by accident.
  */
 export function launchTipPlainOpen(request: object): boolean {

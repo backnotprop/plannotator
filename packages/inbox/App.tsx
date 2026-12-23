@@ -44,7 +44,7 @@ import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, decideSent, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
-import { takeBoardChanged } from './board/boardChanged';
+import { cardById, takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
 import { useAskAgain } from './askAgain';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
@@ -4963,7 +4963,7 @@ function Inbox() {
         // The filter is a place, like the list's project: each pick is a history entry, and Back undoes it.
         onProject={(project) => {
           // An opened card stays open while the Board still shows it.
-          const open = route.card ? cards?.cards.find((c) => c.id === route.card) : undefined;
+          const open = route.card ? cardById(cards?.cards, route.card) : undefined;
           go({
             page: 'board',
             project,
@@ -4977,7 +4977,7 @@ function Inbox() {
         onClearFilter={() => go({ page: 'board', project: null, initiative: null, thread: null, board: route.board ?? 'lanes', card: route.card ?? null })}
         // The other half of the one filter: a pick is a history entry too, and Back undoes it.
         onInitiative={(initiative) => {
-          const open = route.card ? cards?.cards.find((c) => c.id === route.card) : undefined;
+          const open = route.card ? cardById(cards?.cards, route.card) : undefined;
           const shows = open && cardsInInitiative([open], initiative, liveInitiatives(cards?.initiatives), projects).length > 0;
           go({ page: 'board', project: route.project, initiative, thread: null, board: route.board ?? 'lanes', card: shows ? open.id : null });
         }}
@@ -4992,7 +4992,6 @@ function Inbox() {
         onOpenThread={(card, threadId) =>
           go({ page: 'inbox', project: null, thread: threadId, card: card.id, board: route.board ?? 'lanes', boardProject: boardFilter, boardInitiative })
         }
-        onCreateThread={(card, session, opener) => openCompose({ session, card: { id: card.id, title: card.title } }, opener)}
         // The lane marks run this computer's gh / glab: asked once the settings are read.
         marks={settings !== null}
       />

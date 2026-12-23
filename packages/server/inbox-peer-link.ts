@@ -540,7 +540,7 @@ export class PeerLink {
       const canvasOn = this.options.canvasOn?.() === true;
       // `run-steps`: its launched agents' steps, only those this Inbox names (`launch/steps-watch`; none until it does).
       // An older Inbox ignores the ask.
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", "subagents", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", "subagents", "cards", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -629,6 +629,8 @@ export class PeerLink {
               this.applyDraft(row);
               this.options.onDrafts?.(threadId, true, row);
             } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
+          } else if (parsed.event === "cards") {
+            void this.refreshCards();
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
             this.sessionsMoved();

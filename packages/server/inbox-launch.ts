@@ -2608,6 +2608,57 @@ ${result.text}`);
     return runOfRoot(store.message(root.id)!);
   };
 
+  /** Delete: the session is stopped and removed, with the launch's own folder; its thread stays. One at a time per launch. */
+  const deleteLaunch = async (root: InboxMessage, host: LaunchHost): Promise<Record<string, unknown>> => {
+    const launch = root.launch!;
+    const under = deleting.get(launch.id);
+    if (under) return under;
+    const state = stateOf(host);
+    const done = (async (): Promise<Record<string, unknown>> => {
+      // Still cloning: the clone is called off and its folder goes (the record says deleted first, so it stays so).
+      const cloning = clones.get(launch.id);
+      if (cloning) {
+        store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
+        cloning.cancel();
+        await cloning.done;
+        removeClonedFolder(launch);
+      } else if (launch.clone?.state === "cloning") removeClonedFolder(launch);
+      // Still starting: `run` removes the session it makes once it sees `deleted_at`.
+      // One in Rex is Rex's: its tab and session stay (the Inbox forgets it).
+      const inRex = inboxLaunchInRex(launch);
+      if (launch.session_ref && !inRex) {
+        await settleDeliveries(launch.id);
+        const stop = await host.stop(launch.session_ref);
+        // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
+        const rm = launch.adopted_session ? null : await host.remove(launch.session_ref);
+        log(`Inbox launch ${launch.id}: deleted (stop ${stop.exitCode}${rm ? `, rm ${rm.exitCode}` : ""})`);
+      }
+      state.permissions.withdrawAll(root);
+      state.permissions.forget?.(launch.id);
+      // A project folder: never purged (it clears every session of the folder, and this is the person's
+      // project). A scratch folder the Inbox made: purged and removed, by `run` when it still starts.
+      // In Rex the agent may still run there: its scratch folder stays.
+      const scratchRemoved = starting.has(launch.id) ? null : inRex ? false : await removeScratch(host, launch);
+      // On boat its work may have to come first, and boat may be out of reach: the Delete doesn't wait for that.
+      const gone = removeLaunchDir(launch.id);
+      if (!launch.boat) await gone;
+      // A saved reply's Resume a move or a take-back dropped meanwhile has no launch left to mark.
+      if (store.message(root.id)?.launch?.id === launch.id) store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
+      memos.delete(launch.id);
+      options.onChange();
+      // `scratch_removed: false`: the folder was kept (not the one the Inbox made). Still starting: `run` removes it.
+      runSteps.forget(launch.id);
+      waitingJobs.drop(launch.id);
+      return { ok: true, ...(launch.scratch && scratchRemoved !== null ? { scratch_removed: scratchRemoved } : {}) };
+    })();
+    deleting.set(launch.id, done);
+    try {
+      return await done;
+    } finally {
+      deleting.delete(launch.id);
+    }
+  };
+
   // ── Routes ──
 
   /**
@@ -2915,7 +2966,6 @@ ${result.text}`);
     }
     const { root, host } = launchById(match[1]!);
     const launch = root.launch!;
-    const state = stateOf(host);
     // From another machine: only what a person pressed in a window there (its Inbox checked; this door trusts its token),
     // or a command's Stop, Try again or Delete there, which carries who ran it (`by`; that Inbox's forward, `commandSendsNow`).
     const byCommand = commandByOf(body);
@@ -2983,49 +3033,7 @@ ${result.text}`);
           const run = runOfRoot(root)?.state ?? null;
           if (!run || !ENDED_RUNS.has(run)) throw new InboxError("not_ended", "That agent has not ended: only an ended agent's record is deleted this way. Nothing changed.");
         }
-        const done = (async (): Promise<Record<string, unknown>> => {
-          // Still cloning: the clone is called off and its folder goes (the record says deleted first, so it stays so).
-          const cloning = clones.get(launch.id);
-          if (cloning) {
-            store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
-            cloning.cancel();
-            await cloning.done;
-            removeClonedFolder(launch);
-          } else if (launch.clone?.state === "cloning") removeClonedFolder(launch);
-          // Still starting: `run` removes the session it makes once it sees `deleted_at`.
-          // One in Rex is Rex's: its tab and session stay (the Inbox forgets it).
-          const inRex = inboxLaunchInRex(launch);
-          if (launch.session_ref && !inRex) {
-            await settleDeliveries(launch.id);
-            const stop = await host.stop(launch.session_ref);
-            // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
-            const rm = launch.adopted_session ? null : await host.remove(launch.session_ref);
-            log(`Inbox launch ${launch.id}: deleted (stop ${stop.exitCode}${rm ? `, rm ${rm.exitCode}` : ""})`);
-          }
-          state.permissions.withdrawAll(root);
-          state.permissions.forget?.(launch.id);
-          // A project folder: never purged (it clears every session of the folder, and this is the person's
-          // project). A scratch folder the Inbox made: purged and removed, by `run` when it still starts.
-          // In Rex the agent may still run there: its scratch folder stays.
-          const scratchRemoved = starting.has(launch.id) ? null : inRex ? false : await removeScratch(host, launch);
-          // On boat its work may have to come first, and boat may be out of reach: the Delete doesn't wait for that.
-          const gone = removeLaunchDir(launch.id);
-          if (!launch.boat) await gone;
-          // A saved reply's Resume a move or a take-back dropped meanwhile has no launch left to mark.
-          if (store.message(root.id)?.launch?.id === launch.id) store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
-          memos.delete(launch.id);
-          options.onChange();
-          // `scratch_removed: false`: the folder was kept (not the one the Inbox made). Still starting: `run` removes it.
-          runSteps.forget(launch.id);
-          waitingJobs.drop(launch.id);
-          return { ok: true, ...(launch.scratch && scratchRemoved !== null ? { scratch_removed: scratchRemoved } : {}) };
-        })();
-        deleting.set(launch.id, done);
-        try {
-          return json(await done);
-        } finally {
-          deleting.delete(launch.id);
-        }
+        return json(await deleteLaunch(root, host));
       }
       case "retry":
         return json({ run: await retryLaunch(root, host) });
@@ -4128,6 +4136,28 @@ ${result.text}`);
       return message?.launch && !message.launch.deleted_at && hostOf(message.launch) ? runOfRoot(message) : null;
     },
 
+    /** Why the session started for `root` never got its message (a start that failed or was removed), or null while it may. */
+    notStarted(root: InboxMessage): string | null {
+      const launch = root.launch;
+      if (!launch || root.delivery) return null;
+      if (launch.deleted_at) return "It was removed before it started.";
+      if (launch.error) return launch.error.text.trim() || "It did not start.";
+      return runOfRoot(root)?.state === "failed" ? "It did not start." : null;
+    },
+
+    /**
+     * A session whose message is taken back, or goes to another. In this step: refused when its agent may have it, and
+     * from then on it gets nothing (`deleted_at`). Answers what is left to do: its start called off, or it is stopped and removed.
+     */
+    callOff(messageId: string): () => Promise<void> {
+      const root = store.message(messageId);
+      const host = root?.launch && !root.launch.deleted_at ? hostOf(root.launch) : null;
+      if (!root || !host) return async () => {};
+      if (isAppOwned(root.launch!) || store.heldBy(root) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+      store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
+      return async () => void (await deleteLaunch(root, host));
+    },
+
     /** Stop a scheduled run's session (or the previous run's, idle, when the next one starts): the run line's own Stop. */
     async stopMessage(messageId: string): Promise<void> {
       const message = store.message(messageId);
@@ -4193,6 +4223,11 @@ ${result.text}`);
     busyOf(session: string): boolean | null {
       const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
       return (root && hostOf(root.launch!)?.live(session, root.launch!)?.busy) ?? null;
+    },
+    /** Whether the Inbox's own process runs this session (not Rex, T3 Code or Orca). */
+    inBackground(session: string): boolean {
+      const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
+      return !!root && !isAppOwned(root.launch!) && !inboxLaunchInRex(root.launch!);
     },
     /** The processes `agent`'s own host finds for a session (Pi's claims); none for a host that has no such check. */
     /** The Claude folder the person's shell sets, as last read; null when it sets none. */
