@@ -1503,6 +1503,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         clearTimeout(hoverTimeoutRef.current);
         hoverTimeoutRef.current = null;
       }
+      setIsCodeBlockToolbarExiting(false);
       setCodeBlockToolbar({ block, element, activation: 'keyboard' });
       return;
     }
