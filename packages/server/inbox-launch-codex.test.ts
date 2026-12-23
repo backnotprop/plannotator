@@ -199,6 +199,13 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect((await notConnected.launch.composeBlock())!.not_ready).toContainEqual({ agent: "codex", name: "Codex", code: "tool_off" });
   });
 
+  test("many Sends at once ask Codex for its login once", async () => {
+    const t = setup({ state: { loginMs: 700 } });
+    const target = t.launch.target({ launch: { agent: "codex", project_id: t.project.id } })!;
+    await Promise.all(Array.from({ length: 8 }, (_, n) => t.launch.prepare(target, { name: `Job ${n}`, body: "Job.", resolveProject: async () => t.project })));
+    expect(t.fake.calls().filter((call) => call.event === "cli" && call.argv.join(" ") === "login status")).toHaveLength(1);
+  }, 20_000);
+
   test("Send starts codex app-server in the folder with the person's env, starts a thread there and the root is its first turn", async () => {
     const t = setup();
     const before = readFileSync(join(t.codexHome, "config.toml"), "utf8");

@@ -37,13 +37,15 @@ test('given and not picked up, picked up, asking, ended', () => {
 });
 
 /** The person pressed Stop on the session the Inbox runs for it: listed idle, since a reply starts it again. */
-const STOPPED = agent({ state: 'idle', launch: { id: 'lch_1', thread_id: 'msg_1', started: true, run: 'stopped', stopped_by_person: true, scratch: null } });
+const STOPPED = agent({ state: 'idle', launch: { id: 'lch_1', thread_id: 'msg_1', started: true, run: 'stopped', stopped: 'you', scratch: null } });
 
 test('its session stopped: nobody works on it, until a reply starts it again', () => {
   const taken = card({ picked_up: true });
   expect(state(taken, [group([STOPPED])])).toBe('stopped');
   expect(state(card({ picked_up: false }), [group([STOPPED])])).toBe('waiting');
-  expect(state(taken, [group([{ ...STOPPED, state: 'working', launch: { ...STOPPED.launch!, run: 'working' } }])])).toBe('working');
+  // An idle session after an Inbox restart, or one that may still be running: `run` alone says stopped.
+  expect(state(taken, [group([{ ...STOPPED, launch: { ...STOPPED.launch!, stopped: undefined } }])])).toBe('working');
+  expect(state(taken, [group([{ ...STOPPED, state: 'working', launch: { ...STOPPED.launch!, run: 'working', stopped: undefined } }])])).toBe('working');
 });
 
 test('never ended on a guess: the list not read, cut short, or its computer asleep', () => {

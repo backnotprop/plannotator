@@ -15593,14 +15593,16 @@ export class InboxStore {
       if (message?.delivery) continue;
       const sent = card.sent!;
       let why: string | null = null;
+      let stopped: number | null = null;
       if (message?.launch) {
         why = notStarted(message);
         if (why === null) continue;
       } else if (message) {
-        const stopped = message.to ? stoppedAt(message.to.session) : null;
+        const at = message.to ? stoppedAt(message.to.session) : null;
+        if (at !== null && at >= Date.parse(sent.at)) stopped = at;
         const delivery = this.listRow(message.thread_id)?.delivery;
         const ended = delivery?.reason === "undelivered" && this.messages.get(delivery.message_id)?.to?.session === message.to?.session;
-        if (!(ended || (stopped !== null && stopped >= Date.parse(sent.at))) || this.cardPickedUp(card)) continue;
+        if ((!ended && stopped === null) || this.cardPickedUp(card)) continue;
         // Its message is gone (its thread was deleted, or a stop came between a take-back's two lines).
       } else if (!sent.before) continue;
       const agent = sent.to as Extract<InboxAuthor, { kind: "agent" }>;
@@ -15613,6 +15615,8 @@ export class InboxStore {
       const goes = message && !message.launch && sent.message_id && this.takeBackable(message.id);
       this.cardBack(card, unsent, message);
       if (goes) this.takeBack(message.id);
+      // One that ended may come back and take it; a stopped one starts again for any reply, so it never does.
+      else if (stopped !== null) this.cardOwedToNobody(this.cards.get(card.id)!);
       count += 1;
     }
     return count;

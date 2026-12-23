@@ -1501,6 +1501,16 @@ export function createInboxLaunch(options: {
   };
 
   /**
+   * Who stopped its session: a Stop on record, or a turn that was cut and does not go on. A `stopped` line alone does
+   * not say so: an idle session reads stopped after every Inbox restart, and one `held` may still be running.
+   */
+  const stoppedBy = (root: InboxMessage, run = runOfRoot(root)): "you" | "other" | null => {
+    if (run?.state !== "stopped" || run.held || run.rex?.held) return null;
+    if (memoOf(root.launch!).stoppedAt !== null) return run.stopped_by_person ? "you" : "other";
+    return hostOf(root.launch!)?.turnLost?.(root.launch!) ? "other" : null;
+  };
+
+  /**
    * Whether the host's view could change this root's line: it last said it
    * waits on a prompt (until it says otherwise), a turn runs (a prompt may
    * block it), or it is not live past the start.
@@ -4010,7 +4020,7 @@ ${result.text}`);
     /** When a launched session was stopped (ms), while it stays stopped. */
     stoppedAt(session: string): number | null {
       const root = roots().find((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session);
-      return root ? memoOf(root.launch!).stoppedAt : null;
+      return root && stoppedBy(root) ? memoOf(root.launch!).stoppedAt : null;
     },
 
     /** Whether Send now can put an item into the running turn of `agent`'s launched `session` (its host's `steerable`). */
@@ -4381,7 +4391,7 @@ ${result.text}`);
      * line's Resume), which it did not start. `turn_error`: its `failed` line is a turn that ended in an error, not a
      * failed start (its session runs on).
      */
-    agents(): { boat?: { machine: string | null }; context?: number; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; stopped_by_person: boolean; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
+    agents(): { boat?: { machine: string | null }; context?: number; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; stopped: "you" | "other" | null; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
       return inOnePass(() =>
         roots().flatMap((root) => {
           const launch = root.launch!;
@@ -4389,7 +4399,7 @@ ${result.text}`);
           if (launch.deleted_at || !session || !hostOf(launch)) return [];
           const run = runOfRoot(root);
           const holds = launch.boat ? options.facts?.of(launch.id)?.conversation : null;
-          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), ...(holds?.window ? { context: Math.min(100, Math.round((holds.tokens / holds.window) * 100)) } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, stopped_by_person: run?.stopped_by_person === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
+          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), ...(holds?.window ? { context: Math.min(100, Math.round((holds.tokens / holds.window) * 100)) } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, stopped: stoppedBy(root, run), scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
     },

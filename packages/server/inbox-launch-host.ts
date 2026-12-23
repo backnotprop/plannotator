@@ -591,6 +591,8 @@ export interface LaunchHost {
   processEnded?(ref: string): boolean;
   /** An earlier Inbox's exit cut a turn of the launch's session short: its next `resume` tells it to go on (ACP agents). */
   turnCut?(launch: InboxLaunchRecord): boolean;
+  /** Its last turn was cut short and nothing goes on with it by itself. */
+  turnLost?(launch: InboxLaunchRecord): boolean;
   /** Its permission transport, made once. */
   permissions(context: LaunchPermissionContext): LaunchHostPermissions;
   /**

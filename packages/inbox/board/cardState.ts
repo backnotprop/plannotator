@@ -92,7 +92,7 @@ export function cardState(card: InboxCardWire, facts: { rowOf: RowOf; agents: Ca
   const agent = facts.agents.of(card);
   if (!pickedUp(card, rowOf)) return { kind: 'waiting' };
   if (agent === 'ended' && !facts.asleep) return card.column === 'in_progress' ? { kind: 'ended', at: facts.agents.endedAt(card) } : null;
-  if (agent && agent !== 'ended' && agent.launch?.run === 'stopped') return card.column === 'in_progress' ? { kind: 'stopped', name: inboxAgentName(card.agent!), you: agent.launch.stopped_by_person === true } : null;
+  if (agent && agent !== 'ended' && agent.launch?.stopped) return card.column === 'in_progress' ? { kind: 'stopped', name: inboxAgentName(card.agent!), you: agent.launch.stopped === 'you' } : null;
   const session = card.agent?.kind === 'agent' ? card.agent.session : null;
   return { kind: 'working', resting: facts.asleep || (!!agent && agent !== 'ended' && agent.state === 'idle' && (!!agent.launch || (session !== null && facts.resting(session)))) };
 }
