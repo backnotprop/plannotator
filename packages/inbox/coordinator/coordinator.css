@@ -404,7 +404,9 @@
 @container style(--pn-window-controls-height) {
   .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs, .ib-co-paneltoggle { height: var(--ib-host-head-h, 46px); }
 }
-.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px; }
+/* In place of the chat, the panel is the column at the window's buttons (inbox.css "Window controls"). */
+.ib-co-dock:is([data-co-wide], [data-compact]) { --ib-controls-left: inherit; }
+.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px 0 max(8px, var(--ib-controls-left, 0px)); }
 .ib-co-tabs > .ib-co-btn { flex: none; }
 .ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .pn-inbox :is(.ib-co-tabs, .ib-co-paneltoggle) .ib-co-wide {
