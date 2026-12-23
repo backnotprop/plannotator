@@ -35,6 +35,7 @@ import { RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
 import { useMessageRefRepos } from '../messageRefRepo';
 import { InboxApiError, InboxHeldError, inboxApi, type OutboxView, type TagMode, type ThreadModel } from '../api';
 import { createHeldPicks, heldPickLostWords } from '../heldPicks';
+import { typedBack } from '../typedBack';
 import { ThreadSessions } from './ThreadSessions';
 import { useSuperLine, useSwarmAddLink, useSwarmParticipants, useSwarmReply, useThreadSwarm } from '../swarm/useThreadSwarm';
 import { snoozeBackAbove } from '../snoozeBack';
@@ -373,7 +374,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Action items: Done / Can't do it into the reply draft, or taken back, through the window or, without it, straight to the server.
   const markAction = async (messageId: string, key: string, mark: ActionMark | null): Promise<boolean> => {
     let actions: InboxQuestion[] | null = null;
-    if (onAction) actions = await onAction(messageId, key, mark);
+    if (onAction) actions = await onAction(messageId, key, mark, thread.thread_id);
     else {
       try {
         ({ actions } = await inboxApi.markAction(messageId, key, mark, true));
@@ -2361,7 +2362,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         next.delete(pick.id);
         return next;
       });
-      onToastNow.current?.({ icon: 'warn', lead: heldPickLostWords(entry, machineNow.current), wrap: true });
+      onToastNow.current?.({ icon: 'warn', lead: heldPickLostWords(entry, machineNow.current, threadRef.current.messages), wrap: true });
     }
   }, [heldPicks]);
   useEffect(() => settleHeldPicks(outbox), [outbox, settleHeldPicks]);
@@ -2391,7 +2392,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    * `knownAtPick`: the question as drawn when the person answered, for a save that runs after the pane moved to
    * another thread (the thread closing saves the words waiting there).
    */
-  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean; card?: 'skip' | 'reopen' } = {}) => async (): Promise<boolean> => {
+  const answerSave = (messageId: string, key: string, answer: QuestionAnswer | null, knownAtPick: InboxQuestion | undefined, options: { keepalive?: boolean; card?: 'skip' | 'reopen' } = {}, threadId = threadRef.current.thread_id) => async (): Promise<boolean> => {
       const id = `${messageId}/${key}`;
       // Read when the save starts, never when the answer changed: the save running now raises the revision.
       const known = questionById(id) ?? knownAtPick;
@@ -2442,6 +2443,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onQuestions(messageId, result.questions, stateKept);
         return true;
       } catch (cause) {
+        const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
+        if (!newer) void typedBack(cause, { threadId, messageId }, [answer?.other, answer?.text, answer?.note]);
         if (cause instanceof InboxHeldError) {
           kept = true;
           // Queued picks on one question apply there in order: the next one goes with the revision this one makes.
@@ -2451,8 +2454,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           settleHeldPicks(outboxNow.current);
           return true;
         }
-        const newer = pickQueue.hasNewer(id) || typedSaves.has(id);
-        // The agent replaced the question meanwhile: reading the thread again redraws it as Replaced. The words have
+        // The agent replaced the question meanwhile: reading the thread again redraws it as Replaced. The pick has
         // nowhere to go: the toast says so, and a Send stops at the stale guard, even with no answer saved on it.
         if (isSuperseded(cause)) {
           replacedSaves.current.add(id);
@@ -4320,7 +4322,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
   const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
     sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
-  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} threadId={thread.thread_id} />;
+  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} messages={thread.messages} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} threadId={thread.thread_id} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} projectFolder={thread.project.root_shown ?? thread.project.root} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { launch: launched!.id, rex: inboxLaunchInRex(launched!), opens: thread.agent_opens === true, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
@@ -4409,7 +4411,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const next = useNextEditor({
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
     pending, saves: pickQueue, nameOf: authors.nameOf, toEnd, linked: !!machine, skillFilter,
-    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : tagOpts, mode: sendMode, typedTags,
+    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : [...tagOpts, ...seenTags.values()], mode: sendMode, typedTags,
     recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host ?? undefined } : undefined,
     draw: drawSend, post: sendReply.mutateAsync, onSentRead, onChanged, hasSend, outbox, setError, emptied: () => void (!coordinatorChat && !boxAway.hide() && !replyText.get().trim() && setBox({ open: false, text: '' })),
     blocked: voice.busy || voice.others.busy || questionUploading(thread.thread_id),

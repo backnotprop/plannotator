@@ -5,7 +5,8 @@
  * you", the agent's open-question count, read_thread's "waits for approval"), or Mark unread does not bring it back; the
  * person can no longer approve after a Mark read; a gated file over 8 MB that changed can never be approved (the
  * listing named it by its stat); a verdict on a version a newer one replaced reads as a store error; a file the agent
- * named in two spellings is attached twice.
+ * named in two spellings is attached twice; a file in the trash, or one the agent took back, keeps the thread waiting;
+ * a file that waits opens folded away in a long thread.
  *
  * A real store in a temp data dir, driven through sendAgentMessage and the store's reply; no Inbox server, no network.
  */
@@ -14,11 +15,13 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newSinceLook, planFolds } from "@plannotator/core/inbox-folding";
+import { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAttachmentState, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { sendAgentMessage, type InboxMcpContext } from "./inbox-mcp";
-import { approvalReadLines, checkedAttachmentVerdict, listingHash, withApprovalStates } from "./inbox-attachment-approval";
+import { approvalReadLines, approvalSendLine, checkedAttachmentVerdict, listingHash, withApprovalStates } from "./inbox-attachment-approval";
 
 const roots: string[] = [];
 let savedDataDir: string | undefined;
@@ -48,10 +51,10 @@ function world() {
     baseUrl: () => "http://localhost:1/",
     recordAttachments: (paths: readonly string[], _project: unknown, base: string) => recordInboxAttachments(store.dir, paths, { base, at: new Date().toISOString() }),
   } as unknown as InboxMcpContext;
-  const send = async (input: { attachments?: string[]; approval?: string; reply_to?: string }) => {
+  const send = async (input: { attachments?: string[]; approval?: string; reply_to?: string; supersedes?: string[] }) => {
     const sent = await sendAgentMessage(context, project, { body: "The spec is ready.", project_path: app, agent_session: "ses-cc", agent_host: "claude-code", agent_name: "Claude Code", ...input } as never);
     const id = String(sent.structured.message_id);
-    return { id, threadId: String(sent.structured.thread_id), file: store.message(id)!.attachments!.find((a) => a.needs_approval)! };
+    return { id, threadId: String(sent.structured.thread_id), file: store.message(id)!.attachments?.find((a) => a.needs_approval)!, text: approvalSendLine(store, id) };
   };
   const row = (threadId: string) => store.listRows().find((r) => r.thread_id === threadId)!;
   const verdict = (messageId: string, attachmentId: string, digest: string) =>
@@ -130,4 +133,54 @@ test("a file named in attachments and in approval in two spellings is attached o
   const w = world();
   const sent = await w.send({ attachments: ["./docs/spec.md"], approval: "docs/spec.md" });
   expect(w.store.message(sent.id)!.attachments!.map((a) => [a.name, a.needs_approval === true])).toEqual([["spec.md", true]]);
+});
+
+test("the trash ends the wait and Restore brings it back, told on the event log each time and kept across a restart", async () => {
+  const w = world();
+  const sent = await w.send({ approval: "docs/spec.md" });
+  const book = new InboxArtifactMarkBook(w.store);
+  const heard: string[] = [];
+  w.store.subscribe((line) => void heard.push(`${line.kind} ${line.id}`));
+  book.set(sent.threadId, sent.file.id, { trashed: true }, { kind: "person" });
+  expect(w.row(sent.threadId).questions.open).toBe(0);
+  expect((await w.states(sent.threadId)).map((s) => s.approval)).toEqual([undefined]);
+  expect(approvalReadLines(w.store, sent.threadId)).toEqual([]);
+  expect(heard).toEqual([`message ${sent.threadId}`]);
+  expect(InboxStore.open(join(w.app, "../data")).listRow(sent.threadId)!.questions.open).toBe(0);
+
+  book.set(sent.threadId, sent.file.id, { trashed: false }, { kind: "person" });
+  expect(w.row(sent.threadId).questions).toMatchObject({ open: 1, approvals: 1 });
+  expect(heard).toHaveLength(2);
+  expect(InboxStore.open(join(w.app, "../data")).listRow(sent.threadId)!.questions.open).toBe(1);
+});
+
+test("the agent takes its request back with supersedes and is told so; one already approved is left as it is", async () => {
+  const w = world();
+  const first = await w.send({ approval: "docs/spec.md" });
+  const back = await w.send({ reply_to: first.id, supersedes: [first.id] });
+  expect(back.text).toBe("\nspec.md no longer waits for approval.");
+  expect(w.row(first.threadId).questions.open).toBe(0);
+  expect(() => w.verdict(first.id, first.file.id, sha(SPEC))).toThrow("no longer waits for approval");
+
+  const second = await w.send({ approval: "docs/spec.md", reply_to: first.id });
+  w.verdict(second.id, second.file.id, sha(SPEC));
+  const late = await w.send({ reply_to: first.id, supersedes: [second.id] });
+  expect(late.text).toBe("");
+  expect((await w.states(first.threadId)).find((s) => s.id === second.file.id)!.approval).toBe("approved");
+});
+
+test("a read message whose file waits stays open in a long thread, and folds once the wait is over", async () => {
+  const w = world();
+  const first = await w.send({});
+  const asked = await w.send({ approval: "docs/spec.md", reply_to: first.id });
+  for (let i = 0; i < 8; i++) await w.send({ reply_to: first.id });
+  const folds = () => {
+    const { messages } = w.store.windowThread(first.threadId)!;
+    const boundary = messages.at(-1)!.seq!;
+    const plan = planFolds(messages, newSinceLook(messages, boundary), boundary);
+    return plan.folded.has(asked.id) || plan.hidden.flat().includes(asked.id);
+  };
+  expect(folds()).toBe(false);
+  await w.send({ reply_to: first.id, supersedes: [asked.id] });
+  expect(folds()).toBe(true);
 });

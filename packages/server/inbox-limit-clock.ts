@@ -1,9 +1,11 @@
 /** Claude prints e.g. "resets 7:27pm (America/New_York)" or "resets Dec 19, 3pm".
- * Resolve on the owner's calendar. A date alone gives no hour at which it is safe to send. */
-export function claudeLimitClock(text: string, at: number): string | null {
+ * Resolve on the owner's calendar. A date alone gives no hour at which it is safe to send.
+ * `named`: only with a time zone in the text (another machine's clock is not this computer's). */
+export function claudeLimitClock(text: string, at: number, named = false): string | null {
   const match = /\bresets?\s+(?:at\s+)?(?:([a-z]{3,9})(?:\s+(\d{1,2})(?=\s|,))?,?\s+(?:at\s+)?)?(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b(?:\s*\(([^)]+)\))?/i.exec(text);
   if (!match || !(+match[3]! >= 1 && +match[3]! <= 12)) return null;
   const [, name, day, hour, minute, period, timeZone] = match;
+  if (named && !timeZone) return null;
   const label = name?.slice(0, 3).toLowerCase();
   const h = Number(hour) % 12 + (period!.toLowerCase() === "pm" ? 12 : 0);
   let clock: Intl.DateTimeFormat;

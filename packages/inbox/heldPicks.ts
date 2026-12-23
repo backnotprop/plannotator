@@ -7,6 +7,7 @@
  * - Once the outbox settles it: delivered, it is the thread's own; refused, or never sent, its revision is given back
  *   (the next pick goes with the one that machine still has), it is unpicked, and the person is told why.
  */
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView } from '@plannotator/core/inbox-wire-models';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { QUESTION_CHANGED_WORDS, questionChanged } from './decisions/questionChanged';
@@ -60,7 +61,7 @@ export function createHeldPicks(revisions: Map<string, number>): HeldPicks {
  * What the person is told of a held pick that never applied there. Refused because the question changed there: the
  * approved line, never the refusal's key or revision (questionChanged.ts).
  */
-export function heldPickLostWords(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null): string {
+export function heldPickLostWords(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null, messages?: readonly InboxMessageWire[]): string {
   if (questionChanged(entry)) return QUESTION_CHANGED_WORDS;
-  return `Pick not saved. ${outboxLine(entry, machine)?.text ?? `Not delivered to ${machine?.name ?? 'the other machine'}.`}`;
+  return `Pick not saved. ${outboxLine(entry, machine, messages)?.text ?? `Not delivered to ${machine?.name ?? 'the other machine'}.`}`;
 }

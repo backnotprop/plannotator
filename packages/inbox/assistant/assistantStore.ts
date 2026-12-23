@@ -60,7 +60,7 @@ export async function saveAssistant(change: Partial<Pick<AssistantState, 'agent'
  * draft once it holds the message. Throws as a Send does.
  */
 export async function assistantSend(input: { body: string; uploads: string[]; idempotency_key: string; draft_id?: string; project_id?: string }): Promise<void> {
-  await apiPost<{ ticket: string }>(inboxUrl('/assistant/send'), input);
+  await apiPost<{ ticket: string }>(inboxUrl('/assistant/send'), input, { resend: true });
   pickAssistant(false);
 }
 

@@ -21,10 +21,13 @@
  *    (answered with a `control_response`, then a `result` of subtype `error_during_execution`);
  *  - `apiError`: the turn ends as one the API refused: an `assistant` message with `error` and the text, then a
  *    `result` with `is_error: true`;
+ *  - `limit`: the turn ends as one the plan's limit refused, `rate_limit_event` first when `resetsAt` is given. What a real
+ *    refusal leaves in the conversation is not known: `keeps` plays both;
  *  - otherwise the answer goes to the Inbox through the MCP server named `plannotator` in `--mcp-config` (its env's
  *    `FAKE_INBOX_MCP_URL`: the test's stand-in for `plannotator inbox mcp`), in the local fake's words:
  *    `Done: <the person's first line> (<PLANNOTATOR_LAUNCH>) [<tool> <outcome>, …]`, then `result` `success`.
  *
+ * The messages of a conversation are lines in `$HOME/.claude/projects/-work/<id>.jsonl`, as Claude Code's transcript has them.
  * A session is kept in `$HOME/.fake-claude/<id>`: `--session-id` of one that exists, or `--resume` of one that does
  * not, fails as Claude Code does (stderr, exit 1). stdin's end ends the process (0); SIGTERM ends it with 143.
  * `-p <words>` with no session is one question of its own (the host's check of the sign-in): refused as a turn is while
@@ -71,6 +74,8 @@ export interface FakeClaudeStreamConfig {
   background?: { ms: number } | null;
   /** A process started before this moment (ms) holds a sign-in boat revoked: its turns fail as Claude Code's do then. */
   revokedBefore?: number | null;
+  /** The login's limit refuses every turn (`startedBefore`: of a process started before then, ms). `keeps`: the message stays in the conversation. */
+  limit?: { text: string; resetsAt?: number; keeps: boolean; startedBefore?: number } | null;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
   subAgentAfter?: boolean;
 }
@@ -96,6 +101,8 @@ export interface FakeClaudeStream {
   inputs(): Record<string, any>[];
   /** The checks of the sign-in alone (`-p` with no session), and whether each was refused. */
   probes(): { argv: string[]; refused: boolean }[];
+  /** How many messages with `words` the conversation in a machine's `home` has. */
+  inConversation(home: string, session: string, words: string): number;
   /** The turns the agent took by itself, at a background job's end (`background`). */
   ownTurns(): { session: string }[];
   alive(pid: number): boolean;
@@ -153,6 +160,8 @@ const REVOKED = "Failed to authenticate: OAuth token revoked. Set CLAUDE_CODE_OA
 let jobs = 0;
 // What a refused turn left in the conversation: its message, and the tools it ran. "Go on where you left off." takes it up.
 const cutFile = path.join(sessions, session + ".cut");
+const transcript = path.join(sessions, "../.claude/projects/-work", session + ".jsonl");
+const saysTo = (text, uuid) => { fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.appendFileSync(transcript, JSON.stringify({ parentUuid: null, type: "user", message: { role: "user", content: [{ type: "text", text }] }, uuid, sessionId: session }) + "\n"); };
 const cutOff = (value) => fs.writeFileSync(cutFile, JSON.stringify(value));
 /** A background shell of the turn's, and at its end the agent's own turn. */
 function leaveBackground(ms) {
@@ -200,6 +209,15 @@ async function turn({ text, uuid }) {
   if (header) { words = text.slice(header.index).split("\n\n").slice(1).join("\n\n").split("\n\n[for context")[0]; }
   let first = words.split("\n")[0].slice(0, 60);
   if (cut && !cut.own) ({ first, replyTo } = cut);
+  const limit = c.limit && (!c.limit.startedBefore || startedAt < c.limit.startedBefore) ? c.limit : null;
+  if (!limit || limit.keeps) saysTo(text, uuid);
+  if (limit) {
+    if (limit.keeps) cutOff(cut || { first, replyTo });
+    else if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });
+    if (limit.resetsAt) out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: limit.resetsAt, rateLimitType: "five_hour" } });
+    out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: limit.text }] }, error: "rate_limit", parent_tool_use_id: null });
+    return out({ type: "result", subtype: "success", is_error: true, result: limit.text, num_turns: 1 });
+  }
   if (!c.quiet) out({ type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "Reading the request." }] }, parent_tool_use_id: null });
   const outcomes = (cut && cut.outcomes) || [];
   for (const spec of (cut ? [] : c.prompts) || []) {
@@ -318,6 +336,10 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
     turns: () => lines<{ session: string; text: string }>("turns.jsonl"),
     inputs: () => lines<Record<string, any>>("inputs.jsonl"),
     probes: () => lines<{ argv: string[]; refused: boolean }>("probes.jsonl"),
+    inConversation: (home, session, words) => {
+      const file = join(home, ".claude", "projects", "-work", `${session}.jsonl`);
+      return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line.includes(words)).length : 0;
+    },
     ownTurns: () => lines<{ session: string }>("own-turns.jsonl"),
     alive(pid) {
       try {
@@ -346,7 +368,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "subAgentAfter">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "subAgentAfter" | "limit">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;

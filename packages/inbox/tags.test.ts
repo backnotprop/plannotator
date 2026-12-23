@@ -176,6 +176,7 @@ describe('a sent reply', () => {
     );
     const codex = { host: 'codex', session: 'c', wakes: false };
     expect(tagDeliveryLine(codex, 'Codex', undefined, time).text).toBe('Saved for Codex. It sees it the next time it reads this thread.');
+    expect(tagDeliveryLine({ ...codex, ended: true }, 'Codex', undefined, time).text).toBe("Codex was not woken. That session has ended; it gets this only if it's resumed.");
     expect(tagDeliveryLine({ ...codex, read_at: '2026-10-19T19:30:00.000Z' }, 'Codex', undefined, time).text).toBe('Codex read this thread, 19:30');
     // A woken Codex tag whose `codex queue` ran out of time may not have gone: saved, not queued.
     const woken = { host: 'codex', session: 'c', wakes: true };
