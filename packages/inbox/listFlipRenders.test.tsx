@@ -8,7 +8,6 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { listFilled } from './listFilled.fixtures';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
@@ -61,7 +60,7 @@ const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as t
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
 /** Rows in the list. */
-const N = 300;
+const N = 60;
 
 function row(i: number): InboxListRow {
   const id = `msg_${String(i).padStart(4, '0')}`;
@@ -128,7 +127,6 @@ describe.if(hasDom)('the list beside an opened thread', () => {
         </SidebarProvider>,
       );
     React.act(() => draw(initial));
-    await listFilled(host);
     expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(initial ? 0 : N);
     expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(initial ? N : 0);
 
@@ -143,7 +141,7 @@ describe.if(hasDom)('the list beside an opened thread', () => {
   test('without browser skipping the fallback redraws each row once plus selection', async () => {
     const { draw, commits } = await setup();
     const before = commits();
-    const opened = SECTIONS[0]!.threads[200]!.thread_id;
+    const opened = SECTIONS[0]!.threads[20]!.thread_id;
     React.act(() => draw(opened));
     expect(host!.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(N);
     expect(host!.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(0);

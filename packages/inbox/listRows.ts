@@ -146,12 +146,13 @@ export function bringRow(body: ParentNode, id: string): HTMLElement | null {
   return rowElement(body, id);
 }
 
-/** Focus a row of the list, also from a layout effect: one not drawn yet takes focus in the next task, if nothing else did. */
+/** Focus a row of the list, from an effect too: React draws nothing there, so one not drawn yet takes focus in the next task, if focus has not moved since. */
 export function focusRow(body: ParentNode, id: string): void {
   const drawn = rowElement(body, id);
   if (drawn) return drawn.focus({ preventScroll: true });
+  const had = document.activeElement;
   setTimeout(() => {
     const active = document.activeElement;
-    if (!active || active === document.body) bringRow(body, id)?.focus({ preventScroll: true });
+    if (!active || active === document.body || active === had) bringRow(body, id)?.focus({ preventScroll: true });
   });
 }

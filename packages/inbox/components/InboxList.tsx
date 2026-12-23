@@ -31,7 +31,7 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty } from './rowLead';
 import { LeadLine } from './LeadLine';
-import { PriorityRow } from '../priorityView/PriorityRow';
+import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
 import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
@@ -807,9 +807,11 @@ export function InboxList(props: InboxListProps) {
   const counts = useMemo(() => openCountsOf(pinColumn && settled ? sections.filter((section) => !(asList ? foldedBand(section.id) && !groups.state(section.id).open : !groups.state(section.id).open)) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pinColumn, settled, sections, closedKey, asList]);
+  const [openReasons] = useState(() => new Set<string>());
+  const [menuRow, setMenuRow] = useState<string | null>(null);
   // Every row the open groups can draw: 60 or fewer are all drawn. Agents folds its own groups, so there it is the most they can hold.
   const rowsHeld = (flat ? flat.rows.length + listBands.filter((s) => groups.state(s.id).open).reduce((n, s) => n + s.threads.length, 0) : visible.reduce((n, s) => n + s.threads.length, 0)) + archivedRows.length;
-  mount.first(props.sort?.priority ? [] : counts.first.values());
+  mount.first([...(props.sort?.priority ? [] : counts.first.values()), ...(menuRow ? [menuRow] : [])]);
   const typeKey = useInboxTypeKey();
   // ThemeProvider puts the palette's classes on <html> while it renders, before this list's layout effects run.
   const { colorTheme, resolvedMode } = useTheme();
@@ -847,7 +849,6 @@ export function InboxList(props: InboxListProps) {
     props.onShowNew();
   };
   // The row whose right-click menu is open: a muted background, as the project row's.
-  const [menuRow, setMenuRow] = useState<string | null>(null);
   const rowOf = (threadId: string) => {
     for (const section of sections) {
       const row = section.threads.find((r) => r.thread_id === threadId);
@@ -901,7 +902,7 @@ export function InboxList(props: InboxListProps) {
   const scheduledRows = useScheduled().rows, superOn = useSuperOn(); // A super thread's row look reads its own row (super/rowLook.tsx).
   /** One row, the same in both views; `drawn` is the group the held list draws it in. */
   const infos = props.sort?.priority;
-    const renderRow = (row: InboxListRow, drawn: InboxListGroupId) => (
+  const renderRow = (row: InboxListRow, drawn: InboxListGroupId) => (
     <SafeListRow
       {...rowTintOf(props.tagColours, row)}
       key={row.thread_id}
@@ -1079,7 +1080,7 @@ export function InboxList(props: InboxListProps) {
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
-          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? undefined : props.sort?.by}><ListWindowContext.Provider value={mount.rows}>
+          <ListRowsStoreContext.Provider value={listRows}><SayListRows part="list" groups={sayList} /><SayListRows part="bands" groups={sayBands} /><ListRows timeBy={infos ? undefined : props.sort?.by}><ListWindowContext.Provider value={mount.rows}><OpenReasons.Provider value={openReasons}>
           <div data-list-lead="" aria-hidden="true" />
           {flat && flat.rows.length > 0 && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
@@ -1122,7 +1123,7 @@ export function InboxList(props: InboxListProps) {
           {/* An agent-curated super thread's list: "Handled quietly", under its brought threads (super/QuietBand.tsx). */}
           {props.listFilter && <QuietBand selected={props.selectedThreadId} />}
           {archived && showArchived && !infos && <ArchivedGroup host={archived} renderRow={renderRow} onRows={setArchivedRows} phone={props.phone === true} onSearch={props.onSearch} />}
-          </ListWindowContext.Provider></ListRows></ListRowsStoreContext.Provider>
+          </OpenReasons.Provider></ListWindowContext.Provider></ListRows></ListRowsStoreContext.Provider>
           <div className="ib-settle-end" aria-hidden="true" />
         </ThreadRowMenu>
       {pick.sheet}
