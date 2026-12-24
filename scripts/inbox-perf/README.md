@@ -164,6 +164,8 @@ Each click, tap, key and wheel of `actions/table.ts`, done for real in Chromium 
 - Before 2026-12-24 WebKit times (first change, content there) could read about 80 ms too long after the page had idled some seconds: they were noted by a message sent after the frame, which WebKit delivers late. Now they are noted at the frame's end, right before its paint. The moment nothing moves any more still comes from that message, so in WebKit it can read late.
 - Looking costs time in every frame (`lookMs`). It is the same for every build. A scroll is looked at every sixth frame.
 - `--trace` keeps a Chromium trace of each press; use it for shares, never for times. `--delay '/threads/msg_[^/]+$:150'` holds a request back: what then comes later was waiting for it.
+- No press before its window has been open 10 s (`settled`): builds open one after another, and each would else meet what a window still gets in its first seconds at another action.
+- `--holds` times what is held while news arrives: a person reads, scrolls or types for `--seconds 24` while an agent sends a message, starts and ends a turn and opens a thread, one each 2 s, beside the same with no news (`quiet`). `holds.jsonl` has each key (press to the end of the frame that shows it), each gap between frames, each jump of what is under the eyes, and Chromium's long frames with their scripts. `--linked` sends the news from a linked computer. The frames around the script's own stop are left out. `--block 120` puts a 120 ms stall in every 2 s: run it after changing `holds.ts`; keys and frames must both show it.
 - `--prove` puts in a 50 ms delay, a 10 px shift and a press that does nothing, and fails unless all three are seen. Run it after changing `recorder.ts` or `drive.ts`.
 
 ## 5. Tables

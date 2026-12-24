@@ -187,7 +187,10 @@ export class World {
   async swipe(selector: string, by: number) {
     await this.page.evaluate("window.__wheeled = false");
     const box = (await this.page.locator(selector).first().boundingBox())!;
-    await this.cdp!.send("Input.synthesizeScrollGesture", { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), yDistance: by, speed: 3000, gestureSourceType: "touch", preventFling: true });
+    const view = this.page.viewportSize()!;
+    // The middle of the part on screen: a box taller than the phone has its own middle outside it, which Chromium refuses.
+    const middle = (from: number, length: number, most: number) => Math.round((Math.max(0, from) + Math.min(most, from + length)) / 2);
+    await this.cdp!.send("Input.synthesizeScrollGesture", { x: middle(box.x, box.width, view.width), y: middle(box.y, box.height, view.height), yDistance: by, speed: 3000, gestureSourceType: "touch", preventFling: true });
     await this.page.evaluate("window.__wheeled = true");
   }
   wheeled = () => "window.__wheeled === true";

@@ -21,8 +21,17 @@ function watch() {
   let on = true;
   let last = performance.now();
   let eye: { el: Element; top: number } | null = null;
-  const painted = (then: () => void) => requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = then; c.port2.postMessage(0); });
-  const key = (e: KeyboardEvent) => { const at = e.timeStamp; painted(() => seen.keys.push({ at: at + o, ms: performance.now() - at })); };
+  // A key's frame ends where its resize observers run, right before its paint (recorder.ts): a message sent from it can wait 80 ms in WebKit.
+  const pressed: number[] = [];
+  const mark = document.createElement("i");
+  mark.style.cssText = "position:fixed;left:-20px;top:0;height:1px;width:1px";
+  document.body.append(mark);
+  const ended = new ResizeObserver(() => {
+    const now = performance.now();
+    for (const at of pressed.splice(0)) seen.keys.push({ at: at + o, ms: now - at });
+  });
+  ended.observe(mark);
+  const key = (e: KeyboardEvent) => void pressed.push(e.timeStamp);
   addEventListener("keydown", key, { capture: true });
   // What is under the eyes: the element at the middle of the pane or list, followed until it leaves.
   const look = () => {
@@ -33,6 +42,7 @@ function watch() {
   const frame = () => {
     if (!on) return;
     const now = performance.now();
+    if (pressed.length) mark.style.width = mark.style.width === "1px" ? "2px" : "1px";
     seen.gaps.push({ at: last + o, ms: now - last });
     last = now;
     if ((window as unknown as { __still?: boolean }).__still) {
@@ -58,8 +68,13 @@ function watch() {
     loaf.observe({ type: "long-animation-frame" });
   }
   (window as unknown as { __holds: () => Promise<Seen> }).__holds = async () => {
+    const stop = performance.now() + o;
     await new Promise((done) => setTimeout(done, 300));
     on = false;
+    ended.disconnect();
+    mark.remove();
+    // The script's own stop holds a frame: the run's frames end just before it.
+    seen.gaps = seen.gaps.filter((gap) => gap.at + gap.ms <= stop - 100);
     removeEventListener("keydown", key, { capture: true });
     loaf?.disconnect();
     seen.to = performance.now() + o;
