@@ -109,6 +109,8 @@ export function createInboxRepoCache(options: {
   read?: (root: string) => Promise<InboxProjectRepoRead | null>;
   /** At most this many reads run at once; the rest wait their turn. */
   maxConcurrent?: number;
+  /** Told of a root whose repo is another one than was known, its first included. */
+  onChange?: (root: string) => void;
 } = {}): InboxRepoCache {
   const ttlMs = options.ttlMs ?? INBOX_REPO_TTL_MS;
   const now = options.now ?? Date.now;
@@ -144,7 +146,9 @@ export function createInboxRepoCache(options: {
         // `origin` stays here: the repository is what windows and links are given.
         const { origin = null, ...rest } = read ?? {};
         const repo = read ? (rest as InboxProjectRepo) : null;
+        const was = entries.get(root)?.repo;
         entries.set(root, { repo, origin, at: now() });
+        if (JSON.stringify(was) !== JSON.stringify(repo)) options.onChange?.(root);
         return repo;
       })
       .finally(() => pending.delete(root));

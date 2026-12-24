@@ -2020,7 +2020,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Each project's git `origin` (#1840), for the window's `#123` links:
   // resolved for every known project once the server listens (below) and
   // when a project is first seen, never while a request waits (inbox-repos.ts).
-  const repos = createInboxRepoCache(options.readProjectRepo ? { read: options.readProjectRepo } : {});
+  let cardReposVersion = 0;
+  const repos = createInboxRepoCache({ ...(options.readProjectRepo ? { read: options.readProjectRepo } : {}), onChange: (root) => void (store.repoChanged(root) && cardReposVersion++) });
+  store.setProjectRepo((root) => (repos.known(root) ? repos.peek(root) : undefined));
   const gitlabHosts = options.gitlabHosts ?? createGitlabHosts(options.refRunner ? { run: options.refRunner } : {});
   const learnGitlabRemote = (repo: { host: string | null } | null): Promise<void> => (unnamedForgeHost(repo?.host) ? gitlabHosts.refresh().catch(() => undefined) : Promise.resolve());
   const gitlabRemote = (host: string | null): boolean => {
@@ -7426,7 +7428,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let lastDeliveryAlerts = "[]";
   let lastCardsGiven = "";
   let lastPresenceSignature = live.presenceSignature();
-  let lastLabelVersion = live.labelVersion();
+  let lastLabelVersion = `${live.labelVersion()}#${cardReposVersion}`;
   /** A started Antigravity session's title changed (launch's `sessionTitle`, below): the Agents list names it. */
   let launchTitleVersion = 0;
   // From the start, as the presence: a session's first poll moves the Agents however soon a window opened. The launches'
@@ -7445,7 +7447,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
     const signature = syncSection("timer:delivery:signature", () => live.deliverySignature()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
     const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
-    return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: live.labelVersion() };
+    return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: `${live.labelVersion()}#${cardReposVersion}` };
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
@@ -10380,16 +10382,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Decide's queue index (`summary=1`) answers ids and threads alone: no card is built in full, nor its repos read.
         const bare = queue && url.searchParams.get("summary") === "1";
         const open = store.openDecisions({ projectId: projectFilterOf(url), only, counts, bare, without: snoozedNow });
-        // The thread's own repo too: no row's `decide_key` says it was found later.
-        if (!bare) await writerReposRead(open.flatMap((decision) => [store.askFromProject(decision.thread.id, decision.message.id), store.threadProject(decision.thread.id)]));
-        const decisions = bare ? open : open.map((decision) => {
-          // The thread's own folder: `thread.project` is the head of a combined project.
-          const root = store.threadProject(decision.thread.id)?.root;
-          const repo = root ? repos.get(root) : null;
-          const from = store.askFromProject(decision.thread.id, decision.message.id);
-          const writer = from ? { repo: repos.known(from.root) ? (repos.get(from.root) ?? repo) : null } : {};
-          return { ...decision, message: { ...decision.message, ...writer }, thread: { ...decision.thread, project: { ...decision.thread.project, repo } } };
-        });
+        // Each card has its repos as known now, never waiting for a folder: one found later moves the thread's `decide_key`.
+        if (!bare) for (const { thread, message } of open) for (const project of [store.threadProject(thread.id), store.askFromProject(thread.id, message.id)]) if (project) repos.get(project.root);
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
         // A linked computer's coordinator's worker snoozed there comes only for this window's own `worker=` read of it.
         const linked = url.searchParams.get("machines") === "1";
@@ -10401,7 +10395,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         ]);
         snoozedWorkers.push(...far.snoozed);
         const holds = (id: string) => store.hasMessage(id);
-        const all = mergeDecisions(decisions, far.lists, holds, projectFilterOf(url));
+        const all = mergeDecisions(open, far.lists, holds, projectFilterOf(url));
         // A linked computer's decisions come whole (its door answers every one): counted here, kept for the threads asked.
         const merged = counts && only ? all.filter((d) => !d.machine || (counts.set(d.thread.id, (counts.get(d.thread.id) ?? 0) + 1), only.has(d.thread.id))) : all;
         // A snoozed worker listed for its coordinator's disclosure is not counted, as the window's own count left it out.

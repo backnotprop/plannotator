@@ -308,6 +308,30 @@ describe("decision mode on a linked computer's thread", () => {
     }
   });
 
+  test("the other computer's folder does not answer: its card comes at once without its repo, and again with it once the repo is found", async () => {
+    let answer = () => {};
+    const folder = new Promise<void>((done) => (answer = done));
+    const studio = await start(dataDir("studio-repo"));
+    const laptop = await startInboxServer({ dataDir: dataDir("laptop-repo"), binaryPath: null, phones: false, tailscale: scriptedTailscale(), readProjectRepo: async () => (await folder, { display: "acme/harbor", host: "github.com" }) });
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const onLaptop = await ask(laptop, "ses_laptop_repo");
+      const card = async () => ((await get(studio.port, `/api/inbox/decisions?machines=1&counts=1&fresh=1&thread=${onLaptop.thread_id}`)).decisions as Json[])[0];
+      const key = async () => ((await get(studio.port, "/api/inbox/threads?machines=1")).sections as Json[]).flatMap((s) => s.threads as Json[]).find((row) => row.thread_id === onLaptop.thread_id)?.decide_key as string | undefined;
+      await waitFor("Laptop's question on Studio", async () => !!(await card()) && !!(await key()), 15_000);
+      expect((await card())!.thread.project.repo).toBeNull();
+      const was = await key();
+      answer();
+      await waitFor("the key moved on Studio", async () => (await key()) !== was, 15_000);
+      expect((await card())!.thread.project.repo).toEqual({ display: "acme/harbor", host: "github.com" });
+    } finally {
+      answer();
+      studio.stop();
+      laptop.stop();
+    }
+  });
+
   test("Skip on a card of the other computer's thread closes it there with no reply, the other card stays open, and Undo opens it again", async () => {
     const dataStudio = dataDir("studio-skip");
     const dataLaptop = dataDir("laptop-skip");

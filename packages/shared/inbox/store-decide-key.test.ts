@@ -1,7 +1,8 @@
 /**
  * A window reads `/decisions` again only when a row's `decide_key` moves. What this catches: anything a card shows that
  * can move while every key stands still, so a window keeps an old card: a question answered, reopened or picked in
- * another window, an action marked, a thread or project renamed, combined or archived, a snooze, a session that ended.
+ * another window, an action marked, a thread or project renamed, combined or archived, a snooze, a session that ended, a
+ * folder whose repo is found later.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -22,6 +23,8 @@ for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
     const next = random(seed);
     const live = new Set(SESSIONS);
     store.setDeliveryPresence({ connection: () => null, askerLive: (session: string) => live.has(session) } as never);
+    const repos = new Map<string, { display: string; host: string } | null>();
+    store.setProjectRepo((root) => repos.get(root));
     const { changes, counted } = storeChanges({ next, store: () => store, now: () => new Date(clock), dir, seed });
     const change = changeRunner(changes, next, new Map());
     const look = () => {
@@ -40,6 +43,12 @@ for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       if (next() < 0.05) {
         const session = SESSIONS[Math.floor(next() * SESSIONS.length)]!;
         if (!live.delete(session)) live.add(session);
+      } else if (store.allProjects().length > 0 && next() < 0.05) {
+        did = "a folder's repo is found or changes";
+        const projects = store.allProjects();
+        const { root } = projects[Math.floor(next() * projects.length)]!;
+        repos.set(root, next() < 0.3 ? null : { display: `acme/${i}`, host: "github.com" });
+        store.repoChanged(root);
       } else did = await change();
       counted();
       const now = look();

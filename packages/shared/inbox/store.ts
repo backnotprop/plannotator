@@ -97,6 +97,7 @@ import {
   type InboxPicker,
   type InboxStandIn,
   type InboxProject,
+  type InboxProjectRepo,
   type InboxQuestion,
   type InboxQuestionRecord,
   type InboxDontAsk,
@@ -1435,6 +1436,7 @@ const INDEX_SKIP = new Set([
   "questions",
   "messageSeq",
   "deliveryPresence",
+  "projectRepo",
   "handover",
   "heldAnswers",
   "stillOpenWritten",
@@ -1562,6 +1564,7 @@ export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
   private deliveryPresence: InboxDeliveryPresence | null = null;
+  private projectRepo: ((root: string) => InboxProjectRepo | null | undefined) | null = null;
   private seq = 0;
   private readonly latest = new Map<string, InboxLine>();
   /** Where each record's latest line is (store-log/directory.ts): the event log's catch-up walks it by seq. */
@@ -2351,6 +2354,19 @@ export class InboxStore {
       this.askThreads = { seq: this.seq, changes: this.changes, threads };
     }
     return this.askThreads.threads.has(threadId);
+  }
+
+  /** What is known now of a folder's repo (undefined: not looked up yet), for the links of a decision's card. Never looks. */
+  setProjectRepo(known: (root: string) => InboxProjectRepo | null | undefined): void {
+    this.projectRepo = known;
+  }
+
+  /** A folder's repo is another one than before: the rows of the threads whose cards show it are worked out again. Whether there may be one. */
+  repoChanged(root: string): boolean {
+    if (!this.rowsMemo) return true;
+    const asking = this.rowsMemo.rows.filter((row) => row.decide_key && (this.threadProject(row.thread_id)?.root === root || this.keptFacts.get(row.thread_id)?.decide?.asks.some((ask) => ask.from_project?.root === root)));
+    for (const row of asking) this.rowChanged(row.thread_id);
+    return asking.length > 0;
   }
 
   /** Only this thread's row reads what changed: the next `listRows()` works out that one again and keeps the others. */
@@ -5643,6 +5659,10 @@ export class InboxStore {
   private decisionCards(row: Pick<InboxListRow, "thread_id" | "subject" | "thread_name" | "project" | "section">, waiting: readonly { message: InboxAskHead; question: InboxQuestion }[], bare: boolean): InboxDecisionCandidate[] {
     const candidates: InboxDecisionCandidate[] = [];
     const threadId = row.thread_id;
+    // The thread's own folder: `row.project` is the head of a combined project.
+    const root = this.projectRepo ? this.threadProject(threadId)?.root : undefined;
+    const repo = root ? (this.projectRepo!(root) ?? null) : null;
+    const project = this.projectRepo ? { ...row.project, repo } : row.project;
     for (const { message, question } of waiting) {
       const author = message.author;
       const session = {
@@ -5652,7 +5672,7 @@ export class InboxStore {
         name: author.name,
         wakes: message.wakes === true,
       };
-      const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section };
+      const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project, section: row.section };
       const permission = isInboxPermissionSession(author.session);
       const command = permission ? inboxPermissionCommandLine(message.body ?? "", question.prompt) : null;
       if (bare) {
@@ -5663,6 +5683,8 @@ export class InboxStore {
         });
         continue;
       }
+      const from = this.projectRepo ? this.askFromProject(threadId, message.id) : null;
+      const fromRepo = from ? this.projectRepo!(from.root) : undefined;
       const ownChoices = new Set(question.choices.flatMap((c) => (c.image ? [c.image.src] : [])));
       const inBlock = (ref: string) =>
         ownChoices.has(ref) ||
@@ -5681,7 +5703,7 @@ export class InboxStore {
           id: `${message.id}/${question.key}`,
           question,
           ...(command ? { command_preview: command } : {}),
-          message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : (message.excerpt ?? null) },
+          message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : (message.excerpt ?? null), ...(from ? { repo: fromRepo === undefined ? null : (fromRepo ?? repo) } : {}) },
           pictures: {
             inline: images.map((image) => ({
               attachment_id: image.id,
