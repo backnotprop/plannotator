@@ -87,7 +87,7 @@ async function write(page: Page, name: Name, words: string): Promise<void> {
     if ((await pen.getAttribute('aria-pressed')) !== 'true') await pen.click();
     await pane(page).frameLocator('iframe').first().locator('#pay').click();
   } else if (name === 'worker.ts') await pane(page).locator('[data-column-number="2"]').first().click();
-  else if (name === 'flow.mmd') await pane(page).locator('svg').getByText('Retry later').first().click();
+  else if (name === 'flow.mmd') await pane(page).locator('svg').getByText('Retry later').first().click({ force: true });
   await box(page, name).fill(words);
 }
 

@@ -20,7 +20,7 @@ import { heldCommentFiles, heldComments, heldCommentsVersion, keepHeldComment, o
 import { newKey } from './heldRowComment';
 import { machineOf, rememberMachine } from './inboxUrl';
 import { outboxLine, outboxPending, outboxReadAskedAt } from './machines';
-import { useWindowOutbox } from './windowOutbox';
+import { useWindowOutbox, windowOutbox } from './windowOutbox';
 
 type Unsaved = HeldComment & { way: CommentWay };
 export type CommentPlace = Pick<CommentWay, 'thread' | 'attachment' | 'version' | 'path' | 'message'>;
@@ -147,9 +147,13 @@ export const boxedOf = (place: CommentPlace): ShownComment[] => boxedIn(place).m
 export function takeFromBoxes(place: CommentPlace): void {
   for (const one of boxedIn(place)) {
     rememberMachine([one.annotation.id], machineOf(place.thread));
+    heldAt.set(one.annotation.id, one.at - performance.timeOrigin);
     follow(one.annotation, { ...place, state: 'held', write: one.key, edited: one.row.on?.startsWith('edit:') });
     settleHeldComment(fileDraftKey(place.attachment, place.version), one.key, true);
   }
+  // One refused there already is not saved, and stops the verdict.
+  const outbox = windowOutbox();
+  if (outbox) settleHeld(place.thread, outbox);
 }
 
 /** The file viewer's red line for a comment not saved: it goes once none is. */
