@@ -143,7 +143,7 @@ test("a linked Inbox, the coordinator's computer away: its empty answer moves no
   test.setTimeout(120_000);
   studio = startInbox('Studio');
   const laptopOffer = await (await fetch(`${base}/api/inbox/machines/offer`, { method: 'POST', body: '{}' })).json() as { link: string };
-  studio.cli('link', laptopOffer.link, '--address', base);
+  studio.cli('link', laptopOffer.link, '--address', base, '--back', studio.base);
   await fetch(`${studio.base}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
   type Machines = { machines: { id: string; self?: boolean; state: string }[] };
   const laptop = async () => ((await (await fetch(`${studio.base}/api/inbox/machines`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as Machines).machines.find((m) => !m.self);
