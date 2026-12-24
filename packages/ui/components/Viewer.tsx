@@ -1503,6 +1503,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         clearTimeout(hoverTimeoutRef.current);
         hoverTimeoutRef.current = null;
       }
+      setIsCodeBlockToolbarExiting(false);
       setCodeBlockToolbar({ block, element, activation: 'keyboard' });
       return;
     }
@@ -2417,7 +2418,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                 hoverTimeoutRef.current = setTimeout(() => {
                   setIsCodeBlockToolbarExiting(true);
                   // After exit animation, unmount
-                  setTimeout(() => {
+                  hoverTimeoutRef.current = setTimeout(() => {
                     setCodeBlockToolbar(null);
                     setIsCodeBlockToolbarExiting(false);
                   }, 150);
@@ -2623,7 +2624,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   if (codeBlockToolbar.activation === 'keyboard') return;
                   hoverTimeoutRef.current = setTimeout(() => {
                     setIsCodeBlockToolbarExiting(true);
-                    setTimeout(() => {
+                    hoverTimeoutRef.current = setTimeout(() => {
                       setCodeBlockToolbar(null);
                       setIsCodeBlockToolbarExiting(false);
                     }, 150);
