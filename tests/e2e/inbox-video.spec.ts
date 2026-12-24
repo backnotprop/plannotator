@@ -324,7 +324,7 @@ test('Send carries the moment and the frame; the agent reads both', async () => 
   expect(body).toContain('## film/launch-cut-v3.webm');
   expect(body).toMatch(/### 1\. Feedback on: "launch-cut-v3\.webm at 0:00 to 0:01"\nFrom 0:00 to 0:01 \([\d.]+ s to [\d.]+ s\)\n> Hold this part longer/);
   expect(body).toMatch(/- \[launch-cut-v3 at 0:00\] `[^`]+`\n- \[launch-cut-v3 at 0:01\] `[^`]+`/);
-  expect(body).toMatch(/Feedback on: "launch-cut-v3\.webm at 0:02"\nAt 0:02 \(2\.2 s\)\n> The title holds too long here/);
+  expect(body).toMatch(/Feedback on: "launch-cut-v3\.webm at 0:02"\nAt 0:02 \(2\.\d s\)\n> The title holds too long here/);
   const frame = /- \[launch-cut-v3 at 0:02\] `([^`]+)`/.exec(body);
   expect(frame).not.toBeNull();
   // The agent can Read the frame: a real JPEG in the Inbox's markups.

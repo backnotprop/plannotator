@@ -248,7 +248,7 @@ test('a picture choice the Inbox did not keep has no Comment tool, the kept one 
   await context.close();
 });
 
-test('a phone: a tap pins the spot in the file viewer, from the lightbox's ⋯', async ({ browser }) => {
+test('a phone: a tap pins the spot in the file viewer, from the ⋯ of the lightbox', async ({ browser }) => {
   const sent = await send('phone');
   const { page, errors } = await open(browser, laptop, sent.thread_id, true);
   await picture(page).tap();
