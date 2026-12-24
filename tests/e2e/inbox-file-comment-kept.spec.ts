@@ -260,6 +260,7 @@ test('a phone: a verdict held back says so above the bar, and nothing in the bar
     await page.locator('[data-approval-primary]').click();
     const line = page.locator('[data-approval-error]');
     await expect(line).toHaveText('The comment was not saved.');
+    expect.soft(await page.locator('.ib-fvchip').isVisible(), `${width} ${size}: the file's name is not over the line`).toBe(false);
     await expect(page.locator('[data-approval-primary]')).toBeEnabled();
     if (shots) await page.screenshot({ path: join(shots, `phone-${width}-${size}-${test.info().project.name}.png`) });
     const [at, bar] = [(await line.boundingBox())!, (await page.locator('[data-full-view-bar]').boundingBox())!];
