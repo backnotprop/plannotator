@@ -294,7 +294,10 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.fake.turnTexts().filter((text) => text.includes("Please start on"))).toEqual([]);
     expect([one, two].map((given) => t.store.cardPickedUp(given.card()))).toEqual([false, false]);
     await until("both picked up", () => [one, two].every((given) => t.store.cardPickedUp(given.card())), 20_000);
-    expect(t.fake.began().flatMap((turn) => /Please start on “([^”]*)/.exec(turn.text)?.[1] ?? [])).toEqual(["Cap the retries", "Name the endpoint"]);
+    // Picked up is said once the card is on its way to Codex, before its turn has begun.
+    const cardTurns = () => t.fake.began().flatMap((turn) => /Please start on “([^”]*)/.exec(turn.text)?.[1] ?? []);
+    await until("both cards' turns began", () => cardTurns().length >= 2);
+    expect(cardTurns()).toEqual(["Cap the retries", "Name the endpoint"]);
   }, 40_000);
 
   test("Stop while a card waits for the turn: the card is back at once saying so, and nothing of it reaches Codex when a reply starts it again", async () => {
