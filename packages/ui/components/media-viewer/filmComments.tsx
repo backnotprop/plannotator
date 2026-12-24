@@ -1,0 +1,90 @@
+import { formatInboxVideoTime, inboxVideoMarkOf, inboxVideoWhen, readInboxVideoEnd, readInboxVideoTime, type InboxVideoMark } from '@plannotator/core/inbox-attachments';
+import { useEffect, useMemo, useState } from 'react';
+import type { Annotation, ImageAttachment } from '../../types';
+import { getImageSrc } from '../ImageThumbnail';
+import type { MarkedMoment } from '../video-marks';
+import type { FilmComment } from '../video-timeline';
+
+/** A comment made on a film in the viewer: where, when, and the frames that show it. */
+export interface LightboxMoment {
+  /** The film's `writtenSrc`. */
+  src: string;
+  id: string;
+  text: string;
+  quick?: boolean;
+  attachments?: ImageAttachment[];
+  mentions?: readonly string[];
+  /** Seconds from the start, and where its stretch ends. */
+  time: number;
+  end: number | null;
+  /** The spot, or an area as its closed outline. */
+  mark: InboxVideoMark | null;
+  /** The frame it stands on, being read since the pin was placed; null when it could not be. */
+  frame: Promise<Blob | null>;
+  endFrame: () => Promise<Blob | null>;
+}
+
+type FilmModule = typeof import('./film');
+let loaded: FilmModule | null = null;
+
+/** The film's part of the viewer, fetched with the first film: null until it is here. */
+export function useFilmStage(wanted: boolean): FilmModule | null {
+  const [module, setModule] = useState(loaded);
+  useEffect(() => {
+    if (!wanted || module) return undefined;
+    let here = true;
+    void import('./film').then((next) => {
+      loaded = next;
+      if (here) setModule(next);
+    });
+    return () => void (here = false);
+  }, [wanted, module]);
+  return module;
+}
+
+const CARD_PARTS = () => ({ quote: false, images: false });
+
+/** A film's comments in the order of its moments, each by its number there. */
+export function useFilmComments(all: readonly Annotation[], selectedId: string | null) {
+  return useMemo(() => {
+    const timed = all
+      .flatMap((annotation) => {
+        const time = readInboxVideoTime(annotation);
+        return time === null ? [] : [{ annotation, time }];
+      })
+      .sort((a, b) => a.time - b.time || a.annotation.createdA - b.annotation.createdA);
+    const comments: FilmComment[] = [];
+    const marks: MarkedMoment[] = [];
+    const numbers = new Map<string, number>();
+    timed.forEach(({ annotation, time }, i) => {
+      const number = String(i + 1);
+      const active = annotation.id === selectedId;
+      const label = `Comment ${number} at ${inboxVideoWhen(annotation)}`;
+      numbers.set(annotation.id, i + 1);
+      comments.push({ id: annotation.id, time, end: readInboxVideoEnd(annotation), initial: number, label, text: annotation.text, active });
+      const mark = inboxVideoMarkOf(annotation);
+      if (mark) marks.push({ id: annotation.id, time, mark, initial: number, label, active });
+    });
+    return {
+      comments,
+      marks,
+      clock: formatInboxVideoTime,
+      timeOf: (id: string) => timed.find((one) => one.annotation.id === id)?.time ?? null,
+      cardParts: CARD_PARTS,
+      cardHeader: (go: (id: string) => void) => (annotation: Annotation) => {
+        const when = inboxVideoWhen(annotation);
+        if (when === null) return null;
+        const frame = annotation.images?.[0];
+        return (
+          <span className="mb-1.5 flex items-center gap-2.5" data-film-card={annotation.id}>
+            {frame && <img src={getImageSrc(frame.path)} alt="" className="h-12 w-auto max-w-[86px] flex-none rounded-[5px] object-cover ring-1 ring-border/80" />}
+            <button type="button" className="flex items-center gap-1.5 rounded-md text-[12.5px] font-medium tabular-nums text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Go to ${when}`} onClick={() => go(annotation.id)}>
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9.5px] font-bold text-primary-foreground" aria-hidden="true">{numbers.get(annotation.id)}</span>
+              {when}
+            </button>
+          </span>
+        );
+      },
+    };
+  }, [all, selectedId]);
+}

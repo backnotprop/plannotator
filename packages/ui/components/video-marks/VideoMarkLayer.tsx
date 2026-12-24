@@ -1,6 +1,7 @@
 import type { InboxVideoMark } from '@plannotator/core/inbox-types';
-import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { bubbleAt, markOf, pathOf, type Point } from './geometry';
+import { useEffect, useRef, useState, type PointerEvent, type Ref, type RefObject } from 'react';
+import { COMMENT_CURSOR } from '../commentCursor';
+import { areaOf, bubbleAt, markOf, pathOf, type Point } from './geometry';
 
 /** A comment's mark, as the layer draws it while the film plays. */
 export interface MarkedMoment {
@@ -22,11 +23,6 @@ const DRAG_TOUCH_PX = 8;
 
 const HALO = 'drop-shadow(0 0 1px rgb(0 0 0 / 0.45))';
 
-/** The comment-add bubble, its hotspot on its tail. */
-const CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-2 -2 20 20"><path d="M8 0C3.58 0 0 3.58 0 8c0 1.94.69 3.72 1.84 5.1L.22 14.72A.75.75 0 0 0 .75 16H8c4.42 0 8-3.58 8-8s-3.58-8-8-8Z" fill="#fff" stroke="#111" stroke-width="1.1" stroke-linejoin="round"/><path d="M8 4.75v6.5M4.75 8h6.5" stroke="#111" stroke-width="1.5" stroke-linecap="round"/></svg>',
-)}") 2 21, crosshair`;
-
 const percent = (n: number) => `${n * 100}%`;
 
 function Line({ d, line }: { d?: string; line?: RefObject<SVGPathElement | null> }) {
@@ -37,7 +33,7 @@ function Line({ d, line }: { d?: string; line?: RefObject<SVGPathElement | null>
   );
 }
 
-function Bubble({ mark, initial, active, label, onSelect }: { mark: InboxVideoMark; initial: string; active: boolean; label?: string; onSelect?: () => void }) {
+function Bubble({ mark, initial, active, label, onSelect, at }: { at?: Ref<HTMLDivElement>; mark: InboxVideoMark; initial: string; active: boolean; label?: string; onSelect?: () => void }) {
   const { x, y } = bubbleAt(mark);
   const face = (
     <span className={`flex size-7 origin-bottom-left items-center justify-center rounded-full rounded-bl-none border-2 border-white bg-primary text-xs font-semibold leading-none text-primary-foreground shadow-md transition-transform duration-150 ease-out motion-reduce:transition-none ${active ? 'scale-[1.15]' : ''}`}>
@@ -45,7 +41,7 @@ function Bubble({ mark, initial, active, label, onSelect }: { mark: InboxVideoMa
     </span>
   );
   return (
-    <div className="absolute -translate-y-full" style={{ left: percent(x), top: percent(y) }} data-video-mark-bubble="">
+    <div ref={at} className="absolute -translate-y-full" style={{ left: percent(x), top: percent(y) }} data-video-mark-bubble="">
       {onSelect === undefined ? (
         <span className="pointer-events-none block">{face}</span>
       ) : (
@@ -101,6 +97,8 @@ export function VideoMarkLayer({
   initial,
   commenting,
   controlsHeight = 0,
+  area = false,
+  draftRef,
   onMark,
   onSelect,
 }: {
@@ -114,6 +112,10 @@ export function VideoMarkLayer({
   commenting: boolean;
   /** The player's own controls at the foot of the box: left to them while commenting. */
   controlsHeight?: number;
+  /** A drag marks an area instead of a freehand line. */
+  area?: boolean;
+  /** The bubble of the comment being written, for its box to stand beside. */
+  draftRef?: Ref<HTMLDivElement>;
   onMark: (mark: InboxVideoMark) => void;
   onSelect: (id: string) => void;
 }) {
@@ -138,7 +140,7 @@ export function VideoMarkLayer({
       {commenting && (
         <div
           className="pointer-events-auto absolute inset-x-0 top-0 touch-none select-none"
-          style={{ bottom: controlsHeight, cursor: CURSOR }}
+          style={{ bottom: controlsHeight, cursor: COMMENT_CURSOR }}
           data-video-mark-surface=""
           // The comment box keeps its focus: words half written are not left for a press on the frame.
           onMouseDown={(event) => event.preventDefault()}
@@ -161,14 +163,14 @@ export function VideoMarkLayer({
               current.moved = true;
               setDrawing(true);
             }
-            line.current?.setAttribute('d', pathOf(current.points.flat()));
+            line.current?.setAttribute('d', pathOf(area ? areaOf(current.from, to) : current.points.flat()));
           }}
           onPointerUp={(event) => {
             const current = pen.current;
             const rect = frameRef.current?.getBoundingClientRect();
             if (current?.id !== event.pointerId || !rect) return;
             drop();
-            onMark(markOf(current.from, current.moved ? current.points : undefined, rect));
+            onMark(area && current.moved ? { shape: 'path', points: areaOf(current.from, current.points.at(-1)!) } : markOf(current.from, current.moved ? current.points : undefined, rect));
           }}
           onPointerCancel={drop}
         />
@@ -189,7 +191,7 @@ export function VideoMarkLayer({
           {draft && !drawing && (
             <div className="absolute inset-0" data-video-mark-draft="">
               {draft.shape === 'path' && <Line d={pathOf(draft.points)} />}
-              <Bubble mark={draft} initial={initial} active />
+              <Bubble at={draftRef} mark={draft} initial={initial} active />
             </div>
           )}
           {drawing && <Line line={line} />}

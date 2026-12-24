@@ -30,6 +30,7 @@ import {
   type ZoomSize,
   type ZoomViewport,
 } from './imageZoom';
+import { COMMENT_CURSOR } from './commentCursor';
 import { modKey, modKeySpoken } from '../utils/platform';
 
 export type { FitAxis, NaturalBox } from './imageZoom';
@@ -857,9 +858,9 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     transformOrigin: '0 0',
     opacity,
     // Beside the image a click closes (zoom-out); on it, a click does nothing.
-    cursor: drawing ? 'crosshair' : onBackgroundTap && !overflowing ? 'default' : undefined,
+    cursor: drawing ? COMMENT_CURSOR : onBackgroundTap && !overflowing ? 'default' : undefined,
   });
-  const cursor = drawing ? 'crosshair' : panning ? 'grabbing' : overflowing ? 'grab' : onBackgroundTap ? 'zoom-out' : 'default';
+  const cursor = drawing ? COMMENT_CURSOR : panning ? 'grabbing' : overflowing ? 'grab' : onBackgroundTap ? 'zoom-out' : 'default';
   return (
     <div
       ref={stageRef}

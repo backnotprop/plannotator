@@ -19,6 +19,28 @@ export interface LightboxStageProps {
   wheelHint: WheelHintGate;
 }
 
+/** One of the ⋯ menu's rows, after the viewer's own: a press, or a link that downloads. */
+export interface LightboxAction {
+  label: string;
+  onSelect?: () => void;
+  href?: string;
+  download?: string;
+  attributes?: Record<`data-${string}`, string>;
+}
+
+/** A film in the viewer, played over its own timeline (media-viewer/FilmStage.tsx, loaded with the first one). */
+export interface LightboxFilm {
+  src: string;
+  /** Names this version of the film: its frames are kept under it. Absent: `src`. */
+  key?: string;
+  /** Its length and shape, when the host knows them before the film does. */
+  span?: number;
+  ratio?: number;
+  rate?: number;
+  onRate?: (rate: number) => void;
+  from?: () => Element | null;
+}
+
 /** One image of a document, for the lightbox's stepping (`images`). */
 export interface LightboxImage {
   src: string;
@@ -27,6 +49,16 @@ export interface LightboxImage {
   name?: string;
   /** Draws the zoom stage itself (two pictures to compare), with what the lightbox keeps of it. */
   stage?: (zoom: LightboxStageProps) => ReactNode;
+  /** It is a film: `src` is not drawn. */
+  film?: LightboxFilm;
+  /** The small one on the page it opens from and goes back into. */
+  from?: () => Element | null;
+  /** Its own size, when the host knows it: the small one stands in, sharp enough or not, until the large one is here. */
+  size?: ZoomSize;
+  /** Its rows in ⋯. */
+  actions?: readonly LightboxAction[];
+  /** The host's decision on it (Approve), always in sight. */
+  verdict?: ReactNode;
   /** This image's own control in the header. */
   tools?: ReactNode;
   /** The heading the image sits under ("Options"), for "2 of 4 · in “Options”" and the peek's rows. */
@@ -62,7 +94,7 @@ export function collectDocumentImages(container: ParentNode | null): LightboxIma
     if (!img.classList.contains('cursor-zoom-in') && !img.hasAttribute('data-zoomable')) continue;
     const src = img.getAttribute('src');
     if (!src || out.some((i) => i.src === src)) continue;
-    const image: LightboxImage = { src, alt: img.getAttribute('alt') ?? '', section };
+    const image: LightboxImage = { src, alt: img.getAttribute('alt') ?? '', section, from: () => (img.isConnected ? img : null) };
     // A markdown image says how it was written (InlineMarkdown's
     // `data-image-src`) and sits in a block: what region comments need.
     const written = img.getAttribute('data-image-src');

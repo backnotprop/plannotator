@@ -13,6 +13,10 @@ const PREVIEW_TALL = 150;
 /** The controls above the ruler: the preview floats over the film, clear of them. */
 const CONTROLS = 44;
 const BAR_MIN = 24;
+/** The line shows the whole film, however far the strip over it is zoomed. */
+const WHOLE: StripView = { zoom: 1, scroll: 0 };
+const NEAR_MS = 80;
+const SETTLE_MS = 260;
 const RULER = {
   label: 'absolute bottom-0 left-0 h-2 border-l border-foreground/25',
   tick: 'absolute bottom-0 left-0 h-1 border-l border-foreground/15',
@@ -25,8 +29,8 @@ export interface FilmStripHandle {
 }
 
 type Drag =
-  | { kind: 'scrub'; pointer: number; resume: boolean; from: number }
-  | { kind: 'stretch'; pointer: number; edge: 'start' | 'end' | 'new'; anchor: number }
+  | { kind: 'scrub'; pointer: number; resume: boolean; from: number; whole: boolean }
+  | { kind: 'stretch'; pointer: number; edge: 'start' | 'end' | 'new'; anchor: number; whole: boolean }
   | { kind: 'bar'; pointer: number; grab: number }
   | { kind: 'pinch'; resume: boolean };
 
@@ -35,7 +39,7 @@ type Drag =
  * or the zoom is written to the elements by `paint`, at most once a screen frame; React renders only when the comments,
  * the film or the draft change.
  */
-export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments, onComment, draft, onStretch, onScrub, touch, onZoomRange, onShown, handle }: {
+export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments, onComment, draft, onStretch, onScrub, touch, onZoomRange, onShown, handle, line = false, open = false }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   src: string;
   frameKey: string;
@@ -52,7 +56,13 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   /** Whether there is a strip at all: a film with no length has none. */
   onShown: (shown: boolean) => void;
   handle: Ref<FilmStripHandle>;
+  /** At rest a thin line with a knob, the whole film long; the strip stands over it while the line is in use, or `open`. */
+  line?: boolean;
+  open?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const knob = useRef<HTMLSpanElement>(null);
+  const run = useRef<HTMLSpanElement>(null);
   const { ruler: rulerHeight, strip: tall, foot } = stripSize(touch);
   /** Frames can't be read: a slim bar; its length is not known even with the film open: nothing. */
   const [bare, setBare] = useState<'slim' | 'none' | null>(null);
@@ -105,9 +115,21 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       el.style.visibility = x < -1 || x > w + 1 ? 'hidden' : '';
     };
     place(playhead.current, xOf(at, v, length, w));
+    if (line) {
+      if (knob.current) knob.current.style.transform = `translateX(${xOf(at, WHOLE, length, w)}px)`;
+      if (run.current) run.current.style.transform = `scaleX(${clamp(at / length, 0, 1)})`;
+    }
     if (dirty.current) {
       dirty.current = false;
       if (canvas.current) paintFrames(canvas.current, frames.current, v, length, w, tall, shape);
+      if (line) {
+        for (const one of list) {
+          const dot = markers.current.get(`${one.id}:dot`);
+          if (dot) dot.style.transform = `translateX(${xOf(one.time, WHOLE, length, w)}px)`;
+          const part = markers.current.get(`${one.id}:part`);
+          if (part) stretchTo(part, one.time, one.end ?? one.time, WHOLE, length, w);
+        }
+      }
       const seen = list.filter((one) => {
         const x = xOf(one.time, v, length, w);
         const shown = x >= -1 && x <= w + 1;
@@ -405,7 +427,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
 
   const fingers = useRef(new Map<number, number>());
   const xAt = (event: PointerEvent) => event.clientX - root.current!.getBoundingClientRect().left;
-  const timeOf = (event: PointerEvent) => timeAt(xAt(event), view.current, now.current.span!, width.current);
+  const timeOf = (event: PointerEvent, whole = false) => timeAt(xAt(event), whole ? WHOLE : view.current, now.current.span!, width.current);
   const capture = (event: PointerEvent) => {
     try {
       (event.currentTarget as Element).setPointerCapture(event.pointerId);
@@ -422,10 +444,10 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     const { span: length } = now.current;
     if (!length || !active || active.kind === 'pinch' || active.kind === 'bar') return;
     const w = width.current;
-    const over = x < 16 ? x - 16 : x > w - 16 ? x - (w - 16) : 0;
+    const over = active.whole ? 0 : x < 16 ? x - 16 : x > w - 16 ? x - (w - 16) : 0;
     const was = view.current.scroll;
     if (over !== 0 && view.current.zoom > 1) look(clampView({ zoom: view.current.zoom, scroll: was + clamp(over, -24, 24) * 0.6 }, length, w));
-    const time = timeAt(clamp(x, 0, w), view.current, length, w);
+    const time = timeAt(clamp(x, 0, w), active.whole ? WHOLE : view.current, length, w);
     if (active.kind === 'stretch') {
       const back = active.edge === 'start' || (active.edge === 'new' && time < active.anchor);
       live.current = back ? { start: Math.min(time, active.anchor), end: active.anchor } : { start: active.anchor, end: Math.max(time, active.anchor) };
@@ -435,7 +457,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     if (view.current.scroll !== was) edgeFrame.current = requestAnimationFrame(() => dragTo(x));
   };
 
-  const down = (event: PointerEvent<HTMLElement>, edge?: 'start' | 'end') => {
+  const down = (event: PointerEvent<HTMLElement>, edge?: 'start' | 'end', whole = false) => {
     const film = videoRef.current;
     if (!film || !now.current.span || event.button !== 0) return;
     capture(event);
@@ -456,22 +478,22 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
     const writing = now.current.draft;
     if (edge && writing) {
       const end = writing.end ?? writing.start;
-      drag.current = { kind: 'stretch', pointer: event.pointerId, edge, anchor: edge === 'start' ? end : writing.start };
+      drag.current = { kind: 'stretch', pointer: event.pointerId, edge, anchor: edge === 'start' ? end : writing.start, whole };
       live.current = { start: writing.start, end };
       return;
     }
-    const time = timeOf(event);
+    const time = timeOf(event, whole);
     if (event.shiftKey && now.current.onStretch) {
-      drag.current = { kind: 'stretch', pointer: event.pointerId, edge: 'new', anchor: time };
+      drag.current = { kind: 'stretch', pointer: event.pointerId, edge: 'new', anchor: time, whole };
       live.current = { start: time, end: time };
     } else {
-      drag.current = { kind: 'scrub', pointer: event.pointerId, resume, from: filmTime(film) };
+      drag.current = { kind: 'scrub', pointer: event.pointerId, resume, from: filmTime(film), whole };
       onScrub?.();
     }
     go(time);
   };
 
-  const move = (event: PointerEvent<HTMLElement>) => {
+  const move = (event: PointerEvent<HTMLElement>, whole = false) => {
     const length = now.current.span;
     if (!length) return;
     const x = xAt(event);
@@ -487,7 +509,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       return;
     }
     if (!active) {
-      if (event.pointerType === 'mouse' || event.pointerType === 'pen') hover(timeOf(event));
+      if (event.pointerType === 'mouse' || event.pointerType === 'pen') hover(timeOf(event, whole));
       return;
     }
     if (active.kind === 'pinch' || active.kind === 'bar' || active.pointer !== event.pointerId) return;
@@ -545,12 +567,19 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   previewWidth.current = Math.max(previewSize.width, quoted ? PREVIEW : 0);
 
   const gripHeight = Math.max(height, 20);
-  return (
+  const near = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(near.current), []);
+  const reach = (on: boolean, after: number) => {
+    clearTimeout(near.current);
+    near.current = setTimeout(() => box.current?.toggleAttribute('data-near', on), after);
+  };
+  const frameStrip = (
     <div ref={root} className={`relative w-full select-none ${shows ? SHORT_HIDES : 'hidden'}`} style={{ height: rulerHeight + height + foot }} data-film-strip={!shows ? 'none' : [bare, touch ? 'touch' : ''].filter(Boolean).join('-')}>
       <div
-        ref={strip}
+        ref={line ? undefined : strip}
         role="slider"
-        tabIndex={0}
+        tabIndex={line ? -1 : 0}
+        aria-hidden={line || undefined}
         aria-label={`Timeline of ${name}`}
         aria-valuemin={0}
         aria-valuemax={span ?? 0}
@@ -663,7 +692,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
         <div
           ref={preview}
           className="pointer-events-none absolute left-0 z-30 overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-xl ring-1 ring-foreground/10"
-          style={{ bottom: '100%', marginBottom: CONTROLS, width: previewWidth.current, opacity: 0 }}
+          style={{ bottom: '100%', marginBottom: line ? 12 : CONTROLS, width: previewWidth.current, opacity: 0 }}
           aria-hidden="true"
           data-film-preview=""
         >
@@ -674,6 +703,65 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
           </span>
         </div>
       )}
+    </div>
+  );
+  if (!line) return frameStrip;
+  return (
+    <div
+      ref={box}
+      className="group/line relative h-9 w-full select-none"
+      onPointerEnter={(event) => reach(true, event.pointerType === 'touch' ? 0 : NEAR_MS)}
+      onPointerLeave={() => reach(false, SETTLE_MS)}
+      data-film-line=""
+      data-open={open ? '' : undefined}
+    >
+      <div
+        className="invisible absolute -inset-x-2.5 bottom-full origin-bottom translate-y-1.5 scale-y-90 rounded-xl bg-(--film-bar) px-2.5 pt-1 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-y-0 motion-reduce:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:visible group-has-[[data-film-rail]:focus-visible]/line:translate-y-0 group-has-[[data-film-rail]:focus-visible]/line:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:opacity-100 group-data-near/line:visible group-data-near/line:translate-y-0 group-data-near/line:scale-y-100 group-data-near/line:opacity-100 group-data-near/line:duration-200 group-data-open/line:visible group-data-open/line:translate-y-0 group-data-open/line:scale-y-100 group-data-open/line:opacity-100"
+        data-film-grown=""
+      >
+        {frameStrip}
+      </div>
+      <div
+        ref={strip}
+        role="slider"
+        tabIndex={0}
+        aria-label={`Timeline of ${name}`}
+        aria-valuemin={0}
+        aria-valuemax={span ?? 0}
+        aria-valuenow={0}
+        aria-disabled={span === null || undefined}
+        className="absolute inset-0 cursor-pointer touch-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        onPointerDown={(event) => down(event, undefined, true)}
+        onPointerMove={(event) => move(event, true)}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onPointerLeave={() => hover(null)}
+        data-film-rail=""
+      >
+        <span className="pointer-events-none absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 overflow-hidden rounded-full bg-white/25">
+          <span ref={run} className="absolute inset-0 origin-left rounded-full bg-white" style={{ transform: 'scaleX(0)' }} />
+          {sorted.map((one) => one.end ? <span key={one.id} ref={attach(`${one.id}:part`)} className="absolute inset-y-0 left-0 bg-primary" /> : null)}
+        </span>
+        <span ref={knob} className="pointer-events-none absolute left-0 top-1/2 size-0" style={{ visibility: span === null ? 'hidden' : undefined }}>
+          <span className="absolute -left-1.5 -top-1.5 size-3 rounded-full bg-white shadow-[0_0_0_0.5px_rgb(0_0_0/0.4),0_1px_3px_rgb(0_0_0/0.5)]" />
+        </span>
+      </div>
+      {span !== null && sorted.map((one) => (
+        <button
+          key={one.id}
+          ref={attach(`${one.id}:dot`)}
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          className={`absolute left-0 top-1/2 size-0 outline-none before:absolute ${touch ? 'before:-inset-4' : 'before:-inset-2'}`}
+          onClick={() => onComment?.(one.id)}
+          onPointerEnter={(event) => { if (event.pointerType !== 'touch') hover(one.time, one.id); }}
+          onPointerLeave={() => hover(null)}
+          data-film-dot={one.id}
+        >
+          <span className={`absolute rounded-full bg-primary shadow-[0_0_0_2px_rgb(20_20_22)] ${one.active ? '-left-[6px] -top-[6px] size-3 outline-2 outline-white' : '-left-1 -top-1 size-2'}`} />
+        </button>
+      ))}
     </div>
   );
 }
