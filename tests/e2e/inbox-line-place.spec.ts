@@ -43,36 +43,72 @@ const line = (page: Page) => page.locator('[data-connect-line]');
 const row = (page: Page, id: string) => page.locator(`.ib-lbody [data-thread-id="${id}"]`);
 const topOf = async (page: Page, id: string) => (await row(page, id).boundingBox())!.y;
 
+/** The news is due and waiting: the window has read the agents twice, and its rows are where they were. */
+async function openWithNews(page: Page, target: string) {
+  const seen = { reads: 0, said: 0 };
+  await page.route('**/api/inbox/agents', async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), notes_auto: seen.said ? [] : [{ agent: 'claude-code', path: '~/.claude/rules/plannotator-inbox.md' }] } });
+    seen.reads++;
+  });
+  await page.route('**/api/inbox/agents/seen', async (route) => {
+    seen.said++;
+    await route.fulfill({ response: await page.request.get(new URL('/api/inbox/agents', url).href) });
+  });
+  await page.goto(url);
+  await expect(row(page, target)).toBeVisible();
+  const top = await topOf(page, target);
+  await expect.poll(() => seen.reads, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+  await page.waitForTimeout(500);
+  expect([await topOf(page, target), await line(page).count(), seen.said]).toEqual([top, 0, 0]);
+  return seen;
+}
+
+test('a hidden tab gets the waiting line before it is shown again: coming back moves nothing', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  const target = ids[2]!;
+  const seen = await openWithNews(page, target);
+  // A hidden tab gets no frames, so the line and the rows' new places must be there in the same task that hides it.
+  const hidden = await page.evaluate(async (id) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    let frames = 0;
+    requestAnimationFrame(() => frames++);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+    return { frames, line: document.querySelector('[data-connect-line]') !== null, top: document.querySelector(`.ib-lbody [data-thread-id="${id}"]`)!.getBoundingClientRect().y };
+  }, target);
+  expect(hidden).toMatchObject({ frames: 0, line: true });
+  expect(seen.said).toBe(0);
+  const tops = await page.evaluate(async (id) => {
+    delete (document as { hidden?: boolean }).hidden;
+    delete (document as { visibilityState?: string }).visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+    const tops = new Set<number>();
+    for (let i = 0; i < 40; i++) {
+      tops.add(document.querySelector(`.ib-lbody [data-thread-id="${id}"]`)!.getBoundingClientRect().y);
+      await new Promise(requestAnimationFrame);
+    }
+    return [...tops];
+  }, target);
+  expect(tops).toEqual([hidden.top]);
+  await expect.poll(() => seen.said).toBe(1);
+  await context.close();
+});
+
 for (const phone of [false, true]) {
   test(`news learned after the rows moves none of them, ${phone ? 'phone' : 'computer'}`, async ({ browser, browserName }) => {
     const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 }, hasTouch: phone, isMobile: phone && browserName === 'chromium', colorScheme: 'dark' });
     const page = await context.newPage();
-    let reads = 0;
-    let said = 0;
-    await page.route('**/api/inbox/agents', async (route) => {
-      const answer = await route.fetch();
-      await route.fulfill({ response: answer, json: { ...(await answer.json()), notes_auto: said ? [] : [{ agent: 'claude-code', path: '~/.claude/rules/plannotator-inbox.md' }] } });
-      reads++;
-    });
-    await page.route('**/api/inbox/agents/seen', async (route) => {
-      said++;
-      const answer = await page.request.get(new URL('/api/inbox/agents', url).href);
-      await route.fulfill({ response: answer });
-    });
     const target = ids[2]!;
-    await page.goto(url);
-    await expect(row(page, target)).toBeVisible();
-    const top = await topOf(page, target);
-    await expect.poll(() => reads, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
-    await page.waitForTimeout(500);
-    expect([await topOf(page, target), await line(page).count(), said]).toEqual([top, 0, 0]);
-
+    const seen = await openWithNews(page, target);
     await row(page, target)[phone ? 'tap' : 'click']();
     await expect(page.locator(`section.ib-pane[data-thread-id="${target}"]`)).toBeVisible();
     if (phone) {
       // Behind the thread nobody sees it: there, and not said.
       await expect(line(page)).toHaveCount(1);
-      expect(said).toBe(0);
+      expect(seen.said).toBe(0);
       await page.goBack();
     } else {
       await page.goBack();
@@ -84,7 +120,7 @@ for (const phone of [false, true]) {
     }
     await expect(line(page)).toBeVisible();
     await expect(line(page)).toContainText("Added the Inbox note to Claude Code's instructions");
-    await expect.poll(() => said).toBe(1);
+    await expect.poll(() => seen.said).toBe(1);
     await context.close();
   });
 }
