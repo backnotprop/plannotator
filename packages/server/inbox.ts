@@ -786,6 +786,9 @@ const USAGE_PREPARE_MS = 60_000;
 const INBOX_RESTART_WATCH_MS = 5_000;
 /** What moves the live sessions within this of the last `event: deliveries` shares the next one. */
 const INBOX_DELIVERIES_GATHER_MS = 100;
+/** Lines no window reads its list for (App.tsx `onRecord`). */
+const LINES_NO_LIST: ReadonlySet<string> = new Set(["steps", "card", "initiative", "thread_pull"]);
+const NOTHING_DELIVERED = { labels: false, sessions: false, agents: false, moved: { runs: [], steps: {} } };
 /** How often the live sessions' delivery signature is compared while a window listens (`event: deliveries`). */
 const INBOX_DELIVERY_WATCH_MS = 1_000;
 /**
@@ -6122,20 +6125,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           askList(firstList, url.searchParams.get("list_agents") === "1", 0);
           windowLists.set(windowId!, askList);
         }
-        const sendDeliveriesFrame = (data: { labels?: boolean; sessions?: boolean; agents?: boolean }, watched: string | null = null) => {
+        const sendDeliveriesFrame = (data: { labels?: boolean; sessions?: boolean; agents?: boolean }, watched: string | null, lines: boolean) => {
           const text = JSON.stringify(data);
-          const list = listStream?.frame(watched, !!data.labels || !!data.sessions || (!!data.agents && drawsAgents)) ?? null;
+          const list = listStream?.frame(watched, lines || !!data.labels || !!data.sessions || (!!data.agents && drawsAgents)) ?? null;
           send(`event: deliveries\ndata: ${list ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${list}}` : text}\n\n`);
         };
         // `moved=1`, a linked machine that asks: which threads' runs and steps moved here, for its windows that show them.
         const hearsFar = url.searchParams.get("machines") === "1";
         const hearsMoved = url.searchParams.get("moved") === "1";
         const hearsOwn = !!windowId || url.searchParams.get("deliveries") === "1";
-        const sendDeliveries = ({ all, own, far }: { all: Deliveries; own: Deliveries | null; far: Deliveries | null }, watched: string | null) => {
-          const change = !hearsFar ? own : hearsOwn ? all : far;
+        const sendDeliveries = ({ all, own, far, lines }: { all: Deliveries | null; own: Deliveries | null; far: Deliveries | null; lines: boolean }, watched: string | null) => {
+          const change = (!hearsFar ? own : hearsOwn ? all : far) ?? (lines && listStream ? NOTHING_DELIVERED : null);
           if (!change) return;
           const { labels, sessions, agents, moved } = change;
-          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream || hearsMoved ? moved : {}) }, watched);
+          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream || hearsMoved ? moved : {}) }, watched, lines);
         };
         if (hearsOwn || hearsFar) deliveryListeners.add(sendDeliveries);
         // Linked machines (`machines=1`, the window only; the door refuses it to a machine): their records, states and
@@ -7364,11 +7367,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `carried`: what a window that holds a list by frames applies in place (`list=`): each thread whose run line moved,
   // and the presence of the steps it reads.
   // `own`: this Inbox's alone, which is all a linked computer hears from here. `far`: the linked computers' (`moved` null:
-  // one did not say). `all`: both.
+  // one did not say). `all`: both, null when neither moved. `lines`: store lines were written, which the windows read their list for.
   interface Deliveries { labels: boolean; sessions: boolean; agents: boolean; moved: InboxMoved | null }
-  const deliveryListeners = new Set<(change: { all: Deliveries; own: Deliveries | null; far: Deliveries | null }, watched: string | null) => void>();
+  const deliveryListeners = new Set<(change: { all: Deliveries | null; own: Deliveries | null; far: Deliveries | null; lines: boolean }, watched: string | null) => void>();
   let lastLaunchLines = new Set<string>();
-  let deliveriesOwed: { own: Deliveries | null; far: Deliveries | null; watched: string | null } | null = null;
+  let deliveriesOwed: { own: Deliveries | null; far: Deliveries | null; lines: boolean; watched: string | null } | null = null;
   let deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
   let deliveriesSentAt = -Infinity;
   /**
@@ -7382,11 +7385,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const tellDeliveries = (labels: boolean, sessions: boolean, agents: boolean, watched: string | null = null, far: { moved: InboxMoved | null } | null = null) => {
     if (deliveryListeners.size === 0) return;
     const now: Deliveries = { labels, sessions, agents, moved: far ? far.moved : { runs: [], steps: {} } };
-    deliveriesOwed = {
+    oweDeliveries({
+      lines: deliveriesOwed?.lines === true,
       own: far ? (deliveriesOwed?.own ?? null) : bothDeliveries(deliveriesOwed?.own ?? null, now),
       far: far ? bothDeliveries(deliveriesOwed?.far ?? null, now) : (deliveriesOwed?.far ?? null),
       watched: deliveriesOwed && deliveriesOwed.watched === null ? null : watched,
-    };
+    });
+  };
+  /** Every record goes out on its own at once; the list it changed follows, once for the lines written together. */
+  const unsubscribeListLines = store.subscribe((line) => {
+    if (!listFrames.asked() || LINES_NO_LIST.has(line.kind)) return;
+    oweDeliveries({ own: deliveriesOwed?.own ?? null, far: deliveriesOwed?.far ?? null, lines: true, watched: null });
+  });
+  const oweDeliveries = (owed: NonNullable<typeof deliveriesOwed>) => {
+    deliveriesOwed = owed;
     deliveriesTimer ??= setTimeout(() => syncSection("timer:delivery:listeners", () => {
       const moved = deliveriesOwed!;
       deliveriesTimer = null;
@@ -7397,10 +7409,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const runs = [...new Set(lines.flatMap(({ thread_id, line }) => (lastLaunchLines.has(line) ? [] : [thread_id])))];
       lastLaunchLines = new Set(lines.map(({ line }) => line));
       const here: Deliveries = { labels: false, sessions: false, agents: false, ...moved.own, moved: { runs, steps: stepsRoute.presenceMoved() } };
-      const all = moved.far ? bothDeliveries(here, moved.far) : here;
       // A linked computer's move can change this Inbox's own threads (an agent there works in one): then it is told of that.
       const own = moved.own || here.moved!.runs.length > 0 || Object.keys(here.moved!.steps).length > 0 ? here : null;
-      for (const listener of deliveryListeners) listener({ all, own, far: moved.far }, moved.watched);
+      const all = moved.far ? bothDeliveries(here, moved.far) : own;
+      for (const listener of deliveryListeners) listener({ all, own, far: moved.far, lines: moved.lines }, moved.watched);
     }), Math.max(0, deliveriesSentAt + INBOX_DELIVERIES_GATHER_MS - performance.now()));
   };
   let lastDeliverySignature = "";
@@ -13756,6 +13768,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     clearInterval(autoSendWatch);
     unsubscribeWaits();
     unsubscribeFarTags();
+    unsubscribeListLines();
     scheduled.stop();
     later.stop();
     superThreads?.stop();

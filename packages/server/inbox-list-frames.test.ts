@@ -196,6 +196,24 @@ test("with a list as long as a real one, a message between two turns costs no re
   expect(w.tooBig()).toBe(0);
 }, 60_000);
 
+test("a message brings the list on the stream, small in a list as long as a real one; a linked computer and an older window hear nothing more", async () => {
+  const w = await waiting(1_100);
+  const others = await Promise.all([w.listen("deliveries=1&moved=1"), w.listen(WINDOW)]);
+  await Bun.sleep(1_500);
+  for (const heard of others) heard.length = 0;
+  let model = w.start;
+  for (const session of ["ses-a", "ses-b", "ses-a"]) {
+    const frame = await w.next(() => w.send(session));
+    expect(frame.delta?.order_moved?.put.length).toBeLessThan(3);
+    expect(JSON.stringify(frame).length).toBeLessThan(16_000);
+    model = w.reader.take(frame) as Model;
+    await w.same(model);
+  }
+  expect(w.reads()).toBe(w.before);
+  expect(w.tooBig()).toBe(0);
+  expect(others).toEqual([[], []]);
+}, 60_000);
+
 test("a missed frame is noticed by the next one: one read, and the frames after it fit again", async () => {
   const w = await waiting();
   await w.next(() => w.turn("ses-a", false));

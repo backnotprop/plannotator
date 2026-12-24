@@ -49,6 +49,8 @@ export function createInboxListFrames(state: () => string, cursor: () => number)
     if (kind.gave?.state !== now) kind.gave = { state: now, version };
   };
   return {
+    /** Some window's stream carries its list. */
+    asked: () => kinds.size > 0,
     /** Called as a read is about to build this list; the returned call says the first version it is given out as. */
     built(key: string): (version: string | undefined, moving: boolean) => void {
       const kind = kinds.get(key);

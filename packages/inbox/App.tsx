@@ -309,7 +309,7 @@ import { emitFloaterEvent } from './floaters/model';
 import { setSessionLabels } from './sessionLabels';
 import { setSessionTitles } from './sessionTitles';
 import { setReviewSkillsDiagrams } from './skills';
-import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, RECORD_QUIET_MS, RECORD_GATHER_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
+import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, RECORD_QUIET_MS, RECORD_GATHER_MS, RECORD_LIST_WAIT_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
 import { guideRoute, layerClosed, pictureRoute, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
 import { useCombinedHead } from './app/useCombinedHead';
@@ -1373,6 +1373,7 @@ function Inbox() {
         away = false;
         void refreshList(false).then((next) => {
           if (next !== null) {
+            for (const look of streamWaits.splice(0)) look();
             if (missed) settleMissed(next);
             return void (pins && shownReads.afterDeletion(next));
           }
@@ -1386,12 +1387,44 @@ function Inbox() {
     const takeFrameList = (frame: InboxListFrame, out: Promise<unknown> | null, read: () => void, shown?: (list: ListModel) => void): void => {
       if (cancelled) return;
       const list = inboxApi.takeList(frame);
-      if (list === 'held') return void (latestRef.current && shown?.(latestRef.current));
-      if (list) return void refreshList(false, false, { given: list }).then((next) => next && shown?.(next));
+      if (list === 'held') {
+        listCame(frame.asked);
+        return void (latestRef.current && shown?.(latestRef.current));
+      }
+      if (list) return void refreshList(false, false, { given: list }).then((next) => {
+        listCame(frame.asked);
+        if (next) shown?.(next);
+      });
       // It may be the very list a read is bringing: looked at once more as that one lands.
       const again = () => takeFrameList(frame, null, read, shown);
       if (out) return void out.then(again, again);
       read();
+    };
+    /** The list the stream carried last: the one shown, and the next records' comes the same way. */
+    let streamed: string | null = null;
+    let streamWaits: (() => void)[] = [];
+    /** The list that has the records up to `seq`, from the stream; null: it does not carry this window's. One that does not come is read. */
+    const listOnStream = (seq: number): Promise<ListModel | null> | null => {
+      if (streamed !== shownList() || !(seq > 0 && seq < Infinity)) return null;
+      return new Promise((resolve) => {
+        const here = () => (listCursor.current?.cursor ?? -1) >= seq;
+        const look = () => {
+          if (!here()) return void streamWaits.push(look);
+          clearTimeout(late);
+          resolve(latestRef.current);
+        };
+        const late = setTimeout(() => {
+          streamWaits = streamWaits.filter((one) => one !== look);
+          if (here()) return resolve(latestRef.current);
+          streamed = null;
+          resolve(cancelled ? null : refreshList(false));
+        }, RECORD_LIST_WAIT_MS);
+        look();
+      });
+    };
+    const listCame = (asked: string) => {
+      streamed = asked;
+      for (const look of streamWaits.splice(0)) look();
     };
     let outboxOwed = true;
     let snoozesTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1435,11 +1468,12 @@ function Inbox() {
         const records = batch;
         batch = newRecordBatch();
         const listed = !eventListTimer && batchSeq > 0 && (listCursor.current?.cursor ?? -1) >= batchSeq ? latestRef.current : null;
+        const seq = eventListTimer ? 0 : batchSeq;
         batchSeq = 0;
         // This read starts after every event that asked for one meanwhile: it is theirs too.
         if (eventListTimer) clearTimeout(eventListTimer);
         eventListTimer = null; recordCauses.due(); eventCauses.due();
-        const listRead = listed ? Promise.resolve(listed) : refreshList(false);
+        const listRead = listed ? Promise.resolve(listed) : (listOnStream(seq) ?? refreshList(false));
         void listRead.then((next) => next && flushNotifications(next));
         if (decisionsTouched(records)) void refreshDecisions();
         // Each thread on screen reads what these records owe it (panes/shownReads.ts).

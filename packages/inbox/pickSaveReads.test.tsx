@@ -89,7 +89,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 16;
+const TESTS = 17;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -555,4 +555,33 @@ test.skipIf(!hasDom)('the report that the agents are drawn never reached the Inb
   frame('deliveries', { agents: true, runs: [], steps: {} });
   await until(() => count('/api/inbox/threads') === 1, 'the read');
   await until(() => answered.includes('POST /api/inbox/window'), 'the report');
+});
+
+test.skipIf(!hasDom)("a record whose list comes on the stream reads no list; one whose list never comes reads it once", async () => {
+  await open();
+  await wait(500);
+  const named = JSON.parse(lastList) as { list_version: string; cursor: number };
+  frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), list_version: named.list_version } });
+  await wait(300);
+  reads = [];
+  const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
+  const heard = (at: number) => frame('record', { seq: at, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
+  const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
+  const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
+  heard(cursor + 1_000);
+  await wait(100);
+  frame('deliveries', {
+    runs: [], steps: {},
+    list: {
+      asked: listQuery(false), serverSession, order_at, cursor: cursor + 1_000,
+      list_version: named.list_version.replace(/\d+$/, (n) => String(Number(n) + 1_000)),
+      delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] },
+    },
+  });
+  await wait(700);
+  expect(count('/api/inbox/threads')).toBe(0);
+  heard(cursor + 2_000);
+  await until(() => count('/api/inbox/threads') === 1, 'the read for a list that never came');
+  await wait(700);
+  expect(count('/api/inbox/threads')).toBe(1);
 });
