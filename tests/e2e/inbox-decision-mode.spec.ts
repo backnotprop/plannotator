@@ -291,6 +291,7 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
     await expect(box).toHaveAttribute('aria-label', /, image 2 of 2$/);
     await expect.poll(() => onTop(page, '[data-image-lightbox]')).toBe(true);
     await shot(page, tag, '04a-picture-in-the-lightbox');
+    await box.locator('[data-lightbox-more] > button').click();
     await box.locator('[data-lightbox-open-viewer]').click();
   }
   const viewer = page.locator('[data-attachment-pane].ib-full');

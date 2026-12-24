@@ -179,6 +179,7 @@ async function throughLightbox(page: Page, name?: RegExp): Promise<void> {
   if (page.viewportSize()!.width < 500) return;
   const box = page.locator('[data-image-lightbox]');
   if (name) await expect(box).toHaveAttribute('aria-label', name);
+  await box.locator('[data-lightbox-more] > button').click();
   await box.locator('[data-lightbox-open-viewer]').click();
   await expect(box).toHaveCount(0);
 }

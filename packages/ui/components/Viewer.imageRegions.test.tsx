@@ -21,6 +21,7 @@ import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../types';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { resetCommentDrafts } from '../utils/commentDraftStore';
 
 const hasDom = typeof document !== 'undefined';
 const viewerModule = hasDom ? await import('./Viewer') : null;
@@ -49,6 +50,7 @@ afterEach(async () => {
   root = null;
   host?.remove();
   host = null;
+  resetCommentDrafts();
   if (hasDom) document.body.replaceChildren();
 });
 
@@ -259,7 +261,7 @@ test.skipIf(!hasDom)('the count opens the drawer; a card zooms to its box; delet
   // Picking the card zooms to the box (it fills half the stage's tighter axis) and rings it.
   await act(async () => card.click());
   const m = /scale\(([\d.]+)\)/.exec(img.style.transform)!;
-  expect(Number(m[1])).toBeCloseTo(Math.min(500 / 100, 300 / 50), 5);
+  expect(Number(m[1])).toBeCloseTo(Math.min(500 / 100, 244 / 50), 5);
   expect(viewer.querySelector('[data-region-box="r1"]')!.hasAttribute('data-region-selected')).toBe(true);
 
   // Escape from inside the drawer closes it, focus back on the count.
@@ -295,8 +297,8 @@ test.skipIf(!hasDom)('after a reload the saved box is drawn again; it is anchore
   expect(last.unanchored).not.toContain('r1');
   await openViewer();
   const box = document.querySelector<HTMLElement>('[data-region-box="r1"]')!;
-  // At Fit (50%, image at y = 50): left 100, top 150, 200 × 100 on screen.
-  expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['100px', '150px', '200px', '100px']);
+  // At Fit (44%, the image at x = 60, y = 24 of the space under the top row): 176 × 88 on screen.
+  expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['148px', '112px', '176px', '88px']);
 
   await act(async () => root?.unmount());
   root = null;
@@ -364,9 +366,10 @@ test.skipIf(!hasDom)('a comment made in the viewer opens it again from its card 
   expect(viewer).not.toBeNull();
   const { img } = await loadImage();
   await settle();
-  // Zoomed to the box (400 × 200 image pixels fill half the stage: 500/400 = 1.25), its card selected.
+  // Zoomed to the box (it fills half the stage's tighter axis), its card selected.
   const scale = Number(/scale\(([\d.]+)\)/.exec(img.style.transform)![1]);
-  expect(scale).toBeCloseTo(Math.min(500 / 400, 300 / 200), 5);
+  const { w, h } = state.annotations.find((a) => a.id === id)!.imageRegion!.box;
+  expect(scale).toBeCloseTo(Math.min(500 / w, 244 / h), 5);
   expect(viewer.querySelector(`[data-region-box="${id}"]`)!.hasAttribute('data-region-selected')).toBe(true);
   expect(viewer.querySelector(`[data-region-drawer] [data-annotation-id="${id}"]`)).not.toBeNull();
 });

@@ -197,11 +197,13 @@ test('Escape and the browser’s Back agree with ×: the thread as it was; an im
   await expect(lightbox).toHaveCount(0);
   await expectThreadAsItWas();
   await inline.click();
+  await p.locator('[data-lightbox-more] > button').click();
   await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await bar().locator('[data-full-view-close]').click();
   await expectThreadAsItWas();
   await inline.click();
+  await p.locator('[data-lightbox-more] > button').click();
   await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await p.keyboard.press('Escape');

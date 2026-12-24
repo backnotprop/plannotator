@@ -643,6 +643,7 @@ test("a question's picture opens over that question's options: on a computer the
       await page.keyboard.press('ArrowLeft');
       await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
       await expect(file).toHaveCount(0);
+      await viewer(page).locator('[data-lightbox-more] > button').click();
       await viewer(page).locator('[data-lightbox-open-viewer]').click();
     }
     await expect(file).toHaveClass(/ib-full/);
@@ -759,6 +760,7 @@ test('a passed-up card draws its message whole, as in its thread: its pictures w
       if (page !== w.phone) {
         // A computer: the lightbox over the message's three pictures, then the viewer one step away.
         await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'The card in the first message, image 2 of 3');
+        await page.locator('[data-lightbox-more] > button').click();
         await page.locator('[data-lightbox-open-viewer]').click();
       }
       await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
@@ -895,6 +897,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
         await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'A · Compact, image 1 of 2');
         await page.waitForTimeout(800);
         await still('9-lightbox');
+        await page.locator('[data-lightbox-more] > button').click();
         await page.locator('[data-lightbox-open-viewer]').click();
       }
       const box = page.locator('[data-attachment-pane].ib-full');

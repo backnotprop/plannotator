@@ -72,7 +72,7 @@ export const RegionThumb: React.FC<{
     >
       {pin && (
         <span
-          className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-annotation-comment ring-2 ring-background"
+          className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-background"
           style={{ left: (region.box.x - box.x + 0.5) * s, top: (region.box.y - box.y + 0.5) * s }}
         />
       )}
@@ -81,10 +81,10 @@ export const RegionThumb: React.FC<{
 };
 
 /** The number badge of a region (the same number the box on the image carries). */
-export const RegionNumber: React.FC<{ n: number; selected?: boolean; className?: string }> = ({ n, selected = false, className = '' }) => (
+export const RegionNumber: React.FC<{ n: number; className?: string }> = ({ n, className = '' }) => (
   <span
     aria-hidden="true"
-    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9.5px] font-bold tabular-nums text-white ${selected ? 'bg-primary' : 'bg-annotation-comment'} ${className}`}
+    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9.5px] font-bold tabular-nums bg-primary text-primary-foreground ${className}`}
   >
     {n}
   </span>
@@ -287,7 +287,7 @@ export const ImageCommentTools: React.FC<{
           data-region-count=""
           aria-expanded={drawerOpen}
           aria-controls={drawerId}
-          aria-label={`${count} ${count === 1 ? 'comment' : 'comments'} `}
+          aria-label={`${count} ${count === 1 ? 'comment' : 'comments'}`}
           onClick={onToggleDrawer}
           className={`${round(drawerOpen)} px-3.5`}
         >

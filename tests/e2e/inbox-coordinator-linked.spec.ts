@@ -1338,6 +1338,7 @@ for (const phone of [false, true]) {
       if (!phone) {
         await expect(view.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'Result');
         await expect(review).toHaveCount(0);
+        await view.locator('[data-lightbox-more] > button').click();
         await view.locator('[data-lightbox-open-viewer]').click();
       }
       await expect(view.locator('[data-attachment-pane].ib-full')).toBeVisible();

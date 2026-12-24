@@ -140,7 +140,7 @@ async function expectSeeOnly(added: Annotation[], before: number): Promise<void>
   expect(viewer.querySelector('[data-region-box="r2"]')).not.toBeNull();
 
   const count = viewer.querySelector<HTMLButtonElement>('[data-region-count]')!;
-  expect(count.getAttribute('aria-label')).toBe('2 comments on this image');
+  expect(count.getAttribute('aria-label')).toBe('2 comments');
   if (count.getAttribute('aria-expanded') !== 'true') {
     await act(async () => count.click());
     await settle();

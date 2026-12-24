@@ -167,6 +167,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await lightbox(page).locator('[data-region-drawer-close]').click();
 
     await expect(lightbox(page).locator('[data-region-box]')).toHaveText(['1', '2']);
+    await lightbox(page).locator('[data-lightbox-more] > button').click();
     await lightbox(page).locator('[data-lightbox-open-viewer]').click();
     const viewer = page.locator('[data-attachment-pane].ib-full');
     await expect(viewer.locator('[data-region-box]')).toHaveText(['1', '2']);

@@ -101,6 +101,7 @@ for (const one of [
         await expect(box).toHaveAttribute('aria-label', /, image 1 of 3$/);
         await page.keyboard.press('ArrowRight');
         await expect(box).toHaveAttribute('aria-label', /, image 2 of 3$/);
+        await page.locator('[data-lightbox-more] > button').click();
         await page.locator('[data-lightbox-open-viewer]').click();
         await expect(box).toHaveCount(0);
       }

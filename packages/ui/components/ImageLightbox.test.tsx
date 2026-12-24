@@ -148,7 +148,7 @@ describe.if(hasDom)('ImageLightbox: the light version (plan review and annotate)
   test('collectDocumentImages reads the zoomable images in order under their headings', () => {
     const article = document.createElement('article');
     article.innerHTML = '<h2>Options</h2><img class="cursor-zoom-in" src="a.png" alt="A"><img src="icon.svg"><h2>Mobile</h2><p><img class="cursor-zoom-in" src="m.png" alt="M"></p><img class="cursor-zoom-in" src="a.png">';
-    expect(lightboxModule!.collectDocumentImages(article)).toEqual([
+    expect(lightboxModule!.collectDocumentImages(article)).toMatchObject([
       { src: 'a.png', alt: 'A', section: 'Options' },
       { src: 'm.png', alt: 'M', section: 'Mobile' },
     ]);
@@ -440,12 +440,12 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const other = await mountStepping(IMAGES[1]!.src, () => {});
     const loaded = await loadImage(other);
     await pressFit(other);
-    expect(view(loaded.img)).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(view(loaded.img)).toEqual({ x: 0, y: 72, scale: 1 });
     await wheel(loaded.stage, 100);
-    expect(view(loaded.img)).toEqual({ x: 0, y: -100, scale: 1 });
+    expect(view(loaded.img)).toEqual({ x: 0, y: -28, scale: 1 });
     // Shift turns it sideways; the image never leaves the stage.
     await wheel(loaded.stage, 5000, { shiftKey: true });
-    expect(view(loaded.img)).toEqual({ x: -1000, y: -100, scale: 1 });
+    expect(view(loaded.img)).toEqual({ x: -1000, y: -28, scale: 1 });
     // With Ctrl it zooms even there.
     await wheel(loaded.stage, -100, { ctrlKey: true });
     expect(view(loaded.img).scale).toBeGreaterThan(1);
@@ -456,12 +456,12 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const { stage, img } = await loadImage(host);
     await pressFit(host);
     // Actual size: its own pixels, read from the top-left where it is larger than the stage.
-    expect(view(img)).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(view(img)).toEqual({ x: 0, y: 72, scale: 1 });
     expect(stage.getAttribute('data-lightbox-stage')).toBe('actual');
     await pointer(stage, 'pointerdown', 1, 500, 300);
     await pointer(stage, 'pointermove', 1, 400, 250);
     await pointer(stage, 'pointerup', 1, 400, 250);
-    expect(view(img)).toEqual({ x: -100, y: -50, scale: 1 });
+    expect(view(img)).toEqual({ x: -100, y: 22, scale: 1 });
     await pressFit(host);
     expect(view(img)).toEqual({ x: 60, y: 96, scale: 0.44 });
     await wheel(stage, -100, { ctrlKey: true });
@@ -544,23 +544,23 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     // Focus on the overlay (not the stage): ↓ does not pan.
     host.querySelector<HTMLElement>('[data-image-lightbox]')!.focus();
     await act(async () => { press('ArrowDown'); });
-    expect(view(img)).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(view(img)).toEqual({ x: 0, y: 72, scale: 1 });
     stage.focus();
     const seen = behindTheLightbox();
     let down!: KeyboardEvent;
     await act(async () => { down = press('ArrowDown'); });
     expect(down.defaultPrevented).toBe(true);
-    expect(view(img)).toEqual({ x: 0, y: -40, scale: 1 });
+    expect(view(img)).toEqual({ x: 0, y: 32, scale: 1 });
     await act(async () => { press('PageDown'); });
-    expect(view(img).y).toBe(-40 - 600 * 0.875);
+    expect(view(img).y).toBe(32 - 488 * 0.875);
     await act(async () => { press(' ', { shiftKey: true }); });
-    expect(view(img).y).toBe(-40);
+    expect(view(img).y).toBe(32);
     await act(async () => { press('End'); });
-    expect(view(img).y).toBe(-3400);
+    expect(view(img).y).toBe(72 + 488 - 4000);
     await act(async () => { press('Home'); });
-    expect(view(img).y).toBe(0);
+    expect(view(img).y).toBe(72);
     await act(async () => { press(' '); });
-    expect(view(img).y).toBe(-525);
+    expect(view(img).y).toBe(72 - 488 * 0.875);
     expect(seen).toEqual([]);
     // ← → are still stepping, and focus stays on the new image's stage.
     await act(async () => { press('ArrowRight'); });

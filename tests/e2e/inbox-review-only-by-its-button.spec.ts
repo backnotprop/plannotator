@@ -252,6 +252,7 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await shot(page, '01-chat-card');
     await pics.locator('[data-question-zoom]').first().click();
     await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', /^.*Tuesday.*, image 1 of 2$/);
+    await page.locator('[data-lightbox-more] > button').click();
     await page.locator('[data-lightbox-open-viewer]').click();
     await expect(viewer(page)).toBeVisible();
     const caption = page.locator('[data-option-caption]');

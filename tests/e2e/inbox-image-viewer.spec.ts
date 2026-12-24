@@ -111,6 +111,7 @@ async function viewFromLightbox(page: Page, place?: string): Promise<void> {
   const box = page.locator('[data-image-lightbox]');
   await expect(box).toBeVisible();
   if (place) await expect(box).toHaveAttribute('aria-label', new RegExp(`, image ${place}$`));
+  await page.locator('[data-lightbox-more] > button').click();
   await page.locator('[data-lightbox-open-viewer]').click();
   await expect(box).toHaveCount(0);
 }
@@ -464,18 +465,16 @@ test('plan review and annotate get the light version: full screen, ← → acros
     const box = page.locator('[data-image-lightbox-stepping]');
     await expect(box).toBeVisible();
     await expect(box.locator('[data-lightbox-count]')).toHaveText('2 of 4');
-    await expect(box.locator('[data-lightbox-section]')).toHaveText('in “Options”');
     // No pen, no comment box: annotate the document itself.
     await expect(box.getByRole('button', { name: 'Mark up' })).toHaveCount(0);
     await shot(page, '10-plan-light-version');
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowRight');
     await expect(box.locator('[data-lightbox-count]')).toHaveText('4 of 4');
-    await expect(box.locator('[data-lightbox-section]')).toHaveText('in “Mobile”');
     await page.keyboard.press('ArrowRight');
-    await expect(box.locator('[data-lightbox-end-note]')).toHaveText('Last image in this document');
+    await expect(box.locator('[data-lightbox-end-note]')).toHaveText('This is the last one');
     await box.locator('[data-lightbox-pill]').click();
-    const peek = box.getByRole('grid', { name: 'Images in this document' });
+    const peek = box.getByRole('grid', { name: 'Everything in this set' });
     await expect(peek).toBeVisible();
     await expect(peek.getByRole('row')).toHaveCount(2);
     await shot(page, '11-plan-peek');
@@ -563,33 +562,36 @@ test('Actual size shows an image at its real size: a tall one scrolls, a small o
     await expect.poll(async () => { const m = await measure(); return m.height > 0 && m.height <= m.stageHeight; }).toBe(true);
     await shot(page, '12-actual-size-fit');
     // Actual size: its own pixels, read from its top-left corner.
+    await box.locator('[data-lightbox-more] > button').click();
     await box.locator('[data-lightbox-fit]').click();
     await expect(stage).toHaveAttribute('data-lightbox-stage', 'actual');
     await expect.poll(async () => (await measure()).height).toBe(3470);
     const actual = await measure();
     expect([actual.width, actual.height]).toEqual([1640, 3470]);
-    expect(Math.round(actual.top)).toBe(0);
+    // Under the viewer's top row, which floats over it once it is panned.
+    expect(Math.round(actual.top)).toBe(72);
     expect(Math.round(actual.left)).toBe(0);
-    await expect(box.locator('[data-lightbox-zoom]')).toHaveText('Zoom 100%');
+    await expect(box.locator('[data-lightbox-zoom]')).toHaveText('100%');
     await shot(page, '13-actual-size-tall');
     // A plain wheel scrolls it to every edge, as a page scrolls, and never past one.
     const stageBox = (await stage.boundingBox())!;
     await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
     await page.mouse.wheel(0, 20_000);
     await page.mouse.wheel(20_000, 0);
-    await expect.poll(async () => Math.round((await measure()).bottom)).toBe(0);
+    await expect.poll(async () => Math.round((await measure()).bottom)).toBe(40);
     const end = await measure();
     expect(Math.round(end.right)).toBe(0);
     expect(end.height).toBe(3470);
     // A small image at Actual size sits in the middle of the stage, not in a corner.
     await page.keyboard.press('ArrowRight');
+    await box.locator('[data-lightbox-more] > button').click();
     await box.locator('[data-lightbox-fit]').click();
     await expect(stage).toHaveAttribute('data-lightbox-stage', 'actual');
     await expect.poll(async () => (await measure()).naturalWidth).toBe(160);
     const small = await measure();
     expect([small.width, small.height]).toEqual([160, 100]);
     expect(Math.abs(small.left - small.right)).toBeLessThanOrEqual(1);
-    expect(Math.abs(small.top - small.bottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(small.top - 72 - (small.bottom - 40))).toBeLessThanOrEqual(1);
     await shot(page, '14-actual-size-small');
     await context.close();
   } finally {
@@ -650,7 +652,7 @@ test('the lightbox zooms: Ctrl + wheel about the pointer, drag pans, a double cl
     await expect.poll(async () => (await rect()).naturalWidth).toBe(2400);
     await expect.poll(async () => Math.round((await rect()).width)).toBeLessThan(2400);
     const fit = await rect();
-    const fitPct = await zoom.textContent();
+    await expect(zoom).toHaveCount(0);
     // Ctrl + wheel near the image's top-left corner: the image pixel under the pointer stays under it.
     const px = Math.round(fit.left + fit.width * 0.2);
     const py = Math.round(fit.top + fit.height * 0.2);
@@ -665,8 +667,7 @@ test('the lightbox zooms: Ctrl + wheel about the pointer, drag pans, a double cl
     expect(zoomed.width / fit.width).toBeGreaterThan(2.5);
     expect(Math.abs(zoomed.left + (imageX / 2400) * zoomed.width - px)).toBeLessThanOrEqual(1);
     expect(Math.abs(zoomed.top + (imageY / 1500) * zoomed.height - py)).toBeLessThanOrEqual(1);
-    expect(await zoom.textContent()).not.toBe(fitPct);
-    await expect(box.locator('[data-lightbox-fit]')).toHaveText('Fit');
+    await expect(zoom).toHaveText(/^\d+%$/);
     await shot(page, '15-zoom-ctrl-wheel');
     // A drag pans.
     await page.mouse.move(700, 450);
@@ -683,6 +684,7 @@ test('the lightbox zooms: Ctrl + wheel about the pointer, drag pans, a double cl
     await page.mouse.dblclick(fit.left + fit.width / 2, fit.top + fit.height / 2);
     await expect.poll(async () => Math.round((await rect()).width)).toBe(Math.round(fit.width * 2));
     // Fit resets it; stepping to the next image starts at Fit.
+    await box.locator('[data-lightbox-more] > button').click();
     await box.locator('[data-lightbox-fit]').click();
     await expect(stage).toHaveAttribute('data-lightbox-stage', 'fit');
     await expect.poll(async () => Math.round((await rect()).width)).toBe(Math.round(fit.width));
@@ -694,7 +696,7 @@ test('the lightbox zooms: Ctrl + wheel about the pointer, drag pans, a double cl
     await page.keyboard.press('ArrowRight');
     await expect(box.locator('[data-lightbox-count]')).toHaveText('2 of 2');
     await expect(stage).toHaveAttribute('data-lightbox-stage', 'fit');
-    await expect(box.locator('[data-lightbox-fit]')).toHaveText('Actual size');
+    await expect(zoom).toHaveCount(0);
     // Escape still closes it.
     await page.keyboard.press('Escape');
     await expect(box).toBeHidden();

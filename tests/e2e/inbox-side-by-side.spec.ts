@@ -170,6 +170,7 @@ test('an image from the text opens in the lightbox, and Open in viewer opens it 
   await expect(inline).toBeVisible();
   await inline.click();
   await expect(p.locator('[data-image-lightbox]')).toBeVisible();
+  await p.locator('[data-lightbox-more] > button').click();
   await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveClass(/ib-full/);
   await bar().locator('[data-full-view-more]').click();

@@ -120,8 +120,12 @@ for (const one of [
 
       // Zoomed in on one, the other follows: one scale, the same part of it.
       const offset = { x: b.x - a.x, y: b.y - a.y };
+      const fit = async () => {
+        await press(viewer(page).locator('[data-lightbox-more] > button'));
+        await press(viewer(page).locator('[data-lightbox-fit]'));
+      };
       if (one.phone && one.browser === 'chromium') await pinch(page, [{ x: a.x + 120, y: a.y + 90 }, { x: a.x + 160, y: a.y + 90 }], [{ x: a.x + 60, y: a.y + 90 }, { x: a.x + 220, y: a.y + 90 }]);
-      else if (one.phone) await press(viewer(page).locator('[data-lightbox-fit]'));
+      else if (one.phone) await fit();
       else {
         await page.mouse.move(a.x + 200, a.y + 150);
         await page.keyboard.down('Control');
@@ -135,7 +139,7 @@ for (const one of [
       expect(b.width).toBeCloseTo(a.width, 0);
       expect(b.x - a.x).toBeCloseTo(offset.x, 0);
       expect(b.y - a.y).toBeCloseTo(offset.y, 0);
-      await press(viewer(page).locator('[data-lightbox-fit]'));
+      await fit();
       await expect.poll(async () => Math.abs((await drawn(page))[0].width - was)).toBeLessThan(2);
 
       // Swipe: one over the other, and the line moves by pointer and by key, never the page.

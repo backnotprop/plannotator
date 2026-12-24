@@ -866,7 +866,7 @@ export const ImageLightbox: React.FC<{
   };
   const besideCloses = (!stepping || closeBeside) && !drawing && !hasPending;
   const Film = filmStage?.FilmStage;
-  const menu = film || current.stage ? null : (
+  const menu = film ? null : (
     <MoreMenu trigger={{ className: round(), icon: <FilmIcon name="more" /> }} actions={current.actions}>
       {(close) => (
         <MenuRow attributes={{ 'data-lightbox-fit': '' }} onSelect={() => { close(); setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit')); }}>

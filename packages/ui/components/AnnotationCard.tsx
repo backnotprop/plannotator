@@ -349,7 +349,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
       {/* Header: type word + author · time + actions */}
       <div className="mb-1.5 flex items-center gap-1.5">
         {parts?.type !== false && <span className={cn('text-[11px] font-medium', typeColor)}>{typeLabel}</span>}
-        {region && regionNumber !== undefined && <RegionNumber n={regionNumber} selected={isSelected} />}
+        {region && regionNumber !== undefined && <RegionNumber n={regionNumber} />}
         {region && (
           <span data-annotation-region="true" className="text-[9px] px-1.5 py-0.5 rounded font-medium bg-muted text-muted-foreground">
             {isImagePin(region.box) ? 'Pin' : 'Region'}
