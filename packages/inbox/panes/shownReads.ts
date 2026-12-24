@@ -41,6 +41,7 @@ export interface ShownReadsDeps {
  * `owe`), which it gets once when it is back.
  */
 export function createShownReads({ reads, latest, filesSignals, split, open, ownStart }: ShownReadsDeps) {
+  let runsNamed = false;
   const machineTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let single: { timer: ReturnType<typeof setTimeout>; thread: string } | null = null;
   const shown = (): readonly string[] => {
@@ -71,6 +72,7 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
       now: Date.now(),
       settled: load === null || load.threadId !== threadId,
       listed: listsThread(latest(), threadId),
+      runsNamed,
     });
   };
   /** Each thread read again; none, nothing to wait for; one, its own read, as main awaited it. */
@@ -178,6 +180,7 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
      * `runs`: the threads whose run line moved, when the Inbox names them; a swarm's and an own start's are not among them.
      */
     launched: (runs?: ReadonlySet<string>) => {
+      runsNamed ||= runs !== undefined;
       const moved = (id: string) => isLaunched(id) && (!runs || runs.has(id) || !!reads.readOf(id).loaded?.swarm || !!ownStart?.(id));
       owe(moved);
       const launched = shown().filter(moved);

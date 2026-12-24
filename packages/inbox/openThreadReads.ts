@@ -31,8 +31,9 @@
  * decisions and the drafts, which show the pick too. The thread is read as
  * before when the list has no row for it or it is another machine's.
  *
- * A launched thread is read on every record too: its run line ("Starting
- * Pi again…") moves with no record of its own.
+ * A launched thread's run line ("Starting Pi again…") moves with no record
+ * of its own. `event: deliveries` names the threads whose line moved; until
+ * one that does was heard (an older Inbox), it is read on every record too.
  *
  * A read the records do not need is replaced by what it did besides: once
  * the list read lands, the thread is read after all when that list no longer
@@ -141,6 +142,8 @@ export interface OpenThreadState {
   settled: boolean;
   /** The latest list has its row (the header reads the list's row, not the thread read's). */
   listed: boolean;
+  /** The Inbox names the threads whose run line moved (shownReads.ts `launched`). */
+  runsNamed?: boolean;
 }
 
 /**
@@ -154,7 +157,7 @@ export function openThreadRead(batch: RecordBatch, open: OpenThreadState): OpenT
   if (onlyOwnRecords(batch) && batch.own.has(open.threadId)) return open.remote || !open.listed ? 'thread' : 'none';
   if (open.remote || !open.settled || !open.listed) return 'thread';
   // Started from the Inbox (by its root, or by a reply that started or resumed a session): its run line moves with no record.
-  if (open.loaded?.messages?.some((m) => m.launch)) return 'thread';
+  if (!open.runsNamed && open.loaded?.messages?.some((m) => m.launch)) return 'thread';
   if (open.loaded?.thread_id !== open.threadId) return 'thread';
   // Not known yet (an older Inbox never says it knows): the next read may bring it.
   if (open.loaded.project.repo == null && open.loaded.project.repo_known !== true) return 'thread';
