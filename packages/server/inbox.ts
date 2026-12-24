@@ -6129,13 +6129,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `moved=1`, a linked machine that asks: which threads' runs and steps moved here, for its windows that show them.
         const hearsFar = url.searchParams.get("machines") === "1";
         const hearsMoved = url.searchParams.get("moved") === "1";
-        const sendDeliveries = (all: Deliveries, own: Deliveries | null, watched: string | null) => {
-          const change = hearsFar ? all : own;
+        const hearsOwn = !!windowId || url.searchParams.get("deliveries") === "1";
+        const sendDeliveries = ({ all, own, far }: { all: Deliveries; own: Deliveries | null; far: Deliveries | null }, watched: string | null) => {
+          const change = !hearsFar ? own : hearsOwn ? all : far;
           if (!change) return;
           const { labels, sessions, agents, moved } = change;
           sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream || hearsMoved ? moved : {}) }, watched);
         };
-        if (windowId || url.searchParams.get("deliveries") === "1") deliveryListeners.add(sendDeliveries);
+        if (hearsOwn || hearsFar) deliveryListeners.add(sendDeliveries);
         // Linked machines (`machines=1`, the window only; the door refuses it to a machine): their records, states and
         // the outbox, each in its own frame and never with an `id:`, so the local seq and Last-Event-ID stay this Inbox's.
         // A `machines` snapshot opens every stream: a resync, never a notification.
@@ -7361,10 +7362,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waiting on the person moves it through a store line, which the windows read the list for anyway.
   // `carried`: what a window that holds a list by frames applies in place (`list=`): each thread whose run line moved,
   // and the presence of the steps it reads.
-  // `all`: with the linked computers' (`moved` null: one did not say). `own`: this Inbox's alone, null when only a linked
-  // computer's moved: a linked computer hears no other's from here.
+  // `own`: this Inbox's alone, which is all a linked computer hears from here. `far`: the linked computers' (`moved` null:
+  // one did not say). `all`: both.
   interface Deliveries { labels: boolean; sessions: boolean; agents: boolean; moved: InboxMoved | null }
-  const deliveryListeners = new Set<(all: Deliveries, own: Deliveries | null, watched: string | null) => void>();
+  const deliveryListeners = new Set<(change: { all: Deliveries; own: Deliveries | null; far: Deliveries | null }, watched: string | null) => void>();
   let lastLaunchLines = new Set<string>();
   let deliveriesOwed: { own: Deliveries | null; far: Deliveries | null; watched: string | null } | null = null;
   let deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
@@ -7398,7 +7399,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const all = moved.far ? bothDeliveries(here, moved.far) : here;
       // A linked computer's move can change this Inbox's own threads (an agent there works in one): then it is told of that.
       const own = moved.own || here.moved!.runs.length > 0 || Object.keys(here.moved!.steps).length > 0 ? here : null;
-      for (const listener of deliveryListeners) listener(all, own, moved.watched);
+      for (const listener of deliveryListeners) listener({ all, own, far: moved.far }, moved.watched);
     }), Math.max(0, deliveriesSentAt + INBOX_DELIVERIES_GATHER_MS - performance.now()));
   };
   let lastDeliverySignature = "";
