@@ -8,7 +8,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Annotation } from '@plannotator/ui/types';
-import { clearHeldComments } from './heldComments';
+import { fileDraftKey } from './fileCommentDrafts';
+import { clearHeldComments, heldComments, keepHeldComment } from './heldComments';
 import { keepNotSaved, saveComment, useThreadComments } from './unsavedComments';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView, OutboxView } from './api';
@@ -212,4 +213,46 @@ test.skipIf(!hasDom)('a comment held for a linked computer rides the verdict; re
   publishWindowOutbox(undefined);
   resetMachineRoutes();
   clearHeldComments();
+});
+
+test.skipIf(!hasDom)('a comment held for a linked computer and still in its box goes with the verdict; one refused there already stops it', async () => {
+  const file = spec({ approval: 'waiting' });
+  const thread = 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ';
+  const laptop = `ibx_01K${'0'.repeat(22)}S`;
+  const made = comment(file).annotation as unknown as Annotation;
+  const key = fileDraftKey(file.id, 'current');
+  const entry = (state: string) => ({ key: 'held-1', machine: laptop, route: 'annotations', thread, state, queued_at: file.sent_at, settled_at: null, status: null, answer: null, notice: null, dismissed: false }) as unknown as OutboxView;
+  const none: InboxAnnotationRecord[] = [];
+  const Header = () => header(file, useThreadComments(thread, none));
+  const replies: Record<string, any>[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({});
+    if (String(url).endsWith('/annotations')) return Response.json({ error: 'Gone.' }, { status: 422 });
+    replies.push(JSON.parse(String(init.body)));
+    return Response.json({ reply: { id: 'msg_reply' }, questions: [], replayed: false });
+  }) as typeof fetch;
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+  try {
+    for (const state of ['refused', 'queued']) {
+      clearHeldComments();
+      rememberMachine([thread, file.id], laptop);
+      publishWindowOutbox(new Map([['held-1', entry(state)]]));
+      keepHeldComment(key, { annotation: made, key: 'held-1', row: { text: 'Make it five', markup: null, files: [], on: 'text' }, at: Date.now(), boxed: true });
+      await render(<Header />);
+      expect(host!.querySelector('[data-decision-primary]')?.textContent).toMatch(/Send Feedback/i);
+      await act(async () => host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+      await settle();
+      expect(heldComments(key)).toEqual([]);
+      if (state === 'refused') {
+        expect(replies).toEqual([]);
+        expect(host!.querySelector('[data-approval-error]')?.textContent).toBe('The comment was not saved.');
+      } else expect(replies.map((body) => body.annotation_ids)).toEqual([[made.id]]);
+      act(() => root?.unmount());
+      host?.remove();
+    }
+  } finally {
+    publishWindowOutbox(undefined);
+    resetMachineRoutes();
+    clearHeldComments();
+  }
 });
