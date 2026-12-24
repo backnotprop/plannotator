@@ -13,10 +13,11 @@
  * takes replies, and a reply still goes in.
  */
 
-import { INBOX_CODEX_HOST } from "@plannotator/core/inbox-types";
+import { INBOX_CODEX_HOST, INBOX_T3_HOST, isT3ThreadId } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAgentsEndedSince } from "./inbox-agents-list";
 import type { InboxCodexWake } from "./inbox-codex-wake";
+import type { T3ThreadState } from "./inbox-t3-turns";
 
 interface WroteIn {
   /** The root of the project it last wrote in, and when (ms). */
@@ -44,11 +45,16 @@ export interface CodexReachable {
   sessions(): Map<string, { root: string; at: number }>;
 }
 
-export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "knownCli" | "status">, now: () => number = Date.now): CodexReachable {
+export function hostReachable(
+  store: InboxStore,
+  host: string,
+  eligible: (session: string) => boolean,
+  listed: (session: string, moved: number) => boolean,
+): CodexReachable {
   let cached: { cursor: number; reloads: number; bySession: Map<string, WroteIn> } | null = null;
-  /** Each thread a Codex session wrote in, as read last: when it last moved, and each Codex session's newest message there. */
+  /** Each thread a `host` session wrote in, as read last: when it last moved, and each session's newest message there. */
   const threadsRead = new Map<string, ThreadRead>();
-  /** Each Codex session's newest message and its threads' last move, merged from `threadsRead`. */
+  /** Each session's newest message and its threads' last move, merged from `threadsRead`. */
   const perSession = new Map<string, { first: number; project: string; at: number; seq: number; moved: number }>();
   /** Threads with a message line since the last read: only these are read again, and only their sessions merged again. */
   const dirty = new Set<string>();
@@ -57,14 +63,14 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
     if (line.kind === "message") dirty.add(line.record.thread_id);
   });
   const readThread = (threadId: string): ThreadRead => {
-    const read = store.threadHostWrites(threadId, INBOX_CODEX_HOST);
+    const read = store.threadHostWrites(threadId, host);
     if (read.sessions.size > 0) threadsRead.set(threadId, read);
     else threadsRead.delete(threadId);
     return read;
   };
   const merge = (session: string): void => {
     let known: { first: number; project: string; at: number; seq: number; moved: number } | null = null;
-    for (const threadId of store.threadsWrittenBy(INBOX_CODEX_HOST, session)) {
+    for (const threadId of store.threadsWrittenBy(host, session)) {
       const thread = threadsRead.get(threadId) ?? readThread(threadId);
       const newest = thread.sessions.get(session);
       if (!newest) continue;
@@ -79,7 +85,7 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
     if (known) perSession.set(session, known);
     else perSession.delete(session);
   };
-  /** The Codex sessions that wrote in a thread here, read again only when the store moved, each thread only when it moved. */
+  /** The `host` sessions that wrote in a thread here, read again only when the store moved, each thread only when it moved. */
   const wroteIn = (): Map<string, WroteIn> => {
     if (cached?.cursor === store.cursor() && cached.reloads === store.reloadCount()) return cached.bySession;
     let sessions: Iterable<string>;
@@ -88,7 +94,7 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
       threadsRead.clear();
       perSession.clear();
       dirty.clear();
-      sessions = store.agentSessionsOfHost(INBOX_CODEX_HOST);
+      sessions = store.agentSessionsOfHost(host);
     } else {
       const touched = new Set<string>();
       for (const threadId of dirty) {
@@ -107,9 +113,39 @@ export function codexReachable(store: InboxStore, wake: Pick<InboxCodexWake, "kn
     cached = { cursor: store.cursor(), reloads, bySession };
     return bySession;
   };
-  const known = (session: string) => wake.status(session) === "alive" && wroteIn().has(session);
+  const known = (session: string) => eligible(session) && wroteIn().has(session);
   return {
-    holds: (session) => known(session) && wake.knownCli() !== null && wroteIn().get(session)!.moved >= inboxAgentsEndedSince(now()),
+    holds: (session) => known(session) && listed(session, wroteIn().get(session)!.moved),
     sessions: () => new Map([...wroteIn()].filter(([session]) => known(session)).map(([session, { root, at }]) => [session, { root, at }])),
   };
+}
+
+export function codexReachable(
+  store: InboxStore,
+  wake: Pick<InboxCodexWake, "knownCli" | "status">,
+  now: () => number = Date.now,
+): CodexReachable {
+  return hostReachable(
+    store,
+    INBOX_CODEX_HOST,
+    (session) => wake.status(session) === "alive",
+    (_session, moved) => wake.knownCli() !== null && moved >= inboxAgentsEndedSince(now()),
+  );
+}
+
+/**
+ * T3 Code threads that wrote here and remain open in T3's state stay listed within the same 7-day window as Codex
+ * threads, even after T3 releases an idle Claude process; settled T3 threads drop out immediately.
+ */
+export function t3Reachable(
+  store: InboxStore,
+  options: { status: (session: string) => "alive" | "dead" | null; stateOf: (session: string) => T3ThreadState | null },
+  now: () => number = Date.now,
+): CodexReachable {
+  return hostReachable(
+    store,
+    INBOX_T3_HOST,
+    (session) => isT3ThreadId(session) && options.status(session) === "alive",
+    (session, moved) => options.stateOf(session) === "open" && moved >= inboxAgentsEndedSince(now()),
+  );
 }
