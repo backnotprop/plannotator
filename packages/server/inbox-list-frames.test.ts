@@ -104,11 +104,12 @@ async function world() {
   };
   const tooBig = () => inboxTimerStats().find((timer) => timer.name === INBOX_LIST_FRAME_TOO_BIG)?.runs ?? 0;
   const steps = (thread: string, session: string) => server.store.setThreadSteps({ thread_id: thread, agent: { kind: "agent", host: "claude-code", session, name: null }, steps: [{ step: "Find it", status: "done" }, { step: "Fix it", status: "doing" }] });
-  const launched = (id: string) => {
+  const launched = (id: string, session: string | null = null) => {
     const at = server.store.ensureProject({ name: "ledger", root: project });
-    return server.store.startPersonThread({ project_id: at.id, body: "Tidy the ledger.", to: { kind: "agent", host: "claude-code", session: null, name: null } as never, idempotency_key: id, launch: { id, agent: "claude-code", session_ref: null, folder: project, scratch: false, started_at: new Date().toISOString() } as never }).message.thread_id;
+    return server.store.startPersonThread({ project_id: at.id, body: "Tidy the ledger.", to: { kind: "agent", host: "claude-code", session, name: null } as never, idempotency_key: id, launch: { id, agent: "claude-code", session_ref: session && `ref-${session}`, ...(session ? { session } : {}), folder: project, scratch: false, started_at: new Date().toISOString() } as never }).message.thread_id;
   };
-  return { base, get, report, showGrid: (on: boolean) => (grid = on), steps, launched, fill, tooBig, reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
+  const run = async (thread: string) => ((await get(`/api/inbox/threads/${thread}`)) as unknown as { run: { state: string; quiet?: true } | null }).run;
+  return { base, run, get, report, showGrid: (on: boolean) => (grid = on), steps, launched, fill, tooBig, reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
 }
 
 const WINDOW = `window=win-0123456789abcdef&permission=granted&origin=http%3A%2F%2Flocalhost&machines=1`;
@@ -352,6 +353,21 @@ test("a frame names the thread whose run line moved, and only it", async () => {
   await until(() => w.frames.slice(heard).some((frame) => frame.runs?.includes(second)));
   expect(w.frames.slice(heard).flatMap((frame) => frame.runs ?? [])).toEqual([second]);
 }, 30_000);
+
+test("a started thread is named when its agent goes on in another one: its line shows no work there", async () => {
+  const w = await waiting();
+  const thread = w.launched("lch_moves_on", "ses-l");
+  await w.poll("ses-l", true);
+  await w.turn("ses-l", true);
+  await until(async () => (await w.run(thread))?.state === "working");
+  expect((await w.run(thread))!.quiet).toBeUndefined();
+  await Bun.sleep(1_500);
+  const heard = w.frames.length;
+  await w.send("ses-l");
+  // What a session's threads are is kept for up to 10 s (inbox-shared-session.ts).
+  await until(() => w.frames.slice(heard).some((frame) => frame.runs?.includes(thread)), 15_000);
+  expect((await w.run(thread))!.quiet).toBe(true);
+}, 40_000);
 
 test("a frame has the presence of a steps list the window read, once it moved", async () => {
   const w = await waiting();

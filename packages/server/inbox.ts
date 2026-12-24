@@ -1827,6 +1827,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
   const sharedSessions = createSharedSessions({ wrote: (session) => store.sessionThreadDates(session), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
+  /** The same of the agent the thread has now: its run line shows no work there (`InboxRun.quiet`). */
+  const quietNow = (thread: string): boolean => {
+    const agent = threadAgents.now(thread);
+    return !!agent && quietIn(live.continuedBy(agent.session) ?? agent.session, thread);
+  };
   /** The Antigravity conversations a watched thread's agent record names: its host there outlives a restart, `live`'s does not. */
   const antigravityAgents = new Set<string>();
   const outsideWatched = () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_")));
@@ -7706,6 +7711,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The person's Always allow lines (inbox-permission-scope.ts), read where they live: their shared rules.
   const rememberedLines = () => (inboxRulesModel(loadConfig(), promptWakes()).shared ?? "").split("\n");
   const launch = createInboxLaunch({
+    quiet: quietNow,
     limitLatest: (host, login) => reportedRoom(planLimits.last(host === "codex" ? "codex" : "claude", login ?? null), login),
     limitRead: async host => {
       if (host === "codex") return shareReading("codex", codexRoom(await codexAccount.read(), codexAccount.readAt() ?? Date.now()));
@@ -9999,7 +10005,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const run = ownStarts.runOf(thread.thread_id) ?? (await launch.runOf(thread.thread_id, true));
     if (run?.state === "waiting_limit") run.waiting_agents = launch.limitCount(run.agent);
     // Its session works in other open threads too: no working line here (inbox-shared-session.ts).
-    else if (run?.state === "working" && ((agent) => !!agent && quietIn(live.continuedBy(agent.session) ?? agent.session, thread.thread_id))(threadAgents.now(thread.thread_id))) run.quiet = true;
+    else if (run?.state === "working" && quietNow(thread.thread_id)) run.quiet = true;
     const listed = store.listRow(thread.thread_id);
     // Its `tags` too, as the list's rows have them: an archived thread's header line reads them (approval "inbox-thread-tags").
     const tags = listed ? store.allThreadTags().get(thread.thread_id) : undefined;

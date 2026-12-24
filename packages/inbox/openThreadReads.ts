@@ -142,7 +142,7 @@ export interface OpenThreadState {
   settled: boolean;
   /** The latest list has its row (the header reads the list's row, not the thread read's). */
   listed: boolean;
-  /** The Inbox names the threads whose run line moved (shownReads.ts `launched`). */
+  /** The Inbox names the threads whose run line moved as it moves (shownReads.ts `launched`); never so for a linked computer's thread. */
   runsNamed?: boolean;
 }
 

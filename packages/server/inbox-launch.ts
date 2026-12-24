@@ -529,6 +529,8 @@ export function createInboxLaunch(options: {
   placeOf?: (session: string) => InboxPlace | null;
   /** What a session's confirmed Rex pane says it is doing (inbox-rex.ts `statuses`), for a launch that runs in Rex. */
   rexStatus?: (session: string) => InboxRexStatus | null;
+  /** The thread's agent works in other open threads too: its line shows no work here (`InboxRun.quiet`). */
+  quiet?: (threadId: string) => boolean;
   /** Every process's command line (`ps`), for whether a Rex tab still runs a session (inbox-rex-resume.ts); tests stand in. */
   processListing?: () => Promise<string | null>;
   /** How long New message's agent check or `ps` may run before it is given up (`KEPT_ANSWER_TIMEOUT_MS`; tests shorten it). */
@@ -4555,14 +4557,32 @@ ${result.text}`);
       return out;
     },
 
-    /** Each launch's run line now, as a string that changes when the line would, and its thread. */
+    /**
+     * Each launch's run line now, as a string that changes when what the thread shows of it would, and its thread. Two
+     * parts move without news: `last_output_at`, with every output (`silent` says what the line draws of it), and a
+     * clone's percent, which counts here as the windows were last told of it (every 5 points: at most 21 a clone).
+     */
     lines(): { thread_id: string; line: string }[] {
-      return inOnePass(() =>
-        roots().map((root) => {
-          const line = runOfRoot(root);
-          return { thread_id: root.thread_id, line: `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}${line.silent ? "~" : ""}` : "-"}` };
-        }),
-      );
+      return inOnePass(() => {
+        const waiting = new Map<string, number>();
+        const waits = (agent: string) => {
+          if (!waiting.has(agent)) waiting.set(agent, limitCount(agent));
+          return waiting.get(agent)!;
+        };
+        return roots().map((root) => {
+          const id = root.launch!.id;
+          const run = runOfRoot(root);
+          if (!run) return { thread_id: root.thread_id, line: `${id}:-` };
+          const { last_output_at: _, clone, ...line } = run;
+          const shown = {
+            ...line,
+            ...(clone ? { clone: { ...clone, pct: clone.pct === null ? null : (clonePctSaid.get(id) ?? 0) } } : {}),
+            ...(run.state === "waiting_limit" ? { waiting_agents: waits(run.agent) } : {}),
+            ...(run.state === "working" && options.quiet?.(root.thread_id) ? { quiet: true } : {}),
+          };
+          return { thread_id: root.thread_id, line: `${id}:${JSON.stringify(shown)}` };
+        });
+      });
     },
     /** Changes when any launched thread's line would: part of the windows' delivery signature. */
     signature(): string {
