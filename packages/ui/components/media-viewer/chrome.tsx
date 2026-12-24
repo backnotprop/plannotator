@@ -21,7 +21,7 @@ const FACE = 'bg-[rgb(38_38_42/0.92)] text-white/90 [@media(hover:hover)]:hover:
 
 /** A round control of the viewer; `on` while what it opens or turns on is. */
 export const round = (on = false) =>
-  `relative flex h-10 min-w-10 flex-none items-center justify-center gap-1.5 rounded-full text-[13px] font-medium tabular-nums [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11 ${PRESS} ${on ? 'bg-white text-black' : FACE}`;
+  `relative flex h-10 min-w-10 flex-none items-center justify-center gap-1.5 rounded-full text-[13px] font-medium tabular-nums [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11 ${PRESS} ${on ? 'bg-white text-black shadow-[0_0_0_1px_rgb(0_0_0/0.1),0_2px_10px_rgb(0_0_0/0.3)]' : FACE}`;
 
 export const PILL = `flex h-10 min-w-0 items-center gap-2 rounded-full px-4 text-[14px] [@media(pointer:coarse)]:h-11 ${FACE}`;
 export const PILL_PRESS = PRESS;

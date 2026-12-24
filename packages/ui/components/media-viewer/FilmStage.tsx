@@ -107,6 +107,8 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** A finger on a playing film first brings its controls back; the next tap pauses. */
+  const woken = useRef(false);
   const quietly = useRef({ playing, commenting, draft });
   quietly.current = { playing, commenting, draft };
   useEffect(() => {
@@ -123,9 +125,11 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
       if (still >= IDLE_MS && !busy()) return void viewer.setAttribute('data-idle', '');
       if (quietly.current.playing) timer = setTimeout(look, Math.max(250, IDLE_MS - still));
     };
-    const wake = () => {
+    const wake = (event: Event) => {
       last = performance.now();
-      if (!viewer.hasAttribute('data-idle')) return;
+      const hidden = viewer.hasAttribute('data-idle');
+      if (event.type === 'pointerdown') woken.current = hidden && (event as PointerEvent).pointerType === 'touch';
+      if (!hidden) return;
       viewer.removeAttribute('data-idle');
       clearTimeout(timer);
       look();
@@ -164,6 +168,30 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
     },
   }));
 
+  const anchorBar = mark ? null : draftRef;
+  const barRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (typeof anchorBar === 'function') anchorBar(el);
+      if (!el) return undefined;
+      // The strip grows out of the line, over the bar's whole width: how far the line stands from the bar's ends.
+      const place = () => {
+        const line = el.querySelector<HTMLElement>('[data-film-line]');
+        if (!line) return;
+        el.style.setProperty('--line-start', `${line.offsetLeft}px`);
+        el.style.setProperty('--line-end', `${el.clientWidth - line.offsetLeft - line.offsetWidth}px`);
+      };
+      place();
+      const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+      observer?.observe(el);
+      const line = el.querySelector('[data-film-line]');
+      if (line) observer?.observe(line);
+      return () => {
+        observer?.disconnect();
+        if (typeof anchorBar === 'function') anchorBar(null);
+      };
+    },
+    [anchorBar],
+  );
   const roomy = height >= ROOMY;
   const writing = commenting || draft !== null;
   /** Out of the film's way: always on a phone, and while a comment is placed, so no spot is under it. */
@@ -291,7 +319,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
     >
       <div className="absolute inset-x-0 top-0 flex items-center justify-center [container-type:size]" style={{ bottom: room }} data-film-room="">
         <div ref={frame} className="relative flex-none" style={{ width: `min(100cqw, calc(100cqh * ${ratio}))`, aspectRatio: ratio }} data-video-film="">
-          <canvas ref={poster} className={`absolute inset-0 size-full bg-black object-contain ${full ? '' : 'rounded-2xl'}`} aria-hidden="true" />
+          <canvas ref={poster} className={`absolute inset-0 size-full bg-black object-contain ${full || touch ? '' : 'rounded-2xl'}`} aria-hidden="true" />
           <video
             ref={video}
             src={film.src.includes('#') ? film.src : `${film.src}#t=0.001`}
@@ -299,7 +327,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
             preload="metadata"
             tabIndex={-1}
             aria-label={name}
-            className={`absolute inset-0 size-full object-contain outline-none in-[[data-idle]]:cursor-none ${full ? '' : 'rounded-2xl ring-1 ring-white/10 max-md:rounded-none'}`}
+            className={`absolute inset-0 size-full object-contain outline-none in-[[data-idle]]:cursor-none ${full || touch ? '' : 'rounded-2xl ring-1 ring-white/10'}`}
             onLoadedMetadata={(event) => {
               const now = event.currentTarget;
               if (Number.isFinite(now.duration) && now.duration > 0) setSpan(now.duration);
@@ -315,7 +343,8 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
             }}
             onError={() => setFailed(true)}
             onClick={(event) => {
-              if (!writing) togglePlay(event.currentTarget);
+              if (woken.current) woken.current = false;
+              else if (!writing) togglePlay(event.currentTarget);
             }}
             onDoubleClick={() => {
               if (!writing && !touch) wide();
@@ -334,12 +363,12 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
           )}
           {!hidden && (
             <div
-              className={`absolute bottom-0 left-1/2 z-10 w-full min-w-[min(320px,100vw)] -translate-x-1/2 ${FADES}`}
+              className={`pointer-events-none absolute bottom-0 left-1/2 z-10 w-full min-w-[min(320px,100vw)] -translate-x-1/2 ${FADES}`}
               data-film-bar=""
             >
               <div
-                ref={mark ? undefined : (draftRef as Ref<HTMLDivElement>)}
-                className={`flex bg-(--film-bar) transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${touch ? 'flex-col px-4 pt-1' : 'items-center gap-1.5 px-1.5'} ${below ? 'rounded-2xl' : full ? '' : 'rounded-b-2xl'}`}
+                ref={barRef}
+                className={`pointer-events-auto relative flex bg-(--film-bar) in-[[data-idle]]:pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${touch ? 'flex-col px-4 pt-1' : 'items-center gap-1.5 px-1.5'} ${below ? `rounded-b-2xl ${open ? '' : 'rounded-t-2xl has-[[data-near]]:rounded-t-none'}` : full ? '' : 'rounded-b-2xl'}`}
                 style={{ height: bar, transform: `translateY(${lift}px)` }}
               >
                 {touch ? (

@@ -160,7 +160,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
           </span>
         )}
         {!line && waiting.size === 0 && rides > 0 && (
-          <span className="text-[12.5px] text-white/60 transition-opacity duration-200 in-[[data-idle]]:opacity-0" data-comments-ride="">{plural(rides, 'comment')} {rides === 1 ? 'goes' : 'go'} with your next reply</span>
+          <span className="rounded-full bg-[rgb(38_38_42/0.92)] px-3 py-1 text-[12.5px] text-white/70 transition-opacity duration-200 in-[[data-idle]]:opacity-0" data-comments-ride="">{plural(rides, 'comment')} {rides === 1 ? 'goes' : 'go'} with your next reply</span>
         )}
         {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
           <div role="status" className={pill} data-held-line=""><HeldLine text={heldWords(machine)} machine={machine} /></div>

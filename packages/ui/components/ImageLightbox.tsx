@@ -549,7 +549,7 @@ export const ImageLightbox: React.FC<{
       onProgress: (share) => {
         const overlay = overlayRef.current;
         if (!overlay) return;
-        const veil = `rgb(8 8 9 / ${(0.94 * (1 - share)).toFixed(3)})`;
+        const veil = `rgb(8 8 9 / ${((phone ? 0.98 : 0.94) * (1 - share)).toFixed(3)})`;
         overlay.style.backgroundColor = share > 0 ? veil : '';
       },
     },
@@ -893,7 +893,7 @@ export const ImageLightbox: React.FC<{
       data-image-lightbox=""
       data-image-lightbox-stepping={stepping ? '' : undefined}
       data-lightbox-film={film ? '' : undefined}
-      className={`fixed inset-0 z-[200] flex bg-[rgb(8_8_9/0.94)] text-white outline-none transition-[opacity,background-color] duration-200 ease-out starting:opacity-0 data-leaving:bg-transparent ${phone && drawer && !docked ? 'pb-[46vh]' : ''}`}
+      className={`fixed inset-0 z-[200] flex bg-[rgb(8_8_9/0.94)] max-md:bg-[rgb(8_8_9/0.98)] text-white outline-none transition-[opacity,background-color] duration-200 ease-out starting:opacity-0 data-leaving:bg-transparent ${phone && drawer && !docked ? 'pb-[46vh]' : ''}`}
       style={docked ? { paddingBottom: foot } : undefined}
       // Keys the capture listener let through (the comment box, the strip,
       // the drawer) still never reach the page behind.
@@ -1041,10 +1041,10 @@ export const ImageLightbox: React.FC<{
 
         {stepping && !phone && (
           <>
-            <button type="button" className={`${round()} !absolute left-3 top-1/2 z-10 -translate-y-1/2 aria-disabled:opacity-30 ${FADES}`} onClick={() => step(-1)} aria-label="Previous" aria-disabled={first || undefined} data-lightbox-prev="">
+            <button type="button" className={`${round()} !absolute left-3 top-1/2 z-10 -translate-y-1/2 aria-disabled:text-white/25 ${FADES}`} onClick={() => step(-1)} aria-label="Previous" aria-disabled={first || undefined} data-lightbox-prev="">
               <ViewerIcon name="previous" />
             </button>
-            <button type="button" className={`${round()} !absolute right-3 top-1/2 z-10 -translate-y-1/2 aria-disabled:opacity-30 ${FADES}`} onClick={() => step(1)} aria-label="Next" aria-disabled={last || undefined} data-lightbox-next="">
+            <button type="button" className={`${round()} !absolute right-3 top-1/2 z-10 -translate-y-1/2 aria-disabled:text-white/25 ${FADES}`} onClick={() => step(1)} aria-label="Next" aria-disabled={last || undefined} data-lightbox-next="">
               <ViewerIcon name="next" />
             </button>
           </>
@@ -1054,11 +1054,11 @@ export const ImageLightbox: React.FC<{
             <span className="pointer-events-auto flex items-center gap-2">{current.verdict}{tools}</span>
           </div>
         )}
-        <div className={`pointer-events-none absolute inset-x-0 z-[15] flex flex-col items-center gap-2 px-4 ${phone ? 'top-[calc(66px+env(safe-area-inset-top))]' : 'top-[60px]'}`}>
+        <div className={`pointer-events-none absolute inset-x-0 z-[15] flex flex-col items-center gap-2 px-4 ${phone ? 'top-[calc(66px+env(safe-area-inset-top))]' : 'top-[60px] lg:top-3 lg:h-10 lg:justify-center'}`}>
           <span className={`rounded-full bg-[rgb(38_38_42/0.96)] px-3.5 py-1.5 text-[13px] text-white/85 transition-opacity duration-150 ${endNote ? 'opacity-100' : 'hidden opacity-0'}`} aria-hidden="true" data-lightbox-end-note="">
             {endNote}
           </span>
-          {regions?.notice}
+          {!docked && regions?.notice}
         </div>
       </div>
       {drawer}

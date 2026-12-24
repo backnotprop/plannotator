@@ -709,18 +709,19 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
   return (
     <div
       ref={box}
-      className="group/line relative h-9 w-full select-none"
+      className="group/line h-9 w-full select-none"
       onPointerEnter={(event) => reach(true, event.pointerType === 'touch' ? 0 : NEAR_MS)}
       onPointerLeave={() => reach(false, SETTLE_MS)}
       data-film-line=""
       data-open={open ? '' : undefined}
     >
       <div
-        className="invisible absolute -inset-x-2.5 bottom-full origin-bottom translate-y-1.5 scale-y-90 rounded-xl bg-(--film-bar) px-2.5 pt-1 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-y-0 motion-reduce:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:visible group-has-[[data-film-rail]:focus-visible]/line:translate-y-0 group-has-[[data-film-rail]:focus-visible]/line:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:opacity-100 group-data-near/line:visible group-data-near/line:translate-y-0 group-data-near/line:scale-y-100 group-data-near/line:opacity-100 group-data-near/line:duration-200 group-data-open/line:visible group-data-open/line:translate-y-0 group-data-open/line:scale-y-100 group-data-open/line:opacity-100"
+        className="invisible absolute inset-x-0 bottom-full origin-bottom translate-y-1.5 scale-y-90 rounded-t-xl bg-(--film-bar) pl-(--line-start) pr-(--line-end) pt-1 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-y-0 motion-reduce:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:visible group-has-[[data-film-rail]:focus-visible]/line:translate-y-0 group-has-[[data-film-rail]:focus-visible]/line:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:opacity-100 group-data-near/line:visible group-data-near/line:translate-y-0 group-data-near/line:scale-y-100 group-data-near/line:opacity-100 group-data-near/line:duration-200 group-data-open/line:visible group-data-open/line:translate-y-0 group-data-open/line:scale-y-100 group-data-open/line:opacity-100"
         data-film-grown=""
       >
         {frameStrip}
       </div>
+      <div className="relative h-9">
       <div
         ref={strip}
         role="slider"
@@ -762,6 +763,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
           <span className={`absolute rounded-full bg-primary shadow-[0_0_0_2px_rgb(20_20_22)] ${one.active ? '-left-[6px] -top-[6px] size-3 outline-2 outline-white' : '-left-1 -top-1 size-2'}`} />
         </button>
       ))}
+      </div>
     </div>
   );
 }

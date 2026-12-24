@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { inboxApi, type OutboxView } from './api';
 import { failedCommentWrite, watchCommentWrites } from './commentSaves';
 import { clearHeldComments } from './heldComments';
-import { ownWrites, removeUnsaved } from './unsavedComments';
+import { ownWrites, removeUnsaved, saveAgain, saveComment } from './unsavedComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { publishWindowOutbox } from './windowOutbox';
 
@@ -264,3 +264,37 @@ test.skipIf(!hasDom)("a saved pin's edit that fails elsewhere stops the Send it 
   expect(await stops()).toBe(saves[1]!.annotation.id);
   writes.stop();
 });
+
+{
+  const place = { thread: THREAD, attachment: FILE.id, version: 'current', path: FILE.path, message: THREAD };
+  const said = (id: string) => ({ id, blockId: 'video', text: 'Too fast here.', type: 'COMMENT', originalText: '', createdA: 1, startOffset: 0, endOffset: 0, inboxVideo: { time: 4 } }) as never;
+  const frame = { path: '/kept/frame.png', name: 'frame at 0:04' };
+  const imagesOf = (save: Save) => (save.annotation as unknown as { images?: unknown }).images;
+
+  // Regresses: the film's frame is dropped when its save fails, so the agent gets the words without the picture.
+  test.skipIf(!hasDom)('a film comment goes with its frame, and tries for it again after a failed save', async () => {
+    let ask = 0;
+    saveComment(place, said('ann_film_1'), false, async () => {
+      if (++ask === 1) throw new TypeError('Failed to fetch');
+      return [frame];
+    });
+    await settle();
+    expect(saves).toHaveLength(1);
+    expect(imagesOf(saves[0]!)).toBeUndefined();
+    await saves[0]!.answer('lost');
+    saveAgain('ann_film_1');
+    await settle();
+    expect(imagesOf(saves[1]!)).toEqual([frame]);
+    await saves[1]!.answer('saved');
+  });
+
+  // Regresses: a comment removed while its frame is read comes back when the read ends.
+  test.skipIf(!hasDom)('a film comment removed while its frame is read is never saved', async () => {
+    let read!: (images: (typeof frame)[]) => void;
+    saveComment(place, said('ann_film_2'), false, () => new Promise((resolve) => (read = resolve)));
+    void removeUnsaved('ann_film_2');
+    read([frame]);
+    await settle();
+    expect(saves).toHaveLength(0);
+  });
+}

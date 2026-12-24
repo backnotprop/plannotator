@@ -359,7 +359,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     const r = stage.getBoundingClientRect();
     // The box every viewport is worked out in: the stage between the clear rows, its corner where the viewport's 0, 0 is drawn (`paint`).
     const { top, bottom } = clearRef.current;
-    boxRef.current = { width: r.width, height: r.height - top - bottom, left: r.left, top: r.top + top };
+    // Its laid-out size: a viewer growing open is drawn smaller for a moment.
+    boxRef.current = { width: stage.offsetWidth || r.width, height: (stage.offsetHeight || r.height) - top - bottom, left: r.left, top: r.top + top };
     return boxRef.current;
   }, []);
 

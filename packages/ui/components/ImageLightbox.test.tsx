@@ -110,14 +110,12 @@ describe.if(hasDom)('ImageLightbox: the light version (plan review and annotate)
     const host = await mountStepping(IMAGES[1]!.src, () => {});
     const seen = behindTheLightbox();
     expect(count(host)).toBe('2 of 3');
-    expect(host.querySelector('[data-lightbox-section]')!.textContent).toBe('in “Options”');
     expect(host.querySelector('[data-lightbox-pill]')!.textContent).toContain('b.png');
     await act(async () => { press('ArrowRight'); });
     expect(count(host)).toBe('3 of 3');
-    expect(host.querySelector('[data-lightbox-section]')!.textContent).toBe('in “Mobile”');
     await act(async () => { press('ArrowRight'); });
     expect(count(host)).toBe('3 of 3');
-    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('Last image in this document');
+    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('This is the last one');
     await act(async () => { press('['); });
     expect(count(host)).toBe('2 of 3');
     expect(seen).toEqual([]);
@@ -287,7 +285,7 @@ describe.if(hasDom)('ImageLightbox: names and the swipe', () => {
     expect(host.querySelector('[data-image-lightbox]')!.getAttribute('aria-label')).toBe('B · Quiet hover menu, image 2 of 2');
     await finger(area, -200, 0);
     expect(count()).toBe('2 of 2');
-    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('Last image in this document');
+    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('This is the last one');
     await finger(area, 0, 220);
     expect(closed).toBe(1);
   });
@@ -332,19 +330,6 @@ describe.if(hasDom)('ImageLightbox: names and the swipe', () => {
     await act(async () => fire(area.querySelector('[data-lightbox-stage]')!, 'touchend', 0, 300));
     await finger(area, 0, 220);
     expect(closed).toBe(1);
-  });
-
-  test('without `swipe` the viewer draws as before: no track around the zoom stage, stepping or single', async () => {
-    for (const images of [NAMED, [NAMED[0]!]]) {
-      const { host } = await mountNamed(() => {}, false, images);
-      const stage = host.querySelector('[data-lightbox-stage]')!;
-      expect(host.querySelector('[data-lightbox-track]')).toBeNull();
-      // The stage sits where it always did: straight in the image area, or straight in the one-image overlay.
-      expect(stage.parentElement!.matches(images.length > 1 ? '[data-lightbox-swipe], .relative.flex-1' : '[data-image-lightbox]')).toBe(true);
-    }
-    // With `swipe`, the track is there for the finger to move.
-    const { host } = await mountNamed(() => {});
-    expect(host.querySelector('[data-lightbox-track] [data-lightbox-stage]')).not.toBeNull();
   });
 
   test('without `swipe` a finger does nothing (plan review and annotate keep their viewer)', async () => {
@@ -404,24 +389,30 @@ async function pointer(stage: HTMLElement, type: string, id: number, x: number, 
 describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
   // A screen reader hears "Zoom 50%"; the number is what is drawn.
   const zoomText = (host: HTMLElement) => host.querySelector('[data-lightbox-zoom]')?.textContent?.replace(/^Zoom /, '') ?? null;
-  const fitButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('[data-lightbox-fit]')!;
+  const more = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('[data-lightbox-more] > button')!;
+  /** The ⋯ menu's Actual size / Fit: what it says, then pressed. */
+  const pressFit = async (host: HTMLElement) => {
+    await act(async () => more(host).click());
+    const row = host.querySelector<HTMLButtonElement>('[data-lightbox-fit]')!;
+    const says = row.textContent;
+    await act(async () => row.click());
+    return says;
+  };
 
   test('opens at Fit; Ctrl/⌘ + wheel (and a pinch) zooms about the pointer, and the header says how far', async () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
-    expect(view(img)).toEqual({ x: 0, y: 50, scale: 0.5 });
-    expect(zoomText(host)).toBe('50%');
-    expect(fitButton(host).textContent).toBe('Actual size');
+    expect(view(img)).toEqual({ x: 60, y: 96, scale: 0.44 });
+    expect(zoomText(host)).toBeNull();
     // The pixel under the pointer (500, 300) stays under it.
     const before = view(img);
     const imageX = (500 - before.x) / before.scale;
     await wheel(stage, -100, { ctrlKey: true });
     const after = view(img);
-    expect(after.scale).toBeGreaterThan(0.6);
+    expect(after.scale).toBeGreaterThan(0.5);
     expect(after.x + imageX * after.scale).toBeCloseTo(500, 5);
     expect(stage.getAttribute('data-lightbox-stage')).toBe('zoom');
     expect(zoomText(host)).toBe(`${Math.round(after.scale * 100)}%`);
-    expect(fitButton(host).textContent).toBe('Fit');
     // ⌘ + wheel zooms too, and the event never reaches the browser's page zoom.
     const event = wheelEvent(-100, { metaKey: true });
     await act(async () => { stage.dispatchEvent(event); });
@@ -433,7 +424,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
     for (let i = 0; i < 10; i += 1) await wheel(stage, 100, { ctrlKey: true });
-    expect(view(img).scale).toBe(0.5);
+    expect(view(img).scale).toBe(0.44);
     expect(stage.getAttribute('data-lightbox-stage')).toBe('fit');
     for (let i = 0; i < 40; i += 1) await wheel(stage, -100, { ctrlKey: true });
     expect(view(img).scale).toBe(8);
@@ -444,11 +435,11 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
     await wheel(stage, -100);
-    expect(view(img).scale).toBeGreaterThan(0.5);
+    expect(view(img).scale).toBeGreaterThan(0.44);
 
     const other = await mountStepping(IMAGES[1]!.src, () => {});
     const loaded = await loadImage(other);
-    await act(async () => fitButton(other).click());
+    await pressFit(other);
     expect(view(loaded.img)).toEqual({ x: 0, y: 0, scale: 1 });
     await wheel(loaded.stage, 100);
     expect(view(loaded.img)).toEqual({ x: 0, y: -100, scale: 1 });
@@ -463,7 +454,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
   test('Fit and Actual size reset the zoom; drag pans; stepping to another image starts at Fit', async () => {
     const host = await mountStepping(IMAGES[0]!.src, () => {});
     const { stage, img } = await loadImage(host);
-    await act(async () => fitButton(host).click());
+    await pressFit(host);
     // Actual size: its own pixels, read from the top-left where it is larger than the stage.
     expect(view(img)).toEqual({ x: 0, y: 0, scale: 1 });
     expect(stage.getAttribute('data-lightbox-stage')).toBe('actual');
@@ -471,16 +462,17 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     await pointer(stage, 'pointermove', 1, 400, 250);
     await pointer(stage, 'pointerup', 1, 400, 250);
     expect(view(img)).toEqual({ x: -100, y: -50, scale: 1 });
-    await act(async () => fitButton(host).click());
-    expect(view(img)).toEqual({ x: 0, y: 50, scale: 0.5 });
+    await pressFit(host);
+    expect(view(img)).toEqual({ x: 60, y: 96, scale: 0.44 });
     await wheel(stage, -100, { ctrlKey: true });
     expect(view(img).scale).toBeGreaterThan(0.5);
     await act(async () => { press('ArrowRight'); });
     const next = await loadImage(host);
     expect(next.img).not.toBe(img);
-    expect(view(next.img).scale).toBe(0.5);
+    expect(view(next.img).scale).toBe(0.44);
     expect(next.stage.getAttribute('data-lightbox-stage')).toBe('fit');
-    expect(fitButton(host).textContent).toBe('Actual size');
+    expect(await pressFit(host)).toBe('Actual size');
+    expect(await pressFit(host)).toBe('Fit');
   });
 
   test('a double click toggles Fit and twice Fit at the point; two fingers pinch', async () => {
@@ -490,12 +482,12 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
       await pointer(stage, 'pointerdown', 1, 500, 300);
       await pointer(stage, 'pointerup', 1, 500, 300);
     }
-    expect(view(img).scale).toBe(1);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
     for (let i = 0; i < 2; i += 1) {
       await pointer(stage, 'pointerdown', 1, 500, 300);
       await pointer(stage, 'pointerup', 1, 500, 300);
     }
-    expect(view(img).scale).toBe(0.5);
+    expect(view(img).scale).toBe(0.44);
     // Two fingers 200 px apart spread to 400 px: twice the scale.
     await pointer(stage, 'pointerdown', 1, 400, 300, 'touch');
     await pointer(stage, 'pointerdown', 2, 600, 300, 'touch');
@@ -503,7 +495,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     await pointer(stage, 'pointermove', 2, 700, 300, 'touch');
     await pointer(stage, 'pointerup', 1, 300, 300, 'touch');
     await pointer(stage, 'pointerup', 2, 700, 300, 'touch');
-    expect(view(img).scale).toBeCloseTo(1, 5);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
   });
 
   test('the single image overlay zooms too; a tap beside the image closes it from the click after it, on the image it does not', async () => {
@@ -548,7 +540,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     const { stage, img } = await loadImage(host, 2000, 4000);
     expect(stage.tabIndex).toBe(0);
     expect(stage.getAttribute('aria-label')).toBe('Image: a.png');
-    await act(async () => fitButton(host).click());
+    await pressFit(host);
     // Focus on the overlay (not the stage): ↓ does not pan.
     host.querySelector<HTMLElement>('[data-image-lightbox]')!.focus();
     await act(async () => { press('ArrowDown'); });
@@ -605,13 +597,13 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     await act(async () => { stage.dispatchEvent(gesture('gestureend', 2)); });
     expect(start.defaultPrevented).toBe(true);
     expect(change.defaultPrevented).toBe(true);
-    expect(view(img).scale).toBeCloseTo(1, 5);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
     // Over the header, too, the page does not zoom.
     const header = host.querySelector('[data-lightbox-count]')!;
     const overHeader = gesture('gesturechange', 3);
     await act(async () => { header.dispatchEvent(overHeader); });
     expect(overHeader.defaultPrevented).toBe(true);
-    expect(view(img).scale).toBeCloseTo(1, 5);
+    expect(view(img).scale).toBeCloseTo(0.88, 5);
   });
 
   test('Ctrl + wheel over the header or the buttons never zooms the page; a plain wheel there is left alone', async () => {
@@ -640,7 +632,7 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     expect(host.querySelector('[data-lightbox-count]')!.textContent).toBe('2 of 2');
     expect(zoomText(host)).toBeNull();
     const second = await loadImage(host);
-    expect(view(second.img).scale).toBe(0.5);
-    expect(zoomText(host)).toBe('50%');
+    expect(view(second.img).scale).toBe(0.44);
+    expect(second.stage.getAttribute('data-lightbox-stage')).toBe('fit');
   });
 });
