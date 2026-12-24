@@ -31,7 +31,9 @@ test.beforeAll(async () => {
   url = started.stdout.trim();
   agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   const project = scratchProject(join(root, 'src'), 'billing');
-  thread = (await agent.send({ project_path: project, subject: 'Check ledger totals', thread: 'ledger', body: 'The ledger totals agree.' })).thread_id;
+  const first = await agent.send({ project_path: project, subject: 'Check ledger totals', thread: 'ledger', body: 'The ledger totals agree.' });
+  thread = first.thread_id as string;
+  await agent.send({ project_path: project, reply_to: first.message_id as string, body: 'Still agreeing.' });
   await agent.send({ project_path: project, subject: 'Rollout', thread: 'rollout', body: 'It is on for everyone.' });
 });
 
@@ -70,9 +72,17 @@ const keepBusy = (page: Page) =>
     }, 100);
   });
 
-/** Every press is sent before the first has been answered. */
+/** Every press is sent before the first has been answered; a chord's modifier is let go before the letters. */
 async function noGap(page: Page, ...keys: string[]): Promise<void> {
-  await Promise.all(keys.flatMap((key) => (key === WORDS ? [...key] : [key])).map((key) => page.keyboard.press(key === ' ' ? 'Space' : key)));
+  const { keyboard } = page;
+  await Promise.all(
+    keys.flatMap((key) => {
+      if (key === WORDS) return [...key].map((letter) => keyboard.press(letter === ' ' ? 'Space' : letter));
+      const [modifier, main] = key.split('+');
+      if (!main) return [keyboard.press(key === ' ' ? 'Space' : key)];
+      return [keyboard.down(modifier!), keyboard.down(main), keyboard.up(main), keyboard.up(modifier!)];
+    }),
+  );
 }
 
 for (const busy of [false, true]) {
@@ -91,11 +101,11 @@ for (const busy of [false, true]) {
     });
   }
 
-  test(`/ with search in, first and second time${busy ? ', the page busy' : ''}: every letter is in search`, async ({ page }) => {
+  test(`/ with search in, time after time${busy ? ', the page busy' : ''}: every letter is in search`, async ({ page }) => {
     await open(page);
     await page.waitForFunction(() => performance.getEntriesByType('resource').some((e) => /\/SearchPalette-/.test(e.name) && (e as PerformanceResourceTiming).responseEnd > 0));
     if (busy) await keepBusy(page);
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 4; i++) {
       await noGap(page, '/', WORDS);
       await expect(searchField(page)).toHaveValue(WORDS);
       await expect(search(page).locator('[data-search-group="threads"]')).toContainText('Check ledger totals');
@@ -171,21 +181,21 @@ test('a word an input method is composing when search arrives is finished, then 
   await expect(searchField(page)).toBeFocused();
 });
 
-test('a draft opened while New message is on its way: the letters go after its words', async ({ page, context }) => {
-  await open(page);
-  await page.keyboard.press('c');
-  await compose(page).getByRole('textbox', { name: 'Message' }).fill('Idea');
-  await page.keyboard.press('Escape');
-  await expect(compose(page)).toHaveCount(0);
-  const later = await context.newPage();
-  const arrive = await open(later, '', 'compose');
-  await later.locator('[data-drafts-nav]').click();
-  await later.locator('[data-draft-id] .ib-draft-open').first().click();
-  await noGap(later, ' ', WORDS);
+test('a draft opened while New message is on its way: the letters go after its words', async ({ page }) => {
+  const saved = await fetch(new URL('/api/inbox/drafts/drf_01M4XZ7Q2V8D9C1X5RZ3N0AB4T', url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: 'Idea', to: { host: 'claude-code', session: 'ses_letters', project_root: null, project_name: null, started_at: null }, project: null, files: [], base: null }),
+  });
+  expect(saved.ok, await saved.text()).toBe(true);
+  const arrive = await open(page, '', 'compose');
+  await page.locator('[data-drafts-nav]').click();
+  await page.locator('[data-draft-id] .ib-draft-open').first().click();
+  await noGap(page, ' ', WORDS);
   arrive();
-  const text = compose(later).getByRole('textbox', { name: 'Message' });
+  const text = compose(page).getByRole('textbox', { name: 'Message' });
   await expect(text).toHaveValue(`Idea ${WORDS}`);
   await expect(text).toBeFocused();
-  await later.keyboard.type('!');
+  await page.keyboard.type('!');
   await expect(text).toHaveValue(`Idea ${WORDS}!`);
 });

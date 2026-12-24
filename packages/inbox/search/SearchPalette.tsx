@@ -526,6 +526,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
     } else if (!open && dialog.open) {
       if (typeof dialog.close === 'function') dialog.close();
       else dialog.removeAttribute('open');
+      // WebKit leaves the focus in the closed box until the next frame, where a `/` counts as typing.
+      if (document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement)) document.activeElement.blur();
     }
   }, [open]);
 

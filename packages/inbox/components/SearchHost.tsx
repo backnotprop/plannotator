@@ -10,7 +10,7 @@
  * the next open asks for it again.
  */
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PartWhenIn, SearchPalettePart } from '../lazyParts';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import type { SearchPaletteProps } from '../search/SearchPalette';
@@ -48,10 +48,8 @@ export function SearchHost(props: SearchPaletteProps & { mounted: boolean; onSet
   return (
     <LazyBlockBoundary key={load.attempt} fallback={() => <OnCommit run={failed} />}>
       <PartWhenIn part={SearchPalettePart} hold={palette.open ? { label: 'Search threads, messages and files', onEscape: () => palette.onClose('dismissed') } : null}>
-        <Suspense fallback={null}>
-          <SearchPalette {...palette} />
-          {load.failed && <OnCommit run={loaded} />}
-        </Suspense>
+        <SearchPalette {...palette} />
+        {load.failed && <OnCommit run={loaded} />}
       </PartWhenIn>
     </LazyBlockBoundary>
   );

@@ -229,12 +229,25 @@ export function usePartReady(part: { isLoaded: () => boolean; preload: () => Pro
 
 /**
  * `children` once `part` is in; until then nothing, or with `hold` the person's keys (KeyHold), which the part takes
- * with `takeHeldKeys`. A word still being composed is finished first: its field going away would cut it.
+ * with `takeHeldKeys`. A word still being composed is finished first: its field going away would cut it. A part that
+ * cannot arrive throws here, for the caller's boundary.
  */
 export function PartWhenIn({ part, hold, children }: { part: { isLoaded: () => boolean; preload: () => Promise<unknown> }; hold?: { label: string; onEscape: () => void } | null | undefined; children: ReactNode }) {
-  const ready = usePartReady(part, true);
+  const [came, setCame] = useState<{ failed?: unknown } | null>(() => (part.isLoaded() ? {} : null));
   const [composing, setComposing] = useState(false);
-  if (ready && !composing) return children;
+  useEffect(() => {
+    if (came) return;
+    let live = true;
+    part.preload().then(
+      () => live && setCame({}),
+      (failed: unknown) => live && setCame({ failed }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [part, came]);
+  if (came && 'failed' in came) throw came.failed;
+  if (came && !composing) return children;
   return hold && !isTouchPhone() ? <KeyHold {...hold} onComposing={setComposing} /> : null;
 }
 
@@ -248,11 +261,11 @@ export function pressPart<P extends object>(load: () => Promise<Loaded<P>>, hold
   warmLater(part.preload);
   function Later(props: P) {
     return (
-      <PartWhenIn part={part} hold={hold && { label: hold.label, onEscape: () => hold.onEscape(props) }}>
-        <PanePart onFailed={part.retry} load={part.preload}>
+      <PanePart onFailed={part.retry} load={part.preload}>
+        <PartWhenIn part={part} hold={hold && { label: hold.label, onEscape: () => hold.onEscape(props) }}>
           <part.Part {...props} />
-        </PanePart>
-      </PartWhenIn>
+        </PartWhenIn>
+      </PanePart>
     );
   }
   return Object.assign(Later, { part });
