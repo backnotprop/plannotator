@@ -162,7 +162,7 @@ import { sendable, sendFilesOf } from '../thread/sendFiles';
 import { focusCardAgain, useSendMarks, useThreadSends } from '../thread/useThreadSends';
 import { useSendsDrawn } from '../data/actions/sendDraw';
 import { FailedReply } from '../parts/SendingReply';
-import { SendStatus, SendStrip } from '../thread/SendStrip';
+import { createLiveLine, SendStatus, SendStrip } from '../thread/SendStrip';
 import { ShipItFoot } from '../thread/ShipItFoot';
 import { ShipItPill } from '../thread/ShipItPill';
 import { shipCommandWords, shipOnOlder, useShipCommand, withoutShipSkill } from '../thread/shipCommand';
@@ -743,11 +743,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   }, []);
   // After a Send (`toEnd`) the thread stays at its end until the person scrolls up. `stopHold` ends that, and the place held after a file (`holdRef`, threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first.
   const { followEnd, holdRef, stopHold, toEnd } = useFollowEnd(bodyRef, roomRef, thread.thread_id, phone);
-  const [announced, setAnnounced] = useState('');
-  const announce = (text: string) => {
-    setAnnounced('');
-    setTimeout(() => setAnnounced(text), 30);
-  };
+  const [liveLine] = useState(createLiveLine);
+  const announce = liveLine.say;
   const articleOf = (id: string) => bodyRef.current?.querySelector<HTMLElement>(`[data-message-article="${CSS.escape(id)}"]`) ?? null;
   const headOf = (id: string) => articleOf(id)?.querySelector<HTMLElement>('[data-fold-head]') ?? null;
   // The header's attachments band (design record "inbox-attachments-header",
@@ -1847,8 +1844,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Agent arrivals are announced and enter with their first lines in view when the reader is at the end.
   const known = useRef<{ threadId: string; ids: Set<string> } | null>(null);
   const atEndRef = useRef(false);
-  const [arrived, setArrived] = useState<{ threadId: string; ids: ReadonlySet<string> }>(() => ({ threadId: thread.thread_id, ids: new Set() }));
-  const arrivedIds: ReadonlySet<string> = arrived.threadId === thread.thread_id ? arrived.ids : NO_IDS;
+  const openedOn = useRef<{ threadId: string; ids: ReadonlySet<string> } | null>(null);
+  if (openedOn.current?.threadId !== thread.thread_id) openedOn.current = { threadId: thread.thread_id, ids: new Set(thread.messages.map((m) => m.id)) };
+  const { ids: openedIds } = openedOn.current;
+  const arrivedIds = useMemo(() => new Set(thread.messages.filter((m) => m.author.kind === 'agent' && !openedIds.has(m.id)).map((m) => m.id)), [thread.messages, openedIds]);
   useLayoutEffect(() => {
     const ids = thread.messages.map((m) => m.id);
     const before = known.current;
@@ -1856,7 +1855,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (!before || before.threadId !== thread.thread_id) return;
     const added = thread.messages.filter((m) => m.author.kind === 'agent' && !before.ids.has(m.id));
     if (added.length === 0) return;
-    setArrived((current) => ({ threadId: thread.thread_id, ids: new Set([...(current.threadId === thread.thread_id ? current.ids : []), ...added.map((m) => m.id)]) }));
     const first = added[0]!;
     // Its questions come in records of their own, which can be drawn after it: its text says at once that it asks.
     const asks = added.some((m) => (m.questions ? m.questions.some((q) => q.state === 'open') : parseInboxQuestionBlocks(m.body).length > 0));
@@ -4340,7 +4338,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
   const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
     sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
-  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} messages={thread.messages} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} threadId={thread.thread_id} />;
+  const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} messages={thread.messages} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} live={liveLine} threadId={thread.thread_id} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} projectFolder={thread.project.root_shown ?? thread.project.root} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { launch: launched!.id, rex: inboxLaunchInRex(launched!), opens: thread.agent_opens === true, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
