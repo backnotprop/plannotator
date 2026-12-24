@@ -6,8 +6,8 @@
  * went out (every window reads for one). From further back it would carry again what they have, a moved order first,
  * which alone is too big in a long list. A window that holds less reads once.
  *
- * The list is built once for a change: a read is often answered between an agent's turn moving and the look that tells
- * the windows. Then the frame names that answer (`gave`) and carries nothing: a window that has it is done, another reads.
+ * The list is built once for a change: a read is often answered, or a record's list sent, between an agent's turn moving
+ * and the look that tells the windows. Then the frame names that list (`gave`) and carries nothing: a window that has it is done, another reads.
  *
  * And only for a change the window would read the list for: a label, a session, the agents while it draws them, or any
  * while a row's delivery can still move.
@@ -84,6 +84,7 @@ export function createInboxListFrames(state: () => string, cursor: () => number)
           }
           let change: ReturnType<ReturnType<InboxListFrameRead["build"]>["answer"]>;
           const at = cursor();
+          const now = watched ?? state();
           try {
             const { answer, moving } = mine.read.build();
             change = answer(mine.since);
@@ -96,7 +97,7 @@ export function createInboxListFrames(state: () => string, cursor: () => number)
           const text = change.delta && change.delta.rows.length <= INBOX_LIST_FRAME_ROWS ? JSON.stringify({ asked, ...change }) : null;
           mine.since = change.list_version!;
           mine.cursor = at;
-          if (watched !== null) note(mine, mine.since, watched);
+          note(mine, mine.since, now);
           mine.text = text !== null && text.length <= INBOX_LIST_FRAME_CHARS ? text : syncSection(INBOX_LIST_FRAME_TOO_BIG, () => JSON.stringify({ asked, list_version: change.list_version }));
           // One event goes to every stream in one task.
           queueMicrotask(() => (mine.text = null));

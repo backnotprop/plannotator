@@ -214,6 +214,25 @@ test("a message brings the list on the stream, small in a list as long as a real
   expect(others).toEqual([[], []]);
 }, 60_000);
 
+test("a turn that moves with a record is in that record's list: the look after it builds none, and the window has it", async () => {
+  const w = await waiting();
+  // Just after a look of the server's timer, so the record's frame goes before the next one.
+  w.reader.take(await w.next(() => w.poll("ses-c", true)));
+  await Bun.sleep(300);
+  w.frames.length = 0;
+  await w.turn("ses-a", false);
+  await w.send("ses-b");
+  await until(() => w.frames.length > 0);
+  const model = w.reader.take(w.frames[0]!.list!) as Model;
+  expect(w.rowOf(model, w.sent.thread_id)!.delivery).toMatchObject({ reason: "idle" });
+  await Bun.sleep(1_500);
+  const after = w.frames.slice(1).map((frame) => frame.list!);
+  expect(after.map((list) => list.delta)).toEqual(after.map(() => undefined));
+  expect(after.map((list) => w.reader.take(list))).toEqual(after.map(() => "held"));
+  await w.same(model);
+  expect(w.reads()).toBe(w.before);
+}, 30_000);
+
 test("a missed frame is noticed by the next one: one read, and the frames after it fit again", async () => {
   const w = await waiting();
   await w.next(() => w.turn("ses-a", false));
