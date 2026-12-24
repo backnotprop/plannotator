@@ -41,6 +41,7 @@ function FindSpot({ pane, start, button, tab }: { pane: FindPane; start: RefObje
     const from = cameFrom.current;
     cameFrom.current = null;
     if (from?.isConnected) from.focus({ preventScroll: true });
+    noteUsed(section());
     setOpen(false);
     if (from && (from === document.body || document.activeElement === from)) return;
     const pick = tab ? document.querySelector('[data-worker-tools]') : pane.bodyRef.current?.parentElement;
