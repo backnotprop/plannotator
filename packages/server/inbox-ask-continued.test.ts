@@ -285,3 +285,18 @@ test("a thread left open is told when its agent can be asked, however many threa
   w.ask.recheck();
   expect(w.told).toEqual([w.threadId]);
 });
+
+test("the agent drops, a window reads that, and it is back before the next look: the thread is told", async () => {
+  const w = world();
+  await w.poll("ses-old", "claude-code", { [INBOX_ASK_POLL_FIELD]: true });
+  expect(await w.canAsk()).toBe(true);
+  w.pass(INBOX_SESSION_LIVE_MS + 1);
+  expect(await w.canAsk()).toBe(false);
+  await w.poll("ses-old", "claude-code", { [INBOX_ASK_POLL_FIELD]: true });
+  w.told.length = 0;
+  w.ask.recheck();
+  expect(w.told).toEqual([w.threadId]);
+  await w.read();
+  w.ask.recheck();
+  expect(w.told).toEqual([w.threadId]);
+});

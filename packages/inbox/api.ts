@@ -21,7 +21,8 @@ import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { earlyLoad, listPath, readResponse } from './earlyList';
 import { readableRow, readableRows } from './listReadable';
-import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
+import { listAsked, listGridAsked } from './listAsked';
+import { createListReader, LIST_READ_MS, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
 import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rowsToLearn, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
@@ -1106,6 +1107,7 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
 
 const listReader = createListReader<ListModel>((since) =>
   listReadSent(getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS)),
+  listAsked,
 );
 
 /** A list as the window takes it, from a read or a frame. */
@@ -1453,7 +1455,7 @@ export const inboxApi = {
    * restarted under this tab (whose serverSession is new) so the count of
    * windows that may notify is right again.
    */
-  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; at?: number }) =>
+  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; list?: string; list_agents?: boolean; at?: number }) =>
     readJson<{ notify_reach: InboxNotifyReach }>(
       await fetch(inboxUrl('/window'), {
         method: 'POST',

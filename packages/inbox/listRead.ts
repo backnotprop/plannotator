@@ -42,24 +42,11 @@ export interface ListReader<M> {
 }
 
 /**
- * Grid (approval "inbox-agent-grid"): the reads ask for Grid's fields (`grid=1`) only while Grid is on and its page
- * shows (grid/gridOn.ts). Otherwise the list is the one it was before Grid, byte for byte.
- */
-let gridAsked = false;
-export const setListGrid = (on: boolean): void => {
-  gridAsked = on;
-};
-export const listGridAsked = (): boolean => gridAsked;
-
-/**
  * A list read with nothing arriving for this long fails (api.ts `getWithin`): a held connection (a phone back from
  * sleep over the tailnet, a proxy that keeps a dead socket) never answers, and a refresh waiting on it would swallow
  * every pull to refresh and Inbox click after it (App.tsx `refreshInbox` waits for the read it started).
  */
 export const LIST_READ_MS = 12_000;
-
-/** Lists kept to put a change together with: the newest few, for reads that were out at once. */
-const KEPT_LISTS = 4;
 
 /** When each list read started, by the list it gave: the later number started later. */
 const readOrder = new WeakMap<object, number>();
@@ -67,11 +54,10 @@ let reads = 0;
 /** The place of the read that gave this list among the window's reads; 0 for a list no read gave as it is. */
 export const listReadOrder = (list: object | null | undefined): number => (list ? (readOrder.get(list) ?? 0) : 0);
 
-export function createListReader<M extends InboxListDeltaModel & { list_version?: string }>(fetchList: (since: string) => Promise<ListReadAnswer<M>>): ListReader<M> {
-  /** Lists by version, oldest first. */
-  const kept = new Map<string, M>();
-  /** The version the next read names: the list of the latest read to start that has landed. */
-  let held: { version: string; started: number } | null = null;
+/** `asked`: the list the window shows now (listAsked.ts). */
+export function createListReader<M extends InboxListDeltaModel & { list_version?: string }>(fetchList: (since: string) => Promise<ListReadAnswer<M>>, asked: () => string = () => ''): ListReader<M> {
+  /** The list of the latest read to start that has landed, or of a frame since, as the server gave it: the next read names it. */
+  let held: { version: string; model: M; list: string; started: number } | null = null;
   let started = 0;
   /** The read this tick's calls join: not started yet. */
   let next: Promise<M> | null = null;
@@ -80,12 +66,6 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
    * reset (a window taken off with its read still out) never becomes the list the next read is put together with.
    */
   let era = 0;
-
-  const keep = (version: string, model: M) => {
-    kept.delete(version);
-    kept.set(version, model);
-    while (kept.size > KEPT_LISTS) kept.delete(kept.keys().next().value!);
-  };
 
   /** The list as the window draws it: the same object for the same list, so its place among the reads stays with it. */
   const drawn = new WeakMap<object, M>();
@@ -102,46 +82,44 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
     return theirs && mine && theirs.run === mine.run && theirs.kind === mine.kind ? theirs.n - mine.n : null;
   };
 
-  const once = async (asked: number): Promise<M> => {
+  const once = async (wanted: number): Promise<M> => {
     const mine = ++started;
     let order = ++reads;
-    const answer = await fetchList(held?.version ?? '');
-    const current = asked === era;
-    let model: M | null;
+    const list = asked();
+    // Frames taken while the read is out move the list held on: the change is put with the one it was asked against.
+    const base = held;
+    const answer = await fetchList(base?.version ?? '');
+    const current = wanted === era;
+    let asGiven: M | null;
     if ('delta' in answer && answer.delta) {
-      const base = kept.get(answer.delta.since);
-      model = base ? applyInboxListDelta<M>(base, answer) : null;
-      if (!model) {
+      asGiven = base && answer.delta.since === base.version ? applyInboxListDelta<M>(base.model, answer) : null;
+      if (!asGiven) {
         if (!current) throw new Error('The list read was out across a reset.');
-        kept.clear();
-        held = null;
-        return once(asked);
+        if (held === base) held = null;
+        return once(wanted);
       }
-    } else model = answer as M;
-    const newer = current ? after(model.list_version) : null;
-    const newest = newer !== null && newer < 0 ? kept.get(held!.version) : undefined;
-    if (newest) return shown(newest);
+    } else asGiven = answer as M;
+    const newer = current ? after(asGiven.list_version) : null;
+    if (newer !== null && newer < 0) return shown(held!.model);
+    // The window moved to another list while this read was out, and that one is here.
+    if (current && held && held.list !== list && held.list === asked()) return shown(held.model);
     // Made after the frames taken while it was out: the newest list, though it was asked for before them.
     if (newer !== null && newer > 0) order = ++reads;
-    // Kept as the server gave it: a change is put together with every row the server counts, a left out one too.
-    const asGiven = model;
-    model = shown(asGiven);
+    const model = shown(asGiven);
     readOrder.set(model, order);
-    if (current && typeof model.list_version === 'string') {
-      keep(model.list_version, asGiven);
-      if (!held || (newer === null ? mine > held.started : newer > 0)) held = { version: model.list_version, started: mine };
-    }
+    // Kept as the server gave it: a change is put together with every row the server counts, a left out one too.
+    if (current && typeof asGiven.list_version === 'string' && (!held || (newer === null ? mine > held.started : newer > 0))) held = { version: asGiven.list_version, model: asGiven, list, started: mine };
     return model;
   };
 
   let out: Promise<M> | null = null;
   const read = (): Promise<M> => {
     if (next) return next;
-    const asked = era;
+    const wanted = era;
     // A macrotask later, so every call of this tick joins it.
     const mine: Promise<M> = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
       if (next === mine) next = null;
-      return once(asked);
+      return once(wanted);
     });
     next = mine;
     out = mine;
@@ -152,16 +130,14 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
     return mine;
   };
 
-  const take = (frame: InboxListFrame): M | 'held' | null => {
-    const newer = after(frame.list_version);
+  const take = ({ asked: list, ...frame }: InboxListFrame): M | 'held' | null => {
+    const newer = list === asked() ? after(frame.list_version) : null;
     if (newer === null) return null;
     if (newer <= 0) return 'held';
-    const base = kept.get(held!.version);
-    if (!frame.delta || !base || after(frame.delta.since)! > 0) return null;
-    const asGiven = applyInboxListDelta<M>(base, frame as Parameters<typeof applyInboxListDelta<M>>[1]);
+    if (!frame.delta || after(frame.delta.since)! > 0) return null;
+    const asGiven = applyInboxListDelta<M>(held!.model, frame as Parameters<typeof applyInboxListDelta<M>>[1]);
     if (!asGiven) return null;
-    keep(frame.list_version, asGiven);
-    held = { version: frame.list_version, started: ++started };
+    held = { version: frame.list_version, model: asGiven, list, started: ++started };
     const model = shown(asGiven);
     readOrder.set(model, ++reads);
     return model;
@@ -173,7 +149,6 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
     out: () => out,
     reset: () => {
       era += 1;
-      kept.clear();
       held = null;
       next = null;
     },

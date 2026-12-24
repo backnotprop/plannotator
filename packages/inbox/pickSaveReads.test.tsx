@@ -21,6 +21,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { listPath, listQuery } from './earlyList';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
@@ -77,7 +78,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 12;
+const TESTS = 13;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -447,13 +448,41 @@ test.skipIf(!hasDom)('a frame that names the list a read is bringing waits for i
   frame('pins', { pins: [] });
   await until(() => count('/api/inbox/threads') === 1, 'the read');
   const named = (JSON.parse(lastList) as { list_version: string }).list_version;
-  frame('deliveries', { agents: true, runs: [], steps: {}, list: { list_version: named } });
+  frame('deliveries', { agents: true, runs: [], steps: {}, list: { asked: listQuery(false), list_version: named } });
   await wait(200);
   letList();
   holdList = null;
   await wait(300);
   expect(count('/api/inbox/threads')).toBe(1);
   const later = named.replace(/\d+$/, (n) => String(Number(n) + 1_000));
-  frame('deliveries', { sessions: true, runs: [], steps: {}, list: { list_version: later } });
+  frame('deliveries', { sessions: true, runs: [], steps: {}, list: { asked: listQuery(false), list_version: later } });
   await until(() => count('/api/inbox/threads') === 2, 'the read for a list it does not have');
+});
+
+test.skipIf(!hasDom)("a frame's list is drawn, with no read", async () => {
+  await open();
+  await wait(500);
+  frame('pins', { pins: [] });
+  await until(() => count('/api/inbox/threads') > 0, 'a read');
+  await wait(300);
+  reads = [];
+  const { list_version: since } = JSON.parse(lastList) as { list_version: string };
+  type Row = { thread_id: string; subject: string };
+  const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as { sections: { threads: Row[] }[] } & Record<string, unknown>;
+  const row = sections.flatMap((section) => section.threads).find((one) => one.thread_id === world.waiting)!;
+  const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
+  frame('deliveries', {
+    agents: true,
+    runs: [],
+    steps: {},
+    list: {
+      asked: listQuery(false),
+      serverSession,
+      cursor,
+      list_version: since.replace(/\d+$/, (n) => String(Number(n) + 1_000)),
+      delta: { since, rows: [{ ...row, subject: 'Brought by the frame' }], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] },
+    },
+  });
+  await until(() => (host!.textContent ?? '').includes('Brought by the frame'), 'the row as the frame has it');
+  expect(count('/api/inbox/threads')).toBe(0);
 });

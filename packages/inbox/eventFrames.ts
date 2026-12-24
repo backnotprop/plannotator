@@ -1,7 +1,7 @@
 import type { InboxReplyDraftRow, InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxStepsPresence, InboxWindowPermission } from '@plannotator/core/inbox-types';
 import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import { idsIn, localIdsIn, type InboxEvent, type InboxExperimentalSettings, type MachineView, type OutboxView, type TailscaleSettings, type UpdateCheckFailing } from './api';
-import { listQuery } from './earlyList';
+import { tellListAsked } from './listAsked';
 import { inboxUrl, rememberLocal, rememberMachine } from './inboxUrl';
 import { browserSharedEventsEnv, sharedInboxEventsSupported, subscribeOwnInboxEvents, subscribeSharedInboxEvents } from './sharedEvents';
 import { parseRestartAgents } from './restartAgents';
@@ -407,7 +407,9 @@ export function openInboxEventFrames(cursor: number, onFrame: (frame: InboxEvent
     query.set('window', win.id);
     query.set('permission', win.permission);
     query.set('origin', win.origin);
-    query.set('list', listQuery(false));
+    const { list, list_agents } = tellListAsked();
+    query.set('list', list);
+    if (list_agents) query.set('list_agents', '1');
   }
   const source = new EventSource(inboxUrl(`/events?${query}`));
   for (const name of INBOX_EVENT_FRAMES) {

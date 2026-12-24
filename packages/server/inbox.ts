@@ -203,7 +203,7 @@ import { combineSuggestions } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delta";
 import { createInboxListFrames } from "./inbox-list-frames";
-import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
+import { hasMovingDelivery, inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
 import { firstThreadWindow } from "./inbox-thread-window";
@@ -5641,7 +5641,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const { whole, agents, kind } = model();
         const answered = apart ? { ...whole, ...inboxAgentsApart(agents) } : whole;
         const same = url.searchParams.get("same") === "1", order = url.searchParams.get("order") === "1";
-        return (base: string) => listVersions.answer(kind, answered, base || null, { same, order, ...(apart ? { maps: ["agents_more"] } : {}) });
+        return {
+          answer: (base: string) => listVersions.answer(kind, answered, base || null, { same, order, ...(apart ? { maps: ["agents_more"] } : {}) }),
+          moving: hasMovingDelivery(whole.sections),
+        };
       },
       mark: () => listVersions.mark(kindNow(gridNow())),
     };
@@ -5652,11 +5655,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     query.delete("since");
     return JSON.stringify([thisComputersWindow(req, via), req.headers.get("sec-fetch-site"), query.toString()]);
   };
+  /** What changes the list each window's open stream carries. */
+  const windowLists = new Map<string, (query: string, agents: boolean, at: number) => void>();
   /** The frames of the list `query` names, for the stream `req` opened; null: a query this Inbox cannot read. */
   const joinListFrames = (req: Request, query: string, via: RequestVia) => {
     const url = new URL(`/api/inbox/threads?${query}`, req.url);
     try {
-      return listFrames.join(windowListKey(req, url, via), windowListRead(req, url, via));
+      return listFrames.join(windowListKey(req, url, via), query, windowListRead(req, url, via));
     } catch (error) {
       if (error instanceof InboxError) return null;
       throw error;
@@ -6095,11 +6100,29 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A row's delivery moved with the live sessions (no store line): windows, and a linked machine that asks
         // (`deliveries=1`), whose copy of this machine's rows would otherwise keep a "Session ended" that is over.
         // `list=<the query of the window's list read>`: the frame carries that list's change too, so the window reads nothing.
-        const listQuery = windowId && !fromDeviceDoor.has(req) ? url.searchParams.get("list") : null;
-        const listStream = listQuery && listQuery.length <= 300 ? joinListFrames(req, listQuery, via) : null;
-        const sendDeliveriesFrame = (data: object, watched: string | null = null) => {
+        // The window's report changes it when the window shows another (Grid's, the coordinator's): no reconnect.
+        let listStream: ReturnType<typeof joinListFrames> = null;
+        let listAsked: string | null = null;
+        let drawsAgents = false;
+        let listAskedAt = 0;
+        const askList = (query: string, agents: boolean, at: number) => {
+          if (at < listAskedAt) return;
+          listAskedAt = at;
+          drawsAgents = agents;
+          if (query === listAsked) return;
+          listAsked = query;
+          listStream?.leave();
+          listStream = query.length <= 300 ? joinListFrames(req, query, via) : null;
+        };
+        const firstList = windowId && !fromDeviceDoor.has(req) ? url.searchParams.get("list") : null;
+        if (firstList) {
+          askList(firstList, url.searchParams.get("list_agents") === "1", 0);
+          windowLists.set(windowId!, askList);
+        }
+        const sendDeliveriesFrame = (data: { labels?: boolean; sessions?: boolean; agents?: boolean }, watched: string | null = null) => {
           const text = JSON.stringify(data);
-          send(`event: deliveries\ndata: ${listStream ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${listStream.frame(watched)}}` : text}\n\n`);
+          const list = listStream?.frame(watched, !!data.labels || !!data.sessions || (!!data.agents && drawsAgents)) ?? null;
+          send(`event: deliveries\ndata: ${list ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${list}}` : text}\n\n`);
         };
         const sendDeliveries = (labels: boolean, sessions: boolean, agents: boolean, carried: object, watched: string | null) => {
           sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream ? carried : {}) }, watched);
@@ -6126,6 +6149,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
           clearInterval(heartbeat);
           listStream?.leave();
+          if (windowId && windowLists.get(windowId) === askList) windowLists.delete(windowId);
           unsubscribe();
           statusListeners.delete(onStatus);
           stopReach();
@@ -10232,14 +10256,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (since === null) return json(read.whole());
         // Door reads have per-device fields. Only window reads with matching
         // visibility and query options may share work across different bases.
-        if (fromDeviceDoor.has(req)) return json(read.build()(since));
+        if (fromDeviceDoor.has(req)) return json(read.build().answer(since));
         const key = windowListKey(req, url, via);
         const build = () => {
-          const answer = read.build();
           const given = listFrames.built(key);
+          const { answer, moving } = read.build();
           return (base: string) => {
             const list = answer(base);
-            given(list.list_version);
+            given(list.list_version, moving);
             return list;
           };
         };
@@ -11197,6 +11221,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
         // `thread_tab` (additive): the thread this tab shows alone ("Open in its own tab"); `--open` never moves it to another.
         windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, threadTab: parseThreadTab(body.thread_tab), at });
+        // `list`, `list_agents` (additive): the list it shows now, for its own stream's frames (`list=`).
+        if (typeof body.list === "string") windowLists.get(windowId)?.(body.list, body.list_agents === true, at ?? 0);
         return json({ notify_reach: windows.reach(notificationsState().enabled) });
       }
       if (path === "/api/inbox/restart") {

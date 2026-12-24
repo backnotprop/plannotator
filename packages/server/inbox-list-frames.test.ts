@@ -14,6 +14,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import type { InboxListFrame } from "@plannotator/core/inbox-list-delta";
 import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
+import { inboxListVersionOf } from "@plannotator/core/inbox-list-delta";
 import { listPath, listQuery } from "../inbox/earlyList";
 import { createListReader, type ListReadAnswer } from "../inbox/listRead";
 import { startInboxServer } from "./inbox";
@@ -21,7 +22,7 @@ import { INBOX_LIST_FRAME_TOO_BIG } from "./inbox-list-frames";
 import { inboxTimerStats } from "./inbox-perf";
 
 type Model = { sections: { id: string; threads: InboxListRow[] }[]; list_version?: string; agents?: unknown; cursor: number } & Record<string, any>;
-interface Frame { list?: InboxListFrame; runs?: string[]; steps?: unknown }
+interface Frame { list?: InboxListFrame; runs?: string[]; steps?: Record<string, Record<string, string>>; agents?: boolean }
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -41,7 +42,7 @@ async function world() {
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, "ledger");
   mkdirSync(project, { recursive: true });
-  const server = await startInboxServer({ dataDir: join(root, "data") });
+  const server = await startInboxServer({ dataDir: join(root, "data"), coordinator: true });
   cleanups.push(() => server.stop());
   const base = `http://127.0.0.1:${server.port}`;
   const client = new Client({ name: "inbox-list-frames-test", version: "1.0.0" });
@@ -57,14 +58,18 @@ async function world() {
     fetch(`${base}/api/inbox/messages/${message}/reply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: message, words: "Bump the version too." }) });
 
   let reads = 0;
+  /** The window shows Grid or the coordinator's screen. */
+  let grid = false;
   let hold: Promise<void> | null = null;
   const get = async (path: string) => (await (await fetch(`${base}${path}`)).json()) as Model;
   const reader = createListReader<Model>(async (since) => {
     reads += 1;
-    const answer = (await get(listPath(since, false))) as ListReadAnswer<Model>;
+    const answer = (await get(listPath(since, grid))) as ListReadAnswer<Model>;
     await hold;
     return answer;
-  });
+  }, () => listQuery(grid));
+  const report = (at: number, agents = false) =>
+    fetch(`${base}/api/inbox/window`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ window: "win-0123456789abcdef", permission: "granted", origin: "http://localhost", list: listQuery(grid), list_agents: agents, at }) });
   const listen = async (query: string) => {
     const abort = new AbortController();
     cleanups.push(() => abort.abort());
@@ -85,7 +90,7 @@ async function world() {
     return frames;
   };
   const rowOf = (model: Model, thread: string) => model.sections.flatMap((section) => section.threads).find((row) => row.thread_id === thread);
-  const full = () => get("/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1");
+  const full = () => get(`/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1${grid ? "&grid=1" : ""}`);
   /** The rows, their order and the sections, against a read of the whole list. */
   const same = async (model: Model) => {
     const whole = await full();
@@ -98,7 +103,12 @@ async function world() {
     for (let i = 0; i < threads; i++) server.store.sendMessage({ project_id: at.id, author: { kind: "agent", host: "claude-code", session: `ses-${i % 9}-old`, name: null }, body: `Note ${i}.` });
   };
   const tooBig = () => inboxTimerStats().find((timer) => timer.name === INBOX_LIST_FRAME_TOO_BIG)?.runs ?? 0;
-  return { base, fill, tooBig, reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
+  const steps = (thread: string, session: string) => server.store.setThreadSteps({ thread_id: thread, agent: { kind: "agent", host: "claude-code", session, name: null }, steps: [{ step: "Find it", status: "done" }, { step: "Fix it", status: "doing" }] });
+  const launched = (id: string) => {
+    const at = server.store.ensureProject({ name: "ledger", root: project });
+    return server.store.startPersonThread({ project_id: at.id, body: "Tidy the ledger.", to: { kind: "agent", host: "claude-code", session: null, name: null } as never, idempotency_key: id, launch: { id, agent: "claude-code", session_ref: null, folder: project, scratch: false, started_at: new Date().toISOString() } as never }).message.thread_id;
+  };
+  return { base, get, report, showGrid: (on: boolean) => (grid = on), steps, launched, fill, tooBig, reader, reads: () => reads, holdReads: (until: Promise<void> | null) => (hold = until), listen, send, poll, turn, reply, rowOf, same };
 }
 
 const WINDOW = `window=win-0123456789abcdef&permission=granted&origin=http%3A%2F%2Flocalhost&machines=1`;
@@ -118,7 +128,7 @@ async function waiting(threads = 0) {
   await until(() => frames.length > 0);
   await Bun.sleep(1_200);
   const start = await w.reader.read();
-  const other = createListReader<Model>(async (since) => (await (await fetch(`${w.base}${listPath(since, false)}`)).json()) as ListReadAnswer<Model>);
+  const other = createListReader<Model>(async (since) => (await (await fetch(`${w.base}${listPath(since, false)}`)).json()) as ListReadAnswer<Model>, () => listQuery(false));
   await other.read();
   return { ...w, sent, frames, start, other, before: w.reads(), next: async (move: () => unknown) => {
     const heard = frames.length;
@@ -215,6 +225,87 @@ test("a read answered before a frame and landing after it gives the frame's list
   const read = await w.reader.read();
   expect(w.reader.take(newer)).toBe("held");
   await w.same(read);
+}, 30_000);
+
+test("the window opens Grid while a frame of the plain list is on its way: it is not taken, and the frames after Grid's read are Grid's, each built once", async () => {
+  const w = await waiting();
+  w.steps(w.sent.thread_id, "ses-a");
+  await w.reader.read();
+  // The frame that tells the steps' write itself, if one comes, is not the one below.
+  await Bun.sleep(600);
+  let release = () => {};
+  w.holdReads(new Promise((done) => (release = done)));
+  w.showGrid(true);
+  const opened = w.reader.read();
+  await Bun.sleep(200);
+  const plain = await w.next(() => w.turn("ses-a", false));
+  expect(w.reader.take(plain)).toBeNull();
+  release();
+  w.holdReads(null);
+  const grid = await opened;
+  expect(w.rowOf(grid, w.sent.thread_id)!.steps_progress).toMatchObject({ done: 1, total: 2 });
+  await w.report(1);
+  await w.reader.read();
+  let last: number | null = null;
+  for (const busy of [true, false, true]) {
+    const frame = await w.next(() => w.turn("ses-a", busy));
+    const model = w.reader.take(frame) as Model;
+    expect(w.rowOf(model, w.sent.thread_id)!.steps_progress).toMatchObject({ done: 1, total: 2 });
+    // Every list given out, of any kind, has the next number.
+    const { n } = inboxListVersionOf(frame.list_version)!;
+    if (last !== null) expect(n).toBe(last + 1);
+    last = n;
+  }
+  // An older report that lands late changes nothing.
+  w.showGrid(false);
+  await w.report(0);
+  w.showGrid(true);
+  await w.same(w.reader.take(await w.next(() => w.turn("ses-a", false))) as Model);
+}, 30_000);
+
+test("the list is built only for a change the window would read it for: the agents alone, while nothing draws them, are not", async () => {
+  const w = await world();
+  await w.send("ses-a");
+  await w.poll("ses-a", true);
+  await w.reader.read();
+  const frames = await w.listen(WINDOW + LIST);
+  await until(() => frames.length > 0);
+  await Bun.sleep(1_200);
+  const agents = async (busy: boolean) => {
+    const heard = frames.length;
+    await w.turn("ses-a", busy);
+    await until(() => frames.length > heard);
+    return frames.at(-1)!;
+  };
+  // The first list built says that no row's delivery can move.
+  await agents(false);
+  const unseen = await agents(true);
+  expect(unseen.agents).toBe(true);
+  expect(unseen.list).toBeUndefined();
+  await w.report(1, true);
+  expect((await agents(false)).list).toBeDefined();
+}, 30_000);
+
+test("a frame names the thread whose run line moved, and only it", async () => {
+  const w = await waiting();
+  const first = w.launched("lch_first");
+  await until(() => w.frames.some((frame) => frame.runs?.includes(first)));
+  await Bun.sleep(600);
+  const heard = w.frames.length;
+  const second = w.launched("lch_second");
+  await until(() => w.frames.slice(heard).some((frame) => frame.runs?.includes(second)));
+  expect(w.frames.slice(heard).flatMap((frame) => frame.runs ?? [])).toEqual([second]);
+}, 30_000);
+
+test("a frame has the presence of a steps list the window read, once it moved", async () => {
+  const w = await waiting();
+  w.steps(w.sent.thread_id, "ses-a");
+  const { steps } = (await w.get(`/api/inbox/threads/${w.sent.thread_id}/steps`)) as unknown as { steps: { id: string; presence: string }[] };
+  expect(steps[0]!.presence).toBe("working");
+  await w.next(() => w.turn("ses-a", false));
+  expect(w.frames.at(-1)!.steps).toEqual({ [w.sent.thread_id]: { [steps[0]!.id]: "idle" } });
+  await w.next(() => w.poll("ses-c", true));
+  expect(w.frames.at(-1)!.steps).toEqual({});
 }, 30_000);
 
 test("a window that names no list, and a linked machine's stream, hear what they heard before", async () => {

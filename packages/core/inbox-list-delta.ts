@@ -13,7 +13,7 @@
  * side (which rows changed since a version) is `packages/server/inbox-list-delta.ts`.
  */
 
-import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection } from "./inbox-types";
+import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection, InboxRowDelivery } from "./inbox-types";
 
 /** The model's lists of rows besides the sections: kept in order by id in a delta. */
 export const INBOX_LIST_DELTA_LISTS = ["snoozed", "pins", "coordinator_rows"] as const;
@@ -30,9 +30,9 @@ export function inboxListVersionOf(version: string | null | undefined): { run: s
 /**
  * The list on `event: deliveries` (`list=` on the stream): a delta answer from `since`, the stream's frame before it, or
  * only the versions when the change is too big or the list is another's. It fits every list from `since` up to its own
- * version: what changed after `since` covers what changed after any later one.
+ * version: what changed after `since` covers what changed after any later one. `asked`: the query it is the list of.
  */
-export type InboxListFrame<M extends InboxListDeltaModel = InboxListDeltaModel> = { list_version: string } & (Partial<Omit<M, keyof InboxListDeltaModel>> & { delta?: InboxListDelta });
+export type InboxListFrame<M extends InboxListDeltaModel = InboxListDeltaModel> = { asked: string; list_version: string } & (Partial<Omit<M, keyof InboxListDeltaModel>> & { delta?: InboxListDelta });
 
 /** A section in a delta: its id and label, and its rows by thread id, in order. */
 export type InboxListDeltaSection = Omit<InboxListSection, "threads"> & { threads: string[] };
@@ -187,4 +187,16 @@ export function applyInboxListDelta<M extends InboxListDeltaModel>(base: M, answ
     if (ids) model[list] = take(ids);
   }
   return missing ? null : (model as unknown as M);
+}
+
+/**
+ * Some row's delivery can still move with the live sessions, so
+ * `event: deliveries` reads the list again: anything but delivered, and
+ * saved for an agent that only reads the thread (`reads`), which only a store
+ * line (its read) changes.
+ */
+export function hasMovingDelivery(sections: readonly InboxListSection[] | null): boolean {
+  const moves = (d: InboxRowDelivery | null | undefined) => !!d && d.state !== 'delivered' && !(d.state === 'saved' && d.reason === 'reads');
+  // A launched thread's row (`run` present, launch only) moves with its agent: Starting, Working, Stopped on you.
+  return !!sections?.some((section) => section.threads.some((row) => moves(row.delivery) || row.run !== undefined));
 }

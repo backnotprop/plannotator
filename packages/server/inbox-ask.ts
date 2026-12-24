@@ -136,9 +136,13 @@ export function createInboxAsk(options: {
    */
   const openRead = new Map<string, string>();
   const left = new Map<string, number>();
-  /** What was told stays: another window's read may be older than this one's. */
+  /**
+   * Another window's read may be older than this one's, so what was told is not replaced by it: when the two differ,
+   * this one matches nothing (`""`) and the next look tells the thread again.
+   */
+  const toldWith = (told: string | undefined, key: string): string => (told === undefined || told === key ? key : "");
   const noteRead = (read: Map<string, string>, limit: number, threadId: string, key: string): string | null => {
-    const told = read.get(threadId) ?? key;
+    const told = toldWith(read.get(threadId), key);
     read.delete(threadId);
     read.set(threadId, told);
     if (read.size <= limit) return null;
@@ -147,7 +151,7 @@ export function createInboxAsk(options: {
     return oldest;
   };
   const noteOwnRead = (threadId: string, key: string) => {
-    if (openRead.has(threadId)) return;
+    if (openRead.has(threadId)) return void openRead.set(threadId, toldWith(openRead.get(threadId), key));
     const at = left.get(threadId);
     left.delete(threadId);
     if (at !== undefined && performance.now() - at <= OPEN_AGAIN_MS) return void openRead.set(threadId, key);
