@@ -963,7 +963,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const actionRow = key && !card ? body.querySelector<HTMLElement>(`${inMessage} [data-action-card="${key}"]`) : null;
       const element = card ?? actionRow ?? article;
       stopHold();
-      holdRef.current = landOn(body, element, reducedMotion() ? 'auto' : 'smooth', sectionRef.current ?? body);
+      holdRef.current = landOn(body, element, reducedMotion(), sectionRef.current ?? body);
       // The card's prompt is what names it (its aria-labelledby): focus it there when asked, else the card. An
       // action row's prompt is its task, the row's toggle.
       const promptId = target.focus === 'prompt' ? card?.getAttribute('aria-labelledby') : null;
