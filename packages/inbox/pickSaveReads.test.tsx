@@ -21,6 +21,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { OutboxView } from '@plannotator/core/inbox-wire-models';
 import { listPath, listQuery } from './earlyList';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
@@ -64,6 +65,8 @@ let slow = false;
 /** The next list read's answer waits for `letList()`. */
 let holdList: Promise<void> | null = null;
 let lastList = '';
+/** Each read of the held writes, answered by the test (`outboxAsks`); null: by the Inbox. */
+let outboxAsks: ((answer: OutboxView[] | null) => void)[] | null = null;
 /** The next saves never answer, as on a connection that went away without a word. */
 let hang = false;
 /** The next saves land only on `land()`, and their record never comes. */
@@ -89,7 +92,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 16;
+const TESTS = 20;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -140,6 +143,7 @@ beforeEach(() => {
   agentsReads = 0;
   slow = false;
   holdList = null;
+  outboxAsks = null;
   hang = false;
   gated = false;
   land = () => {};
@@ -152,6 +156,12 @@ beforeEach(() => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? 'GET';
+    if (outboxAsks && method === 'GET' && path === '/api/inbox/outbox') {
+      const asks = outboxAsks;
+      const entries = await new Promise<OutboxView[] | null>((answer) => asks.push(answer));
+      if (!entries) return new Response('{}', { status: 503 });
+      return new Response(JSON.stringify({ waiting: entries.filter((entry) => !entry.notice), notices: entries.filter((entry) => entry.notice) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     answered.push(`${method} ${path.split('?')[0]}`);
     if (method === 'POST' && path.endsWith('/picks') && answer.status === 200) {
@@ -555,4 +565,77 @@ test.skipIf(!hasDom)('the report that the agents are drawn never reached the Inb
   frame('deliveries', { agents: true, runs: [], steps: {} });
   await until(() => count('/api/inbox/threads') === 1, 'the read');
   await until(() => answered.includes('POST /api/inbox/window'), 'the report');
+});
+
+const FAR = `ibx_01K${'0'.repeat(22)}M`;
+const farMachines = (at: number) => ({
+  machines: [{ id: FAR, name: 'MacBook', self: false, state: 'offline', since: '2026-10-30T10:42:00.000Z', reason: null, version: '0.29.52', address: null, both_ways: true, waiting: 0, list_cursor: at }],
+});
+const heldReply = (more: Partial<OutboxView> = {}): OutboxView => ({
+  key: 'held-1', machine: FAR, route: 'messages/msg_far/reply', state: 'queued', queued_at: '2026-12-23T10:00:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false,
+  words: 'Ship it on Friday', thread: world.waiting, ...more,
+});
+const drawn = () => host!.querySelector('[data-outbox="held-1"]') !== null;
+/** A window whose stream just opened, its read of the held writes out. */
+async function openedStream(asks: ((answer: OutboxView[] | null) => void)[]) {
+  outboxAsks = asks;
+  await open();
+  frame('hello', {});
+  frame('machines', farMachines(1));
+  await until(() => asks.length > 0, 'the read of the held writes');
+  await wait(100);
+  return asks.at(-1)!;
+}
+
+test.skipIf(!hasDom)('a reply held for an away computer while the held writes are read stays: the older answer does not have it', async () => {
+  const answer = await openedStream([]);
+  frame('outbox', heldReply());
+  await until(() => drawn(), 'the held reply');
+  answer([]);
+  await wait(200);
+  expect(drawn()).toBe(true);
+});
+
+test.skipIf(!hasDom)('a held reply delivered while the held writes are read does not wait again', async () => {
+  const asks: ((answer: OutboxView[] | null) => void)[] = [];
+  (await openedStream(asks))([heldReply()]);
+  await until(() => drawn(), 'the held reply');
+  frame('hello', {});
+  frame('machines', farMachines(2));
+  await until(() => asks.length > 1, 'the read after a reconnect');
+  frame('outbox', heldReply({ state: 'delivered' }));
+  await until(() => !drawn(), 'the delivery');
+  asks.at(-1)!([heldReply()]);
+  await wait(200);
+  expect(drawn()).toBe(false);
+});
+
+test.skipIf(!hasDom)('a notice dismissed while the held writes are read stays dismissed', async () => {
+  const asks: ((answer: OutboxView[] | null) => void)[] = [];
+  const lost = () => heldReply({ state: 'dropped', notice: { kind: 'not_delivered', at: '2026-12-23T10:01:00.000Z' } });
+  (await openedStream(asks))([lost()]);
+  await until(() => drawn(), 'the notice');
+  frame('hello', {});
+  frame('machines', farMachines(2));
+  await until(() => asks.length > 1, 'the read after a reconnect');
+  act(() => host!.querySelector<HTMLElement>('[data-outbox-dismiss]')!.click());
+  await until(() => !drawn(), 'the notice to go');
+  asks.at(-1)!([lost()]);
+  await wait(200);
+  expect(drawn()).toBe(false);
+});
+
+test.skipIf(!hasDom)('a read of the held writes that fails is made again at the next news of a linked computer, and one that lands is not', async () => {
+  const asks: ((answer: OutboxView[] | null) => void)[] = [];
+  await openedStream(asks);
+  for (const answer of asks) answer(null);
+  await wait(200);
+  const failed = asks.length;
+  frame('machines', farMachines(2));
+  await until(() => asks.length === failed + 1, 'the read again');
+  asks.at(-1)!([heldReply()]);
+  await until(() => drawn(), 'the held reply');
+  frame('machines', farMachines(3));
+  await wait(200);
+  expect(asks.length).toBe(failed + 1);
 });
