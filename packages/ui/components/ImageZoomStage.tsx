@@ -374,7 +374,10 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     (el: HTMLElement, view: ZoomViewport, animate: boolean) => {
       el.style.transition = animate && !prefersReducedMotion() ? 'transform 180ms cubic-bezier(0.2, 0, 0, 1)' : 'none';
       el.style.transform = `translate(${view.x}px, ${view.y + clearRef.current.top}px) scale(${view.scale})`;
-      el.style.borderRadius = `${radius / view.scale}px`;
+      const image = dimsRef.current;
+      // A 16 px picture stays a square.
+      const shown = image ? Math.min(image.width, image.height) * view.scale : Infinity;
+      el.style.borderRadius = `${Math.min(radius, shown / 8) / view.scale}px`;
     },
     [radius],
   );

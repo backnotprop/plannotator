@@ -408,6 +408,7 @@ test('on an iPhone (WebKit) an image in a message opens full screen and the tool
     const inline = page.locator(`.ib-body img[data-inline-image="${world.ids['checkout-b-steps.png']}"]`);
     await inline.scrollIntoViewIfNeeded();
     await inline.click();
+    await viewFromLightbox(page);
     await expect(page.locator('[data-attachment-pane]')).toHaveAttribute('data-attachment-pane', world.ids['checkout-b-steps.png']!);
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(shotsDir, '08-phone-inline-image-light.png') });
@@ -651,6 +652,8 @@ test('the lightbox zooms: Ctrl + wheel about the pointer, drag pans, a double cl
       });
     await expect.poll(async () => (await rect()).naturalWidth).toBe(2400);
     await expect.poll(async () => Math.round((await rect()).width)).toBeLessThan(2400);
+    // Grown in from the small picture first.
+    await box.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))));
     const fit = await rect();
     await expect(zoom).toHaveCount(0);
     // Ctrl + wheel near the image's top-left corner: the image pixel under the pointer stays under it.
@@ -1042,6 +1045,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
     const inline = phone.locator(`.ib-body img[data-inline-image="${ids['summary.png']}"]`);
     await inline.scrollIntoViewIfNeeded();
     await inline.click();
+    await viewFromLightbox(phone);
     const stage = phone.locator('[data-attachment-pane] [data-image-zoom-stage]');
     await expect(stage).toHaveAttribute('data-image-zoom-stage', 'fit');
     const p = (await stage.boundingBox())!;

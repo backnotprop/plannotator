@@ -343,6 +343,8 @@ test('a phone: a tap on a picture choice opens the viewer with its name and Pick
     const pics = question(page, plain.thread, plain.message, ask.pictures);
     await pics.scrollIntoViewIfNeeded();
     await pics.locator('[data-question-zoom]').first().tap();
+    await page.locator('[data-lightbox-more] > button').tap();
+    await page.locator('[data-lightbox-open-viewer]').tap();
     await expect(viewer(page)).toBeVisible();
     await expect(page.locator('[data-option-caption]')).toContainText('Tuesday');
     await page.waitForTimeout(700);

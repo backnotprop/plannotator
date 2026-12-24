@@ -164,6 +164,8 @@ test.skipIf(!hasDom)("a click, Enter or Space on a picture opens the lightbox ov
   await act(async () => img('gone').click());
   expect(lightbox()!.getAttribute('aria-label')).toBe('gone, image 3 of 3');
   expect(await openInViewer()).toBeNull();
+  // The ⋯ list first, then the lightbox.
+  await escape();
   await escape();
   for (const key of ['Enter', ' ']) {
     await act(async () => {

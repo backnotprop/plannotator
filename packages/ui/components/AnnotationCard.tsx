@@ -381,7 +381,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
         {header != null && header !== false && (
           <div
             data-annotation-card-header="true"
-            className="flex min-w-0 items-center"
+            className="flex min-w-0 items-center has-[[data-card-lead]]:order-first"
             onClick={(e: React.MouseEvent) => e.stopPropagation()}
             onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}
           >

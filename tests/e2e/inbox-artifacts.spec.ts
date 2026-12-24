@@ -411,9 +411,10 @@ test('a phone (iPhone 15, WebKit): a screen of its own, two columns, Back to the
     await shot(page, '06-artifacts-phone', { reload: true });
     // A tile opens the file full screen; Back returns to the grid, Back again to the thread.
     await tiles(page).nth(4).tap();
-    await expect(page.locator('[data-attachment-pane]')).toBeVisible();
+    const large = page.locator('[data-attachment-pane], [data-image-lightbox]');
+    await expect(large).toBeVisible();
     await page.goBack();
-    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+    await expect(large).toHaveCount(0);
     await expect(tiles(page)).toHaveCount(11);
     await page.locator('[data-artifacts-phone-back]').tap();
     await expect(page.locator('[data-artifacts-view]')).toHaveCount(0);

@@ -168,14 +168,14 @@ test.skipIf(!hasDom)('draw a box with the Comment tool, write the comment, save:
   expect(region.getAttribute('aria-pressed')).toBe('true');
   expect(stage.getAttribute('data-region-tool-active')).toBe('comment');
 
-  // At Fit (50%, the image at y = 50) a drag from (100, 150) to (300, 250)
+  // At Fit (44%, the image's corner at 60, 96 on screen) a drag from (149, 185) to (323, 271)
   // covers image pixels (200, 200) to (400, 400).
-  await pointer(stage, 'pointerdown', 100, 150);
-  await pointer(stage, 'pointermove', 200, 200);
+  await pointer(stage, 'pointerdown', 148.1, 184.1);
+  await pointer(stage, 'pointermove', 235.9, 227.9);
   expect(viewer.querySelector('[data-region-draft]')).not.toBeNull();
   expect(viewer.querySelector('[data-region-size]')!.textContent).toBe('200 × 100');
-  await pointer(stage, 'pointermove', 300, 250);
-  await pointer(stage, 'pointerup', 300, 250);
+  await pointer(stage, 'pointermove', 323.9, 271.9);
+  await pointer(stage, 'pointerup', 323.9, 271.9);
   await settle();
   expect(viewer.querySelector('[data-region-pending]')).not.toBeNull();
 
@@ -379,9 +379,9 @@ test.skipIf(!hasDom)('a box waiting for its comment keeps the viewer on its imag
   await mountHost(TWO);
   const { stage } = await openViewer();
   await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool]')!.click());
-  await pointer(stage, 'pointerdown', 100, 150);
-  await pointer(stage, 'pointermove', 300, 250);
-  await pointer(stage, 'pointerup', 300, 250);
+  await pointer(stage, 'pointerdown', 148.1, 184.1);
+  await pointer(stage, 'pointermove', 323.9, 271.9);
+  await pointer(stage, 'pointerup', 323.9, 271.9);
   await settle();
   const textarea = document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea')!;
   await typeInto(textarea, 'half written');

@@ -1029,7 +1029,7 @@ export const ImageLightbox: React.FC<{
                 {Math.round(scale * 100)}%
               </button>
             )}
-            {!phone && current.verdict}
+            {!phone && current.verdict && <span className="flex [&_button:first-child]:rounded-l-full [&_button:last-child]:rounded-r-full" data-lightbox-verdict="">{current.verdict}</span>}
             {!phone && tools}
             {current.tools}
             {menu}

@@ -248,10 +248,12 @@ test('a picture choice the Inbox did not keep has no Comment tool, the kept one 
   await context.close();
 });
 
-test('a phone: a tap pins the spot in the file viewer', async ({ browser }) => {
+test('a phone: a tap pins the spot in the file viewer, from the lightbox's ⋯', async ({ browser }) => {
   const sent = await send('phone');
   const { page, errors } = await open(browser, laptop, sent.thread_id, true);
   await picture(page).tap();
+  await lightbox(page).locator('[data-lightbox-more] > button').tap();
+  await lightbox(page).locator('[data-lightbox-open-viewer]').tap();
   const viewer = page.locator('[data-attachment-pane].ib-full');
   const spot = viewer.locator('[data-image-box]').first();
   await expect(spot).toBeEnabled();

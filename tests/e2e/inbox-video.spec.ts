@@ -180,6 +180,8 @@ test('an agent attaches a film: kind video, a tile that offers Play', async () =
 test('the film plays in the pane by HTTP Range; typing pauses it and pins the moment; Comment keeps the frame', async () => {
   const page = world.page;
   await page.locator(`button[data-attachment-id="${world.filmId}"]`).click();
+  await page.locator('[data-lightbox-more] > button').click();
+  await page.locator('[data-lightbox-open-viewer]').click();
   const pane = page.locator(`[data-attachment-pane="${world.filmId}"]`);
   await expect(pane.locator('video[data-video-player]')).toBeVisible();
   await videoReady(page);

@@ -155,6 +155,8 @@ test("the owner's path: the preview under a message opens full screen; × brings
   await freshThread();
   await shot(p, 'desktop-01-thread');
   await preview().click();
+  await p.locator('[data-lightbox-more] > button').click();
+  await p.locator('[data-lightbox-open-viewer]').click();
   await expect(pane()).toHaveAttribute('data-full-view', '');
   await expect(pane()).toHaveAttribute('data-attachment-pane', world.ids['receipt.png']!);
   await shot(p, 'desktop-02-full-screen');

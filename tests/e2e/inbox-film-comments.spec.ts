@@ -109,7 +109,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     expect(body).toMatch(/0:01[^\n]*an area marked 50% to 80% from the left, 50% to 90% from the top/);
     expect(body).toContain('Too dark here.');
     expect(body).toContain('Crop this part.');
-    expect(body.match(/clip\.webm[^\n]*marked up/g)?.length ?? 0, body).toBeGreaterThanOrEqual(2);
+    expect(body.match(/clip at 0:0[13], marked up/g)?.length ?? 0, body).toBeGreaterThanOrEqual(2);
     await context.close();
   });
 }

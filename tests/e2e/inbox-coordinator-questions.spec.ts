@@ -636,7 +636,7 @@ test("a question's picture opens over that question's options: on a computer the
     await opens();
     const file = page.locator('[data-attachment-pane]');
     const caption = page.locator('[data-option-caption]');
-    if (!(page.viewportSize()!.width < 500)) {
+    {
       await expect(viewer(page)).toHaveAttribute('aria-label', 'A · One by one, image 1 of 2');
       await page.keyboard.press('ArrowRight');
       await expect(viewer(page)).toHaveAttribute('aria-label', 'B · Together, image 2 of 2');
@@ -757,8 +757,8 @@ test('a passed-up card draws its message whole, as in its thread: its pictures w
       await card(page, a).scrollIntoViewIfNeeded();
       await shot(page, `8-pictures-around-${name}`);
       await card(page, a).locator('img[alt="The card in the first message"]').first().click();
-      if (page !== w.phone) {
-        // A computer: the lightbox over the message's three pictures, then the viewer one step away.
+      {
+        // The lightbox over the message's three pictures, then the viewer one step away.
         await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'The card in the first message, image 2 of 3');
         await page.locator('[data-lightbox-more] > button').click();
         await page.locator('[data-lightbox-open-viewer]').click();
@@ -893,7 +893,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
       // A choice's picture: on a computer the lightbox over this question's choices, then the worker's full screen viewer, as in its thread.
       await one.locator('[data-question-zoom]').first().click();
-      if (!phone) {
+      {
         await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'A · Compact, image 1 of 2');
         await page.waitForTimeout(800);
         await still('9-lightbox');

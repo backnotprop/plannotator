@@ -42,7 +42,7 @@ export function useFilmStage(wanted: boolean): FilmModule | null {
   return module;
 }
 
-const CARD_PARTS = () => ({ quote: false, images: false });
+const CARD_PARTS = () => ({ type: false, quote: false, images: false });
 
 /** A film's comments in the order of its moments, each by its number there. */
 export function useFilmComments(all: readonly Annotation[], selectedId: string | null) {
@@ -76,7 +76,7 @@ export function useFilmComments(all: readonly Annotation[], selectedId: string |
         if (when === null) return null;
         const frame = annotation.images?.[0];
         return (
-          <span className="mb-1.5 flex items-center gap-2.5" data-film-card={annotation.id}>
+          <span className="flex items-center gap-2.5" data-card-lead="" data-film-card={annotation.id}>
             {frame && <img src={getImageSrc(frame.path)} alt="" className="h-12 w-auto max-w-[86px] flex-none rounded-[5px] object-cover ring-1 ring-border/80" />}
             <button type="button" className="flex items-center gap-1.5 rounded-md text-[12.5px] font-medium tabular-nums text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Go to ${when}`} onClick={() => go(annotation.id)}>
               <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9.5px] font-bold text-primary-foreground" aria-hidden="true">{numbers.get(annotation.id)}</span>

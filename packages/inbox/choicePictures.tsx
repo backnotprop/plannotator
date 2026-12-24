@@ -3,7 +3,7 @@
  * lightbox"; films too since 2026-12-24): a question's choices, a card's pictures, a message's own, its files
  * (mediaLightbox.tsx), each with the Comment tool and, in ⋯, Open in viewer.
  */
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { InboxAttachment, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { attachmentVideoUrl } from './attachments';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
@@ -13,6 +13,7 @@ import { cloudMediaNotSent, inboxMessageImageUrl, namedImageUrl } from './images
 import { fileAwayOf, fileNowSha, useMarksVersion } from './data/artifactMarks';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';
+import { backBy } from './history';
 import { pairOf } from './comparePair';
 import { pictureKey, usePictureComments, type PictureFile } from './pictureComments';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
@@ -121,18 +122,45 @@ function Commented({ files, ...props }: LightboxPictures & { onClose: () => void
   return <Lightbox {...props} regions={usePictureComments(files)} />;
 }
 
+/** On a phone what is open large is a screen of its own: Back closes it, and its own close is that Back. */
+function usePhoneBack(phone: boolean, onClose: () => void): (then?: () => void) => void {
+  const close = useRef(onClose);
+  close.current = onClose;
+  const after = useRef<(() => void) | undefined>(undefined);
+  const pushed = useRef(false);
+  useEffect(() => {
+    if (!phone) return;
+    const { ibFrom: _, ...state } = (window.history.state ?? {}) as Record<string, unknown>;
+    window.history.pushState({ ...state, ibPicture: true }, '');
+    pushed.current = true;
+    const gone = () => {
+      pushed.current = false;
+      close.current();
+      after.current?.();
+    };
+    window.addEventListener('popstate', gone);
+    return () => window.removeEventListener('popstate', gone);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (then) => {
+    after.current = then;
+    if (pushed.current && backBy(1)) return;
+    onClose();
+    then?.();
+  };
+}
+
 function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { onClose: () => void; regions?: LightboxRegionComments }) {
   const shown = pictures[index]!;
   const phone = useIsMobile();
+  const leave = usePhoneBack(phone, onClose);
   const actions = (p: LightboxPicture): LightboxAction[] => [
     ...(p.open
       ? [{
           label: 'Open in viewer',
           attributes: { 'data-lightbox-open-viewer': '' },
           onSelect: () => {
-            onClose();
             // After the lightbox is gone: its unmount gives focus back to what opened it, which would take it from the viewer.
-            requestAnimationFrame(() => p.open!());
+            leave(() => requestAnimationFrame(() => p.open!()));
           },
         }]
       : []),
@@ -163,7 +191,7 @@ function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { on
       closeBeside
       // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.
       at={index}
-      onClose={onClose}
+      onClose={() => leave()}
     />
   );
 }
