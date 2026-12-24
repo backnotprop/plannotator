@@ -26,7 +26,7 @@ import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
-import { listCursorOf, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
+import { listCursorOf, listHasRecord, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyDraftList, takeDraftRow } from './data/apply/draft';
 import { applyListRecord } from './data/apply/list';
@@ -1407,7 +1407,7 @@ function Inbox() {
     const listOnStream = (seq: number): Promise<ListModel | null> | null => {
       if (streamed !== shownList() || !(seq > 0 && seq < Infinity)) return null;
       return new Promise((resolve) => {
-        const here = () => (listCursor.current?.cursor ?? -1) >= seq;
+        const here = () => listHasRecord(listCursor.current, seq);
         const look = () => {
           if (!here()) return void streamWaits.push(look);
           clearTimeout(late);
@@ -1466,7 +1466,7 @@ function Inbox() {
     const pause = createRecordPause((): Promise<ListModel | null> => {
         const records = batch;
         batch = newRecordBatch();
-        const listed = !eventListTimer && batchSeq > 0 && (listCursor.current?.cursor ?? -1) >= batchSeq ? latestRef.current : null;
+        const listed = !eventListTimer && batchSeq > 0 && listHasRecord(listCursor.current, batchSeq) ? latestRef.current : null;
         const seq = eventListTimer ? 0 : batchSeq;
         batchSeq = 0;
         // This read starts after every event that asked for one meanwhile: it is theirs too.
