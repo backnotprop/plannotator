@@ -42,7 +42,7 @@ export function useDecideSitting({
   setDecide,
   decideOpener,
   decisionWatch,
-  refreshDecisions: readDecisions,
+  refreshDecisions,
   refreshList,
   route,
   rows,
@@ -71,17 +71,14 @@ export function useDecideSitting({
   decisionWatch.current.keyOf = (id) => { const row = rows.get(id); return row ? decideKeyOf(row) : null; };
   /** One that fails or is behind goes again by itself: no later record of the thread need come to ask for it. */
   const retry = useRef<{ timer?: ReturnType<typeof setTimeout>; wait: number }>({ wait: DECISIONS_RETRY_MS });
-  const refreshDecisions = useCallback(async (fresh?: boolean): Promise<boolean> => {
-    const landed = await readDecisions(fresh);
-    const watch = decisionWatch.current;
+  decisionWatch.current.ended = (whole) => {
     clearTimeout(retry.current.timer);
-    if (landed && !watch.behind) retry.current.wait = DECISIONS_RETRY_MS;
-    else if (watch.on) {
+    if (whole) retry.current.wait = DECISIONS_RETRY_MS;
+    else if (decisionWatch.current.on) {
       retry.current.timer = setTimeout(() => void refreshDecisions(true), retry.current.wait);
       retry.current.wait = Math.min(retry.current.wait * 2, DECISIONS_RETRY_MOST_MS);
     }
-    return landed;
-  }, [readDecisions, decisionWatch]);
+  };
   useEffect(() => () => clearTimeout(retry.current.timer), []);
   useEffect(() => {
     if (decisionModeOn) void refreshDecisions();

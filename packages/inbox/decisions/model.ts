@@ -63,8 +63,8 @@ export interface DecisionWatch {
   keyOf?: (threadId: string) => string | null;
   /** The key each thread had as the last read of its decisions went out. */
   readAt: Map<string, string | null>;
-  /** The last read had only what a linked computer last gave: it is owed again. */
-  behind?: boolean;
+  /** Told as each read ends: not `whole` when it failed or had only what a linked computer last gave, so it is owed again. */
+  ended?: (whole: boolean) => void;
 }
 
 /** A decisions read that failed or was behind goes again after this, twice as long each time up to the most. */

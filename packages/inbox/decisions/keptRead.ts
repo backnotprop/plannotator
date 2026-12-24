@@ -28,13 +28,14 @@ export async function readKeptDecisions(
     // Threads watched since the read went out: their decisions are not in it (a later read brings them).
     const asked = new Set(threads);
     watch.applied = order;
-    watch.behind = result.behind === true;
+    watch.ended?.(result.behind !== true);
     const kept = keepWatched(result.decisions, watch, result.snoozed_workers, result.counts, asked);
     // A read that brought nothing new keeps the decisions drawn (listSame.ts `keepSame`): nothing is drawn again.
     if (watch.on) setDecisions((current) => keepSame(current, kept));
     return true;
   } catch {
     // Off on the server (another window turned it off: the next settings read says so), or the read failed.
+    watch.ended?.(false);
     return false;
   }
 }

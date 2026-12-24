@@ -65,6 +65,7 @@ async function open(first: InboxListRow) {
     const { decideInThread, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route: { page: 'inbox', thread: row.thread_id, file: null, ref: null }, rows, back });
     decideInThread(row.thread_id);
     touched = decisionsTouched;
+    read = refreshDecisions;
     useDecisionQueue(true, false, rows, openQueue, back);
     return null;
   }
@@ -77,6 +78,7 @@ async function open(first: InboxListRow) {
   kept.length = 0;
   queue = 0;
 }
+let read: () => Promise<boolean>;
 let touched: (records: { any: boolean; threads: Set<string>; applied: Set<string>; own: Set<string> }) => boolean;
 const recordOf = (id: string) => ({ any: false, threads: new Set([id]), applied: new Set<string>(), own: new Set<string>() });
 
@@ -118,6 +120,13 @@ test.skipIf(!hasDom)('a read that failed, and one a linked computer was too late
   await act(async () => void jest.advanceTimersByTime(600_000));
   await settle();
   expect([kept.length, queue]).toEqual([3, 3]);
+  // One App sends itself (a snooze moved, a reconnect) too.
+  answer = async () => { throw new Error('offline'); };
+  await act(async () => void (await read()));
+  answer = async () => ({ decisions: [] });
+  await act(async () => void jest.advanceTimersByTime(5_000));
+  await settle();
+  expect(kept.length).toBe(5);
 });
 
 test.skipIf(!hasDom)('a linked computer that comes back is read again: what it gave while away was its last', async () => {
