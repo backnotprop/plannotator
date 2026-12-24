@@ -25,6 +25,7 @@
  *    (`link-back`, `unlink`).
  */
 
+import type { InboxMoved } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
@@ -218,6 +219,8 @@ export interface InboxMachinesContext {
   coordinatorOn?: () => boolean;
   /** The threads this Inbox's own coordinators hold on linked computers, with the computer each is on (inbox-coordinator-linked.ts). */
   coordinatorThreadsThere?: () => ReadonlyMap<string, string>;
+  /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
+  onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
   /** Where the person wrote a write this Inbox forwards, told from the request (inbox-sent-from.ts). */
@@ -251,7 +254,7 @@ export type LinkAddressSource = Extract<AddressSource, "typed_here" | "elsewhere
 export type MachineLinkTimings = Partial<PeerLinkTimings> & { updatedShownMs?: number; restartBackMs?: number; accountsMs?: number };
 
 /** A frame for the window's event stream: other machines' records and states never share the local seq (design review, change 2). */
-export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "subagents"; data: { thread_id: string; machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
+export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "subagents"; data: { thread_id: string; machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
 
 /** How the window draws a machine's version (approval "inbox-machine-update"). */
 export interface MachineUpdateView {
@@ -925,7 +928,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         drafts.farChanged(link.id, threadId, refreshed, row);
         emit({ event: "drafts", data: { thread_id: threadId, row: row && drafts.eventRow({ ...row, machine: link.id }, row.reply_preview) } });
       },
-      onDeliveries: ({ sessions, agents, labels }) => emit({ event: "deliveries", data: { ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(labels ? { labels: true } : {}) } }),
+      onDeliveries: (change) => context.onDeliveries?.(change),
       onRevoked: () => forget(link.id),
       onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,

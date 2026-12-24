@@ -204,6 +204,7 @@ import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delta";
 import { createInboxListFrames } from "./inbox-list-frames";
 import { hasMovingDelivery, inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
+import { inboxMovedBoth, type InboxMoved } from "@plannotator/core/inbox-types";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
 import { firstThreadWindow } from "./inbox-thread-window";
@@ -6124,15 +6125,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const list = listStream?.frame(watched, !!data.labels || !!data.sessions || (!!data.agents && drawsAgents)) ?? null;
           send(`event: deliveries\ndata: ${list ? `${text.slice(0, -1)}${text === "{}" ? "" : ","}"list":${list}}` : text}\n\n`);
         };
-        const sendDeliveries = (labels: boolean, sessions: boolean, agents: boolean, carried: object, watched: string | null) => {
-          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream ? carried : {}) }, watched);
+        // `moved=1`, a linked machine that asks: which threads' runs and steps moved here, for its windows that show them.
+        const hearsFar = url.searchParams.get("machines") === "1";
+        const hearsMoved = url.searchParams.get("moved") === "1";
+        const sendDeliveries = (all: Deliveries, own: Deliveries | null, watched: string | null) => {
+          const change = hearsFar ? all : own;
+          if (!change) return;
+          const { labels, sessions, agents, moved } = change;
+          sendDeliveriesFrame({ ...(labels ? { labels: true } : {}), ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(listStream || hearsMoved ? moved : {}) }, watched);
         };
         if (windowId || url.searchParams.get("deliveries") === "1") deliveryListeners.add(sendDeliveries);
         // Linked machines (`machines=1`, the window only; the door refuses it to a machine): their records, states and
         // the outbox, each in its own frame and never with an `id:`, so the local seq and Last-Event-ID stay this Inbox's.
         // A `machines` snapshot opens every stream: a resync, never a notification.
-        const sendMachine = (frame: MachineFrame) => frame.event === "deliveries" ? sendDeliveriesFrame(frame.data) : send(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
-        const stopMachines = url.searchParams.get("machines") === "1" ? machines.subscribe(sendMachine) : () => {};
+        const sendMachine = (frame: MachineFrame) => send(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+        const stopMachines = hearsFar ? machines.subscribe(sendMachine) : () => {};
         // This Inbox's links moved (one linked, unlinked, asleep or back, or a link through it under way): a linked
         // computer that asks (`links=1`) reads this list again for its `link_through` (inbox-link-through.ts).
         const stopLinks = url.searchParams.get("links") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM ? machines.onLinks(() => send(`event: links\ndata: {}\n\n`)) : () => {};
@@ -7349,9 +7356,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waiting on the person moves it through a store line, which the windows read the list for anyway.
   // `carried`: what a window that holds a list by frames applies in place (`list=`): each thread whose run line moved,
   // and the presence of the steps it reads.
-  const deliveryListeners = new Set<(labels: boolean, sessions: boolean, agents: boolean, carried: { runs: string[]; steps: Record<string, Record<string, InboxStepsPresence>> }, watched: string | null) => void>();
+  // `all`: with the linked computers' (`moved` null: one did not say). `own`: this Inbox's alone, null when only a linked
+  // computer's moved: a linked computer hears no other's from here.
+  interface Deliveries { labels: boolean; sessions: boolean; agents: boolean; moved: InboxMoved | null }
+  const deliveryListeners = new Set<(all: Deliveries, own: Deliveries | null, watched: string | null) => void>();
   let lastLaunchLines = new Set<string>();
-  let deliveriesOwed: { labels: boolean; sessions: boolean; agents: boolean; watched: string | null } | null = null;
+  let deliveriesOwed: { own: Deliveries | null; far: Deliveries | null; watched: string | null } | null = null;
   let deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
   let deliveriesSentAt = -Infinity;
   /**
@@ -7359,9 +7369,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * the caller, whose change may be half made: the frame builds the list. `watched`: only `liveState` moved, to this,
    * so a list already given out with it needs no other.
    */
-  const tellDeliveries = (labels: boolean, sessions: boolean, agents: boolean, watched: string | null = null) => {
+  const bothDeliveries = (a: Deliveries | null, b: Deliveries): Deliveries =>
+    a ? { labels: a.labels || b.labels, sessions: a.sessions || b.sessions, agents: a.agents || b.agents, moved: a.moved && b.moved && inboxMovedBoth(a.moved, b.moved) } : b;
+  /** `far`: a linked computer's, once its list is read here; it says what moved there. */
+  const tellDeliveries = (labels: boolean, sessions: boolean, agents: boolean, watched: string | null = null, far: { moved: InboxMoved | null } | null = null) => {
     if (deliveryListeners.size === 0) return;
-    deliveriesOwed = { labels: labels || deliveriesOwed?.labels === true, sessions: sessions || deliveriesOwed?.sessions === true, agents: agents || deliveriesOwed?.agents === true, watched: deliveriesOwed && deliveriesOwed.watched === null ? null : watched };
+    const now: Deliveries = { labels, sessions, agents, moved: far ? far.moved : { runs: [], steps: {} } };
+    deliveriesOwed = {
+      own: far ? (deliveriesOwed?.own ?? null) : bothDeliveries(deliveriesOwed?.own ?? null, now),
+      far: far ? bothDeliveries(deliveriesOwed?.far ?? null, now) : (deliveriesOwed?.far ?? null),
+      watched: deliveriesOwed && deliveriesOwed.watched === null ? null : watched,
+    };
     deliveriesTimer ??= setTimeout(() => syncSection("timer:delivery:listeners", () => {
       const moved = deliveriesOwed!;
       deliveriesTimer = null;
@@ -7371,8 +7389,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const lines = launch.lines();
       const runs = [...new Set(lines.flatMap(({ thread_id, line }) => (lastLaunchLines.has(line) ? [] : [thread_id])))];
       lastLaunchLines = new Set(lines.map(({ line }) => line));
-      const steps = stepsRoute.presenceMoved();
-      for (const listener of deliveryListeners) listener(moved.labels, moved.sessions, moved.agents, { runs, steps }, moved.watched);
+      const here: Deliveries = { labels: false, sessions: false, agents: false, ...moved.own, moved: { runs, steps: stepsRoute.presenceMoved() } };
+      const all = moved.far ? bothDeliveries(here, moved.far) : here;
+      // A linked computer's move can change this Inbox's own threads (an agent there works in one): then it is told of that.
+      const own = moved.own || here.moved!.runs.length > 0 || Object.keys(here.moved!.steps).length > 0 ? here : null;
+      for (const listener of deliveryListeners) listener(all, own, moved.watched);
     }), Math.max(0, deliveriesSentAt + INBOX_DELIVERIES_GATHER_MS - performance.now()));
   };
   let lastDeliverySignature = "";
@@ -13557,6 +13578,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       windows,
       coordinatorOn: () => coordinatorOn(),
       coordinatorThreadsThere,
+      onDeliveries: ({ labels, sessions, agents, moved }) => tellDeliveries(labels, sessions, agents, null, { moved }),
       // As a compose draft saved here: the windows read their Drafts again.
       onDraftsKept: () => {
         tellDraft(null);
