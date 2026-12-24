@@ -24,16 +24,13 @@ import { readableRow, readableRows } from './listReadable';
 import { listAsked, listGridAsked } from './listAsked';
 import { createListReader, LIST_READ_MS, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
-import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rowsToLearn, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
+import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
-import { learnProjects } from './projectPictures';
-import { learnDefaultRefHost } from './defaultRefHost';
-import { learnWhatsNewSeen } from './whatsNewSeen';
 import type { ReplyViewing } from './replyViewing';
 import type { InboxLaunchSettings } from './launchSettingsModel';
-import { inboxAgentsTogether, type InboxListFrame } from '@plannotator/core/inbox-list-delta';
+import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
 // The read envelopes live in core, so the native app's contract reads them without the window.
 export type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
@@ -75,7 +72,7 @@ import type {
 import { takenAfterRefusal } from './sessionAdopt'; import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxPickBody } from '@plannotator/core/inbox-answers';
-import { inboxSectionsAsOf } from '@plannotator/core/inbox-snooze';
+import { listTaken } from './data/listTaken';
 import { NO_FILE_OPS, type ReplyDraftFileOps, type ReplyDraftNotLanded } from '@plannotator/core/inbox-reply-draft';
 import { FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
@@ -914,25 +911,6 @@ function saveAnnotationAt(path: string, on: string, annotation: object, target: 
 /** The cursor of the last read of another machine's thread: a reply there says what the person saw (rule 11). */
 const remoteThreadCursor = new Map<string, number>();
 
-/** The merged list names each row's and project's machine: their routes go there from now on (inboxUrl.ts). */
-function learnMachines(model: ListModel): void {
-  setSelfMachine(model.self, model.machines);
-  // Archived stars and coordinator workers can be outside the ordinary sections.
-  // Only the rows this list brought new or changed: 10,000 unchanged ones took 55 ms on every agent's write.
-  const rows = rowsToLearn([...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])]);
-  // Restore each agent's machine before claiming local ids: in agents_more only the map key says whose first thread and project these are. The ranking names no machine; the rows do.
-  const besides = { ...model, sections: undefined, snoozed: undefined, pins: undefined, coordinator_rows: undefined, ranking: undefined };
-  rememberLocal(localIdsIn({ rows, ...besides, ...(model.agents_more ? { agents_more: undefined, agents: inboxAgentsTogether(model) } : {}) }));
-  for (const row of rows) rememberMachine([row.thread_id], row.machine);
-  for (const project of model.projects) rememberMachine([project.id], project.machine);
-  // Letter marks (letterMarks.tsx): the projects' names, their pictures' keys, and each agent session's project.
-  learnProjects(model.projects, rows);
-  // The host an owner/repo#123 links on in a thread with no repo: the one most projects use (defaultRefHost.ts).
-  learnDefaultRefHost(model.projects);
-  // The newest release whose What's new the person opened, on any window of this Inbox: the Help menu's dot (whatsNewSeen.ts).
-  learnWhatsNewSeen(model);
-}
-
 /** A file's query: the page session, and for another machine the key its door asks of every write. */
 function fileQuery(machine: string | null | undefined, query = new URLSearchParams()): string | undefined {
   if (pageSession) query.set('serverSession', pageSession);
@@ -1110,13 +1088,6 @@ const listReader = createListReader<ListModel>((since) =>
   listAsked,
 );
 
-/** A list as the window takes it, from a read or a frame. */
-function listRead(read: ListModel): ListModel {
-  const model = read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read;
-  learnMachines(model);
-  return model;
-}
-
 /** Tests only: the next list read is a whole one. */
 export function resetListReads(): void {
   listReader.reset();
@@ -1152,11 +1123,11 @@ export const inboxApi = {
   // runs here again with this window's clock, which is the one the person reads the time on.
   // Only the rows changed since the list this window holds, and one read for calls close together (listRead.ts).
   list: () =>
-    listReader.read().then(listRead),
+    listReader.read().then(listTaken),
   /** The list an event's frame carries (listRead.ts `take`); `held`: the window has it already; null: it must read. */
   takeList: (frame: InboxListFrame) => {
     const taken = listReader.take(frame);
-    return taken === null || taken === 'held' ? taken : listRead(taken);
+    return taken === null || taken === 'held' ? taken : listTaken(taken);
   },
   /** The list read out now (listRead.ts `out`). */
   listOut: (): Promise<unknown> | null => listReader.out(),
