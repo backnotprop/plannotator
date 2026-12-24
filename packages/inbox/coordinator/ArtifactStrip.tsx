@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { INBOX_ARTIFACTS_THREADS_MAX, type InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { inboxApi } from '../api';
+import { machineOf } from '../inboxUrl';
 import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { rowTimeIso } from '../rowDelivery';
 import { usePdfPages, WallFace } from '../components/WallFace';
@@ -113,32 +114,35 @@ export function ArtifactStrip({ coordinator, lines, chatAt, visible, open }: {
     return { threads: ids, stamp: [chatAt ?? '', newest[0] ? rowTimeIso(newest[0].row) : '', ids.length].join('|') };
   }, [lines.lines, coordinator.thread_id, chatAt]);
   const cache = useQueryClient();
-  const { data, isPending, isPlaceholderData } = useQuery({
+  const { data } = useQuery({
     queryKey: ['coordinator-artifacts', coordinator.id, stamp],
     enabled: visible,
     staleTime: Infinity,
     gcTime: 10 * 60_000,
-    // The chat's last answer, also when it was closed since: its key moves with every message.
-    placeholderData: () => cache.getQueryCache().findAll({ queryKey: ['coordinator-artifacts', coordinator.id] })
-      .filter((q) => q.state.data !== undefined).sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as InboxArtifactRow[] | undefined,
     queryFn: async ({ signal }) => {
       const ask = (view: 'key' | 'all') => inboxApi.artifacts({ view, threads, archived: true, limit: STRIP_MAX }, signal);
       const [key, all] = await Promise.all([ask('key'), ask('all')]);
       // An older linked Inbox answers without the threads filter: keep only this coordinator's.
       const mine = new Set(threads);
       const seen = new Set<string>();
-      return [...(key.artifacts ?? []), ...(all.artifacts ?? [])].filter((row) => mine.has(row.thread_id) && !seen.has(row.key) && !!seen.add(row.key)).slice(0, STRIP_MAX);
+      const rows = [...(key.artifacts ?? []), ...(all.artifacts ?? [])].filter((row) => mine.has(row.thread_id) && !seen.has(row.key) && !!seen.add(row.key)).slice(0, STRIP_MAX);
+      // Empty with one of its computers away is no answer: that computer may hold some.
+      if (!rows.length && threads.some((id) => all.machines?.[machineOf(id) ?? '']?.away)) throw new Error('a computer is away');
+      return rows;
     },
   });
   const hide = useHide(coordinator.id);
-  const answered = data !== undefined && !isPlaceholderData ? data.length > 0 : null;
-  useEffect(() => { if (answered !== null) rememberShown(coordinator.id, answered); }, [coordinator.id, answered]);
-  const held = useMemo(() => shownBefore().includes(coordinator.id), [coordinator.id]) && isPending;
-  if (!data?.length && !held) return null;
+  const answered = data && data.length > 0;
+  useEffect(() => { if (answered !== undefined) rememberShown(coordinator.id, answered); }, [coordinator.id, answered]);
+  const held = useMemo(() => shownBefore().includes(coordinator.id), [coordinator.id]);
+  // No answer (yet, or the read failed): the chat's last one, also when it was closed since, for the key moves with every message.
+  const rows = data ?? (cache.getQueryCache().findAll({ queryKey: ['coordinator-artifacts', coordinator.id] })
+    .filter((q) => q.state.data !== undefined).sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as InboxArtifactRow[] | undefined);
+  if (rows ? !rows.length : !held) return null;
   // Folded is kept with the coordinator, on the computer it lives on; an Inbox too old to keep it sends no `hidden`.
   const canFold = !!coordinator.hidden;
   const folded = !!coordinator.hidden?.some((h) => h.kind === 'part' && h.id === 'artifacts');
-  const title = <>Artifacts <span className="ib-co-n">{data?.length}</span></>;
+  const title = <>Artifacts <span className="ib-co-n">{rows?.length}</span></>;
   return (
     <section className="ib-co-strip" aria-label="Artifacts" data-co-strip="" data-co-strip-folded={folded || undefined}>
       {canFold ? (
@@ -147,7 +151,7 @@ export function ArtifactStrip({ coordinator, lines, chatAt, visible, open }: {
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={folded ? 'chevR' : 'chevD'} size={12} /></span>
         </button></h3>
       ) : <h3 className="ib-co-gh">{title}</h3>}
-      {!folded && <ul ref={sidewaysOnly}>{!data ? <HeldTile /> : data.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>}
+      {!folded && <ul ref={sidewaysOnly}>{!rows ? <HeldTile /> : rows.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>}
     </section>
   );
 }

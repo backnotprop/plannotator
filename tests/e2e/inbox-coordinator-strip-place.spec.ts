@@ -1,6 +1,7 @@
 /**
  * The coordinator's Threads never move down under the person because the Artifacts strip came later: a chat whose strip
- * showed before draws its place with the rows, on a computer and a phone, after a reload and when reopened after news.
+ * showed before draws its place with the rows, on a computer and a phone, after a reload, when reopened after news, when
+ * the read fails, and in a linked Inbox while the coordinator's computer is away.
  */
 import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -15,11 +16,33 @@ import { png } from './phone-touch';
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(resolve(__dirname, '../..'), '.local/plannotator'));
 const LATE = 700;
 let root = '';
-let dataDir = '';
 let folder = '';
 let chat = '';
 let base = '';
 const workers: string[] = [];
+let studio = { root: '', base: '', cli: (..._args: string[]) => '' };
+
+function startInbox(name: string) {
+  const at = inboxScratch(`plannotator-co-strip-${name.toLowerCase()}-`);
+  const dataDir = join(at, 'data');
+  mkdirSync(dataDir, { recursive: true });
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' } }));
+  const cli = (...args: string[]) => {
+    const run = spawnSync(binary, ['inbox', ...args], {
+      cwd: at, encoding: 'utf8', timeout: 60_000,
+      env: {
+        PATH: '/usr/bin:/bin', HOME: at, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: at, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name,
+        PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+      },
+    });
+    expect(run.status, run.stderr).toBe(0);
+    return run.stdout.trim();
+  };
+  cli('--background');
+  rememberInboxOf(dataDir);
+  return { root: at, cli, base: `http://127.0.0.1:${(JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}` };
+}
 
 async function say(session: string, args: Record<string, unknown>): Promise<string> {
   const res = await fetch(`${base}/mcp`, {
@@ -33,21 +56,7 @@ async function say(session: string, args: Record<string, unknown>): Promise<stri
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  root = inboxScratch('plannotator-co-strip-');
-  dataDir = join(root, 'data');
-  mkdirSync(dataDir, { recursive: true });
-  markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' } }));
-  const run = spawnSync(binary, ['inbox', '--background'], {
-    cwd: root, encoding: 'utf8', timeout: 60_000,
-    env: {
-      PATH: '/usr/bin:/bin', HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_EXPERIMENTAL: 'coordinator',
-      PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
-    },
-  });
-  expect(run.status, run.stderr).toBe(0);
-  rememberInboxOf(dataDir);
-  base = `http://127.0.0.1:${(JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
+  ({ root, base } = startInbox('Laptop'));
   const post = async (path: string, body: object) => {
     const res = await fetch(`${base}/api/inbox/${path}`, { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     expect(res.status, await res.text()).toBe(200);
@@ -63,7 +72,7 @@ test.beforeAll(async () => {
     await post('coordinator', { by: { host: 'claude-code', session: 'ses-desk' }, verb: 'adopt', thread: workers[i] });
   }
 });
-test.afterAll(async () => { await removeInboxScratch(root); });
+test.afterAll(async () => { for (const at of [studio.root, root]) if (at) await removeInboxScratch(at); });
 
 /** From now on: where the first worker's row is, in every frame it is drawn. */
 const WATCH = `(() => {
@@ -82,8 +91,8 @@ async function openList(page: Page, phone: boolean) {
   await expect(page.locator(`section.ib-pane[data-thread-id="${chat}"]`)).toBeVisible();
   if (phone) await page.locator('[data-co-phone-toggle]').click();
 }
-async function rowsStayed(page: Page) {
-  await expect(page.locator(tile)).toBeVisible();
+async function rowsStayed(page: Page, shown = tile) {
+  await expect(page.locator(shown)).toBeVisible();
   await page.waitForTimeout(400);
   const tops = await page.evaluate<number[]>('window.__tops');
   expect(tops.length).toBeGreaterThan(5);
@@ -116,6 +125,60 @@ for (const [size, viewport] of [['a computer', { width: 1900, height: 1000 }], [
       await openList(page, phone);
       await rowsStayed(page);
     });
+    await test.step('the read fails', async () => {
+      await page.route((url) => url.pathname === '/api/inbox/artifacts', async (route) => { await new Promise((done) => setTimeout(done, LATE)); await route.fulfill({ status: 500, json: { error: 'no' } }).catch(() => {}); });
+      await page.goto('about:blank');
+      await page.goto(base);
+      await page.evaluate(WATCH);
+      const failed = page.waitForResponse((res) => res.url().includes('/api/inbox/artifacts') && res.status() === 500);
+      await openList(page, phone);
+      await failed;
+      await rowsStayed(page, '[data-coordinator-list] [data-co-strip]');
+    });
     await context.close();
   });
 }
+
+test("a linked Inbox, the coordinator's computer away: its empty answer moves no row and is not taken for no artifacts", async ({ browser }) => {
+  test.setTimeout(120_000);
+  studio = startInbox('Studio');
+  const laptopOffer = await (await fetch(`${base}/api/inbox/machines/offer`, { method: 'POST', body: '{}' })).json() as { link: string };
+  studio.cli('link', laptopOffer.link, '--address', base);
+  await fetch(`${studio.base}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+  type Machines = { machines: { id: string; self?: boolean; state: string }[] };
+  const laptop = async () => ((await (await fetch(`${studio.base}/api/inbox/machines`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as Machines).machines.find((m) => !m.self);
+  await expect.poll(async () => (await laptop())?.state, { timeout: 30_000 }).toBe('online');
+  const { id } = (await laptop())!;
+
+  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 } });
+  const page = await context.newPage();
+  await page.goto(studio.base);
+  await openList(page, false);
+  await expect(page.locator(tile)).toBeVisible();
+  await page.evaluate(`void (location.hash = '')`);
+  await expect(page.locator(`section.ib-pane[data-thread-id="${chat}"]`)).toBeHidden();
+  await say('ses-desk', { reply_to: chat, body: 'One more word.' });
+  await page.waitForTimeout(1_500);
+  await removeInboxScratch(root);
+  root = '';
+  await expect.poll(async () => (await laptop())?.state, { timeout: 60_000 }).not.toBe('online');
+
+  // Studio's own answer to an ask it never made while Laptop was here: one more thread id than it kept a page for.
+  const answers: { artifacts: unknown[]; machines?: Record<string, { away: boolean }> }[] = [];
+  await page.route((url) => url.pathname === '/api/inbox/artifacts', async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('threads', `${url.searchParams.get('threads')},msg_01KBZ0000000000000000000AA`);
+    const response = await route.fetch({ url: url.href });
+    answers.push(await response.json());
+    await new Promise((done) => setTimeout(done, LATE));
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await page.evaluate(WATCH);
+  await openList(page, false);
+  await expect.poll(() => answers.length).toBeGreaterThan(1);
+  await page.waitForTimeout(LATE);
+  expect(answers[0]).toMatchObject({ artifacts: [], machines: { [id]: { away: true } } });
+  await rowsStayed(page, '[data-coordinator-list] [data-co-strip]');
+  expect(await page.evaluate<string>(`localStorage.getItem('plannotator-inbox-coordinator-strips')`)).toContain('coo_');
+  await context.close();
+});
