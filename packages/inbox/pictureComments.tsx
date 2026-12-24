@@ -6,9 +6,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
+import type { LightboxMoment } from '@plannotator/ui/components/media-viewer/filmComments';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { heldWords } from './api';
-import { annotationOf, imageCommentAnnotation } from './attachments';
+import { annotationOf, imageCommentAnnotation, videoCommentAnnotation, videoFrameName } from './attachments';
+import { INBOX_FILE_SOURCE } from './fileSource';
+import { plural } from './format';
 import { HeldLine, useHeldWrite } from './components/heldWrite';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
@@ -86,6 +89,36 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     });
   };
 
+  const addMoment = (moment: LightboxMoment) => {
+    const place = places.find((one) => one.key === moment.src);
+    if (!place) return;
+    const { file, state } = place;
+    const { time, end, mark } = moment;
+    setLine(null);
+    // Read now: the viewer may be gone before the comment is.
+    const endFrame = end === null ? Promise.resolve(null) : moment.frame.then((first) => (first ? moment.endFrame() : null));
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
+    const keep = async (blob: Blob, name: string) => ({ path: (await INBOX_FILE_SOURCE.keepMarkup(blob, state ?? ({ id: file.id } as InboxAttachmentState))).path, name });
+    saveComment(
+      placeOf(place),
+      {
+        ...videoCommentAnnotation({ id: moment.id, name: file.name, time, end, mark, text: moment.text }),
+        ...(moment.attachments ? { images: moment.attachments } : {}),
+        ...(moment.quick ? { isQuickLabel: true } : {}),
+      },
+      false,
+      async () => {
+        const first = await moment.frame;
+        const last = await endFrame;
+        const drawn = first && mark ? await (await import('@plannotator/ui/components/video-marks')).paintVideoMark(first, mark, color) : first;
+        return [
+          ...(drawn ? [await keep(drawn, `${videoFrameName(file.name, time)}${mark ? ', marked up' : ''}`)] : []),
+          ...(last ? [await keep(last, videoFrameName(file.name, end!))] : []),
+        ];
+      },
+    );
+  };
+
   const edit = (id: string, updates: Partial<Annotation>) => {
     if (editUnsaved(id, updates)) return;
     const record = records.find((r) => r.id === id);
@@ -103,6 +136,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     }
   };
 
+  const rides = records.filter((record) => !record.unsaved && !record.sent_reply_id && (annotations.some((one) => one.id === record.id) || [...wholes.values()].some((some) => some.some((one) => one.id === record.id)))).length;
   const failed = [...waiting.values()].filter((record) => record.unsaved === 'failed');
   const machine = home ? farMachine(home) : null;
   const pill = 'rounded-md bg-popover px-3 py-1.5 text-[13px] text-popover-foreground shadow-sm';
@@ -111,18 +145,22 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     annotations,
     canCreate: true,
     onAdd: add,
+    onAddMoment: addMoment,
     onEdit: edit,
     onDelete: (id) => void remove(id),
     wholeImage: (key) => wholes.get(key) ?? NO_COMMENTS,
     cardFoot: (id) => unsavedFoot(records, id),
     notice: (
-      <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[4] flex justify-center px-4 max-md:bottom-20" data-picture-comment-line="">
+      <div className="flex justify-center" data-picture-comment-line="">
         {held.view(line, (text) => <span role="alert" className="rounded-md bg-popover px-3 py-1.5 text-[13px] text-destructive shadow-sm">{text}</span>, pill)}
         {!line && failed.length > 0 && (
           <span role="alert" className={`${pill} pointer-events-auto flex items-center gap-2`}>
             {failed.length === 1 ? (failed[0]!.why ?? NOT_SAVED) : `${failed.length} comments were not saved.`}
             {failed.some((record) => !record.closed) ? <TryAgain onClick={() => failed.forEach((record) => !record.closed && saveAgain(record.id))} /> : <SaveAsNew onClick={() => failed.forEach((record) => saveAsNew(record.id))} />}
           </span>
+        )}
+        {!line && waiting.size === 0 && rides > 0 && (
+          <span className="text-[12.5px] text-white/60 transition-opacity duration-200 in-[[data-idle]]:opacity-0" data-comments-ride="">{plural(rides, 'comment')} {rides === 1 ? 'goes' : 'go'} with your next reply</span>
         )}
         {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
           <div role="status" className={pill} data-held-line=""><HeldLine text={heldWords(machine)} machine={machine} /></div>

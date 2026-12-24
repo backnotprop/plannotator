@@ -9,25 +9,21 @@ import type { MessageBodyProps } from './types';
 export function useChoicePictureOpeners({
   message,
   pictureComments,
-  phone,
   imageOf,
   viewOf,
   fileOf,
   show,
-  setZoomed,
   onImageRef,
   onImageClick,
   openImageRef,
   onOpenOptionSet,
   onOpenChoiceFile,
 }: Pick<MessageBodyProps, 'message' | 'pictureComments' | 'onOpenOptionSet' | 'onOpenChoiceFile'> & {
-  phone: boolean;
   imageOf: (src: string | null) => InboxInlineImage | null;
   viewOf: (image: InboxInlineImage | null) => (() => void) | undefined;
   /** The picture's file where it takes comments (choicePictures.tsx `pictureFile`). */
   fileOf: (image: InboxInlineImage | null) => PictureFile | undefined;
   show: (set: LightboxPictures) => void;
-  setZoomed: (set: LightboxPictures) => void;
   onImageRef: MutableRefObject<MessageBodyProps['onImage']>;
   onImageClick: (src: string, alt: string) => void;
   openImageRef: MutableRefObject<MessageBodyProps['onOpenInlineImage']>;
@@ -42,9 +38,9 @@ export function useChoicePictureOpeners({
   const cardFile = useCallback(
     (url: string) => {
       const kept = imageOf(url);
-      return kept && { src: attachmentPictureUrl(kept.id), open: phone ? undefined : viewOf(kept), file: fileOf(kept) };
+      return kept && { src: attachmentPictureUrl(kept.id), open: viewOf(kept), file: fileOf(kept) };
     },
-    [fileOf, imageOf, phone, viewOf],
+    [fileOf, imageOf, viewOf],
   );
   /** A picture choice in the file viewer, over its question's choices where the host has that. */
   const viewChoice = useCallback(
@@ -64,30 +60,16 @@ export function useChoicePictureOpeners({
     },
     [imageOf, viewChoice],
   );
-  /** A picture choice's zoom: a computer's lightbox over its question's choices or its card's pictures; a phone's file viewer (a host's own `onImage` opens it its way). */
+  /** A picture choice's zoom: the lightbox over its question's choices or its card's pictures (a host's own `onImage` opens it its way). */
   const onZoomChoice = useCallback(
     (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
       if (onImageRef.current) return onImageClick(src, alt);
-      if (!phone) {
-        if (card) return show(cardPictures(card, cardFile));
-        const question = messageRef.current.questions?.find((q) => q.key === key);
-        const set = question && choicePictures(messageRef.current, question.choices, index, canView() ? (choice, kept) => () => viewChoice(key, choice, kept) : undefined, threadId);
-        return set ? show(set) : onImageClick(src, alt);
-      }
-      // A card's one picture (a place, a Now or After alone) is a captured file: the viewer. A Now and After pair compares in the lightbox.
-      const single = card && !card.steps[card.index]?.before ? imageOf(card.steps[card.index]!.url) : null;
-      if (single && openImageRef.current) return openImageRef.current(single);
       if (card) return show(cardPictures(card, cardFile));
-      if (openSetRef.current) return openSetRef.current(key, index);
-      // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.
-      const image = openFileRef.current ? imageOf(src) : null;
-      if (image) return openFileRef.current!(key, image, index);
       const question = messageRef.current.questions?.find((q) => q.key === key);
-      const set = question && choicePictures(messageRef.current, question.choices, index, undefined, threadId);
-      if (set) setZoomed(set);
-      else onImageClick(src, alt);
+      const set = question && choicePictures(messageRef.current, question.choices, index, canView() ? (choice, kept) => () => viewChoice(key, choice, kept) : undefined, threadId);
+      return set ? show(set) : onImageClick(src, alt);
     },
-    [onImageClick, imageOf, phone, show, viewChoice, cardFile, threadId],
+    [onImageClick, show, viewChoice, cardFile, threadId],
   );
   return { onZoomChoice, onViewChoice };
 }

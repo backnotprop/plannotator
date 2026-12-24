@@ -18,6 +18,7 @@ import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
 import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
 import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
+import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -235,6 +236,7 @@ function GalleryImage({
           </span>
         ) : (
           <img
+            {...smallMedia(image.id)}
             src={shownSrc}
             alt=""
             // Already here: drawn with the words, not some frames after them.
@@ -309,6 +311,7 @@ export function AttachmentTiles({
   newestId = null,
   newestKeycap = true,
   pinOf,
+  media,
   pageOf,
 }: {
   attachments: readonly InboxAttachmentState[];
@@ -334,6 +337,8 @@ export function AttachmentTiles({
    * a page builds in script is not seen and its picture stays laid out.
    */
   pageOf?: { body?: string | null; author?: { kind: string } | null };
+  /** Pictures and films open large first; absent: straight in the file viewer. */
+  media?: MediaHost;
 }) {
   const viewsOn = useViewsOn();
   // In trash, removed, or an older version of a file sent again (data/artifactMarks.ts).
@@ -358,6 +363,7 @@ export function AttachmentTiles({
   const newestKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openNewest' });
   const source = useInboxFileSource();
   useCodeFilesWarm(attachments);
+  const lightbox = useMediaLightbox(attachments, media, onOpen);
   if (attachments.length === 0) return null;
   const header = placement === 'header';
   const coordinator = placement === 'coordinator';
@@ -382,7 +388,7 @@ export function AttachmentTiles({
           {plural(attachments.length, 'attachment')}
         </div>
       ))}
-      <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
+      <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={lightbox.open} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
         {tiles.map((attachment, index) => {
           const count = annotationCounts.get(attachment.path) ?? 0;
@@ -406,7 +412,7 @@ export function AttachmentTiles({
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
           const icon = isImage && !mark?.trashed_at && !mark?.removed_at ? (
             <span className="ib-fi ib-thumb">
-              <img src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+              <img {...smallMedia(attachment.id)} src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
             </span>
           ) : (
             <span className="ib-fi">
@@ -526,7 +532,7 @@ export function AttachmentTiles({
               type="button"
               className={`ib-att-t${isOpen ? ' ib-open-beside' : ''}`}
               key={attachment.id}
-              onClick={() => onOpen(attachment)}
+              onClick={() => lightbox.open(attachment)}
               aria-label={`${isVideo ? 'Play' : 'Open'} ${attachment.name}`}
               aria-current={isOpen ? 'true' : undefined}
               aria-describedby={detailId}
@@ -545,6 +551,7 @@ export function AttachmentTiles({
           );
         })}
       </div>}
+      {lightbox.view}
     </div>
   );
 }

@@ -217,7 +217,6 @@ export function DecisionCard(props: DecisionCardProps) {
         onOpenFileRef={first(props.onOpenFileRef)}
         onOpenInlineImage={first((image: { id: string }) => props.onPicture(image.id))}
         // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
-        onOpenUncapturedImage={first((src: string, alt: string) => props.onImage([{ name: alt || 'image', src }], 0))}
         pictureComments
         onOpenPictures={first((set: { pictures: LightboxPicture[]; index: number }) => props.onImage(set.pictures, set.index))}
         onOpenOptionSet={first(props.onOptionSet)}
@@ -311,7 +310,6 @@ export function DecisionCard(props: DecisionCardProps) {
                       }
                       onOpenFileRef={props.onOpenFileRef}
                       onOpenInlineImage={(image) => props.onPicture(image.id)}
-                      onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
                       pictureComments
                       onOpenPictures={(set) => props.onImage(set.pictures, set.index)}
                     />

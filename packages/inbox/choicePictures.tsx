@@ -1,10 +1,11 @@
 /**
- * The lightbox a picture opens in on a computer (the person, 2026-12-19: "nine times out of ten I just want to open in a
- * lightbox"): a question's choices, a card's pictures or a message's own, each with the Comment tool and Open in viewer. A
- * phone opens the full screen viewer instead (approval "inbox-image-swipe").
+ * The large viewer a picture or a film opens in (the person, 2026-12-19: "nine times out of ten I just want to open in a
+ * lightbox"; films too since 2026-12-24): a question's choices, a card's pictures, a message's own, its files
+ * (mediaLightbox.tsx), each with the Comment tool and, in ⋯, Open in viewer.
  */
-import { useMemo } from 'react';
-import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { useMemo, type ReactNode } from 'react';
+import type { InboxAttachment, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { attachmentVideoUrl } from './attachments';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { ImageLightbox } from './viewerParts';
@@ -15,6 +16,8 @@ import { choiceName } from './optionSets';
 import { pairOf } from './comparePair';
 import { pictureKey, usePictureComments, type PictureFile } from './pictureComments';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
+import type { LightboxAction, LightboxFilm } from '@plannotator/ui/components/lightboxImages';
+import { readPlaybackRate, writePlaybackRate } from './components/PlaybackSpeed';
 
 /** A picture the lightbox shows, with the name it is called by. */
 export interface LightboxPicture {
@@ -26,6 +29,15 @@ export interface LightboxPicture {
   before?: string;
   /** Opens this picture in the file viewer, to annotate it (absent: a picture the Inbox has not kept). */
   open?: () => void;
+  /** It is a film, played there. */
+  film?: LightboxFilm;
+  /** The small one it was opened from, and its own size. */
+  from?: () => Element | null;
+  size?: { width: number; height: number };
+  /** Where its file downloads from. */
+  download?: string;
+  /** A file the agent asked to approve: its Approve or Send feedback. */
+  verdict?: ReactNode;
   /** Its file, where it takes comments (pictureComments.tsx); absent: no Comment tool. */
   file?: PictureFile;
 }
@@ -37,6 +49,16 @@ export interface LightboxPictures {
 
 /** The kept file of a picture whose thread takes comments. */
 export const pictureFile = ({ id, name, ref }: Pick<InboxInlineImage, 'id' | 'name' | 'ref'>, threadId: string): PictureFile => ({ id, name, ref, threadId });
+
+/** The film of a kept file, as the lightbox plays it. */
+export function pictureFilm(file: Pick<InboxAttachment, 'id' | 'kind' | 'sent_sha256' | 'duration_ms' | 'width' | 'height'>, version: 'current' | 'sent' = 'current'): LightboxFilm {
+  return {
+    src: attachmentVideoUrl(file, version),
+    key: `${file.id}:${fileNowSha(file.id, file.sent_sha256) ?? ''}`,
+    ...(file.duration_ms ? { span: file.duration_ms / 1000 } : {}),
+    ...(file.width && file.height ? { ratio: file.width / file.height } : {}),
+  };
+}
 
 /** Where an attached file's picture loads from. */
 export function attachmentPictureUrl(attachmentId: string): string {
@@ -102,34 +124,43 @@ function Commented({ files, ...props }: LightboxPictures & { onClose: () => void
 function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { onClose: () => void; regions?: LightboxRegionComments }) {
   const shown = pictures[index]!;
   const phone = useIsMobile();
-  const tools = (p: LightboxPicture) =>
-    p.open && !phone ? (
-      <button
-        type="button"
-        className="h-9 whitespace-nowrap rounded-md border border-border bg-card px-3 text-[13.5px] text-foreground shadow-sm hover:bg-muted"
-        data-lightbox-open-viewer=""
-        onClick={() => {
-          onClose();
-          // After the lightbox is gone: its unmount gives focus back to what opened it, which would take it from the viewer.
-          requestAnimationFrame(() => p.open!());
-        }}
-      >
-        Open in viewer
-      </button>
-    ) : undefined;
+  const actions = (p: LightboxPicture): LightboxAction[] => [
+    ...(p.open
+      ? [{
+          label: 'Open in viewer',
+          attributes: { 'data-lightbox-open-viewer': '' },
+          onSelect: () => {
+            onClose();
+            // After the lightbox is gone: its unmount gives focus back to what opened it, which would take it from the viewer.
+            requestAnimationFrame(() => p.open!());
+          },
+        }]
+      : []),
+    ...(p.download ? [{ label: 'Download', href: p.download, download: p.file?.name ?? p.name }] : []),
+  ];
   return (
     <ImageLightbox
       src={shown.src}
       alt={shown.name}
       images={
-        pictures.length > 1 || shown.before || shown.open || shown.file
-          ? pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name, tools: tools(p), ...(p.file ? { writtenSrc: pictureKey(p.file), blockId: 'image' } : {}), ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}) }))
+        pictures.length > 1 || shown.before || shown.open || shown.file || shown.film || shown.download
+          ? pictures.map((p) => ({
+              src: p.src,
+              alt: p.alt ?? p.name,
+              name: p.name,
+              from: p.from,
+              size: p.size,
+              verdict: p.verdict,
+              actions: actions(p),
+              ...(p.film ? { film: { rate: readPlaybackRate(), onRate: writePlaybackRate, from: p.from, ...p.film } } : {}),
+              ...(p.file ? { writtenSrc: pictureKey(p.file), blockId: p.film ? 'video' : 'image' } : {}),
+              ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}),
+            }))
           : undefined
       }
       regions={regions}
       swipe
       closeBeside
-      countUnder
       // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.
       at={index}
       onClose={onClose}

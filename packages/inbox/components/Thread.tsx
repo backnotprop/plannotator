@@ -62,6 +62,7 @@ import { choiceLetters, optionOf, optionSetAddress, optionSetOf, parseOptionSetI
 import { PrototypeWindow } from './prototypeWindowLazy';
 import { openingOption, type PrototypeOption } from './prototypeOptions';
 import { pressedPages, pressedQuestion, prototypeNames, type PrototypePress, type PrototypeQuestion } from '../prototypes';
+import type { MediaHost } from '../mediaLightbox';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
 import { useArtifactSize } from './ArtifactSize';
@@ -3431,6 +3432,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     );
   };
   const messagesById = useMemo(() => new Map(thread.messages.map(m => [m.id, m])), [thread.messages]);
+  const mediaHost: MediaHost = { threadId: thread.thread_id, projectRoot: thread.project.root, readOnly: (file) => { const sent = messagesById.get(file.message_id); return !sent || fileReadOnly(sent); } };
   const askedBy = (message: InboxMessageWire) => message.reply_to ? messagesById.get(message.reply_to) : undefined;
   const feed = useMemo(() => questionsOnly.on || !sendsDrawn.length ? thread.messages : replyFeed(thread.messages, sendsDrawn), [questionsOnly.on, sendsDrawn, thread.messages]);
   const contexts = useMemo(() => {
@@ -4997,7 +4999,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                           onOpenAs={phone || fileStacked ? undefined : openFromMessage}
                           openId={file && !full && !phone && !fileStacked ? file.id : null}
                           placement="header"
-                          openIn={openIn} pinOf={(a) => ({ threadId: thread.thread_id, key: openArtifactKey(artifactList, a.id) })}
+                          openIn={openIn} media={mediaHost} pinOf={(a) => ({ threadId: thread.thread_id, key: openArtifactKey(artifactList, a.id) })}
                         />
                         <p className="ib-hatts-note">Also at the end of the message.</p>
                       </>
@@ -5036,7 +5038,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     onOpen={openFromMessage}
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}
                     openId={file && !full && !phone && !fileStacked ? file.id : null}
-                    openIn={openIn} pinOf={(a) => ({ threadId: thread.thread_id, key: openArtifactKey(artifactList, a.id) })}
+                    openIn={openIn} media={mediaHost} pinOf={(a) => ({ threadId: thread.thread_id, key: openArtifactKey(artifactList, a.id) })}
                     newestId={newestFileId} newestKeycap={!file} pageOf={isAgent ? message : undefined}
                   />
                 )}
@@ -5188,9 +5190,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               onOpenGuide(artifact.messageId);
             }}
             onOpenAs={phone || fileStacked ? undefined : (artifact, view) => openFromMessage(artifact.attachment, view, () => (artifactOpened.current = artifactKey(artifact)))}
-            openIn={openIn}
-            phone={phone}
-          />
+            openIn={openIn} phone={phone} media={mediaHost} />
         </ThreadArtifactBody>
       )}
       {gone && <GoneWords words={boxWords()} />}<div className="ib-pfoot" onClickCapture={event => boxAway.onFootClick(event, !!next.send)} data-next-reply={nextChat.field ? '' : undefined} data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn || gone} data-under={textUnder ? '' : undefined}>
