@@ -4958,7 +4958,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,
-                  phone, bare,
+                  phone, bare, menuReply: phone && !coordinatorChat,
                   one,
                   isNew,
                   revealed,
