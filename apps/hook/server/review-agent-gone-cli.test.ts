@@ -366,6 +366,9 @@ describe("a PR review whose agent quit", () => {
       );
       await baseOf(readyFile);
       const { cliPid, reader } = run;
+      // Its agent still reads it, so it stays with no tab open.
+      await Bun.sleep(PARENT_CHECK_MS + 5_000);
+      expect(alive(cliPid)).toBe(true);
       kill(reader.pid);
       await waitFor(() => !alive(cliPid), PARENT_CHECK_MS + 10_000, "the review to end");
     } finally {
