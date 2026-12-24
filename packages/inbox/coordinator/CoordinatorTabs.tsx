@@ -24,7 +24,7 @@ import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, fixedTabsGuess, tabCapacity, type TabCapacity } from './dockTabs';
-import { afterPaint } from '../fileStage';
+import { afterPaint } from '../afterPaint';
 import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { FileTools } from './fileTools';
 import { WorkerHeader } from './workerHeader';

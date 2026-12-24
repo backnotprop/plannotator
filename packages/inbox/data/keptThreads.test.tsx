@@ -76,3 +76,22 @@ test.skipIf(typeof document === 'undefined')("an old copy's Working line has no 
   expect(drawn.at(-1)).toBe(run.since);
   act(() => root.unmount());
 });
+
+test.skipIf(typeof document === 'undefined')('a big copy leaves the press its frame and is drawn in the next; a small one is drawn at once', async () => {
+  const client = createInboxQueryClient();
+  put(client, 'small', Date.now());
+  put(client, 'big', Date.now(), 3_000_000);
+  const drawn: Record<string, boolean[]> = { small: [], big: [] };
+  function Pane({ id }: { id: string }) {
+    drawn[id]!.push(useHeldThread(id) !== null);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  await act(async () => {
+    root.render(<QueryClientProvider client={client}><Pane id="small" /><Pane id="big" /></QueryClientProvider>);
+  });
+  expect([drawn.small![0], drawn.big![0]]).toEqual([true, false]);
+  await act(() => new Promise((r) => setTimeout(r, 100)));
+  expect(drawn.big!.at(-1)).toBe(true);
+  act(() => root.unmount());
+});

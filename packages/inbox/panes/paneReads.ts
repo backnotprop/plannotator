@@ -61,6 +61,8 @@ interface PaneRecord {
   loadedAt: number;
   /** The newest read number drawn here: an older read never overwrites a newer one that landed (A, then B, then A). */
   applied: number;
+  /** The first paint of the kept copy the open drew: its read lands after it, else both draw before the person sees one. */
+  copyPaint?: Promise<void> | null;
   /** Wakes the open's wait between retries when another read lands the thread. */
   wake: (() => void) | null;
   /** A re-read of the thread on screen that failed: read again after THREAD_READ_RETRY_MS. */
@@ -75,6 +77,8 @@ export interface PaneReadsDeps {
   route?: { current: Route };
   read: (threadId: string, timeoutMs: number, signal?: AbortSignal, options?: ThreadReadOptions) => Promise<ThreadModel>;
   drawReady: (thread: InboxThread) => Promise<unknown>;
+  /** Settles once the next frame has painted. Default: no wait. */
+  painted?: () => Promise<void>;
   latest: () => ListModel | null;
   firstList: () => { done: boolean; promise: Promise<void> };
   filesSignals: KeyedSignal;
@@ -175,6 +179,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
       endQuiet(threadId);
       owed.delete(threadId);
       await deps.drawReady(next.thread);
+      if (opening && current?.copyPaint) await current.copyPaint;
       const pane = shownIn(threadId);
       if (firstWindow(next.thread)) {
         // A send, refresh or navigation may have overtaken the opening read.
@@ -388,6 +393,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
     // Only listed threads; a copy that may have missed something (data/heard.ts) is dropped, so it is never drawn.
     if (newOpen) {
       const cached = listsThread(deps.latest(), threadId) ? showableThread(client, threadId) : null;
+      r.copyPaint = cached ? deps.painted?.() : null;
       if (cached) setLoad(paneId, null);
       else if (heldThread(client, threadId)) dropThread(client, threadId, true);
     }

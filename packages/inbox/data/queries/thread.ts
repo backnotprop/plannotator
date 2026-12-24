@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { afterPaint } from '../../afterPaint';
 import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
 import { THREAD_KEEP, THREAD_KEEP_BYTES, THREAD_KEEP_BYTES_LOW, THREAD_KEEP_BYTES_PHONE, THREAD_KEEP_LOW, THREAD_KEEP_MS } from '../client';
@@ -193,6 +194,8 @@ export function threadBytes(held: HeldThread): number {
   return bytes;
 }
 const MESSAGE_BYTES = 1_500;
+/** About 1,000 messages. */
+const SLOW_DRAW_BYTES = 2_000_000;
 const PART_BYTES = 800;
 
 /** Chromium alone says how full the page's memory is. */
@@ -230,6 +233,8 @@ export function useHeldThread(threadId: string | null, onScreen = false): HeldTh
     return {
       threadId,
       hidden: held && !onScreen && !showableThread(client, threadId!) ? held : null,
+      // A big copy takes long to draw: the press shows first, the copy in the next frame.
+      after: held && !onScreen && threadBytes(held) > SLOW_DRAW_BYTES ? held : null,
       // A kept copy's run line is drawn without its time: the turn may be a newer one, and the open's read brings it.
       timeless: held && run?.since && !onScreen && Date.now() - state!.dataUpdatedAt > RUN_TIME_MS ? { of: held, at: state!.dataUpdatedAt, as: { ...held, run: { ...run, since: null } } } : null,
     };
@@ -240,8 +245,10 @@ export function useHeldThread(threadId: string | null, onScreen = false): HeldTh
     now = opening();
     setOpened(now);
   }
+  const { after } = now;
+  useEffect(() => (after ? afterPaint(() => setOpened((was) => (was.after === after ? { ...was, after: null } : was))) : undefined), [after]);
   // A read that brings the very same thread changes no `data`: only its time says the line's is known again.
   const { data, dataUpdatedAt } = useQuery<HeldThread>({ queryKey: inboxKeys.thread(threadId ?? ''), queryFn: skipToken, notifyOnChangeProps: now.timeless ? ['data', 'dataUpdatedAt'] : ['data'] });
-  if (!threadId || !data || data === now.hidden) return null;
+  if (!threadId || !data || data === now.hidden || data === now.after) return null;
   return now.timeless && data === now.timeless.of && dataUpdatedAt === now.timeless.at ? now.timeless.as : data;
 }

@@ -70,7 +70,7 @@ afterEach(() => {
 });
 
 /** A window with one pane; `read` answers as the test says (each read waits in `pending`). */
-function window(list: ListModel) {
+function window(list: ListModel, painted?: () => Promise<void>) {
   const client = new QueryClient();
   const pending: { threadId: string; answer: (cursor: number, thread: InboxThread) => void; fail: (cause: unknown) => void }[] = [];
   let pane = singlePane(null);
@@ -80,6 +80,7 @@ function window(list: ListModel) {
     read: (threadId) =>
       new Promise<ThreadModel>((resolve, reject) => void pending.push({ threadId, answer: (cursor, thread) => resolve({ serverSession: 's', cursor, thread }), fail: reject })),
     drawReady: async () => {},
+    painted,
     latest: () => list,
     firstList: () => ({ done: true, promise: Promise.resolve() }),
     filesSignals: createKeyedSignal(),
@@ -440,6 +441,21 @@ test('a newer read that lands after the person left the thread takes the place o
   await settle();
   expect(heldThread(w.client, 'thr_m')).toMatchObject({ cursor: 6, thread: threadOf('thr_m', [2, 4, 6]) });
   expect(isThreadStale(w.client, 'thr_m')).toBe(false);
+});
+
+test("a kept copy is painted before its open's read lands on it; the read is out at once", async () => {
+  rememberMachine(['thr_m'], STUDIO);
+  let paint = () => {};
+  const w = window(listOf('thr_m'), () => new Promise((done) => (paint = done)));
+  hearMachines(w.client, machine('online'));
+  putThread(w.client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, readMark());
+  w.open('thr_m');
+  w.pending.shift()!.answer(6, threadOf('thr_m', [2, 4, 6]));
+  await settle();
+  expect(heldThread(w.client, 'thr_m')?.cursor).toBe(4);
+  paint();
+  await settle();
+  expect(heldThread(w.client, 'thr_m')?.cursor).toBe(6);
 });
 
 // ---- The guarantee: a held copy is drawn as current only while nothing could have changed it unseen ----

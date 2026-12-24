@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
+import { painted } from '../afterPaint';
 import type { PaneId, PaneSet } from './model';
 import type { QueryClient } from '@tanstack/react-query';
 import { createPaneReads, type PaneOpenView, type PaneReads, type PaneReadsDeps } from './paneReads';
@@ -19,7 +20,7 @@ export function usePaneReads(deps: Omit<PaneReadsDeps, 'drawn' | 'panes'>, panes
   const panesRef = useRef(panes);
   panesRef.current = panes;
   const [, setViews] = useState<ReadonlyMap<PaneId, PaneOpenView>>(() => new Map());
-  const [reads] = useState(() => createPaneReads({ ...deps, panes: () => panesRef.current, drawn: setViews }));
+  const [reads] = useState(() => createPaneReads({ ...deps, painted, panes: () => panesRef.current, drawn: setViews }));
   return reads;
 }
 

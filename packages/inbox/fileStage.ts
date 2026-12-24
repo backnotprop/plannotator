@@ -26,6 +26,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
+import { afterPaint } from './afterPaint';
 import { CODE_HIGHLIGHT_MAX_CHARS, inboxViewKind } from './attachments';
 import type { InboxFileSource } from './fileSource';
 import { viewerCopy } from './fittedImage';
@@ -93,22 +94,6 @@ export function stageBudget(): StageBudget {
 
 function savingData(): boolean {
   return typeof navigator !== 'undefined' && (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
-}
-
-/** Runs `run` after the next frame has painted; returns a cancel. */
-export function afterPaint(run: () => void): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  if (typeof requestAnimationFrame !== 'function') {
-    timer = setTimeout(run, 0);
-    return () => clearTimeout(timer);
-  }
-  const frame = requestAnimationFrame(() => {
-    timer = setTimeout(run, 0);
-  });
-  return () => {
-    cancelAnimationFrame(frame);
-    clearTimeout(timer);
-  };
 }
 
 /** Runs `run` after the next paint, in idle time (at most a second later); returns a cancel. */
