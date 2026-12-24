@@ -30,7 +30,7 @@ import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/u
 import { InboxApiError, InboxHeldError } from '../api';
 import { unsavedFoot } from '../pictureComments';
 import { editUnsaved, keepNotSaved, removeUnsaved, useNotSavedLine, type ShownComment } from '../unsavedComments';
-import { boxDraftScope } from '../boxDraftsReload'; import { attachmentDrawReady } from '../threadDrawReady';
+import { boxDraftScope, boxImages } from '../boxDraftsReload'; import { onTabHidden } from '../pageLeave'; import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
@@ -82,7 +82,7 @@ import { FullScreenComposer, FullScreenComposerContext, type FullScreenComposerV
 import { forgetComposerOpened } from '../fullScreenComposer';
 import { HtmlPageCommentRow, useHtmlPageComment, type PageCommentParking } from './HtmlPageComment';
 import { markSavedHere } from '../fileSavedHere';
-import { anchorKeyOf, draftHasWords, FileDraftContext, fileDraftKey, keepFileDrafts, peekFileDrafts, takeFileDrafts, type CommentDraft, type FileCommentDraft, type FileDraftSeat, type RowDraft } from '../fileCommentDrafts';
+import { anchorKeyOf, draftHasWords, FileDraftContext, fileDraftKey, forgetOpenFile, keepFileDrafts, peekFileDrafts, storeOpenFile, takeFileDrafts, type CommentDraft, type FileCommentDraft, type FileDraftSeat, type RowDraft } from '../fileCommentDrafts';
 import { releaseWindowZoom, useWindowPinched } from '../windowPinch';
 import { EarlierSection } from './EarlierSection';
 import { useFilePanel } from './filePanel';
@@ -597,7 +597,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     };
   }, []);
   /** Filled once the drafts are wired (below `edit`): keep the file's drafts; put them back while it is still open; set one aside. */
-  const keepDraftsRef = useRef<(tearing?: boolean) => void>(() => {});
+  const keepDraftsRef = useRef<(tearing?: boolean, hidden?: boolean) => void>(() => {});
   const putBackRef = useRef<() => void>(() => {});
   const setAsideRef = useRef<(area: HTMLTextAreaElement) => boolean>(() => false);
   /** The open file's draft key (fileCommentDrafts.ts): its attachment at the version its comments are on. */
@@ -1684,20 +1684,19 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   recordsRef.current = props.records;
   /** Whether a comment popover's box is this pane's (popovers draw in a portal on the page, outside the section). */
   const ownsBox = (area: HTMLTextAreaElement) => ownBoxes.current.has(area);
-  /** The words of every composer open in the file, as drafts: the file's own row read, the others "saved" into `capturing`. */
-  const takeComposers = (): FileCommentDraft[] => {
-    if (readOnlyRef.current) return [];
-    const taken: FileCommentDraft[] = [];
-    for (const read of rowReaders.current) {
-      const row = read();
-      if (row && draftHasWords(row)) taken.push(row);
-    }
+  /** The file's own row and a phone page's card, as drafts. `reading`: they stay as they are. */
+  const takeRows = (reading = false): FileCommentDraft[] => {
+    const taken: FileCommentDraft[] = [...rowReaders.current].map((read) => read()).filter((row): row is RowDraft => row !== null && draftHasWords(row));
     const parked = pageParking.current; // An HTML page's row words and files, its row off screen (out of full screen): kept as its draft, as if drawn.
     const parkedRow: RowDraft | null = parked?.key === draftKeyRef.current ? { kind: 'row', text: parked.text, markup: null, files: parked.files, late: parked.late } : null;
     if (parkedRow && draftHasWords(parkedRow)) taken.push(parkedRow);
-    pageParking.current = null;
-    const page = htmlComment.kept(); // A phone page's pin card: its words and files.
-    if (page) taken.push(page);
+    if (!reading) pageParking.current = null;
+    return [...taken, ...[htmlComment.kept(reading)].filter((page) => page !== null)]; // A phone page's pin card: its words and files.
+  };
+  /** The words of every composer open in the file, as drafts: the rows read, the others "saved" into `capturing`. */
+  const takeComposers = (): FileCommentDraft[] => {
+    if (readOnlyRef.current) return [];
+    const taken = takeRows();
     const caught: FileCommentDraft[] = [];
     capturing.current = caught;
     try {
@@ -1733,7 +1732,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           : live.current?.area === box
             ? live.current.anchor
             : null;
-      if (anchor) read.push({ kind: 'comment', annotation: { ...anchor, text: box.value } });
+      if (anchor) read.push({ kind: 'comment', annotation: { ...anchor, text: box.value, images: boxImages(box.value) } });
     }
     const scope = sectionRef.current;
     if (scope) {
@@ -1772,11 +1771,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     for (const container of scope.querySelectorAll('diffs-container')) if (container.shadowRoot?.querySelector(selector)) return true;
     return false;
   };
-  /** Keep what the file holds as its draft, once per time it is left. `tearing`: the pane is going without `leave`. */
-  const keepDrafts = (tearing = false) => {
-    if (kept.current) return;
-    kept.current = true;
-    stopReopenWatch();
+  /** Keep what the file holds as its draft, once per time it is left. `tearing`: the pane is going without `leave`. `hidden`: the tab is; only stored, the boxes stay. */
+  const keepDrafts = (tearing = false, hidden = false) => {
+    if (kept.current || (hidden && readOnlyRef.current)) return;
+    if (!hidden) stopReopenWatch();
+    kept.current = !hidden;
     // Words just saved (the box may still show them as the file closes) are a comment, not a draft too.
     const saved = savedHere.current;
     const unsaved = (d: FileCommentDraft) =>
@@ -1785,19 +1784,19 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         : d.kind === 'edit'
           ? !saved.some((s) => s.id === d.id && s.text === d.text.trim())
           : true;
-    const taken = takeComposers().filter(unsaved);
+    const taken = (hidden ? [...takeRows(true), ...readComposers()] : takeComposers()).filter(unsaved);
     const read = tearing && !taken.some((d) => d.kind !== 'row') ? readComposers().filter(unsaved) : [];
     // A kept comment not back in its box yet (the pane was still moving, or the text still loading) waits on, and so
     // does anything put back whose box has not shown yet.
-    const notShown: FileCommentDraft[] = reopenNext.current ? [reopenNext.current] : [];
-    reopenNext.current = null;
-    for (const entry of reopening.current) if (!entry.seen()) notShown.push(entry.draft);
-    reopening.current = [];
+    const notShown = [...(reopenNext.current ? [reopenNext.current] : []), ...reopening.current.filter((entry) => !entry.seen()).map((entry) => entry.draft)];
     // The row holds the words it took as it mounted (read above), so they are not kept twice.
     const took = rowTook.current?.key === draftKeyRef.current ? rowTook.current.draft : null;
     const waited = waiting.current.filter((d) => d !== took);
-    keepFileDrafts(draftKeyRef.current, [...waited, ...notShown, ...taken, ...read]);
-    waiting.current = [];
+    const all = [...waited, ...notShown, ...taken, ...read];
+    if (hidden) return storeOpenFile(draftKeyRef.current, all);
+    keepFileDrafts(draftKeyRef.current, all);
+    reopenNext.current = null;
+    waiting.current = reopening.current = [];
   };
   keepDraftsRef.current = keepDrafts;
   /** Escape set the composer of `area` aside: its words wait as the file's draft. False: it would not give them up. */
@@ -1939,7 +1938,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     };
     // Capture: at the window, ahead of the route's own listener (App.tsx), whose draw may take the pane away first.
     for (const type of ['popstate', 'pagehide']) window.addEventListener(type, onTraverse, true);
-    return () => ['popstate', 'pagehide'].forEach((type) => window.removeEventListener(type, onTraverse, true));
+    const stop = onTabHidden(() => keepDraftsRef.current(false, true), () => forgetOpenFile(draftKeyRef.current));
+    return () => (stop(), ['popstate', 'pagehide'].forEach((type) => window.removeEventListener(type, onTraverse, true)));
   }, []);
   // The pane goes any other way without `leave` (another thread picked): a composer answers no key while React
   // removes it, so its words are read from its box, still on the page here (`readComposers`), with the rows, a

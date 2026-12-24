@@ -66,7 +66,7 @@ export interface HtmlPageComment {
   /** For the composer's minimize: a comment with no words yet is dropped. */
   onMinimized: () => void;
   /** The comment being written, as the file closes (its words as `text`, what it is on, its files), or null: it holds none. */
-  kept: () => CommentDraft | null;
+  kept: (reading?: boolean) => CommentDraft | null;
   /** The next draft the page hands over (a kept comment put back on its pin or words) opens holding its words and files. */
   expect: (draft: CommentDraft) => void;
 }
@@ -132,12 +132,12 @@ export function useHtmlPageComment({ enabled, fileKey, threadId, name, viewer, t
     },
     [threadId, drop],
   );
-  const kept = useCallback((): CommentDraft | null => {
+  const kept = useCallback((reading = false): CommentDraft | null => {
     const held = draftRef.current;
     const text = wordsRef.current;
     if (!held) return null;
     // Its files go with its words (uploads still on their way land in the draft), or alone.
-    const added = filesNow.current.handOver();
+    const added = reading ? { files: filesNow.current.kept(), late: [] } : filesNow.current.handOver();
     if (text.trim() === '' && added.files.length === 0 && added.late.length === 0) return null;
     return { kind: 'comment', annotation: { ...held.annotation, text, ...(mentions.current.length > 0 ? { mentions: mentions.current } : {}) }, files: added.files, late: added.late };
   }, []);

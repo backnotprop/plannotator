@@ -7,7 +7,8 @@
  * Kept in this window's memory and in sessionStorage, as the held comments are
  * (heldComments.ts): a reload in this tab closes the file the same way
  * (AttachmentPane's `pagehide`), so it keeps all but an upload still on its way
- * and a film's frame, which is read again. A film's row is also kept as it is
+ * and a film's frame, which is read again. A hidden tab, which a phone may end
+ * without a `pagehide`, stores what its open file holds (`storeOpenFile`). A film's row is also kept as it is
  * typed (`keepRowWords`). A file is one attachment at one version
  * (`fileDraftKey`); attachment ids are unique, so the thread needs no part of
  * the key.
@@ -83,6 +84,11 @@ export function keepFileDrafts(key: string, kept: readonly FileCommentDraft[]): 
   else drafts.set(key, [...kept]);
   store(key, kept);
 }
+
+/** The tab is hidden and may be ended there: what the open file holds, stored while its boxes keep it. */
+export const storeOpenFile = (key: string, held: readonly FileCommentDraft[]): void => store(key, held);
+/** The tab is shown again: the boxes have it, and only they know what is sent or discarded from now on. */
+export const forgetOpenFile = (key: string): void => store(key, drafts.get(key) ?? []);
 
 /** Whether a comment written in a file waits here for it. */
 export function fileDraftsWaiting(): boolean {
