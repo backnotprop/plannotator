@@ -19,7 +19,7 @@ import { inboxAttachmentNameRefusal } from "@plannotator/core/inbox-attachments"
 import { INBOX_HOST_NAMES, INBOX_UPLOAD_MAX_BYTES } from "@plannotator/core/inbox-types";
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
-import { INBOX_MAX_REQUEST_BYTES } from "@plannotator/shared/inbox/connection";
+import { INBOX_MAX_REQUEST_BYTES, inboxKeyedCall } from "@plannotator/shared/inbox/connection";
 import { inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
 import { inboxMessageImageRefsInOrder, pathCandidates } from "@plannotator/shared/inbox/message-images";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -57,11 +57,19 @@ const WORKING_MS = 20_000;
 /** A file to or from the machine for one call, the largest the Inbox takes: well under the script's 15 minutes. */
 const FILE_MS = 10 * 60_000;
 /**
- * What the agent hears when the Inbox did not answer its call (the script's error, plain words: no quote, percent sign
- * or backslash).
+ * What the agent hears when the Inbox did not answer its call: this and one of `NEXT` (the script's error, plain words:
+ * no quote, percent sign or backslash).
  */
-export const NO_ANSWER =
-  "The Inbox on the person's computer did not answer. That computer may be asleep, offline or restarting. This call may not have arrived: go on with your work and try it again later. Before you send a message again, check with read_thread that it is not there already.";
+const NO_ANSWER = "The Inbox on the person's computer did not answer. That computer may be asleep, offline or restarting. This call may not have arrived:";
+const NEXT = {
+  /** A send: `key` is what the Inbox files it under (`asItself`), so the same words again are the same message. */
+  send: (key: string) => `go on with your work and send it again later, unchanged, with ${key}. With that key it is never posted twice.`,
+  other: "go on with your work and try it again later. If it changes something, check first whether it was done.",
+};
+const callKey = (callId: string) => `boat-${callId}`;
+/** The error of the call `callId` with no answer; `own`: it has a key the agent gave it. */
+export const noAnswer = (kind: "send" | "own" | "other", callId = "") =>
+  `${NO_ANSWER} ${kind === "other" ? NEXT.other : NEXT.send(kind === "own" ? "the same idempotency_key" : `idempotency_key ${callKey(callId)}`)}`;
 
 /**
  * The MCP server on the machine (its one argument: the machine's home). It finds its channel (the `chan` FIFO of the
@@ -70,7 +78,7 @@ export const NO_ANSWER =
  * sends each line in base64 parts with the call's id (`<id> <n> <part>`, then `<id> . <count>`), waits for
  * `$ANSWERS/<id>` and prints it. A notification has no answer. A call still without one is sent again every 20
  * seconds; the Inbox answers each id once. After 90 seconds with no answer (15 minutes once `.working.<id>` says the
- * Inbox has it), or at once when the call can't be sent, the agent gets `NO_ANSWER` as the call's error, instead of
+ * Inbox has it), or at once when the call can't be sent, the agent gets `noAnswer` as the call's error, instead of
  * hanging until its own limit.
  */
 export const SCRIPT = `#!/bin/sh
@@ -107,7 +115,20 @@ send() {
   printf '\\036PLNB %s . %s\\n' "$1" "$n" 2>/dev/null > "$chan"
 }
 # The call $1 answered with the error.
-no() { out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "${NO_ANSWER}"; }
+no() {
+  # A quote inside the words is written with a backslash before it, so these are the message's own fields.
+  k=""
+  case "$1" in
+    *'"name":"send_message"'*|*'"name": "send_message"'*) k=1;;
+    *'"name":"card"'*|*'"name": "card"'*) case "$1" in *'"op":"create"'*|*'"op": "create"'*) k=1;; esac;;
+  esac
+  case "$k$1" in
+    1*'"idempotency_key":'*) w="${noAnswer("own")}";;
+    1*) w="${noAnswer("send", "$id")}";;
+    *) w="${noAnswer("other")}";;
+  esac
+  out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "$w"
+}
 # The JSON-RPC id of a message: its top-level "id", as it was written.
 rid() {
   printf '%s' "$1" | awk 'BEGIN { q = sprintf("%c", 34); b = sprintf("%c", 92); w = sprintf(" %c%c%c", 9, 10, 13) }
@@ -207,8 +228,8 @@ const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
 /** The tools whose words can name a file. */
 const WRITES = new Set(["send_message", "submit_guide", "card", "routine"]);
-/** The tools that take an idempotency key: a call sent again keeps the same one. */
-const KEYED_TOOLS = new Set(["send_message", "card"]);
+/** What takes an idempotency key: a call sent again keeps the same one. */
+const takesKey = (name: string, args: Record<string, unknown>) => inboxKeyedCall(name, args, "").key !== null;
 
 /** The most parts a call can have: the largest body the Inbox takes, in base64. */
 const MAX_PARTS = Math.ceil((INBOX_MAX_REQUEST_BYTES * 4) / 3 / PART) + 1;
@@ -447,7 +468,7 @@ done`;
         args.agent_name ??= INBOX_HOST_NAMES[who.host] ?? who.host;
       }
     }
-    if (KEYED_TOOLS.has(name)) args.idempotency_key ??= `boat-${callId}`;
+    if (takesKey(name, args)) args.idempotency_key ??= callKey(callId);
     return { ...rpc, params: { ...params, arguments: args } };
   };
 
@@ -548,14 +569,16 @@ done`;
       // The launch ended while it waited: nothing to answer.
       if (!lives.has(live.place.launchId)) return;
       options.log?.(`Inbox boat tools: a call failed: ${error instanceof Error ? error.message : String(error)}`);
-      const id = (() => {
-        try {
-          return (JSON.parse(line) as Rpc).id ?? null;
-        } catch {
-          return null;
-        }
-      })();
-      text = id === null ? "" : `${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: error instanceof Error ? error.message : String(error) } })}\n`;
+      let rpc: Rpc = {};
+      try {
+        rpc = JSON.parse(line) as Rpc;
+      } catch {}
+      // It may have been posted before this went wrong (its answer's files came late): sent again, it needs its key.
+      const { key } = inboxKeyedCall(String(rpc.params?.name), (rpc.params?.arguments ?? {}) as Record<string, unknown>, "");
+      const own = (rpc.params?.arguments as { idempotency_key?: unknown } | undefined)?.idempotency_key;
+      const again = key === null ? "" : ` To send it again, send it unchanged with idempotency_key ${typeof own === "string" && own.trim() ? own : callKey(callId)}: then it is never posted twice.`;
+      const message = `${error instanceof Error ? error.message : String(error)}${again}`;
+      text = (rpc.id ?? null) === null ? "" : `${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, error: { code: -32603, message } })}\n`;
     }
     clearTimeout(working);
     live.busy.delete(callId);

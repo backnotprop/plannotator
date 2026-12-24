@@ -2325,6 +2325,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     },
     /** Every linked machine's line (a far tag's `@` list, inbox-far-tags.ts). */
     peerLinks: (): PeerLink[] => [...peers.values()],
+    /** Every write no linked machine has taken yet, this Inbox's own included. */
+    pendingWrites: (): OutboxEntry[] => links.list().flatMap((link) => outbox.list(link.id, "pending")),
     /** A held write of this Inbox's own, by its key: how it stands (null: never held). */
     heldWrite: (key: string): OutboxEntry | null => outbox.get(key),
     /** A held write's notice, dismissed: the one who made it was told already (inbox-mcp-far-reply.ts). */

@@ -40,11 +40,25 @@ import { withApprovalPath } from "./inbox-attachment-approval";
 /** How long send_message waits for the other computer's answer while it is online. */
 const FAR_REPLY_WAIT_MS = 6_000;
 /**
- * With files, which go first: the whole wait, kept well under the shortest tool time limit of a host that calls
- * this (Codex's 60 s default for an MCP tool), so the agent never times out and sends it again under a new key. Past
+ * With files, which go first: the whole wait, kept well under what an agent's call waits (`INBOX_CALL_TIMEOUT_MS`, 90 s;
+ * Codex itself waits 300 s for an MCP tool), so the agent hears that it waits rather than that nothing answered. Past
  * it the agent is told it waits, and the outbox goes on sending it, once.
  */
 export const FAR_FILES_WAIT_MS = 45_000;
+
+/** An answer of `session` held here for the thread or message `ids` name, not taken by its computer yet. */
+export interface HeldFarReply {
+  machine: string;
+  body: string;
+  queued_at: string;
+}
+export const heldFarReplies = (pending: readonly OutboxEntry[], nameOf: (machine: string) => string | null, ids: readonly string[], session: string): HeldFarReply[] =>
+  pending.flatMap((entry) => {
+    const args = (entry.body.args ?? {}) as { body?: unknown; reply_to?: unknown };
+    if (entry.route !== FAR_AGENT_REPLY_ROUTE || entry.body.session !== session || typeof args.body !== "string") return [];
+    if (!ids.includes(entry.thread ?? "") && !ids.includes(String(args.reply_to))) return [];
+    return [{ machine: nameOf(entry.machine) ?? "the other computer", body: args.body, queued_at: entry.queued_at }];
+  });
 
 export interface FarReplyDeps {
   /** The linked computer whose thread `id` (a message or thread id) is, and that thread; null: none (the send goes on as before). */

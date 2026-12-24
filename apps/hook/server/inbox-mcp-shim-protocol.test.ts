@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startInboxServer, type InboxServer } from "@plannotator/server/inbox";
-import { INBOX_NO_ANSWER_TEXT } from "@plannotator/shared/inbox/connection";
+import { inboxNoAnswerText } from "@plannotator/shared/inbox/connection";
 import { markInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runInboxMcpShim } from "./inbox-mcp-shim";
 
@@ -177,5 +177,53 @@ test.each(["closes in the middle of its answer", "never answers"])("an Inbox tha
     inbox.closeAllConnections();
     inbox.close();
   }
-  expect(said).toEqual([{ jsonrpc: "2.0", id: 5, error: expect.objectContaining({ message: INBOX_NO_ANSWER_TEXT }) }]);
+  const key = /idempotency_key (call-[0-9a-f-]+)\./.exec(said[0]?.error?.message)?.[1] ?? null;
+  expect(key).not.toBeNull();
+  expect(said).toEqual([{ jsonrpc: "2.0", id: 5, error: expect.objectContaining({ message: inboxNoAnswerText(key) }) }]);
 }, 10_000);
+
+test("a message whose answer was lost, sent again with the key the error names, is one message", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "inbox-shim-again-"));
+  roots.push(dataDir);
+  markInboxTurnedOn(dataDir);
+  const server = await startInboxServer({ dataDir });
+  servers.push(server);
+  // The agent's side finds the Inbox only through the line between.
+  const near = mkdtempSync(join(tmpdir(), "inbox-shim-near-"));
+  roots.push(near);
+  markInboxTurnedOn(near);
+  let lose = true;
+  // The Inbox takes the call, and the first answer never comes back.
+  const between = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const answer = await fetch(`http://127.0.0.1:${server.registry.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: Buffer.concat(chunks) });
+    const text = await answer.text();
+    if (lose) return void ((lose = false), res.destroy());
+    res.writeHead(answer.status, { "Content-Type": answer.headers.get("content-type") ?? "application/json" });
+    res.end(text);
+  });
+  await new Promise<void>((done) => between.listen(0, "127.0.0.1", done));
+  const port = (between.address() as AddressInfo).port;
+  const send = async (more: object) => {
+    let said: any;
+    await runInboxMcpShim({
+      dataDir: near,
+      cwd: near,
+      hostSession: { host: "claude-code", session: "ses-again", name: "Claude Code" },
+      ensureRunning: async () => ({ ...server.registry, port }),
+      input: new Response(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "Once.", ...more } } })}\n`).body!,
+      write: (line) => void (said = JSON.parse(line)),
+    });
+    return said;
+  };
+  try {
+    const lost = await send({});
+    const [, key] = /idempotency_key (call-[0-9a-f-]+)\./.exec(lost.error.message)!;
+    const again = await send({ idempotency_key: key });
+    expect(again.result.structuredContent.replayed).toBe(true);
+  } finally {
+    between.closeAllConnections();
+    between.close();
+  }
+}, 20_000);

@@ -5,10 +5,12 @@
  * way (`filePieceOnMachine`).
  */
 
+import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_READ_WORDS, farAnswerCleaned, farThreadReadText, machineNameWords, type FarReadAnswer, type FarReadAsk } from "./inbox-far-read";
 import { farReadForCloud } from "./inbox-far-cloud-read";
 import { inboxFullReadAuthor } from "./inbox-mcp-read";
+import type { HeldFarReply } from "./inbox-mcp-far-reply";
 import { ok, okComplete, type ToolResult } from "./inbox-mcp-result";
 import type { FarFilePiece } from "./inbox-machine-agent-piece";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
@@ -38,6 +40,8 @@ export interface InboxFarReadMcpContext {
    */
   /** `sent`: a cloud agent's call (`noLocalReads`): the files it sent as bytes, the only ones its reply carries. */
   farReply?: (input: Record<string, unknown> & { body: string }, nextStep: () => Promise<string>, workingFolder: string | undefined, sent?: readonly InboxSendUpload[]) => Promise<{ text: string; structured: Record<string, unknown> } | null>;
+  /** What `session` sent to a thread on a linked machine and that machine has not taken yet (inbox-mcp-far-reply.ts). Absent: no machines here. */
+  heldFarReplies?: (ids: readonly string[], session: string) => HeldFarReply[];
   /** A send run here for a session on another linked computer (inbox-far-send.ts): its message names that computer. */
   farAuthor?: { id: string; name: string | null };
 }
@@ -55,10 +59,26 @@ function farCandidate(store: InboxStore, input: FarReadAsk): boolean {
   return !!input.message_id && !store.message(input.message_id);
 }
 
+/** The reader's own messages that are not in the thread yet, a line each: "" for none. */
+function heldText(held: readonly HeldFarReply[]): string {
+  return held
+    .map(({ machine, body }) => {
+      const line = body.replace(/\s+/g, " ").trim();
+      const words = line.length > 80 ? `${line.slice(0, 80)}…` : line;
+      return `\nWaiting for ${machineNameWords(machine)}, not in the thread yet: your message "${words}". It is sent by itself; don't send it again.`;
+    })
+    .join("");
+}
+
 /** The far read, or null when it is not one (the caller reads here, and says "No thread …" as before). */
-export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer): Promise<ToolResult | null> {
+export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk & { agent_session?: string }, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer): Promise<ToolResult | null> {
   if (!context.readOnMachine || !farCandidate(context.store, input)) return null;
-  const far = await context.readOnMachine(input);
+  const session = input.agent_session?.trim();
+  const heldOf = (...ids: (string | undefined)[]) => (session ? (context.heldFarReplies?.(ids.filter((id): id is string => !!id), session) ?? []) : []);
+  const far = await context.readOnMachine(input).catch((error: unknown) => {
+    const waits = heldText(heldOf(input.thread_id, input.message_id));
+    throw waits && error instanceof InboxError ? new InboxError(error.code, `${error.message}${waits}`, error.details) : error;
+  });
   if (!far) return null;
   const { machine } = far;
   // What this computer prints of the far read: no far command, escape or control character (inbox-far-read.ts). A
@@ -67,6 +87,8 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const answer = context.noLocalReads ? await farReadForCloud(cleaned, context.readOnMachine) : cleaned;
   const url = `${context.baseUrl()}#thread=${answer.thread_id}`;
   const where = { id: machine, name: far.name };
+  const held = heldOf(answer.thread_id, input.message_id);
+  const waiting = held.length > 0 ? { waiting: held.map(({ body, queued_at }) => ({ body, queued_at })) } : {};
   if ("full" in answer) {
     const full = answer.full as { messages: { author?: { kind?: string }; coordinator_note?: unknown }[]; subject?: string | null; resolved_at?: string | null };
     // The person's assistant's passed-on words read as the windowed read names them, also from a computer that predates it.
@@ -75,12 +97,12 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
     const n = thread.messages.length;
     const subject = typeof thread.subject === "string" ? thread.subject.replace(/\s+/g, " ").trim() : "";
     return ok(
-      `${FAR_READ_WORDS.on(machineNameWords(far.name))} Thread ${answer.thread_id}${subject ? ` (${subject})` : ""}: ${n} message${n === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.`,
-      { thread, url, machine: where },
+      `${FAR_READ_WORDS.on(machineNameWords(far.name))} Thread ${answer.thread_id}${subject ? ` (${subject})` : ""}: ${n} message${n === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${heldText(held)}`,
+      { thread, url, machine: where, ...waiting },
     );
   }
   const { text, result } = farThreadReadText(answer, far.name, url);
   // What it showed whole, as its computer says (one that predates it says nothing: none).
   const whole = Array.isArray(answer.whole) ? answer.whole.filter((id): id is string => typeof id === "string") : [];
-  return wholeTo(whole, okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
+  return wholeTo(whole, okComplete(`${text}${heldText(held)}`, { ...result, machine: where, ...waiting, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
 }

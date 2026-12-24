@@ -8,6 +8,7 @@
  * refuse held for hours before it says so; the words-only path changed; an older computer's answer held.
  */
 import { describe, expect, test } from "bun:test";
+import { INBOX_CALL_TIMEOUT_MS } from "@plannotator/shared/inbox/connection";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -617,11 +618,14 @@ describe("its files at that computer's door", () => {
     const result = await farAgentReply(deps, sent, next, folder);
     expect(result!.text).toBe(`${FAR_REPLY_WORDS.held(THREAD, "Studio")} NEXT`);
     expect(door.replies).toEqual([]);
-    await drained();
+    const first = drained();
+    // An agent that heard nothing (Claude Code before 2.1.333 ends the call after 30 s) sends it again with its key meanwhile.
+    await farAgentReply(deps, sent, next, folder);
+    await Promise.all([first, drained()]);
     expect(door.replies).toHaveLength(1);
     expect(only(outbox).state).toBe("delivered");
-    // Codex's MCP tool limit is 60 s by default: the agent's wait with files stays well under it, with time to spare.
-    expect(waits[0]!).toBeLessThanOrEqual(60_000 - 15_000);
+    // The agent's wait with files stays well under what its call waits, with time to spare.
+    expect(waits[0]!).toBeLessThanOrEqual(INBOX_CALL_TIMEOUT_MS / 2);
     const again = await farAgentReply(deps, sent, next, folder);
     expect(again!.text).toStartWith("Wrote: Later.");
     expect(door.replies).toHaveLength(1);
