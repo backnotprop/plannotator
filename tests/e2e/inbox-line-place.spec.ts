@@ -94,6 +94,7 @@ test('a hidden tab gets the waiting line before it is shown again: coming back m
   }, target);
   expect(tops).toEqual([hidden.top]);
   await expect.poll(() => seen.said).toBe(1);
+  await page.unrouteAll({ behavior: 'wait' });
   await context.close();
 });
 
@@ -121,6 +122,7 @@ for (const phone of [false, true]) {
     await expect(line(page)).toBeVisible();
     await expect(line(page)).toContainText("Added the Inbox note to Claude Code's instructions");
     await expect.poll(() => seen.said).toBe(1);
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close();
   });
 }
