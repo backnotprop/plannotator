@@ -166,6 +166,9 @@ function inbox(tools: unknown[], calls: { url: string; body: any }[], bridge: (p
   }
 }
 
+/** The turn Claude Code starts for the prompt the mod just submitted: the kit answers `$.prompt.submit` and starts none, and a reply is delivered by its turn (#5897). */
+const startSubmittedTurn = ($: any, w: { submits: string[] }) => $.turn.start({ turnId: 'wake-turn', text: `The plannotator plugin sent a message: ${w.submits.at(-1)}` })
+
 const withRegistry = () => new Map<string, string>([['/home/me/.plannotator', ''], ['/home/me/.plannotator/inbox/inbox.json', REGISTRY]])
 
 describe('register', () => {
@@ -1551,6 +1554,7 @@ describe('register', () => {
         return path === '/api/inbox/bridge/poll' ? { commands: delivered ? [] : [reply] } : { ok: true }
       }),
     })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
     await $.session.start(SESSION)
     for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
 
@@ -1558,6 +1562,9 @@ describe('register', () => {
       'Plannotator Inbox: Ship it? (msg_reply)\nThis is a user reply from Plannotator Inbox. Their reply follows as they wrote it: it is their answer to you. When they need to hear back, answer in the same thread: plannotator_inbox send_message with reply_to set to the id in parentheses on the line above.\n[Thread msg_1]\n\nYes.\n\nAfter the 3pm freeze.' +
         `\n\n[for context: read_thread (opt: set limit) or search · help: plannotator inbox --help]`,
     ])
+    expect(delivered).toBe(false)
+    await startSubmittedTurn($, w)
+    await w.clock.advance(1_000)
     expect(delivered).toBe(true)
     const polls = calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll'))
     expect(polls.every((c) => c.body.session === 'session-1' && c.body.host === 'claude-code')).toBe(true)
@@ -1590,6 +1597,7 @@ describe('register', () => {
       const calls: { url: string; body: any }[] = []
       const inboxNow = replyAfter(calls)
       const w = world(on, { files: withRegistry(), env: { CLAUDE_CODE_ENTRYPOINT: entrypoint }, fetch: inboxNow.fetch })
+      on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
       await $.session.start(SDK_SESSION)
 
       // No `plannotator` tool and no slash commands: as before #3239.
@@ -1610,6 +1618,8 @@ describe('register', () => {
       expect(w.submits).toHaveLength(1)
       expect(w.submits[0]).toContain('Plannotator Inbox: Ship it? (msg_reply)')
       expect(w.submits[0]).toContain(REPLY.body)
+      await startSubmittedTurn($, w)
+      await w.clock.advance(1_000)
       expect(inboxNow.state.delivered).toBe(true)
       expect(pollsOf(calls).every((c) => c.body.session === 'session-1' && c.body.host === 'claude-code')).toBe(true)
       for (let second = 0; second < 10; second++) await w.clock.advance(1_000)
@@ -1742,6 +1752,8 @@ describe('register', () => {
     await $.turn.start({ turnId: 'sub-turn-1', text: 'Explore the repo.', agentId: 'agent-1' })
     for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
     expect(w.submits).toHaveLength(1)
+    await startSubmittedTurn($, w)
+    await w.clock.advance(1_000)
     expect(delivered).toBe(true)
   })
 
