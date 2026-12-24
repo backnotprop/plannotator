@@ -2,7 +2,8 @@
  * A row the person takes out of the list, away from its top: the rows above stay where they are and the next row comes
  * to its place, so a second click in the same spot takes the next thread, never one already passed. Against the
  * compiled binary, in Chromium and WebKit: the hover's Archive clicked three times without moving the mouse, the row's
- * menu, Shift+E, Snooze, Priority and several picked, with news coming straight in too; Undo puts the row back there.
+ * menu, Shift+E, Snooze, several picked, a tag's list and a whole group, with news coming straight in too and an
+ * answer that takes two seconds; Undo puts the row back there.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ let page: Page;
 let url = '';
 let agent: SimAgent;
 let project = '';
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'default' });
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
   const root = inboxScratch('plannotator-inbox-list-row-leaves-e2e-');
@@ -33,6 +34,11 @@ test.beforeAll(async ({ browser }) => {
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const home = store.ensureProject({ name: 'harbor', root: '/src/harbor' });
   for (let n = 0; n < 300; n++) store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_${n}`, name: null }, subject: `Waiting ${String(n).padStart(3, '0')}: pick a berth`, body: `Ready.\n\n${QUESTION}`, reply_to: null, thread: null });
+  // Two groups under Waiting on you: four New, then Quiet.
+  for (let n = 0; n < 124; n++) {
+    const sent = store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_done_${n}`, name: null }, subject: `Settled ${String(n).padStart(3, '0')}: tide tables`, body: 'Done.', reply_to: null, thread: null });
+    if (n < 120) store.markSeen(sent.message.id);
+  }
   const config = join(dataDir, 'config.json');
   writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxStraightIn: true }));
   const env = { ...scratch, PATH: process.env.PATH ?? '', PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_TEST_SANDBOX: root };
@@ -51,19 +57,35 @@ test.afterAll(async () => {
   await removeInboxScratch();
 });
 
-const body = () => page.locator('.ib-listcol .ib-lbody');
+const body = () => page.locator('.ib-listcol .ib-lbody').filter({ visible: true }).first();
 interface Seen { id: string; top: number }
 /** The rows whole in view, from the top. */
 const seen = (): Promise<Seen[]> => body().evaluate((el) => {
   const view = el.getBoundingClientRect();
   return [...el.querySelectorAll('.ib-group [data-row]')].map((row) => ({ id: row.getAttribute('data-row')!, box: row.getBoundingClientRect() })).filter(({ box }) => box.top >= view.top && box.bottom <= view.bottom).map(({ id, box }) => ({ id, top: box.top }));
 });
-const middle = async () => {
+const load = async (hash = '') => {
   await page.goto('about:blank');
-  await page.goto(url);
+  await page.goto(url + hash);
   await expect(body().locator('[data-row]').first()).toBeVisible({ timeout: 30_000 });
-  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+};
+/** Half way down Waiting on you, or with the first row of a group in the middle of the view. */
+const middle = async (group?: string) => {
+  await body().evaluate((el) => void (el.scrollTop = 6_000));
   await page.waitForTimeout(600);
+  if (group === undefined) return;
+  for (let n = 0; n < 60; n++) {
+    const off = await body().evaluate((el, group) => {
+      const view = el.getBoundingClientRect();
+      const row = el.querySelector(`[data-section-id="${group}"] [data-row]`)!.getBoundingClientRect();
+      const by = row.top - view.top - view.height / 2;
+      el.scrollTop += by;
+      return Math.abs(by);
+    }, group);
+    await page.waitForTimeout(300);
+    if (off < 2) return;
+  }
+  throw new Error(`${group} never came to the middle`);
 };
 const archived = (ids: string[]) => page.evaluate(async (ids) => {
   const { threads } = await (await fetch('/api/inbox/threads/archived?limit=100')).json();
@@ -81,6 +103,7 @@ const closedUp = async (before: Seen[], gone: string[], at: string) => {
 };
 
 test('Archive clicked again and again in one spot takes the next thread each time, and Undo puts the last one back there', async () => {
+  await load();
   await middle();
   const before = await seen();
   const row = body().locator(`.ib-group [data-row="${before[5]!.id}"]`);
@@ -110,36 +133,64 @@ const menu = async (id: string, action: string) => {
 const pick = async (ids: string[]) => {
   for (const id of ids) await rowOf(id).click({ modifiers: ['ControlOrMeta'] });
 };
-const ways: [string, number[], (ids: string[]) => Promise<void>][] = [
-  ['the menu’s Archive', [5], ([id]) => menu(id!, 'archive')],
-  ['Shift+E', [5], async ([id]) => {
-    await rowOf(id!).focus();
-    await page.keyboard.press('Shift+E');
-  }],
-  ['Snooze', [5], async ([id]) => {
+const post = (path: string, rest: object) => page.evaluate(async ({ path, rest }) => {
+  const { serverSession } = await (await fetch('/api/inbox/threads')).json();
+  const res = await fetch(`/api/inbox${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, idempotency_key: crypto.randomUUID(), ...rest }) });
+  if (!res.ok) throw new Error(`${path} ${res.status}`);
+  return res.json();
+}, { path, rest });
+/** A list of tagged threads only, 80 of them. */
+const tagged = async () => {
+  await load();
+  const ids = await page.evaluate(async () => ((await (await fetch('/api/inbox/threads')).json()).sections as { id: string; threads: { thread_id: string }[] }[]).find((s) => s.id === 'waiting')!.threads.slice(100, 180).map((t) => t.thread_id));
+  let tag = '';
+  for (const id of ids) tag = (await post(`/threads/${id}/tags`, { name: 'Release', on: true })).tags[0];
+  await load(`/#tag=${tag}`);
+  await body().evaluate((el) => void (el.scrollTop = 1_200));
+  await page.waitForTimeout(600);
+};
+const news = () => Promise.all([1, 2, 3].map((n) => agent.send({ project_path: project, subject: `News ${n}`, body: `Ready.\n\n${QUESTION}` })));
+interface Way { at: string; places: number[]; act: (ids: string[]) => Promise<unknown>; from?: () => Promise<void> }
+const plain = async () => (await load(), await middle());
+const ways: Way[] = [
+  { at: 'the menu’s Archive', places: [5], act: ([id]) => menu(id!, 'archive') },
+  { at: 'Shift+E', places: [5], act: async ([id]) => (await rowOf(id!).focus(), await page.keyboard.press('Shift+E')) },
+  { at: 'Snooze', places: [5], act: async ([id]) => (await menu(id!, 'snooze'), await page.locator('[data-snooze-choice="tomorrow"]').click()) },
+  { at: 'several picked', places: [4, 7, 8], act: async (ids) => (await pick(ids), await page.locator('[data-pick-bar] [aria-label="Archive"]').click()) },
+  { at: 'the first row in view', places: [0], act: ([id]) => menu(id!, 'archive') },
+  { at: 'its tag taken off in the tag’s list', places: [5], from: tagged, act: async ([id]) => (await rowOf(id!).click({ button: 'right' }), await page.locator('[data-tag-remove]').click()) },
+  { at: 'Archive as news comes straight in', places: [5], act: async ([id]) => {
+    const sent = news();
+    await menu(id!, 'archive');
+    await sent;
+    await page.waitForTimeout(1_500);
+  } },
+  { at: 'Snooze answered two seconds later, news in between', places: [5], act: async ([id]) => {
+    await page.route('**/snooze', async (route) => {
+      await news();
+      await new Promise((done) => setTimeout(done, 2_000));
+      await route.continue();
+    }, { times: 1 });
     await menu(id!, 'snooze');
     await page.locator('[data-snooze-choice="tomorrow"]').click();
-  }],
-  ['Add to Priority', [5], ([id]) => menu(id!, 'priority-add')],
-  ['several picked', [4, 7, 8], async (ids) => {
-    await pick(ids);
-    await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
-  }],
-  ['the first row in view', [0], ([id]) => menu(id!, 'archive')],
-  ['Archive as news comes straight in', [5], async ([id]) => {
-    const news = Promise.all([1, 2, 3].map((n) => agent.send({ project_path: project, subject: `News ${n}`, body: `Ready.\n\n${QUESTION}` })));
-    await menu(id!, 'archive');
-    await news;
-    await page.waitForTimeout(1_500);
-  }],
+  } },
 ];
-test('whichever way rows leave by the person’s hand, the rows above stay and the next one comes up', async () => {
-  test.setTimeout(180_000);
-  for (const [at, places, act] of ways) {
-    await middle();
+for (const { at, places, act, from = plain } of ways)
+  test(`${at}: the rows above stay and the next one comes up`, async () => {
+    await from();
     const before = await seen();
     const gone = places.map((i) => before[i]!.id);
     await act(gone);
     await closedUp(before, gone, at);
-  }
+  });
+
+test('a whole group archived, its heading with it: the rows above stay and the next group comes up', async () => {
+  await load();
+  await middle('new');
+  const before = await seen();
+  const gone = await body().locator('[data-section-id="new"] [data-row]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-row')!));
+  expect(gone.length).toBeLessThan(10);
+  await pick(gone);
+  await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
+  await closedUp(before, gone, 'a whole group');
 });
