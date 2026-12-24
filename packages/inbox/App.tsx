@@ -16,13 +16,14 @@ import { because, eventCauses, listAsked, recordCauses, type InboxReadCause } fr
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
-import { typedBack, typedSettled } from './typedBack';
+import { typedBack } from './typedBack';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { WarmCodeHighlight } from './components/WarmCodeHighlight';
 import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
+import { useHeldWrites } from './data/heldWrites';
 import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
@@ -69,7 +70,6 @@ import {
   inboxAskOn,
   type InboxEvent, type CardsModel, type DraftView, type InboxRevealId, type InboxStorageModel, type UpdateCheckFailing,
   type ListModel,
-  type OutboxView,
   type SettingsModel,
   type UpdateDetails,
   type WhatsNewModel,
@@ -84,7 +84,7 @@ import { createKeyedSignal } from './signal';
 import { newDecisionWatch } from './decisions/model';
 import { readKeptDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
-import { machinesModel, outboxAfterRead, outboxPending, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine, trimDelivered } from './machines';
+import { machinesModel, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
 import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
 import { useRefreshInbox, useRefreshLanding } from './app/useRefreshInbox';
@@ -97,7 +97,6 @@ import { useLateLook } from './lateLook';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { listAsked as shownList } from './listAsked';
 import { inboxEventsServedBy } from './sharedEvents';
-import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
@@ -340,52 +339,10 @@ function Inbox() {
   const machines = useMemo(() => machinesModel(machineViews), [machineViews]);
   const machinesRef = useRef(machines);
   machinesRef.current = machines;
-  /** Writes held for other machines, by key (the outbox's own frames keep it): "Sending…" until their machine answers. */
-  const [outbox, setOutbox] = useState<ReadonlyMap<string, OutboxView>>(() => new Map());
   /** The list's ⋯ menu "Hide offline machines": this browser's choice, like the sidebar's open sections. */
   const [hideAway, setHideAway] = useCookieSwitch(HIDE_AWAY_MACHINES_COOKIE, (value) => value === 'true');
-  // Once a machine is linked: the writes this Inbox holds for one, and the notices about ones that did not land. The
-  // `outbox` frames keep them; the `machines` snapshot of every stream that opens reads
-  // them again whole, so a frame lost in a reconnect never leaves "Will send when … is back" beside a delivered reply.
   const anyMachineLinked = machines.linked.length > 0;
-  const outboxRead = useRef(0);
-  /** A whole read is owed: none yet, the stream was away since, or the last one failed. The next `machines` frame makes it. */
-  const outboxOwed = useRef(true);
-  const outboxRef = useRef(outbox);
-  const putOutbox = useCallback((next: Map<string, OutboxView>) => {
-    trimDelivered(next);
-    outboxRef.current = next;
-    setOutbox(next);
-  }, []);
-  useEffect(() => typedSettled(outbox.values()), [outbox]);
-  /** Read the held writes again, when owed; answers the machines whose pending writes settled meanwhile. */
-  const reloadOutbox = useCallback(async (): Promise<Set<string>> => {
-    const settled = new Set<string>();
-    if (!outboxOwed.current) return settled;
-    outboxOwed.current = false;
-    const mine = ++outboxRead.current, asked = performance.now(), before = outboxRef.current;
-    try {
-      const { waiting, notices } = await inboxApi.outbox();
-      if (mine !== outboxRead.current) return settled;
-      const next = wholeOutbox(outboxAfterRead(before, outboxRef.current, [...waiting, ...notices]), asked);
-      for (const entry of outboxRef.current.values()) {
-        const now = next.get(entry.key);
-        if (outboxPending(entry) && (!now || !outboxPending(now))) settled.add(entry.machine);
-      }
-      putOutbox(next);
-    } catch {
-      if (mine === outboxRead.current) outboxOwed.current = true;
-    }
-    return settled;
-  }, [putOutbox]);
-  useEffect(() => {
-    if (anyMachineLinked) void reloadOutbox();
-  }, [anyMachineLinked, reloadOutbox]);
-  const dismissOutbox = useCallback((key: string) => {
-    const entry = outboxRef.current.get(key);
-    if (entry) putOutbox(new Map(outboxRef.current).set(key, { ...entry, dismissed: true }));
-    void inboxApi.dismissOutbox(key).catch(() => {});
-  }, [putOutbox]);
+  const { outbox, outboxRef, outboxOwed, putOutbox, reloadOutbox, dismissOutbox } = useHeldWrites(anyMachineLinked);
   // Thread decisions are watched separately from the Inbox queue.
   const [decisions, setDecisions] = useState<InboxDecision[] | null>(null);
   const [decide, setDecide] = useState<DecideSitting | null>(null);
@@ -1388,24 +1345,15 @@ function Inbox() {
         });
       }, delay);
     };
-    const streamed = createStreamedList({ shown: shownList, has: (seq) => listHasRecord(listCursor.current, seq), latest: () => latestRef.current, read: () => (cancelled ? Promise.resolve(null) : refreshList(false)) });
-    /** The list a frame carries, drawn; one that is not taken always reads. `shown`: told the list that has the change. */
-    const takeFrameList = (frame: InboxListFrame, out: Promise<unknown> | null, read: () => void, shown?: (list: ListModel) => void): void => {
-      if (cancelled) return;
-      const list = inboxApi.takeList(frame);
-      if (list === 'held') {
-        streamed.came(frame.asked);
-        return void (latestRef.current && shown?.(latestRef.current));
-      }
-      if (list) return void refreshList(false, false, { given: list }).then((next) => {
-        streamed.came(frame.asked);
-        if (next) shown?.(next);
-      });
-      // It may be the very list a read is bringing: looked at once more as that one lands.
-      const again = () => takeFrameList(frame, null, read, shown);
-      if (out) return void out.then(again, again);
-      read();
-    };
+    const streamed = createStreamedList({
+      shown: shownList,
+      has: (seq) => listHasRecord(listCursor.current, seq),
+      latest: () => latestRef.current,
+      read: () => refreshList(false),
+      take: inboxApi.takeList,
+      draw: (given) => refreshList(false, false, { given }),
+      gone: () => cancelled,
+    });
     let snoozesTimer: ReturnType<typeof setTimeout> | null = null;
     let priorityTimer: ReturnType<typeof setTimeout> | null = null;
     let cardsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1723,7 +1671,7 @@ function Inbox() {
           };
           if (!change?.list) return readIfOwed();
           // This window's own stream has a list only for what it would read: one not taken always reads. Another tab's has what that tab would.
-          takeFrameList(change.list, inboxApi.listOut(), () => (own ? listAfterEvents(80, 'deliveries') : readIfOwed()));
+          streamed.frame(change.list, inboxApi.listOut(), () => (own ? listAfterEvents(80, 'deliveries') : readIfOwed()));
         },
         // Every (re)connect: the permission now, since a reconnect's URL may be stale.
         // "Over your tailnet" published by itself once Tailscale came back: Settings' row shows the address at once.
@@ -1802,7 +1750,7 @@ function Inbox() {
           machinesAdopt ||= set !== machinesSet;
           machinesSet = set;
           if (machinesAdopt || !list) machinesPause.ask(machinesAdopt);
-          else takeFrameList(list, inboxApi.listOut(), () => machinesPause.ask(false), flushNotifications);
+          else streamed.frame(list, inboxApi.listOut(), () => machinesPause.ask(false), flushNotifications);
         },
         onOutbox: (entry) => {
           putOutbox(new Map(outboxRef.current).set(entry.key, entry));
