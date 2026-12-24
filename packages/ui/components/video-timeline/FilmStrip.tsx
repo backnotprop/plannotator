@@ -135,9 +135,11 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
         const shown = x >= -1 && x <= w + 1;
         const el = markers.current.get(one.id);
         if (el) el.style.display = shown ? '' : 'none';
+        if (el && one.sent !== undefined) el.style.transform = `translateX(${x}px)`;
         const tail = markers.current.get(`${one.id}:range`);
         if (tail) stretchTo(tail, one.time, one.end ?? one.time, v, length, w);
-        return shown;
+        // A sent one keeps its place and moves no other.
+        return shown && one.sent === undefined;
       });
       const xs = spread(seen.map((one) => xOf(one.time, v, length, w)), MARKER - 4, 0, w - MARKER);
       seen.forEach((one, i) => {
@@ -607,7 +609,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
               <span
                 key={one.id}
                 ref={attach(`${one.id}:range`)}
-                className={`pointer-events-none absolute left-0 top-0 rounded-[3px] ${one.active ? 'h-full border-x-2 border-primary bg-primary/25' : 'h-[3px] bg-primary/80'}`}
+                className={`pointer-events-none absolute left-0 top-0 rounded-[3px] ${one.active ? 'h-full border-x-2 border-primary bg-primary/25' : one.sent !== undefined ? 'h-0.5 bg-white/55' : 'h-[3px] bg-primary/80'}`}
                 data-film-stretch={one.id}
               />
             ) : null,
@@ -654,7 +656,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
             key={one.id}
             ref={attach(one.id)}
             type="button"
-            className={`pointer-events-auto absolute bottom-0 left-0 flex size-5 items-center justify-center rounded-full rounded-bl-none border bg-primary text-[10px] font-semibold leading-none text-primary-foreground outline-none before:absolute focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-ring hover:z-30 ${touch ? 'before:-inset-x-1 before:-inset-y-3' : 'before:-inset-0.5'} ${one.active ? 'z-20 border-white ring-2 ring-primary/50' : 'border-background'}`}
+            className={one.sent !== undefined ? `pointer-events-auto absolute bottom-0.5 left-0 -ml-1 size-2 rounded-full bg-white/75 shadow-[0_0_0_1px_rgb(0_0_0/0.45)] outline-none transition-[background-color] before:absolute hover:z-30 hover:bg-white focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-ring ${touch ? 'before:-inset-x-1 before:-inset-y-3' : 'before:-inset-1'} ${one.active ? 'z-20 !bg-white outline-2 outline-offset-1 outline-primary' : ''}` : `pointer-events-auto absolute bottom-0 left-0 z-10 flex size-5 items-center justify-center rounded-full rounded-bl-none border bg-primary text-[10px] font-semibold leading-none text-primary-foreground outline-none before:absolute focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-ring hover:z-30 ${touch ? 'before:-inset-x-1 before:-inset-y-3' : 'before:-inset-0.5'} ${one.active ? 'z-20 border-white ring-2 ring-primary/50' : 'border-background'}`}
             onClick={() => onComment?.(one.id)}
             onPointerEnter={(event) => { if (event.pointerType !== 'touch') hover(one.time, one.id); }}
             onPointerLeave={() => hover(null)}
@@ -700,6 +702,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
           <span className="flex items-baseline gap-2 px-2 py-1.5 text-xs">
             <span ref={previewTime} className="font-medium tabular-nums" />
             {quoted?.text && <span className="line-clamp-2 min-w-0 break-words text-muted-foreground">{quoted.text}</span>}
+            {quoted?.sent && <span className="ml-auto flex-none whitespace-nowrap text-muted-foreground/70">Sent</span>}
           </span>
         </div>
       )}
@@ -749,13 +752,18 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       >
         <span className="pointer-events-none absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 overflow-hidden rounded-full bg-white/25">
           <span ref={run} className="absolute inset-0 origin-left rounded-full bg-white" style={{ transform: 'scaleX(0)' }} />
-          {sorted.map((one) => one.end ? <span key={one.id} ref={attach(`${one.id}:part`)} className="absolute inset-y-0 left-0 bg-primary" /> : null)}
+          {sorted.map((one) => one.end && (one.sent === undefined || one.active) ? <span key={one.id} ref={attach(`${one.id}:part`)} className="absolute inset-y-0 left-0 bg-primary" /> : null)}
         </span>
         <span ref={knob} className="pointer-events-none absolute left-0 top-1/2 size-0" style={{ visibility: span === null ? 'hidden' : undefined }}>
           <span className="absolute -left-1.5 -top-1.5 size-3 rounded-full bg-white shadow-[0_0_0_0.5px_rgb(0_0_0/0.4),0_1px_3px_rgb(0_0_0/0.5)] [[data-film-rail]:focus-visible:not([data-pressed])_&]:ring-4 [[data-film-rail]:focus-visible:not([data-pressed])_&]:ring-white/40" />
         </span>
       </div>
-      {span !== null && sorted.map((one) => (
+      {span !== null && sorted.map((one) => one.sent !== undefined ? (
+        // It lets the pointer through: many of them never keep a finger off the line.
+        <span key={one.id} ref={attach(`${one.id}:dot`)} className="pointer-events-none absolute left-0 top-1/2 size-0" aria-hidden="true" data-film-dot-sent={one.id}>
+          <span className={`absolute rounded-full bg-white/70 shadow-[0_0_0_1.5px_rgb(20_20_22)] ${one.active ? '-left-1 -top-1 size-2 !bg-white outline-2 outline-primary' : '-left-[2.5px] -top-[2.5px] size-[5px]'}`} />
+        </span>
+      ) : (
         <button
           key={one.id}
           ref={attach(`${one.id}:dot`)}

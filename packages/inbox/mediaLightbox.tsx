@@ -32,7 +32,7 @@ function Verdict({ file, host }: { file: InboxAttachmentState; host: MediaHost }
   return <AttachmentApproval attachment={now} version={readableVersion(now)} view={null} records={records} projectRoot={host.projectRoot} readOnly={host.readOnly(now)} phone={useIsMobile()} />;
 }
 
-function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFileSource, open: () => void): LightboxPicture {
+function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFileSource, over: boolean, open: () => void): LightboxPicture {
   const version = readableVersion(file);
   const film = readInboxAttachmentKind(file.kind) === 'video' ? pictureFilm(file, version) : undefined;
   return {
@@ -43,7 +43,7 @@ function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFil
     size: !film && !file.changed_since_sent && file.width && file.height ? { width: file.width, height: file.height } : undefined,
     open,
     download: source.downloadUrl(file, version),
-    file: host.readOnly(file) ? undefined : { ...pictureFile({ id: file.id, name: file.name, ref: file.name }, host.threadId), sent: version === 'sent' },
+    file: host.readOnly(file) && !over ? undefined : { ...pictureFile({ id: file.id, name: file.name, ref: file.name }, host.threadId), sent: version === 'sent', readOnly: over },
     verdict: file.approval ? <Verdict key={file.id} file={file} host={host} /> : undefined,
   };
 }
@@ -64,7 +64,7 @@ export function useMediaLightbox(files: readonly InboxAttachmentState[], host: M
     view:
       host && index >= 0
         ? createPortal(
-            <PicturesLightbox key={opened} pictures={media.map((file) => pictureOf(file, host, source, () => onOpen(file)))} index={index} onClose={() => setOpened(null)} />,
+            <PicturesLightbox key={opened} pictures={media.map((file) => pictureOf(file, host, source, media.every(host.readOnly), () => onOpen(file)))} index={index} onClose={() => setOpened(null)} />,
             document.querySelector('.pn-inbox') ?? document.body,
           )
         : null,

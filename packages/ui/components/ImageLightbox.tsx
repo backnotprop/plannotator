@@ -13,6 +13,7 @@ import { FADES, MenuRow, MoreMenu, PILL, PILL_PRESS, round, ViewerIcon } from '.
 import { useFilmComments, useFilmStage, type LightboxMoment } from './media-viewer/filmComments';
 import type { FilmStageHandle } from './media-viewer/FilmStage';
 import { growFrom } from './media-viewer/openMotion';
+import { SentComments, type SentComment } from './media-viewer/SentComments';
 import { ImageZoomStage, type ImageZoomStageHandle, type WheelHintGate, type ZoomDraw, type ZoomMode } from './ImageZoomStage';
 import { aroundPin, canPanToward, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -49,6 +50,8 @@ export interface LightboxRegionComments {
   mentionSource?: MentionSource;
   /** Comments on a whole image (by its `writtenSrc`), listed and counted with those on its parts. Additive: absent, none. */
   wholeImage?: (writtenSrc: string) => readonly Annotation[];
+  /** The comments on it a reply already carried, in the version shown: quiet pins, read only. Additive: absent, none. */
+  sent?: (writtenSrc: string) => readonly SentComment[];
   /** A line under the image about the comments (one waiting for another computer, or not saved). Additive: absent, none. */
   notice?: React.ReactNode;
   /** The host's foot under a comment's card in the drawer. Additive: absent, none. */
@@ -126,6 +129,7 @@ export function lightboxImageName(image: Pick<LightboxImage, 'src' | 'alt' | 'na
 }
 
 const NO_ANNOTATIONS: readonly Annotation[] = [];
+const NO_SENT: readonly SentComment[] = [];
 const NO_ACTIONS: readonly LightboxAction[] = [];
 
 /** Where a comment box closed with words in it stood, by its draft key: opening that image or film again brings it back. */
@@ -237,7 +241,6 @@ export const ImageLightbox: React.FC<{
     () => (regionsOn ? allRegions.filter((r) => r.region.src === current.writtenSrc) : []),
     [allRegions, current.writtenSrc, regionsOn],
   );
-  const boxes = useMemo<RegionBoxItem[]>(() => here.map((r, i) => ({ id: r.ann.id, n: i + 1, box: r.region.box, text: r.ann.text })), [here]);
   // The images of this viewer whose src as written another image of the list shows, for "All" and its crops.
   const writtenToLoaded = useMemo(() => {
     const map = new Map<string, string>();
@@ -246,17 +249,36 @@ export const ImageLightbox: React.FC<{
   }, [list, current]);
   const wholeImage = regions?.wholeImage;
   const wholeHere = regionsOn && wholeImage ? wholeImage(current.writtenSrc!) : NO_ANNOTATIONS;
-  const filmed = useFilmComments(film ? wholeHere : NO_ANNOTATIONS, selectedId);
-  const elsewhere = regionsOn && [...writtenToLoaded.keys()].some((written) => written !== current.writtenSrc && (allRegions.some((r) => r.region.src === written) || (wholeImage?.(written).length ?? 0) > 0));
+  const sentOn = regionsOn ? regions?.sent : undefined;
+  const sentHere = useMemo(() => sentOn?.(current.writtenSrc!) ?? NO_SENT, [sentOn, current.writtenSrc]);
+  const sentRegions = useMemo(
+    () => (sentOn ? [...writtenToLoaded.keys()] : []).flatMap((written) =>
+      sentOn!(written).flatMap(({ annotation, when }) => {
+        const region = regionOf(annotation);
+        return region ? [{ ann: annotation, region: { ...region, src: written }, when }] : [];
+      })),
+    [sentOn, writtenToLoaded],
+  );
+  const boxes = useMemo<RegionBoxItem[]>(() => [
+    ...sentRegions.filter((r) => r.region.src === current.writtenSrc).map((r) => ({ id: r.ann.id, n: 0, box: r.region.box, text: r.ann.text, sent: r.when })),
+    ...here.map((r, i) => ({ id: r.ann.id, n: i + 1, box: r.region.box, text: r.ann.text })),
+  ], [here, sentRegions, current.writtenSrc]);
+  const placed = useMemo(() => [...allRegions, ...sentRegions], [allRegions, sentRegions]);
+  const filmed = useFilmComments(film ? wholeHere : NO_ANNOTATIONS, selectedId, film ? sentHere : NO_SENT);
+  const elsewhere = regionsOn && [...writtenToLoaded.keys()].some((written) => written !== current.writtenSrc && (allRegions.some((r) => r.region.src === written) || (wholeImage?.(written).length ?? 0) > 0 || (sentOn?.(written).length ?? 0) > 0));
   const drawerAnnotations = useMemo(() => {
     const parts = (scope === 'image' ? here : allRegions.filter((r) => writtenToLoaded.has(r.region.src))).map((r) => r.ann);
     const wholes = !wholeImage ? [] : scope === 'image' ? wholeHere : [...writtenToLoaded.keys()].flatMap((written) => wholeImage(written));
     return [...wholes, ...parts];
   }, [allRegions, here, scope, wholeHere, wholeImage, writtenToLoaded]);
+  const sentListed = useMemo(
+    () => (scope === 'image' ? sentHere : [...writtenToLoaded.keys()].flatMap((written) => sentOn?.(written) ?? NO_SENT)),
+    [scope, sentHere, sentOn, writtenToLoaded],
+  );
   const thumbFor = useMemo(() => (written: string) => writtenToLoaded.get(written) ?? null, [writtenToLoaded]);
 
   const zoomToComment = (id: string, animate = true) => {
-    const hit = here.find((r) => r.ann.id === id);
+    const hit = placed.find((r) => r.ann.id === id && r.region.src === current.writtenSrc);
     if (hit) stageRef.current?.zoomTo(isImagePin(hit.region.box) ? aroundPin(hit.region.box, { width: hit.region.naturalWidth, height: hit.region.naturalHeight }) : hit.region.box, animate);
   };
 
@@ -264,11 +286,11 @@ export const ImageLightbox: React.FC<{
   useEffect(() => {
     if (!dims || !zoomOnLoad.current) return;
     const id = zoomOnLoad.current;
-    if (!here.some((r) => r.ann.id === id)) return;
+    if (!placed.some((r) => r.ann.id === id && r.region.src === current.writtenSrc)) return;
     zoomOnLoad.current = null;
     zoomToComment(id, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dims, here]);
+  }, [dims, placed]);
 
   // A card picked in the document's panel while the viewer is open.
   const lastFocus = useRef(regions?.focusId ?? null);
@@ -282,14 +304,14 @@ export const ImageLightbox: React.FC<{
 
   /** A card (or a box) was picked: select it, show its image, zoom to its box. */
   const pickComment = (id: string) => {
-    const hit = allRegions.find((r) => r.ann.id === id);
+    const hit = placed.find((r) => r.ann.id === id);
     if (waitingComment()) return;
     setSelectedId(id);
     if (!hit) {
       const at = filmed.timeOf(id);
       if (at !== null) return filmRef.current?.goTo(at);
       // On another film or picture of the set, which it opens; a film goes to its moment once it is here.
-      const target = list?.findIndex((i) => i.writtenSrc && i.writtenSrc !== current.writtenSrc && wholeImage?.(i.writtenSrc).some((a) => a.id === id)) ?? -1;
+      const target = list?.findIndex((i) => i.writtenSrc && i.writtenSrc !== current.writtenSrc && (wholeImage?.(i.writtenSrc).some((a) => a.id === id) || sentOn?.(i.writtenSrc).some((s) => s.annotation.id === id))) ?? -1;
       if (target >= 0) {
         zoomOnLoad.current = id;
         go(target);
@@ -762,6 +784,7 @@ export const ImageLightbox: React.FC<{
       }}
       canDraw={canDraw}
       count={here.length + wholeHere.length}
+      sent={sentHere.length}
       elsewhere={elsewhere}
       drawerOpen={drawerOpen}
       onToggleDrawer={() => setDrawerOpen((v) => !v)}
@@ -783,9 +806,11 @@ export const ImageLightbox: React.FC<{
       {phone && <div className="mx-auto mb-0.5 mt-2 h-[5px] w-9 flex-none rounded-full bg-border" aria-hidden="true" />}
       <div className="flex h-11 flex-none items-center gap-2 border-b border-border/50 px-3">
         <h2 className="text-[13px] font-medium">Comments</h2>
+        {(drawerAnnotations.length > 0 || sentListed.length === 0) && (
         <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary/10 px-1 font-mono text-[10px] font-medium tabular-nums text-primary">
           {drawerAnnotations.length}
         </span>
+        )}
         {stepping && (
           <div role="group" aria-label="Show comments on" className="ml-auto flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
             {(['image', 'all'] as const).map((value) => (
@@ -835,6 +860,8 @@ export const ImageLightbox: React.FC<{
           compareAnnotations={film ? filmed.inOrder : undefined}
           imageRegionSrc={thumbFor}
           mentionSource={regions!.mentionSource}
+          hideEmptyMessage={sentListed.length > 0}
+          timelineFooter={sentListed.length > 0 ? <SentComments comments={sentListed} selectedId={selectedId} onPick={pickComment} thumbSrc={(id) => thumbFor(placed.find((r) => r.ann.id === id)?.region.src ?? '')} /> : undefined}
           emptyHint={canDraw ? 'Choose Comment, then click a spot or drag over an area' : 'No comments yet'}
         />
       </div>
@@ -914,7 +941,7 @@ export const ImageLightbox: React.FC<{
                 marks={filmed.marks}
                 draft={moment && { start: moment.time, end: moment.end }}
                 mark={moment?.mark ?? null}
-                number={String(filmed.comments.length + 1)}
+                number={String(filmed.count + 1)}
                 commenting={drawing}
                 docked={docked}
                 actions={current.actions ?? NO_ACTIONS}

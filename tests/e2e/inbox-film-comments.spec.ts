@@ -1,10 +1,11 @@
 /**
  * A film in the media viewer takes comments at a spot and a moment, on the computer that has the thread and on one
  * linked to it. What regresses: a comment lost, or told to the agent at another moment or spot than the one pressed;
- * words lost by closing the viewer; the frame missing from the reply.
+ * words lost by closing the viewer; the frame missing from the reply; a sent comment without its place, or standing on
+ * a newer version of the film.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
-import { mkdirSync, copyFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { base, binary, computer, link, stopComputers, type Computer } from './linked-computers';
@@ -110,6 +111,28 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     expect(body).toContain('Too dark here.');
     expect(body).toContain('Crop this part.');
     expect(body.match(/clip at 0:0[13], marked up/g)?.length ?? 0, body).toBeGreaterThanOrEqual(2);
+
+    // Sent, they keep their places; pressing one in the list goes to its moment.
+    await expect(async () => {
+      await openFilm.click({ timeout: 2000 });
+      await expect(viewer(page).locator('[data-film-dot-sent]')).toHaveCount(2, { timeout: 8000 });
+    }).toPass({ timeout: 40_000 });
+    await expect(viewer(page).locator('[data-film-dot]')).toHaveCount(0);
+    await viewer(page).locator('[data-region-count]').click();
+    await viewer(page).locator('[data-sent-comment]').filter({ hasText: 'Too dark here.' }).click();
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10)).toBe(3.4);
+    const pin = (await viewer(page).locator('[data-video-mark][data-on] [data-video-mark-sent]').boundingBox())!;
+    const there = await at(0.25, 0.4);
+    expect(Math.hypot(pin.x + pin.width / 2 - there.x, pin.y + pin.height / 2 - there.y)).toBeLessThan(3);
+    if (on === studio) {
+      appendFileSync(join(project, 'clip.webm'), Buffer.from([0xec, 0x81, 0x00]));
+      await page.reload();
+      await openFilm.click({ timeout: 30_000 });
+      await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+      await expect(viewer(page).locator('[data-region-tool]')).toBeVisible();
+      await page.waitForTimeout(1500);
+      await expect(viewer(page).locator('[data-film-dot-sent]')).toHaveCount(0);
+    }
     await context.close();
   });
 }

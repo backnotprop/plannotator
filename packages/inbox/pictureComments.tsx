@@ -3,13 +3,15 @@
  * that picture's file (data/queries/files.ts), so one made in either shows in both and goes with the thread's next Send.
  * Until the thread's computer has one, unsavedComments.ts keeps it.
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
+import type { SentComment } from '@plannotator/ui/components/media-viewer/SentComments';
 import type { LightboxMoment } from '@plannotator/ui/components/media-viewer/filmComments';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { heldWords } from './api';
 import { annotationOf, imageCommentAnnotation, videoCommentAnnotation, videoFrameName } from './attachments';
+import { replyWhen, sentOnVersion } from './earlierComments';
 import { INBOX_FILE_SOURCE } from './fileSource';
 import { plural } from './format';
 import { HeldLine, useHeldWrite } from './components/heldWrite';
@@ -27,6 +29,8 @@ export interface PictureFile {
   threadId: string;
   /** The lightbox shows the version sent, not the file as it is now (a goal's result). */
   sent?: boolean;
+  /** Comments on it are over (an archived thread): what there is shows, nothing is added. */
+  readOnly?: boolean;
 }
 
 /** What the lightbox knows the picture by: its file's id, then its name (which the cards show). */
@@ -74,6 +78,22 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     }
     return { annotations, wholes, waiting };
   }, [places, records]);
+
+  const sent = useMemo(() => {
+    const now = new Date();
+    const by = new Map<string, SentComment[]>();
+    const earlier = (model?.earlier_annotations ?? []).slice().sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    for (const { key, state, version } of places) {
+      const shown = version === 'current' ? state?.current?.sha256 : version;
+      if (!state || !shown) continue;
+      by.set(key, earlier.filter((record) => sentOnVersion(record, state, shown)).map((record) => {
+        const one = annotationOf(record);
+        return { annotation: one.imageRegion ? { ...one, imageRegion: { ...one.imageRegion, src: key } } : one, when: replyWhen(record.updated_at, now) };
+      }));
+    }
+    return by;
+  }, [places, model?.earlier_annotations]);
+  const readOnly = files[0]!.readOnly === true;
 
   const placeOf = ({ file, state, version }: (typeof places)[number]) => ({ thread: threadId, attachment: file.id, version, path: state?.path ?? '', message: state?.message_id ?? '' });
 
@@ -136,6 +156,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     }
   };
 
+  const sentFor = useCallback((key: string) => sent.get(key) ?? NO_SENT, [sent]);
   const rides = records.filter((record) => !record.unsaved && !record.sent_reply_id && (annotations.some((one) => one.id === record.id) || [...wholes.values()].some((some) => some.some((one) => one.id === record.id)))).length;
   const failed = [...waiting.values()].filter((record) => record.unsaved === 'failed');
   const machine = home ? farMachine(home) : null;
@@ -143,11 +164,10 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
 
   return {
     annotations,
-    canCreate: true,
+    canCreate: !readOnly,
     onAdd: add,
-    onAddMoment: addMoment,
-    onEdit: edit,
-    onDelete: (id) => void remove(id),
+    ...(readOnly ? {} : { onAddMoment: addMoment, onEdit: edit, onDelete: (id: string) => void remove(id) }),
+    sent: sentFor,
     wholeImage: (key) => wholes.get(key) ?? NO_COMMENTS,
     cardFoot: (id) => unsavedFoot(records, id),
     notice: (
@@ -194,3 +214,4 @@ export function unsavedFoot(records: readonly ShownComment[], id: string): React
 }
 
 const NO_COMMENTS: readonly Annotation[] = [];
+const NO_SENT: readonly SentComment[] = [];

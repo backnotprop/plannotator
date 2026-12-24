@@ -1,6 +1,7 @@
 import type { InboxVideoMark } from '@plannotator/core/inbox-types';
 import { useEffect, useRef, useState, type PointerEvent, type Ref, type RefObject } from 'react';
 import { COMMENT_CURSOR } from '../commentCursor';
+import { PlaceNote, SentDot } from '../media-viewer/PlaceNote';
 import { areaOf, bubbleAt, markOf, pathOf, type Point } from './geometry';
 
 /** A comment's mark, as the layer draws it while the film plays. */
@@ -12,6 +13,9 @@ export interface MarkedMoment {
   initial: string;
   label: string;
   active: boolean;
+  text?: string;
+  /** When it was sent: a small dot, its line drawn only when pointed at or picked. */
+  sent?: string;
 }
 
 /** How long a mark shows from its moment, in seconds, and how early (a seek lands a hair before it). */
@@ -25,15 +29,15 @@ const HALO = 'drop-shadow(0 0 1px rgb(0 0 0 / 0.45))';
 
 const percent = (n: number) => `${n * 100}%`;
 
-function Line({ d, line }: { d?: string; line?: RefObject<SVGPathElement | null> }) {
+function Line({ d, line, className = 'text-primary' }: { d?: string; line?: RefObject<SVGPathElement | null>; className?: string }) {
   return (
-    <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full overflow-visible text-primary" style={{ filter: HALO }} aria-hidden="true">
+    <svg viewBox="0 0 1 1" preserveAspectRatio="none" className={`pointer-events-none absolute inset-0 size-full overflow-visible ${className}`} style={{ filter: HALO }} aria-hidden="true">
       <path ref={line} d={d} fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" data-video-mark-line="" />
     </svg>
   );
 }
 
-function Bubble({ mark, initial, active, label, onSelect, at }: { at?: Ref<HTMLDivElement>; mark: InboxVideoMark; initial: string; active: boolean; label?: string; onSelect?: () => void }) {
+function Bubble({ mark, initial, active, label, onSelect, at, text }: { at?: Ref<HTMLDivElement>; text?: string; mark: InboxVideoMark; initial: string; active: boolean; label?: string; onSelect?: () => void }) {
   const { x, y } = bubbleAt(mark);
   const face = (
     <span className={`flex size-7 origin-bottom-left items-center justify-center rounded-full rounded-bl-none border-2 border-white bg-primary text-xs font-semibold leading-none text-primary-foreground shadow-md transition-transform duration-150 ease-out motion-reduce:transition-none ${active ? 'scale-[1.15]' : ''}`}>
@@ -45,11 +49,31 @@ function Bubble({ mark, initial, active, label, onSelect, at }: { at?: Ref<HTMLD
       {onSelect === undefined ? (
         <span className="pointer-events-none block">{face}</span>
       ) : (
-        <button type="button" aria-label={label} className="pointer-events-auto block rounded-full rounded-bl-none outline-offset-2" onClick={onSelect}>
+        <button type="button" aria-label={label} className="group/pin pointer-events-auto relative block rounded-full rounded-bl-none outline-offset-2" onClick={onSelect}>
           {face}
+          <PlaceNote text={text} left={x > 0.7} below={y < 0.25} />
         </button>
       )}
     </div>
+  );
+}
+
+function Sent({ mark, active, label, text, sent, through, onSelect }: Pick<MarkedMoment, 'mark' | 'active' | 'label' | 'text'> & { sent: string; through: boolean; onSelect: () => void }) {
+  const { x, y } = bubbleAt(mark);
+  return (
+    <>
+      <div className="peer/sent absolute size-4 -translate-x-1/2 -translate-y-1/2" style={{ left: percent(x), top: percent(y) }} data-video-mark-sent="">
+        <button type="button" aria-label={label} className={`group/pin absolute inset-0 block rounded-full outline-offset-2 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-3 ${through ? 'pointer-events-none' : 'pointer-events-auto'}`} onClick={onSelect}>
+          <SentDot selected={active} />
+          <PlaceNote text={text} sent={sent} left={x > 0.7} below={y < 0.25} />
+        </button>
+      </div>
+      {mark.shape === 'path' && (
+        <div className={`pointer-events-none absolute inset-0 transition-opacity duration-150 ${active ? '' : 'opacity-0 peer-hover/sent:opacity-100'}`}>
+          <Line d={pathOf(mark.points)} className="text-white/85" />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -184,8 +208,14 @@ export function VideoMarkLayer({
               className="absolute inset-0 opacity-0 transition-opacity duration-200 ease-out motion-reduce:transition-none data-on:opacity-100 data-on:duration-150 [&:not([data-on])_button]:pointer-events-none"
               data-video-mark={each.id}
             >
-              {each.mark.shape === 'path' && <Line d={pathOf(each.mark.points)} />}
-              <Bubble mark={each.mark} initial={each.initial} active={each.active} label={each.label} onSelect={() => onSelect(each.id)} />
+              {each.sent !== undefined ? (
+                <Sent mark={each.mark} active={each.active} label={each.label} text={each.text} sent={each.sent} through={commenting} onSelect={() => onSelect(each.id)} />
+              ) : (
+                <>
+                  {each.mark.shape === 'path' && <Line d={pathOf(each.mark.points)} />}
+                  <Bubble mark={each.mark} initial={each.initial} active={each.active} label={each.label} text={each.text} onSelect={() => onSelect(each.id)} />
+                </>
+              )}
             </div>
           ))}
           {draft && !drawing && (

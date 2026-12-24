@@ -4,6 +4,7 @@ import type { Annotation } from '../types';
 import type { NaturalBox, StageRect, ZoomSize, ZoomViewport } from './imageZoom';
 import { aroundPin, naturalBoxToStage } from './imageZoom';
 import { round } from './media-viewer/chrome';
+import { PlaceNote, SentDot } from './media-viewer/PlaceNote';
 import { CommentPinIcon } from './CommentPinIcon';
 import { getImageSrc } from './ImageThumbnail';
 
@@ -112,8 +113,10 @@ export interface RegionBoxItem {
   id: string;
   n: number;
   box: NaturalBox;
-  /** Its comment, for the box's accessible name. */
+  /** Its comment, for the note over its pin. */
   text?: string;
+  /** When it was sent: a small dot, its area drawn only when pointed at or picked. */
+  sent?: string;
 }
 
 const boxStyle = (rect: StageRect, eased: boolean): React.CSSProperties => ({
@@ -182,6 +185,29 @@ export const RegionBoxLayer: React.FC<{
     <div className="pointer-events-none absolute inset-0" data-region-layer="">
       {regions.map((r) => {
         const selected = r.id === selectedId;
+        if (r.sent !== undefined) {
+          const pin = isImagePin(r.box);
+          const rect = naturalBoxToStage(view, r.box);
+          const x = pin ? rect.left + rect.width / 2 : rect.left;
+          const y = pin ? rect.top + rect.height / 2 : rect.top;
+          return (
+            <div
+              key={r.id}
+              data-region-box={r.id}
+              data-region-sent=""
+              data-region-selected={selected ? '' : undefined}
+              aria-hidden="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => { e.stopPropagation(); onPick(r.id); }}
+              className={`group/pin absolute left-0 top-0 -ml-2 -mt-2 size-4 cursor-pointer hover:z-[3] ${interactive ? "pointer-events-auto [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-2 [@media(pointer:coarse)]:before:content-['']" : ''} ${selected ? 'z-[1]' : ''}`}
+              style={{ transform: `translate(${x}px, ${y}px)`, transition: eased ? 'transform 180ms cubic-bezier(0.2, 0, 0, 1)' : undefined }}
+            >
+              {!pin && <span className={`pointer-events-none absolute left-2 top-2 rounded-[3px] border-2 border-white/85 shadow-[0_0_0_1px_rgb(0_0_0/0.35)] transition-opacity duration-150 ${selected ? '' : 'opacity-0 group-hover/pin:opacity-100'}`} style={{ width: rect.width, height: rect.height }} />}
+              <SentDot selected={selected} />
+              {interactive && <PlaceNote text={r.text} sent={r.sent} left={x > stage.width - 280} below={y < 130} />}
+            </div>
+          );
+        }
         if (isImagePin(r.box)) {
           return (
             <div
@@ -192,10 +218,11 @@ export const RegionBoxLayer: React.FC<{
               aria-hidden="true"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onPick(r.id); }}
-              className={`pointer-events-auto cursor-pointer ${marker} ${selected ? 'z-[1] outline-2 outline-offset-1 outline-primary' : ''} ${interactive ? "[@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-[11px] [@media(pointer:coarse)]:before:content-['']" : ''}`}
+              className={`group/pin pointer-events-auto cursor-pointer hover:z-[3] ${marker} ${selected ? 'z-[1] outline-2 outline-offset-1 outline-primary' : ''} ${interactive ? "[@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-[11px] [@media(pointer:coarse)]:before:content-['']" : ''}`}
               style={pinPlace(view, r.box, stage, eased)}
             >
               {r.n}
+              {interactive && <PlaceNote text={r.text} left={view.x + r.box.x * view.scale > stage.width - 280} below={view.y + r.box.y * view.scale < 150} />}
             </div>
           );
         }
@@ -267,6 +294,8 @@ export const ImageCommentTools: React.FC<{
   /** False on a read-only document: only the count shows. */
   canDraw: boolean;
   count: number;
+  /** Those already sent, muted beside it. */
+  sent?: number;
   /** Another image of the viewer has comments: the count stays, as the way to all of them. */
   elsewhere: boolean;
   drawerOpen: boolean;
@@ -274,8 +303,8 @@ export const ImageCommentTools: React.FC<{
   drawerId: string;
   phone: boolean;
   countRef?: React.Ref<HTMLButtonElement>;
-}> = ({ on, onToggle, canDraw, count, elsewhere, drawerOpen, onToggleDrawer, drawerId, phone, countRef }) => {
-  const showCount = count > 0 || elsewhere || drawerOpen;
+}> = ({ on, onToggle, canDraw, count, sent = 0, elsewhere, drawerOpen, onToggleDrawer, drawerId, phone, countRef }) => {
+  const showCount = count > 0 || sent > 0 || elsewhere || drawerOpen;
   if (!canDraw && !showCount) return null;
   const size = phone ? 18 : 15;
   const parts = (
@@ -287,12 +316,13 @@ export const ImageCommentTools: React.FC<{
           data-region-count=""
           aria-expanded={drawerOpen}
           aria-controls={drawerId}
-          aria-label={`${count} ${count === 1 ? 'comment' : 'comments'}`}
+          aria-label={`${count} ${count === 1 ? 'comment' : 'comments'}${sent > 0 ? `, ${sent} sent` : ''}`}
           onClick={onToggleDrawer}
           className={`${round(drawerOpen)} px-3.5`}
         >
           <ChatIcon size={size} />
-          {count}
+          {(count > 0 || sent === 0) && count}
+          {sent > 0 && <span className="opacity-55">{count > 0 ? `· ${sent}` : sent}</span>}
         </button>
       )}
       {canDraw && (

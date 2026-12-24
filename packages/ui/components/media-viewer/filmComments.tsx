@@ -4,6 +4,7 @@ import type { Annotation, ImageAttachment } from '../../types';
 import { getImageSrc } from '../ImageThumbnail';
 import type { MarkedMoment } from '../video-marks';
 import type { FilmComment } from '../video-timeline';
+import type { SentComment } from './SentComments';
 
 /** A comment made on a film in the viewer: where, when, and the frames that show it. */
 export interface LightboxMoment {
@@ -45,7 +46,7 @@ export function useFilmStage(wanted: boolean): FilmModule | null {
 const CARD_PARTS = () => ({ type: false, quote: false, images: false });
 
 /** A film's comments in the order of its moments, each by its number there. */
-export function useFilmComments(all: readonly Annotation[], selectedId: string | null) {
+export function useFilmComments(all: readonly Annotation[], selectedId: string | null, sent: readonly SentComment[]) {
   return useMemo(() => {
     const timed = all
       .flatMap((annotation) => {
@@ -56,6 +57,16 @@ export function useFilmComments(all: readonly Annotation[], selectedId: string |
     const comments: FilmComment[] = [];
     const marks: MarkedMoment[] = [];
     const numbers = new Map<string, number>();
+    const sentTimes = new Map<string, number>();
+    for (const { annotation, when } of sent) {
+      const time = readInboxVideoTime(annotation);
+      if (time === null) continue;
+      const own = { id: annotation.id, time, initial: '', label: `Sent comment at ${inboxVideoWhen(annotation)}`, text: annotation.text, active: annotation.id === selectedId, sent: when };
+      sentTimes.set(annotation.id, time);
+      comments.push({ ...own, end: readInboxVideoEnd(annotation) });
+      const mark = inboxVideoMarkOf(annotation);
+      if (mark) marks.push({ ...own, mark });
+    }
     timed.forEach(({ annotation, time }, i) => {
       const number = String(i + 1);
       const active = annotation.id === selectedId;
@@ -63,13 +74,14 @@ export function useFilmComments(all: readonly Annotation[], selectedId: string |
       numbers.set(annotation.id, i + 1);
       comments.push({ id: annotation.id, time, end: readInboxVideoEnd(annotation), initial: number, label, text: annotation.text, active });
       const mark = inboxVideoMarkOf(annotation);
-      if (mark) marks.push({ id: annotation.id, time, mark, initial: number, label, active });
+      if (mark) marks.push({ id: annotation.id, time, mark, initial: number, label, text: annotation.text, active });
     });
     return {
       comments,
+      count: timed.length,
       marks,
       clock: formatInboxVideoTime,
-      timeOf: (id: string) => timed.find((one) => one.annotation.id === id)?.time ?? null,
+      timeOf: (id: string) => timed.find((one) => one.annotation.id === id)?.time ?? sentTimes.get(id) ?? null,
       cardParts: CARD_PARTS,
       inOrder: (a: Annotation, b: Annotation) => (timed.findIndex((one) => one.annotation.id === a.id) - timed.findIndex((one) => one.annotation.id === b.id)),
       cardHeader: (go: (id: string) => void) => (annotation: Annotation) => {
@@ -87,5 +99,5 @@ export function useFilmComments(all: readonly Annotation[], selectedId: string |
         );
       },
     };
-  }, [all, selectedId]);
+  }, [all, selectedId, sent]);
 }
