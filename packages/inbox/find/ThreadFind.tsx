@@ -184,6 +184,8 @@ export function ThreadFind({ pane, fieldRef, onClose }: { pane: FindPane; fieldR
     if (id) soon.current = setTimeout(() => go(id), REST_MS);
     return () => clearTimeout(soon.current);
   }, [found?.q]);
+  // A key pressed meanwhile: the rest starts again from its answer.
+  useEffect(() => () => clearTimeout(soon.current), [q]);
   // The same words, another answer: the first message to match came in, or the one it was on is gone.
   useEffect(() => {
     if (ids.length > 0 && (at === null || !ids.includes(at))) setAt(nearestHit(ids, order, from.current));

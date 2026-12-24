@@ -2,7 +2,9 @@ import { useEffect } from 'react';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from './guards';
 
 const THREAD = 'section.ib-pane[data-thread-id]';
-const PANES = `.ib-listcol, ${THREAD}`;
+/** A file beside the thread: the key in it is the browser's. */
+const FILE = '[data-attachment-pane]';
+const PANES = `.ib-listcol, ${THREAD}, ${FILE}`;
 /** The keys that use the pane they are pressed in; a letter on a focused row acts on the open thread. */
 const MOVES = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Tab']);
 
@@ -40,12 +42,12 @@ export function noteUsed(pane: Element | null | undefined) {
 
 /**
  * ⌘F / Ctrl+F is the pane's that was used last, else the thread's on screen. The browser keeps it in the find fields
- * themselves (the second press), in any other field outside a thread, and under a dialog or a layer over the pane.
+ * themselves (the second press), in a file beside the thread, in any other field outside a thread, and under a dialog or a layer over the pane.
  */
 export function findKeyIs(event: KeyboardEvent, pane: Element | null | undefined): boolean {
   if (!pane || event.defaultPrevented || isComposingKey(event) || modalOpen()) return false;
   const target = keyTarget(event);
-  if (target && (inOverlay(target) || target.closest('[data-thread-find]') || (isEditableTarget(target) && !target.closest(THREAD)))) return false;
+  if (target && (inOverlay(target) || target.closest(`[data-thread-find], ${FILE}`) || (isEditableTarget(target) && !target.closest(THREAD)))) return false;
   const shown = [...document.querySelectorAll(PANES)].filter(onTop);
   return pane === (shown.find((one) => one === used) ?? shown.find((one) => one.matches(THREAD)) ?? shown[0]);
 }
