@@ -2,6 +2,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { World, type Build, type Job } from "./drive.ts";
+import { replyOpen } from "./table.ts";
 import type { Kind } from "./world.ts";
 
 interface Key { at: number; ms: number }
@@ -80,7 +81,7 @@ const scroll = (selector: string): Does => async (w, until) => {
   await w.over(selector);
   for (let i = 0; Date.now() < until; i++) await (w.phone ? w.swipe(selector, i % 2 ? 1_500 : -1_500) : w.wheel(i % 2 ? -40 : 40, 90));
 };
-const toReply = async (w: World) => { const box = w.page.locator(".ib-rbox textarea").first(); await box.fill(""); await box.focus(); };
+const toReply = async (w: World) => { await replyOpen(w); const box = w.page.locator(".ib-rbox textarea").first(); await box.fill(""); await box.focus(); };
 
 const PLACES: { id: string; open?: Kind; ready?: (w: World) => Promise<void>; does: Does; not?: (w: World, engine: string) => boolean }[] = [
   { id: "read-list", does: read },
@@ -145,7 +146,8 @@ async function main() {
         if (place.does === type && line.seen.keys.length < job.seconds * 2) throw new Error(`only ${line.seen.keys.length} key presses reached the page`);
         if (said.last) {
           await w.toList();
-          await w.wait(`[...document.querySelectorAll(".ib-lbody [data-thread-id]")].some((el) => el.textContent.includes(${JSON.stringify(said.last)}))`, 10_000).catch(() => { throw new Error("the news never came into the list"); });
+          // A new thread waits behind "N new · Show": it is pressed until the row is there.
+          await w.wait(`[...document.querySelectorAll(".ib-lbody [data-thread-id]")].some((el) => el.textContent.includes(${JSON.stringify(said.last)})) || void document.querySelector("[data-inbox-notice]")?.click()`, 10_000).catch(() => { throw new Error("the news never came into the list"); });
         }
       } catch (error) {
         line.error = String((error as Error).message).split("\n")[0];

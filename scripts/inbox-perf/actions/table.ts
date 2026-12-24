@@ -44,7 +44,7 @@ const inRow = (kind: Kind, item: string): Step => async (w) => {
   await w.rightClick(row(kind)(w));
   await w.wait(shown(item));
 };
-const replyOpen: Step = async (w) => {
+export const replyOpen: Step = async (w) => {
   if (await w.is(shown(".ib-rbox textarea"))) return;
   await w.tap(".ib-pfoot [data-reply-button]");
   await w.wait(shown(".ib-rbox textarea"));
