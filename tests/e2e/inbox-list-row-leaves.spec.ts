@@ -59,6 +59,7 @@ const seen = (): Promise<Seen[]> => body().evaluate((el) => {
   const view = el.getBoundingClientRect();
   return [...el.querySelectorAll('.ib-group [data-row]')].map((row) => ({ id: row.getAttribute('data-row')!, box: row.getBoundingClientRect() })).filter(({ box }) => box.top >= view.top && box.bottom <= view.bottom).map(({ id, box }) => ({ id, top: box.top }));
 });
+const top = () => body().evaluate((el) => el.getBoundingClientRect().top);
 const load = async (hash = '') => {
   await page.goto('about:blank');
   await page.goto(url + hash);
@@ -73,12 +74,14 @@ const archived = (ids: string[]) => page.evaluate(async (ids) => {
   return (threads as { thread_id: string }[]).map((t) => t.thread_id).filter((id) => ids.includes(id));
 }, ids);
 /** The rows above `gone` are where they were, and the next one that stays is where the first of them was. */
-const closedUp = async (before: Seen[], gone: string[], at: string) => {
+const closedUp = async (before: Seen[], gone: string[], at: string, listTop?: number) => {
   await expect.poll(async () => (await seen()).filter((row) => gone.includes(row.id)).length, { message: at, timeout: 15_000 }).toBe(0);
   await page.waitForTimeout(400);
   const first = before.findIndex((row) => gone.includes(row.id));
   const next = before.slice(first).find((row) => !gone.includes(row.id))!;
-  const now = new Map((await seen()).map((row) => [row.id, row.top]));
+  // The pick bar closed: the list itself starts lower.
+  const lower = listTop === undefined ? 0 : (await top()) - listTop;
+  const now = new Map((await seen()).map((row) => [row.id, row.top - lower]));
   for (const row of before.slice(0, first)) expect(Math.abs((now.get(row.id) ?? NaN) - row.top), `${at}: a row above moved`).toBeLessThanOrEqual(1);
   expect(Math.abs((now.get(next.id) ?? NaN) - before[first]!.top), `${at}: the next row`).toBeLessThanOrEqual(1);
 };
@@ -131,7 +134,7 @@ const tagged = async () => {
   await page.waitForTimeout(600);
 };
 const news = () => Promise.all([1, 2, 3].map((n) => agent.send({ project_path: project, subject: `News ${n}`, body: `Ready.\n\n${QUESTION}` })));
-interface Way { at: string; places: number[]; act: (ids: string[]) => Promise<unknown>; from?: () => Promise<void> }
+interface Way { at: string; places: number[]; act: (ids: string[]) => Promise<unknown>; picking?: true; from?: () => Promise<void> }
 const plain = async () => (await load(), await middle());
 const ways: Way[] = [
   { at: 'the menu’s Archive', places: [5], act: ([id]) => menu(id!, 'archive') },
@@ -170,7 +173,7 @@ ways.push(
     }
   } },
   { at: 'archived by its agent', places: [3], act: ([id]) => agent.resolve(id!) },
-  { at: 'picked from far above the view to its first row', places: [0], from: async () => {
+  { at: 'picked from far above the view to its first row', places: [0], picking: true, from: async () => {
     await plain();
     await pick([(await seen())[0]!.id]);
     await body().evaluate((el) => void (el.scrollTop += 2_500));
@@ -182,13 +185,14 @@ ways.push(
   } },
   { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => agent.resolve(id!) },
 );
-for (const { at, places, act, from = plain } of ways)
+for (const { at, places, act, picking, from = plain } of ways)
   test(`${at}: the rows above stay and the next one comes up`, async () => {
     await from();
     const before = await seen();
     const gone = places.map((i) => before[i]!.id);
+    const listTop = picking && (await top());
     await act(gone);
-    await closedUp(before, gone, at);
+    await closedUp(before, gone, at, listTop);
   });
 
 test('the Agents view: an agent’s whole group archived, its heading with it: the rows above stay and the next group comes up', async () => {
@@ -215,10 +219,9 @@ test('a thread in view that gets news and jumps to the top pulls nothing along; 
     const { id } = before[place]!;
     await news();
     await expect.poll(async () => (await seen()).map((row) => [row.id, Math.round(row.top)]), { timeout: 10_000 }).toEqual(before.map((row) => [row.id, Math.round(row.top)]));
-    await agent.send({ project_path: project, reply_to: id, body: `More on it.\n\n${QUESTION}` } as Parameters<SimAgent['send']>[0]);
-    // The list sorts again on Refresh.
-    await page.waitForTimeout(1_500);
-    await page.locator('.ib-side [data-inbox-nav]').click();
+    // Another question: the same one again is a repeat, which posts nothing.
+    const sent = await agent.send({ project_path: project, reply_to: id, body: `More on it.\n\n:::question\nAnd berth ${place + 1}?\n- Yes\n- No\n:::` });
+    expect(sent.posted).not.toBe(false);
     await expect.poll(async () => (await seen()).some((row) => row.id === id), { timeout: 15_000 }).toBe(false);
     await page.waitForTimeout(400);
     const now = new Map((await seen()).map((row) => [row.id, row.top]));
