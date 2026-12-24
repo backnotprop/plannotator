@@ -15,6 +15,9 @@ const heard = new Map<Owner, number>();
 const last = new Map<Owner, number>();
 /** Writes on their way to a linked computer, and whether a record of their thread was heard since. */
 const writes = new Map<string, { thread: string | null; heard: boolean }>();
+/** Threads a write reached whose record is not here yet (its `delivered` frame often comes milliseconds before), by turn. */
+const landed = new Map<string, number>();
+let turn = 0;
 
 const raise = (of: Map<Owner, number>, owner: Owner, seq: number | null | undefined) => {
   if (typeof seq === 'number' && Number.isSafeInteger(seq)) of.set(owner, Math.max(seq, of.get(owner) ?? 0));
@@ -31,7 +34,9 @@ export function hearFrom(hears: () => boolean): () => void {
 /** A record of `owner` arrived. */
 export function noteHeard(owner: Owner, seq: number | null, threadId: string | null = null): void {
   raise(heard, owner, seq);
-  if (threadId) for (const write of writes.values()) if (write.thread === threadId) write.heard = true;
+  if (!threadId) return;
+  landed.delete(threadId);
+  for (const write of writes.values()) if (write.thread === threadId) write.heard = true;
 }
 
 /** `owner` said this is its last number. */
@@ -47,7 +52,11 @@ export function noteMachine(machine: Pick<MachineView, 'id' | 'state'> & { list_
 
 export const machineState = (machine: string): MachineView['state'] | undefined => states.get(machine);
 
-/** A write's state. True once it is delivered and its thread's record was not heard since it left: that thread's copy lacks it. */
+/**
+ * A write's state. Delivered with no record of its thread heard since it left, that thread's copy is not current until
+ * the record comes or a read sent after this lands (`noteThreadRead`). True when it names no thread: any copy of that
+ * computer may lack it.
+ */
 export function noteWrite({ key, state, thread }: Pick<OutboxView, 'key' | 'state'> & { thread?: string | null }): boolean {
   if (state === 'queued' || state === 'sending') {
     if (!writes.has(key)) writes.set(key, { thread: thread ?? null, heard: false });
@@ -55,11 +64,23 @@ export function noteWrite({ key, state, thread }: Pick<OutboxView, 'key' | 'stat
   }
   const write = writes.get(key);
   writes.delete(key);
-  return state === 'delivered' && !write?.heard;
+  if (state !== 'delivered' || write?.heard) return false;
+  if (!thread) return true;
+  landed.set(thread, ++turn);
+  return false;
 }
 
-/** `cursor`: the number the copy was read at. `known`: a last number of `owner` the caller has. */
-export function heardAll(owner: Owner, cursor: number, known: number = 0): boolean {
+/** The order of the latest write that landed: a thread read takes it as it is sent. */
+export const writeTurn = (): number => turn;
+
+/** A read of the thread, sent at `sentAt` (`writeTurn`), is its copy now. */
+export function noteThreadRead(threadId: string, sentAt: number): void {
+  if ((landed.get(threadId) ?? Infinity) <= sentAt) landed.delete(threadId);
+}
+
+/** `cursor`: the number the copy of `threadId` was read at. `known`: a last number of `owner` the caller has. */
+export function heardAll(owner: Owner, cursor: number, known: number = 0, threadId: string | null = null): boolean {
+  if (threadId && landed.has(threadId)) return false;
   if (stream && !stream()) return false;
   if (owner !== null && states.get(owner) !== 'online') return false;
   return Math.max(last.get(owner) ?? 0, known) <= Math.max(heard.get(owner) ?? 0, cursor);
@@ -67,5 +88,5 @@ export function heardAll(owner: Owner, cursor: number, known: number = 0): boole
 
 export function resetHeardForTests(): void {
   stream = null;
-  for (const map of [states, heard, last, writes]) map.clear();
+  for (const map of [states, heard, last, writes, landed]) map.clear();
 }

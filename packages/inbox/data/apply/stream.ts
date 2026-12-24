@@ -86,8 +86,9 @@ export function staleMachineRecord(client: QueryClient, machine: string, seq: nu
   }
   if (Number.isSafeInteger(seq)) {
     const { kind } = applyStreamRecord(client, { ...record!, seq } as InboxEvent);
-    if (kind === 'applied' || kind === 'none') return;
-    noteMissed(threadId, seq);
+    // A read on its way is judged by its cursor as it lands, not by when it left: one from after this record has it.
+    if (kind === 'unheld' || kind === 'reread') noteMissed(threadId, seq);
+    return;
   }
   staleThread(client, threadId);
 }

@@ -3,7 +3,7 @@ import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack
 import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
 import { THREAD_KEEP, THREAD_KEEP_BYTES, THREAD_KEEP_BYTES_LOW, THREAD_KEEP_BYTES_PHONE, THREAD_KEEP_LOW, THREAD_KEEP_MS } from '../client';
-import { heardAll } from '../heard';
+import { heardAll, noteThreadRead, writeTurn } from '../heard';
 import { inboxKeys } from '../keys';
 import { forgetThreadMessages, type ThreadReadOptions } from '../../threadUpdates';
 import { listGroups } from '../../held';
@@ -17,11 +17,13 @@ const RUN_TIME_MS = 60_000;
 const readsOut = new Map<string, number>();
 /** Each answer `readThread` gave, with `readMark()` as it was sent: `putThread` checks it whoever stores the answer. */
 const sentMarks = new WeakMap<ThreadModel, number>();
+const sentTurns = new WeakMap<ThreadModel, number>();
 
 export function readThread(threadId: string, timeoutMs: number, signal?: AbortSignal, options?: ThreadReadOptions): Promise<ThreadModel> {
   readsOut.set(threadId, (readsOut.get(threadId) ?? 0) + 1);
   const sentAt = readMark();
-  return inboxApi.thread(threadId, timeoutMs, signal, options).then((model) => (sentMarks.set(model, sentAt), model)).finally(() => {
+  const turn = writeTurn();
+  return inboxApi.thread(threadId, timeoutMs, signal, options).then((model) => (sentMarks.set(model, sentAt), sentTurns.set(model, turn), model)).finally(() => {
     const left = (readsOut.get(threadId) ?? 1) - 1;
     if (left > 0) readsOut.set(threadId, left);
     else readsOut.delete(threadId);
@@ -98,6 +100,7 @@ export function putThread(client: QueryClient, threadId: string, read: ThreadMod
   const held = reconcileRead(heldThread(client, threadId), read);
   client.setQueryData<HeldThread>(inboxKeys.thread(threadId), held);
   trimThreads(client);
+  noteThreadRead(threadId, sentTurns.get(read) ?? -1);
   const unknown = sentAt === undefined && machineOf(threadId) !== null;
   if (read.cursor < (missed.get(threadId) ?? 0) || unknown || (sentAt !== undefined && markedSince(threadId, sentAt))) staleThread(client, threadId);
   else missed.delete(threadId);
@@ -128,7 +131,7 @@ export function showableThread(client: QueryClient, threadId: string, now: numbe
   if (!state?.data || state.isInvalidated || now - state.dataUpdatedAt > THREAD_KEEP_MS) return null;
   if (state.data.thread.message_window) return null;
   const owner = machineOf(threadId);
-  if (!heardAll(owner, state.data.cursor, owner ? 0 : heldList(client)?.cursor)) return null;
+  if (!heardAll(owner, state.data.cursor, owner ? 0 : heldList(client)?.cursor, threadId)) return null;
   if (state.data.run !== undefined && !runAsListed(client, threadId, state.data.run)) return null;
   return state.data;
 }

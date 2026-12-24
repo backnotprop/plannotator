@@ -1,6 +1,6 @@
 /** A copy of a thread is current only while the window knows it heard everything from the computer that owns it. */
 import { afterEach, expect, test } from 'bun:test';
-import { heardAll, hearFrom, noteHeard, noteLast, noteMachine, noteWrite, resetHeardForTests } from './heard';
+import { heardAll, hearFrom, noteHeard, noteLast, noteMachine, noteThreadRead, noteWrite, resetHeardForTests, writeTurn } from './heard';
 
 afterEach(resetHeardForTests);
 
@@ -27,10 +27,26 @@ test("a computer's own last number, past what was heard and read, says something
   expect([heardAll(null, 3), heardAll(null, 4), heardAll(null, 4, 5)]).toEqual([false, true, false]);
 });
 
-test("a delivered write leaves its thread's copy lacking it only when no record of that thread was heard since", () => {
-  noteWrite({ key: 'a', state: 'sending', thread: 't1' });
-  noteWrite({ key: 'b', state: 'sending', thread: 't2' });
+test("a delivered write leaves its own thread's copy not current until its record comes, before or after the notice, or a later read lands", () => {
+  noteMachine({ id: 'mac', state: 'online', list_cursor: 5 });
+  const current = (thread: string) => heardAll('mac', 9, 0, thread);
+  const write = (key: string, thread: string | null, state: 'sending' | 'delivered') => noteWrite({ key, state, thread });
+  write('a', 't1', 'sending');
   noteHeard('mac', 8, 't1');
-  expect([noteWrite({ key: 'a', state: 'delivered', thread: 't1' }), noteWrite({ key: 'b', state: 'delivered', thread: 't2' })]).toEqual([false, true]);
-  expect(noteWrite({ key: 'never seen on its way', state: 'delivered', thread: 't1' })).toBe(true);
+  write('a', 't1', 'delivered');
+  expect(current('t1')).toBe(true);
+
+  write('b', 't2', 'sending');
+  const before = writeTurn();
+  write('b', 't2', 'delivered');
+  expect([current('t2'), current('t1')]).toEqual([false, true]);
+  noteThreadRead('t2', before);
+  expect(current('t2')).toBe(false);
+  noteHeard('mac', 9, 't2');
+  expect(current('t2')).toBe(true);
+
+  write('c', 't2', 'delivered');
+  noteThreadRead('t2', writeTurn());
+  expect(current('t2')).toBe(true);
+  expect(write('d', null, 'delivered')).toBe(true);
 });

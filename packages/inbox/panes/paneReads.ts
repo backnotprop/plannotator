@@ -218,10 +218,13 @@ export function createPaneReads(deps: PaneReadsDeps) {
         if (view(pane).look?.threadId !== threadId) change(pane, { look: { threadId, seq: lookBoundary(next.thread), through: latestAgentSeq(next.thread) } });
       } else {
         perfThreadReadLanded(threadId, null, pane !== null);
-        // A linked machine's read not drawn here that is newer than its held copy: a reply carries the newest cursor read
-        // (api.ts `seenThrough`), so that copy is never drawn again as if the person had seen what this read brought.
+        // A linked machine's read not drawn here that is newer than its held copy is that copy now: a reply carries the
+        // newest cursor read (api.ts `seenThrough`), so the older one is never drawn again as if it had what this brought.
         const held = machineOf(threadId) ? heldThread(client, threadId) : undefined;
-        if (held && next.cursor > held.cursor) staleThread(client, threadId);
+        if (held && next.cursor > held.cursor) {
+          if (firstWindow(next.thread)) staleThread(client, threadId);
+          else putThread(client, threadId, next, sentAt);
+        }
       }
       return next.thread;
     } catch (cause) {
