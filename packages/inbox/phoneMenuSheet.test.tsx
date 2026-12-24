@@ -59,7 +59,7 @@ async function render(phone: boolean, calls: string[] = []) {
           act(() => root!.render(tree()));
         },
       }}
-      view={{ value: 'grouped', onChange: () => {} }}
+      view={{ value: 'list', onChange: () => {} }}
     />
   );
   act(() => root!.render(tree()));

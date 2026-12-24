@@ -111,8 +111,8 @@ Pass any subset of these to `configurePlannotatorUI({ ... })`. Anything omitted 
 | `pageMarks` | `boolean` | Page marks for a host that rewrites ui's `:has()` rules anchored on the page root (a whole-document style pass on every DOM change in Chromium) to attributes: `<body data-pn-popout>` while a `PopoutDialog`'s dialog (`[data-popout="true"]`) is in the page, `<html data-pn-selection-chooser>` while review-editor's `SelectionChooser` carries `[data-selection-chooser]`. The sheets keep their `:has()` rules. Also `setPageMarks` / `resetPageMarks` / `getPageMarks`, and the refcounted `holdPageMark` / `holdPageMarkAbove`, on `utils/pageMarks` | false: no attribute is set |
 | `clickAWord` | `boolean` | Click a word: in a `Viewer`'s Select input method, one click on a word highlights it (see "Click a word" below). `false` turns it off for every Viewer; the `Viewer` prop `clickAWord` wins over this. Also `setClickAWord` / `resetClickAWord` / `getClickAWord` on `utils/clickAWordPolicy` | true: a click on a word highlights it |
 | `diagramRemoteLoads` | `boolean` | Whether a rendered diagram may load anything from another host. `false`, for a host that must never let a diagram call another host (a signed-in hosted app): see "Diagrams that load nothing from another host" below for what it stops and what still needs the page's CSP. Read at each render, so a late call applies to the next diagram. Also `setDiagramRemoteLoads` / `resetDiagramRemoteLoads` / `getDiagramRemoteLoads` on `utils/diagramRemoteLoadsPolicy` | true: as before, the page's own policy decides |
-| `deferOffscreenCodeHighlight` | `boolean` | A code fence away from the view keeps its plain text (same characters, same size) and is highlighted when it comes near (before the frame that shows it), the rest in idle time; print and `flushPendingHighlights(root?)` finish them (`utils/codeHighlight`). Default false: every fence highlighted as it mounts. The Inbox passes true. |
-| `codeHighlightWorker` | `CodeHighlightWorker` | With `deferOffscreenCodeHighlight`: `{ html(code, lang, theme) }`, a waiting fence's markup made off the main thread (a Web Worker with its own Shiki core and `utils/codeHighlightHtml`'s builder); null or late, the page highlights the fence. Default none. The Inbox passes `packages/inbox/codeHighlightWorker.ts`. |
+| `deferOffscreenCodeHighlight` | `boolean` | A code fence away from the view keeps its plain text (same characters, same size) and is highlighted when it comes near (before the frame that shows it), the rest in idle time; print and `flushPendingHighlights(root?)` finish them (`utils/codeHighlight`). Default false: every fence highlighted as it mounts. The Inbox, plan review and annotate pass true. |
+| `codeHighlightWorker` | `CodeHighlightWorker` | With `deferOffscreenCodeHighlight`: `{ html(code, lang, theme) }`, every fence's markup made off the main thread (a Web Worker with its own Shiki core and `utils/codeHighlightHtml`'s builder). A fence, on screen too, shows its plain text until the answer; markup made once is there at once. It must always answer: null, and the page highlights the fence. Default none. Plannotator's own windows pass `packages/fence-worker`. |
 
 ### Interface details worth knowing
 
@@ -3917,3 +3917,24 @@ Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block
 ## `ImageLightbox`: its keys are heard from the moment it shows (next ui release; every host, no API change)
 
 - The key listener is installed in a layout effect. Before, an Escape between the first paint and the passive effect (the chunk's first arrival) reached the page under the picture. Pinned by `components/ImageLightbox.single.test.tsx`.
+
+## Questions: the ledger card's state as an icon, and a heading tool (next ui release; additive)
+
+- **`layout: 'ledger'`** (the Inbox) draws Open, Answered and Skipped as icons (`QuestionStatusIcon`, exported, with the word as tooltip and `sr-only` text). Settled keeps its word. Every other layout is unchanged.
+- **`QuestionStatusLabel`** gains **`mark?: 'open' | 'picked' | 'answered' | 'skipped'`**: in the ledger layout a host's own label is drawn as that icon. Absent, the label stays words.
+- **`QuestionFootTools`** gains **`heading?`**: a tool drawn after the state at the card's top right. Absent, nothing is drawn.
+
+## Code fences: with a `codeHighlightWorker`, a fence on screen waits for it too (next ui release; no API change)
+
+- Only for a host that passes both `deferOffscreenCodeHighlight` and `codeHighlightWorker`. Before, a fence near the screen whose markup was not back was tokenized on the page; now it shows its plain text (same characters, same lines) until the worker answers. **The worker must always answer**: a promise that never settles leaves the fence plain; `null` has the page highlight it.
+- Markup made once is kept (200 fences, 2 million characters, least recently used out first), so a fence drawn again is never plain. While a fence's text grows or its theme changes, the text that did not change keeps its colours until the new ones are in.
+- A swap waits while the person selects or presses in the fence, or has a comment box or toolbar open on it.
+- Every comment highlight inside a fence is put back after a swap by `hooks/useCodeMarksAcrossSwaps`, also one a restore painted by its text search. A new comment inside a fence is saved with `startMeta`/`endMeta` counted from the `<code>` element instead of a token's `<span>` (same shape; comments saved before restore as they did).
+
+## Picture comments: one Comment tool, and pins (next ui and core release; every host with `imageRegionComments`)
+
+- **The Move | Region switch is now one Comment button** (`ImageCommentTools` replaces `RegionToolStrip`; `HandIcon` and `RegionIcon` are gone, `components/CommentPinIcon` is new): in the viewer's header on a desktop, at the image's foot on a phone. The count shows once any image of the viewer has comments.
+- **A click pins a spot.** The annotation is the same `imageRegion` with a box of 1 × 1 pixel, so stores and validators need nothing new. `@plannotator/core/image-region` adds `isImagePin` and `imageRegionTitle` ("Pin 1", "Region 2 · 356 × 486 px"), and `imageRegionNumbers` moved there (`components/ImageRegions` still exports it); a pin's location line reads `Point: x=812 y=344 (of W×H)` in place of `Region: …`. Release core with ui.
+- **`ImageZoomStage` with `drawing`**: a press that goes nowhere ends as `onDraw({ box: { w: 1, h: 1, … }, phase: 'end' })`. It used to be a tap.
+- **A host's `exportLocation`** now prints on a picture comment too, over its `Image:` line. A host that sets none sees no change.
+- **`LightboxRegionComments`**, additive: `cardFoot(id)` draws under a comment's card in the drawer (its save failed, say), `wholeImage(writtenSrc)` lists comments on the whole image in the drawer and the count, `notice` is a line over the image's foot.

@@ -48,6 +48,7 @@ export const PERF_PRESETS = {
   small: { threads: 200, messages: 2_000, agents: 5, projects: 4 },
   medium: { threads: 1_000, messages: 10_000, agents: 40, projects: 8 },
   large: { threads: 2_000, messages: 20_000, agents: 150, projects: 12 },
+  steady: { threads: 1_500, messages: 15_000, agents: 120, projects: 12 },
   busy: { threads: 2_000, messages: 20_000, agents: 120, projects: 12 },
   huge: { threads: 5_000, messages: 60_000, agents: 400, projects: 20 },
   lopsided: { threads: 1_750, messages: 48_000, agents: 550, projects: 80, lopsided: { longest: 2_000, ghost: 810, typed: 24 } },

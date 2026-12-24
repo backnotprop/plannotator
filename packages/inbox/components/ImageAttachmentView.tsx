@@ -25,12 +25,12 @@ import { markImageComposer } from '../pageMarks';
 import { useCommentFiles } from '../commentFiles';
 import { useAskAgain } from '../askAgain';
 import { InboxComposerField } from './ComposerField';
-import { parseImageRegion } from '@plannotator/core/image-region';
+import { isImagePin, parseImageRegion } from '@plannotator/core/image-region';
 import type { ZoomSize, ZoomViewport } from '@plannotator/ui/components/imageZoom';
 import { lazyPart, usePartReady } from '../lazyParts';
-import { BoxIcon } from './boxIcon';
+import { CommentPinIcon } from '@plannotator/ui/components/CommentPinIcon';
 
-/** The Box tool's boxes, loaded on its first use (or a picture that has one), drawn at once when in. */
+/** The pins and boxes on the picture, loaded on its first use (or a picture that has one), drawn at once when in. */
 const Boxes = lazyPart(() => import('./imageBoxes'));
 
 /** A fresh annotation id. */
@@ -199,7 +199,7 @@ export function ImageAttachmentView({
     if (annotating) acceptable.current = true;
   }, [annotating]);
   const [saving, setSaving] = useState(false);
-  // The Box tool (approval "image-region-comments"): a drag draws a box, the comment goes on that part of the picture.
+  // The spot tool (approval "image-region-comments", the lightbox's Comment): a click pins a spot, a drag draws a box, and the comment goes there.
   const [boxing, setBoxing] = useState(false);
   const [boxDraft, setBoxDraft] = useState<NaturalBox | null>(null);
   const [boxPending, setBoxPending] = useState<NaturalBox | null>(null);
@@ -476,7 +476,7 @@ export function ImageAttachmentView({
           rows={1}
           value={text}
           onChange={setText}
-          placeholder={kept ? 'Note (optional)' : markup ? 'What should change?' : boxPending ? 'Comment on this box…' : 'Comment on this image…'}
+          placeholder={kept ? 'Note (optional)' : markup ? 'What should change?' : boxPending ? (isImagePin(boxPending) ? 'Comment on this spot…' : 'Comment on this box…') : 'Comment on this image…'}
           ariaLabel={kept ? `A note with your drawing on ${attachment.name}` : `Comment on ${attachment.name}`}
           destination="your comment"
           // An open skill list takes Escape first, even before a query is typed; the row's own Escape comes next.
@@ -507,12 +507,12 @@ export function ImageAttachmentView({
             <Icon name="pen" size={15} />
           </button>
         </Tip>
-        <Tip content={boxing ? 'Box: drag on the image to draw one. Esc stops' : 'Box: comment on part of the image'}>
+        <Tip content={boxing ? 'Click a spot, or drag over an area. Esc stops' : 'Comment on a spot or an area of the image'}>
           <button
             type="button"
             className="ib-btn ib-cbtn"
             aria-pressed={boxing}
-            aria-label="Box"
+            aria-label="Comment on a spot"
             disabled={failed || !natural}
             data-image-box=""
             onClick={() => {
@@ -521,7 +521,7 @@ export function ImageAttachmentView({
               setBoxPending(null);
             }}
           >
-            <BoxIcon />
+            <CommentPinIcon />
           </button>
         </Tip>
       </span>

@@ -36,6 +36,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -309,15 +310,8 @@ async function expectWideGrid(page: Page, label: string) {
   return pinned[0]!.cq;
 }
 
-const desktop = (browser: Browser): Promise<BrowserContext> => browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
-const phone = (browser: Browser): Promise<BrowserContext> => browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light', reducedMotion: 'reduce' });
-
-async function openQuiet(page: Page) {
-  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
-  if ((await band.count()) === 0) return;
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(band).toHaveAttribute('aria-expanded', 'true');
-}
+const desktop = (browser: Browser): Promise<BrowserContext> => browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
+const phone = (browser: Browser): Promise<BrowserContext> => browser.newContext({ timezoneId: noonZone(), viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light', reducedMotion: 'reduce' });
 
 const SHAPE_URL = (shape: Shape) => (shape === 'narrow' ? `${url}#thread=${opener}` : shape === 'solo' ? `${url}#project=${projects.pinned}` : url);
 
@@ -333,7 +327,6 @@ async function show(context: BrowserContext, page: Page, shape: Shape, cookies: 
   await expect(page.locator(`.ib-lbody .${ROW[shape]}`).first()).toBeVisible();
   const want = cookies.map((c) => LOOK_CLASS[c]!).sort();
   expect((await page.locator('.ib-listcol').evaluate((el) => [...el.classList].filter((c) => c.startsWith('ib-lk-')))).sort(), `${shape}: the look ${cookies}`).toEqual(want);
-  await openQuiet(page);
   for (const id of Object.values(pins)) await expect(page.locator(`.ib-lbody .${ROW[shape]}[data-thread-id="${id}"] [data-pin-mark]`)).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 }

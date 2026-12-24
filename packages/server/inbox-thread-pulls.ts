@@ -487,14 +487,21 @@ export function createThreadPullStates(options: {
   };
 }
 
+/** `knownElsewhere` by the store's list, which is another array once any PR's record changes. */
+const knownByList = new WeakMap<readonly InboxThreadPull[], ReadonlyMap<string, InboxThreadPull>>();
+
 /** Each PR's best stored state over every thread that holds it: merged first, else the latest read. */
-function knownElsewhere(store: InboxStore): Map<string, InboxThreadPull> {
+function knownElsewhere(store: InboxStore): ReadonlyMap<string, InboxThreadPull> {
+  const pulls = store.allThreadPulls();
+  const read = knownByList.get(pulls);
+  if (read) return read;
   const best = new Map<string, InboxThreadPull>();
-  for (const pull of store.allThreadPulls()) {
+  for (const pull of pulls) {
     if (pull.state === "unknown") continue;
     const had = best.get(pull.pull);
     if (!had || (had.state !== "merged" && (pull.state === "merged" || (pull.read_at ?? "") > (had.read_at ?? "")))) best.set(pull.pull, pull);
   }
+  knownByList.set(pulls, best);
   return best;
 }
 

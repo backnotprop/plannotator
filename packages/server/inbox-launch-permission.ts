@@ -138,7 +138,7 @@ export function createLaunchQuestions(options: {
   const scopesOf = (root: InboxMessage, event: InboxPermissionEvent, terms: InboxPermissionOptions) => {
     const repo = repoOf(root);
     const command = commandOf(event);
-    if (!options.remembered || !repo || !command || terms.allowHere === false) return null;
+    if (!options.remembered || !repo || !command || terms.allowHere === false || terms.onceOnly) return null;
     const scopes = permissionScopes(command);
     return scopes ? { repo, command, scopes } : null;
   };

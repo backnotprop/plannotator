@@ -33,7 +33,6 @@ import { inboxSectionsAsOf, inboxSnoozeDelay, inboxSplitSnoozed } from '../../pa
 import { listGroups, waitingCount } from '../../packages/inbox/held';
 import { setAsideCount } from '../../packages/inbox/markRead';
 import { movePin, pinnedState, unpinnedWhere } from '../../packages/inbox/pins';
-import { priorityBackIn } from '../../packages/inbox/priority';
 import { archivedRowPatch, readRowPatch } from '../../packages/inbox/rowActions';
 import { rowMenuActions } from '../../packages/inbox/rowMenu';
 import { rowSwipeActions } from '../../packages/inbox/rowSwipe';
@@ -278,7 +277,6 @@ export function rowVectors(): unknown {
         drawn,
         ...offers(row, drawn),
         set_aside: setAsideCount([row]),
-        priority_back_in: priorityBackIn(row),
         unpinned_where: unpinnedWhere(row),
         read_patch: readRowPatch('2026-11-18T15:30:00.000Z'),
         archived_patch: archivedRowPatch(row, '2026-11-18T15:30:00.000Z'),

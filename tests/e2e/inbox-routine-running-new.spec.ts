@@ -1,9 +1,9 @@
 /**
- * A routine's run going is under New, with its Running mark, until the run ends (the owner, 2026-11-24), proved in
+ * A routine's run going puts its thread's row in New, with its Running mark, until the run ends (the owner, 2026-11-24), proved in
  * a real browser against the compiled binary and its real launch, with the windows open the whole time: a wide one
  * light and dark and a phone-sized one light and dark. Run 1 ends and its thread is read (Quiet); Run 2 then starts
- * and its row comes up under New with Running in every window without a reload; when Run 2 ends Running goes and
- * the row keeps its place. Before the fix Run 2's thread stayed in folded Quiet (its divider, taken by the run's
+ * and its row reads as new with Running in every window without a reload; when Run 2 ends Running goes and
+ * the row keeps its place. Before the fix Run 2's thread stayed quiet (its divider, taken by the run's
  * session, is a reply the agent has) and the held list let nothing in until a reload (release QA, 0.29.4).
  *
  * The only fakes are the programs launch runs, on a PATH of their own (tests/helpers/fake-claude/), with `hold` so
@@ -71,7 +71,7 @@ async function waitFor<T>(what: string, check: () => Promise<T | null | undefine
   }
 }
 
-const inNew = (page: Page, threadId: string) => page.locator(`[data-section-id="new"] [data-thread-id="${threadId}"]`);
+const inNew = (page: Page, threadId: string) => page.locator(`.ib-lbody [data-thread-id="${threadId}"][data-section="new"]`);
 const running = (page: Page, threadId: string) => page.locator(`[data-thread-id="${threadId}"] [data-scheduled-badge="running"]`);
 
 test.describe.configure({ mode: 'serial' });
@@ -154,8 +154,8 @@ test("a routine's second run, with the windows open: its row comes up under New 
   expect(seen.status).toBe(200);
   for (const { page } of pages) {
     await page.reload();
-    // Read and ended: the thread is in Quiet (folded), not in New.
-    await expect(page.locator('[data-section-id="quiet"]')).toHaveCount(1, { timeout: 15_000 });
+    // Read and ended: its row is quiet, not new.
+    await expect(page.locator(`.ib-lbody [data-thread-id="${threadId}"][data-section="quiet"]`)).toBeVisible({ timeout: 15_000 });
     await expect(inNew(page, threadId)).toHaveCount(0);
   }
 
@@ -169,7 +169,7 @@ test("a routine's second run, with the windows open: its row comes up under New 
     await expect(inNew(page, threadId)).toBeVisible();
     // Shown, not announced: the tab's title carries no count. That it raises no "N new" and is not bold is
     // packages/inbox/scheduled/runEntersHeld.test.tsx's to prove.
-    await expect(page.locator('[data-section-id="new"] [data-thread-id] [data-scheduled-badge="running"]')).toHaveCount(1);
+    await expect(page.locator('.ib-lbody [data-thread-id][data-section="new"] [data-scheduled-badge="running"]')).toHaveCount(1);
     expect(await page.title()).not.toMatch(/^\(\d/);
     await page.screenshot({ path: join(shots, `second-run-started-${look}.png`) });
   }
@@ -179,7 +179,7 @@ test("a routine's second run, with the windows open: its row comes up under New 
   await waitFor('Run 2 to end', async () => (await routines()).find((r) => r.id === id && r.state !== 'running'));
   for (const { look, page } of pages) {
     await expect(running(page, threadId)).toHaveCount(0, { timeout: 15_000 });
-    await expect(inNew(page, threadId)).toBeVisible();
+    await expect(page.locator(`.ib-lbody [data-thread-id="${threadId}"]`)).toBeVisible();
     expect(new URL(page.url()).hash).not.toContain('thread=');
     await page.screenshot({ path: join(shots, `run-ended-${look}.png`) });
   }

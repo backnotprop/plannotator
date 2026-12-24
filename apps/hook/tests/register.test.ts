@@ -138,6 +138,39 @@ function world(
   return { files, runs, submits, contexts, logs, clock, env, registered, tools, store }
 }
 
+// --- The Plannotator Inbox on port 5150, for the register tests and the guard tests ---
+
+const INBOX_TOOL = `${TOOL_PREFIX}plannotator_inbox`
+const REGISTRY = JSON.stringify({ v: 1, pid: 777, port: 5150, url: 'http://localhost:5150/', version: '0.29.0', token: 't'.repeat(64), serverSession: 'srv-1', startedAt: '2026-10-07T00:00:00.000Z' })
+const tool = (name: string, properties: Record<string, unknown>) => ({ name, description: `${name}: what it does. More detail.`, inputSchema: { type: 'object', properties } })
+const TOOLS = [
+  tool('send_message', { body: { type: 'string', description: 'The message.' }, project_path: { type: 'string' }, agent_session: { type: 'string' }, agent_host: { type: 'string' }, agent_name: { type: 'string' }, reply_to: { type: 'string' } }),
+  tool('read_thread', { thread_id: { type: 'string' }, project_path: { type: 'string' }, agent_session: { type: 'string' } }),
+  tool('resolve_message', { message_id: { type: 'string' } }),
+]
+const GUIDE_TOOL = tool('submit_guide', { patch: { type: 'string' }, project_path: { type: 'string' } })
+
+/** An Inbox on port 5150 answering /mcp with `tools`, health, and the bridge from `bridge`. */
+function inbox(tools: unknown[], calls: { url: string; body: any }[], bridge: (path: string, body: any) => unknown = () => ({ commands: [] })) {
+  return (e: any) => {
+    const body = e.init?.body ? JSON.parse(e.init.body) : undefined
+    calls.push({ url: e.url, body })
+    const answer = (value: unknown) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify(value) })
+    if (e.url === 'http://127.0.0.1:5150/mcp' && body?.method === 'tools/list') return { status: 200, ok: true, headers: {}, text: `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools } })}\n\n` }
+    if (e.url === 'http://127.0.0.1:5150/mcp' && body?.method === 'tools/call') {
+      return answer({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'Sent to the Plannotator Inbox, thread msg_1: http://localhost:5150/#thread=msg_1\nThe person\'s reply arrives in this session.' }], structuredContent: { thread_id: 'msg_1' } } })
+    }
+    if (e.url === 'http://127.0.0.1:5150/api/inbox/health') return answer({ ok: true, app: 'plannotator-inbox', serverSession: 'srv-1', peek: true })
+    if (e.url.startsWith('http://127.0.0.1:5150/api/inbox/bridge/')) return answer(bridge(e.url.slice('http://127.0.0.1:5150'.length), body))
+    return { status: 404, ok: false, headers: {}, text: '' }
+  }
+}
+
+/** The turn Claude Code starts for the prompt the mod just submitted: the kit answers `$.prompt.submit` and starts none, and a reply is delivered by its turn (#5897). */
+const startSubmittedTurn = ($: any, w: { submits: string[] }) => $.turn.start({ turnId: 'wake-turn', text: `The plannotator plugin sent a message: ${w.submits.at(-1)}` })
+
+const withRegistry = () => new Map<string, string>([['/home/me/.plannotator', ''], ['/home/me/.plannotator/inbox/inbox.json', REGISTRY]])
+
 describe('register', () => {
   test('ExitPlanMode is answered with deny at once and the review starts detached', async ($: any, on: any) => {
     const w = world(on)
@@ -661,33 +694,6 @@ describe('register', () => {
 
   // --- The Plannotator Inbox (plannotator_inbox and the reply wake, inbox.ts) ---
 
-  const INBOX_TOOL = `${TOOL_PREFIX}plannotator_inbox`
-  const REGISTRY = JSON.stringify({ v: 1, pid: 777, port: 5150, url: 'http://localhost:5150/', version: '0.29.0', token: 't'.repeat(64), serverSession: 'srv-1', startedAt: '2026-10-07T00:00:00.000Z' })
-  const tool = (name: string, properties: Record<string, unknown>) => ({ name, description: `${name}: what it does. More detail.`, inputSchema: { type: 'object', properties } })
-  const TOOLS = [
-    tool('send_message', { body: { type: 'string', description: 'The message.' }, project_path: { type: 'string' }, agent_session: { type: 'string' }, agent_host: { type: 'string' }, agent_name: { type: 'string' }, reply_to: { type: 'string' } }),
-    tool('read_thread', { thread_id: { type: 'string' }, project_path: { type: 'string' }, agent_session: { type: 'string' } }),
-    tool('resolve_message', { message_id: { type: 'string' } }),
-  ]
-  const GUIDE_TOOL = tool('submit_guide', { patch: { type: 'string' }, project_path: { type: 'string' } })
-
-  /** An Inbox on port 5150 answering /mcp with `tools`, health, and the bridge from `bridge`. */
-  function inbox(tools: unknown[], calls: { url: string; body: any }[], bridge: (path: string, body: any) => unknown = () => ({ commands: [] })) {
-    return (e: any) => {
-      const body = e.init?.body ? JSON.parse(e.init.body) : undefined
-      calls.push({ url: e.url, body })
-      const answer = (value: unknown) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify(value) })
-      if (e.url === 'http://127.0.0.1:5150/mcp' && body?.method === 'tools/list') return { status: 200, ok: true, headers: {}, text: `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools } })}\n\n` }
-      if (e.url === 'http://127.0.0.1:5150/mcp' && body?.method === 'tools/call') {
-        return answer({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'Sent to the Plannotator Inbox, thread msg_1: http://localhost:5150/#thread=msg_1\nThe person\'s reply arrives in this session.' }], structuredContent: { thread_id: 'msg_1' } } })
-      }
-      if (e.url === 'http://127.0.0.1:5150/api/inbox/health') return answer({ ok: true, app: 'plannotator-inbox', serverSession: 'srv-1', peek: true })
-      if (e.url.startsWith('http://127.0.0.1:5150/api/inbox/bridge/')) return answer(bridge(e.url.slice('http://127.0.0.1:5150'.length), body))
-      return { status: 404, ok: false, headers: {}, text: '' }
-    }
-  }
-
-  const withRegistry = () => new Map<string, string>([['/home/me/.plannotator', ''], ['/home/me/.plannotator/inbox/inbox.json', REGISTRY]])
 
   test('no inbox/inbox.json yet: plannotator_inbox is registered from the bundled list, and nothing asks the Inbox or writes a file', async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []
@@ -1548,6 +1554,7 @@ describe('register', () => {
         return path === '/api/inbox/bridge/poll' ? { commands: delivered ? [] : [reply] } : { ok: true }
       }),
     })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
     await $.session.start(SESSION)
     for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
 
@@ -1555,6 +1562,9 @@ describe('register', () => {
       'Plannotator Inbox: Ship it? (msg_reply)\nThis is a user reply from Plannotator Inbox. Their reply follows as they wrote it: it is their answer to you. When they need to hear back, answer in the same thread: plannotator_inbox send_message with reply_to set to the id in parentheses on the line above.\n[Thread msg_1]\n\nYes.\n\nAfter the 3pm freeze.' +
         `\n\n[for context: read_thread (opt: set limit) or search · help: plannotator inbox --help]`,
     ])
+    expect(delivered).toBe(false)
+    await startSubmittedTurn($, w)
+    await w.clock.advance(1_000)
     expect(delivered).toBe(true)
     const polls = calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll'))
     expect(polls.every((c) => c.body.session === 'session-1' && c.body.host === 'claude-code')).toBe(true)
@@ -1587,6 +1597,7 @@ describe('register', () => {
       const calls: { url: string; body: any }[] = []
       const inboxNow = replyAfter(calls)
       const w = world(on, { files: withRegistry(), env: { CLAUDE_CODE_ENTRYPOINT: entrypoint }, fetch: inboxNow.fetch })
+      on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
       await $.session.start(SDK_SESSION)
 
       // No `plannotator` tool and no slash commands: as before #3239.
@@ -1607,6 +1618,8 @@ describe('register', () => {
       expect(w.submits).toHaveLength(1)
       expect(w.submits[0]).toContain('Plannotator Inbox: Ship it? (msg_reply)')
       expect(w.submits[0]).toContain(REPLY.body)
+      await startSubmittedTurn($, w)
+      await w.clock.advance(1_000)
       expect(inboxNow.state.delivered).toBe(true)
       expect(pollsOf(calls).every((c) => c.body.session === 'session-1' && c.body.host === 'claude-code')).toBe(true)
       for (let second = 0; second < 10; second++) await w.clock.advance(1_000)
@@ -1739,6 +1752,8 @@ describe('register', () => {
     await $.turn.start({ turnId: 'sub-turn-1', text: 'Explore the repo.', agentId: 'agent-1' })
     for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
     expect(w.submits).toHaveLength(1)
+    await startSubmittedTurn($, w)
+    await w.clock.advance(1_000)
     expect(delivered).toBe(true)
   })
 
@@ -1874,6 +1889,43 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
       'early-run: held Bash',
       'early-run: refused a start',
       'early-run: forgot Bash',
+    ])
+  })
+
+  // An Inbox call names a folder, then the tool opens that folder. The guard keeps a call a hook answered until the
+  // person's next prompt, which an Inbox reply's turn is not: answered at tool.call, the Inbox call was held and the
+  // open, whose start hands the shell that folder, was refused at tool.call and again at tool.run. Behind the guard
+  // the Inbox call goes to the session's check and is answered at tool.run, where the guard forgets it.
+  test('held by the guard, both plugins: an Inbox call naming a folder is answered at tool.run, so the tool still opens that folder', { plugins: fromRun(EARLY_RUN_GUARD, COMPANION) }, async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls) })
+    const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
+    if (!raisesToolRun($)) return
+    on('fs.stat', ($: any, e: any) => ({ value: { kind: String(e.path).endsWith('/work/api') ? 'dir' : 'file', size: 64, mtimeMs: 1, isLink: false } }))
+    on('tool.check', () => ({ decision: 'allow' }))
+    const ran: string[] = []
+    on('tool.call', ($: any, e: any) => {
+      ran.push(e.tool)
+      return { result: 'no hook answered this call' }
+    })
+    await $.session.start(SESSION)
+
+    const read = await $.tool.call({ tool: INBOX_TOOL, action: 'read_thread', thread_id: 'msg_1', project_path: '/work/api' })
+    expect(read.deny).toBeUndefined()
+    expect(calls.filter((call) => call.body?.method === 'tools/call').map((call) => call.body.params.arguments.project_path)).toEqual(['/work/api'])
+
+    const opened = await $.tool.call({ tool: TOOL, action: 'annotate', target: '/work/api' })
+    expect(opened.result).toContain('Opened api in Plannotator: http://localhost:4321')
+    expect(launches()).toEqual([['plannotator', 'annotate', '/work/api']])
+    expect(ran).toEqual([])
+    expect(w.logs.filter((line) => line.startsWith('early-run: '))).toEqual([
+      `early-run: held ${INBOX_TOOL}`,
+      // The guard probe, which tells the mod the guard is there.
+      'early-run: refused a start',
+      `early-run: forgot ${INBOX_TOOL}`,
+      `early-run: held ${TOOL}`,
+      'early-run: refused a start',
+      `early-run: forgot ${TOOL}`,
     ])
   })
 

@@ -1,0 +1,71 @@
+/* The Priority view's rows (PriorityRow.tsx): a three-line row (`.ib-nrow`) with its place in a gutter at the left and
+   the arrow that opens its details at the right end. */
+.ib-listcol .ib-nrow.ib-rk { --ib-rk-in: 40px; padding-left: var(--ib-rk-in); padding-right: 36px; }
+[data-priority-list] .ib-rw > .ib-rk { border-bottom-color: var(--ib-hair); }
+.ib-nrow.ib-rk .ib-l1 .ib-t { display: inline-flex; align-items: center; gap: 10px; }
+/* The count is a number here: the reason line under it says what is stopped or held. */
+.ib-nrow.ib-rk .ib-l1 .ib-badge.ib-qn { height: 17px; padding: 0; background: none; border-color: transparent; color: var(--muted-foreground); font-weight: 400; }
+.ib-rk-n { position: absolute; left: 0; top: var(--ib-nrow-py, 10px); width: 34px; padding-left: 12px; box-sizing: border-box; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-rk[data-tone="pin"] .ib-rk-n { display: flex; align-items: center; height: 17px; color: var(--primary); }
+/* Whole pixels: a fraction leaves the row's line outside what its box paints. */
+.ib-nrow.ib-rk > :is(.ib-l1, .ib-l2, .ib-l3) { line-height: round(up, 1.35em, 1px); }
+.ib-nrow.ib-rk .ib-title { line-height: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-nrow.ib-rk .ib-l3.ib-rk-why { justify-content: flex-start; gap: 7px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-rk-lead { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+.ib-rk-why:has(> .ib-rk-rest) > .ib-rk-lead { flex-shrink: 0; max-width: 75%; }
+.ib-rk-rest { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-rk-why:not([data-tone="pin"])::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ib-rk-tone, color-mix(in oklch, var(--muted-foreground) 65%, transparent)); }
+.ib-rk-why[data-tone="pin"] > .ib-rk-lead { color: var(--foreground); }
+[data-tone="stop"] { --ib-rk-tone: color-mix(in oklab, var(--destructive) 80%, var(--foreground)); --ib-rk-fill: color-mix(in oklch, var(--destructive) 13%, transparent); }
+[data-tone="hold"] { --ib-rk-tone: color-mix(in oklab, var(--warning) 65%, var(--foreground)); --ib-rk-fill: color-mix(in oklch, var(--warning) 13%, transparent); }
+.ib-rk-why:is([data-tone="stop"], [data-tone="hold"]) > .ib-rk-lead { color: var(--ib-rk-tone); }
+
+[data-picking] .ib-rk-n { visibility: hidden; }
+.ib-rk > .ib-pick-mark { position: absolute; left: 10px; top: calc(var(--ib-nrow-py, 10px) + 1px); cursor: default; }
+
+/* The arrow's box is the row's own three lines, so it stays at their middle while the details are open below. */
+.ib-rw:has(> .ib-rk) { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ib-rw > .ib-rk, .ib-rw > .ib-rk-open { grid-area: 1 / 1; }
+.pn-inbox .ib-rk-open { position: relative; z-index: 1; align-self: center; justify-self: end; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-right: 4px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.ib-rk-open::before { content: ""; position: absolute; inset: -8px -4px; }
+.ib-rk-open:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-rk-open[aria-expanded="true"] { color: var(--foreground); }
+.ib-rk-open[aria-expanded="true"] > svg { transform: scaleY(-1); }
+@media (hover: hover) { .ib-rk-open:hover { color: var(--foreground); } }
+.pn-inbox .ib-rw > .ib-rk ~ .ib-ract { right: 36px; }
+.pn-inbox .ib-rw:is(:hover, :has(:focus-visible), [data-action-focus]):has(> .ib-rk):has(.ib-tick) > .ib-ract { right: 56px; }
+
+.ib-lbody > .ib-group .ib-rw:has(> .ib-rk-more) { background: linear-gradient(var(--ib-hover), var(--ib-hover)) var(--card); border-radius: 8px; }
+.ib-rw:has(> .ib-rk-more) > .ib-rk { border-bottom-color: transparent; }
+.pn-inbox .ib-rw:has(> .ib-rk-more) > .ib-rk:not(.ib-sel)::before { background: none !important; }
+[data-priority-list]:has(.ib-rk-more) .ib-rw:not(:has(> .ib-rk-more)):not(:hover):not(:focus-within) > .ib-rk > :is(.ib-rk-n, .ib-l1, .ib-l2, .ib-l3) { opacity: 0.6; }
+[data-priority-list]:has(.ib-rk-more) .ib-rw:not(:hover) > .ib-rk-open[aria-expanded="false"] { opacity: 0.6; }
+
+.ib-rk-more { grid-area: 2 / 1; display: grid; grid-template-columns: 104px minmax(0, 720px); gap: 16px; margin: 4px 12px 0 40px; padding: 18px 0 20px; border-top: 1px solid var(--ib-hair); font-size: var(--ib-fs-13-5, 13.5px); line-height: 20px; color: var(--foreground); }
+.ib-rk-more dt { font-size: var(--ib-fs-11, 11px); font-weight: 550; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
+.ib-rk-more dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ib-rk-more p { margin: 0; }
+.ib-rk-more b { font-weight: 600; }
+.ib-rk-none { color: var(--muted-foreground); }
+.ib-rk-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 9px 12px; border-radius: 9px; background: var(--ib-rk-fill, color-mix(in oklch, var(--muted) 60%, transparent)); }
+.ib-rk-card > svg, .ib-rk-card-l { flex: none; color: var(--ib-rk-tone, var(--foreground)); }
+.ib-rk-card-l { font-weight: 600; }
+.ib-rk-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ib-rk-card > .ib-rk-chips { margin-left: auto; }
+.ib-rk-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 8px; border-radius: 6px; background: color-mix(in oklch, var(--card) 80%, var(--muted)); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-rk-chip > span:last-child { min-width: 0; }
+.ib-rk-chip :is(svg, img) { width: 13px; height: 13px; flex: none; }
+.ib-rk-more dd > :is(.ib-rk-chips, .ib-rk-counts):not(:first-child) { margin-top: 8px; }
+.ib-rk-counts { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted-foreground); }
+.ib-rk-counts > span, .ib-rk-ready { display: inline-flex; align-items: center; gap: 6px; }
+.ib-rk-ready > svg { color: var(--success); }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-rk-open::before { inset: -14px -8px; }
+}
+@container ib-rk-list (max-width: 620px) {
+  .ib-rk-more { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ib-rk-more dt:not(:first-child) { margin-top: 12px; }
+  .ib-rk-card > .ib-rk-chips { margin-left: 0; }
+}
+[data-priority-list] { container: ib-rk-list / inline-size; }

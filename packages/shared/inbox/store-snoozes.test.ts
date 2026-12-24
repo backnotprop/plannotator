@@ -197,6 +197,27 @@ describe("snoozes in the store", () => {
     }
   });
 
+  test("when a thread came back survives a restart, goes with a later message, and is none for an archived thread reopened", () => {
+    const t = clock();
+    const { dir, store, project } = open(t.now);
+    const write = (name: string, reply_to?: string) => store.sendMessage({ project_id: project.id, author: agent(`ses_${name}`), body: "News", ...(reply_to ? { reply_to } : { thread: name }) }).message;
+    const until = new Date(t.now().getTime() + HOUR).toISOString();
+    const [read, written, reopened] = [write("read"), write("written"), write("reopened")];
+    for (const root of [read, written, reopened]) store.setSnooze(root.thread_id, until);
+    store.resolveThread(reopened.id, true);
+    t.go(2 * HOUR);
+    for (const root of [read, written]) store.markSeen(root.thread_id);
+    store.resolveThread(reopened.id, false, "person");
+    write("written", written.id);
+    const again = InboxStore.open(dir, { now: t.now });
+    expect(again.snoozes()).toEqual([]);
+    expect(again.snoozeBacks().get(read.thread_id)).toBe(until);
+    expect(again.snoozeBacks().has(reopened.thread_id)).toBe(false);
+    // The next write of the file drops the one written in since.
+    again.setSnooze(reopened.thread_id, new Date(t.now().getTime() + HOUR).toISOString());
+    expect([...again.snoozeBacks().keys()]).toEqual([read.thread_id]);
+  });
+
   test("`at` (Undo's earlier snooze) is a real time, not after now, and stored normalized", () => {
     const t = clock();
     const { store, project } = open(t.now);

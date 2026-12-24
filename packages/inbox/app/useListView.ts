@@ -4,6 +4,7 @@
  * project names and counts, the list's title, and the held "N new" line. Reads only; App holds the state.
  */
 
+import { bringRow } from '../listRows';
 import { beforeDrafts } from '../data/apply/draft';
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
@@ -13,7 +14,7 @@ import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/c
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
 import { appliedFilter, filterListSections, localDay, pickCount, useListFilter } from '../listFilter';
-import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, showLandsIn, waitingCount, type OpenThread } from '../held';
+import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
@@ -25,6 +26,7 @@ import { broughtSections, curatedShown } from '../super/quietList';
 import { useRecentActivity } from '../listFilterRecent';
 import { leaveRecentView, recentViewSections, recentViewShown, useRecentView, useRecentViewLeaves } from '../listRecentView';
 import { leaveSentView, sentViewShown, useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
+import { usePriorityView } from '../priorityView/usePriorityView';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { STRANGERS_MARKUP } from '../selectionToolbar';
 import { useRecentActs } from '../recentActs';
@@ -159,23 +161,28 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   useSentViewLeaves(viewPlace);
   const sentView = useSentView(viewPlace);
   const lastSent = useLastSent(sentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
-  const recentHeld = (listed: InboxListSection[]) => {
+  // Priority (priorityView/): what waits on the person, ranked, within the filter's picks. Recent and Last sent win:
+  // they are this page's, Priority is remembered.
+  const priority = usePriorityView(listFilterPicks.priority === true && !recentView && !sentView, latest?.ranking, listSort, latestRows, machines);
+  const recentHeld = (listed: InboxListSection[], live: boolean) => {
     const kept = filterListSections(listed, listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest);
     if (lastSent.held) return lastSent.held(listed, kept);
+    if (priority) return priority.sections(kept, live);
     // The age reaches back from the clock now, so a row whose act has aged past the hours is gone at the next redraw;
     // only the rows' places hold to the last whole sort, so none moves under the pointer (listFilterRecent.ts).
     return recent.held ? recentViewSections(listed, kept, recent.held, Date.now()) : kept;
   };
   /** The list as the person reads it: `filterList`, then the filter. "N new" and the rows read this. */
-  const filterShown = useCallback(
-    (sections: readonly InboxListSection[]) =>
+  const filterRows = useCallback(
+    (sections: readonly InboxListSection[], live: boolean) =>
       // The Tag picks keep a thread tagged itself or in a tagged project (projectTags.ts).
-      listHeld ? filterList(sections).map((section) => ({ ...section, threads: [] })) : recentHeld(filterList(sections)),
+      listHeld ? filterList(sections).map((section) => ({ ...section, threads: [] })) : recentHeld(filterList(sections), live),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the day: a new one reads the spans again.
-    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, lastSent.held],
+    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, lastSent.held, priority],
   );
-  /** The sort InboxList reads: either view's places while it is on, which also draws List's one list whatever the view. */
-  const listSortShown = lastSent.held ? lastSent.sort : recent.sort;
+  const filterShown = useCallback((sections: readonly InboxListSection[]) => filterRows(sections, false), [filterRows]);
+  /** `filterShown` of the latest read: for "N new" alone. */
+  const filterLatest = useCallback((sections: readonly InboxListSection[]) => filterRows(sections, true), [filterRows]);
   /** The rows before the filter: its menu's counts and choices. */
   const listFilterRows = useMemo(() => {
     const drawn = listShown ?? shown;
@@ -188,7 +195,12 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
     const drawn = listShown ?? shown;
     return drawn ? (curated ? broughtSections(filterShown(drawn)) : filterShown(drawn)) : null;
   }, [listShown, shown, filterShown, curated]);
-  /** The filter's picks alone, before Recent activity's view (null while it is off: `listSections` is that). */
+  /** The sort InboxList reads: a view's places while it is on, which also draws List's one list whatever the view. */
+  const listSortShown = useMemo(() => {
+    if (lastSent.held) return lastSent.sort;
+    return priority ? { ...priority.sort, priority: priority.infos(listSections ?? []) } : recent.sort;
+  }, [lastSent, priority, recent.sort, listSections]);
+  /** The filter's picks alone, before Recent activity's view or Last sent's (null while neither is on). */
   const pickedSections = useMemo(() => {
     const drawn = listShown ?? shown;
     return (recentView || sentView) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
@@ -197,25 +209,25 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const listFilterEmpty = !curated && !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed);
   /** Either view left no row (the filter's picks did): its own words (ListFilter.tsx `RecentViewEmpty`). */
   const recentEmpty = (recentView || sentView) && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
+  const priorityEmpty = !!priority && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   // The list's name: Inbox, or the project's window name (or the machine's, or the agent's); its back buttons read the same.
   const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : 'Inbox';
   // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
   const noticeGroups = noticeLatest(latestGroups, leaving);
-  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterShown(noticeGroups), openedHere.current, heldOpen(), projectNames) : null;
+  const openedInView = priority ? undefined : openedHere.current;
+  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterLatest(noticeGroups), openedInView, heldOpen(), projectNames) : null;
   // What the line says (heldLines.ts): what came here, and in a project or filter view what came elsewhere.
-  const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, scope: scoped ? filterList : null, openedHere: openedHere.current, open: heldOpen(), names: projectNames }) : null;
-  // Show opens the groups the rows it brings in land in (held.ts showLandsIn), so they are on screen.
+  const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, viewLatest: filterLatest, scope: scoped ? filterList : null, openedHere: openedHere.current, openedInView, open: heldOpen(), names: projectNames }) : null;
   const notice =
     shown && ((heldNews?.text && lines?.here) || lines?.elsewhere)
       ? {
           count: heldNews?.text ? heldNews.count : 0,
           project: heldNews?.project ?? null,
-          lands: showLandsIn(filterShown(shown), filterShown(noticeGroups)),
           here: heldNews?.text ? (lines?.here ?? null) : null,
           elsewhere: lines?.elsewhere ?? null,
         }
       : null;
-  return { recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
+  return { recentEmpty, priorityEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
 }
 
 /** No row outside the folded Snoozed and Done bands. */
@@ -280,6 +292,7 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   // Drawn now, so focus can follow before the frame paints.
   flushSync(() => (leaveRecentView(), leaveSentView()));
   if (!column || (from?.isConnected && document.activeElement === from)) return;
+  if (row) bringRow(column.querySelector('.ib-lbody')!, row);
   // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
   const rows = row ? [...column.querySelectorAll<HTMLElement>(`.ib-lbody [data-thread-id="${CSS.escape(row)}"]`)] : [];
   const again = rows.find((el) => el.getClientRects().length > 0) ?? rows.find((el) => getComputedStyle(el).display !== 'none');

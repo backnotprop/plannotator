@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxCompose } from "./inbox-compose";
 import { createInboxLiveSessions } from "./inbox-sessions";
@@ -35,7 +36,7 @@ function setEnv(name: string, value: string) {
   });
 }
 
-function setup(options: { shellSkips?: boolean; claude?: Record<string, unknown>; claudeLocal?: Record<string, unknown>; claudeJson?: Record<string, unknown>; fullPermissions?: boolean; enabled?: boolean | null; platform?: NodeJS.Platform } = {}) {
+function setup(options: { shellSkips?: boolean; claude?: Record<string, unknown>; claudeLocal?: Record<string, unknown>; claudeJson?: Record<string, unknown>; fullPermissions?: boolean; enabled?: boolean | null; platform?: NodeJS.Platform; conductor?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-settings-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -71,6 +72,7 @@ function setup(options: { shellSkips?: boolean; claude?: Record<string, unknown>
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
     selfCommand: ["plannotator"],
+    ...(options.conductor === undefined ? {} : { conductor: { api: createConductorApi({ key: async () => null, fetch: async () => new Response(null, { status: 500 }) }), linked: () => options.conductor! } }),
   });
   restore.push(() => launch.stop());
   const get = async (headers: Record<string, string> = {}, via = "local", query = "") => {
@@ -125,7 +127,16 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     expect(world.saved()).toEqual({ fullPermissions: false, enabled: true });
     expect(world.launch.enabled()).toBe(true);
     expect(await world.launch.composeBlock()).toBeDefined();
-    expect((await world.post({ full_permissions: true })).status).toBe(200);
+    expect((await world.post({ full_permissions: true, serverSession: "srv" }, { origin: "http://127.0.0.1:4000" })).status).toBe(200);
+  });
+
+  test("full permissions are the person's press in a window: an agent's bare call changes nothing", async () => {
+    const world = setup({ enabled: null, fullPermissions: false });
+    const origin = { origin: "http://127.0.0.1:4000" };
+    for (const [body, headers] of [[{}, {}], [{ serverSession: "srv" }, {}], [{}, origin]] as const) {
+      expect(await world.post({ full_permissions: true, ...body }, headers)).toMatchObject({ status: 403, body: { code: "window_only" } });
+    }
+    expect(world.saved().fullPermissions).toBe(false);
   });
 
   test("off, it refuses only new starts: an agent already started keeps Stop, Delete, Try again, Trust, Open and its permission hook", async () => {
@@ -179,26 +190,21 @@ describe("Start agents from New message (config.json `inboxLaunch.enabled`)", ()
     });
   });
 
-  test("Windows: Claude Code, Pi and Codex starts are enabled, and the switch still opts out", async () => {
-    const windows = setup({ enabled: null, platform: "win32" });
-    expect(windows.launch.enabled()).toBe(true);
-    expect((await windows.get()).body.launch).toMatchObject({ supported_agents: ["claude-code", "pi", "codex"], enabled: true });
-    expect(windows.launch.target({ launch: { agent: "pi", folder: "~/code" } })).toMatchObject({ agent: "pi" });
-    expect(windows.launch.target({ launch: { agent: "codex", folder: "~/code" } })).toMatchObject({ agent: "codex" });
-    expect(windows.launch.target({ launch: { agent: "claude-code", folder: "~/code" } })).toMatchObject({ agent: "claude-code" });
-    expect((await windows.post({ enabled: false })).status).toBe(200);
-    expect((await windows.get()).body.launch).toEqual({ supported_agents: ["claude-code", "pi", "codex"], enabled: false, full_permissions: false });
-  });
+  test("Windows: the same agents as macOS, Conductor included once it is linked, and the switch works", async () => {
+    const agents = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe", "antigravity", "muse", "grok", "kiro", "copilot", "devin", "droid", "conductor"];
+    const offered = (platform: NodeJS.Platform, conductor: boolean) => {
+      const { launch } = setup({ enabled: null, platform, conductor });
+      return agents.filter((agent) => launch.offers(agent));
+    };
+    expect(offered("win32", true)).toEqual(agents);
+    expect(offered("win32", true)).toEqual(offered("darwin", true));
+    expect(offered("win32", false)).toEqual(agents.slice(0, -1));
 
-  test("Windows: starts turned on by hand in config.json keep every agent, and the switch turned back on does not add the rest", async () => {
-    const windows = setup({ enabled: true, platform: "win32" });
-    for (const agent of ["claude-code", "pi", "codex", "opencode", "oh-my-pi", "mistral-vibe"]) expect(windows.launch.offers(agent)).toBe(true);
-    expect((await windows.get()).body.launch).not.toHaveProperty("supported_agents");
+    const windows = setup({ enabled: null, platform: "win32" });
     await windows.post({ enabled: false });
     expect(windows.launch.enabled()).toBe(false);
     await windows.post({ enabled: true });
     expect(windows.launch.enabled()).toBe(true);
-    expect(["claude-code", "pi", "codex", "opencode"].filter((agent) => windows.launch.offers(agent))).toEqual(["claude-code", "pi", "codex"]);
   });
 
   test("only a boolean; the owner's phone over the tailnet changes it too", async () => {

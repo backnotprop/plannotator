@@ -295,6 +295,12 @@ export interface PlannotatorConfig {
    */
   annotateHistory?: boolean;
   /**
+   * Folder that holds /goal packages, one `<slug>/` folder each, made by
+   * `plannotator setup-goal dir <slug>`. Relative to the working directory;
+   * `~` is the home directory. PLANNOTATOR_GOALS_DIR overrides it. Default: `goals`.
+   */
+  goalsDir?: string;
+  /**
    * The view an annotate session opens in: "wide", "focus" or "edit" (the
    * document toolbar's Wide | Focus | Edit). Unset or invalid keeps today's
    * default (panels as they are, not editing); a view the document cannot
@@ -386,6 +392,8 @@ export interface PlannotatorConfig {
    * PLANNOTATOR_PLAN_REVIEW wins over this key. Default: true.
    */
   planReview?: boolean;
+  /** Allow plan submission without browser review in Pi or Oh My Pi. Default: true. */
+  planAutoApprove?: boolean;
   /**
    * Pi: when the Plannotator extension on disk is newer than the one this
    * Pi loaded, Pi reloads itself once the session is quiet (no run, no open
@@ -597,11 +605,6 @@ export interface PlannotatorConfig {
    * "inbox-list-options-intro") moves under `before`. `shownAt` once a page on this computer claimed it
    * (`POST /api/inbox/list-intro`, a compare-and-set): once per machine and version. No `version`: version 1.
    */
-  /**
-   * The Inbox's start view (packages/inbox/simpleIntro.ts): "list" for an Inbox new when it was stamped, "grouped" for
-   * one already in use. Written once by the Inbox; a browser that picked no view draws it.
-   */
-  inboxListStart?: "list" | "grouped";
   inboxListIntro?: { dueAt?: string; shownAt?: string; version?: number; before?: { dueAt?: string; shownAt?: string } };
   /**
    * Inbox voice dictation (approval "inbox-voice"), off unless turned on. Written by Settings → Voice and the
@@ -623,8 +626,8 @@ export interface PlannotatorConfig {
    */
   inboxSnoozeIntro?: { firstUseAt?: string; snoozedAt?: string; shownAt?: string };
   /**
-   * The one-time Priority dialog (reveals.ts `priority`; packages/server/inbox-priority-intro.ts). `usedAt`: the person
-   * added a thread to Priority on this machine, so the dialog never shows; inbox/priority.json cannot say so, it deletes
+   * Retired with the one-time Priority dialog (2026-12-21), kept for older builds on the same data. `usedAt`: the person
+   * added a thread to Priority on this machine; inbox/priority.json cannot say so, it deletes
    * itself with its last entry. Its claim is the line's (`inboxReveals.priority`).
    */
   inboxPriorityIntro?: { usedAt?: string };
@@ -864,7 +867,7 @@ export interface PlannotatorConfig {
     personal_agents?: { shownAt?: string; key?: string };
     /**
      * The Priority dialog (reveals.ts `priority`): claimed once, as the Board's; nothing to turn on. `dueAt`: the first
-     * release start that knew it; it is never due on that local day (packages/server/inbox-priority-intro.ts).
+     * release start that knew it; it is never due on that local day (retired 2026-12-21).
      */
     priority?: { shownAt?: string; key?: string; dueAt?: string };
     /** The Bro mode offer (approval "bro-mode"): claimed once, as the Board's. */
@@ -2303,11 +2306,6 @@ export function resolveInboxLaunch(config: PlannotatorConfig): { enabled: boolea
   };
 }
 
-export function inboxLaunchSetOn(config: PlannotatorConfig): boolean {
-  const raw: unknown = config.inboxLaunch;
-  return parseLaunchFlag(raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { enabled?: unknown }).enabled : raw) === true;
-}
-
 /**
  * Coerce a config.json value that should be a boolean. JSON parsing preserves
  * whatever type the user typed, so a hand-edited `"false"` (quoted) arrives as
@@ -2638,6 +2636,14 @@ export function parsePlanReviewEnv(env: NodeJS.ProcessEnv = process.env): boolea
  */
 export function resolvePlanReview(config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
   return parsePlanReviewEnv(env) ?? parseConfigBoolean(config.planReview) ?? true;
+}
+
+/** Whether Pi may approve a plan when interactive browser review is unavailable. */
+export function resolvePlanAutoApprove(config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
+  const value = env.PLANNOTATOR_PLAN_AUTO_APPROVE?.trim().toLowerCase();
+  if (value === "1" || value === "true" || value === "on") return true;
+  if (value === "0" || value === "false" || value === "off" || value === "disabled") return false;
+  return parseConfigBoolean(config.planAutoApprove) ?? true;
 }
 
 /**
@@ -3110,14 +3116,14 @@ export const EXPERIMENTAL_FEATURES = {
   // this computer's own.
   subagents: "subagents",
   // Agents rank what waits on the person (docs/agent-guides/inbox-messages.md, "Priority ranking"):
-  // hidden, no Settings row, until its screen ships.
+  // on by default, no Settings row; this computer's own.
   "priority-ranking": "priorityRanking",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
 
-/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
-const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
+/** On for everyone; their switch only turns them off. `priority-ranking`: the owner, 2026-12-21, "Yes, with the numbers". `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents", "priority-ranking"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it

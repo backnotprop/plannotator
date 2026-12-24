@@ -170,7 +170,7 @@ import { isAbsolutePath } from './paths'
 import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
 import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal'
-import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT } from './early-run'
+import { answerAtRun, COMPANION_HEARS_INBOX, guardProbeArgv, isEarlyRunRefusal, isServedAtRun, RUN_EVENT } from './early-run'
 import { folderRealPath } from './folder-stat'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRememberedPrompt } from './remembered-permission'
@@ -1400,6 +1400,59 @@ function heldUntilAllowed($: Engine, e: any, answer: { deny: string } | object):
   return true
 }
 
+/** A `plannotator_inbox` call: the Inbox tool it names, through the Inbox's /mcp, from `cwd` (inbox.ts). */
+async function answerInboxCallWith(instance: PlannotatorMod, e: any, cwd: string): Promise<{ result: string } | { deny: string }> {
+  if (!instance.inbox) return { deny: 'The Plannotator Inbox is not connected in this session; use the plannotator inbox mcp server instead.' }
+  const answer = await instance.inbox.callTool(toolArgsOf(e), cwd, typeof e.agentId === 'string' ? e.agentId : undefined)
+  return 'deny' in answer ? { deny: answer.deny } : { result: answer.text }
+}
+
+/**
+ * Whether Claude Code's guard holds this process's model calls: null until the guard probe ran
+ * (inboxCallWaitsForCheck), then its answer for the rest of this module load.
+ */
+let guardSeated: boolean | null = null
+/** The companion said its `tool.run` hook hears the Inbox tool; asked again while it has not. */
+let companionHearsInbox = false
+
+/**
+ * Behind Claude Code's guard, an Inbox call goes to the session's check and is answered at `tool.run`
+ * (early-run.ts): only where the companion's hook hears the Inbox tool, the guard refused the probe, and the
+ * session's own rules allow the call without asking.
+ */
+async function inboxCallWaitsForCheck($: Engine, e: any): Promise<boolean> {
+  if (guardSeated === false) return false
+  if (!companionHearsInbox) {
+    try {
+      const hears = await $.plannotatorRunCompanion.hears({})
+      companionHearsInbox = Array.isArray(hears) && hears.includes(COMPANION_HEARS_INBOX)
+    } catch {
+      // No companion, or one from before it heard the Inbox tool.
+      companionHearsInbox = false
+    }
+    if (!companionHearsInbox) return false
+  }
+  if (guardSeated === null) {
+    const word = typeof e.action === 'string' ? e.action.trim() : ''
+    if (!word) return false
+    guardSeated = await $.process.run(guardProbeArgv(word), { timeoutMs: 5_000 }).then(
+      () => false,
+      (error: unknown) => isEarlyRunRefusal(error instanceof Error ? error.message : String(error)),
+    )
+    if (allowed?.debugPath) hostOf($, allowed.debugPath).debug(`guard probe: ${guardSeated ? "Claude Code's guard holds model calls; Inbox calls are answered at " + RUN_EVENT : 'no guard refused it'}`)
+  }
+  return guardSeated === true && (await allowedWithoutAsking($, e))
+}
+
+/** The session's rules let this call run with no question. `$.tool.check` runs nothing and asks nobody. */
+async function allowedWithoutAsking($: Engine, e: any): Promise<boolean> {
+  try {
+    return (await $.tool.check({ tool: e.tool, input: toolArgsOf(e) })).decision === 'allow'
+  } catch {
+    return false
+  }
+}
+
 /**
  * Calls already taken at `tool.run`, by `tool_use_id` (by the event object
  * when it has none), with the first taker's answer. Calls reach this module
@@ -1483,9 +1536,10 @@ function noteTakenHere(store: RunLiveStore | null, e: any): void {
   if (store && id) void noteTaken(store, id, Date.now())
 }
 
-/** This module would open the call at `tool.run` (its tool, or a Bash command it takes over). */
+/** This module would open the call at `tool.run` (its tool, its Inbox tool, or a Bash command it takes over). */
 function servesAtRun(e: any): boolean {
   if (toolName && e.tool === toolName) return true
+  if (inboxToolName && e.tool === inboxToolName) return true
   return !!allowed?.reviews && e.tool === SHELL_TOOL && !!shellTakeOver(e.command, !!e.agentId)
 }
 
@@ -1519,6 +1573,11 @@ async function openForCompanion(input: any): Promise<object | undefined> {
   noteTakenHere(store, e)
   return openAtRunOnce(e, async () => {
     if (toolName && e.tool === toolName) return answerAtRun(await answerModToolWith(instance, e))
+    // An Inbox call passed on behind the guard, answered as at tool.call (the call may have cd'd the session since).
+    if (inboxToolName && e.tool === inboxToolName) {
+      const cwd = instance.session.cwd ? await instance.session.cwd().catch(() => '') : ''
+      return answerInboxCallWith(instance, e, cwd)
+    }
     if (allowed?.reviews && e.tool === SHELL_TOOL) {
       const command = shellTakeOver(e.command, !!e.agentId)
       if (!command) return undefined
@@ -1759,11 +1818,13 @@ export function register(on: On) {
       }
       // `plannotator_inbox`: the Inbox tool the call names, through the Inbox's
       // /mcp, with this session's working folder and id filled in (inbox.ts).
+      // Behind Claude Code's guard it goes to the session's check instead and is answered at tool.run, where the
+      // guard has forgotten it; answered here, the guard would hold it until the person types (early-run.ts).
       if (allowed && inboxToolName && e.tool === inboxToolName) {
+        if (await inboxCallWaitsForCheck($, e)) return await next(e)
         const instance = await currentMod($)
-        if (!instance?.inbox) return { deny: 'The Plannotator Inbox is not connected in this session; use the plannotator inbox mcp server instead.' }
-        const answer = await instance.inbox.callTool(toolArgsOf(e), String(await $.session.cwd()), typeof e.agentId === 'string' ? e.agentId : undefined)
-        return 'deny' in answer ? { deny: answer.deny } : { result: answer.text }
+        if (!instance) return { deny: 'The Plannotator Inbox is not connected in this session; use the plannotator inbox mcp server instead.' }
+        return await answerInboxCallWith(instance, e, String(await $.session.cwd()))
       }
       // Claude running `plannotator annotate|review|last` in Bash on the main
       // loop: the same launch and result as the tool (take-over.ts); anything
@@ -1885,7 +1946,7 @@ export function register(on: On) {
     }
     const removal = await answerRemovalPrompt(e, removalAsks, {
       // The Inbox's own record decides in its launches: never the session's env, which a repo or an .envrc can set.
-      launch: () => askInboxForLaunch({ flag, readText, fetch: (url, init) => $.http.fetch(url, init) }),
+      launch: () => askInboxForLaunch({ flag, session: () => $.session.id(), readText, fetch: (url, init) => $.http.fetch(url, init) }),
       variable: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
       childSession: () => $.env.get('CLAUDE_CODE_CHILD_SESSION'),
       settings: () => $.settings.read(),

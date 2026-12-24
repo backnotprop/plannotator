@@ -132,11 +132,6 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
-async function quietBand(page: Page): Promise<void> {
-  const quiet = page.locator('[data-section-id="quiet"] .ib-band');
-  if ((await quiet.count()) && (await quiet.getAttribute('aria-expanded')) === 'false') await quiet.click();
-}
-
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   mkdirSync(shots, { recursive: true });
@@ -198,7 +193,6 @@ test('closed at the return, with news: the divider says it, above the first new 
   await shot(page, 'closed-news');
   // Gone on leaving: the next visit is an ordinary one.
   await close(page);
-  await quietBand(page);
   await open(page, t.id);
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
   await expect(line(page)).toHaveCount(0);
@@ -293,7 +287,6 @@ test('open at the return, in front: it appears at once, the row settles, and the
   await expect(line(page)).toHaveText(WORDS);
   await shot(page, 'open-front');
   await close(page);
-  await quietBand(page);
   await open(page, t.id);
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
   await expect(line(page)).toHaveCount(0);

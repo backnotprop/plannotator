@@ -70,12 +70,12 @@ function lineOf(id: string, name: string): CoordinatorLine {
 }
 
 /** A real store with the worker's thread; the window's thread reads and replies answered from it, each reply noted. */
-async function world(body: string, subject: string, other: () => Response = () => new Response('{}', { status: 404 }), lose: ('before' | 'after')[] = []) {
+async function world(body: string, subject: string, other: () => Response = () => new Response('{}', { status: 404 }), lose: ('before' | 'after')[] = [], extra: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'plannotator-passed-up-'));
   dirs.push(dir);
   const store = InboxStore.open(dir);
   const project = store.ensureProject({ name: 'ledger', root: '/work/ledger' });
-  const asked = store.sendMessage({ project_id: project.id, author: WORKER, body, subject }).message;
+  const asked = store.sendMessage({ project_id: project.id, author: WORKER, body, subject, ...extra }).message;
   const threadId = asked.thread_id;
   const model = () => ({ serverSession: 's', cursor: 1, thread: store.windowThread(threadId)! });
   const replies: { messageId: string; body: Record<string, unknown> }[] = [];
@@ -351,4 +351,37 @@ test.skipIf(!hasDom)('the chat\'s "Only the questions" shows a passed-up questio
   } finally {
     await act(async () => resetCoordinatorsForTest());
   }
+});
+
+test.skipIf(!hasDom)('Try prototype on a passed-up card opens its window, and Pick there answers the card\'s question', async () => {
+  await import('../components/PrototypeWindow');
+  const body = [
+    'The layout choice.',
+    '',
+    ':::question',
+    'Which layout for the page?',
+    '',
+    '- [ ] Wide',
+    '  Prototype: https://example.com',
+    '- [ ] Narrow',
+    ':::',
+  ].join('\n');
+  const attachments = () => Response.json({ serverSession: 's', attachments: [], annotations: [] });
+  const w = await world(body, 'Layout', attachments, [], { live_sites: [{ id: 'liv_00000000000000aa', url: 'https://example.com/', web: true, framed: false, opened_by: 'agent' }] });
+  const [q] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
+  const id = `${w.asked.id}/${q!.key}`;
+  await w.render(w.coordinatorWith({ id, kind: 'question', prompt: q!.prompt, from_message_id: 'msg_say', at: iso(MIN) }));
+
+  const tab = w.pane.querySelector<HTMLButtonElement>(`[data-co-passed-up-question="${id}"] button[data-try-prototype]`);
+  expect(tab).not.toBeNull();
+  await act(async () => tab!.click());
+  for (let i = 0; i < 100 && !document.querySelector('[data-prototype-window]'); i++) await act(() => new Promise((r) => setTimeout(r, 20)));
+  const window = document.querySelector<HTMLElement>('[data-prototype-window]');
+  expect(window).not.toBeNull();
+  expect(window!.getAttribute('data-prototype-kind')).toBe('web');
+  const pick = window!.querySelector<HTMLButtonElement>('[data-prototype-pick]');
+  expect(pick).not.toBeNull();
+  await act(async () => pick!.click());
+  for (let i = 0; i < 50 && !w.store.windowThread(w.threadId)!.messages[0]!.questions![0]!.answer; i++) await act(() => new Promise((r) => setTimeout(r, 20)));
+  expect(w.store.windowThread(w.threadId)!.messages[0]!.questions![0]!.answer?.selected).toEqual(['Wide']);
 });

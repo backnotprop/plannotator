@@ -60,7 +60,7 @@ test("inbox_help answers the guide `plannotator inbox --help` prints, whole and 
   const off = await rpc({ help: help() }, "tools/call", { name: "inbox_help", arguments: {} });
   expect(off.result?.isError).toBeFalsy();
   expect(off.result?.content).toHaveLength(1);
-  expect(off.result?.content?.[0]?.text).toBe(formatInboxHelp({ command: COMMAND, dataDir, agentEnvironment }));
+  expect(off.result?.content?.[0]?.text).toBe(formatInboxHelp({ command: COMMAND, dataDir, agentEnvironment, ranking: true }));
   // The guide once: no structured copy of it beside the text.
   expect(off.result?.structuredContent).toBeUndefined();
   // The Checklist's steps are every agent's (on for everybody, 2026-12-04): in the guide by default.
@@ -70,7 +70,7 @@ test("inbox_help answers the guide `plannotator inbox --help` prints, whole and 
   // The person turns the Board on while the Inbox runs: the next call's guide has it, as the CLI's would.
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxBoard: true }));
   const on = await rpc({ help: help() }, "tools/call", { name: "inbox_help", arguments: {} });
-  expect(on.result?.content?.[0]?.text).toBe(formatInboxHelp({ command: COMMAND, dataDir, agentEnvironment, board: true }));
+  expect(on.result?.content?.[0]?.text).toBe(formatInboxHelp({ command: COMMAND, dataDir, agentEnvironment, board: true, ranking: true }));
   expect(on.result?.content?.[0]?.text).toMatch(/^### card$/m);
 
   // The person hides the Checklist in the window: the guide keeps steps.

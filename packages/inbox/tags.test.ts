@@ -7,6 +7,7 @@ import type { TaggableModel, TaggableSession } from './api';
 import {
   TAG_READERS_GROUP,
   effectiveTagMode,
+  recipientTag,
   sendTagsByTarget,
   sentRecipientsWords,
   tagDeliveryLine,
@@ -130,6 +131,24 @@ describe('the picker', () => {
     expect([...toNoOne]).toEqual([['msg-a', []], ['msg-b', []]]);
   });
 
+  test("the last reply's own agent, picked in the words or in a comment: named apart from the tags that wake", () => {
+    const options = tagOptions(model, 'cc-owner', billing.id, time);
+    const targets = [
+      { id: 'msg-a', owner: 'cc-two' },
+      { id: 'msg-b', owner: 'cc-owner' },
+    ];
+    const own = { recipient_tag: { host: 'claude-code', session: 'cc-owner', label: options.find((o) => o.id === 'cc-owner')!.label } };
+    expect(recipientTag(targets, ['pi-1', 'cc-owner'], new Map(), options)).toEqual(own);
+    expect(recipientTag(targets, [], new Map([['msg-a', ['cc-owner']]]), options)).toEqual(own);
+    expect(recipientTag(targets, ['pi-1'], new Map([['msg-a', ['cc-two']]]), options)).toEqual({});
+    expect(recipientTag(targets, ['cc-owner'], new Map(), null)).toEqual({});
+    // A long name is cut in the words: the label is what stands there, not the whole title.
+    const long = tagOptions({ ...model, sessions: model.sessions.map((s) => (s.session === 'cc-owner' ? { ...s, label: 'Move the billing webhooks to the new queue before Friday' } : s)) }, 'cc-owner', billing.id, time);
+    const cut = recipientTag(targets, ['cc-owner'], new Map(), long).recipient_tag!.label;
+    expect(cut).toContain('…');
+    expect(`@${cut}`).toBe(mentionToken(tagPeople(long).find((p) => p.id === 'cc-owner')!));
+  });
+
   test('the heads-ups: one for a session that does not own the thread, another for one that cannot be woken', () => {
     const options = tagOptions(model, 'cc-owner', billing.id, time);
     expect(tagHeadsUp(options.find((o) => o.id === 'cc-two')!, 'reply')).toBe(
@@ -157,6 +176,7 @@ describe('a sent reply', () => {
     );
     const codex = { host: 'codex', session: 'c', wakes: false };
     expect(tagDeliveryLine(codex, 'Codex', undefined, time).text).toBe('Saved for Codex. It sees it the next time it reads this thread.');
+    expect(tagDeliveryLine({ ...codex, ended: true }, 'Codex', undefined, time).text).toBe("Codex was not woken. That session has ended; it gets this only if it's resumed.");
     expect(tagDeliveryLine({ ...codex, read_at: '2026-10-19T19:30:00.000Z' }, 'Codex', undefined, time).text).toBe('Codex read this thread, 19:30');
     // A woken Codex tag whose `codex queue` ran out of time may not have gone: saved, not queued.
     const woken = { host: 'codex', session: 'c', wakes: true };

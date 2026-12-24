@@ -4,6 +4,7 @@
  * While the questions view is on (thread/QuestionsOnly.tsx) the messages are hidden, so the strip is drawn at the end
  * of the view instead: a Send from the view's foot shows as it does in the thread, and what the thread says is heard.
  */
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView } from '../api';
 import { HeldWrites, OutboxStateLine } from '../components/HeldWrites';
 import type { SendDrawn } from '../data/actions/sendDraw';
@@ -14,6 +15,8 @@ import { LaterLines } from '../compose/LaterLines';
 export interface SendStripProps {
   outbox: readonly OutboxView[];
   machine: Pick<MachineView, 'name' | 'state'> | null;
+  /** The thread's messages: a refused write names its question or action item with its own words. */
+  messages?: readonly InboxMessageWire[];
   onDismiss?: (key: string) => void;
   sends: readonly SendDrawn[];
   /** What the thread says to a screen reader (its fold, its keys). */
@@ -35,10 +38,10 @@ export function SendStatus({ held, machine, listed, earlier }: { earlier: boolea
   return <span className="ib-send-status" data-outbox-line={line ? '' : undefined}>{held ? line?.text : listed ? null : 'Sending…'}</span>;
 }
 
-export function SendStrip({ outbox, machine, onDismiss, sends, announced, threadId }: SendStripProps) {
+export function SendStrip({ outbox, machine, messages, onDismiss, sends, announced, threadId }: SendStripProps) {
   return (
     <>
-      <HeldWrites entries={outbox} machine={machine} onDismiss={onDismiss} />
+      <HeldWrites entries={outbox} machine={machine} messages={messages} onDismiss={onDismiss} />
       <SendingReply sends={sends} held={outbox} machine={machine} />
       {threadId && <LaterLines threadId={threadId} />}
       <div className="ib-sr" aria-live="polite" data-fold-live="">

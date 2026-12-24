@@ -13,7 +13,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion, SHOW_LIT_MS } from './settle';
-import { revealListRows } from './components/phoneRowMount';
+import { bringRow, rowElement } from './listRows';
+import { listWindowOf } from './listWindow/listWindow';
 
 export type ListEdge = 'top' | 'bottom';
 /** A row Show brought in that the reader has not had in view yet, and the edge of the list it is past. */
@@ -32,11 +33,15 @@ const GO_MS = 1200;
 interface Run {
   stop: () => void;
   go: (edge: ListEdge) => void;
+  /** The rows the reader has not seen yet. */
+  left: () => readonly string[];
+  /** Lights rows drawn elsewhere, this run going on. */
+  also: (ids: ReadonlySet<string>, after: number) => void;
 }
 
 type SetLit = (change: (lit: ReadonlySet<string>) => ReadonlySet<string>) => void;
 
-function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | null, setLit: SetLit, setUnseen: (rows: readonly UnseenRow[]) => void): Run {
+function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | null, setLit: SetLit, setUnseen: (rows: readonly UnseenRow[]) => void, pillShows: boolean): Run {
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const later = (fn: () => void, ms: number) => {
     const timer = setTimeout(() => {
@@ -50,44 +55,46 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     setLit((lit) => new Set([...lit, ...rows]));
     later(() => setLit((lit) => new Set([...lit].filter((id) => !rows.includes(id)))), SHOW_LIT_MS);
   };
+  const also = (rows: ReadonlySet<string>, wait: number) => void later(() => turnOn([...rows]), wait);
   // No list to measure in (a compose send's own row, lit where it is drawn): every row at once.
   if (!body) {
     later(() => turnOn([...ids]), after);
-    return { stop: () => timers.forEach(clearTimeout), go: () => {} };
+    return { stop: () => timers.forEach(clearTimeout), go: () => {}, left: () => [], also };
   }
 
-  const find = (id: string) => [...body.querySelectorAll<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`)].find((el) => el.getClientRects().length > 0) ?? null;
+  /** Where a row is in the list's view, drawn or not; null once its group is closed. */
+  const placeOf = (id: string, view: DOMRect): { top: number; height: number } | null => {
+    const at = listWindowOf(body)?.placeOf(id);
+    if (at) return at;
+    const rect = rowElement(body, id)?.getBoundingClientRect();
+    return rect ? { top: rect.top - view.top, height: rect.height } : null;
+  };
   /** The rows not yet in view, with the edge each is past. */
-  const waiting = new Map<string, { el: HTMLElement; edge: ListEdge }>();
+  const waiting = new Map<string, ListEdge>();
   /** `go` is scrolling the list: the count is held back until the scroll ends, so the pill does not flash on the way. */
   let going = false;
   let started = false;
   const publish = () => {
-    if (!going) setUnseen([...waiting].map(([id, row]) => ({ id, edge: row.edge })));
+    if (!going) setUnseen([...waiting].map(([id, edge]) => ({ id, edge })));
   };
   const measure = () => {
     if (!started) return;
     const view = body.getBoundingClientRect();
     const seen: string[] = [];
-    for (const [id, row] of [...waiting]) {
-      // Drawn again (another shape), or gone (its group was closed): the row on screen now, or none.
-      if (!row.el.isConnected || row.el.getClientRects().length === 0) {
-        const next = find(id);
-        if (!next) {
-          waiting.delete(id);
-          continue;
-        }
-        row.el = next;
+    for (const id of [...waiting.keys()]) {
+      const at = placeOf(id, view);
+      if (!at) {
+        waiting.delete(id);
+        continue;
       }
-      const rect = row.el.getBoundingClientRect();
-      const showing = Math.min(rect.bottom, view.bottom) - Math.max(rect.top, view.top);
+      const showing = Math.min(at.top + at.height, view.height) - Math.max(at.top, 0);
       // A list with no height cannot say (no layout): the row counts as in view. While `go` scrolls the list no row
       // is taken as seen: one in view when the press came, or passed on the way, would spend its light as the list
       // leaves it. They are read where the scroll ends.
-      if (!going && (view.height === 0 || showing >= rect.height * IN_VIEW)) {
+      if (!going && (view.height === 0 || showing >= at.height * IN_VIEW)) {
         waiting.delete(id);
         seen.push(id);
-      } else row.edge = rect.top + rect.height / 2 < view.top + view.height / 2 ? 'top' : 'bottom';
+      } else waiting.set(id, at.top + at.height / 2 < view.height / 2 ? 'top' : 'bottom');
     }
     if (seen.length > 0) turnOn(seen);
     if (waiting.size === 0) unwatch();
@@ -101,29 +108,29 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     redraw?.disconnect();
   };
   const begin = () => {
-    for (const id of ids) {
-      const el = find(id);
-      if (el) waiting.set(id, { el, edge: 'bottom' });
-    }
+    if (started) return;
+    const view = body.getBoundingClientRect();
+    for (const id of ids) if (placeOf(id, view)) waiting.set(id, 'bottom');
     started = true;
     body.addEventListener('scroll', measure, { passive: true });
     resize?.observe(body);
     redraw?.observe(body, { childList: true, subtree: true });
     measure();
   };
-  // Once the rows have slid into place. A phone's list grows as it is scrolled (components/phoneRowMount.tsx): these
-  // rows are drawn first, in steps, so the pill counts the ones far down too and its press can go to them.
-  let stopped = false;
-  later(() => {
-    if (revealListRows(body, ids, () => !stopped && begin())) begin();
-  }, after);
+  // Once the rows have slid into place.
+  later(begin, after);
   const go = (edge: ListEdge) => {
-    // The pill shows only once the rows are measured (`unseen` is published from then), so there is nothing to go to before.
-    if (!started) return;
+    // The pill shows only once the rows are measured, but an earlier run's can be pressed while this run's rows still slide.
+    if (!started && !pillShows) return;
+    begin();
     // The nearest of the rows past that edge; focus follows the reader there.
-    const rows = [...waiting.values()].filter((row) => row.edge === edge).map((row) => ({ el: row.el, top: row.el.getBoundingClientRect().top }));
+    const view = body.getBoundingClientRect();
+    const rows = [...waiting].filter(([, past]) => past === edge).flatMap(([id]) => {
+      const at = placeOf(id, view);
+      return at ? [{ id, top: at.top }] : [];
+    });
     rows.sort((a, b) => (edge === 'bottom' ? a.top - b.top : b.top - a.top));
-    const el = rows[0]?.el;
+    const el = rows[0] ? bringRow(body, rows[0].id) : null;
     going = !!el;
     if (!el) return publish();
     el.focus({ preventScroll: true });
@@ -141,11 +148,12 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
 
   return {
     stop: () => {
-      stopped = true;
       timers.forEach(clearTimeout);
       unwatch();
     },
     go,
+    left: () => (started ? [...waiting.keys()] : [...ids]),
+    also,
   };
 }
 
@@ -172,10 +180,13 @@ export function useShowLight(): {
   useEffect(() => cancel, [cancel]);
   const light = useCallback(
     (ids: ReadonlySet<string>, after: number, body?: HTMLElement | null) => {
+      const left = run.current?.left() ?? [];
+      if (!body && left.length > 0) return run.current!.also(ids, after);
       cancel();
       setLit(NONE);
-      setUnseen(NO_ROWS);
-      run.current = startRun(ids, after, body ?? null, setLit, (rows) => setUnseen(rows.length === 0 ? NO_ROWS : rows));
+      if (left.length === 0) setUnseen(NO_ROWS);
+      // Rows an earlier Show or Refresh brought in and the reader has not reached stay behind the pill.
+      run.current = startRun(new Set([...left, ...ids]), after, body ?? null, setLit, (rows) => setUnseen(rows.length === 0 ? NO_ROWS : rows), left.length > 0);
     },
     [cancel],
   );

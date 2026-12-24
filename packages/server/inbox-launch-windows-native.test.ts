@@ -8,6 +8,7 @@ import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { installFakePi } from "../../tests/helpers/fake-pi";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { launchCliArgv } from "./inbox-launch-windows-cli";
 import { listWindowsPiProcesses, windowsPiSessionProcesses } from "./inbox-launch-windows-processes";
 import type { TailscaleRunner } from "./inbox-tailscale";
@@ -112,7 +113,7 @@ test.skipIf(!isWindows)("native Windows launch from either linked Inbox, with a 
     expect({ code: version.exitCode, out: version.stdout.toString(), err: version.stderr.toString() }).toEqual({ code: 0, out: "codex-cli 0.165.0\n", err: "" });
     const unknown = join(bin, "unrecognized.cmd");
     writeFileSync(unknown, "@echo off\r\nexit /b 0\r\n");
-    expect(() => launchCliArgv([unknown], "win32", () => node)).toThrow(/expected an npm CLI shim/);
+    expect(() => launchCliArgv([unknown], "win32", () => node)).toThrow(/can't tell which program/);
 
     let a = await start(dataA);
     let b = await start(dataB);
@@ -165,6 +166,20 @@ test.skipIf(!isWindows)("native Windows launch from either linked Inbox, with a 
     expect(codex.began().map(({ thread }) => thread)).toEqual([c.ref, c.ref, c.ref]);
     expect(codex.rpc("thread/start")).toHaveLength(1);
     expect(codex.rpc("thread/resume").map(({ params }) => params.threadId)).toEqual([c.ref, c.ref]);
+
+    pi.configure({ workMs: 50, hold: true });
+    await reply(b, "/api/inbox", p.id, p.root, "Cut this pi turn.");
+    await reply(a, "/api/inbox", c.id, c.root, "Cut this SLOW codex turn.");
+    await until("both turns run", () => pi.turns().some(({ text }) => text.includes("Cut this pi turn.")) && codex.turnTexts().some((text) => text.includes("Cut this SLOW codex turn.")));
+    await Bun.sleep(500);
+    stop(a); stop(b);
+    pi.configure({ workMs: 50 });
+    a = await start(dataA);
+    b = await start(dataB);
+    const wentOn = () => [pi.turns().filter(({ text }) => text === RESTART_WORDS).length, codex.turnTexts().filter((text) => text === RESTART_WORDS).length];
+    await until("both cut turns went on", () => wentOn().every((times) => times > 0));
+    await Bun.sleep(2_000);
+    expect(wentOn()).toEqual([1, 1]);
   } finally {
     for (const server of servers) server.stop();
     if (savedPath === undefined) delete process.env.PLANNOTATOR_TEST_LAUNCH_PATH;

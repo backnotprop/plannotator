@@ -39,6 +39,7 @@ import { basename, isAbsolute, join, posix, resolve, sep, win32 } from "node:pat
 import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
+import { launchCliArgv } from "./inbox-launch-windows-cli";
 import {
   CLAUDE_CODE_MOD_MIN_VERSION,
   claudeCodeTooOldForMod,
@@ -161,9 +162,9 @@ export function createAgentEnvironmentFor(input: {
     which,
     run: (argv, options) => {
       const runEnv = options.cleanEnv ? foldEnvPath({ ...options.env }, platform) : options.env ? foldEnvPath({ ...env, ...options.env }, platform) : env;
-      const shim = windowsShimOf(argv, platform, which);
-      if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
+      const plan = windowsRunOf(argv, platform, which);
+      if ("refused" in plan) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: plan.refused });
+      return spawnRun(plan.argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, plan.script, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
     },
   };
 }
@@ -184,6 +185,21 @@ export function windowsShimOf(
   const plan = planAgentJobSpawn([...argv], { which: find, platform, ...(exists ? { exists } : {}) });
   if (plan.unsafeScript) return { refused: plan.unsafeScript };
   return plan.verbatim ? { argv: plan.command } : null;
+}
+
+type WindowsScriptRun = "cmd" | "program" | null;
+
+export function windowsRunOf(argv: readonly string[], platform: NodeJS.Platform, which: (command: string) => string | null): { argv: readonly string[]; script: WindowsScriptRun } | { refused: string } {
+  const shim = windowsShimOf(argv, platform, which);
+  if (!shim) return { argv, script: null };
+  if ("argv" in shim) return { argv: shim.argv, script: "cmd" };
+  const [name, ...args] = argv;
+  const path = win32.isAbsolute(name!) && existsSync(name!) ? name! : which(name!);
+  try {
+    return path ? { argv: launchCliArgv([path, ...args], platform, which), script: "program" } : shim;
+  } catch {
+    return shim;
+  }
 }
 
 /**
@@ -240,9 +256,9 @@ export function runUntilExit(
   /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). */
   options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number } = {},
 ): Promise<AgentRunResult> {
-  const shim = options.platform && options.which ? windowsShimOf(argv, options.platform, options.which) : null;
-  if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null, options.stdin, options.outputCap);
+  const plan = options.platform && options.which ? windowsRunOf(argv, options.platform, options.which) : { argv, script: null };
+  if ("refused" in plan) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: plan.refused });
+  return spawnRun(plan.argv, env, hardLimitMs, undefined, options.cwd, true, true, plan.script, options.stdin, options.outputCap);
 }
 
 /**
@@ -262,8 +278,7 @@ function spawnRun(
   cwd: string | undefined,
   outlivesThisProcess: boolean,
   killGroup = true,
-  /** Windows: `argv` is a cmd.exe line already quoted (`windowsShimOf`); a kill ends its tree when `killGroup`. */
-  viaCmd = false,
+  windowsScript: WindowsScriptRun = null,
   stdin?: string,
   outputCap = 64 * 1024,
   stdoutFile?: string,
@@ -303,7 +318,7 @@ function spawnRun(
         ...(cwd ? { cwd } : {}),
         detached: process.platform !== "win32",
         windowsHide: true,
-        ...(viaCmd ? { windowsVerbatimArguments: true } : {}),
+        ...(windowsScript === "cmd" ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
       if (outFd !== null) closeSync(outFd);
@@ -336,8 +351,7 @@ function spawnRun(
       if (exited) return;
       try {
         if (killGroup && process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
-        // Through cmd.exe the CLI is cmd.exe's child: its tree ends, not cmd.exe alone.
-        else if (!(viaCmd && killGroup && killWindowsProcessTree(child.pid))) child.kill("SIGKILL");
+        else if (!(windowsScript && killGroup && killWindowsProcessTree(child.pid))) child.kill("SIGKILL");
       } catch {
         try {
           child.kill("SIGKILL");
@@ -818,7 +832,7 @@ export function piExtensionInstalled(e: AgentEnvironment): boolean {
     if (!Array.isArray(packages)) return false;
     return packages.some((entry) => {
       const source = typeof entry === "string" ? entry : entry && typeof entry === "object" ? (entry as { source?: unknown }).source : null;
-      return typeof source === "string" && /@plannotator\/pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
+      return typeof source === "string" && /@plannotator[\\/]+pi-extension|plannotator[\\/]+apps[\\/]+pi-extension/.test(source);
     });
   } catch {
     return false;

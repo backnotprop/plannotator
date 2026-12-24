@@ -61,7 +61,7 @@ import { launchChoiceArgs, parsePiChoices, type InboxLaunchChoices } from "@plan
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { powerShellInFolder, powerShellLiteral, powerShellQuote } from "./inbox-launch-windows";
+import { powerShellInFolder, powerShellLiteral, powerShellOnceEnded, powerShellQuote } from "./inbox-launch-windows";
 import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 import { listWindowsPiProcesses, windowsPiSessionProcesses } from "./inbox-launch-windows-processes";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
@@ -536,11 +536,12 @@ function processListing(ps: string): string | null {
 
 /** How long one process listing answers for every session (it runs only when a session is in question). */
 const LISTING_MS = 1_500;
+const WINDOWS_LISTING_MS = 10_000;
 
 /** Pi (or an agent built on it, `flavor`) as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
 export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number; listsRunMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
   const { name: NAME, bin: BIN } = flavor;
-  const windows = ctx.platform === "win32" && flavor === PI_FLAVOR;
+  const windows = ctx.platform === "win32";
   const handoffMs = options.handoffMs ?? HANDOFF_MS;
   const readyMs = options.readyMs ?? READY_MS;
   const terminalOpenMs = options.terminalOpenMs ?? TERMINAL_OPEN_MS;
@@ -617,14 +618,15 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
   let winReading: Promise<WinRows> | null = null;
   const readWindows = () => winReading ??= listWindowsPiProcesses().then((rows) => {
     winList = { at: Date.now(), rows };
+    if (elsewhere.size > 0) threads?.onChange();
     return rows;
   }).finally(() => { winReading = null; });
   const ownPids = () => [process.pid, ...[...procs.values()].filter((p) => !p.exited).map((p) => p.proc.pid)];
-  const windowsOthersOn = (rows: WinRows, session: string) => rows && windowsPiSessionProcesses(rows, ctx.dataDir, session, ownPids(), readPiSessionClaims(ctx.dataDir));
+  const windowsOthersOn = (rows: WinRows, session: string) => rows && windowsPiSessionProcesses(rows, ctx.dataDir, session, ownPids(), readPiSessionClaims(ctx.dataDir), flavor.sessionFlag);
   const othersOn = (session: string, fresh = false): { pid: number; rpc: boolean }[] | null => {
     if (windows) {
-      if (!winList || Date.now() - winList.at > LISTING_MS) void readWindows();
-      return windowsOthersOn(winList?.rows ?? null, session);
+      if (!winList || Date.now() - winList.at > WINDOWS_LISTING_MS) void readWindows();
+      return windowsOthersOn(winList ? winList.rows : [], session);
     }
     const text = fresh || !listing || Date.now() - listing.at > LISTING_MS ? list() : listing.text;
     if (text === null) return null;
@@ -1026,12 +1028,13 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
    * the session), so a Terminal that did not open stops nothing. None within `TERMINAL_OPEN_MS`: the hand-off
    * is withdrawn and the Inbox's Pi keeps the session. With no listing (ps could not run) it ends at once.
    */
+  const openedMark = (launchId: string) => join(ctx.launchDir(launchId), "terminal-opened");
   const handOver = async (p: PiProcess, session: string) => {
     const until = Date.now() + terminalOpenMs;
     while (!p.exited && Date.now() < until) {
       // Withdrawn (Terminal did not open): the Inbox's Pi keeps the session.
       if (handoffs.get(session)?.pid !== p.proc.pid) return;
-      if ((othersOn(session, true) ?? [p]).length > 0) {
+      if (windows ? existsSync(openedMark(p.launchId)) : (othersOn(session, true) ?? [p]).length > 0) {
         await end(p, "handoff");
         return;
       }
@@ -1060,7 +1063,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const help = await e.run(argv("--help"), { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
     if (help.exitCode !== 0 || help.timedOut || !(own?.help ?? /--thinking <level>/).test(help.stdout)) return null;
     if (own) {
-      const models = await e.run([path, ...own.models], { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
+      const models = await e.run(argv(...own.models), { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
       return models.timedOut ? null : own.parse(help.stdout, models.exitCode === 0 ? models.stdout : null);
     }
     const models = await e.run(argv("--list-models"), { timeoutMs: LAUNCH_CHOICES_RUN_MS });
@@ -1170,7 +1173,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       // row reads that name. A session started again keeps the name it has (the person may have renamed it), as Claude's.
       // One that never took a turn (`fresh`) is named as a first start is.
       const named = input.resume && !input.fresh ? [] : ["--name", input.name.trim() || "Inbox"];
-      const command = `cd ${shellQuote(launch.folder)} && exec env ${[...env, "pi", "--session-id", session, ...named, ...choice].map(shellQuote).join(" ")}`;
+      const command = windows
+        ? powerShellInFolder(launch.folder, `${env.map((one) => `$env:${one.slice(0, one.indexOf("="))} = ${powerShellLiteral(one.slice(one.indexOf("=") + 1))}; `).join("")}pi ${["--session-id", session, ...named, ...choice].map((arg) => powerShellQuote(arg.replace(/"/g, "'"))).join(" ")}`)
+        : `cd ${shellQuote(launch.folder)} && exec env ${[...env, "pi", "--session-id", session, ...named, ...choice].map(shellQuote).join(" ")}`;
       return { ok: true as const, session, ref: session, command };
     },
 
@@ -1380,7 +1385,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     terminal(launch: InboxLaunchRecord, _untrusted?: boolean): string {
       // The session is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
       clearAcpTurn(ctx.launchDir(launch.id));
-      if (!launch.session_ref) return shNeutral(`cd ${shellQuote(launch.folder)} && ${BIN}`);
+      if (!launch.session_ref) return windows ? powerShellInFolder(launch.folder, BIN) : shNeutral(`cd ${shellQuote(launch.folder)} && ${BIN}`);
       const session = launch.session_ref;
       goOn.delete(session);
       // Never a second Pi on the session: the first terminal's may still be starting.
@@ -1395,7 +1400,10 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const wasHandedBack = handedBack.delete(session);
       const handoff: PiHandoff = { pid: p?.proc.pid ?? null, since: Date.now(), baseline: null, sawLive: false };
       handoffs.set(session, handoff);
-      const command = p ? piHandoffCommand(launch.folder, session, p.proc.pid, dataDirArg(), flavor) : piAttachCommand(launch.folder, session, dataDirArg(), flavor);
+      const attach = piAttachCommand(launch.folder, session, dataDirArg(), flavor, ctx.platform);
+      const opened = openedMark(launch.id);
+      if (windows) rmSync(opened, { force: true });
+      const command = !p ? attach : windows ? powerShellOnceEnded(p.proc.pid, attach, opened) : piHandoffCommand(launch.folder, session, p.proc.pid, dataDirArg(), flavor);
       opening.set(session, { command, handoff, cancels, wasHandedBack });
       if (!p) handingOff(session);
       else void handOver(p, session);
@@ -1421,7 +1429,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record || record.goOn) return false;
       goOn.set(ref, { ...record, dir });
       return true;
     },

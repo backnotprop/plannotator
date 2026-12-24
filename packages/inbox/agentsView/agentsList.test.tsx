@@ -19,6 +19,8 @@ import type { BulkWrites } from '../bulkWrites';
 import * as format from '../format';
 
 const hasDom = typeof document !== 'undefined';
+const { LIST_STOPS } = await import('../listKeys');
+const { listStops, stopElement, stopKeyOf } = await import('../listRows');
 const { InboxList } = (hasDom ? await import('../components/InboxList') : {}) as typeof import('../components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
@@ -197,6 +199,30 @@ describe.skipIf(!hasDom)('the Agents view', () => {
     expect(el.querySelector('[data-agent-more]')).toBeNull();
   });
 
+  test('the keys stop where the page draws a stop: the order as data is the order drawn, folded, open and past "N more"', () => {
+    const real = Element.prototype.getClientRects;
+    Element.prototype.getClientRects = () => [{ width: 1, height: 1 }] as unknown as DOMRectList;
+    try {
+      const el = render();
+      const body = el.querySelector<HTMLElement>('.ib-lbody')!;
+      const same = () => {
+        const drawn = [...body.querySelectorAll<HTMLElement>(LIST_STOPS)];
+        expect(listStops(body).map((stop) => drawn.indexOf(stopElement(body, stop)!))).toEqual(drawn.map((_, at) => at));
+        expect(drawn.map((stop) => stopKeyOf(stop))).toEqual(listStops(body).map((stop) => stop.key));
+      };
+      same();
+      act(() => el.querySelector<HTMLElement>('[data-agent-more]')!.click());
+      same();
+      act(() => head(el, 'Docs pass').click());
+      act(() => el.querySelector<HTMLElement>('[data-section-id="agents-none"] .ib-band')!.click());
+      same();
+      act(() => el.querySelector<HTMLElement>('[data-section-id="agents-ended"] .ib-band')!.click());
+      same();
+    } finally {
+      Element.prototype.getClientRects = real;
+    }
+  });
+
   test('a fold or an open is kept for that agent on the next load', () => {
     let el = render();
     act(() => head(el, 'Ops').click());
@@ -228,8 +254,7 @@ describe.skipIf(!hasDom)('the Agents view', () => {
     const el = render({ onOpen: (id) => opened.push(id) });
     const button = el.querySelector<HTMLElement>('[data-thread-id="ops-2"]')!;
     const wrap = button.closest('.ib-rw[data-row]')!;
-    expect(wrap.parentElement!.classList.contains('ib-group')).toBe(true);
-    expect(wrap.parentElement!.parentElement!.classList.contains('ib-lbody')).toBe(true);
+    expect(wrap.closest('.ib-group')!.parentElement!.classList.contains('ib-lbody')).toBe(true);
     act(() => button.click());
     expect(opened).toEqual(['ops-2']);
     // Unread reads bold.

@@ -88,11 +88,12 @@ describe('tool.run registration', () => {
     expect(source).not.toMatch(/\bon\(\s*RUN_EVENT\b/)
   })
 
-  test('the companion: one hook, by name, as a string literal and a function literal', async () => {
+  test('the companion: one tool.run hook, by name, and its engine.create action, each as a string literal and a function literal', async () => {
     const source = await Bun.file(new URL('../../../hook-run/hooks/register.ts', import.meta.url)).text()
 
-    expect(source.match(/\bon\(/g)).toHaveLength(1)
+    expect(source.match(/\bon\(/g)).toHaveLength(2)
     expect(source.match(/\bon\(\s*'tool\.run'\s*,\s*\{[^}]*\}\s*,\s*async \(\$/g)).toHaveLength(1)
+    expect(source.match(/\bon\(\s*'engine\.create'\s*,\s*async \(\$/g)).toHaveLength(1)
     // Self-contained: the harness loads its `register` as an inline plugin, and the engine reads each file a module imports.
     expect(source).not.toMatch(/^\s*import\s/m)
   })

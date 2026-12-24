@@ -1,7 +1,8 @@
 import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { createPortal } from 'react-dom';
+import { VideoPlayerShell } from '@plannotator/ui/components/video-timeline';
 import { BehindChatFile, useFileTools } from '../coordinator/fileTools';
-import { useContext, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type InboxInlineImage } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
@@ -259,11 +260,9 @@ export function FilePanePending(props: FilePanePendingProps) {
           {timed && (
             <div className={`ib-vidview${phone ? ' ib-vidphone' : ''}${kind === 'audio' ? ' ib-audview' : ''}`} inert>
               <div className={`ib-vidstage${kind === 'audio' ? ' ib-audstage' : ''}`}>
-                {/* The film's own box, dark as the player is (inbox.css `.ib-video`), at the shape the record carries. */}
+                {/* The player's shape at the one the record carries: the film's dark box over an empty strip. */}
                 {kind === 'video' && (
-                  <div className="ib-vidbox" style={{ '--ib-ar': String(record.width && record.height ? record.width / record.height : 16 / 9) } as CSSProperties}>
-                    <div className="ib-video" />
-                  </div>
+                  <VideoPlayerShell ratio={record.width && record.height ? record.width / record.height : 16 / 9} fit={phone ? 'flow' : 'fill'} tallest="56vh" touch={phone} filmClass="ib-video" />
                 )}
               </div>
               {commentRow}

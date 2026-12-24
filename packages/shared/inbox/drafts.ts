@@ -171,7 +171,7 @@ function checkProject(value: unknown): InboxDraft["project"] {
   return { id, root: short(project.root, "project.root", false)!, name: short(project.name, "project.name", false)! };
 }
 
-/** The Board card a draft was started for (Create thread): `{ id: crd_…, title }`, or null. */
+/** The Board card a draft was started for : `{ id: crd_…, title }`, or null. */
 function checkCard(value: unknown): InboxDraft["card"] | null {
   if (value === null || value === undefined) return null;
   const card = value as Record<string, unknown>;

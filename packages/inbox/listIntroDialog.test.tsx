@@ -14,7 +14,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { LIST_LOOK_DEFAULT, type ListLook } from './listLook';
-import type { ListIntroGroup } from './components/ListLookIntro';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -59,10 +58,7 @@ function row(id: string): InboxListRow {
   };
 }
 
-const GROUPS: ListIntroGroup[] = [
-  { id: 'waiting', label: 'Waiting on you', count: 3, rows: [row('a'), row('b'), row('c')] },
-  { id: 'new', label: 'New since you looked', count: 3, rows: [row('d'), row('e'), row('f')] },
-];
+const ROWS = [...'abcdef'].map((id) => ({ row: row(id), drawn: 'waiting' as const }));
 
 /** Reduced motion on or off for the next render (the dialog reads it when it opens). */
 function motion(reduce: boolean) {
@@ -78,7 +74,7 @@ function render(initial: ListLook = LIST_LOOK_DEFAULT) {
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<ListLookIntro groups={GROUPS} initial={initial} phone={false} onDone={(look) => seen.push({ done: look })} onKeep={() => seen.push('keep')} onCustomize={() => seen.push('customize')} />);
+    root.render(<ListLookIntro rows={ROWS} initial={initial} phone={false} onDone={(look) => seen.push({ done: look })} onKeep={() => seen.push('keep')} onCustomize={() => seen.push('customize')} />);
   });
   const dialog = host.querySelector('dialog[data-dialog="list-look-intro"]') as HTMLDialogElement;
   return { dialog, seen };

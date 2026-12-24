@@ -1,7 +1,6 @@
 /**
  * What Settings → Agents learns of T3 Code (`InboxAgentsModel.t3`): nothing
- * when T3 is not on this computer, found by its home or command on Windows
- * too (where its `t3` command is never used), open or closed, and the saved
+ * when T3 is not on this computer, open or closed, and the saved
  * sign-ins as the T3 wake knows them, one T3 refused included. The status
  * never carries a token or a URL.
  *
@@ -73,13 +72,10 @@ describe("T3 Code in Settings → Agents", () => {
     expect(await w.status()).toEqual({ local: true, open: false, sign_in: "none" });
   });
 
-  test("T3's home with no command, or on Windows: found, but its command is never the way", async () => {
+  test("T3's home with no command: found, but it is never the way", async () => {
     const w = world();
     mkdirSync(join(w.agents.home, ".t3", "userdata"), { recursive: true });
     expect(await w.status()).toEqual({ local: false, open: false, sign_in: "none" });
-    const windows = world({ platform: "win32" });
-    makeFakeT3Home(windows.agents.home, {});
-    expect(await windows.status()).toEqual({ local: false, open: false, sign_in: "none" });
   });
 
   test("the saved sign-ins: none, one that sends, Read only, and one T3 refused; never the token or its URL", async () => {

@@ -4,6 +4,7 @@
  * annotation id and its write's idempotency key, until that write (by its key) lands or is refused. A press whose
  * row holds exactly what one of them sent is that write again; any other press is a new comment (heldRowComment.ts).
  * A comment made in a text, markdown or code file is kept here the same way, by what it is on (heldFileComment.ts).
+ * A picture's comment that left its box with its save (unsavedComments.ts) is kept here too, under its thread (`way`).
  *
  * Kept in this window's memory and in sessionStorage (a reload in this tab keeps them, as the Ask box's unsent words:
  * ask/askWords.ts), at most as long as the outbox keeps a write's answer (OUTBOX_KEEP_SETTLED_MS, inbox-outbox.ts).
@@ -13,18 +14,51 @@ import type { InboxUpload, InboxVideoMark } from '@plannotator/core/inbox-types'
 import { anchorKeyOf, keepFileDrafts, peekFileDrafts, type FileCommentDraft } from './fileCommentDrafts';
 
 /**
- * What the row held as it was pressed: its words, a drawing, a film's moment and its mark on the frame, the files added to it. `on`: a comment
+ * What the row held as it was pressed: its words, a drawing, a film's moment (and its stretch's `end`) and its mark on the frame, the files added to it. `on`: a comment
  * made in a text, markdown or code file instead (heldFileComment.ts), what it is on; a row's never has one.
  */
-export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; mark?: InboxVideoMark | null; files: readonly InboxUpload[]; on?: string };
+export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; end?: number | null; mark?: InboxVideoMark | null; files: readonly InboxUpload[]; on?: string };
 
 /** `at`: when it was first pressed. `boxed`: the box still holds it (a reload puts it back; emptied by hand, not). */
-export type HeldComment = { annotation: Annotation; key: string; row: HeldRow; at: number; boxed: boolean };
+export type HeldComment = { annotation: Annotation; key: string; row: HeldRow; at: number; boxed: boolean; way?: CommentWay };
+
+/** Where a comment no box holds goes, and how its save stands (unsavedComments.ts). */
+export interface CommentWay {
+  state: 'saving' | 'held' | 'failed';
+  thread: string;
+  attachment: string;
+  version: string;
+  path: string;
+  message: string;
+  /** The outbox key of its last write, while held for a linked computer. */
+  write?: string;
+  /** The person changed a comment that was saved, or whose save had been tried. */
+  edited?: boolean;
+  /** Sent already (from another window, say): no save changes it any more. */
+  closed?: boolean;
+  /** Edited since the write on its way was sent. */
+  again?: boolean;
+  /** Removed by the person: off the picture, and removed there once its save ends. */
+  gone?: boolean;
+  /** Why it was not saved. */
+  why?: string;
+}
 
 const KEEP_MS = 7 * 24 * 3600_000;
 const PREFIX = 'plannotator-inbox-held-comments:';
 const memory = new Map<string, readonly HeldComment[]>();
 const listeners = new Set<(file: string, landed: HeldComment) => void>();
+const watchers = new Set<() => void>();
+let changes = 0;
+
+/** Counts every change to what is kept here (`onHeldCommentsChange` says when). */
+export const heldCommentsVersion = (): number => changes;
+export function onHeldCommentsChange(listener: () => void): () => void {
+  watchers.add(listener);
+  return () => void watchers.delete(listener);
+}
+/** The names comments are kept under, as this window has read them. */
+export const heldCommentFiles = (): string[] => [...memory.keys()];
 
 function storage(): Storage | null {
   try {
@@ -36,13 +70,17 @@ function storage(): Storage | null {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
+const isWay = (way: unknown): boolean =>
+  isObject(way) && ['saving', 'held', 'failed'].includes(way.state as string) && ['thread', 'attachment', 'version', 'path', 'message'].every((name) => typeof way[name] === 'string');
+
 /** A stored entry as this window writes it (another or older value under the name is dropped, never read). */
 function isHeldComment(one: unknown): one is HeldComment {
   if (!isObject(one) || typeof one.key !== 'string' || !isObject(one.annotation) || typeof one.annotation.id !== 'string') return false;
+  if (one.way !== undefined && !isWay(one.way)) return false;
   if (typeof one.at !== 'number' || typeof one.boxed !== 'boolean' || !isObject(one.row)) return false;
-  const { text, markup, time, files, on } = one.row;
+  const { text, markup, time, end, files, on } = one.row;
   const markupOk = markup === null || (isObject(markup) && typeof markup.path === 'string');
-  const timeOk = time === undefined || time === null || typeof time === 'number';
+  const timeOk = [time, end].every((at) => at === undefined || at === null || typeof at === 'number');
   const onOk = on === undefined || typeof on === 'string';
   return typeof text === 'string' && markupOk && timeOk && onOk && Array.isArray(files) && files.every((upload) => isObject(upload) && typeof upload.upload_id === 'string');
 }
@@ -70,6 +108,8 @@ function write(file: string, list: readonly HeldComment[]): void {
   } catch {
     // Storage full or off: the window's memory still has them.
   }
+  changes += 1;
+  for (const watcher of [...watchers]) watcher();
 }
 
 /**
@@ -123,11 +163,11 @@ export function filesSent(files: readonly InboxUpload[], annotation: Annotation)
 }
 
 /** Whether a row (the box, a kept draft) holds what was sent: the same words, drawing and moment, and its files when it sent any. */
-export function holds(row: Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly InboxUpload[] }, sent: HeldRow): boolean {
+export function holds(row: Pick<HeldRow, 'text' | 'markup' | 'time' | 'end'> & { files?: readonly InboxUpload[] }, sent: HeldRow): boolean {
   return sameRow({ ...row, files: sent.files.length > 0 ? row.files : [] }, sent);
 }
 
-type RowLeft = Pick<HeldRow, 'text' | 'markup' | 'time' | 'mark'> & { files?: readonly InboxUpload[]; late?: readonly unknown[]; frame?: Blob | null };
+type RowLeft = Pick<HeldRow, 'text' | 'markup' | 'time' | 'end' | 'mark'> & { files?: readonly InboxUpload[]; late?: readonly unknown[]; frame?: Blob | null };
 
 /**
  * A row once `sent` landed: as it is when it does not hold it; else what did not go with it (the files a drawing's
@@ -138,16 +178,16 @@ export function rowAfter<D extends RowLeft>(row: D, sent: HeldRow): D | null {
   // What it did not carry stays: its other files, and uploads still on their way.
   const files = row.files?.filter((upload) => !sent.files.some((one) => one.upload_id === upload.upload_id));
   const left = (files?.length ?? 0) > 0 || (row.late?.length ?? 0) > 0;
-  return left ? { ...row, text: '', markup: null, time: null, ...('mark' in row ? { mark: null } : {}), ...(files ? { files } : {}), ...('frame' in row ? { frame: null } : {}) } : null;
+  return left ? { ...row, text: '', markup: null, time: null, ...('end' in row ? { end: null } : {}), ...('mark' in row ? { mark: null } : {}), ...(files ? { files } : {}), ...('frame' in row ? { frame: null } : {}) } : null;
 }
 
 /** Whether the row holds exactly what was pressed (same words as sent, trimmed; drawing, moment, files, what it is on). */
-export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time' | 'mark' | 'on'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
+export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time' | 'end' | 'mark' | 'on'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
   const ids = (files: readonly InboxUpload[] | undefined) => (files ?? []).map((file) => file.upload_id).join('\u0000');
   const sameMarkup = (a.markup?.path ?? null) === (b.markup?.path ?? null);
   const sameOn = (a.on ?? null) === (b.on ?? null);
   const sameMark = JSON.stringify(a.mark ?? null) === JSON.stringify(b.mark ?? null);
-  return a.text.trim() === b.text.trim() && sameMarkup && sameMark && sameOn && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
+  return a.text.trim() === b.text.trim() && sameMarkup && sameMark && sameOn && (a.time ?? null) === (b.time ?? null) && (a.end ?? null) === (b.end ?? null) && ids(a.files) === ids(b.files);
 }
 
 export function onHeldCommentLanded(listener: (file: string, landed: HeldComment) => void): () => void {

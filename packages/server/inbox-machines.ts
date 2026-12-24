@@ -1420,7 +1420,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (peer.state !== "online") return offline();
       delete body.serverSession;
       try {
-        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: JSON.stringify(body), signal: req.signal }));
+        const answer = passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: JSON.stringify(body), signal: req.signal }));
+        if (answer.ok && route === "cards") await peer.refreshCards();
+        return answer;
       } catch {
         return offline();
       }
@@ -2151,7 +2153,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const rows = (): (InboxListRow & { machine: string })[] => drafts.overlay([...peers.values()].flatMap((peer) => peer.list?.rows ?? []));
   const projects = (): Record<string, unknown>[] => [...peers.values()].flatMap((peer) => peer.list?.projects ?? []);
   /** Each linked machine's agents, as its list last said (kept in memory while it is away, like its rows); none from an older Inbox. */
-  const agents = (): InboxAgentsGroup[] => [...peers.values()].flatMap((peer) => (peer.list?.agents ? [peer.list.agents] : []));
+  const agents = (): InboxAgentsGroup[] => [...peers.values()].flatMap((peer) => (peer.list?.agents ? [{ ...peer.list.agents, sessions_rev: peer.sessionsRev }] : []));
   const sessionNames = (): { labels: Record<string, string>; titles: Record<string, string> } => {
     const labels = Object.create(null) as Record<string, string>;
     const titles = Object.create(null) as Record<string, string>;
@@ -2164,6 +2166,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
   /** Each linked machine's starred threads, in its own order, from a machine that takes stars from this one. */
   const pinnedIds = (): string[] => [...peers.values()].flatMap((peer) => (peer.list?.marks.includes("star") ? peer.list.pins : []));
+  /** Every linked machine's Priority ranking, as its list last gave it (kept while it is away, as its rows are). */
+  const ranking = () => [...peers.values()].flatMap((peer) => peer.list?.ranking ?? []);
   /** Each linked machine's live tags, from a machine that takes tags from this one (an older one's stay its own). */
   const tagLists = (): { machine: string; tags: InboxInitiative[] }[] =>
     [...peers.values()].flatMap((peer) => (peer.list?.marks.includes("tags") ? [{ machine: peer.id, tags: peer.list.tags }] : []));
@@ -2274,6 +2278,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     sessionNames,
     projectOwner,
     pinnedIds,
+    ranking,
     tagLists,
     tagColourLists,
     cardLists,

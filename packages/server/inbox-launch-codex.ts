@@ -39,8 +39,8 @@ import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, pars
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
 import { readAgentFile } from "./agent-files";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
-import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
-import { powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
+import { agentVersionRun, codexHome, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME, type AgentEnvironment } from "./inbox-agents";
+import { powerShellInFolder, powerShellOnceEnded, powerShellQuote } from "./inbox-launch-windows";
 import { killLaunchChild, launchCliArgv } from "./inbox-launch-windows-cli";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
@@ -673,6 +673,10 @@ export function createCodexLaunchHost(
   const spawning = new Map<string, CodexSpawning>();
   /** Threads whose turn an earlier Inbox's exit cut short (`turnCut`), as inbox-launch-acp.ts keeps them. */
   const goOn = new Map<string, AcpTurnRecord & { dir: string }>();
+  /** `codex login status` runs under way, by CLI and home: checks at the same time (many Sends at once) share one. */
+  const loginChecks = new Map<string, ReturnType<AgentEnvironment["run"]>>();
+  /** Threads whose last turn was cut and is not picked up: Codex ended on its own during it, or a restart cut its pickup too. */
+  const lost = new Set<string>();
   /** Threads moving to a new app-server because Codex was upgraded (`deliver`): busy meanwhile, never read as stopped. */
   const upgrading = new Set<string>();
   /** Every message a thread's app-servers wrote, counted across its processes (`live.polls` never goes back). */
@@ -692,6 +696,7 @@ export function createCodexLaunchHost(
     const changed = !p.turn !== !turn;
     if (changed) ctx.boat?.turn(p.launchId, turn !== null);
     if (turn && !p.turn) p.turnLine = p.lines;
+    if (turn) lost.delete(p.thread);
     // Not on boat: a turn there outlives this Inbox (`takeUp`).
     if (turn && !p.turn && !p.proc.detach) markAcpTurn(ctx.launchDir(p.launchId), { ref: p.thread, pid: p.proc.pid, startedAt: p.startedAt, ...(p.pickup ? { goOn: true } : {}) });
     if (turn && !p.turn) delete p.pickup;
@@ -895,6 +900,7 @@ export function createCodexLaunchHost(
         p.words = "";
         p.turnError = null;
         threads?.onChange();
+        if (!p.ending) threads?.turnOver?.();
         return;
       }
       case "error": {
@@ -948,7 +954,12 @@ export function createCodexLaunchHost(
     p.ended = p.proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
-      if (p.ending !== "close" && !p.proc.detach) clearAcpTurn(ctx.launchDir(p.launchId));
+      const died = p.turn !== null && p.ending === null;
+      if (died) lost.add(p.thread);
+      if (!p.proc.detach) {
+        if (died) markAcpTurn(ctx.launchDir(p.launchId), { ref: p.thread, goOn: true });
+        else if (p.ending !== "close") clearAcpTurn(ctx.launchDir(p.launchId));
+      }
       turnTo(p, null);
       for (const held of p.held ?? []) held.settle?.(false);
       ctx.steps?.turnEnd(p.launchId);
@@ -1294,7 +1305,10 @@ export function createCodexLaunchHost(
       choiceKey = `${path}@${shown}`;
       checked = { path, version: shown };
       const home = homeEnv();
-      const status = await e.run(argv("login", "status"), { timeoutMs: 10_000, ...(home ? { env: { CODEX_HOME: home } } : {}) });
+      const loginKey = `${path}\n${home ?? ""}`;
+      const check = loginChecks.get(loginKey) ?? e.run(argv("login", "status"), { timeoutMs: 10_000, ...(home ? { env: { CODEX_HOME: home } } : {}) }).finally(() => loginChecks.delete(loginKey));
+      loginChecks.set(loginKey, check);
+      const status = await check;
       if (codexLoginStatusSignedOut(status)) {
         // Codex's own account answer, for a provider that needs no OpenAI account: the same `codex` and home as the
         // checks above. It starts an app-server each time this check runs (the engine's 30 s answer, again each time
@@ -1370,7 +1384,7 @@ export function createCodexLaunchHost(
       const before = running(thread);
       if (before?.ready && !before.turn && !before.asleep && (await Promise.race([before.proc.up?.(), new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))])) === "over") await Bun.sleep(0);
       let opened = false;
-      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
+      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before).catch(() => false)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
         upgrading.add(thread);
         try {
           const moved = await resumeOn(launch, true);
@@ -1517,12 +1531,14 @@ export function createCodexLaunchHost(
       // The thread is the person's in Terminal now: no turn of it goes on by itself, now or after a restart.
       clearAcpTurn(ctx.launchDir(launch.id));
       if (thread) goOn.delete(thread);
-      if (!thread) return `cd ${shellQuote(launch.folder)} && codex`;
+      if (!thread) return ctx.platform === "win32" ? powerShellInFolder(launch.folder, "codex") : `cd ${shellQuote(launch.folder)} && codex`;
       const mark = spawning.get(thread);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const p = running(thread);
-      if (!p) return codexAttachCommand(launch.folder, thread);
+      const attach = codexAttachCommand(launch.folder, thread, ctx.platform);
+      if (!p) return attach;
       void end(p, "handoff");
+      if (ctx.platform === "win32") return powerShellOnceEnded(p.proc.pid!, attach);
       return codexHandoffCommand(launch.folder, thread, p.proc.pid!);
     },
 
@@ -1531,10 +1547,18 @@ export function createCodexLaunchHost(
       const ref = launch.session_ref;
       const dir = ctx.launchDir(launch.id);
       const record = ref ? takeAcpTurn(dir, ref) : null;
-      if (!ref || !record || record.goOn || ctx.platform === "win32") return false;
+      if (!ref || !record) return false;
+      if (record.goOn) {
+        // Kept, so a later start still knows; the next turn writes over it, a Stop removes it.
+        markAcpTurn(dir, record);
+        lost.add(ref);
+        return false;
+      }
       goOn.set(ref, { ...record, dir });
       return true;
     },
+
+    turnLost: (launch: InboxLaunchRecord): boolean => !!launch.session_ref && lost.has(launch.session_ref),
 
     /** No app-server of this Inbox runs the thread (it ended, or never ran here), and no restart is under way. */
     processEnded(ref: string): boolean {

@@ -38,7 +38,7 @@ test("a thread with no PRs and no checklist, or a PR still open, carries none", 
 });
 
 test("the newest checklist decides, and only while the Checklist switch is on", () => {
-  const lists = [steps("msg_c", ["done", "todo"], later(-60)), steps("msg_c", ["done", "done", "dropped"], later(-10))];
+  const lists = [steps("msg_c", ["done", "todo"], later(-60)), steps("msg_c", ["done", "done"], later(-10))];
   expect(doneRowDecorator([], lists)(row("msg_c")).done?.how).toEqual({ kind: "steps", done: 2, total: 2 });
   expect(doneRowDecorator([], null)(row("msg_c")).done).toBeUndefined();
 });

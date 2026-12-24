@@ -22,6 +22,8 @@ import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxDecision, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { OutboxView, ThreadModel } from '@plannotator/core/inbox-wire-models';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { clearHeldComments } from './heldComments';
+import { keepNotSaved } from './unsavedComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
@@ -185,6 +187,8 @@ beforeEach(() => {
       return json(200, { reply: { id: `msg_reply_${replies.length}`, thread_id: T, author: { kind: 'person' }, created_at: '2026-11-28T06:20:00.000Z' }, questions: [], replayed: false });
     }
     if (far && away) return json(503, { error: 'Laptop is asleep.', code: 'machine_offline' });
+    if (path.endsWith('/annotations')) return json(500, {});
+    if (path.endsWith('/attachments')) return json(200, { serverSession: 'srv', attachments: [], inline_images: [], annotations: [] });
     if (path.endsWith(`/threads/${T}/draft`)) return json(200, { draft: null });
     if (path.endsWith(`/threads/${T}`)) return json(200, model(truth, 2));
     return new Promise<Response>(() => {});
@@ -201,6 +205,7 @@ afterEach(() => {
   setOutbox = null;
   globalThis.fetch = realFetch;
   resetMachineRoutes();
+  clearHeldComments();
 });
 
 // Stable, as App's own `refreshDecisions` is.
@@ -486,4 +491,28 @@ test.skipIf(!hasDom)("a local thread: another window's pick lands between Send's
   await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the question again, with the other window's answer");
   expect(sending()).toBe(false);
   expect(replies.length).toBe(1);
+});
+
+test.skipIf(!hasDom)('a comment that cannot be saved stops only the Send of the question it belongs to, and that Send says why', async () => {
+  other = asked(BODY2, M2);
+  const note = (id: string, message: string) =>
+    keepNotSaved({ thread: T, attachment: 'att_01KQCHANGED0000000000000PC', version: 'current', path: '/work/fern-api/new.png', message }, { id, type: 'COMMENT', text: 'Too dark.', originalText: '', blockId: 'image', startOffset: 0, endOffset: 0, createdA: 1 } as never, null);
+  note('elsewhere', M2);
+  await render(truth);
+  pick('Yes, tonight');
+  await until(() => picks === 1 && !send().disabled, 'the saved pick');
+  act(() => send().click());
+  await until(() => replies.length === 1 && !sending(), 'the reply');
+  expect(replies[0]!.message).toBe(M);
+
+  await until(() => prompt() === CHANGE, 'the next card');
+  act(() => note('here', M));
+  pick('Yes, keep it there');
+  await until(() => picks === 2 && !send().disabled, 'the second pick');
+  act(() => send().click());
+  await until(() => redLine() !== null, 'the red line');
+  await wait(60);
+  expect(replies).toHaveLength(1);
+  expect(redLine()).toBe('The comment was not saved.');
+  expect(dialog()!.textContent).not.toContain('draft reply');
 });

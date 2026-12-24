@@ -14,15 +14,17 @@
  *   to that session's computer (`POST far-wake`) through the outbox, as this Inbox's own held write, with the command
  *   this Inbox would hand that session if it polled here. Asleep: it waits there, and goes when the computer is back.
  * - Its answer: `POST agent-reply` from a computer writes as one of that computer's sessions only: one this thread
- *   names on that computer (`InboxStore.farSessions`). `POST far-delivered` records that session's delivery.
+ *   names on that computer (`InboxStore.farSessions`). `POST far-delivered` records that session's delivery, or says its
+ *   turn ended, which lets the alert of the question it asked here go (inbox-alert-hold.ts).
  */
 
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { endedTagRefusal, isPlainTag } from "./inbox-tags";
 import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, inboxHostName, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
@@ -213,13 +215,14 @@ export function createInboxFarTags(deps: FarTagsDeps) {
 
   /**
    * The reply route's tags: the ones for another computer (`farMachineOf`) resolved here against that computer's
-   * agents, the rest by `local` (inbox-sessions.ts `tagTargets`, its refusals unchanged), in the order typed.
+   * agents, the rest by `local` (inbox-sessions.ts `tagTargets`, its refusals unchanged), in the order typed. `keepEnded` as there.
    */
-  const targets = (value: unknown, local: (value: unknown) => InboxTag[]): InboxTag[] => {
+  const targets = (value: unknown, local: (value: unknown) => InboxTag[], keepEnded = false): InboxTag[] => {
     if (!Array.isArray(value)) return local(value);
     const placed = value.map((item) => ({ item, machine: farMachineOf(item) }));
     const near = local(placed.filter((p) => !p.machine).map((p) => p.item));
     const missing: string[] = [];
+    const missingNames: string[] = [];
     const old: string[] = [];
     const far: InboxTag[] = [];
     for (const { item: raw, machine } of placed) {
@@ -228,22 +231,27 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       const session = item.session;
       const peer = deps.peers().find((p) => p.id === machine);
       const row = peer && takes(peer) ? agents.get(machine)?.rows.find((r) => r.session === session && (item.host === undefined || item.host === null || item.host === r.host)) : undefined;
+      const label = typeof item.label === "string" ? { label: item.label } : {};
       if (!row) {
-        missing.push(String(session));
+        const host = typeof item.host === "string" ? item.host : null;
+        if (keepEnded && isPlainTag(item)) far.push({ host, session: String(session), ...label, wakes: false, ...(peer?.state === "online" ? { ended: true } : {}), machine });
+        else {
+          missing.push(String(session));
+          missingNames.push(label.label?.trim() || (host ? inboxHostName(host) : "The agent you tagged"));
+        }
         continue;
       }
       if (!row.taggable) {
         old.push(row.session);
         continue;
       }
-      const label = typeof item.label === "string" ? { label: item.label } : {};
       far.push({ host: row.host, session: row.session, ...label, wakes: true, machine });
     }
     if (old.length > 0) {
       throw new InboxError("tag_needs_update", "A session you tagged runs an older Plannotator that can't be tagged: nothing was sent. Update Plannotator where it runs, or remove the tag.", { sessions: old });
     }
     if (missing.length > 0) {
-      throw new InboxError("session_not_live", "A session you tagged is not live any more: nothing was sent. Remove the tag, or tag another session.", { sessions: missing });
+      throw endedTagRefusal(missingNames, missing);
     }
     const order = value.map((item) => (item && typeof item === "object" ? (item as { session?: unknown }).session : null));
     return [...near, ...far].sort((a, b) => order.indexOf(a.session) - order.indexOf(b.session));
@@ -332,8 +340,13 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
-  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`. */
+  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, or the turn it asked `message_id` in ended (`turn_ended`). */
   const delivered = (machine: string, body: Record<string, unknown>) => {
+    if (body.turn_ended === true) {
+      const { id, author } = messageOf(body.message_id, "message_id");
+      if (author.kind !== "agent" || author.session !== body.session || author.machine !== machine) throw new InboxError("not_your_session", "That session is not one of your computer's: nothing was written.");
+      return { ok: true, released: store.releaseAlert(id) };
+    }
     const message = messageOf(body.reply_id, "reply_id");
     const { host } = asSession(machine, message, body.session);
     // A hand-off's notice to the former owner is delivered by its own id (`<reply>-stop`).
@@ -360,6 +373,15 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return null;
   };
 
+  /** The host a far session's computer lists it with, or null. */
+  const hostOf = (session: string): string | null => {
+    for (const entry of agents.values()) {
+      const row = entry.rows.find((r) => r.session === session);
+      if (row) return row.host;
+    }
+    return null;
+  };
+
   /**
    * The linked computers' agents as last read, as a window shows them (who is live there and whether each works: a
    * swarm member's state, inbox-swarm-context.ts): it moves only when one of those does, so the delivery watch in
@@ -371,7 +393,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;

@@ -1,6 +1,6 @@
 /**
  * To's list (packages/inbox/compose/ToPicker.tsx): a row's time is shown whole or not at all, never clipped mid-glyph
- * ("· 7:"). Where it does not fit it wraps out of its one-line box (inbox.css `.ib-cp-ok > .ib-cp-os`), so a
+ * ("7:"). Where it does not fit it wraps out of its one-line box (inbox.css `.ib-cp-ok > .ib-cp-os`), so a
  * scrollWidth check never sees it hidden: this reads where its words are painted. Node-safe; the specs import it.
  */
 import type { Locator } from '@playwright/test';

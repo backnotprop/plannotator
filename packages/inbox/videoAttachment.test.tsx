@@ -1,8 +1,8 @@
 /**
  * A video in the window (DOM_TESTS=1 for the rendering tests; design record
  * "inbox-video"): the tile names it "MP4 video · 7:41 · 1920 × 1080 · …" with
- * Play; the pane plays it from its Range route in a native `<video controls>`;
- * the rail has a dot per comment that seeks; typing pauses the film and pins
+ * Play; the pane plays it from its Range route over ui's timeline, which has
+ * a bubble per comment that seeks; a stretch carries both ends and their frames; typing pauses the film and pins
  * the moment; in comment mode (C, the button) a click pins and a drag draws on
  * the frame; Comment keeps the paused frame through the markups route and
  * saves `blockId: "video"` with `inboxVideo.time`; the panel lists comments by
@@ -16,6 +16,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { attachmentFeedback, videoCommentAnnotation, videoLocationLine } from './attachments';
 import { PLAYBACK_RATE_KEY } from './components/PlaybackSpeed';
+import { clearFileDrafts } from './fileCommentDrafts';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { INBOX_FILE_SOURCE } from './fileSource';
 import { sameRow } from './heldComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
@@ -57,6 +59,8 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  clearFileDrafts();
+  if (hasDom) sessionStorage.clear();
   globalThis.fetch = realFetch;
   for (const restore of restores.splice(0).reverse()) restore();
 });
@@ -172,17 +176,18 @@ test.skipIf(!hasDom)('the pane plays the film from its Range route; a dot per co
   await render(pane([later, earlier]));
   const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
   expect(video.getAttribute('src')).toBe(`/api/inbox/attachments/${film.id}/video#t=0.001`);
-  expect(video.hasAttribute('controls')).toBe(true);
+  // Its controls are the timeline's: the browser's own never lie over the frame.
+  expect(video.hasAttribute('controls')).toBe(false);
+  expect(host!.querySelector('[data-video-timeline] [data-film-play]')).not.toBeNull();
   expect(video.getAttribute('preload')).toBe('metadata');
   await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
   expect(document.querySelector('[data-header-from]')!.textContent).toBe('7:41 · 1920 × 1080');
   const dots = [...host!.querySelectorAll<HTMLButtonElement>('[data-video-dot]')];
   expect(dots.map((d) => d.getAttribute('data-video-dot'))).toEqual(['ann-vid-a', 'ann-vid-b']);
-  expect(dots[0]!.style.left).toBe(`${(102.4 / 461) * 100}%`);
   await act(async () => dots[1]!.click());
   expect(video.currentTime).toBe(247);
   expect(paused).toBeGreaterThan(0);
-  expect(dots[1]!.className).toContain('ib-on');
+  expect(dots[1]!.getAttribute('aria-current')).toBe('true');
   // The panel lists them by the moment, each with a time pill that seeks.
   const pills = [...host!.querySelectorAll<HTMLButtonElement>('[data-video-card-time]')];
   expect(pills.map((p) => p.textContent)).toEqual(['1:42', '4:07']);
@@ -239,7 +244,7 @@ test.skipIf(!hasDom)('typing pauses the film and pins the moment; Comment keeps 
   expect(chip.hasAttribute('data-pinned')).toBe(true);
   expect(chip.textContent).toBe('2:58');
   expect(host!.querySelector('[data-video-frame] img')!.getAttribute('src')).toBe('blob:frame');
-  expect(host!.querySelector('[data-video-draft-dot]')).not.toBeNull();
+  expect(host!.querySelectorAll('[data-film-grip]')).toHaveLength(2);
 
   // The film moves on; the chip stays at the pinned moment, and a click goes back to it.
   video.currentTime = 200;
@@ -310,7 +315,7 @@ test.skipIf(!hasDom)('the speed button opens 1x to 2x; a pick plays the film at 
   expect(video().playbackRate).toBe(2);
 });
 
-test.skipIf(!hasDom)("the film's speed sits in the line under the film, never over the browser's own controls; its list is drawn in the window's root with the labels lined up", async () => {
+test.skipIf(!hasDom)("the film's speed sits with the film's other controls, never over the frame; its list is drawn in the window's root with the labels lined up", async () => {
   globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
   restores.push(() => window.sessionStorage.removeItem(PLAYBACK_RATE_KEY));
   window.sessionStorage.removeItem(PLAYBACK_RATE_KEY);
@@ -318,9 +323,8 @@ test.skipIf(!hasDom)("the film's speed sits in the line under the film, never ov
   await render(<div className="pn-inbox">{pane([])}</div>);
   const button = host!.querySelector<HTMLButtonElement>('[data-playback-speed]')!;
   const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
-  // Beside the comments' rail, under the film: nothing of ours is laid over the video.
-  expect(button.closest('[data-video-foot]')?.querySelector('[data-video-rail]')).not.toBeNull();
-  expect(video.parentElement!.querySelector(':scope > [data-playback-speed]')).toBeNull();
+  expect(button.closest('[data-film-controls]')).not.toBeNull();
+  expect(video.parentElement!.querySelector('[data-playback-speed]')).toBeNull();
   expect(video.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   act(() => button.click());
   await settle();
@@ -334,13 +338,13 @@ test.skipIf(!hasDom)("the film's speed sits in the line under the film, never ov
   expect(document.querySelector('.ib-pm-scrim')).toBeNull();
 });
 
-test.skipIf(!hasDom)("on a phone the film's speed sits in the line that names its length, and its list is the Inbox's bottom sheet", async () => {
+test.skipIf(!hasDom)("on a phone the film's speed sits with its controls too, and its list is the Inbox's bottom sheet", async () => {
   globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
   restores.push(() => window.sessionStorage.removeItem(PLAYBACK_RATE_KEY));
   window.sessionStorage.removeItem(PLAYBACK_RATE_KEY);
   await render(<div className="pn-inbox">{pane([], { phone: true })}</div>);
   const button = host!.querySelector<HTMLButtonElement>('[data-playback-speed]')!;
-  expect(button.closest('[data-video-meta]')).not.toBeNull();
+  expect(button.closest('[data-film-controls]')).not.toBeNull();
   act(() => button.click());
   await settle();
   const menu = document.querySelector<HTMLElement>('[data-playback-speed-menu]')!;
@@ -365,11 +369,53 @@ test.skipIf(!hasDom)('a film the browser cannot play shows the Download card', a
   expect(host!.querySelector('video')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a phone: the comments list under the rail, and "Comment at" opens the row', async () => {
+test.skipIf(!hasDom)('words not sent on a film are back at their stretch after a reload, and gone once sent', async () => {
+  await markable();
+  landing();
+  host!.querySelector<HTMLVideoElement>('video')!.currentTime = 42;
+  await write('Half a thought');
+  await act(async () => host!.querySelector<HTMLElement>('[data-film-grip="end"]')!.focus());
+  await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true })));
+  await settle();
+  const reload = async () => {
+    act(() => root!.unmount());
+    host!.remove();
+    await render(pane([]));
+  };
+  await reload();
+  expect(field().value).toBe('Half a thought');
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:42 to 0:43');
+  host!.querySelector<HTMLVideoElement>('video')!.currentTime = 40;
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  await settle();
+  // Reading the stretch's end leaves the film where the person had it.
+  expect(host!.querySelector<HTMLVideoElement>('video')!.currentTime).toBe(40);
+  await reload();
+  expect(field().value).toBe('');
+});
+
+test.skipIf(!hasDom)('a film that fails while it is open is asked for afresh once; words in its row stay when it is gone', async () => {
+  await markable();
+  landing();
+  const video = () => host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  await act(async () => void video().dispatchEvent(new Event('loadedmetadata')));
+  video().currentTime = 42;
+  await settle();
+  await write('Half a thought');
+  stub(HTMLMediaElement.prototype, 'error', { get: () => ({ code: 2, message: 'gone' }) });
+  const address = video().getAttribute('src');
+  await act(async () => void video().dispatchEvent(new Event('error')));
+  expect(video().getAttribute('src')).not.toBe(address);
+  await act(async () => void video().dispatchEvent(new Event('error')));
+  expect(host!.querySelector('[data-video-unplayable]')).not.toBeNull();
+  expect(field().value).toBe('Half a thought');
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:42');
+});
+
+test.skipIf(!hasDom)('a phone: the comments list under the timeline, and "Comment at" opens the row', async () => {
   globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
   await render(pane([later, earlier], { phone: true }));
-  expect(host!.querySelector('[data-video-meta]')!.textContent).toContain('7:41 · 1920 × 1080');
-  expect(host!.querySelector('[data-video-meta]')!.textContent).toContain('2 comments');
+  expect(host!.querySelector('[data-film-time]')!.textContent).toBe('0:00 / 7:41');
   expect([...host!.querySelectorAll('[data-video-card] .ib-vtime')].map((t) => t.textContent)).toEqual(['1:42', '4:07']);
   expect(host!.querySelector('[data-video-composer]')).toBeNull();
   const compose = host!.querySelector<HTMLButtonElement>('[data-video-compose]')!;
@@ -399,6 +445,18 @@ test('the feedback a Send carries: video comments by time, each with its moment 
 });
 
 /** The film in the pane with a frame to grab: what was posted, and a 1000 × 500 frame for the pointer. */
+/** Seeks land, as in a browser. */
+function landing() {
+  stub(HTMLMediaElement.prototype, 'currentTime', {
+    get(this: { _t?: number }) {
+      return this._t ?? 0;
+    },
+    set(this: HTMLMediaElement & { _t?: number }, value: number) {
+      this._t = value;
+      queueMicrotask(() => this.dispatchEvent(new Event('seeked')));
+    },
+  });
+}
 async function markable() {
   stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1000 });
   stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 500 });
@@ -487,6 +545,97 @@ test.skipIf(!hasDom)('one mark a comment: a click pins at the moment shown, a dr
   expect(mark.points.slice(-2)).toEqual([1, 0.8]);
 });
 
+test.skipIf(!hasDom)('a stretch: the handle gives the moment an end; the comment carries both times and a frame of each, and opening it plays from its start', async () => {
+  const saved = await markable();
+  landing();
+  let played = 0;
+  stub(HTMLMediaElement.prototype, 'play', { value: async () => void (played += 1), writable: true });
+  const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  video.currentTime = 42.3;
+  await write('Too fast here.');
+  const grip = host!.querySelector<HTMLElement>('[data-film-grip="end"]')!;
+  for (let i = 0; i < 9; i++) await act(async () => void grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true })));
+  await settle();
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:42 to 0:51');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  await settle();
+  expect(saved[0]).toMatchObject({
+    originalText: 'launch-cut-v3.mp4 at 0:42 to 0:51',
+    inboxVideo: { time: 42.3, end: 51.3 },
+    images: [
+      { path: FRAME, name: 'launch-cut-v3 at 0:42' },
+      { path: FRAME, name: 'launch-cut-v3 at 0:51' },
+    ],
+  });
+  act(() => root!.unmount());
+  host!.remove();
+  await render(pane([record(saved[0]!, saved[0]!.id as string)]));
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-dot]')!.click());
+  expect(host!.querySelector<HTMLVideoElement>('video[data-video-player]')!.currentTime).toBe(42.3);
+  expect(played).toBe(1);
+});
+
+test.skipIf(!hasDom)('words typed while the comment before them is being kept stay, at the moment the film shows', async () => {
+  const saved = await markable();
+  const answer = globalThis.fetch;
+  let keep = () => {};
+  const kept = new Promise<void>((resolve) => (keep = resolve));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith('/api/inbox/markups')) await kept;
+    return answer(input, init);
+  }) as unknown as typeof fetch;
+  const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  video.currentTime = 42.3;
+  await write('First.');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  video.currentTime = 60;
+  await write('Second.');
+  keep();
+  await settle();
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ text: 'First.', inboxVideo: { time: 42.3 } });
+  expect(field().value).toBe('Second.');
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('1:00');
+});
+
+test.skipIf(!hasDom)('a stretch that starts away from the pinned frame never carries its pin; back there it does, and the handle keeps the keys', async () => {
+  const saved = await markable();
+  landing();
+  const video = host!.querySelector<HTMLVideoElement>('video[data-video-player]')!;
+  video.currentTime = 42;
+  await key(document.body, 'c', 'KeyC');
+  await gesture([250, 100]);
+  const grip = () => host!.querySelector<HTMLElement>('[data-film-grip="start"]')!;
+  await act(async () => grip().focus());
+  const press = async (name: string) => {
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey: true, bubbles: true, cancelable: true })));
+    await settle();
+  };
+  await press('ArrowLeft');
+  await press('ArrowLeft');
+  expectFocusOn(grip());
+  expect(host!.querySelector('[data-video-time]')!.textContent).toBe('0:40 to 0:42');
+  expect(host!.querySelector('.ib-vpen')).toBeNull();
+  await press('ArrowRight');
+  await press('ArrowRight');
+  expect(host!.querySelector('.ib-vpen')).not.toBeNull();
+  await press('ArrowLeft');
+  await write('From here.');
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-video-comment-save]')!.click());
+  await settle();
+  expect((saved[0] as { inboxVideo: unknown }).inboxVideo).toEqual({ time: 41, end: 42 });
+});
+
+test('the Send says a stretch by both its ends; one with an end before its start reads as a moment', () => {
+  const stretch = (inboxVideo: object, id: string, frames: object) => record({ ...videoCommentAnnotation({ id, name: film.name, time: 42.3, end: 51, text: 'Too fast here.', ...frames }), inboxVideo }, id);
+  const both = { frame: { path: FRAME, name: 'launch-cut-v3 at 0:42' }, endFrame: { path: FRAME, name: 'launch-cut-v3 at 0:51' } };
+  const words = (inboxVideo: object, frames: object = both) => attachmentFeedback([stretch(inboxVideo, 'ann-vid-s', frames)], [film], new Map(), '/work/launch-site');
+  expect(words({ time: 42.3, end: 51 })).toContain('Feedback on: "launch-cut-v3.mp4 at 0:42 to 0:51"\nFrom 0:42 to 0:51 (42.3 s to 51 s of 7:41)\n> Too fast here.');
+  expect(words({ time: 42.3, end: 51 }, {})).toContain('of 7:41); no frames could be read\n');
+  expect(words({ time: 42.3, end: 51 }, { frame: both.frame })).toContain('of 7:41); no frame of its end could be read\n');
+  expect(words({ time: 42.3, end: 40 })).toContain('\nAt 0:42 (42.3 s of 7:41)\n');
+});
+
 test('the Send says where on the frame a mark points', () => {
   const marked = record(videoCommentAnnotation({ id: 'ann-vid-m', name: film.name, time: 30, text: 'Move this.', mark: { shape: 'pin', x: 0.25, y: 0.2 } }), 'ann-vid-m');
   expect(attachmentFeedback([marked], [film], new Map(), '/work/launch-site')).toContain('At 0:30 (30 s of 7:41), pinned 25% from the left, 20% from the top');
@@ -511,7 +660,10 @@ test("a frame of a linked computer's film is kept there, where its agent reads i
   }
 });
 
-test('two comments that differ only in their mark are two writes, never one', () => {
+test('two comments that differ only in their mark or their stretch are two writes, never one', () => {
   const row = { text: 'Here.', markup: null, time: 4, files: [] };
   expect(sameRow({ ...row, mark: { shape: 'pin', x: 0.2, y: 0.2 } }, { ...row, mark: { shape: 'pin', x: 0.8, y: 0.2 } })).toBe(false);
+  expect(sameRow({ ...row, end: 6 }, { ...row, end: 7 })).toBe(false);
+  // A comment held before there were stretches is still itself.
+  expect(sameRow({ ...row, end: null }, row)).toBe(true);
 });

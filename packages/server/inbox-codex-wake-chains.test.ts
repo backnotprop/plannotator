@@ -54,3 +54,62 @@ test("an agent slow to take its turn holds up no other, and what comes for it me
   expect(went.filter((body) => body.endsWith(" 0"))).toEqual(["first 0", "second 0"]);
   expect(went).toHaveLength(sessions.length + 2);
 }, 20_000);
+
+test("deliveries that fail at random, over restarts: every reply arrives once and in order", async () => {
+  for (const seed of [1, 2, 3, 4]) {
+    let state = seed;
+    const chance = () => (state = (state * 48_271) % 2_147_483_647) / 2_147_483_647;
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-chains-")));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const session = crypto.randomUUID();
+    let clock = Date.now();
+    let failing = true;
+    const went: string[] = [];
+    const start = () => {
+      const store = InboxStore.open(join(root, "data"));
+      const wake = createInboxCodexWake({
+        store,
+        now: () => clock,
+        environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: "/usr/bin:/bin" } }),
+        commandOf: (item) => ({ type: "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "" }),
+        deliver: async (_session, _text, item) => {
+          await Bun.sleep(1);
+          const roll = failing ? chance() : 1;
+          if (roll < 0.4) return { failed: "connection reset" };
+          if (roll < 0.5) return "hold";
+          went.push(store.message(item!)!.body);
+          return "delivered";
+        },
+        launched: () => true,
+        extraClis: [],
+        log: () => {},
+      });
+      cleanup.push(() => wake.stop());
+      return { store, wake };
+    };
+    let run = start();
+    const project = run.store.ensureProject({ name: "ledger", root });
+    const threads = ["a", "b"].map((name) => run.store.startPersonThread({ project_id: project.id, body: `${name}0`, to: { host: "codex", session }, idempotency_key: name, thread_name: name }).message.id);
+    const wanted: Record<string, string[]> = { a: ["a0"], b: ["b0"] };
+    for (let i = 0; i < 25; i++) {
+      const at = chance() < 0.5 ? 0 : 1;
+      const name = "ab"[at]!;
+      const words = `${name}${wanted[name]!.length}`;
+      wanted[name]!.push(words);
+      run.store.sendReply(threads[at]!, { idempotency_key: words, words });
+      await Bun.sleep(chance() * 12);
+      clock += chance() * 60_000;
+      if (chance() < 0.15) {
+        await Bun.sleep(30);
+        run.wake.stop();
+        run = start();
+      }
+    }
+    failing = false;
+    clock += 700_000;
+    await run.wake.sweep();
+    await until("all of them", () => went.length >= 27);
+    await Bun.sleep(50);
+    expect({ seed, a: went.filter((w) => w[0] === "a"), b: went.filter((w) => w[0] === "b") }).toEqual({ seed, a: wanted.a!, b: wanted.b! });
+  }
+}, 60_000);

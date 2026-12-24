@@ -92,16 +92,37 @@
 .ib-chat-context .ib-fsum > .ib-ic:last-child { margin-left: auto; }
 /* Who gets the reply (a chat with more than one agent): its words on the box's edge, its pill 7 px past them. */
 .pn-inbox [data-co-chat] .ib-chat-context [data-recipient] { margin-left: -7px; }
+/* Part of the line, not a block on it (the owner, 2026-12-21, on the filled one with a status mark over its edge): its
+   fill comes with the pointer, the keyboard or its open list. The chat's header carries the agent's status and place. */
+.pn-inbox .ib-chat-context :is(.ib-rto-chip, .ib-apill:not([data-swarm="on"], [data-ask])):not(:hover, :focus-visible, [aria-expanded="true"]) { background: none; }
+@media (hover: none) { .pn-inbox .ib-chat-context :is(.ib-rto-chip, .ib-apill:not([data-swarm="on"], [data-ask])):not(:focus-visible, [aria-expanded="true"]) { background: none; } }
+.ib-chat-context :is(.ib-rto-chip, .ib-apill) :is(.ib-rxm, .ib-place) { display: none; }
 /* What goes with the reply: one short row each over the field. Its heading is still read out, not drawn: an icon column
    would push the rows off the box's edge. */
 .ib-chat-context .ib-ranswers { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+/* The answers stand on the line of who gets them; opened, their list is a row of its own over it, so the line stays put
+   (100% + 16px: its side margins are -8px each, and at 100% the line would fit beside it). */
+.pn-inbox .ib-chat-context > [data-reply-answers] { display: contents; }
+.pn-inbox .ib-chat-context > [data-reply-answers] > :is(.ib-ranswers-line, .ib-ranswers-l) { flex: 1 1 0; min-width: 0; }
+.pn-inbox .ib-chat-context > [data-reply-answers] > .ib-ranswers-line + .ib-ranswers-l { flex: 1 1 calc(100% + 16px); order: -1; }
+.ib-chat-context > [data-reply-answers]:where(:not(:first-child)) > :is(.ib-ranswers-line, .ib-ranswers-l:first-child) { margin-left: 0; }
+.ib-chat-context > [data-reply-answers]:where(:not(:first-child)) > .ib-ranswers-line { justify-content: flex-end; }
+.ib-chat-context > [data-reply-answers]:where(:not(:first-child)) > .ib-ranswers-line > .ib-ic { margin-left: 0; }
+.ib-chat-context > .ib-rto-wrap { max-width: 60%; }
+/* One answer beside a name: short of room, the question gives way whole. */
+.ib-chat-context > [data-reply-answers] > .ib-ranswers-l:first-child { container: co-answer / inline-size; }
+.ib-chat-context > [data-reply-answers] .ib-ranswer-n { display: none; }
+@container co-answer (max-width: 280px) {
+  .pn-inbox .ib-chat-context .ib-ranswer .ib-ranswer-p { display: none; }
+  .pn-inbox .ib-chat-context .ib-ranswer .ib-ranswer-a { max-width: 100%; flex-shrink: 1; }
+}
 .ib-chat-context .ib-ranswers-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* No message headings in the box: each row names its question. Rows from several messages drop the number too, which
    would read Q1 twice. */
 .ib-chat-context .ib-ranswers-g { display: none; }
 .ib-chat-context .ib-ranswers-l:has(> .ib-ranswers-g) .ib-ranswer-n { display: none; }
 .ib-chat-context .ib-ranswers-l[hidden] { display: none; }
-/* A phone's one line for two or more rows: the comments line's look, its arrow at the right end. */
+/* The one line for two or more rows: the comments line's look, its arrow at the right end. */
 .pn-inbox .ib-chat-context .ib-ranswers-line {
   display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); min-height: 44px; margin: 0 -8px; padding: 0 8px;
   border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px);
@@ -109,7 +130,7 @@
 }
 .ib-chat-context .ib-ranswers-line > .ib-ic { margin-left: auto; }
 /* Four rows of 26 px stand whole; past them the half row says the list scrolls. */
-.ib-chat-context .ib-ranswers-l { margin: 0 -8px; max-height: 117px; }
+.ib-chat-context .ib-ranswers-l { margin: 0 -8px; max-height: 117px; overscroll-behavior: contain; }
 .ib-chat-context :is(.ib-ranswer, .ib-ranswers-g) { padding-inline: 8px; }
 .ib-chat-context :is(.ib-ranswer-p, .ib-ranswer-a) { unicode-bidi: plaintext; }
 .ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }

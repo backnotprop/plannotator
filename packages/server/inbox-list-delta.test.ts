@@ -313,8 +313,13 @@ describe("a linked machine's rows in the window's list", () => {
       section: "waiting",
       unread: true,
       unseen: 1,
+      created_at: "2026-11-01T09:00:00.000Z",
       last_at: "2026-11-01T10:00:00.000Z",
       resolved_at: null,
+      // Every field a real row carries: the window's reader fills in one that is missing (listReadable.ts).
+      author: agent("ses_far"),
+      questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null },
+      sent: null,
       project: { id: "prj_01KFAR0000000000000000000A", name: "far-api" },
       ...fields,
     });

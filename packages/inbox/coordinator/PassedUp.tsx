@@ -3,6 +3,7 @@
  * thread's, over that thread's own draft: its answer, note, files and the comments on it are the same here and there.
  * Its Send is the person's reply in the worker's thread with this item and its comments, never the thread's other drafts.
  */
+import type { PrototypePress } from '../prototypes';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
@@ -25,7 +26,7 @@ import { DecisionPrototype, useSittingThread } from '../decisions/sittingThread'
 import { UPLOADING_LINE } from '../sendFailure';
 import { usePassedUpComments } from './usePassedUpComments';
 import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
-import { NOT_SENT, usePassedUpAnswersHere } from './passedUpAnswers';
+import { NOT_SENT, usePassedUpAnswersHere, type PassedUpSent } from './passedUpAnswers';
 import { WorkerLinks } from './workerLinks';
 import { optionSetAddress, optionSetId } from '../optionSets';
 import { viewerOpenedOver } from '../app/decideViewer';
@@ -176,6 +177,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   const answerOf = (x: InboxQuestion) => here.answerOf(idOf(x), x);
   const answered = questions.filter((x) => answerOf(x));
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed' | 'uploading'>('idle');
+  const [whyLeft, setWhyLeft] = useState<string | null>(null);
   const sending = sendState === 'sending' || here.sending;
   const away = questions.every((x) => here.sentAway(idOf(x)));
   const waits = questions.map((x) => here.lineOf(idOf(x))).find(Boolean) ?? null;
@@ -184,8 +186,8 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null, view: FileView | null = null, set: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view, set } }) : undefined;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const sendRef = useRef<HTMLButtonElement | null>(null);
-  const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile: openFile && ((file, focus, set) => openFile(file, focus, set ? 'full' : null, set)) });
-  const [trying, setTrying] = useState<string | null>(null);
+  const comments = usePassedUpComments({ thread, message, q, also: questions.slice(1), card: cardRef, openFile: openFile && ((file, focus, set) => openFile(file, focus, set ? 'full' : null, set)) });
+  const [trying, setTrying] = useState<PrototypePress | null>(null);
   // Words being said into one of its fields: Send waits for them.
   const voice = useOtherFieldVoice();
   const going = away ? 0 : comments.chip.records.length;
@@ -194,11 +196,14 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
     onSent();
     setSendState('sending');
     let state: 'idle' | 'failed' | 'uploading' = 'idle';
-    for (const x of answered.length > 0 ? answered : [q]) {
-      const sent = await here.send(x).catch(() => ({ left: true, uploading: undefined }));
+    let why: string | null = null;
+    for (const x of answered.length > 0 ? answered : questions) {
+      const sent = await here.send(x).catch((): PassedUpSent => ({ left: true }));
+      why ??= sent.line ?? null;
       if (sent.uploading) state = 'uploading';
       else if (sent.left) state = 'failed';
     }
+    setWhyLeft(why);
     setSendState(state);
   };
   // The thread's own parts draw it; what they call is the chat's wiring (passedUpBody.ts).
@@ -211,7 +216,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
     },
     openFile: openFile ? (file, view) => openFile(file, null, view ?? null) : undefined,
     openChoice: openFile ? (messageId, key, image, choice) => (viewerOpenedOver(thread.thread_id), openFile({ id: image.id, name: image.name }, null, 'full', optionSetAddress({ id: optionSetId(messageId, key) }, choice))) : undefined,
-    tryPrototype: (key) => setTrying(key),
+    tryPrototype: (key, question) => setTrying({ messageId: message.id, key, question }),
     openThread: () => onOpen(thread.thread_id),
     comments: comments.body,
   };
@@ -219,7 +224,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   acts.current = passedUpActs(wire);
   const name = agentName(message.author);
   const data = passedUpBodyData({ thread, message, answerOf: (x) => (message.questions ?? []).some((one) => one.key === x.key) ? answerOf(x) : x.answer, readOnly: sending || away, name, comments: sending || away ? null : comments.body, acts, only: alone ? q.key : undefined });
-  const said = sendState === 'uploading' ? UPLOADING_LINE : sendState === 'failed' ? NOT_SENT : null;
+  const said = sendState === 'uploading' ? UPLOADING_LINE : sendState !== 'failed' ? null : whyLeft === null ? NOT_SENT : comments.chip.records.some((record) => record.unsaved) ? whyLeft : null;
   // The thread's foot (components/Thread.tsx): its buttons, its open questions, its draft's line, here for this message.
   const picks = (message.questions ?? []).filter((x) => answerOf(x) && !answerOf(x)!.skipped).length;
   const skipped = (message.questions ?? []).filter((x) => answerOf(x)?.skipped).length;
@@ -272,7 +277,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
         )}
       </div>
       {trying && createPortal(
-        <DecisionPrototype proto={{ messageId: message.id, key: trying }} held={held} answers={answerOf(message.questions!.find((x) => x.key === trying) ?? q)} onPick={(next) => wire.change(trying, next)} onClose={() => setTrying(null)} />,
+        <DecisionPrototype proto={trying} held={held} answers={answerOf(message.questions?.find((x) => x.key === trying.key) ?? q)} onPick={(next) => wire.change(trying.key, next)} onClose={() => setTrying(null)} />,
         cardRef.current?.closest('.pn-inbox') ?? document.body,
       )}
     </div>

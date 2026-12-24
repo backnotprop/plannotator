@@ -4,7 +4,7 @@
  *
  * What this catches: the row missing, not first, not alone above Not seen, or drawn with a count; anything joining the
  * header (the field belongs under it); the field not taking focus, or missing its name; typing that does not narrow on
- * each key, band counts that do not follow, an emptied band left drawn; words that replace the menu's picks instead of
+ * each key, words that replace the menu's picks instead of
  * narrowing what they left; menu counts that ignore the words; nothing matching that draws Clear filters or nothing at
  * all; the × or Escape leaving words, the field, a narrowed list, or focus nowhere; Escape reaching the window's own
  * Escape (closing a thread too); a linked computer's threads left unfiltered; the words lost when the list is drawn
@@ -66,8 +66,10 @@ afterEach(() => {
   host = null;
 });
 
+let made = 0;
 function row(id: string, subject: string, project: string, agent: string, section: InboxListRow['section'], machine?: string): InboxListRow {
-  const at = new Date(NOW.getTime() - 3_600_000).toISOString();
+  // Each row a minute older than the one before it, so the list draws them in the order written here.
+  const at = new Date(NOW.getTime() - 3_600_000 - 60_000 * made++).toISOString();
   return {
     thread_id: id,
     project: { id: `prj_${project}`, name: project },
@@ -265,9 +267,9 @@ const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const funnel = () => $('.ib-lhead [data-list-filter]')!;
 const field = () => document.querySelector<HTMLInputElement>('[data-title-filter-input]');
 const rowIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id'));
-/** Each band drawn with its count: "stopped 2". */
+/** Each folded band drawn with its count: "snoozed 1". */
 const bandCounts = (el: HTMLElement) =>
-  [...el.querySelectorAll('.ib-lbody .ib-group[data-section-id]')].map((g) => `${g.getAttribute('data-section-id')} ${g.querySelector('.ib-band .ib-n')?.textContent ?? ''}`.trim());
+  [...el.querySelectorAll('.ib-lbody .ib-group[data-section-id]')].filter((g) => g.querySelector('.ib-band')).map((g) => `${g.getAttribute('data-section-id')} ${g.querySelector('.ib-band .ib-n')?.textContent ?? ''}`.trim());
 const ALL = ['trash', 'retry', 'invoice', 'search', 'history', 'webhook'];
 
 /** The menu, then its first row: the field opens. */
@@ -311,7 +313,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect(rowIds(el)).toEqual(ALL);
   });
 
-  test("each key narrows the list in place by title; band counts follow and an emptied band goes; a linked computer's rows too", async () => {
+  test("each key narrows the list in place by title; a linked computer's rows too", async () => {
     const el = render();
     await openField();
     const seen: Record<string, (string | null)[]> = {};
@@ -320,11 +322,9 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect(seen.p).toEqual(['trash', 'invoice', 'search', 'history']);
     expect(seen.pa).toEqual(['trash', 'search', 'history']);
     expect(rowIds(el)).toEqual(['trash', 'search', 'history']);
-    expect(bandCounts(el)).toEqual(['stopped 1', 'holding 1', 'new 1']);
     // Two words, any order, case and accents aside: only the linked computer's thread holds both.
     await typeKeys(field()!, 'LAYOUT pàge');
     expect(rowIds(el)).toEqual(['search']);
-    expect(bandCounts(el)).toEqual(['holding 1']);
   });
 
   test("the words narrow what the menu's picks left, never replace them; the menu counts what the words leave", async () => {
@@ -367,7 +367,6 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect(field()).toBeNull();
     expect($('[data-title-filter]')).toBeNull();
     expect(rowIds(el)).toEqual(ALL);
-    expect(bandCounts(el)).toEqual(['stopped 2', 'holding 2', 'new 2']);
     expectFocusOn(funnel(), 'the filter button');
     // Opened again, it is empty.
     await openField();
@@ -392,9 +391,15 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     }
   });
 
+  /** The list's box with a size: a view of 400 px over 2,000. */
+  const tall = (el: HTMLElement) => {
+    const body = el.querySelector<HTMLElement>('.ib-lbody')!;
+    Object.defineProperties(body, { clientHeight: { configurable: true, value: 400 }, scrollHeight: { configurable: true, value: 2_000 } });
+    return body;
+  };
   test('typing starts the matches at the top; closing puts the list back where it was scrolled', async () => {
     const el = render();
-    const body = el.querySelector<HTMLElement>('.ib-lbody')!;
+    const body = tall(el);
     body.scrollTop = 120;
     await openField();
     await typeKeys(field()!, 'page');
@@ -430,7 +435,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     resetTitleFilterForStateOnly();
     el = render({ place: 'inbox' });
     await settle();
-    const body = el.querySelector<HTMLElement>('.ib-lbody')!;
+    const body = tall(el);
     body.scrollTop = 0;
     await click($('[data-title-filter-close]')!);
     expect(body.scrollTop).toBe(120);

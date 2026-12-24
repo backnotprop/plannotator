@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { portalHost } from '../utils/portalHost';
 import type { ImageAttachment } from '../types';
@@ -6,12 +6,13 @@ import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
 import { CommentCardToolsContext } from './CommentCardTools';
 import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
+import { useTypedOpening, type TypedOpening } from '../utils/typedOpening';
 import { useDraggable } from '../hooks/useDraggable';
 import { SparklesIcon } from './SparklesIcon';
-import { Icon } from './inbox-thread/icons';
+import { PlanIcon } from './inbox-thread/planIcons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
-import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteCommentDraftSent, onCommentDraftsReset } from '../utils/commentDraftStore';
+import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteCommentDraftSent, onCommentDraftsReset, type StoredCommentDraft } from '../utils/commentDraftStore';
 import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
 import { useSkillReferenceAutocomplete } from '../hooks/useSkillReferenceAutocomplete';
@@ -82,6 +83,8 @@ interface CommentPopoverProps {
   isGlobal: boolean;
   /** Pre-filled text (for type-to-comment) */
   initialText?: string;
+  /** The letters at `initialText`'s end that were typed, set by `lazyCommentPopover`; a caller leaves it out. */
+  typedOpening?: TypedOpening | null;
   /**
    * Called on submit with comment text and optional images. The third
    * argument carries the mention ids the body still tags, and is passed ONLY
@@ -218,16 +221,18 @@ export function hasCommentDraft(draftKey: string): boolean {
   return draftStore.has(draftKey);
 }
 
+const NO_IMAGES: ImageAttachment[] = [];
+
 /** Mirrors the latest text + images into `draftStore[draftKey]` so they outlive popover unmount. No-op without a key. */
-function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number) {
+function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, saving: boolean) {
   useEffect(() => {
-    if (!draftKey) return;
+    if (!draftKey || !saving) return;
     if (hasUnsavedCommentContent(text, images)) {
       draftStore.set(draftKey, { text, images }, openedAt);
     } else {
       draftStore.delete(draftKey);
     }
-  }, [draftKey, text, images, openedAt]);
+  }, [draftKey, text, images, openedAt, saving]);
 }
 
 interface CommentPopoverPosition {
@@ -444,6 +449,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   contextText,
   isGlobal,
   initialText = '',
+  typedOpening,
   onSubmit,
   onQuickLookGood,
   onDraftChange,
@@ -499,8 +505,20 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const forcedDialog = dialogIsForced && !prefersExpandedComposer;
   const [openedAt, setOpenedAt] = useState(commentDraftEpoch);
   const [initialDraft] = useState(() => (draftKey ? draftStore.get(draftKey) : undefined));
-  const [text, setText] = useState(initialDraft?.text ?? initialText);
+  const ownOpening = useTypedOpening(anchorEl, initialText);
+  const typed = typedOpening === undefined ? ownOpening : typedOpening;
+  const letters = typed?.letters ?? '';
+  // A draft stays whole, and what was typed to open the box goes after it.
+  const [text, setText] = useState(() => (initialDraft?.text ?? initialText.slice(0, initialText.length - letters.length)) + letters);
+  /** Where the letters that opened the box are. */
+  const lettersRef = useRef({ at: text.length - letters.length, letters });
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
+  const keptImages = allowImages ? images : NO_IMAGES;
+  /** What is shown and not saved: a draft is saved when you type in the box. State, so it always belongs to the text drawn with it. */
+  const [unsaved, setUnsaved] = useState<StoredCommentDraft | null>(() => typed?.inFrame && initialDraft ? { text, images: keptImages } : null);
+  const saving = unsaved?.text !== text || unsaved.images !== keptImages;
+  // Once saving, going back to the same words is saved too.
+  if (unsaved && saving) setUnsaved(null);
   const [picturesPending, setPicturesPending] = useState(false);
   const hostDraft = useHostCommentDraft(isGlobal ? draftKey : undefined, text, allowImages ? images : [], (draft) => {
     setText(draft.text);
@@ -535,7 +553,8 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const cardPhone = card && prefersExpandedComposer;
   const cardAim = useRef<number | null | undefined>(undefined);
   if (cardAim.current === undefined) cardAim.current = card ? commentCardAimX() : null;
-  useEffect(() => {
+  // A layout effect, as the popover's position below: the textarea is there (and focused) before the next key.
+  useLayoutEffect(() => {
     if (!card) return;
     const { pane: paneSel, foot: footSel, bounds: boundsSel } = getCommentCardLayout();
     const update = () => {
@@ -590,13 +609,46 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   }, [card, cardDocked, cardExpanded, anchorEl, anchorRect]);
 
 
+  const openedRef = useRef({ draftKey, initialText, allowImages, typed, anchorEl });
   useEffect(() => {
+    const was = openedRef.current;
+    openedRef.current = { draftKey, initialText, allowImages, typed, anchorEl };
+    const same = was.draftKey === draftKey;
+    const typedAgain = !!typed && was.typed?.id !== typed.id;
+    if (same && typed && !typedAgain && was.typed?.letters !== letters) {
+      // More letters of this opening (an HTML page's frame sends them one by one) go before what was typed here since.
+      const { at, letters: before } = lettersRef.current;
+      if (text.slice(at, at + before.length) !== before) return;
+      const next = text.slice(0, at) + letters + text.slice(at + before.length);
+      if (!saving) setUnsaved({ text: next, images: keptImages });
+      lettersRef.current = { at, letters };
+      setText(next);
+      return;
+    }
+    if (same && typedAgain) {
+      const before = typed.inFrame && !saving ? text.slice(0, lettersRef.current.at) : text;
+      const next = before + letters;
+      setUnsaved(typed.inFrame && draftKey && draftStore.has(draftKey) ? { text: next, images: keptImages } : null);
+      lettersRef.current = { at: before.length, letters };
+      setText(next);
+      textareaRef.current?.focus();
+      return;
+    }
+    if (same && was.initialText === initialText && was.allowImages === allowImages) return;
     const nextDraft = draftKey ? draftStore.get(draftKey) : undefined;
-    setText(nextDraft?.text ?? initialText);
+    if (!same || was.initialText !== initialText) {
+      const added = typedAgain ? letters : '';
+      const before = nextDraft?.text ?? initialText.slice(0, initialText.length - added.length);
+      setText(before + added);
+      lettersRef.current = { at: before.length, letters: added };
+      setUnsaved(null);
+      // The box is another comment's now: it takes the focus as it does when it opens.
+      if (typedAgain || (!same && shouldAutoFocus && was.anchorEl !== anchorEl)) textareaRef.current?.focus();
+    }
     setImages(allowImages ? nextDraft?.images ?? [] : []);
-  }, [draftKey, initialText, allowImages]);
+  }, [draftKey, initialText, allowImages, typed?.id]);
 
-  useCommentDraftSync(draftKey, text, allowImages ? images : [], openedAt);
+  useCommentDraftSync(draftKey, text, keptImages, openedAt, saving);
   // `resetCommentDrafts()` (a host's change of person) while this box is open: the last person's words go from the
   // screen, and what is typed next is kept as the new session's.
   const initialTextRef = useRef(initialText);
@@ -619,7 +671,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   // Track anchor position on scroll and observed viewport changes (popover
   // mode only, not after user drag).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (mode !== 'popover' || wasDragged || card) return;
 
     const update = () => {
@@ -668,18 +720,20 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   // Focus the textarea when it mounts (initial open and popover/dialog switches).
   // A ref callback rather than a mount effect: in popover mode the textarea only
-  // renders after `position` is measured, and WebKit fires 0ms timers ahead of
-  // that commit, so an effect keyed on mode alone can run before the textarea
-  // exists and never focus it (e.g. in WKWebView hosts like Glimpse).
+  // renders after `position` is measured. A box opened with words (type-to-comment)
+  // takes the focus at once: a key pressed before it does lands on the page and is
+  // lost. The others wait for the press that opened them to finish.
   const shouldAutoFocus = autoFocus && (!coarsePointer || initialText.length > 0 || isGlobal);
   const focusOnMountRef = useCallback((el: HTMLTextAreaElement | null) => {
     textareaRef.current = el;
     if (!el || !shouldAutoFocus) return;
-    setTimeout(() => {
+    const focus = () => {
       if (!el.isConnected) return;
       el.focus();
       el.selectionStart = el.selectionEnd = el.value.length;
-    }, 0);
+    };
+    if (initialTextRef.current) focus();
+    else setTimeout(focus, 0);
   }, [shouldAutoFocus]);
 
   // A touch-opened composer deliberately does not focus the textarea (and
@@ -704,7 +758,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   const handleClose = useCallback(
     (focusDisposition: 'restore-opener' | 'preserve-pointer-target' = 'restore-opener') => {
-      if (draftKey) {
+      if (draftKey && saving) {
         if (hasUnsavedCommentContent(text, allowImages ? images : [])) {
           draftStore.set(draftKey, { text, images: allowImages ? images : [] }, openedAt);
         } else {
@@ -714,7 +768,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       onClose();
       if (focusDisposition === 'restore-opener') restoreOpeningFocus();
     },
-    [allowImages, draftKey, images, onClose, openedAt, restoreOpeningFocus, text],
+    [allowImages, draftKey, images, onClose, openedAt, restoreOpeningFocus, saving, text],
   );
 
   // Click-outside for popover mode
@@ -1093,7 +1147,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             onClick={scrollToPopover}
             title="Scroll back to your open comment"
           >
-            <Icon name={offscreen === 'above' ? 'chevU' : 'chevD'} size={14} />
+            <PlanIcon name={offscreen === 'above' ? 'chevU' : 'chevD'} size={14} />
             <span>Open comment</span>
           </button>
         )}
@@ -1130,7 +1184,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             title="Close (your words are kept)"
             data-comment-card-close=""
           >
-            <Icon name="chevD" size={16} />
+            <PlanIcon name="chevD" size={16} />
           </button>
           {/* The skill list hangs off the card itself, never off the field: the field scrolls, and would clip it. */}
           {skillAc.menu && (
@@ -1180,10 +1234,10 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             <ul className="pn-cbox-files" aria-label="Attached files">
               {images.filter((image) => image.kind === 'file').map((file) => (
                 <li key={file.path} className="pn-cbox-file" title={file.name}>
-                  <Icon name="doc" size={13} />
+                  <PlanIcon name="doc" size={13} />
                   <span className="pn-cbox-file-name">{file.name}</span>
                   <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setImages((prev) => prev.filter((i) => i.path !== file.path))}>
-                    <Icon name="x" size={12} />
+                    <PlanIcon name="x" size={12} />
                   </button>
                 </li>
               ))}
@@ -1226,13 +1280,13 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
                 title={cardExpanded ? 'Make it small again' : 'Open it to full'}
                 aria-pressed={cardExpanded}
               >
-                <Icon name={cardExpanded ? 'collapse' : 'expand'} size={15} />
+                <PlanIcon name={cardExpanded ? 'collapse' : 'expand'} size={15} />
               </button>
             )}
             <span className="pn-cbox-mid" />
             {hasUnsavedContent && (
               <button type="button" className="pn-cbox-tool pn-cbox-bin" onClick={discard} aria-label="Discard this comment" title="Discard this comment" data-comment-card-discard="">
-                <Icon name="trash" size={15} />
+                <PlanIcon name="trash" size={15} />
               </button>
             )}
             <button type="button" className="pn-cbox-save" onClick={handleSubmit} disabled={!canSubmit} data-comment-card-submit="">
