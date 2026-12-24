@@ -190,3 +190,84 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     });
   }
 }
+
+/** The tab hidden (a phone's app switch) or shown, as the page hears it. */
+const tab = (page: Page, state: 'hidden' | 'visible') =>
+  page.evaluate((now) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => now });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+
+test('a hidden tab the phone ends keeps a half-written comment; one sent or emptied after it was shown again stays gone', async ({ browser }) => {
+  const at = await thread(browser, laptop, { attachments: NAMES });
+  const { page, url } = at;
+  /** The tab ended with no `pagehide`: a new page with what the tab had stored as it was hidden. */
+  const ended = async (name: Name, from: Page): Promise<Page> => {
+    const kept = await from.evaluate(() => Object.entries(sessionStorage));
+    const next = await page.context().newPage();
+    await next.addInitScript((entries) => {
+      if (sessionStorage.getItem('put-back')) return;
+      sessionStorage.setItem('put-back', '1');
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, kept);
+    await next.goto(url(name));
+    await drawn(next, name);
+    return next;
+  };
+  for (const name of NAMES) {
+    const here = await page.context().newPage();
+    await here.goto(url(name));
+    await drawn(here, name);
+    await write(here, name, 'Half a thought about');
+    await tab(here, 'hidden');
+    await expect(box(here, name), `${name}: the box stays`).toHaveValue('Half a thought about');
+    const back = await ended(name, here);
+    await expect(box(back, name), `${name}: after the tab was ended`).toHaveValue('Half a thought about');
+
+    await tab(here, 'visible');
+    if (name === 'SCOPE.md') await box(here, name).fill('');
+    else await box(here, name).press('ControlOrMeta+Enter');
+    if (name === 'shot.png' || name === 'SCOPE.md') await expect(box(here, name)).toHaveValue('');
+    else await expect(box(here, name)).toHaveCount(0);
+    await here.waitForTimeout(500);
+    await tab(here, 'hidden');
+    const gone = await ended(name, here);
+    await gone.waitForTimeout(1_000);
+    if (name === 'shot.png') await expect(box(gone, name)).toHaveValue('');
+    else await expect(box(gone, name), `${name}: gone for good`).toHaveCount(0);
+    for (const one of [here, back, gone]) await one.close();
+  }
+  await page.context().close();
+});
+
+test('a phone: a verdict held back says so above the bar, and nothing in the bar moves', async ({ browser }) => {
+  const shots = process.env.PLANNOTATOR_FILE_COMMENT_SHOTS;
+  for (const [width, size] of [[390, '14'], [320, '14'], [390, '15'], [320, '15']] as const) {
+    const sent = (await claude.send({ project_path: project, subject: 'The checkout', body: 'Please look.', approval: 'shot.png' })) as unknown as Sent;
+    const context = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, hasTouch: true, colorScheme: 'dark', reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    await page.route((to) => to.pathname.endsWith('/annotations'), (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 500, json: { error: 'No.' } }) : route.continue()));
+    await page.goto(`${laptop.url.split('#')[0]}#thread=${sent.thread_id}&file=${sent.attachments[0]!.id}&view=full`);
+    const field = pane(page).getByRole('textbox', { name: /^Comment on / }).first();
+    await field.waitFor({ timeout: 30_000 });
+    await page.evaluate((px) => document.documentElement.style.setProperty('--inbox-text-size', px), size);
+    await field.fill('Move the button first.');
+    await pane(page).locator('[data-image-comment-save]').first().tap();
+    await expect(page.locator('[data-approval-primary]')).toHaveText('Send feedback');
+    await page.waitForTimeout(400);
+    const places = () => page.locator('[data-full-view-bar] button').evaluateAll((all) => all.map((one) => { const r = one.getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round); }));
+    const before = await places();
+    await page.locator('[data-approval-primary]').click();
+    const line = page.locator('[data-approval-error]');
+    await expect(line).toHaveText('The comment was not saved.');
+    await expect(page.locator('[data-approval-primary]')).toBeEnabled();
+    if (shots) await page.screenshot({ path: join(shots, `phone-${width}-${size}-${test.info().project.name}.png`) });
+    const [at, bar] = [(await line.boundingBox())!, (await page.locator('[data-full-view-bar]').boundingBox())!];
+    console.log(`PHONE ${width} ${size} line=${JSON.stringify(at)} bar=${JSON.stringify(bar)}`);
+    expect.soft(await places(), `${width} ${size}: the bar's buttons`).toEqual(before);
+    expect.soft(at.x, `${width} ${size}: the line's left`).toBeGreaterThanOrEqual(0);
+    expect.soft(at.x + at.width, `${width} ${size}: the line's right`).toBeLessThanOrEqual(width);
+    expect.soft(at.y + at.height, `${width} ${size}: above the bar`).toBeLessThanOrEqual(bar.y);
+    await context.close();
+  }
+});
