@@ -153,6 +153,8 @@ interface Far {
   agent: SimAgent;
   /** The thread with steps and a code span (project harbor). */
   harbor: { thread: string; project: string };
+  /** A thread of its own for 1b: the messages it adds would fold the ones test 4 reads. */
+  crane: string;
   /** The guided review (project fern-api). */
   review: { thread: string; message: string };
 }
@@ -177,6 +179,7 @@ async function threadsOn(m: Machine): Promise<Far> {
   const sent = await agent.send({ project_path: harborProject, subject: 'Harbor berth schedule', body: `Bob Tully asked for the tide sync. The schedule is in \`src/berth.ts\`; I am on step 2.` });
   const harborThread = String(sent.thread_id);
   await steps(agent, harborThread, CHECKLIST('doing'));
+  const crane = String((await agent.send({ project_path: harborProject, subject: 'Harbor crane check', body: 'The crane is up.' })).thread_id);
 
   const fern = scratchProject(join(m.root, 'code'), 'fern-api');
   mkdirSync(join(fern, 'src'), { recursive: true });
@@ -201,7 +204,7 @@ async function threadsOn(m: Machine): Promise<Far> {
     ],
   };
   const review = await agent.submitGuide({ project_path: fern, subject: guide.title, guide, patch, body: 'Three files for you.', review: true } as never);
-  return { agent, harbor: { thread: harborThread, project: harborProject }, review: { thread: String(review.thread_id), message: String(review.message_id) } };
+  return { agent, crane, harbor: { thread: harborThread, project: harborProject }, review: { thread: String(review.thread_id), message: String(review.message_id) } };
 }
 
 const stateOf = async (viewer: Machine, other: Machine) => (await read<{ machines: { id: string; state: string }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.state;
@@ -281,7 +284,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await expect
     .poll(async () => {
       const merged = JSON.stringify(await read(studio, '/api/inbox/threads?machines=1'));
-      return merged.includes(far.harbor.thread) && merged.includes(far.review.thread);
+      return merged.includes(far.harbor.thread) && merged.includes(far.crane) && merged.includes(far.review.thread);
     }, { timeout: 20_000 })
     .toBe(true);
   await expect.poll(async () => ((await read<{ machines: { id: string; marks: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((x) => x.id === laptop.id)?.marks ?? []).includes('linked-reads'), { timeout: 20_000 }).toBe(true);
@@ -390,7 +393,7 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     await page.evaluate(() => void document.dispatchEvent(new Event('resume')));
     await page.waitForTimeout(2_000);
   };
-  for (const [thread, on, agent, project, news] of [[ownThread, studio, own, ownProject, 'The gateway limit is now 200.'], [far.harbor.thread, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
+  for (const [thread, on, agent, project, news] of [[ownThread, studio, own, ownProject, 'The gateway limit is now 200.'], [far.crane, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
     writeFileSync(join(project, 'plan.md'), '# The plan for noon\n');
     await agent.send({ project_path: project, reply_to: thread, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::', attachments: ['plan.md'] });
     await openFromList(page, thread, `thread=${thread}`);

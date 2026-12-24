@@ -1,9 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { InboxEvent } from '../../api';
+import type { InboxEvent, OutboxView } from '../../api';
 import { threadOfRecord } from '../../openThreadReads';
 import { threadDrawReady } from '../../threadDrawReady';
 import { changeThread, heldThread, isThreadStale, noteMissed, staleMachineThreads, staleThread, staleThreads } from '../queries/thread';
 import { drawSoon } from './drawGap';
+import { noteWrite } from '../heard';
 import { machineOf } from '../../inboxUrl';
 import { applyRecord, recordMovesFiles, type HeldThread } from './record';
 
@@ -91,6 +92,12 @@ export function staleMachineRecord(client: QueryClient, machine: string, seq: nu
     return;
   }
   staleThread(client, threadId);
+}
+
+/** A held write's state (an `outbox` frame): delivered or not. Its thread's copy waits for its record (data/heard.ts). */
+export function outboxDelivered(client: QueryClient, entry: Pick<OutboxView, 'key' | 'state' | 'machine'> & { thread?: string | null }): boolean {
+  if (noteWrite(entry)) staleMachineThreads(client, entry.machine);
+  return entry.state === 'delivered';
 }
 
 export { staleMachineThreads };

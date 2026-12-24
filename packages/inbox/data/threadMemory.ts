@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { THREAD_HIDDEN_MS } from './client';
+import { probedInboxQueryClient } from './heldProbe';
 import { trimThreads } from './queries/thread';
 
 /** A tab nobody looks at gives up most of its kept threads: after a while, or as the browser freezes it. */
@@ -22,4 +24,11 @@ export function trimThreadsWhileHidden(client: QueryClient, doc: Document = docu
     doc.removeEventListener('visibilitychange', moved);
     doc.removeEventListener('freeze', low);
   };
+}
+
+/** The window's one cache, its kept threads given up while nobody looks. */
+export function useInboxQueryClient(): QueryClient {
+  const [client] = useState(probedInboxQueryClient);
+  useEffect(() => trimThreadsWhileHidden(client), [client]);
+  return client;
 }
