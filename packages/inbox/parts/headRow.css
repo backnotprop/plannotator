@@ -53,7 +53,7 @@
      Its tap reaches down, clear of the name and ⋯. */
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-fl-files { flex: 0 0 100%; min-width: 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-fl-files > .ib-to-sep { display: none; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-hcount { flex-wrap: wrap; max-width: calc(100% + 6px); height: auto; min-height: 22px; margin: -2px 0 3px -6px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-hcount { flex-wrap: wrap; max-width: calc(100% + 6px); height: auto; min-height: 22px; margin: -2px 0 5px -6px; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-hcount::after { inset: -2px -2px -20px; }
   /* A name is cut at its own end with "…", folded or open, and starts beside the mark, written right to left too; the
      label after it gives way first. */
@@ -62,7 +62,7 @@
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline > .ib-fl-nm > .ib-fl-lbl { flex-shrink: 9999; }
   /* The name as its agent's menu: 44 px to a finger, the same way as ⋯; a short one reaches under the label after it. */
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm[data-author-named] { overflow: visible; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-who-btn { margin-block: -14px -2px; padding-block: 14px 2px; background: none; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open .ib-who-btn { margin-block: -16px -2px; padding-block: 16px 2px; background: none; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm:not([data-session-label]) > .ib-who-btn { min-width: 44px; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm[data-session-label] > .ib-who-btn { max-width: calc(100% + 32px); margin-inline-end: -28px; padding-inline-end: 28px; }
 }
