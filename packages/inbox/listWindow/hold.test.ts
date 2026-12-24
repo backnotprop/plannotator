@@ -57,8 +57,13 @@ test('the rows in view stay by the topmost that kept its order over the whole li
   expect(held('efghij')).toBe('e at d');
   expect(held('ab')).toBe('b');
   expect(held('')).toBe(null);
+  // The first in view is cut by the view's top: alone, the next one takes its place; with the one under it, that one's.
+  const cut = (after: string) => rowToHold(before, new Map([...after].map((id, i) => [id, i])), 3, 8, { cut: true });
+  expect(cut('abcefghij')).toEqual({ index: 2, place: 2, above: true });
+  expect(cut('abcfghij')).toEqual({ index: 5, place: 4, above: false });
+  expect(cut('afghij')).toEqual({ index: 5, place: 4, above: false });
   // It comes back (Undo): into view, unless the row the view was left by went elsewhere itself.
-  const back = (after: string) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, 2);
+  const back = (after: string) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, { hung: 2 });
   expect(back('abcdefghij')).toEqual({ index: 2, place: 2, above: true });
   expect(back('cabdefghij')).toEqual({ index: 3, place: 3, above: false });
 });

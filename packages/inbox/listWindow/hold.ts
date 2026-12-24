@@ -58,24 +58,26 @@ export interface Held {
  * The row the rows in view stay by: the topmost that kept its order, at its place. Rows before it that only jumped up the
  * list change nothing. Were some taken out, the next row comes to the first one's place: by the row right above the view
  * when that one stayed, never by one further up, or whatever else left in between would pull unseen rows past the view.
+ * The first in view cut by the view's top (`cut`) and gone with the one under it: that one's place, or the next row would
+ * come up cut too, unseen.
  * `first` and `end`: the rows in view, as places in `before`; `hung`: the row right above it an earlier change left the
  * view by (-1: none). Null: no row kept its order.
  */
-export function rowToHold(before: readonly string[], after: ReadonlyMap<string, number>, first: number, end: number, hung = -1): Held | null {
+export function rowToHold(before: readonly string[], after: ReadonlyMap<string, number>, first: number, end: number, { cut = false, hung = -1 } = {}): Held | null {
   const kept = keptOrder(before, after);
   const at = (index: number, place = index, above = false): Held => ({ index, place, above });
   if (hung >= 0 && kept(hung)) return at(hung, hung, true);
   let next = first;
   while (next < before.length && !kept(next)) next++;
   if (next === first) return at(first);
-  let out = first;
-  if (next < end) {
-    const place = after.get(before[next]!)!;
-    while (out < next && (after.get(before[out]!) ?? Infinity) < place) out++;
-    if (out === next) return at(next);
-  }
+  const place = next < end ? after.get(before[next]!)! : -1;
+  const out: number[] = [];
+  for (let i = first; i < Math.min(next, end); i++) if ((after.get(before[i]!) ?? Infinity) > place) out.push(i);
+  if (!out.length) return at(next);
+  const under = cut && out[0] === first ? out[1] : undefined;
+  if (under !== undefined && next < before.length) return at(next, under);
   if (first > 0 && kept(first - 1)) return at(first - 1, first - 1, true);
-  if (next < before.length) return at(next, out);
+  if (next < before.length) return at(next, out[0]);
   let last = first - 1;
   while (last >= 0 && !kept(last)) last--;
   return last < 0 ? null : at(last);

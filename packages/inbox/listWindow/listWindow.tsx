@@ -300,7 +300,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const ids = before.flatMap((group) => group.ids);
     const first = ids.indexOf(rows[0]!.id);
     const after = new Map(placed.flatMap((group) => group.ids).map((id, i) => [id, i]));
-    const held = rowToHold(ids, after, first, first + rows.length, hangs === null ? -1 : ids.indexOf(hangs));
+    const held = rowToHold(ids, after, first, first + rows.length, { cut: rows[0]!.y < 0, hung: hangs === null ? -1 : ids.indexOf(hangs) });
     hangs = held?.above ? ids[held.index]! : null;
     return held ? { id: ids[held.index]!, place: ids[held.place]! } : undefined;
   };
