@@ -80,6 +80,28 @@ export function t3TurnsOf(dbPath: string, threads: readonly string[]): Map<strin
   }
 }
 
+/** Whether T3 runs `session` (the agent's own id) as the agent of this T3 thread, not as a subagent in it. */
+export function t3ThreadRuns(t3Home: string, thread: string, session: string): boolean {
+  try {
+    const db = new Database(join(t3Home, "userdata", "statev2.sqlite"), { readonly: true });
+    try {
+      db.run("PRAGMA busy_timeout = 50");
+      return (
+        db
+          .query(
+            `SELECT 1 FROM orchestration_v2_projection_provider_threads
+             WHERE thread_id = ? AND owner_node_id IS NULL AND lower(json_extract(payload_json, '$.nativeThreadRef.nativeId')) = lower(?)`,
+          )
+          .get(thread, session) !== null
+      );
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 export interface T3Turns {
   /** Whether a turn runs in this T3 thread now; null when T3 here does not say (see above). */
   busyOf(thread: string): boolean | null;

@@ -168,7 +168,7 @@ export function createInboxVibeWake(options: {
   };
 
   /** Claim these for one turn, oldest first, as far as none was taken back; their words, and their delivery ids in `went`. */
-  const take = (group: readonly InboxReplyCommand[], items: ReadonlyMap<InboxReplyCommand, InboxMessage>, session: string, went: string[]): { text: string; item: string; items: string[] } | null => {
+  const take = (group: readonly InboxReplyCommand[], items: ReadonlyMap<InboxReplyCommand, InboxMessage>, session: string, went: string[]): ReturnType<LaunchTurnText> => {
     const taken: InboxReplyCommand[] = [];
     for (const command of group) {
       const item = items.get(command)!;
@@ -176,7 +176,7 @@ export function createInboxVibeWake(options: {
       went.push(store.deliveryIdOf(item, session));
       taken.push(command);
     }
-    return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went.at(-1)!, items: [...went] } : null;
+    return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went.at(-1)!, items: [...went], without: (had) => codexWakeTogetherText(taken.filter((_, i) => !had.includes(went[i]!))) } : null;
   };
 
   /** These went in as one turn, or into the one that ran (`intoTurn`). */

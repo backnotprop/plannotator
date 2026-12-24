@@ -1,6 +1,6 @@
 import type { LightboxPictures } from '../../choicePictures';
 /** What one message's body draws from: its message, its answers and cards, its comments, and the host's handlers. */
-import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
+import type { PrototypeQuestion } from '../../prototypes';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import type { InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -25,7 +25,7 @@ export interface MessageBodyProps {
   /** A host's own way to open a question's things to look at (Decision mode's viewer); absent: the thread's. */
   looksHost?: QuestionLooksHostValue;
   /** A question with a prototype (an option's, or one for all) was asked to open it (its key). Absent: no "Try prototype" tab. */
-  onTryPrototype?: (key: string) => void;
+  onTryPrototype?: (key: string, question: PrototypeQuestion) => void;
   /**
    * Context notes (Code review on; approval "inbox-context-notes"): an agent's `:::note path#L…` block shows as a
    * chip naming its file and lines, with its words; `onOpen` opens the review at them. Absent: the text as it is.
@@ -71,7 +71,7 @@ export interface MessageBodyProps {
    * question's pictures itself (decision mode: inside its modal dialog). Absent: the body draws it over the page
    * (choicePictures.tsx). With `onImage` (the tour's own viewer) neither: it opens like any image of the body.
    */
-  onOpenOptionSet?: (key: string, choice: number, card?: QuestionPictureSet) => void;
+  onOpenOptionSet?: (key: string, choice: number) => void;
   /**
    * A picture choice's Open in viewer (a phone: its zoom): its captured file in the thread's file viewer over that
    * question's choices, on that choice (`choice`, its place: a picture two choices share opens as the one zoomed).
@@ -85,6 +85,8 @@ export interface MessageBodyProps {
   onOpenUncapturedImage?: (src: string, alt: string) => void;
   /** A host whose own lightbox shows the body's pictures (decision mode's, inside its modal dialog). Absent: the body's. */
   onOpenPictures?: (set: LightboxPictures) => void;
+  /** The body's pictures take comments in the lightbox (an agent's message that can still be answered). */
+  pictureComments?: boolean;
   readOnly: boolean;
   /** The thread's questions moved to another thread (its root's `moved_to`): a card the archive closed reads "Closed". */
   movedThread?: boolean;

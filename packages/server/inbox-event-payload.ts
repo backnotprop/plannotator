@@ -1,9 +1,22 @@
 import { displayInboxSubject, type InboxLine, type InboxMessage } from "@plannotator/core/inbox-types";
 import { isStoredMessageLine, type InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
+import { withoutInboxStoreOnlyFields } from "@plannotator/shared/inbox/supersede-skips";
 
-// A message line as served: its subject as shown (one line, no leaked tool-call text), never as stored.
-const shownSubject = (record: InboxMessage): InboxMessage =>
-  record.subject ? { ...record, subject: displayInboxSubject(record.subject) } : record;
+// A message line as served: its subject as shown (one line, no leaked tool-call text), never as stored, and none of
+// the store's own fields: a window holds this record in place of a read, which leaves them out.
+const served = (record: InboxMessage): InboxMessage => {
+  const sent = withoutInboxStoreOnlyFields(record);
+  return sent.subject ? { ...sent, subject: displayInboxSubject(sent.subject) } : sent;
+};
+
+/**
+ * The messages of the thread whose file waits for the person's approval, on every message record: one record can end or
+ * bring back another message's wait. Left out while none waits.
+ */
+const approvalWaits = (store: InboxStore, threadId: string): { approval_waits?: string[] } => {
+  const ids = store.approvalWaitIds(threadId);
+  return ids.length > 0 ? { approval_waits: ids } : {};
+};
 
 /** A store line as the event stream and the phone get it (`event: record`). */
 export function inboxEventPayload(store: InboxStore, line: InboxLine) {
@@ -18,7 +31,7 @@ export function inboxEventPayload(store: InboxStore, line: InboxLine) {
       // Its alert waits (do-it.ts): the thread is read again, and nothing rings until the line that lets it go.
       if (line.record.alert_held_until) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: line.record.thread_id };
       // `first` (additive): this line is the message's first, not a later rewrite (a look, a resolve, an Unarchive).
-      return { seq: line.seq, kind: line.kind, id: line.id, first: store.alertsOn(line), message: shownSubject(line.record) };
+      return { seq: line.seq, kind: line.kind, id: line.id, first: store.alertsOn(line), message: served(line.record), ...approvalWaits(store, line.record.thread_id) };
     }
     case "question":
       if (store.alertHeld(line.record.message_id)) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: store.threadOfMessage(line.record.message_id)! };
@@ -60,7 +73,8 @@ export function inboxEventPayloadParts(store: InboxStore, line: InboxLine | Inbo
   if (!isStoredMessageLine(line)) return [JSON.stringify(inboxEventPayload(store, line))];
   const ghostOf = store.ghostParentOf(line.thread);
   if (ghostOf) return [JSON.stringify({ seq: line.seq, kind: "swarm", id: line.id, thread_id: ghostOf })];
-  return [`{"seq":${line.seq},"kind":"message","id":${JSON.stringify(line.id)},"first":${line.first},"message":`, line.json, "}"];
+  const waits = approvalWaits(store, line.thread);
+  return [`{"seq":${line.seq},"kind":"message","id":${JSON.stringify(line.id)},"first":${line.first},"message":`, line.json, waits.approval_waits ? `,"approval_waits":${JSON.stringify(waits.approval_waits)}}` : "}"];
 }
 
 const encoder = new TextEncoder();

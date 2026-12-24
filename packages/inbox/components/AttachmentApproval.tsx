@@ -12,7 +12,7 @@
  * `approvalParts` is how AttachmentPane mounts it: one control per file (`key`), so a verdict, an error or a note
  * never carries over to the next file stepped to.
  */
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView } from '@plannotator/core/inbox-wire-models';
 import { inboxAttachmentVerdictWords } from '@plannotator/core/inbox-review';
@@ -21,11 +21,13 @@ import { buildDecisionSpec, type DecisionActionId } from '@plannotator/ui/utils/
 import { inboxApi, InboxApiError, type AttachmentView } from '../api';
 import { attachmentFeedback } from '../attachments';
 import { commentPictureUploads } from '../commentPictureFiles';
-import { threadFilesStale } from '../data/queries/files';
+import { shownThreadFiles, threadFilesStale } from '../data/queries/files';
+import { notSavedWords, removeUnsaved, saveFirst, withUnsaved, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
-import { outboxLine } from '../machines';
+import { outboxLine, outboxPending } from '../machines';
 import { clearReviewNotes, readReviewNotes, saveReviewNotes, VerdictKeys, verdictOf } from '../reviewVerdict';
+import { useWindowOutbox } from '../windowOutbox';
 
 /** The digest of the bytes the pane drew: a text file's view names its own; any other kind, the version shown. */
 export function approvalDigest(attachment: InboxAttachmentState, version: 'current' | 'sent', view: Pick<AttachmentView, 'content_sha256' | 'attachment'> | null): string | null {
@@ -34,7 +36,7 @@ export function approvalDigest(attachment: InboxAttachmentState, version: 'curre
 }
 
 /** The person's comments on this file that wait for a Send: they ride the verdict. */
-export function approvalComments(records: readonly InboxAnnotationRecord[], attachment: Pick<InboxAttachmentState, 'id'>): InboxAnnotationRecord[] {
+export function approvalComments<R extends InboxAnnotationRecord>(records: readonly R[], attachment: Pick<InboxAttachmentState, 'id'>): R[] {
   return records.filter((record) => record.attachment_id === attachment.id && !record.guide && !record.message && !record.live);
 }
 
@@ -52,13 +54,15 @@ export function approvalErrorLine(cause: unknown): string {
   return cause.field === 'attachment_verdict' ? NOT_SENT : cause.message;
 }
 
+const machineFacts = (messageId: string) => linkedMachineFacts(machineOf(messageId) ?? '') as Pick<MachineView, 'name' | 'state'> | null;
+
 const NOTES = (id: string) => `approval:${id}`;
 
 interface ApprovalProps {
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
   view: AttachmentView | null;
-  records: readonly InboxAnnotationRecord[];
+  records: readonly ShownComment[];
   projectRoot: string;
   readOnly: boolean;
   /** Full screen's bar: the primary only. */
@@ -90,15 +94,35 @@ export function AttachmentApproval({ attachment, version, view, records, project
   const digest = approvalDigest(attachment, version, view);
   const waiting = attachment.approval === 'waiting' && went === null && held === null;
 
+  const outbox = useWindowOutbox();
+  // Refused there, or never sent: said here, and the control is back.
+  useEffect(() => {
+    const now = held && outbox?.get(held.key);
+    const line = now && !outboxPending(now) ? outboxLine(now, machineFacts(attachment.message_id)) : null;
+    if (line?.tone !== 'failed') return;
+    setHeld(null);
+    setError(line.text);
+  }, [held, outbox, attachment.message_id]);
+
   const send = useCallback(
     async (id: DecisionActionId, note?: string) => {
       if (sending || !digest) return;
       const plan = verdictOf(id, comments.length > 0);
-      const carried = plan.withComments && !plan.discard ? comments : [];
+      let carried: readonly InboxAnnotationRecord[] = plan.withComments && !plan.discard ? comments : [];
       setSending(true);
       setError(null);
+      setHeld(null);
       try {
-        if (plan.discard) for (const record of comments) await inboxApi.removeAnnotation(record.id);
+        if (plan.discard) {
+          for (const record of comments) if ((await (removeUnsaved(record.id) ?? inboxApi.removeAnnotation(record.id))) === false) throw new Error('The comment was not removed.');
+        } else if (carried.length > 0 && comments.some((record) => record.unsaved)) {
+          const thread = comments[0]!.thread_id;
+          const ofFile = (all: readonly ShownComment[]) => approvalComments(all, attachment);
+          const blocked = await saveFirst(thread, ofFile);
+          if (blocked) return setError(notSavedWords(blocked));
+          // One held for the linked computer is named too: the outbox sends it first, and the verdict only if it lands.
+          carried = ofFile(withUnsaved(thread, shownThreadFiles(thread)?.annotations ?? comments));
+        }
         const words = [inboxAttachmentVerdictWords(plan.verdict, attachment.name, carried.length), note?.trim() ?? ''].filter((part) => part !== '').join('\n\n');
         const texts = new Map(view ? [[`${attachment.id}\0${view.version}`, view.text] as const] : []);
         const feedback = carried.length > 0 ? attachmentFeedback(carried, [attachment], texts, projectRoot) : '';
@@ -191,8 +215,7 @@ export function AttachmentApproval({ attachment, version, view, records, project
 
 /** A verdict held for the linked computer that owns the thread: the thread's own held line ("Sending to Studio…"). */
 function HeldVerdict({ held, messageId }: { held: OutboxView; messageId: string }) {
-  const machine = linkedMachineFacts(machineOf(messageId) ?? '');
-  const line = outboxLine(held, machine as Pick<MachineView, 'name' | 'state'> | null);
+  const line = outboxLine(held, machineFacts(messageId));
   if (!line) return null;
   return (
     <span className="ib-apv-held" role="status" data-approval-held="">

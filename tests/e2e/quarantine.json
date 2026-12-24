@@ -105,27 +105,6 @@
       ]
     },
     {
-      "spec": "inbox-list-view.spec.ts",
-      "title": "grouped: the same hover Mark read keeps the row in its group, not bold, and brings no news in",
-      "why": "After the hover Mark read is clicked, the row in New stays bold (line 333, `expect(row).not.toHaveClass(/\\bib-u\\b/)`: still \"ib-row ib-u\" after 15 s). Failed on three unrelated PRs (#2824 reply box, #2690 Reviews links, #2822 close keeps the draft) and passed on #2721's run of the same main.",
-      "firstSeen": "2026-11-07",
-      "evidence": [
-        42350363799,
-        42350656727,
-        42357501348
-      ],
-      "dependents": [
-        {
-          "title": "grouped: with a read waiting in place, a snooze made elsewhere moves only its own row (review P1)",
-          "why": "It needs the Grouped view, which the left-out test chooses; the test before it leaves List on."
-        },
-        {
-          "title": "grouped: an Archive takes the row away at once; after the list settles too, its Undo brings the row back (review N1)",
-          "why": "It needs the Grouped view too, and follows the snooze test."
-        }
-      ]
-    },
-    {
       "spec": "inbox-reuse-attachments.spec.ts",
       "title": "the draft already holds those bytes under another name: one tile, and the button knows it",
       "why": "Chromium, CI only: after the tile's ⋯ menu shows \"added\" and is closed with Escape, the open thread is closed too, so the reply's tile is gone (line 889, `expect(replyTiles(page)).toHaveCount(1)`: 0 for 15 s; the screenshot shows the list, focus on the thread's row, where Escape's close leaves it). Suspected: that Escape reaches the window's thread-close instead of only the menu. Never reproduced off CI: 133 of 133 passes on boat (repeats, a slowed browser, the whole file, CI shard 1's file order); forcing a reopen of the menu while it closes, or the More tooltip over it, did not close the thread either.",

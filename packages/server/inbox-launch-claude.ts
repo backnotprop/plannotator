@@ -55,7 +55,7 @@ import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice"
 import { claudeSettingsFilePath, claudeSettingsSignIn, mergeClaudeLaunchSettings, readClaudeSettingsFile, type ClaudeSettingsFileRead } from "./inbox-launch-claude-settings-file";
 import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks, launchWaitingHooks } from "./inbox-launch-claude-permission";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
-import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
+import { CLAUDE_SKIP_PERMISSIONS_ENV, LAUNCH_DATA_DIR_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
 import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSessions, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
@@ -337,7 +337,7 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
  * Claude Code's own words for a limit of the person's plan (code.claude.com/docs/en/errors.md). Its `rate_limit` alone
  * does not say so: a server slowdown has it too, and a spend limit or fast mode's has no reset to use.
  */
-const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
+export const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
 
 /**
  * How the last turn in a transcript's end ended: the error Claude Code wrote down for it, or null (it ended well,
@@ -762,13 +762,13 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const model = ctx.config().model;
     const ours = {
       ...(model ? { model } : {}),
-      env: launchSettingsEnv(login, {
+      env: { ...launchSettingsEnv(login, {
         launchId: launch.id,
         key: randomBytes(32).toString("hex"),
         dataDir: isDefaultDataDir ? null : ctx.dataDir,
         fullPermissions,
         bypassAvailable: launch.bypass_available === true,
-      }),
+      }), [LAUNCH_DATA_DIR_ENV]: resolve(ctx.dataDir) },
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
       permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}), ...(launch.also_folders?.length ? { additionalDirectories: launch.also_folders } : {}) },
@@ -802,6 +802,17 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       writeFileSync(path, `${JSON.stringify({ ...settings, permissions: { ...settings.permissions, additionalDirectories } }, null, 2)}\n`, { mode: 0o600 });
     } catch (error) {
       ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const nameDataDir = (launch: InboxLaunchRecord): void => {
+    const path = join(ctx.launchDir(launch.id), "settings.json");
+    try {
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
+      if (!settings.env?.PLANNOTATOR_LAUNCH || settings.env[LAUNCH_DATA_DIR_ENV] === resolve(ctx.dataDir)) return;
+      writeFileSync(path, `${JSON.stringify({ ...settings, env: { ...settings.env, [LAUNCH_DATA_DIR_ENV]: resolve(ctx.dataDir) } }, null, 2)}\n`, { mode: 0o600 });
+    } catch (error) {
+      ctx.log(`Inbox launch ${launch.id}: its data dir was not named: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -1005,7 +1016,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         ...(launch.bypass_available === true ? ["--allow-dangerously-skip-permissions"] : []),
         ...(mode ? ["--permission-mode", mode] : []),
       ];
-      const command = `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
+      const command = ctx.platform === "win32" ? powerShellInFolder(launch.folder, `claude ${args.map((arg) => powerShellQuote(arg.replace(/"/g, "'"))).join(" ")}`) : `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },
@@ -1067,6 +1078,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
       refreshAlsoFolders(launch);
+      nameDataDir(launch);
       const login = await ctx.loginEnv();
       recordSkipRmPrompts(launch, login);
       const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));

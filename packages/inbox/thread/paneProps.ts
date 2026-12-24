@@ -72,11 +72,11 @@ export interface ThreadPaneProps {
   onMarkRead?: (read: boolean) => void;
   onMarkUnread?: () => void;
   onAck?: (messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => void;
-  onAction?: (messageId: string, key: string, mark: ActionMark | null) => Promise<InboxQuestion[] | null>;
+  onAction?: (messageId: string, key: string, mark: ActionMark | null, threadId: string) => Promise<InboxQuestion[] | null>;
   onArchive?: (archived: boolean) => void;
   pinned?: boolean;
   onPin?: (pinned: boolean) => void | Promise<unknown>;
-  priority?: { on: boolean; onToggle: () => void };
+  priority?: { on: boolean; label: string; onToggle: () => void };
   onSnooze?: (until: string) => void;
   snoozeBlocked?: { name: string; onPress: () => void };
   onUnsnooze?: () => void;
@@ -120,9 +120,9 @@ export interface ThreadPaneProps {
   tagSeam?: ((options: TagOption[]) => TagOption[]) | null;
   /**
    * New message… on a message's author name (parts/AuthorNameMenu.tsx): New message with that agent in To, as the
-   * sidebar agent row's menu opens it. `linked`: To lists linked machines' agents. Null: not offered.
+   * sidebar agent row's menu opens it. Null: not offered.
    */
-  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void; linked: boolean } | null;
+  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void } | null;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;

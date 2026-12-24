@@ -13,10 +13,12 @@ import { ThreadPane } from '../components/Thread';
 import { putThread, readThread, useHeldThread } from '../data/queries/thread';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
+import { withReviewTies } from '../thread/reviewTies';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
 import { reasonOf } from './rowReason';
 import { StatusOnTop } from './statusOnTop';
+import { because, noteDeliveriesReads } from '../readCauses';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
@@ -135,6 +137,7 @@ export function useWorkerLook(host: Pick<ThreadSlotHost, 'trackLook' | 'refreshL
     send: (key, seq) => inboxApi.seen(key, seq, openingSeq.current === seq),
     landed: (_, seq) => {
       setThrough((old) => Math.max(seq, old ?? 0));
+      because('look');
       return host.refreshList(false);
     },
   }), [host.trackLook, host.refreshList]);
@@ -187,6 +190,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   useEffect(() => {
     if (!visible) return;
     return host.stepsBus.subscribe((change) => {
+      if (change === 'presence' && launched) noteDeliveriesReads('launched');
       if (change === '*' || (change === 'presence' && launched)) retry();
     });
   }, [visible, launched, host.stepsBus, retry]);
@@ -197,7 +201,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   return (
     <StatusOnTop.Provider value={null}>
       <DiagramThreadScope scope={scope} thread={thread} showToast={host.showToast} afterWrite={host.afterWrite}>
-        <ThreadPane coordinatorWorker thread={thread} row={line.row} sent={line.row.sent ?? null} notice={notice}
+        <ThreadPane coordinatorWorker thread={withReviewTies(thread, host.settings?.code_review?.on)} row={line.row} sent={line.row.sent ?? null} notice={notice}
           phone={phone} covered={!visible} parked={!visible} onPaneFocus={onFocus} backLabel="Threads" onClose={close}
           threadSteps={steps === null ? null : { on: steps, subscribe: host.stepsBus.subscribe }}
           agentContext={host.threadAgentContext} run={held.run} attachCommand={held.attach_command ?? null} onRunChanged={retry}
@@ -206,6 +210,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           onSentRead={async (model) => {
             if (model.thread.thread_id !== id) return false;
             putThread(client, id, model);
+            because('own-act');
             void host.refreshList(false);
             return true;
           }}

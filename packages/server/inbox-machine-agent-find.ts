@@ -33,6 +33,7 @@ export const AGENT_THREADS_ROUTE = "agent-threads";
 export const AGENT_SEARCH_MARK = "agent-search";
 /** The mark of a machine that keeps agents' Priority items and lists them (`agent-threads?priority=1`). */
 export const PRIORITY_ITEMS_MARK: InboxLinkedMark = "priority-items";
+export const RANKING_MARK: InboxLinkedMark = "ranking";
 
 /** The most a far list or search answer may be. */
 const FAR_FIND_MAX_BYTES = 4 * 1024 * 1024;
@@ -95,6 +96,7 @@ export interface FarMachine {
 export interface FarNotAsked {
   kind: "older" | "away" | "preparing" | "refused";
   name: string;
+  machine?: string;
   words?: string;
 }
 
@@ -236,6 +238,8 @@ function threadsAnswerOf(value: unknown): FarThreadsAnswer | null {
   return { total: Math.max(count(answer.total), threads.length), threads };
 }
 
+const PRIORITY_QUERY = "?priority=1&limit=1&all=1";
+
 function rankedAnswerOf(value: unknown): InboxRankedThread[] | null {
   const rows = (value as { priority?: unknown } | null)?.priority;
   return Array.isArray(rows) ? rows.flatMap((row) => readRankedThread(row) ?? []) : null;
@@ -304,12 +308,12 @@ export function createMachineAgentFind(deps: MachineAgentFindDeps) {
   };
 
   const everyMachine = async <T>(route: string, query: string, read: (value: unknown) => T | null, by: number, mark?: string): Promise<FarFound<T>> => {
-    const outcomes = await Promise.all(linked().map((peer) => ask(peer, route, query, read, by, mark)));
+    const outcomes = await Promise.all(linked().map(async (peer) => ({ asked: peer.id, ...(await ask(peer, route, query, read, by, mark)) })));
     const answers: FarFound<T>["answers"] = [];
     const notAsked: FarNotAsked[] = [];
     for (const o of outcomes) {
       if (o.kind === "found") answers.push({ machine: { id: o.peer.id, name: nameOf(o.peer) }, answer: o.answer });
-      else notAsked.push(o);
+      else notAsked.push({ kind: o.kind, name: o.name, machine: o.asked, ...(o.words ? { words: o.words } : {}) });
     }
     return { answers, notAsked };
   };
@@ -330,14 +334,22 @@ export function createMachineAgentFind(deps: MachineAgentFindDeps) {
   };
 
   /** The Priority ranking of every linked machine's threads. */
-  const priority = (by = Date.now() + waitMs): Promise<FarFound<InboxRankedThread[]>> => everyMachine(AGENT_THREADS_ROUTE, "?priority=1&limit=1&all=1", rankedAnswerOf, by, PRIORITY_ITEMS_MARK);
+  const priority = (by = Date.now() + waitMs): Promise<FarFound<InboxRankedThread[]>> => everyMachine(AGENT_THREADS_ROUTE, PRIORITY_QUERY, rankedAnswerOf, by, PRIORITY_ITEMS_MARK);
+
+  /** One thread's place in a machine's ranking (null: none), or null when it could not be read: a snoozed thread's item is in no list. */
+  const rankedOn = async (machine: string, threadId: string, by = Date.now() + waitMs): Promise<{ item: InboxRankedThread | null } | null> => {
+    const peer = linked().find((p) => p.id === machine);
+    if (!peer || peer.list?.rows.some((row) => row.thread_id === threadId && row.snoozed)) return null;
+    const read = await ask(peer, AGENT_THREADS_ROUTE, PRIORITY_QUERY, rankedAnswerOf, by, PRIORITY_ITEMS_MARK);
+    return read.kind === "found" ? { item: read.answer.find((row) => row.thread_id === threadId) ?? null } : null;
+  };
 
   /** Whether any machine is linked (no machine: the tools answer exactly as before). */
   const any = (): boolean => linked().length > 0;
   /** Whether any linked machine can be asked now (online and taking the mark): else no scope is worth building. */
   const askable = (): boolean => linked().some((peer) => blocked(peer) === null);
 
-  return { search, threads, priority, any, askable, waitMs };
+  return { search, threads, priority, rankedOn, any, askable, waitMs };
 }
 
 export type MachineAgentFind = ReturnType<typeof createMachineAgentFind>;

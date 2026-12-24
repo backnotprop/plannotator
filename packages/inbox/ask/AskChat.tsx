@@ -350,7 +350,7 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
             notices={
               problem || model?.damaged ? (
                 <p role="alert" className="ib-ask-problem">
-                  {problem ?? "This chat's file is damaged and can't be shown. Your next question moves it aside and tells you where."}
+                  {problem ?? "This chat's file is damaged and can't be shown. Your next question moves it aside."}
                 </p>
               ) : undefined
             }

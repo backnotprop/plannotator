@@ -2,7 +2,7 @@
  * Filter by typing (listTitleFilter.ts holds the rule, listTitleFilterStore.ts the state): a thin field under the
  * list's header that narrows the list by title as the person types.
  *
- * - The filter menu's first row opens it (ListFilter.tsx); nothing in the header changes and no key opens it.
+ * - The filter menu's first row opens it, or ⌘F / Ctrl+F in the list (ListFilter.tsx); nothing in the header changes.
  * - The menu's row flies to its place and becomes it while the list makes room (200 ms; titleFilterMotion.ts; none
  *   with reduced motion), from the menu or a phone's sheet, pushing the list down by its own height only, and it takes
  *   focus. Placeholder and name "Filter by title"; an × at its end. Closing, it folds away (180 ms) with its words in it.
@@ -29,8 +29,8 @@ import { TITLE_FILTER_NONE, TITLE_FILTER_PLACEHOLDER, filterRowsByTitle, filterS
 import { closeTitleFilter, freshTitleFilter, setTitleFilterText, settleTitleFilter, useTitleFilter } from '../listTitleFilterStore';
 import { foldField, reducedMotion, travelToField } from './titleFilterMotion';
 import { LEAVE_MS, RETURN_MS, playListChange, shootList } from './titleFilterRows';
+import { listWindowOf } from '../listWindow/listWindow';
 import { matchCount, useSaidAfterPause } from './saidAfterPause';
-import { scrollListTo } from './phoneRowMount';
 
 /** The ×'s name. */
 const CLOSE_WORDS = 'Close filter';
@@ -66,7 +66,7 @@ export function useTitleFilterList(sections: readonly InboxListSection[], archiv
       <b>{TITLE_FILTER_NONE}</b>
     </div>
   ) : null;
-  // `query`: the words narrowing the rows ('' none), for a phone's list to keep its place (phoneRowMount.tsx).
+  // `query`: the words narrowing the rows ('' none): other words start the list at its top.
   return { sections: shown, archived: archivedShown, field, empty, query: typed ? query : '' };
 }
 
@@ -96,8 +96,8 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
     // A copy folds away with the words in it; the field itself goes now, and the whole list with it comes back.
     if (box.current) foldField(box.current, text);
     const scroll = flushSync(() => closeTitleFilter(place));
-    // Drawn whole now: its scroll goes back (this list's own, if it opened here) before the next paint.
-    if (list && scroll !== null) scrollListTo(list, scroll);
+    // Its scroll goes back (this list's own, if it opened here) before the next paint.
+    if (scroll !== null) listWindowOf(list)?.goTo(scroll);
     playListChange(shot, RETURN_MS);
   };
   return (
@@ -113,8 +113,6 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
               const list = column()?.querySelector<HTMLElement>('.ib-lbody');
               const shot = shootList(list);
               flushSync(() => setTitleFilterText(event.currentTarget.value));
-              // The matches start at the list's top.
-              if (list) scrollListTo(list, 0);
               playListChange(shot, LEAVE_MS);
             }}
             onKeyDown={(event) => {

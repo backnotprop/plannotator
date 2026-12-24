@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import type { Block } from '../types';
 import { parseMarkdownToBlocks, groupBlocks, computeListIndices } from '../utils/parser';
-import { setMarkdownSource } from '../utils/selectionMarkdown';
 import { BlockRenderer } from './BlockRenderer';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
 import { ImageResolverContext, PreserveResolvedVideosContext, ResolvedResponsiveImagesContext, type ImageResolver } from './ImageResolverContext';
@@ -86,7 +85,7 @@ export const RenderedMarkdown: React.FC<RenderedMarkdownProps> = ({
   };
 
   let body = (
-    <div className={className} ref={(el) => setMarkdownSource(el, markdown)}>
+    <div className={className}>
       {groups.map((group) =>
         group.type === 'list-group' ? (
           (() => {

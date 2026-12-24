@@ -7,6 +7,8 @@
  *
  * Focus the traversal did not replace stays (focusKept).
  */
+import type { FocusTarget } from './focusLanding';
+
 export interface BackFocusRoute {
   page: string;
   thread: string | null;
@@ -19,24 +21,24 @@ export interface BackFocusRoute {
 /** Reviews' list under a PR pane just closed (by Escape, which is Back, or by the browser's Back). */
 const reviewsPaneClosed = (to: BackFocusRoute, from: BackFocusRoute): boolean => to.page === 'reviews' && !to.stack && from.page === 'reviews' && !!from.stack && !from.layer;
 
-const row =(thread: string) => `.ib-main .ib-lbody [data-thread-id="${CSS.escape(thread)}"]`;
+const row = (thread: string) => `.ib-main .ib-lbody [data-thread-id="${CSS.escape(thread)}"]`;
 
-/** The selectors to try, in order, after a traversal from `from` to `to`. */
-export function backFocusTargets(to: BackFocusRoute, from: BackFocusRoute): string[] {
+/** The places to try, in order, after a traversal from `from` to `to`. */
+export function backFocusTargets(to: BackFocusRoute, from: BackFocusRoute): FocusTarget[] {
   if (to.page === 'board') return ['.ib-bpage h1'];
   if (to.page === 'settings') return ['.ib-spage h1'];
   // The PR's row, as its × leaves it (pulls/paneClose.ts puts it on the very row that opened the pane).
   if (reviewsPaneClosed(to, from)) return [`.ib-main .ib-lbody [data-reviews-row][data-pulls-row="${CSS.escape(from.stack!)}"]`, '.ib-main h1'];
   if (to.page !== 'inbox') return ['.ib-main h1'];
-  if (to.thread && to.file) return ['[data-attachment-pane]', row(to.thread), 'section.ib-pane h2.ib-subject'];
-  if (to.thread) return [row(to.thread), 'section.ib-pane h2.ib-subject'];
+  if (to.thread && to.file) return ['[data-attachment-pane]', { row: to.thread }, 'section.ib-pane h2.ib-subject'];
+  if (to.thread) return [{ row: to.thread }, 'section.ib-pane h2.ib-subject'];
   // The thread just left, else (folded away in Quiet, its row not drawn) the band that holds it, as closing it
   // by Escape does.
   const left =
     from.page === 'inbox' && from.thread
-      ? [row(from.thread), `.ib-main .ib-lbody [data-section-id]:has([data-thread-id="${CSS.escape(from.thread)}"]) button.ib-band`, '.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band']
+      ? [{ row: from.thread }, '.ib-main .ib-lbody [data-section-id="quiet"] button.ib-band']
       : [];
-  return [...left, '.ib-main .ib-lbody [data-thread-id]', '.ib-main .ib-lbody button.ib-band', '.ib-main .ib-empty h2', '.ib-main h1'];
+  return [...left, { row: null }, '.ib-main .ib-lbody button.ib-band', '.ib-main .ib-empty h2', '.ib-main h1'];
 }
 
 /**

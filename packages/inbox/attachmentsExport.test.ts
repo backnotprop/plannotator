@@ -8,7 +8,7 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { attachmentFeedback, exportFileLabel } from './attachments';
+import { attachmentFeedback, exportFileLabel, pictureMarks } from './attachments';
 
 function inline(id: string, messageId: string, sentAt: string, ref = 'design/b.png'): InboxAttachmentState {
   return {
@@ -100,4 +100,20 @@ test('a comment whose file the caller does not list still rides the Send, under 
   const text = attachmentFeedback([comment('c1', missing, 'Make step 1 bold.')], [], new Map(), '/work/shop');
   expect(text).toContain('/work/shop/design/b.png');
   expect(text).toContain('Make step 1 bold.');
+});
+
+test('the pins and areas of a picture keep the numbers the picture shows: one deleted moves the rest, one left out of a Send does not', () => {
+  const picture = inline('att_p', 'msg_a', '2026-10-15T15:22:05.000Z');
+  const part = (id: string, createdA: number, box: { x: number; y: number; w: number; h: number }, src = 'design/b.png') => {
+    const record = comment(id, picture, id);
+    record.annotation = { ...record.annotation, createdA, blockId: 'image', imageRegion: { v: 1, src, sourceLine: null, box, naturalWidth: 800, naturalHeight: 600 } } as InboxAnnotationRecord['annotation'];
+    return record;
+  };
+  // Made under two spellings of the picture's src: still one picture.
+  const [one, two, three] = [part('one', 1, { x: 5, y: 6, w: 1, h: 1 }), part('two', 2, { x: 50, y: 60, w: 1, h: 1 }, './design/b.png'), part('three', 3, { x: 10, y: 10, w: 40, h: 20 })];
+  expect([...pictureMarks([three, one, two]).values()].sort()).toEqual(['Pin 1', 'Pin 2', 'Region 3 · 40 × 20 px']);
+  const left = attachmentFeedback([two, three], [picture], new Map(), '/work/shop');
+  expect(left).toContain('Pin 1\nImage: design/b.png\nPoint: x=50 y=60 (of 800×600)');
+  expect(left).toContain('Region 2 · 40 × 20 px\nImage: design/b.png\nRegion: x=10 y=10 w=40 h=20');
+  expect(attachmentFeedback([two], [picture], new Map(), '/work/shop', { all: [one, two, three] })).toContain('Pin 2\nImage: ');
 });

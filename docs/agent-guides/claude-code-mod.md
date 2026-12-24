@@ -1256,14 +1256,46 @@ that no hook answers fails with "no hook answered this call: add
 on("tool.run", ...)"). A refused call never reaches `tool.run`, so it opens
 nothing and Claude reads the refusal. If the guard refuses the start at
 `tool.run` too, another call it still holds shares this one's words (one
-refused or answered in this turn); Claude then reads `HELD_AT_RUN_TEXT` (what to
-do: the guard lets go at the person's next message), not the guard's advice to
+refused, or answered by a hook); Claude then reads `HELD_AT_RUN_TEXT` (what to
+do: the guard lets go when the person types in the session, an Inbox reply does
+not count, and allowing the Inbox tool ends it), not the guard's advice to
 serve at `tool.run`. The `tool.run` hook needs nothing from `tool.call` or
 `tool.check`: it answers every call of the mod's own tool that reaches it, and
 takes over a Bash command by the same rule as `tool.call`. It never answers
 `tool.check` or `tool.judge`, and never loosens or bypasses the guard; nothing
 hides the call's words from it (writing the arguments to a file would, and the
 mod must not).
+
+**The Inbox tool behind the guard.** `plannotator_inbox` starts nothing the
+guard refuses, so answered at `tool.call` it went through, and the guard kept
+the call, as one a hook answered, until the person's next prompt. The guard
+counts only a prompt the person typed (`composer`, `bridge`, `sdk`,
+`slack-ping`), never an Inbox reply's turn (`plugin`). So while the person
+worked from the Inbox, every later open whose start handed the shell one of an
+Inbox call's texts was refused at `tool.call` and again at `tool.run`
+(`HELD_AT_RUN_TEXT`): a review of the folder an Inbox call named in
+`project_path`, for one. Behind the guard the mod now passes an Inbox call on
+at `tool.call`, as it passes the tool on, and answers it at `tool.run`
+(`openForCompanion`, through `openAtRunOnce`, so a send handed over twice is
+sent once), where the guard has forgotten it. It never costs the person a
+question. Three checks decide it (`inboxCallWaitsForCheck`), so nothing changes
+anywhere else:
+- The guard is there. An Inbox call refuses nothing that would show it, so at
+  the first Inbox call of a module load the mod runs the guard probe
+  (`guardProbeArgv`): the probe script handed the call's `action` word, which
+  the guard refuses as a repeat only while it holds that call. Refused, every
+  Inbox call of that load is passed on; run, none is.
+- The companion hears the Inbox tool. The companion adds its own named action
+  in `engine.create`, `$.plannotatorRunCompanion.hears()`, which lists
+  `plannotator_inbox` from the release that hears it. An older companion adds
+  none, so its hook would never hear a passed-on Inbox call ("no hook answered
+  this call"): there the mod answers at `tool.call` as before, and the probe
+  does not run.
+- The session's own rules allow the call (`$.tool.check`, which runs nothing
+  and asks nobody): bypass mode, or a rule that covers
+  `mcp__plannotator__plannotator_inbox`, which sessions the Inbox starts have. A call they would ask about is
+  answered at `tool.call`, so there a review of a folder an Inbox call named
+  still waits for the person's next prompt in the terminal.
 
 **One hearer at `tool.run`, two plugins (#3915).** From Claude Code 2.1.329
 the engine raises `tool.run` only for a hook registered by that name (`tool.*`,
@@ -1301,8 +1333,8 @@ In both modules the event is a string literal and the hook a function literal,
 since the engine reads the source and refuses anything else in `on()` (a
 constant such as `RUN_EVENT` there made 2.1.330 refuse the module), and `$`
 goes only to functions declared at the top of the file. The companion matches
-`Bash` and `mcp__<server>__plannotator` (`isServedAtRun` is the mod's copy of
-that list). The companion's `register` imports nothing (the engine harness
+`Bash`, `mcp__<server>__plannotator` and `mcp__<server>__plannotator_inbox`
+(`isServedAtRun` is the mod's copy of that list). The companion's `register` imports nothing (the engine harness
 loads it as an inline plugin).
 
 **No glob in the mod (#4752, owner, 2026-12-08).** Until #4752 the mod also
@@ -1582,11 +1614,16 @@ every restart, before the session runs. Never in the settings file or the
 session's env: the agent runs as the person and can write its own settings
 file, and a repo's settings or an .envrc can set env. The mod reads the file Claude Code loaded from
 `--settings` (`$.settings.read({ source: 'flag' })`, which no repo file or env
-can write), takes the launch's id, key and data dir from it
+can write), takes the launch's id, key and data dir
+(`PLANNOTATOR_LAUNCH_DATA_DIR`, there in every launch) from it
 (`launchOfFlagSettings`), and asks the Inbox in that data dir
 (`POST /api/inbox/launch/:id/skip-rm-prompts` with the key,
 `askInboxForLaunch`), which checks the key against that file and answers
-from the launch's record alone. No such
+from the launch's record alone: on only for an agent started with full
+permissions (`full_permissions`), asked by the very session the Inbox started
+(the call carries the session's id, so a copied file turns nothing on). Accepted, not defended: a
+process running as the person can point its own launch file at a server it runs,
+as it can edit the Inbox's registry or this mod; a restart writes the file again. No such
 file, no running Inbox, a key it refuses or any other answer: the switch is
 off and the card comes. The Inbox is asked only when the variable is off, or
 when a PermissionRequest hook would keep the prompt. Every condition above
@@ -1595,8 +1632,9 @@ Inbox's own card hook (`*`, `<plannotator> inbox permission-hook`) as the
 launch's `--settings` file holds it is not counted. The mod's allow is
 returned without the hooks beneath, so that card hook never runs and no card
 is made. Any other PermissionRequest hook keeps the prompt, silent or not
-(Orca's, a notifier). The same exemption applies when the variable itself is
-in a launched session's env (a Terminal launch whose shell exported it).
+(Orca's, a notifier). The card hook is set aside only when the record says
+yes: the variable in a launched session's own env (a Terminal launch whose
+shell exported it) turns nothing on by itself.
 The switch is read when the prompt comes, from the record as the launch's
 start or last restart left it: turning the export off in the shell takes effect
 at the agent's next restart; nothing the session writes changes it. Checked
@@ -1841,6 +1879,29 @@ answer that says a question waits, so a session with no question has none.
 **The Inbox turned on after the session started (`linkLateInbox` in `register.ts`).** A session whose first `session.start` found every switch allowing the Inbox (`PLANNOTATOR_INBOX_TOOL` / `inboxTool`, a session kind with the wake: not `-p`, not an Ask AI child, the mod on) but no mark saying on (`inboxLater`) reads the mark once at each main-loop `turn.start` (`inboxMarkOnNow`: one read; nothing at all once linked, or while a switch keeps the Inbox off). Once it says on, the session links before that turn's first request as a start would have: `registerInboxTool` (the silent spec while a `PLANNOTATOR_INBOX=off` start lasts) and `PlannotatorMod.linkInbox`, which makes the instance's one `InboxLink` (the wake, Ask AI's `ask` on its polls, auto reload); one at a time, once per process, never a second link or lease, and `/clear` or a resume after it links at once (`inboxTools` is set). The new link takes the process's off state (`inboxOffState`, `setInboxOff`) as a start's link does, so a session started with `PLANNOTATOR_INBOX=off` (or turned off with `/plannotator-inbox off`) still polls `inbox_off: true` and delivers nothing until `on`. A refused registration links nothing and is not tried again, as at a start. The first prompt's reminder is not given (that prompt is past). The mid-session `$.tool.register` is the call `/plannotator-inbox on` makes in a silent start; what is and is not proven of it is in "Starting with the Inbox off" below. Before this, only a `/reload-plugins` (a fresh module's `session.start`) or a new session linked. Tests: `apps/hook/hooks/mod/inbox-late-link.test.ts`.
 
 **A hand-over that never lands, and a reply that cannot be claimed (`inbox-handover-watch.ts`).** `$.prompt.submit` waits for the session to be idle and resolves the moment Claude Code took the prompt as a turn (or `{ drop }`); it does not wait for the turn to end. So at idle a healthy hand-over settles within about a second. The tick watches the one in flight (`InboxLink.watchHandover`): once it has been unsettled for `INBOX_HANDOVER_STUCK_MS` (60 s, the shared `INBOX_UNDELIVERED_AFTER_MS`) of idle time (busy time, a turn the person or another plugin runs, is never counted; idle is summed tick by tick, each step at most `INBOX_HANDOVER_IDLE_STEP_MAX_MS`, so a laptop's sleep or a clock jump never counts as a minute), the link frees the queue (`delivering`, guarded by a run number so the stale delivery's `finally` never clears a later one's) and says on the poll why that reply has not landed (`undeliverable` with reason `handover_unsettled`). It does NOT write `reported` and keeps renewing the claim's `alive`: the submit may still land, and a claim the Inbox read as abandoned (`inboxClaimAbandoned`) could be moved with Send to another session and delivered twice. So the window keeps reading Sending. A pending submit cannot be withdrawn, so the reply is never submitted again here; if it lands after all, `delivered` is written and acknowledged once; if Claude Code refuses it (`{ drop }`), the claim is given back and the reply is pending again, held as a refusal on time is (a retry run goes on counting). A later reply gets a fresh submit. The link's own scripts (the session folder, a claim, a release) run with `cwd` set to the data dir, never the session's working folder: a process cannot start in a folder that is gone (the agent `cd`'d into a worktree that was removed since), which made every claim fail until the person typed. Seen live (2026-12-10): one reply sat "Sending" at an idle session for 36 minutes with no claim folder at all, so it failed before its claim, tick after tick, silently. Now every reason a reply was not claimed is counted per reply (`RepeatedFailure`): the same reply failing with `claim_failed` or `fresh_null` for `INBOX_UNDELIVERABLE_AFTER_MS` (60 s) is said on every poll while it lasts (`undeliverable: { id, reason, since }`, `INBOX_UNDELIVERABLE_POLL_FIELD`), and the Inbox logs one line when it starts or its reason changes (`packages/server/inbox-undeliverable.ts`; the reply itself is untouched). `claim_failed` now carries the claim's exit and stderr, or the engine's rejection text (such as the guard's early-run refusal, see `early-run.ts`). Breadcrumbs, written whatever `PLANNOTATOR_MOD_DEBUG` says: one line per event in `claude-code-mod/<session>/inbox/handover.log`, the newest 50 kept (`handover_stuck`, `handover_answered_late`, `not_claimed` with its reason, `lease_lost` when this process stands down because another holds the session's lease); ids, reasons and times only, never a message's words. Version skew: an older Inbox ignores `undeliverable` and already reads `reported`; an Inbox older than `inboxClaimAbandoned` keeps reading Sending as before. An older mod never sends the field. Tests: `apps/hook/hooks/mod/inbox-handover-stuck.test.ts`, `packages/server/inbox-undeliverable.test.ts`.
+
+**A reply Claude Code takes and never runs (#5897, `inbox-taken-wake.ts`).** A resolved `$.prompt.submit` means Claude Code took the prompt, not that its turn started: Claude Code 2.1.353 was seen taking one and starting no turn, and the reply read as delivered for 15 hours. So each reply that goes in as a turn has a state of its own, kept in its claim (`claims/<id>/`), and one kind of proof: a turn, or a row of the conversation, that names it (`(msg_…)`, on the first line of every wake). Two replies that went in together are proved one by one.
+
+| State | In the claim | Moves to | Who moves it, on what proof |
+| --- | --- | --- | --- |
+| Waiting | no claim | Taken | The session's process that wins the claim, when Claude Code takes the prompt |
+| Taken | `by`, `alive` | Ran | That process: a main turn of the mod's own names the reply (`onMainTurnStart`), or, after `INBOX_TAKEN_NO_TURN_MS` (60 s) of idle or as the session ends, the conversation has a new row naming it. A conversation that cannot be read (`INBOX_CONVERSATION_TIMEOUT_MS`) also counts as ran, as before #5897: never a false "Not delivered" |
+| Taken | | Not run | That process, at the same two moments: the conversation was read and has no new row naming it |
+| Taken | | Waiting | That process, when Claude Code refuses the prompt (`{ drop }`): its claim is given back |
+| Taken | `reported` | Not delivered, may move | The session's next process, when the one that took it died before it could say: whether it ran is not known, so it never goes in again by itself |
+| Not run | `no_turn` (`<since> <before>`) | Ran | The process that took it, when a late turn names it; or the session's next process, when the conversation has a new row naming it (`adopt`) |
+| Not run | | Waiting | Only the person: Try again (`store.sendNotRun` removes its claims), or a newer reply of theirs waiting in its thread, which it goes in with, first (`takeAlong`; never one of the Inbox's own notes) |
+| Ran | `delivered` | | Final |
+
+- **A new row** is one more than the conversation had before the hand-over (`before`): a reply sent again after a failed turn has an old one. When the conversation cannot be read at the hand-over, the count is 0 for a reply this session was never handed, and for one it was (`handedOver`, in memory) the first read that works gives it. A compaction keeps the old rows (seen on 2.1.357).
+- **Whose turn.** `PlannotatorMod.onTurnStart` hands over every main turn's words and whether it is the mod's own (`TurnTracker.isOwnPlainTurn`: never one `prompt.submit` announced as someone else's, a question's, or one the mod aborts). Seen for real on 2026-12-23: `turn.start` carries the framed words and the conversation holds the row already, on 2.1.287 (panel mode), 2.1.353 (the VS Code extension's binary in panel mode) and 2.1.357 (terminal, `claude --bg`). `$.prompt.submit` resolves in the same millisecond as `turn.start`; an open menu, a running turn or a slow `UserPromptSubmit` hook keeps it pending (`handover_unsettled`), and a hook that blocks it resolves `{ drop }`. Busy time and a compaction never count toward the minute (`idleStepOf`).
+- **The conversation goes on under a new session id** (`inbox-continuations.ts`): the claim of the session that answers for it now decides, else the nearest one's (`noTurn`, `familyOf`). A hand-over never moves a reply out of Not run: `pendingOf` leaves it out for the new session until the person acts, as above.
+- **In the window** the reply's line, and the thread's row, say Not delivered with Try again, also when later messages are under it: it never folds (`no_turn` on the thread's messages, `lost` on the row, both from `store.lostReplies`). Try again sends every such reply of the thread. `handover.log` gets one `taken_no_turn` line and the poll's `undeliverable` says it for the Inbox's log only.
+- **Known limit.** Which session goes on for which is kept in the Inbox's memory. After an Inbox restart, whichever of the two sessions polls first gets the reply.
+- **Known limit.** A prompt cannot be withdrawn: if Claude Code runs the lost one after it was sent again, it runs twice.
+- `delivered` carries `began_turn: true`, so an Inbox that heard `busy` first still ties the turn to its reply.
+
+Version skew: an older Inbox ignores the file and keeps such a reply undelivered; an older mod never writes it. On boat there is no mod: a message is delivered when Claude Code's stream repeats it, which comes after that turn's `init` (seen on 2.1.357, on this kind of stream started locally). Tests: `apps/hook/hooks/mod/inbox-taken-no-turn.test.ts`, `packages/server/inbox-stuck-reply.test.ts`, `packages/server/inbox-session-off-linked.test.ts`, `packages/inbox/sendNow.test.tsx`.
 
 **Inbox off for one session (`/plannotator-inbox off` / `on`).** The argument on the existing command; no argument or any other word opens the Inbox as before (`inboxOffArgument`, in the shared contract). The texts and the rule live in the contract (`INBOX_OFF_*`, `INBOX_ON_*` in `packages/shared/inbox/connection.ts`, copied into `inbox-contract.ts`). Off belongs to the running process and lives in memory only (the owner's design, 2026-11-28): it survives `/clear`, a compaction and an in-process switch to another session, and ends when the process exits, so `claude --resume` in a new terminal starts on. Nothing is written to disk or `$.store`. In the mod (`register.ts`): `command.run` handles `off` and `on` before the reviews gate, so the desktop app's Code tab (no review commands, the skill holds the name) turns it off too instead of opening the Inbox. `answerInboxOff` sets the process's off state (`inbox-off-state.ts`, on `globalThis`, so a plugin auto reload keeps it, and a still-owed sentence), the session's `InboxLink.setInboxOff`, and `PLANNOTATOR_INBOX_REMINDER` to the off sentence, and answers the notice with the off or on sentence as `context`; `on` clears it for the whole process. While off, `InboxLink` keeps polling with `inbox_off: true`, keeps every reply, message and Send now pending (the `held` gate, but the person typing does not lift it), and `callTool` refuses everything but `read_thread`, `search` and `get_guide_brief` with the one line (`INBOX_OFF_TOOL_TEXT`). A compaction prints the off sentence (the compact hook's variable), and the first prompt of a conversation not yet told carries it (after `/clear`; `inboxOffCarriesAcrossClear`, one function, so the rule can flip), whatever the reminder switch says. A conversation that starts while off is not counted as briefed, so after `on` its next prompt gets the reminder, rules and threads as a fresh one would. Typed while a turn runs, Claude Code may drop the answer's `context` (the `immediate` registration's mid-turn path), so the sentence is also owed: the next prompt carries it, and a held reply the link submits itself carries it first in its own turn (`owedSentence`), so the reply never reaches the agent before it. "Ask this session" keeps working while off: it is the person asking, not the agent sending, so the session bridge never reads the off state. Pi (`apps/pi-extension/inbox.ts`, `index.ts`; one session per process: `on` clears all, and off carries to the next session id in the process) and OpenCode 1 and 2 (`cli-bridge.ts`, `index.ts`, `server.ts`) and the DeepSeek Harness (`apps/dsh-plugin/tool.ts`), which hold many sessions per process, keep it per session id in memory (`packages/shared/inbox/session-off.ts`), read by the shared `InboxWake` and `InboxAgentConnection.callTool`. OpenCode 1 refuses a subagent's send, and gives it the off sentence instead of the reminder, when its parent chain reaches a session turned off (`openCodeRootInboxOff`, `openCode1ReminderLine`). The DeepSeek Harness has no Inbox reminder and its plugin API gives a command no hidden context (a `followup` starts a turn, a `steer` only reaches a running one), so its agent learns off from the refusal. Version skew: an older mod or skill ignores the argument, so `off` there opens the Inbox; an older Inbox ignores the field. Tests: `apps/hook/hooks/mod/inbox-off.test.ts`, `apps/hook/hooks/mod/inbox-off-state.test.ts` (a reload, a new process), `apps/hook/tests/register.test.ts` (compaction, `/clear`, `on` after `/clear`, the reminder switched off, mid-turn `on`, the desktop app), `packages/shared/inbox/agent-link-off.test.ts`, `apps/pi-extension/inbox-off.test.ts`, `apps/opencode-plugin/command-interception.test.ts`, `apps/opencode-plugin/inbox-off.test.ts`. The window's side: "A session with its Inbox turned off" in `inbox-window.md`.
 

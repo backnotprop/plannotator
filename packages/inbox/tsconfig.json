@@ -39,7 +39,7 @@
     }
   },
   // globals.d.ts declares the CSS and image imports, as in apps/inbox/tsconfig.json.
-  "include": ["**/*.ts", "**/*.tsx", "../ui/globals.d.ts"],
+  "include": ["**/*.ts", "**/*.tsx", "../fence-worker/*.ts", "../ui/globals.d.ts"],
   // guideFeedback.test.ts compares the window's export with review-editor's, which does not compile under these settings.
   // One path per line, so two changes that each add one do not touch the same line.
   "exclude": [

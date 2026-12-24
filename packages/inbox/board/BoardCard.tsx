@@ -1,11 +1,11 @@
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { knownProjectName, useKnownProjects } from '../projectPictures';
-import { displayInboxSubject, type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxAgentName, type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
 import { ProjectTipText, isTextCut } from '../components/Tip';
-import { DeliveryTick } from '../components/DeliveryTick';
+import { AGENT_ENDED, agentHasIt, cardHolder, endedWithWord, spokenState, stateWords, type CardState } from './cardState';
 import { RefMark, markLabel } from './RefMark';
 import { PriorityMark } from './PriorityMark';
 import { cardPick, type CardPicks } from './cardPick';
@@ -13,15 +13,10 @@ import { useBoardLayout } from './boardColumns';
 import {
   cardAge,
   cardLabel,
-  cardLine,
-  cardOwnerName,
   boardLookOf,
   cardShowsUnread,
-  sentTo,
-  youLinkLabel,
+  needsLinkLabel,
   youThread,
-  waitingLinkLabel,
-  waitingThread,
 } from './model';
 
 export interface CardCommon {
@@ -39,10 +34,15 @@ export interface CardCommon {
   rowOf: (threadId: string) => InboxListRow | null;
   /** The card's lane mark (its linked PR or issue), null when it links neither. */
   markOf: (card: InboxCardWire) => InboxCardMark | null;
-  /** The card's project for its head row, or null while the Board shows one project's cards. */
+  /** The card's project for its head row. */
   projectOfCard: (card: InboxCardWire) => { name: string; root: string } | null;
   onOpen: (card: InboxCardWire) => void;
-  /** The "You: …" line's way in: the thread where the person makes the call (`youThread`). */
+  /** How the card stands with its agent (cardState.ts). */
+  stateOf: (card: InboxCardWire) => CardState | null;
+  /** The card opens with its list of agents open. */
+  onGive: (card: InboxCardWire) => void;
+  onTryAgain: (card: InboxCardWire) => void;
+  /** The "Needs you: …" line's way in: the thread where the person makes the call (`youThread`). */
   onOpenThread: (card: InboxCardWire, threadId: string) => void;
   /** Select mode (cardPick.tsx): a click picks the card. Absent: the mode is off. */
   picks?: CardPicks | null;
@@ -50,36 +50,35 @@ export interface CardCommon {
 
 export interface CardFacts {
   unread: boolean;
-  sent: string | null;
+  state: CardState | null;
   mark: InboxCardMark | null;
   label: string;
-  hasLine: boolean;
 }
 
 /** `column`: the person's name for the column the card shows in (its state's name when absent). */
 export function cardFacts(card: InboxCardWire, common: CardCommon, project: string | null, column?: string): CardFacts {
   const unread = cardShowsUnread(card, boardLookOf(card, common.visitLook, common.machineLooks), common.handled);
-  const line = cardLine(card);
-  const sent = sentTo(card);
+  const state = common.stateOf(card);
   const mark = common.markOf(card);
-  const label = cardLabel(card, unread, common.now, project, column) + (sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
-  const waiting = line?.you ? null : waitingThread(card, common.rowOf);
-  return { unread, sent, mark, label, hasLine: !!sent || !!line?.you || !!waiting };
+  const label = cardLabel(card, unread, common.now, project, state && spokenState(state, card.said), column) + (mark ? `. ${markLabel(mark)}` : '');
+  return { unread, state, mark, label };
 }
 
-export function CardMeta({ card, mark, now, priority = true }: { card: InboxCardWire; mark: InboxCardMark | null; now: number; priority?: boolean }) {
-  const owner = cardOwnerName(card);
+export function CardMeta({ card, state, mark, now, priority = true }: { card: InboxCardWire; state: CardState | null; mark: InboxCardMark | null; now: number; priority?: boolean }) {
+  const agent = agentHasIt(state, card.column) ? cardHolder(card) : null;
   const age = cardAge(card.heard_at, now);
   return (
     <span className="ib-bc-meta">
       {priority && <PriorityMark card={card} />}
       {mark && <RefMark mark={mark} />}
       <BoardProjectMark projectId={card.project_id} />
-      <RowTip lazy content={owner === 'You' ? 'Your card' : owner}>
-        <span className="ib-bc-who" data-host={card.agent?.kind === 'agent' ? card.agent.host : 'you'}>
-          {card.agent ? <AuthorMark author={card.agent} tip={false} /> : <span className="ib-lane-dot ib-bc-yourdot" data-col="backlog" aria-hidden="true" />}
-        </span>
-      </RowTip>
+      {agent && (
+        <RowTip lazy content={inboxAgentName(agent)}>
+          <span className="ib-bc-who" data-host={agent.host}>
+            <AuthorMark author={agent} tip={false} />
+          </span>
+        </RowTip>
+      )}
       <RowTip lazy content={`Last heard ${fullTime(card.heard_at)}`}>
         <span className="ib-bc-age">{age.short.replace(' ago', '')}</span>
       </RowTip>
@@ -87,36 +86,60 @@ export function CardMeta({ card, mark, now, priority = true }: { card: InboxCard
   );
 }
 
-export function CardStateLine({ card, rowOf, onOpenThread }: { card: InboxCardWire; rowOf: CardCommon['rowOf']; onOpenThread: CardCommon['onOpenThread'] }) {
-  const line = cardLine(card);
-  const sent = sentTo(card);
-  const delivery = sent && card.sent ? (rowOf(card.sent.thread_id)?.delivery ?? null) : null;
-  const thread = line?.you ? youThread(card, rowOf) : null;
-  // "Waiting on you" (columns v2, display only): a card before In review whose linked thread waits on the person.
-  const waiting = line?.you ? null : waitingThread(card, rowOf);
-  const waitingSubject = waiting ? displayInboxSubject(rowOf(waiting)?.subject) : null;
+const STATE_ICON = { giving: 'clock', waiting: 'clock', unsent: 'warn', stopped: 'stop' } as const;
+
+/** The sign before a state's words: a dot while an agent works on it, else what it waits for. */
+export function StateSign({ state }: { state: CardState }) {
+  if (state.kind === 'needs') return null;
+  if (state.kind === 'working' || state.kind === 'none' || state.kind === 'ended') return <span className="ib-cst-dot" data-dot={state.kind === 'none' ? 'none' : state.kind === 'working' && state.atWork ? 'working' : 'resting'} aria-hidden="true" />;
+  return <Icon name={STATE_ICON[state.kind]} size={13} className={state.kind === 'unsent' ? 'ib-cst-warn' : undefined} />;
+}
+
+export function CardStateLine({ card, state, common }: { card: InboxCardWire; state: CardState; common: CardCommon }) {
+  if (state.kind === 'needs') {
+    const thread = state.thread ?? youThread(card, common.rowOf);
+    const words = (
+      <>
+        <b className="ib-bc-youw">Needs you:</b> {state.text}
+      </>
+    );
+    return (
+      <span className="ib-bc-line ib-cst-needs" dir="auto" data-card-state="needs">
+        {thread ? (
+          <button type="button" className="ib-cst-ask" data-card-needs={thread} aria-label={needsLinkLabel(state.text)} onClick={() => common.onOpenThread(card, thread)}>
+            {words}
+          </button>
+        ) : (
+          words
+        )}
+      </span>
+    );
+  }
+  const words = stateWords(state, card.said);
+  const ended = endedWithWord(state, card.said);
   return (
-    <span className="ib-bc-line" dir="auto">
-      {sent ? (
-        <span className="ib-bc-sent">
-          {delivery ? <DeliveryTick delivery={delivery} /> : <Icon name="clock" size={13} />}
-          <span className="ib-bc-sentt">Sent to {sent}</span>
-        </span>
-      ) : waiting ? (
-        <button type="button" className="ib-bc-youlink" data-card-waiting={waiting} aria-label={waitingLinkLabel(waitingSubject)} onClick={() => onOpenThread(card, waiting)}>
-          <b className="ib-bc-youw">Waiting on you:</b> <span className="ib-bc-yout">{waitingSubject ?? 'a question'}</span>
-          <Icon name="arrowUpRight" size={12} />
-        </button>
-      ) : line?.you && thread ? (
-        <button type="button" className="ib-bc-youlink" data-card-you-link={thread} aria-label={youLinkLabel(line.text)} onClick={() => onOpenThread(card, thread)}>
-          <b className="ib-bc-youw">You:</b> <span className="ib-bc-yout">{line.text}</span>
-          <Icon name="arrowUpRight" size={12} />
-        </button>
+    <span className="ib-bc-line ib-cst" dir="auto" data-card-state={state.kind}>
+      {ended ? (
+        <RowTip lazy content={AGENT_ENDED}>
+          <span className="ib-cst-sign" role="img" aria-label={AGENT_ENDED}>
+            <StateSign state={state} />
+          </span>
+        </RowTip>
       ) : (
-        // No thread to go to: plain words (a click on them opens the card, as anywhere on it), no second tab stop.
-        <>
-          <b className="ib-bc-youw">You:</b> {line?.text}
-        </>
+        <StateSign state={state} />
+      )}
+      <RowTip lazy content={words} cut>
+        <span className="ib-cst-t">{words}</span>
+      </RowTip>
+      {(state.kind === 'stopped' || state.kind === 'none' || (state.kind === 'ended' && !ended)) && (
+        <button type="button" className="ib-cst-do" data-card-give-to="" aria-label={`Give “${card.title}” to an agent`} onClick={() => common.onGive(card)}>
+          Give to…
+        </button>
+      )}
+      {state.kind === 'unsent' && (
+        <button type="button" className="ib-cst-do" data-card-try-again="" aria-label={`Try again to send “${card.title}”`} onClick={() => common.onTryAgain(card)}>
+          Try again
+        </button>
       )}
     </span>
   );
@@ -135,11 +158,8 @@ export function BoardCard({
 }: CardCommon & { card: InboxCardWire; draggable?: boolean; dragging?: boolean; onDragStart?: () => void; onDragEnd?: () => void }) {
   const { phone, openId, menuId, menuKeys, onOpen } = common;
   const cardProject = common.projectOfCard(card);
-  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, cardProject?.name ?? null, useBoardLayout().laneOf(card)?.name);
-  // "Title row" (approval board-lane-card, r1): a card is its title row, the marks and the age at its right.
-  // A second line only when the person owes something ("You: …", "Waiting on you") or a send is pending
-  // ("Sent to …"); the agent's last word is left off the lane card and stays in the opened card. Never an empty second line.
-  const meta = <CardMeta card={card} mark={mark} now={common.now} />;
+  const { unread, state, mark, label } = cardFacts(card, common, cardProject?.name ?? null, useBoardLayout().laneOf(card)?.name);
+  const meta = <CardMeta card={card} state={state} mark={mark} now={common.now} />;
   const pick = cardPick(card, common.picks);
   return (
     <li
@@ -150,7 +170,6 @@ export function BoardCard({
       data-dragging={dragging ? '' : undefined}
       data-open={openId === card.id ? '' : undefined}
       data-menu={menuId === card.id ? '' : undefined}
-      data-sent={sent ? '' : undefined}
       data-picked={pick?.row['data-picked']}
       draggable={draggable && !phone && !pick ? true : undefined}
       onMouseDown={pick?.row.onMouseDown}
@@ -191,9 +210,9 @@ export function BoardCard({
           </RowTip>
         </button>
       </span>
-      {hasLine && (
+      {state && (
         <span className="ib-bc-bot" inert={pick ? true : undefined}>
-          <CardStateLine card={card} rowOf={common.rowOf} onOpenThread={common.onOpenThread} />
+          <CardStateLine card={card} state={state} common={common} />
         </span>
       )}
     </li>

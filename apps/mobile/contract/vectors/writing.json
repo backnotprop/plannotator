@@ -126,7 +126,12 @@
             "session": "ses_pi",
             "label": "Pi"
           }
-        ]
+        ],
+        "recipient_tag": {
+          "host": "claude-code",
+          "session": "ses_api",
+          "label": "Claude Code"
+        }
       }
     },
     {
@@ -334,7 +339,12 @@
             "session": "ses_cc2",
             "label": "Claude Code (another session)"
           }
-        ]
+        ],
+        "recipient_tag": {
+          "host": "claude-code",
+          "session": "ses_cc1",
+          "label": "Claude Code"
+        }
       }
     },
     {

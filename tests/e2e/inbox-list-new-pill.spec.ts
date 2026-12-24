@@ -112,7 +112,7 @@ function placeIn(page: Page, selector: string) {
   }, selector);
 }
 
-test('scrolled down, held news sticks the bar at the top and shows no pill; Show leaves the list where it is and the pill then goes to the rows, lit once in view', async ({ browser }: { browser: Browser }) => {
+test('scrolled down, held news sticks the bar at the top and shows no pill; Show leaves the list where it is and the pill then goes up to the rows, lit once in view', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
     const page = await context.newPage();
@@ -147,7 +147,7 @@ test('scrolled down, held news sticks the bar at the top and shows no pill; Show
     });
     await barStuck(page);
 
-    // Show from where the reader is: the list does not move; the rows it brought in are below, so the pill comes.
+    // Show from where the reader is: the list does not move; the rows it brought in are above, so the pill comes.
     // A row in the middle of the view keeps its place on screen (the bar leaving the flow is absorbed above it).
     const anchor = await page.evaluate(() => {
       const box = document.querySelector('.ib-listcol .ib-lbody')!.getBoundingClientRect();
@@ -164,13 +164,13 @@ test('scrolled down, held news sticks the bar at the top and shows no pill; Show
     await expect(line(page)).toHaveCount(0);
     await expect(pill(page)).not.toHaveAttribute('data-off', '');
     await expect(pill(page)).toHaveText('2 new');
-    await expect(pill(page)).toHaveAccessibleName('2 new messages below, go there');
-    await expect(pill(page).locator('..')).toHaveAttribute('data-edge', 'bottom');
+    await expect(pill(page)).toHaveAccessibleName('2 new messages above, go there');
+    await expect(pill(page).locator('..')).toHaveAttribute('data-edge', 'top');
     await page.waitForTimeout(800);
     expect(Math.abs((await anchorTop()) - restingTop)).toBeLessThanOrEqual(1);
-    // At the list's bottom edge, inside it, once it has risen into place (it comes in from 6 px lower).
-    await expect.poll(async () => (await placeIn(page, '[data-list-new-pill]')).bottom).toBeGreaterThanOrEqual(8);
-    expect((await placeIn(page, '[data-list-new-pill]')).bottom).toBeLessThanOrEqual(24);
+    // At the list's top edge, inside it, once it has come into place.
+    await expect.poll(async () => (await placeIn(page, '[data-list-new-pill]')).top).toBeGreaterThanOrEqual(8);
+    expect((await placeIn(page, '[data-list-new-pill]')).top).toBeLessThanOrEqual(24);
 
     // Each frame from the press on: when each new row is first in view in the list, when it is lit, when the light goes.
     await page.evaluate((ids) => {
@@ -215,14 +215,12 @@ test('scrolled down, held news sticks the bar at the top and shows no pill; Show
       expect(at.off! - at.lit!).toBeGreaterThanOrEqual(2800);
       expect(at.off! - at.lit!).toBeLessThanOrEqual(3600);
     }
-    // Near the middle of the list, not at the edge the pointer pressed at (the smooth scroll has ended).
-    await expect.poll(async () => Math.abs((await placeIn(page, `.ib-lbody [data-thread-id="${first}"]`)).middle)).toBeLessThan(150);
   } finally {
     await context.close();
   }
 });
 
-test('at rest the bar covers no row and shows no pill; it stays stuck while the reader scrolls; Show never scrolls, and the pill then goes to the row it brought in below', async ({ browser }: { browser: Browser }) => {
+test('at rest the bar covers no row and shows no pill; it stays stuck while the reader scrolls; Show never scrolls, and the row it brings in first is lit at once with no pill', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
     const page = await context.newPage();
@@ -277,7 +275,7 @@ test('at rest the bar covers no row and shows no pill; it stays stuck while the 
     await expect(page.locator(`.ib-lbody [data-thread-id="${held}"]`)).toHaveCount(0);
     await expect(page.locator('.ib-lbody [data-lit]')).toHaveCount(0);
 
-    // Back at the top, Show: the list does not move. The row it brought in is far below, so it is not lit yet.
+    // Back at the top, Show: the list does not move, and the row comes in first, in view: lit, so no pill.
     await body(page).evaluate((el) => {
       el.scrollTop = 0;
     });
@@ -285,25 +283,10 @@ test('at rest the bar covers no row and shows no pill; it stays stuck while the 
     await line(page).click();
     await expect(line(page)).toHaveCount(0);
     const row = page.locator(`.ib-lbody [data-thread-id="${held}"]`);
-    await expect(row).toHaveCount(1);
-    await page.waitForTimeout(800);
-    expect(await body(page).evaluate((el) => el.scrollTop)).toBe(0);
-    await expect(row).not.toBeInViewport();
-    await expect(page.locator('.ib-lbody [data-lit]')).toHaveCount(0);
-    // The pill counts it, at the bottom edge, and stays.
-    await expect(pill(page)).not.toHaveAttribute('data-off', '');
-    await expect(pill(page)).toHaveText('1 new');
-    await expect(pill(page)).toHaveAccessibleName('1 new message below, go there');
-    await expect(pill(page).locator('..')).toHaveAttribute('data-edge', 'bottom');
-    // Well past the light's own 3 s: it has not run out of sight.
-    await page.waitForTimeout(3500);
-    await expect(row).not.toHaveAttribute('data-lit', '');
-
-    // The pill is "take me there": the row comes into view and is lit for its whole time from then.
-    await pill(page).click();
     await expect(row).toBeInViewport({ ratio: 1 });
     await expect(row).toHaveAttribute('data-lit', '');
     const litAt = Date.now();
+    expect(await body(page).evaluate((el) => el.scrollTop)).toBe(0);
     await expect(pill(page)).toHaveAttribute('data-off', '');
     await expect(row).not.toHaveAttribute('data-lit', '', { timeout: 6000 });
     expect(Date.now() - litAt).toBeGreaterThanOrEqual(2500);
@@ -312,7 +295,7 @@ test('at rest the bar covers no row and shows no pill; it stays stuck while the 
   }
 });
 
-test('a 390 px phone: the bar sticks above the sticky group header; after Show the pill is above the bottom edge with a 44 px target, and a tap brings the row into view', async ({ browser }: { browser: Browser }) => {
+test('a 390 px phone: the bar sticks; after Show the pill is at the top edge with a 44 px target, and a tap brings the row into view', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ ...devices['iPhone 15'], viewport: { width: 390, height: 844 } });
   try {
     const page = await context.newPage();
@@ -321,21 +304,12 @@ test('a 390 px phone: the bar sticks above the sticky group header; after Show t
     await expect(line(page)).toContainText(/^New from Claude Code: “Fresh update \d+”/);
     await barStuck(page);
     await expect(pill(page)).toHaveAttribute('data-off', '');
-    // The group header stuck at the top sits under the bar, not behind it.
-    const bar = await placeIn(page, '[data-held-bar]');
-    const stuckBand = await page.evaluate(() => {
-      const box = document.querySelector('.ib-listcol .ib-lbody')!.getBoundingClientRect();
-      const tops = [...document.querySelectorAll<HTMLElement>('.ib-lbody .ib-band')].map((band) => band.getBoundingClientRect().top - box.top).filter((top) => top >= 0);
-      return Math.min(...tops);
-    });
-    expect(stuckBand).toBeGreaterThanOrEqual(bar.top + bar.height - 1);
-
     await line(page).tap();
     await expect(line(page)).toHaveCount(0);
     await expect(pill(page)).not.toHaveAttribute('data-off', '');
     await expect(pill(page)).toHaveText('1 new');
-    // Once it has risen into place (it comes in from 6 px lower).
-    await expect.poll(async () => (await placeIn(page, '[data-list-new-pill]')).bottom).toBeGreaterThanOrEqual(8);
+    // Once it has risen into place .
+    await expect.poll(async () => (await placeIn(page, '[data-list-new-pill]')).top).toBeGreaterThanOrEqual(8);
     const target = await pill(page).evaluate((el) => {
       const after = getComputedStyle(el, '::after');
       return el.getBoundingClientRect().height - parseFloat(after.top) - parseFloat(after.bottom);

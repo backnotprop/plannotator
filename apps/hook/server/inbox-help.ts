@@ -344,7 +344,7 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
-  /** Agents rank Priority (experimental `priority-ranking`). Off (the default), the guide says nothing of it. */
+  /** Agents rank Priority (experimental `priority-ranking`, on by default). Off, the guide says nothing of it. */
   ranking?: boolean;
   /** Swarm is on (config `experimental.swarm`). Off (the default), the guide has no Swarm section; its capability is still named. */
   swarm?: boolean;
@@ -635,7 +635,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     '{ "body": "The spec is ready. I build once you approve it.", "attachments": ["docs/spec.md", "src/draft.ts"], "approval": "docs/spec.md" }',
     "```",
     "",
-    "The thread waits on the person like an open question. Their verdict comes back as a reply: \"I approved spec.md.\" or \"I reviewed spec.md and I am asking for changes\", with their comments. After a change, send the new version with `approval` again: an earlier approval does not cover it. One file per message.",
+    "The thread waits on the person like an open question. Their verdict comes back as a reply: \"I approved spec.md.\" or \"I reviewed spec.md and I am asking for changes\", with their comments. After a change, send the new version with `approval` again: an earlier approval does not cover it. If you no longer need it, take it back: a message in the thread with `\"supersedes\": [\"<message id>\"]`, the id of the message that asked. One file per message.",
     "",
     "## Connecting other agents",
     "",

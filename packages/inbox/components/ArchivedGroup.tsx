@@ -6,15 +6,21 @@
  * action, in its menu, and as a swipe to the left on a phone. It follows the project the list shows and the list's
  * filters.
  */
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ListWindowContext } from '../listWindow/listWindow';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ARCHIVED_MOST, ARCHIVED_STEP, useArchivedPage } from '../data/queries/archived';
 import { errorText, INBOX_UNREACHABLE } from '../toastError';
 import { GroupBand } from './GroupBand';
 import { SwipeToUnarchive } from './SwipeToUnarchive';
+import { rowElement, useSayListRows, type ListRowsGroup } from '../listRows';
+
+const rowIdOf = (row: InboxListRow): string => row.thread_id;
 
 const NONE: readonly InboxListRow[] = [];
+const AT = 'archived';
+const sayHeader = (): readonly ListRowsGroup[] => [{ at: AT, name: 'Archived', head: 'band', ids: [] }];
 
 /** A row inside the Archived group: the group's header says Archived, so the row's words do not say it again. */
 export const InArchivedGroup = createContext(false);
@@ -38,6 +44,7 @@ export function ArchivedGroup(props: GroupProps) {
   const groupRef = useRef<HTMLDivElement>(null);
   // The row keyboard focus was last in: when it leaves the group (an Unarchive), focus goes to the row after it.
   const focusedRow = useRef<string | null>(null);
+  useSayListRows('archived', sayHeader);
   return (
     <div
       ref={groupRef}
@@ -73,6 +80,7 @@ export function ArchivedGroup(props: GroupProps) {
 
 /** The open group's rows and lines; it is not drawn while the group is closed, so nothing is read or held then. */
 function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focusedRow }: GroupProps & { groupRef: RefObject<HTMLDivElement | null>; focusedRow: RefObject<string | null> }) {
+  const drawRows = useContext(ListWindowContext);
   const [count, setCount] = useState(ARCHIVED_STEP);
   // The list's filters dropped a row: the group reads up to its most at once, so the rows it shows are still 20.
   const [wide, setWide] = useState(false);
@@ -85,6 +93,7 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
     if (dropped) setWide(true);
   }, [dropped]);
   const shown = useMemo(() => kept.slice(0, count).map(asArchived), [kept, count]);
+  useSayListRows('archivedRows', () => [{ at: AT, name: 'Archived', head: null, ids: shown.map((row) => row.thread_id) }]);
   useEffect(() => onRows?.(shown), [onRows, shown]);
   useEffect(() => () => onRows?.(NONE), [onRows]);
   const more = count < ARCHIVED_MOST && kept.length > count;
@@ -95,7 +104,7 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
     const next = focusAt.current;
     if (next === null || shown.length <= next.at) return;
     focusAt.current = null;
-    next.group.querySelectorAll<HTMLElement>('[data-thread-id]')[next.at]?.focus();
+    rowElement(next.group, shown[next.at]!.thread_id)?.focus();
   }, [shown.length]);
   // The focused row left (an Unarchive) and took focus with it: the row after it takes focus, or the header.
   const drawnIds = useRef<readonly string[]>([]);
@@ -109,12 +118,12 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
     const active = document.activeElement;
     const group = groupRef.current;
     if (!group || (active && active !== document.body && active.isConnected)) return;
-    const next = shown[at] ? [...group.querySelectorAll<HTMLElement>('[data-thread-id]')].find((el) => el.getAttribute('data-thread-id') === shown[at]!.thread_id) : undefined;
+    const next = shown[at] ? rowElement(group, shown[at].thread_id) : null;
     (next ?? group.querySelector<HTMLElement>('.ib-band'))?.focus();
   }, [shown, focusedRow, groupRef]);
   return (
     <>
-      {shown.map((row) =>
+      {drawRows('archived', shown, rowIdOf, (row) =>
         phone ? (
           <SwipeToUnarchive key={row.thread_id} row={row} onUnarchive={host.unarchive}>
             {renderRow(row, 'archived')}

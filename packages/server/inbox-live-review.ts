@@ -76,7 +76,7 @@ export function createInboxLiveReview(options: {
     };
   };
 
-  const tagsOf = (value: unknown): InboxTag[] | undefined => (value === undefined || value === null ? undefined : live.tagTargets(value));
+  const tagsOf = (value: unknown, keepEnded: boolean): InboxTag[] | undefined => (value === undefined || value === null ? undefined : live.tagTargets(value, keepEnded));
 
   /** `sentFrom`: where the person wrote these comments, as the server told it from the request (inbox-sent-from.ts). */
   const send = async (body: Record<string, unknown>, sentFrom: InboxSentFrom | null = null): Promise<Response> => {
@@ -86,7 +86,6 @@ export function createInboxLiveReview(options: {
     const review: InboxReviewLive = checked(() => checkReviewLive(body.review));
     const comments = commentsOf(body.comments);
     const words = typeof body.words === "string" ? body.words.trim() : "";
-    const tags = tagsOf(body.tags);
     const batch = comments.length > 1 ? `rb_${key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 48)}` : null;
     const replayed = store.personThreadByKey(`${key}:root`);
     if (replayed) {
@@ -94,6 +93,8 @@ export function createInboxLiveReview(options: {
       return json({ ...answer(replayed), sent: [replayed.id, ...siblings], replayed: true });
     }
     let root = await threadOf(body.project_path, review.key);
+    // With no thread yet, the first tag is who it goes to: that one has to run.
+    const tags = tagsOf(body.tags, root !== null);
     const written: InboxMessage[] = [];
     if (!root) {
       const target = live.composeTarget(body.to) ?? (tags?.[0]?.host ? { host: tags[0].host, session: tags[0].session, root: null } : null);
@@ -105,6 +106,7 @@ export function createInboxLiveReview(options: {
           project_id: project.id,
           body: single ? single.words : words || reviewLeadWords(comments.length),
           to: { host: target.host, session: target.session },
+          recipient_tag: tags?.find((tag) => tag.session === target.session),
           idempotency_key: `${key}:root`,
           ...named,
           review_live: review,

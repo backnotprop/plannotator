@@ -72,7 +72,7 @@ export type ArtifactAnnotationAnchor =
       endMeta?: AnnotationTextMeta;
     }
   | { kind: 'image'; x: number; y: number }
-  | { kind: 'video'; timestamp: number }
+  | { kind: 'video'; timestamp: number; /** Where the stretch commented on ends; absent: a moment. */ end?: number }
   | { kind: 'page' };
 
 /** Context shared by description and comment annotations created on a PR artifact. */

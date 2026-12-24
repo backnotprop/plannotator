@@ -12,10 +12,11 @@
  * `defaultAuthMethodId`, and a signed-in prompt from stray words. MCP servers passed in `session/new` and
  * `session/load` are logged as an `mcp` event with only the entry's own env (whether Grok passes it is unverified).
  *
- * Runs under Bun and node. POSIX only.
+ * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFakeProgram } from "./fake-program";
 
 export interface FakeGrokLaunchState {
   /** `initialize`'s `authMethods` ids (default ["grok.com"] signed out, else ["grok.com", "cached_token"]). */
@@ -167,8 +168,7 @@ export function installFakeGrokLaunch(root: string, state: FakeGrokLaunchState =
   const set = (next: FakeGrokLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
   writeFileSync(file("fake-grok-launch.cjs"), SCRIPT);
-  writeFileSync(file("grok"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-grok-launch.cjs")}" "$@"\n`);
-  chmodSync(file("grok"), 0o755);
+  writeFakeProgram(bin, "grok", "fake-grok-launch.cjs");
   const calls = (): FakeGrokLaunchCall[] =>
     existsSync(file("calls.jsonl"))
       ? readFileSync(file("calls.jsonl"), "utf8")

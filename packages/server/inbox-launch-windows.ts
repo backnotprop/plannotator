@@ -57,11 +57,30 @@ export function powerShellInFolder(folder: string, command: string): string {
   return `Set-Location -LiteralPath ${powerShellLiteral(folder)}; if ($?) { ${command} }`;
 }
 
+export function powerShellWithEnv(env: Readonly<Record<string, string>>, command: string): string {
+  const names = Object.keys(env);
+  const keep = names.map((name, i) => `$old${i} = $env:${name}`).join("; ");
+  const set = names.map((name) => `$env:${name} = ${env[name]}`).join("; ");
+  const back = names.map((name, i) => `$env:${name} = $old${i}`).join("; ");
+  return `& { ${keep}; try { ${set}; ${command} } finally { ${back} } }`;
+}
+
+export function powerShellOnceEnded(pid: number, command: string, opened?: string): string {
+  const mark = opened ? `New-Item -ItemType File -Force -Path ${powerShellLiteral(opened)} | Out-Null; ` : "";
+  return `${mark}Wait-Process -Id ${pid} -ErrorAction SilentlyContinue; ${command}`;
+}
+
 /** A PowerShell line that runs the program `argv[0]` with the rest as its arguments, and exits with its exit code. */
 export function powerShellCommandLine(argv: readonly string[]): string {
   const [program = "", ...args] = argv;
   // `&` runs a quoted program; `exit $LASTEXITCODE` passes its code on (PowerShell's own would be 0 or 1).
   return [`&`, powerShellLiteral(program), ...args.map(powerShellQuote)].join(" ") + "; exit $LASTEXITCODE";
+}
+
+/** A PowerShell line that runs an agent's own command (`words`, the program first) in `folder`; `after`: once process `after` has ended. */
+export function powerShellAgentCommand(folder: string, words: readonly string[], after?: number): string {
+  const command = words.map((word) => (/^--?[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9_-]+)?$/.test(word) ? word : powerShellQuote(word))).join(" ");
+  return powerShellInFolder(folder, after === undefined ? command : powerShellOnceEnded(after, command));
 }
 
 /** Always single-quoted, with every PowerShell single quote doubled. */

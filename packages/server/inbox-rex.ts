@@ -42,6 +42,7 @@ import { graphemesOf } from "@plannotator/core/inbox-format";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxPaneNow } from "./inbox-herdr";
 import { connectRex, RexCallError, RexUnavailable, type RexConnection } from "./inbox-rex-socket";
+import { connectRexProgram } from "./inbox-rex-program";
 import { inboxRexSocketPick, type InboxRexSocket } from "./inbox-rex-where";
 
 /** The longest a background read (where agents live) may take, connecting included; past it nothing is shown. */
@@ -183,6 +184,7 @@ export interface InboxRexOptions {
    * app, "Rex is here" means its server answers, and Show in Rex asks every app attached to it. Default false.
    */
   headless?: boolean;
+  program?: () => string | readonly string[] | null;
   /** This user's id: the socket and the app's connection must be this user's. Default: the process's own. */
   uid?: number | null;
   readTimeoutMs?: number;
@@ -253,7 +255,7 @@ export type InboxRex = ReturnType<typeof createInboxRex>;
 /**
  * Where the window a Show in Rex click came from is: `here`, this computer's own window; `away`, another computer's
  * (the tailnet, or a linked machine's window through the machine link). `anywhere`: from another computer's, and with
- * none of the person's apps attached from elsewhere, the one on this computer (a permission card's Continue in Rex).
+ * none of the person's apps attached from elsewhere, the one on this computer (a permission card's Answer in Rex).
  */
 export type InboxRexReach = "here" | "away" | "anywhere";
 
@@ -266,7 +268,8 @@ function firstBlock(ids: unknown): string | null {
 export function createInboxRex(options: InboxRexOptions) {
   const now = options.now ?? Date.now;
   const uid = options.uid !== undefined ? options.uid : (process.getuid?.() ?? null);
-  const readTimeout = options.readTimeoutMs ?? INBOX_REX_READ_TIMEOUT_MS;
+  const program = options.program ?? null;
+  const readTimeout = options.readTimeoutMs ?? (program ? 3_000 : INBOX_REX_READ_TIMEOUT_MS);
   const openTimeout = options.openTimeoutMs ?? INBOX_REX_OPEN_TIMEOUT_MS;
   const showTimeout = options.showTimeoutMs ?? INBOX_REX_SHOW_TIMEOUT_MS;
   const showRefused = options.showRefusedMs ?? INBOX_REX_SHOW_REFUSED_MS;
@@ -278,14 +281,15 @@ export function createInboxRex(options: InboxRexOptions) {
   // A place the person named (`REX_SERVER`, such as a shared server's socket) may be another account's; one found by
   // convention is this user's own. This user's own comes first (`inboxRexSocketPick`): a shared server named in the
   // profile never hides the person's own personal server, where agents can start.
-  const socketPath = () => inboxRexSocketPick(sockets, inboxRexSocketOk, uid);
+  const socketPath = () => (program ? program() : inboxRexSocketPick(sockets, inboxRexSocketOk, uid));
+  const connect = (path: string | readonly string[], timeoutMs: number) => (program || typeof path !== "string" ? connectRexProgram(path, { timeoutMs }) : connectRex(path, { timeoutMs, version: options.version }));
   /**
    * The socket in use is this user's own (its owner, not who named it). Only there are agents started, and only
    * there is a tailnet login taken for this person's: another account's server (a shared one) is read, never more.
    */
   const socketOwn = () => {
     const path = socketPath();
-    return path !== null && inboxRexSocketOk(path, uid);
+    return path !== null && (program !== null || (typeof path === "string" && inboxRexSocketOk(path, uid)));
   };
 
   /** No asking before this (a Rex that did not answer in time). */
@@ -369,7 +373,7 @@ export function createInboxRex(options: InboxRexOptions) {
   const readConnection = (): Promise<RexConnection> => {
     const path = socketPath();
     if (!path) return Promise.reject(new RexUnavailable("no Rex here"));
-    reader ??= connectRex(path, { timeoutMs: readTimeout, version: options.version }).then(async (rex) => {
+    reader ??= connect(path, readTimeout).then(async (rex) => {
       try {
         await reachAll(rex);
         return rex;
@@ -402,7 +406,7 @@ export function createInboxRex(options: InboxRexOptions) {
   const read = async <T>(work: (rex: RexConnection) => Promise<T>, ownMs?: number): Promise<T | null> => {
     const own = ownMs !== undefined;
     if (!own) lastLate = false;
-    if (closed || sockets.length === 0) return null;
+    if (closed || (sockets.length === 0 && !program)) return null;
     if (!own && now() < quietUntil) {
       lastLate = true;
       return null;
@@ -441,7 +445,7 @@ export function createInboxRex(options: InboxRexOptions) {
     if (!path) return null;
     let rex: RexConnection | null = null;
     try {
-      rex = await connectRex(path, { timeoutMs, version: options.version });
+      rex = await connect(path, timeoutMs);
       return await work(rex);
     } catch {
       return null;
@@ -493,7 +497,7 @@ export function createInboxRex(options: InboxRexOptions) {
       // own, or one that came in by ssh as this account). A tailnet login is this person's only on a server that is
       // this user's own, which lets in only its owner unless they opened it wider; on another account's server it
       // may be anyone's. An app that is not this person's is never asked anything.
-      const mine = principal.kind === "peer" ? uid === null || principal.uid === uid : principal.kind === "tailscale" && own;
+      const mine = principal.kind === "peer" ? uid === null || principal.uid === uid : (principal.kind === "tailscale" || principal.kind === "windows_peer") && own;
       out.push({ id: c.client_id, pid: typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? pid : null, local, mine, label: cleanName(info.label) });
     }
     return out;
@@ -676,7 +680,7 @@ export function createInboxRex(options: InboxRexOptions) {
         block: {
           flavor: TERMINAL_FLAVOR,
           // The person's own shell as a login shell reads their profile; the Inbox's PATH is added (the profile's comes first).
-          options: { command: ["/bin/sh", "-c", request.command], login: true, ...(request.pathPrepend?.length ? { path_prepend: [...request.pathPrepend] } : {}) },
+          options: { command: program ? ["powershell.exe", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", request.command] : ["/bin/sh", "-c", request.command], login: true, ...(request.pathPrepend?.length ? { path_prepend: [...request.pathPrepend] } : {}) },
         },
       };
       // The session the Inbox made for this project, by the id it kept (never one found by its name), while Rex

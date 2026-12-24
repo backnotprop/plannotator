@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { InboxCardHistoryEntry, InboxCardPriority, InboxCardRef, InboxCardWire, InboxListRow, InboxProjectRepo, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
+import { inboxCardAskBody, inboxAgentName } from '@plannotator/core/inbox-types';
 import { InboxHeldError, heldWords, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
-import { findTarget, hostLabel } from '../compose/model';
+import { findTarget } from '../compose/model';
 import { CardPanel } from './CardPanel';
-import { agentState, askWhereBody, messageKey, startBody, type BoardMove } from './model';
+import { messageKey, type BoardMove } from './model';
+import { cardApi } from './cardApi';
+import { cardHolder, stoppable } from './cardState';
+import { GiveList } from './GiveList';
+import type { CardStates } from './useCardStates';
+import { keptWords, type Gave, type useCardGive } from './useCardGive';
 import { newUuid } from '../uuid';
 import { farMachine } from './farCards';
 
@@ -16,9 +22,9 @@ import { farMachine } from './farCards';
 export function OpenedCard({
   card,
   projectName,
+  projectLabel,
   projectRoot,
   sessions,
-  live,
   phone,
   now,
   rowOf,
@@ -26,25 +32,33 @@ export function OpenedCard({
   onMove,
   onLane,
   dropAsk,
-  onSend,
+  giveAsk,
+  states,
+  gives,
+  hereSessions,
+  machines,
+  home,
   onChanged,
   onOpenThread,
-  onCreateThread,
   initiatives,
   onInitiative,
   onPriority,
   machine,
   onHeld,
+  failed,
 }: {
   card: InboxCardWire;
   projectName: string;
+  /** With its computer, when it is on another one. */
+  projectLabel: string;
   projectRoot: string | null;
   sessions: ComposeSessionsModel | null;
-  live: { session: string; busy: boolean | null }[] | null;
   /** The linked machine that holds the card (its agents are that machine's), or null for this Inbox's own. */
   machine: MachineView | null;
   /** A write held for that machine while it is asleep: the window's clock toast. */
   onHeld: (cause: InboxHeldError) => void;
+  /** A move of it that failed, where the Board's own line is not on screen (a phone). */
+  failed: string | null;
   phone: boolean;
   now: number;
   rowOf: (threadId: string) => InboxListRow | null;
@@ -55,10 +69,16 @@ export function OpenedCard({
   onLane: (lane: string) => void;
   /** Drop… from the card's right-click menu (a new number each time): the reason field opens, focused. */
   dropAsk: number;
-  onSend: () => void;
+  /** Give to… on the small card (a new number each time): the list of agents opens. */
+  giveAsk: number;
+  states: CardStates;
+  gives: ReturnType<typeof useCardGive>;
+  /** This computer's running agents (`sessions` are the card's own computer's), and every computer an agent can be on. */
+  hereSessions: ComposeSessionsModel | null;
+  machines: readonly MachineView[];
+  home: string | null;
   onChanged: (card?: InboxCardWire) => void;
   onOpenThread: (threadId: string) => void;
-  onCreateThread: (session: string | null, opener: HTMLElement) => void;
   /** Every initiative, deleted ones too (the history names them); the menu offers the live ones. */
   initiatives: readonly InboxInitiative[];
   onInitiative: (initiative: string | null) => void;
@@ -99,38 +119,55 @@ export function OpenedCard({
     };
   }, [card.id, refKey]);
   const agentSession = card.agent?.kind === 'agent' ? card.agent.session : null;
-  // "Ask for an update" and "Create thread": the card's agent while it is live, else a live session in the card's project.
-  const askTarget = (() => {
-    if (!sessions) return null;
-    const own = findTarget(sessions.projects, agentSession);
-    if (own) return own;
-    const group = sessions.projects.find((g) => g.project.id === card.project_id || (projectRoot !== null && g.project.root === projectRoot));
-    return group?.sessions[0] ? { ...group.sessions[0], project: group.project } : null;
-  })();
-  /**
-   * A message to the agent: into the card's thread when the card's own agent
-   * is live there, else a new thread to the live session (linked to the
-   * card). Answers the message's id.
-   */
-  // One key per action on this opened card, kept across retries (a lost answer replays the message
-  // instead of sending a second one), and fresh after it went (a later Ask is a new message).
-  const startKey = useRef(newUuid());
+  // "Ask for an update": the card's agent while it is live, in the card's thread.
+  const askTarget = sessions ? findTarget(sessions.projects, agentSession) : null;
+  // Kept across retries (a lost answer replays the message instead of sending a second one), and fresh after it went.
   const askKey = useRef(newUuid());
-  const tellAgent = async (body: string, key: string, link: boolean): Promise<string> => {
-    if (!askTarget) throw new Error('No agent is running in this project.');
+  const tellAgent = async (body: string, key: string): Promise<void> => {
+    if (!askTarget) throw new Error('Its agent is not running any more.');
     const idempotency = messageKey(key, askTarget.session, body);
     const thread = card.threads.find((id) => rowOf(id)?.project.id === card.project_id) ?? card.threads[0];
-    if (thread && askTarget.session === agentSession) {
+    if (thread) {
       const sent = await inboxApi.newMessage(thread, { session: askTarget.session, body, idempotency_key: idempotency });
       // Held for an asleep linked machine: it goes when that machine is back, and the card is not marked sent before.
       if (sent.held) throw new Error(heldWords(machine));
-      return sent.message?.id ?? idempotency;
+      return;
     }
     const started = await inboxApi.startThread({ to: { host: askTarget.host, session: askTarget.session }, body, idempotency_key: idempotency }, farMachine(card));
-    // A send links the thread itself; an Ask links it here.
-    if (link) onChanged((await inboxApi.editCard(card.id, { op: 'link', thread_id: started.thread_id })).card);
-    return started.message.id;
+    onChanged((await inboxApi.editCard(card.id, { op: 'link', thread_id: started.thread_id })).card);
   };
+  const state = states.of(card);
+  const agent = states.agents.of(card);
+  const from = farMachine(card);
+  const takes = gives.places.takes(from);
+  const stops = state?.kind === 'working' || state?.kind === 'needs' ? stoppable(agent) : null;
+  const waiting = state?.kind === 'waiting' && takes;
+  // An agent in the middle of its turn keeps the card, unless the Inbox can stop it: never two on one card.
+  const givable = card.column !== 'dropped' && card.column !== 'done' && state?.kind !== 'giving' && (state?.kind !== 'working' || state.resting || stops !== null) && (state?.kind !== 'waiting' || takes);
+  const [listOpen, setListOpen] = useState(giveAsk > 0);
+  useEffect(() => {
+    if (giveAsk > 0) setListOpen(true);
+  }, [giveAsk]);
+  useEffect(() => {
+    if (!givable) setListOpen(false);
+  }, [givable]);
+  const words = (cause: unknown, otherwise: string) => (cause instanceof Error ? cause.message : otherwise);
+  const [stopFailed, setStopFailed] = useState<string | null>(null);
+  const [told, setTold] = useState<{ words: string } | null>(null);
+  /** Said once: where its agent keeps the card, the line at the foot says why. */
+  const gave = (went: Gave) => {
+    setStopFailed(went.kept ? went.words : null);
+    setTold({ words: went.kept ? '' : went.words });
+  };
+  /** Stop its agent where the Inbox can, then the move; a stop that fails moves nothing. */
+  const stop = async () => {
+    setStopFailed(null);
+    if (stops) await inboxApi.launchStop(stops, from);
+  };
+  const onStopFailed = (cause: unknown) => setStopFailed(words(cause, 'Its agent did not stop. Try again.'));
+  const project = projectRoot === null ? null : { id: card.project_id, name: projectName, root: projectRoot };
+  const holderName = cardHolder(card) ? (card.sent?.session_name ?? (typeof agent === 'object' ? (agent?.label ?? agent?.title ?? null) : null)) : null;
+
   return (
     <CardPanel
       card={card}
@@ -139,48 +176,83 @@ export function OpenedCard({
       onInitiative={onInitiative}
       onPriority={onPriority}
       refs={refs}
-      projectName={projectName}
+      projectName={projectLabel}
       repo={repo}
-      state={agentState(agentSession, live)}
-      canAsk={askTarget !== null}
-      askNote={
-        askTarget && agentSession && askTarget.session !== agentSession
-          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host, askTarget.runtime)} session in ${askTarget.project.name}.`
+      state={state}
+      failed={stopFailed ?? failed}
+      holderName={holderName && cardHolder(card) && holderName !== inboxAgentName(cardHolder(card)!) ? holderName : null}
+      givable={givable}
+      give={{
+        open: listOpen,
+        onToggle: () => setListOpen((was) => !was),
+        list: givable && (
+          <GiveList
+            open={listOpen}
+            words={card}
+            from={from}
+            project={project}
+            places={gives.places}
+            machines={machines}
+            sessions={hereSessions}
+            home={home}
+            phone={phone}
+            host={typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.pn-inbox')}
+            onClose={() => setListOpen(false)}
+            onGive={(to, trust) => {
+              setListOpen(false);
+              void (stops ? stop() : Promise.resolve()).then(() => gives.give(card, to, trust).then(gave), (cause) => gives.fail(card, to, words(cause, 'Its agent did not stop.')));
+            }}
+          />
+        ),
+      }}
+      before={waiting ? 'take-back' : stops ? 'stop' : null}
+      onTakeBack={
+        waiting && card.sent
+          ? async () => {
+              try {
+                onChanged({ ...(await cardApi.unsend(card.id, card.sent!.at)), machine: card.machine });
+                return null;
+              } catch (cause) {
+                onChanged();
+                return keptWords(cause, 'It was not taken back. Try again.');
+              }
+            }
           : null
       }
+      onAsk={
+        askTarget
+          ? async () => {
+              try {
+                await tellAgent(inboxCardAskBody(card), askKey.current);
+                askKey.current = newUuid();
+                return null;
+              } catch (cause) {
+                return words(cause, 'Nothing was sent.');
+              }
+            }
+          : null
+      }
+      told={told}
+      onTryAgain={() => void gives.tryAgain(card).then((went) => (went?.card || went?.kept ? gave(went) : (went && gave(went), setListOpen(true))))}
+      onTitle={async (title) => {
+        try {
+          onChanged((await inboxApi.editCard(card.id, { op: 'edit', title })).card);
+          return true;
+        } catch (cause) {
+          if (!(cause instanceof InboxHeldError)) return false;
+          onHeld(cause);
+          return true;
+        }
+      }}
       rowOf={rowOf}
       phone={phone}
       now={now}
       onClose={onClose}
       onColumn={onLane}
-      onShip={() => onMove({ op: 'move', column: 'done' })}
+      onShip={() => void stop().then(() => onMove({ op: 'move', column: 'done' }), onStopFailed)}
       onRestore={() => onMove({ op: 'restore' })}
-      onDrop={(reason, fromMenu) => onMove({ op: 'drop', reason }, fromMenu)}
+      onDrop={(reason, fromMenu) => void stop().then(() => onMove({ op: 'drop', reason }, fromMenu), onStopFailed)}
       dropAsk={dropAsk}
-      onSend={onSend}
-      onStart={async () => {
-        // Start: the card's agent (else a live session in its project) is told to begin, in the card's
-        // thread when that agent is the card's own; the card shows "Sent to <agent>" until it moves.
-        if (!askTarget) return 'No agent is running in this project.';
-        try {
-          const messageId = await tellAgent(startBody(card), startKey.current, false);
-          onChanged((await inboxApi.editCard(card.id, { op: 'send', thread_id: messageId })).card);
-          startKey.current = newUuid();
-          return null;
-        } catch (cause) {
-          return cause instanceof Error ? cause.message : 'Nothing was sent.';
-        }
-      }}
-      onAsk={async () => {
-        if (!askTarget) return 'No agent is running in this project.';
-        try {
-          await tellAgent(askWhereBody(card), askKey.current, true);
-          askKey.current = newUuid();
-          return null;
-        } catch (cause) {
-          return cause instanceof Error ? cause.message : 'Nothing was sent.';
-        }
-      }}
       onNotes={async (notes) => {
         try {
           onChanged((await inboxApi.editCard(card.id, { op: 'edit', notes })).card);
@@ -209,9 +281,6 @@ export function OpenedCard({
         }
       }}
       onOpenThread={onOpenThread}
-      onCreateThread={(opener) => onCreateThread(askTarget?.session ?? null, opener)}
     />
   );
 }
-
-/** Letter marks (letterMarks.tsx): the card's project mark (16 px) in its meta, while project marks show. */

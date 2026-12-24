@@ -13,6 +13,8 @@
  *   same release): the open thread's look is recorded again, the agent's next
  *   message shows, a draft saves and a reply is sent, with no reload and
  *   nothing said about it.
+ * - A reply, a Re-ask of picked threads or a message to the Inbox assistant sent before the page has taken the
+ *   restarted Inbox is refused, then goes by itself, once.
  * - The Inbox that comes back runs on a copy of the data folder (what a
  *   restore from a backup, or another Inbox taking the port, looks like): the
  *   page writes nothing into it. With nothing unsaved it reloads onto the copy
@@ -26,8 +28,9 @@
 
 import { expect, test, type Page, type Request } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { INBOX_BRIDGE_POLL_PATH } from '../../packages/shared/inbox/connection';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
@@ -134,6 +137,121 @@ test('the same Inbox restarts under an open page: the look, a draft and a reply 
   await expect(pane(page).locator('[data-message-id]').getByText(words)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(REFUSED)).toHaveCount(0);
   expect(loads).toBe(0);
+});
+
+/** Restarts the Inbox and holds the page's own catch-up: until the answer is called, the page's writes carry the old run's session. */
+async function restartHeld(page: Page): Promise<() => void> {
+  let letGo = () => {};
+  const gate = new Promise<void>((resolve) => (letGo = resolve));
+  const isRead = (req: Request) => req.method() === 'GET' && new URL(req.url()).pathname === '/api/inbox/drafts';
+  await page.route('**/api/inbox/drafts', async (route) => {
+    if (isRead(route.request())) await gate;
+    await route.continue();
+  });
+  const catchingUp = page.waitForRequest(isRead, { timeout: 30_000 });
+  expect(start(['inbox', 'restart'])).toBe(world.inbox);
+  await catchingUp;
+  return letGo;
+}
+
+test('a reply sent while the page still reads the restarted Inbox goes by itself, once, also with Send pressed again meanwhile', async ({ page }) => {
+  test.setTimeout(120_000);
+  const threadId = await agentStarts('Retry window for the rollout');
+  await openThread(page, threadId, 'Retry window for the rollout');
+  const words = `Keep it at 25% (${Date.now()}).`;
+  await page.locator('[data-reply-button]').click();
+  await page.keyboard.type(words);
+  await posted(page, /\/draft$/, 200);
+
+  const letGo = await restartHeld(page);
+
+  const refused = posted(page, /\/reply$/, 409);
+  const send = posted(page, /\/reply$/, 200);
+  await page.locator('[data-reply-send]').last().click();
+  await refused;
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.locator('[data-reply-send]').last().click({ force: true, timeout: 1_000 }).catch(() => {});
+  letGo();
+  await send;
+  await expect(pane(page).locator('[data-message-id]').getByText(words)).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.getByText(REFUSED)).toHaveCount(0);
+  await page.waitForTimeout(1_500);
+  const stored = (await (await page.request.get(`${world.inbox}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { body: string }[] } };
+  expect(stored.thread.messages.filter((message) => message.body.includes(words))).toHaveLength(1);
+});
+
+test('Re-ask on a picked thread while the page still reads the restarted Inbox goes by itself, once', async ({ page }) => {
+  test.setTimeout(120_000);
+  const asked = await world.agent.send({
+    project_path: world.path,
+    subject: 'Which region first?',
+    body: [':::question', 'Which region first?', '', '- [ ] Frankfurt', '- [ ] Virginia', '', 'Recommended: Frankfurt', ':::'].join('\n'),
+    agent_session: 'ses_restart_reask',
+  } as Parameters<SimAgent['send']>[0]);
+  const threadId = String(asked.thread_id);
+  await page.goto(world.inbox);
+  await page.locator(`.ib-lbody [data-thread-id="${threadId}"]`).first().click({ modifiers: ['ControlOrMeta'] });
+  await expect(page.locator('[data-pick-bar] [data-pick-count="1"]')).toBeVisible();
+  await page.waitForTimeout(1_500);
+
+  const letGo = await restartHeld(page);
+  const refused = posted(page, /\/reask$/, 409);
+  const send = posted(page, /\/reask$/, 200);
+  await page.locator('[data-pick-bar] [data-pick-menu="more"]').click();
+  await page.locator('[data-pick-popup] [data-bulk-action="reask"]').click();
+  await refused;
+  letGo();
+  await send;
+  await page.waitForTimeout(1_500);
+  const stored = (await (await page.request.get(`${world.inbox}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { author: { kind: string } }[] } };
+  expect(stored.thread.messages.filter((message) => message.author.kind === 'person')).toHaveLength(1);
+});
+
+test('a New message to the Inbox assistant while the page still reads the restarted Inbox goes by itself, once', async ({ page }) => {
+  test.setTimeout(120_000);
+  const config = join(world.dataDir, 'config.json');
+  const was = existsSync(config) ? readFileSync(config, 'utf8') : '{}';
+  writeFileSync(config, JSON.stringify({ ...(JSON.parse(was) as Record<string, unknown>), experimental: { assistant: true } }));
+  // An agent that cannot start: the message then waits in a thread of its own, and no real agent runs.
+  writeFileSync(join(world.dataDir, 'inbox', 'assistant.json'), JSON.stringify({ agent: 'no-such-agent' }));
+  try {
+    // A live session, so New message has a To to choose.
+    const { port, token } = JSON.parse(readFileSync(join(world.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+    await fetch(`http://127.0.0.1:${port}${INBOX_BRIDGE_POLL_PATH}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ session: 'ses_restart_live', host: 'claude-code', waitMs: 100, project_path: world.path, started_at: Date.now() - 60_000, busy: false, idle_since: Date.now() - 60_000 }),
+    });
+    await page.goto(world.inbox);
+    await page.locator('.ib-side [data-open-compose]').first().click();
+    const dialog = page.locator('dialog[data-compose]');
+    await dialog.locator('button[data-compose-to]').click();
+    await page.locator('[data-compose-assistant]').click();
+    await expect(dialog.locator('[data-compose-to-assistant]')).toBeVisible();
+    const words = `Who owns the ledger export? (${Date.now()})`;
+    const draft = posted(page, /\/drafts(\/|$)/, 200);
+    await dialog.locator('textarea').first().fill(words);
+    await draft;
+    await page.waitForTimeout(1_500);
+
+    const letGo = await restartHeld(page);
+    const refused = posted(page, /\/assistant\/send$/, 409);
+    const send = posted(page, /\/assistant\/send$/, 200);
+    await dialog.locator('[data-compose-send]').click();
+    await refused;
+    letGo();
+    await send;
+    await expect(dialog).toBeHidden();
+    const holding = async () => {
+      const list = (await (await page.request.get(`${world.inbox}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] };
+      return new Set(list.sections.flatMap((section) => section.threads).filter((row) => JSON.stringify(row).includes(words)).map((row) => row.thread_id)).size;
+    };
+    await expect.poll(holding, { timeout: 30_000 }).toBe(1);
+    await page.waitForTimeout(1_500);
+    expect(await holding()).toBe(1);
+  } finally {
+    writeFileSync(config, was);
+  }
 });
 
 /** Start the stopped Inbox on a copy of its data folder: the same files in another folder at the same path, what a restore from a backup leaves. */

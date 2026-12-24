@@ -256,7 +256,7 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
       const rw = document.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`)!;
       const r = rw.getBoundingClientRect();
       const t = rw.querySelector('.ib-l1 > .ib-rtag')!.getBoundingClientRect();
-      const group = rw.closest('[role="group"]')!.getBoundingClientRect();
+      const group = rw.closest('.ib-group')!.getBoundingClientRect();
       return {
         tag: { x: t.x - r.x, y: t.y - r.y, width: t.width, height: t.height },
         row: { x: r.x, y: r.y - group.y, width: r.width, height: r.height },

@@ -1,3 +1,4 @@
+import type { PointerEvent } from 'react';
 import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { AttachmentsCount } from '../components/AttachmentTiles';
 import { MessageMenu, type CopyMenuHost } from '../components/CopyMenus';
@@ -19,6 +20,8 @@ export type MessageHeadData = {
   message: InboxMessageWire;
   coordinatorReply?: boolean;
   phone: boolean;
+  /** A phone's head, outside the coordinator's chat: no Reply arrow beside the name, it is ⋯'s first item. */
+  menuReply?: boolean;
   one: boolean;
   isNew: boolean;
   revealed: boolean;
@@ -44,6 +47,8 @@ export type MessageHeadData = {
   fileCount: number;
   filesOpen: boolean;
   changed: number;
+  /** The count above the files stands close under the head (parts/filesNear.ts): a narrow head leaves its own out when nothing else is on that line. */
+  filesNear?: boolean;
   live: boolean;
   /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept on an agent's message; the person's has none). */
   face: 'plain' | 'skills' | null;
@@ -84,7 +89,13 @@ export function drawMessageHead(d: MessageHeadData) {
   const hide = one ? undefined : true;
   const quietIn = d.folder === d.home;
   const quietTo = isAgent ? !d.ended : d.soloTo && d.tagNames === null && !message.nudge && message.board_request !== true;
+  const countLeads = quietIn && quietTo;
+  const countRepeats = countLeads && d.filesNear === true && !d.filesOpen && d.changed === 0;
   const toggle = () => acts.current.toggleMessage(message.id);
+  // Reply is in ⋯: words selected in the message are read at the press, before the tap clears them.
+  const quoteAtMore = (event: PointerEvent) => {
+    if ((event.target as Element).closest('[data-message-more]')) acts.current.quoteAtPress(message.id);
+  };
   const count =
     d.fileCount > 0 ? (
       <AttachmentsCount
@@ -105,7 +116,7 @@ export function drawMessageHead(d: MessageHeadData) {
       takeBackOf={() => acts.current.takeBackOf(message)}
       live={d.live}
       head={(more) => (
-        <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined}>
+        <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined} onPointerDown={d.menuReply ? quoteAtMore : undefined}>
           {!d.coordinatorReply && (
             <>
               {!one && (
@@ -158,7 +169,7 @@ export function drawMessageHead(d: MessageHeadData) {
                     )}
                   </span>
                 </span>
-                {count && <span className="ib-fl-files">{count}</span>}
+                {count && <span className="ib-fl-files" data-count-leads={countLeads ? '' : undefined} data-count-repeats={countRepeats ? '' : undefined}>{count}</span>}
               </span>
               <span className="ib-fl-chips" />
             </>
@@ -167,7 +178,7 @@ export function drawMessageHead(d: MessageHeadData) {
             <Tip content={d.fullWhen}>
               <span data-full-when="">{time}</span>
             </Tip>
-            {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
+            {d.live && !d.menuReply && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
               <Tip content="Reply">
                 <button
                   type="button"

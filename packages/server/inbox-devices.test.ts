@@ -750,8 +750,8 @@ describe("the device door, on the binary", () => {
     // The same key again: the recorded answer, nothing new written.
     const again = await door(`messages/${threadId}/reply`, { body: { idempotency_key: key, words: "@Pi take the retries.", tags: [{ session: "gone" }] } });
     expect(again.headers.get("idempotent-replayed")).toBe("true");
-    // A session that is not live: refused, nothing written.
-    const gone = await door(`messages/${threadId}/reply`, { body: { idempotency_key: keys(), words: "x", tags: [{ session: "nobody" }] } });
+    // Adding a session that is not live: refused, nothing written. (A plain tag of one is kept and wakes nobody.)
+    const gone = await door(`messages/${threadId}/reply`, { body: { idempotency_key: keys(), words: "x", tags: [{ session: "nobody", mode: "add" }] } });
     expect([gone.status, ((await gone.json()) as Json).code]).toEqual([409, "session_not_live"]);
   });
 

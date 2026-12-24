@@ -25,7 +25,8 @@
  *   reached the machine (rule 15).
  */
 
-import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_SECTIONS, inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxRankedThread, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { inboxRowAfterDraft, newestFirst } from "@plannotator/core/inbox-list";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
@@ -36,6 +37,7 @@ import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./in
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
 import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
 import { readSharedReactions, type SharedReactions } from "./inbox-reactions-shared";
@@ -91,6 +93,7 @@ export interface PeerRecord {
  */
 export const PEER_REREAD_EVENTS = ["snoozes", "pins", "priority", "agent-faces", "tags", "show-archived", "grid-seen", "artifact-pins", "reactions", "links", "capability-set", "coordinators", "rules"] as const;
 export type PeerRereadEvent = (typeof PEER_REREAD_EVENTS)[number];
+const SECTION_ORDER = INBOX_SECTIONS.map((section) => section.id);
 const isRereadEvent = (event: string): event is PeerRereadEvent => (PEER_REREAD_EVENTS as readonly string[]).includes(event);
 
 export interface PeerList {
@@ -103,6 +106,8 @@ export interface PeerList {
   marks: string[];
   /** Its starred threads, in its own order (its list's `pins`). */
   pins: string[];
+  /** Its Priority ranking (its list's `ranking`); none from an Inbox before it. */
+  ranking: InboxRankedThread[];
   /** Its live tags (its list's `tags`; none from an Inbox before thread tags), each with its colour from one that keeps them. */
   tags: InboxInitiative[];
   /** Its "Show tag colors" and own colours (its list's `tag_colours`); null from an Inbox before tag colours. */
@@ -301,6 +306,8 @@ export class PeerLink {
   private deliveriesSessions = false;
   private deliveriesAgents = false;
   private deliveriesLabels = false;
+  /** Moves when what its `sessions` read answers can have: a session or a project there changed, or its line did. */
+  sessionsRev = Date.now();
   private flushDelay = 0;
   private readonly t: PeerLinkTimings;
   /** Held answers' files, in their own lane (inbox-outbox-file-lane.ts): nothing in the write queue waits on one. */
@@ -343,6 +350,7 @@ export class PeerLink {
 
   private setState(state: PeerLinkState, reason: string | null = null) {
     if (this.state === state && this.reason === reason) return;
+    this.sessionsMoved();
     if (this.state !== state) this.since = Date.now();
     const left = this.state === "online" && state !== "online";
     this.state = state;
@@ -390,6 +398,11 @@ export class PeerLink {
     if (this.listRetryTimer) clearTimeout(this.listRetryTimer);
     this.listRetryTimer = null;
     this.owed.clear();
+  }
+
+  private sessionsMoved(): void {
+    // A clock's time, so a count from before this Inbox restarted never comes again.
+    this.sessionsRev = Math.max(this.sessionsRev + 1, Date.now());
   }
 
   /** That machine's live sessions moved: one read of its list for all that moved in `deliveriesMs`, at its end. */
@@ -527,7 +540,7 @@ export class PeerLink {
       const canvasOn = this.options.canvasOn?.() === true;
       // `run-steps`: its launched agents' steps, only those this Inbox names (`launch/steps-watch`; none until it does).
       // An older Inbox ignores the ask.
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", "subagents", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", "subagents", "cards", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -571,6 +584,7 @@ export class PeerLink {
             wasOnline = true;
             this.upSince = Date.now();
             this.listPlain = false;
+            this.sessionsMoved();
             this.setState("online");
             // The online event can reach a window before this read. A deletion while away moves
             // no cursor, so use the same list invalidation as a live deletion once the read lands.
@@ -588,6 +602,7 @@ export class PeerLink {
             this.cursor = Math.max(this.cursor ?? 0, seq);
             const record = JSON.parse(parsed.data) as Json;
             this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
+            if (record?.kind === "project") this.sessionsMoved();
             if (record?.kind === "steps") this.stepsChanged();
             else void this.refreshList();
             if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
@@ -614,8 +629,11 @@ export class PeerLink {
               this.applyDraft(row);
               this.options.onDrafts?.(threadId, true, row);
             } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
+          } else if (parsed.event === "cards") {
+            void this.refreshCards();
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
+            this.sessionsMoved();
             this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
           } else if (parsed.event === "canvas" || parsed.event === "canvas-job") {
             // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.
@@ -659,10 +677,20 @@ export class PeerLink {
   }
 
   /** Keep this machine's decorations (including optional Grid fields). Draft words stay out of list responses. */
-  private applyDraft({ thread_id, unsent, acted_at, section, unread, session_ended }: InboxReplyDraftRow) {
-    const index = this.rowIndex.get(thread_id);
+  private applyDraft(heard: InboxReplyDraftRow) {
+    const index = this.rowIndex.get(heard.thread_id);
     if (!this.list || index === undefined) return;
-    this.list.rows[index] = { ...this.list.rows[index]!, unsent, acted_at, section, unread, session_ended };
+    const { rows } = this.list;
+    const moved = rows[index]!.section !== heard.section;
+    rows[index] = inboxRowAfterDraft(rows[index]!, heard);
+    if (!moved) return;
+    rows.sort((a, b) => SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section) || newestFirst(a, b));
+    this.indexRows();
+  }
+
+  private indexRows(): void {
+    this.rowIndex.clear();
+    this.list?.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
   }
 
   // Every record reaches the open checklist immediately. For the sidebar and
@@ -808,6 +836,7 @@ export class PeerLink {
       snoozes: list.snoozes === true,
       marks: Array.isArray(list.marks) ? list.marks.filter((mark: unknown): mark is string => typeof mark === "string") : [],
       pins: Array.isArray(list.pins) ? list.pins.flatMap((row: Json) => (typeof row?.thread_id === "string" ? [row.thread_id] : [])) : [],
+      ranking: Array.isArray(list.ranking) ? list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? []) : [],
       tags: Array.isArray(list.tags)
         ? list.tags
             .filter((tag: unknown): tag is InboxInitiative & { look?: unknown } => isInboxInitiativeRecord(tag) && tag.deleted_at === null)
@@ -826,8 +855,7 @@ export class PeerLink {
       link_through: readLinkThroughWire(list.link_through),
       clock_ms: peerClockMs(list.now, Date.now()),
     };
-    this.rowIndex.clear();
-    this.list.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
+    this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
     this.options.onChange();
     return true;

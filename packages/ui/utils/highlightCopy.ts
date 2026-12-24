@@ -9,7 +9,7 @@ import { shimmerCopiedElements } from './copyShimmer';
  * plan diff turns a drag into a block composer, code review turns it into a
  * line range. The native copy then has nothing to copy. These put the
  * highlighted text into the copy event instead (a rendered-Markdown host passes
- * `getCopy`: Markdown as the plain text, rendered HTML beside it), unless the
+ * `getCopy`: the words as shown, rendered HTML beside them), unless the
  * person has a selection of their own: text selected in a field or anywhere
  * in the page always copies natively. A field that is not the highlight's
  * composer (a reply box, a search field) keeps the browser's own copy too.

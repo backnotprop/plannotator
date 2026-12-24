@@ -8,7 +8,7 @@
 .pn-inbox .ib-qo-jump:hover { color: var(--foreground); background: var(--muted); }
 .ib-qo-cards { padding-left: 34px; }
 .ib-qo-card + .ib-qo-card, .ib-qo-file + .ib-qo-card, .ib-qo-card + .ib-qo-file { margin-top: 12px; }
-.ib-qo-file { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: var(--ib-fs-14, 14px); }
+.ib-qo-file { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; overflow-wrap: anywhere; font-size: var(--ib-fs-14, 14px); }
 .ib-qo-empty { display: flex; align-items: center; gap: 8px; margin: 6px 0 14px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
 .ib-qo-fold { margin-top: 18px; }
 .ib-qo-group + .ib-qo-fold { margin-top: 22px; }

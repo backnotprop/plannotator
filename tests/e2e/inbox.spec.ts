@@ -24,6 +24,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { join, resolve } from 'node:path';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { noonZone } from './noon-zone';
 import { expectWordsColumnsPlain } from './row-words-plain';
 import { turnedOnCases } from './inbox-turned-on.cases';
 
@@ -103,14 +104,14 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   // PATH: this world's own bin and the system's tools, never the agents installed on the machine running the
   // spec (the first-run screen speaks about the agents it finds: none here). No test sandbox: Settings → Agents
   // reads the Claude Code setup this spec writes under HOME, which the sandbox's agent home would hide.
-  const env = { PATH: `${binDir}:/usr/bin:/bin`, HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir };
+  const env = { PATH: `${binDir}:/usr/bin:/bin`, HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_NO_APPS: '1' };
   // The first-run connect screen, not the tour's entry screen (inbox-tour.spec.ts proves that one).
   markTourDecided(dataDir);
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
   expect(url).toMatch(/^http:\/\/localhost:\d+\/$/);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  const context = await browser.newContext({ timezoneId: noonZone(), viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -309,18 +310,17 @@ test('agents write three threads in two projects; the rows land in the six secti
   const notice = page.locator('[data-inbox-notice]');
   await expect.poll(async () => (await notice.count()) > 0 || (await page.locator('.ib-lbody [data-thread-id]').count()) === 3).toBe(true);
   if (await notice.count()) await notice.click();
-  const stoppedRow = page.locator(`[data-section-id="stopped"] [data-thread-id="${stopped.thread_id}"]`);
+  const stoppedRow = page.locator(`.ib-lbody [data-thread-id="${stopped.thread_id}"][data-section="stopped"]`);
   await expect(stoppedRow).toBeVisible();
   // One question mark, filled in the Stopped tint (approval "inbox-question-mark").
   await expect(stoppedRow.locator('.ib-qn[data-wait-step="stop"] .ib-sr')).toHaveText('Stopped on you: 2 questions');
   await expect(stoppedRow).toContainText('2 questions');
   await expect(stoppedRow).toContainText('billing-svc');
-  const holdingRow = page.locator(`[data-section-id="holding"] [data-thread-id="${holding.thread_id}"]`);
+  const holdingRow = page.locator(`.ib-lbody [data-thread-id="${holding.thread_id}"][data-section="holding"]`);
   await expect(holdingRow.locator('.ib-qn[data-wait-step="hold"]')).toHaveCount(1);
-  const namedRow = page.locator(`[data-section-id="waiting"] [data-thread-id="${named.thread_id}"]`);
+  const namedRow = page.locator(`.ib-lbody [data-thread-id="${named.thread_id}"][data-section="waiting"]`);
   // The thread's name is the row's title (approval "list-rows-mail-icons").
   await expect(namedRow.locator('.ib-title')).toHaveText('refund-webhooks');
-  await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Holding up work\s*1$/, /^Waiting on you\s*1$/]);
   // Three waiting threads, even though one of them has two questions.
   await expect(side(page).getByRole('button', { name: /^Inbox/ })).toContainText('3');
   await expect(page.locator('[data-decide-nav], [data-decide-head], [data-decision-pill]')).toHaveCount(0);
@@ -342,7 +342,6 @@ test('a project folder filters the list and the sections still apply', async () 
   const named = `.ib-row[data-thread-id="${world.threads.named}"]`;
   const stoppedRow = `.ib-row[data-thread-id="${world.threads.stopped}"]`;
   const labelLeft = await leftOf(page, `${named} .ib-ags`);
-  expect(await leftOf(page, '.ib-band')).toBe(labelLeft - 12);
   const marksRight = await page.locator(`${named} .ib-ags`).evaluate((el) => el.getBoundingClientRect().right);
   // The project hugs the marks: the three-line row's 6px, no width reserved (the owner, 2026-10-31).
   const projectLeft = await page.locator(`${named} .ib-p`).evaluate((el) => el.getBoundingClientRect().left);
@@ -358,11 +357,9 @@ test('a project folder filters the list and the sections still apply', async () 
   await expect(page.locator('[data-project-tip] .ib-tip-path')).toHaveText(/docs-site$/);
   await page.mouse.move(5, 5);
   await expect(page.locator('.ib-lbody [data-thread-id]')).toHaveCount(1);
-  await expect(page.locator('.ib-band')).toHaveText([/^Holding up work\s*1$/]);
 
   await side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'billing-svc' })).toBeVisible();
-  await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Waiting on you\s*1$/]);
   // One project: no project label. The agents' marks start the row as they do
   // in every project's list (approval "list-rows-mail-icons"), and the title follows each
   // row's own marks 6px later, the Inbox rows' gap, no blank column before it (the owner,
@@ -548,7 +545,7 @@ test('"N new" waits behind the notice, and the list moves only on an action', as
   await shot('1.6-new-notice');
 
   await page.locator('[data-inbox-notice]').click();
-  await expect(page.locator(`[data-section-id="new"] [data-thread-id="${news.thread_id}"]`)).toBeVisible();
+  await expect(page.locator(`.ib-lbody [data-thread-id="${news.thread_id}"][data-section="new"]`)).toBeVisible();
   await expect(page.locator('[data-inbox-notice]')).toHaveCount(0);
 });
 
@@ -960,7 +957,7 @@ test('the Update button follows health ("ready"), and pressing it brings the new
   const after = registry();
   expect(after.pid).not.toBe(before.pid);
   expect(after.port).toBe(before.port);
-  // The page reloaded onto the new Inbox: the same store (the holding row, unfolded; named is Quiet now), the update line gone.
+  // The page reloaded onto the new Inbox: the same store (the holding row), the update line gone.
   await expect(page.locator(`[data-thread-id="${world.threads.holding}"]`)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.ib-upd')).toHaveCount(0);
 });

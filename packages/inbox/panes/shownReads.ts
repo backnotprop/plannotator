@@ -5,6 +5,7 @@ import { machineAway } from '../data/machineStates';
 import { heldThread, isThreadStale } from '../data/queries/thread';
 import { machineOf } from '../inboxUrl';
 import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch } from '../openThreadReads';
+import { noteDeliveriesReads } from '../readCauses';
 import type { KeyedSignal } from '../signal';
 import { STALE_OPEN_MS } from '../threadFlights';
 import type { PaneReads } from './paneReads';
@@ -175,7 +176,9 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
     /** The live sessions moved: a launched thread on screen reads its run line again, a swarm's thread its members' states. */
     launched: () => {
       owe(isLaunched);
-      return readAll(shown().filter(isLaunched));
+      const launched = shown().filter(isLaunched);
+      noteDeliveriesReads('launched', launched.length);
+      return readAll(launched);
     },
     stop: () => {
       for (const timer of machineTimers.values()) clearTimeout(timer);

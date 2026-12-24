@@ -4,8 +4,8 @@
  *
  * While on, it keeps three short rings: the window's recorded `/api/inbox/` requests (debugLog.ts `watchDebugRequests`:
  * start, first byte, end, size, how many others were out, the JSON parse), its long frames (Chrome's
- * `long-animation-frame` timing, else `longtask`), and when records were heard. A slow moment (perfMarks.ts: a refresh
- * after a record, a thread open, a Send) asks `writeSlowMoment` for its line: the phases, the reads inside it, the
+ * `long-animation-frame` timing, else `longtask`), and when records were heard. A slow moment (perfMarks.ts: the
+ * first list, a refresh after a record, a thread open, a Send) asks `writeSlowMoment` for its line: the phases, the reads inside it, the
  * long frames that overlap it with the names of our own functions they ran, and the page's shape then. A long frame of
  * STALL_MS or more while the tab is shown writes a `stall` line, at most one per STALL_EVERY_MS.
  *
@@ -13,9 +13,11 @@
  * Inbox served (another origin's, an extension's, are dropped). Never words, titles, names, paths or ids; the server
  * checks each field again (packages/shared/inbox/debug-log.ts `cleanWindowRecord`).
  */
+import { inboxUrl } from './inboxUrl';
 import { debugLogOn, debugMemory, debugNote, openRoute, watchDebugRequests, type DebugRequestWatch } from './debugLog';
-import { debugRouteLabel, INBOX_DEBUG_TOP } from '../shared/inbox/debug-log';
+import { DEBUG_SCRIPT, debugRouteLabel, INBOX_DEBUG_TOP, INBOX_DEBUG_PATH } from '../shared/inbox/debug-log';
 import { routeOf } from './app/route';
+import { shiftFields, startShifts } from './perfShifts';
 
 /** A long frame at least this long, while the tab is shown, is a `stall` line. */
 export const STALL_MS = 200;
@@ -39,6 +41,7 @@ interface Read {
 interface Script {
   f: string;
   k?: string;
+  file?: string;
   /** Where the function starts in its script (Chrome's `sourceCharPosition`): with that build's bundle, a minified name's place. */
   pos?: number;
   ms: number;
@@ -59,8 +62,11 @@ const heard: number[] = [];
 /** The main-thread time this module itself has spent, in ms: a line's `self_us` is its share. */
 let spent = 0;
 let lastStall = -Infinity;
+/** When the request watch began. */
+let watchedFrom = 0;
 let observer: PerformanceObserver | null = null;
 let stopWatching: (() => void) | null = null;
+let stopShifts: (() => void) | null = null;
 
 const clock = () => performance.now();
 const push = <T>(ring: T[], item: T, keep: number) => {
@@ -101,9 +107,14 @@ const FUNCTION_NAME = /^[A-Za-z_$][\w$]{0,47}$/;
 type LoafScript = { duration: number; sourceURL?: string; sourceFunctionName?: string; sourceCharPosition?: number; invokerType?: string; forcedStyleAndLayoutDuration?: number };
 type Loaf = PerformanceEntry & { blockingDuration?: number; styleAndLayoutStart?: number; scripts?: LoafScript[] };
 
-/** A script this Inbox served: its own origin. An extension's or another site's is never named. */
-function ours(url: string | undefined): boolean {
-  return typeof url === 'string' && typeof location !== 'undefined' && url.startsWith(`${location.origin}/`);
+/**
+ * The file of a script from the Inbox's own build, under `/assets/`; null for any other. An extension's, another
+ * site's, and a page an agent sent (this origin too, under `/api/`) are never named.
+ */
+function ourFile(url: string | undefined): string | null {
+  const assets = typeof location === 'undefined' ? null : `${location.origin}/assets/`;
+  const file = assets && url?.startsWith(assets) ? url.slice(assets.length) : '';
+  return DEBUG_SCRIPT.test(file) ? file : null;
 }
 
 /** A long frame as the rings keep it. */
@@ -111,8 +122,12 @@ export function frameOf(entry: Loaf): Frame {
   const scripts = entry.scripts ?? [];
   const end = entry.startTime + entry.duration;
   const fns = scripts
-    .filter((script) => ours(script.sourceURL))
-    .map((script) => ({
+    .flatMap((script) => {
+      const file = ourFile(script.sourceURL);
+      return file ? [{ script, file }] : [];
+    })
+    .map(({ script, file }) => ({
+      file,
       f: FUNCTION_NAME.test(script.sourceFunctionName ?? '') ? script.sourceFunctionName! : 'anonymous',
       k: INVOKER_KINDS.has(script.invokerType ?? '') ? script.invokerType : undefined,
       ms: script.duration,
@@ -146,6 +161,7 @@ function heardFrames(entries: PerformanceEntryList): void {
 
 /** Starts the rings and the long-frame observer (perfMarks.ts, debug on). Returns the teardown. */
 export function startBreakdown(): () => void {
+  watchedFrom = clock();
   stopWatching = watchDebugRequests(watch);
   const types = typeof PerformanceObserver === 'undefined' ? [] : (PerformanceObserver.supportedEntryTypes ?? []);
   const type = types.includes('long-animation-frame') ? 'long-animation-frame' : types.includes('longtask') ? 'longtask' : null;
@@ -157,10 +173,16 @@ export function startBreakdown(): () => void {
       observer = null;
     }
   }
+  stopShifts = startShifts({
+    timed: (work) => void timed(work),
+    around: (start, end) => ({ ...frameFields(start, end), ...pagePlace(), recs2s: recordsBefore(start) }),
+  });
   return stopBreakdown;
 }
 
 function stopBreakdown(): void {
+  stopShifts?.();
+  stopShifts = null;
   stopWatching?.();
   stopWatching = null;
   observer?.disconnect();
@@ -177,9 +199,9 @@ export function noteRecordHeard(at: number): void {
 }
 
 const PAGE_WORDS = new Set(['inbox', 'settings', 'whats-new', 'drafts', 'tour', 'board', 'reviews', 'prs', 'artifacts', 'scheduled', 'grid']);
-/** The page's shape at `at`: what is mounted and open, never what it says. */
-function pageShape(at: number): Record<string, unknown> {
-  const doc = typeof document === 'undefined' ? null : document;
+const recordsBefore = (at: number) => heard.filter((t) => t <= at && at - t <= RECENT_RECORDS_MS).length;
+/** The page the address names, and how its file is open. */
+function pagePlace(): Record<string, unknown> {
   const hash = typeof location === 'undefined' ? '' : location.hash;
   let pg: string | undefined;
   try {
@@ -188,16 +210,20 @@ function pageShape(at: number): Record<string, unknown> {
   } catch {
     pg = undefined;
   }
+  return { pg, view: openRoute(hash).view };
+}
+/** The page's shape at `at`: what is mounted and open, never what it says. */
+function pageShape(at: number): Record<string, unknown> {
+  const doc = typeof document === 'undefined' ? null : document;
   const msgs = doc ? doc.getElementsByClassName('ib-message').length : undefined;
   const folded = doc ? doc.getElementsByClassName('ib-message ib-folded').length : 0;
   return {
-    pg,
-    view: openRoute(hash).view,
+    ...pagePlace(),
     panes: doc ? doc.querySelectorAll('section.ib-pane').length : undefined,
     msgs,
     msgs_open: msgs === undefined ? undefined : msgs - folded,
     vis: shown(),
-    recs2s: heard.filter((t) => t <= at && at - t <= RECENT_RECORDS_MS).length,
+    recs2s: recordsBefore(at),
     inflight: reads.filter((read) => read.start < at && (read.end === undefined || read.end > at)).length,
     ...debugMemory(),
   };
@@ -215,23 +241,56 @@ export interface MomentSpan {
   spent?: number;
 }
 
+/** The long frames that overlap a stretch of time, and our longest scripts in them. */
+function frameFields(start: number, end: number): Record<string, unknown> {
+  const overlapping = frames.filter((frame) => frame.start <= end && frame.start + frame.ms > start);
+  if (overlapping.length === 0) return { lf: 0 };
+  const fns = new Map<string, Script>();
+  for (const fn of overlapping.flatMap((frame) => frame.fns)) {
+    const key = `${fn.file ?? ''}:${fn.f}:${fn.k ?? ''}:${fn.pos ?? ''}`;
+    const had = fns.get(key);
+    fns.set(key, had ? { ...had, ms: had.ms + fn.ms } : { ...fn });
+  }
+  const sum = (pick: (frame: Frame) => number) => overlapping.reduce((total, frame) => total + pick(frame), 0);
+  return {
+    lf: overlapping.length,
+    lf_max: Math.max(...overlapping.map((frame) => frame.ms)),
+    lf_block: sum((frame) => frame.block),
+    lf_script: sum((frame) => frame.script),
+    lf_layout: sum((frame) => frame.layout),
+    lf_forced: sum((frame) => frame.forced),
+    fns: rounded([...fns.values()].sort((a, b) => b.ms - a.ms).slice(0, INBOX_DEBUG_TOP)),
+  };
+}
+
+/**
+ * The reads that began before the watch, from the browser's own resource timing: the page's head starts the first list
+ * and settings reads (build/inbox-first-list.ts), which no recorder sees and first-list waits for.
+ */
+function readsBeforeWatch(from: number): Read[] {
+  if (from >= watchedFrom) return [];
+  const ours = `${location.origin}${inboxUrl('/')}`;
+  const log = `${location.origin}${INBOX_DEBUG_PATH}`;
+  const early = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((entry) => entry.startTime >= from && entry.startTime < watchedFrom && entry.name.startsWith(ours) && entry.name !== log);
+  return early.map((entry, at) => ({
+    label: debugRouteLabel(entry.name.slice(location.origin.length)),
+    start: entry.startTime,
+    par: early.slice(0, at).filter((other) => other.responseEnd > entry.startTime).length,
+    head: entry.responseStart || undefined,
+    end: entry.responseEnd,
+    bytes: entry.decodedBodySize,
+  }));
+}
+
 /** The breakdown of one moment, from the rings. Every value a whole number of ms or a count, or a fixed word. */
 export function momentFields(span: MomentSpan): Record<string, unknown> {
-  const inside = reads.filter((read) => read.start >= span.start && read.start <= span.end);
+  const inside = [...readsBeforeWatch(span.start), ...reads.filter((read) => read.start >= span.start && read.start <= span.end)];
   const ended = inside.filter((read) => read.end !== undefined);
   const firstStart = inside.length > 0 ? Math.min(...inside.map((read) => read.start)) : undefined;
   const lastEnd = ended.length > 0 ? Math.max(...ended.map((read) => read.end!)) : undefined;
   const parse = inside.reduce((sum, read) => sum + (read.parse ?? 0), 0);
   // The data in hand: from the last parse's end (its body in, plus its parse) to the moment's own landing.
   const lastParsed = ended.length > 0 ? Math.max(...ended.map((read) => read.end! + (read.parse ?? 0))) : undefined;
-  const overlapping = frames.filter((frame) => frame.start < span.end && frame.start + frame.ms > span.start);
-  const fns = new Map<string, Script>();
-  for (const fn of overlapping.flatMap((frame) => frame.fns)) {
-    const key = `${fn.f}:${fn.k ?? ''}:${fn.pos ?? ''}`;
-    const had = fns.get(key);
-    fns.set(key, had ? { ...had, ms: had.ms + fn.ms } : { ...fn });
-  }
-  const sum = (pick: (frame: Frame) => number) => overlapping.reduce((total, frame) => total + pick(frame), 0);
   const ms = (from: number | undefined, to: number | undefined) => (from === undefined || to === undefined ? undefined : Math.max(0, to - from));
   return {
     land: ms(span.start, span.landed),
@@ -242,14 +301,10 @@ export function momentFields(span: MomentSpan): Record<string, unknown> {
     net: ms(firstStart, lastEnd),
     parse: inside.length > 0 ? parse : undefined,
     nreads: inside.length,
+    kb: ended.length > 0 ? ended.reduce((sum, read) => sum + (read.bytes ?? 0), 0) / 1024 : undefined,
     reads: inside.slice(0, INBOX_DEBUG_TOP).map((read) => ({ r: read.label, ms: ms(read.start, read.end), ttfb: ms(read.start, read.head), b: read.bytes, par: read.par, parse: read.parse })),
-    lf: overlapping.length,
-    lf_max: overlapping.length > 0 ? Math.max(...overlapping.map((frame) => frame.ms)) : undefined,
-    lf_block: overlapping.length > 0 ? sum((frame) => frame.block) : undefined,
-    lf_script: overlapping.length > 0 ? sum((frame) => frame.script) : undefined,
-    lf_layout: overlapping.length > 0 ? sum((frame) => frame.layout) : undefined,
-    lf_forced: overlapping.length > 0 ? sum((frame) => frame.forced) : undefined,
-    fns: rounded([...fns.values()].sort((a, b) => b.ms - a.ms).slice(0, INBOX_DEBUG_TOP)),
+    ...frameFields(span.start, span.end),
+    ...shiftFields(span.start, span.end),
     ...pageShape(span.start),
   };
 }

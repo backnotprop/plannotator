@@ -129,6 +129,8 @@ let posts: { url: string; body: Record<string, unknown> }[] = [];
  * refused by this Inbox before its outbox (`stale`: it restarted while the page stayed open).
  */
 let next: 'held' | 'taken' | { refused: string } | 'offline' | 'restarting' | 'stale' = 'held';
+/** Set: a comment's save waits here before it is answered. */
+let slow: Promise<void> | null = null;
 
 const annotationOf = (key: string) => queued.get(key)!.annotation;
 const deliver = (key: string) => {
@@ -215,6 +217,7 @@ beforeEach(() => {
   laptopStore = new Map();
   posts = [];
   next = 'held';
+  slow = null;
   uploads = 0;
   markupPosts = 0;
   parked = null;
@@ -243,6 +246,7 @@ beforeEach(() => {
     if (init?.method === 'POST' && url.endsWith('/annotations')) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push({ url, body });
+      if (slow) await slow;
       if (next === 'offline') throw new TypeError('Failed to fetch');
       if (next === 'restarting') return Response.json({ error: 'The Inbox is starting.' }, { status: 503 });
       if (next === 'stale') return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
@@ -951,7 +955,7 @@ for (const arrives of [true, false]) {
       },
     });
     const wait = globalThis.setTimeout;
-    stub(globalThis, 'setTimeout', { value: (run: () => void, ms?: number) => wait(run, ms === 1000 ? 0 : ms), writable: true });
+    stub(globalThis, 'setTimeout', { value: (run: () => void, ms?: number) => wait(run, ms === 15_000 ? 0 : ms), writable: true });
     await typeInto(FILM_OTHER);
     await press();
     const second = posts[1]!.body.annotation as { images?: { path: string }[]; inboxVideo?: { time: number } };
@@ -990,4 +994,26 @@ test.skipIf(!hasDom)('a film: held, the file closed, then refused: the thread sa
   await showFile(true);
   expect(box()!.value).toBe(FILM_WORDS);
   expect(posts.length).toBe(1);
+});
+
+test.skipIf(!hasDom)('the file closed while its comment saves, and the save fails: the comment is listed with its words, and trying again saves it', async () => {
+  await mount();
+  next = 'offline';
+  let answer = () => {};
+  slow = new Promise((done) => (answer = done));
+  await typeInto(WORDS);
+  await press();
+  await showFile(false);
+  answer();
+  await settle();
+  await showFile(true);
+  expect(box()!.value).toBe('');
+  expect(listed(WORDS)).toBe(true);
+  next = 'taken';
+  slow = null;
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-attachment-pane] [data-comment-try-again]')!.click());
+  await settle();
+  expect(laptopWords()).toEqual([WORDS]);
+  expect(idOf(1)).toBe(idOf(0));
+  expect(document.querySelector('[data-comment-not-saved]')).toBeNull();
 });

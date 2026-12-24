@@ -1,3 +1,5 @@
+import { refusalWords } from './refusalWords';
+
 /**
  * A refusal with its code and words: what the reply controller's uploader wrapper throws for a refusal worded for the
  * person (replyComposerSeams.ts). One class: the Inbox's `apiError.ts` re-exports this one, so `instanceof` holds
@@ -6,6 +8,9 @@
 export const ANSWERED_IN_REPLY_LINE = 'This question was marked answered from your reply. Reopen it on the card to pick here.';
 
 export class InboxApiError extends Error {
+  /** The refusal as the server wrote it, ids and all: to match on, never to show. */
+  readonly raw: string;
+
   constructor(
     readonly status: number,
     readonly code: string,
@@ -23,8 +28,11 @@ export class InboxApiError extends Error {
     readonly machineId: string | null = null,
     /** How this Inbox's outbox holds the write the answer is about (`X-Plannotator-Outbox`), when the answer is the outbox's. */
     readonly outboxState: string | null = null,
+    /** `idempotency_key_reused`: the message already sent under that key, when the answer names it. */
+    readonly messageId: string | null = null,
   ) {
-    super(code === 'question_answered_in_reply' ? ANSWERED_IN_REPLY_LINE : message);
+    super(code === 'question_answered_in_reply' ? ANSWERED_IN_REPLY_LINE : refusalWords(code, message, 'The Inbox refused it.'));
+    this.raw = message;
     this.name = 'InboxApiError';
   }
 }
@@ -61,6 +69,7 @@ export async function readJson<T>(response: Response): Promise<T> {
       typeof body.by === 'string' ? body.by : null,
       typeof body.machine === 'string' ? body.machine : null,
       response.headers?.get('X-Plannotator-Outbox') ?? null,
+      typeof body.message_id === 'string' ? body.message_id : null,
     );
   }
   return body as T;

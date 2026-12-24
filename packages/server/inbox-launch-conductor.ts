@@ -874,9 +874,9 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     },
     purge: async () => ({ exitCode: 0, text: "", skipped: "Conductor keeps its workspaces in its cloud, not in a folder here" }),
 
-    /** The workspace in the Conductor app. */
+    /** The workspace in the Conductor app, which has no Windows version. */
     attach(launch) {
-      const link = read(launch.id)?.link;
+      const link = ctx.platform === "win32" ? null : read(launch.id)?.link;
       return link ? `open '${link.replace(/'/g, "")}'` : null;
     },
     terminal(launch) {

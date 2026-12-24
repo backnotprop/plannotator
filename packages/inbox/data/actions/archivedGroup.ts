@@ -11,6 +11,7 @@ import { inboxApi } from '../../api';
 import type { Route } from '../../app/route';
 import { drawShowArchived } from '../../showArchived';
 import { archivedRowOf, dropArchivedRow } from '../queries/archived';
+import { because } from '../../readCauses';
 
 export interface ArchivedGroupHost {
   /** The project the list shows (the group follows it), or null for every project. */
@@ -74,7 +75,7 @@ export function useArchivedGroup(app: ArchivedGroupApp): { host: ArchivedGroupHo
       return false;
     }
     app.go({ page: 'inbox', project: null, thread: row.thread_id });
-    await app.refreshList(true);
+    because('own-act'); await app.refreshList(true);
     app.showToast({ icon: 'check', lead: 'Back in your Inbox', detail: subjectOf(row), onUndo: () => void app.archive(row.thread_id, row.thread_id, true) });
     return true;
   };

@@ -241,6 +241,8 @@ export class InboxThreadMarks {
   images = 0;
   /** A permission prompt's message (an agent message from a `perm:` session). */
   permissionAsks = 0;
+  /** An agent's message with a file it asked the person to approve (`approvalWaitIds`). */
+  approvalAsks = 0;
   /** The last message's `created_at`, as `Date.parse` reads it, while the thread has a picture. */
   lastAt: number | null = null;
   /** The first agent message's `created_at`, as `Date.parse` reads it; undefined while it has none. */
@@ -255,6 +257,8 @@ export interface Pictured {
 }
 
 const permissionAsk = (message: InboxMessage) => message.author.kind === "agent" && isInboxPermissionSession(message.author.session);
+
+const approvalAsk = (message: InboxMessage) => message.author.kind === "agent" && !!message.attachments?.some((file) => file.needs_approval === true);
 
 const SHOWN_KINDS: ReadonlySet<string> = new Set(["image", "video", "html"]);
 
@@ -295,6 +299,8 @@ export class InboxMessageIndexes {
   readonly blobs = new Counted();
   /** Attachment and inline image ids to the messages that carry them (`attachment`), nearly always one. */
   readonly attachments = new Map<string, string[]>();
+  /** The host each session was last named with, by its own message or a person's `to` or tag (only added to; `hostOfSession`). */
+  readonly sessionHosts = new Map<string, string>();
   /** Sessions an agent wrote as here, with no machine (`sessionMachine`). */
   readonly sessionsHere = new Counted();
   /** Sessions a person's root names with no machine (`sessionMachine`'s `rootsHere`). */
@@ -506,10 +512,11 @@ export class InboxMessageIndexes {
     const shows = step(!!picturedBefore?.shows, !!pictured?.shows);
     const counts = step(!!picturedBefore?.stands, !!pictured?.stands);
     const permission = step(!!prev && permissionAsk(prev), permissionAsk(next));
+    const approval = step(!!prev && approvalAsk(prev), approvalAsk(next));
     const moved = !!prev && prev.created_at !== next.created_at;
     const turned = !!prev && (prev.author.kind === "agent") !== agent;
     // Most later lines change none of it: the thread's marks are not looked up.
-    if (prev && !moved && !turned && artifacts === 0 && reviews === 0 && images === 0 && shows === 0 && counts === 0 && permission === 0) return;
+    if (prev && !moved && !turned && artifacts === 0 && reviews === 0 && images === 0 && shows === 0 && counts === 0 && permission === 0 && approval === 0) return;
     let marks = this.threadMarks.get(next.thread_id);
     if (!marks) this.threadMarks.set(next.thread_id, (marks = new InboxThreadMarks()));
     marks.artifacts += artifacts;
@@ -518,6 +525,7 @@ export class InboxMessageIndexes {
     marks.lookShows += shows;
     marks.lookCounts += counts;
     marks.permissionAsks += permission;
+    marks.approvalAsks += approval;
     if (!prev) {
       // Only a thread with a picture is asked its last time (the picture copies' backfill); any other reads it.
       marks.lastAt = marks.images > 0 ? Date.parse(next.created_at) : null;
@@ -578,8 +586,10 @@ export class InboxMessageIndexes {
       this.agentSessions.change(key, by);
       if (message.wakes === true) this.wokeSessions.change(key, by);
       if (message.wakes === true && !ghostSay) this.wakingSessions.change(key, by);
+      if (by === 1 && author.host) this.sessionHosts.set(author.session, author.host);
     }
     if (author.kind !== "agent" || ghostSay) {
+      if (by === 1) for (const named of [message.to, ...(message.tags ?? [])]) if (named?.host) this.sessionHosts.set(named.session, named.host);
       if (message.to?.host) this.wakingSessions.change(hostSession(message.to.host, message.to.session), by);
       if (message.tags) for (const tag of message.tags) if (tag.wakes && tag.host) this.wakingSessions.change(hostSession(tag.host, tag.session), by);
     }

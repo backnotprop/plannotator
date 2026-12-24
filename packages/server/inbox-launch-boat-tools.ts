@@ -23,11 +23,13 @@ import { INBOX_MAX_REQUEST_BYTES } from "@plannotator/shared/inbox/connection";
 import { inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
 import { inboxMessageImageRefsInOrder, pathCandidates } from "@plannotator/shared/inbox/message-images";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { AUTHOR_TOOLS } from "@plannotator/shared/inbox/author-tools";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { inboxUploadAttachments, readInboxUpload, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
+import { boatFolderSwap, boatPathInside, boatPathThere } from "./inbox-boat-paths";
 import { BoatError, boatCall, boatMachine, type BoatFetch } from "./inbox-boat-machine";
 import { BOAT_CHANNEL_LINE_MAX, boatChannels, type BoatCalls } from "./inbox-boat-process";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
@@ -63,21 +65,26 @@ export const NO_ANSWER =
 
 /**
  * The MCP server on the machine (its one argument: the machine's home). It finds its channel (the `chan` FIFO of the
- * process its agent is: the pid files of inbox-boat-process.ts name the runners, and one of them is its ancestor),
+ * process its agent is: the runner of inbox-boat-process.ts is its ancestor and holds it open as fd 4, so a lost file
+ * does not matter; without /proc the pid files name the runners),
  * sends each line in base64 parts with the call's id (`<id> <n> <part>`, then `<id> . <count>`), waits for
  * `$ANSWERS/<id>` and prints it. A notification has no answer. A call still without one is sent again every 20
  * seconds; the Inbox answers each id once. After 90 seconds with no answer (15 minutes once `.working.<id>` says the
- * Inbox has it) the agent gets `NO_ANSWER` as the call's error, instead of hanging until its own limit.
+ * Inbox has it), or at once when the call can't be sent, the agent gets `NO_ANSWER` as the call's error, instead of
+ * hanging until its own limit.
  */
 export const SCRIPT = `#!/bin/sh
 home="\${1:-$HOME}/.plannotator"; ans="$home/mcp"
 mkdir -p "$ans" || exit 1
 find "$ans" -type f ! -name '*.b64' -mmin +60 -delete 2>/dev/null
-chan=""; t=0
+chan=""; run=""; born=""; t=0
+# When the runner started: its number may be another process's one day.
+started() { sed 's/^.*) //' "/proc/$run/stat" 2>/dev/null | cut -d' ' -f20; }
 # Started in the same moment as its agent, it may be here before the agent's pid file is.
 while [ -z "$chan" ] && [ $t -lt 50 ]; do
   a=$$
   while [ -z "$chan" ] && [ -n "$a" ] && [ "$a" -gt 1 ]; do
+    [ -p "/proc/$a/fd/4" ] && grep -qa 'mkfifo "[$]d/chan"' "/proc/$a/cmdline" && { chan="/proc/$a/fd/4"; run=$a; born=$(started); break; }
     for f in "$home"/proc/*/pid; do
       [ -f "$f" ] || continue
       read -r p run < "$f" || continue
@@ -89,13 +96,16 @@ while [ -z "$chan" ] && [ $t -lt 50 ]; do
 done
 [ -n "$chan" ] || { echo "plannotator: no Inbox channel for this process" >&2; exit 1; }
 send() {
+  [ -p "$chan" ] && { [ -z "$born" ] || [ "$(started)" = "$born" ]; } || return 1
   n=0
   while IFS= read -r part; do
-    printf '\\036PLNB %s %s %s\\n' "$1" "$n" "$part" > "$chan" || return 1
+    printf '\\036PLNB %s %s %s\\n' "$1" "$n" "$part" 2>/dev/null > "$chan" || return 1
     n=$((n+1))
   done < "$ans/.$1.b64"
-  printf '\\036PLNB %s . %s\\n' "$1" "$n" > "$chan"
+  printf '\\036PLNB %s . %s\\n' "$1" "$n" 2>/dev/null > "$chan"
 }
+# The call $1 answered with the error.
+no() { out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "${NO_ANSWER}"; }
 # The JSON-RPC id of a message: its top-level "id", as it was written.
 rid() {
   printf '%s' "$1" | awk 'BEGIN { q = sprintf("%c", 34); b = sprintf("%c", 92); w = sprintf(" %c%c%c", 9, 10, 13) }
@@ -139,8 +149,9 @@ out() {
 call() {
   id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')
   printf '%s' "$1" | base64 | tr -d '\\n' | fold -w ${PART} > "$ans/.$id.b64"; echo >> "$ans/.$id.b64"
-  send "$id"
+  send "$id"; sent=$?
   case "$1" in *'"method":"notifications/'*) rm -f "$ans/.$id.b64"; return 0;; esac
+  [ $sent -eq 0 ] || { rm -f "$ans/.$id.b64"; no "$1"; return 0; }
   # t counts tenths of a second: sent again every 20 s; with no answer after 90 s (15 min once the Inbox said it is
   # working on it, for a large file) the agent hears so, rather than waiting on its own limit (Claude Code's is 30 min).
   t=0; again=\${PLANNOTATOR_BOAT_RESEND:-200}; r=$again
@@ -151,7 +162,7 @@ call() {
     # An answer that came during the last wait is taken, not given up.
     if [ $t -ge $g ] && [ ! -f "$ans/$id" ]; then
       rm -f "$ans/.$id.b64" "$ans/.working.$id"
-      out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "${NO_ANSWER}"
+      no "$1"
       return 0
     fi
   done
@@ -172,7 +183,6 @@ const PUT = `d="${ANSWERS}"; mkdir -p "$d" && cat > "$d/.a.$1" && mv "$d/.a.$1" 
 const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "card", "steps", "thread_pulls", "routine", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
-const AUTHOR_TOOLS = new Set(["send_message", "submit_guide", "card", "steps", "thread_pulls", "routine", ...INBOX_SPACE_TOOLS]);
 /** The tools whose words can name a file. */
 const WRITES = new Set(["send_message", "submit_guide", "card", "routine"]);
 /** The tools that take an idempotency key: a call sent again keeps the same one. */
@@ -215,15 +225,7 @@ export interface LaunchBoatToolsOptions {
   times?: { commandMs?: number; workingMs?: number; fileMs?: number };
 }
 
-/** `from` as `to` in JSON text, as inbox-launch-boat.ts swaps folders: the folder itself or a path in it, never a sibling. */
-function folderSwap(from: string, to: string): (text: string) => string {
-  const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
-  const found = new RegExp(`${inJson(from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "g");
-  return (text) => text.replace(found, () => inJson(to));
-}
-
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
 
 interface Live {
   place: BoatPlace;
@@ -328,7 +330,8 @@ done`;
   };
 
   /** The machine's path for one here: the launch's folder is its folder there. */
-  const thereOf = (live: Live, path: string) => (inside(path, live.place.here) ? live.place.there + path.slice(live.place.here.length) : path);
+  const thereOf = (live: Live, path: string) => boatPathThere(path, live.place.here, live.place.there);
+  const toldOf = (live: Live, path: string) => (process.platform === "win32" ? thereOf(live, path) : path);
 
   /**
    * The attachments, read from the machine by the local rules (shared/inbox/attachments.ts `recordInboxAttachments`):
@@ -356,11 +359,11 @@ done`;
         throw new InboxError("validation_error", `${field}: ${message}`, { field });
       };
       const it = seen[k++];
-      if (!it || it.type === "n") return refuse(`${path}: no such file.`);
+      if (!it || it.type === "n") return refuse(`${toldOf(live, path)}: no such file.`);
       const realRefusal = inboxAttachmentNameRefusal(it.real);
       if (realRefusal) refuse(`${basename(path)} resolves to ${basename(it.real)}: ${realRefusal}`);
-      if (it.type === "d") refuse(`${path}: a folder. Attach the files in it, or a zip of them.`);
-      if (it.type !== "f") refuse(`${path}: not a regular file.`);
+      if (it.type === "d") refuse(`${toldOf(live, path)}: a folder. Attach the files in it, or a zip of them.`);
+      if (it.type !== "f") refuse(`${toldOf(live, path)}: not a regular file.`);
       if (it.size > INBOX_UPLOAD_MAX_BYTES) throw new InboxError("upload_too_large", `${field}: Not attached: a file is at most ${Math.round(INBOX_UPLOAD_MAX_BYTES / (1024 * 1024))} MB.`, { field });
       return it;
     });
@@ -373,7 +376,7 @@ done`;
     // Its answer names the file it sent, as a local agent's does; the record keeps the copy.
     attachments.forEach((attachment, index) => {
       const path = paths0[index];
-      if (path) named.set(attachment.path, path);
+      if (path) named.set(attachment.path, toldOf(live, path));
     });
     return attachments;
   };
@@ -410,7 +413,7 @@ done`;
     // Another project of the person's is open to it, as to an agent here. A path that is only its machine's is none.
     if (args.project_path !== undefined) {
       const path = typeof args.project_path === "string" ? resolve(folder, args.project_path) : null;
-      if (path === null || (!inside(path, folder) && !store.projectByRoot(path))) return `project_path: the Inbox has no project at ${String(args.project_path)}. You work in ${folder}; leave it out for that one.`;
+      if (path === null || (!boatPathInside(path, folder) && !store.projectByRoot(path))) return `project_path: the Inbox has no project at ${String(args.project_path)}. You work in ${folder}; leave it out for that one.`;
     }
     if (PROJECT_ONLY_TOOLS.has(name)) {
       args.project_path ??= folder;
@@ -575,8 +578,7 @@ done`;
         done: lives.get(place.launchId)?.done ?? new Map(),
         answered: lives.get(place.launchId)?.answered ?? answeredBefore(place.dir),
         waits: new Set(),
-        toHere: folderSwap(place.there, place.here),
-        toThere: folderSwap(place.here, place.there),
+        ...boatFolderSwap(place.here, place.there),
       };
       live.unlisten = boatChannels.listen(calls.fetch, place.machine, (line) => heard(live, line));
       lives.set(place.launchId, live);

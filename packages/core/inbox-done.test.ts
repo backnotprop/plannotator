@@ -1,6 +1,6 @@
 /**
  * The Done pile's rule (inbox-done.ts): a thread is done when every PR on it is merged or closed, or every step of
- * its checklist is done or dropped; never by age; a message after the end brings it back (an agent's wrap-up just
+ * its checklist is done; never by age; a message after the end brings it back (an agent's wrap-up just
  * after aside); and the list's own claims (a question, news, Priority, a snooze, the archive) always win.
  */
 import { describe, expect, test } from "bun:test";
@@ -27,13 +27,12 @@ describe("inboxDoneOf: how and when the work ended", () => {
     expect(inboxDoneOf([], [], NOBODY)).toBeNull();
   });
 
-  test("every step done or dropped ends it; dropped steps are not counted", () => {
-    const steps = [
-      { status: "done", at: at(-20) },
-      { status: "dropped", at: at(-10) },
-      { status: "done", at: T },
-    ];
-    expect(inboxDoneOf([], steps, NOBODY)).toEqual({ at: T, how: { kind: "steps", done: 2, total: 2 } });
+  test("every step done ends it, at the last one", () => {
+    expect(inboxDoneOf([], [{ status: "done", at: at(-20) }, { status: "done", at: T }], NOBODY)).toEqual({ at: T, how: { kind: "steps", done: 2, total: 2 } });
+  });
+
+  test("#5257: steps dropped while the rest are done do not end it", () => {
+    expect(inboxDoneOf([], [...["done", "done", "done"].map((status) => ({ status, at: at(-2) })), { status: "dropped", at: T }, { status: "dropped", at: T }], NOBODY)).toBeNull();
   });
 
   test("a step to do, in progress or waiting: not done; every step dropped: not done", () => {
