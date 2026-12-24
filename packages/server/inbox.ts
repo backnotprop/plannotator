@@ -786,6 +786,8 @@ const USAGE_PREPARE_MS = 60_000;
 const INBOX_RESTART_WATCH_MS = 5_000;
 /** What moves the live sessions within this of the last `event: deliveries` shares the next one. */
 const INBOX_DELIVERIES_GATHER_MS = 100;
+/** A record's list waits this long: what the agent does right after it (its turn ends) is in the same list. */
+const INBOX_RECORD_LIST_MS = 30;
 /** Lines no window reads its list for (App.tsx `onRecord`). */
 const LINES_NO_LIST: ReadonlySet<string> = new Set(["steps", "card", "initiative", "thread_pull"]);
 const NOTHING_DELIVERED = { labels: false, sessions: false, agents: false, moved: { runs: [], steps: {} } };
@@ -7395,9 +7397,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Every record goes out on its own at once; the list it changed follows, once for the lines written together. */
   const unsubscribeListLines = store.subscribe((line) => {
     if (!listFrames.asked() || LINES_NO_LIST.has(line.kind)) return;
-    oweDeliveries({ own: deliveriesOwed?.own ?? null, far: deliveriesOwed?.far ?? null, lines: true, watched: null });
+    oweDeliveries({ own: deliveriesOwed?.own ?? null, far: deliveriesOwed?.far ?? null, lines: true, watched: null }, INBOX_RECORD_LIST_MS);
   });
-  const oweDeliveries = (owed: NonNullable<typeof deliveriesOwed>) => {
+  const oweDeliveries = (owed: NonNullable<typeof deliveriesOwed>, after = 0) => {
     deliveriesOwed = owed;
     deliveriesTimer ??= setTimeout(() => syncSection("timer:delivery:listeners", () => {
       const moved = deliveriesOwed!;
@@ -7413,7 +7415,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const own = moved.own || here.moved!.runs.length > 0 || Object.keys(here.moved!.steps).length > 0 ? here : null;
       const all = moved.far ? bothDeliveries(here, moved.far) : own;
       for (const listener of deliveryListeners) listener({ all, own, far: moved.far, lines: moved.lines }, moved.watched);
-    }), Math.max(0, deliveriesSentAt + INBOX_DELIVERIES_GATHER_MS - performance.now()));
+    }), Math.max(after, deliveriesSentAt + INBOX_DELIVERIES_GATHER_MS - performance.now()));
   };
   let lastDeliverySignature = "";
   let lastDeliveryAlerts = "[]";

@@ -233,6 +233,25 @@ test("a turn that moves with a record is in that record's list: the look after i
   expect(w.reads()).toBe(w.before);
 }, 30_000);
 
+test("an agent that sends a message and ends its turn has the list built once, with both in it", async () => {
+  const w = await waiting();
+  w.reader.take(await w.next(() => w.turn("ses-a", false)));
+  let built = 0;
+  for (let i = 0; i < 4; i++) {
+    w.reader.take(await w.next(() => w.turn("ses-a", true)));
+    await Bun.sleep(300);
+    w.frames.length = 0;
+    await w.send("ses-b");
+    await w.turn("ses-a", false);
+    await Bun.sleep(1_500);
+    built += w.frames.filter((frame) => frame.list?.delta).length;
+    const model = w.reader.take(w.frames[0]!.list!) as Model;
+    expect(w.rowOf(model, w.sent.thread_id)!.delivery).toMatchObject({ reason: "idle" });
+    await w.same(model);
+  }
+  expect(built).toBe(4);
+}, 30_000);
+
 test("a missed frame is noticed by the next one: one read, and the frames after it fit again", async () => {
   const w = await waiting();
   await w.next(() => w.turn("ses-a", false));
