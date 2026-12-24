@@ -115,7 +115,7 @@ for (const phone of [false, true]) {
       await expect(page.locator('section.ib-pane')).toHaveCount(0);
       await expect(line(page)).toHaveCount(0);
       await page.evaluate(() => void (location.hash = '#settings'));
-      await expect(page.locator('.ib-lbody')).toHaveCount(0);
+      await expect(row(page, target)).toBeHidden();
       await page.goBack();
     }
     await expect(line(page)).toBeVisible();
