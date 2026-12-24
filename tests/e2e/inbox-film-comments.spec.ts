@@ -128,6 +128,8 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     if (on === studio) {
       appendFileSync(join(project, 'clip.webm'), Buffer.from([0xec, 0x81, 0x00]));
       await page.reload();
+      // Answered, its message is folded.
+      await page.locator('section.ib-pane').getByText('Look at this.').first().click();
       await openFilm.click({ timeout: 30_000 });
       await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
       await expect(viewer(page).locator('[data-region-tool]')).toBeVisible();
