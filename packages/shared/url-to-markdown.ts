@@ -140,6 +140,19 @@ export async function urlToMarkdown(
   return { markdown, source: "fetch+turndown" };
 }
 
+/** A decoder for the charset the Content-Type declares; UTF-8 when it declares none or one the runtime does not know. */
+function decoderFor(res: Response): TextDecoder {
+  const label = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get("content-type") ?? "")?.[1];
+  if (label) {
+    try {
+      return new TextDecoder(label);
+    } catch {
+      // Unknown label: read it as UTF-8, as before.
+    }
+  }
+  return new TextDecoder();
+}
+
 /** Read response body with a size limit. Throws if the body exceeds MAX_BODY_BYTES. */
 async function readBodyWithLimit(res: Response): Promise<string> {
   const contentLength = res.headers.get("content-length");
@@ -173,7 +186,7 @@ async function readBodyWithLimit(res: Response): Promise<string> {
     }
     chunks.push(value);
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return decoderFor(res).decode(Buffer.concat(chunks));
 }
 
 /**
