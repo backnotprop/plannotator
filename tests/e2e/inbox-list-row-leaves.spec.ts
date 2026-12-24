@@ -182,9 +182,9 @@ for (const { at, places, act, from = plain } of ways)
   });
 
 test('the Agents view: an agent’s whole group archived, its heading with it: the rows above stay and the next group comes up', async () => {
+  await context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'agents', url }]);
   await load();
-  await page.locator('[data-view-switch-to="agents"]').click();
-  await expect(body().locator('.ib-agh').first()).toBeVisible();
+  await expect(body().locator('.ib-ag').first()).toBeVisible();
   await middle();
   const before = await seen();
   const agentOf = (id: string) => rowOf(id).evaluate((el) => Number(/Waiting (\d+)/.exec(el.textContent!)![1]) >> 2);
@@ -195,6 +195,7 @@ test('the Agents view: an agent’s whole group archived, its heading with it: t
   await pick(gone);
   await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
   await closedUp(before, gone, 'a whole group');
+  await context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'list', url }]);
 });
 
 test('a thread in view that gets news and jumps to the top pulls nothing along; new ones above move nothing', async () => {
@@ -205,6 +206,9 @@ test('a thread in view that gets news and jumps to the top pulls nothing along; 
     await news();
     await expect.poll(async () => (await seen()).map((row) => [row.id, Math.round(row.top)]), { timeout: 10_000 }).toEqual(before.map((row) => [row.id, Math.round(row.top)]));
     await agent.send({ project_path: project, reply_to: id, body: `More on it.\n\n${QUESTION}` } as Parameters<SimAgent['send']>[0]);
+    // The list sorts again on Refresh.
+    await page.waitForTimeout(1_500);
+    await page.locator('.ib-side [data-inbox-nav]').click();
     await expect.poll(async () => (await seen()).some((row) => row.id === id), { timeout: 15_000 }).toBe(false);
     await page.waitForTimeout(400);
     const now = new Map((await seen()).map((row) => [row.id, row.top]));
