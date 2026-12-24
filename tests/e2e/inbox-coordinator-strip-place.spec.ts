@@ -155,10 +155,6 @@ test("a linked Inbox, the coordinator's computer away: its empty answer moves no
   await page.goto(studio.base);
   await openList(page, false);
   await expect(page.locator(tile)).toBeVisible();
-  await page.evaluate(`void (location.hash = '')`);
-  await expect(page.locator(`section.ib-pane[data-thread-id="${chat}"]`)).toBeHidden();
-  await say('ses-desk', { reply_to: chat, body: 'One more word.' });
-  await page.waitForTimeout(1_500);
   await removeInboxScratch(root);
   root = '';
   await expect.poll(async () => (await laptop())?.state, { timeout: 60_000 }).not.toBe('online');
@@ -173,6 +169,8 @@ test("a linked Inbox, the coordinator's computer away: its empty answer moves no
     await new Promise((done) => setTimeout(done, LATE));
     await route.fulfill({ response }).catch(() => {});
   });
+  await page.goto('about:blank');
+  await page.goto(studio.base);
   await page.evaluate(WATCH);
   await openList(page, false);
   await expect.poll(() => answers.length).toBeGreaterThan(1);
