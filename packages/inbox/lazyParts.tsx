@@ -16,6 +16,8 @@ import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type 
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { useAskAgain } from './askAgain';
 import { useStuckReload } from './stuckPart';
+import { KeyHold } from './keyHold';
+import { isTouchPhone } from './phone';
 import { diffDrawReady, diffLanguages, diffReadyNow } from './threadDrawReady';
 import { loadSemDiffAdvert, semDiffAdvertNow } from './semDiffAdvert';
 import { reviewAnalysisRead, reviewAnalysisReadNow } from './reviewAnalysis';
@@ -226,20 +228,32 @@ export function usePartReady(part: { isLoaded: () => boolean; preload: () => Pro
 }
 
 /**
+ * `children` once `part` is in; until then nothing, or with `hold` the person's keys (KeyHold), which the part takes
+ * with `takeHeldKeys`. A word still being composed is finished first: its field going away would cut it.
+ */
+export function PartWhenIn({ part, hold, children }: { part: { isLoaded: () => boolean; preload: () => Promise<unknown> }; hold?: { label: string; onEscape: () => void } | null | undefined; children: ReactNode }) {
+  const ready = usePartReady(part, true);
+  const [composing, setComposing] = useState(false);
+  if (ready && !composing) return children;
+  return hold && !isTouchPhone() ? <KeyHold {...hold} onComposing={setComposing} /> : null;
+}
+
+/**
  * A part drawn only after a press (a window, a dialog, a page's menu), as a component: in its own chunk, warmed once
  * the window has settled. Pressed before it is in, nothing is drawn until it is, as before any dialog opens; then it draws
- * at once. One that cannot arrive says so with ui's notice (PanePart).
+ * at once. One that cannot arrive says so with ui's notice (PanePart). `hold`: a part that opens on a field.
  */
-export function pressPart<P extends object>(load: () => Promise<Loaded<P>>) {
+export function pressPart<P extends object>(load: () => Promise<Loaded<P>>, hold?: { label: string; onEscape: (props: P) => void }) {
   const part = lazyPart(load);
   warmLater(part.preload);
   function Later(props: P) {
-    const ready = usePartReady(part, true);
-    return ready ? (
-      <PanePart onFailed={part.retry} load={part.preload}>
-        <part.Part {...props} />
-      </PanePart>
-    ) : null;
+    return (
+      <PartWhenIn part={part} hold={hold && { label: hold.label, onEscape: () => hold.onEscape(props) }}>
+        <PanePart onFailed={part.retry} load={part.preload}>
+          <part.Part {...props} />
+        </PanePart>
+      </PartWhenIn>
+    );
   }
   return Object.assign(Later, { part });
 }

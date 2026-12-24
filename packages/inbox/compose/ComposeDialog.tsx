@@ -111,6 +111,7 @@ import {
   projectWithAgent,
   type MachineLaunchProject,
 } from './model';
+import { takeHeldKeys } from '../keyHold';
 import { newUuid } from '../uuid';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
 import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewPickInReview, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewSummary } from './reviewBox';
@@ -615,7 +616,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
-  useEffect(() => {
+  // A layout effect: a key pressed between the drawing and a later effect would be lost.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (typeof dialog.showModal === 'function') {
@@ -635,6 +637,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (!text) return void dialog.querySelector<HTMLElement>('[data-review-choice]:checked')?.focus();
     text.focus();
     text.setSelectionRange(text.value.length, text.value.length);
+    const held = takeHeldKeys();
+    if (held) setBody((was) => was + held);
   }, []);
 
   const requestClose = () => {

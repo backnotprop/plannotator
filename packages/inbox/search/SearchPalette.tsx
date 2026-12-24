@@ -27,6 +27,7 @@ import { saveRecentSearch, searchInbox, type MachineView, type SearchModel } fro
 
 import { HostMark, Icon } from '../icons';
 import { rowTintTitle, tintAttrs, type RowTint } from '../tagColours';
+import { takeHeldKeys } from '../keyHold';
 import { KeyCaps } from '../shortcuts/hint';
 import { isTextCut, ProjectTipText, Tip } from '../components/Tip';
 import { actionLabel, busyWord, namesActionWord, startedLine, type ComposeAction } from '../compose/model';
@@ -459,6 +460,8 @@ function keepInputFocus(event: ReactMouseEvent): void {
   event.preventDefault();
 }
 
+const QUERY_MAX = 400;
+
 export default function SearchPalette(props: SearchPaletteProps) {
   const { open, phone, currentProject, projects, projectLabels, linkedMachines, onClose, onOpenResult, actions, onAction } = props;
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -507,7 +510,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
   projectNameRef.current = projectName;
 
   // ── the dialog ──
-  useEffect(() => {
+  // Layout effects, here and for the first answer: a key pressed between the drawing and a later effect would be lost.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
@@ -626,10 +630,14 @@ export default function SearchPalette(props: SearchPaletteProps) {
     [currentProject],
   );
 
-  // The first answer of an open: at once.
-  useEffect(() => {
+  // The first answer of an open: at once, for what was typed while the palette was on its way, if anything.
+  useLayoutEffect(() => {
     if (!open) return;
-    run('', NO_FILTERS);
+    const held = takeHeldKeys();
+    const words = held.replaceAll('\n', '').slice(0, QUERY_MAX);
+    openWhenSettled.current = held.includes('\n') && words.trim() !== '';
+    setQ(words);
+    run(words, NO_FILTERS);
     return () => {
       clearTimers();
       inflight.current?.abort();
@@ -844,7 +852,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
       if (debounceTimer.current || pending) {
         // A newer query is still settling: open its first row once it lands.
         if (debounceTimer.current) run(q, filters);
-        if (!newTab) openWhenSettled.current = true;
+        // With no words the first row is an action (New message) nobody has seen yet.
+        if (!newTab && q.trim()) openWhenSettled.current = true;
         return;
       }
       if (hl !== null) activate(hl, newTab);
@@ -1256,7 +1265,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
           aria-label="Search threads, messages and files"
           aria-describedby={tip.stage === 'shown' ? `ib-sp-tipl-${uid}` : undefined}
           dir="auto"
-          maxLength={400}
+          maxLength={QUERY_MAX}
           value={q}
           onChange={(event) => onInput(event.target.value)}
           onKeyDown={onInputKey}
