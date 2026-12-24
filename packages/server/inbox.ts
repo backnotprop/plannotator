@@ -5638,13 +5638,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       whole: () => model().whole,
       // `since` (the window and a linked machine, #2593): only the rows changed since the list it holds
       // (inbox-list-delta.ts). `apart=2`: a window that takes the agents apart, only those that changed (`1`: only
-      // the ones past the list's 40, an older window). `same=1`: the fields left out are filled from the list it holds; `order=1`: so is an order that stands.
+      // the ones past the list's 40, an older window). `same=1`: the fields left out are filled from the list it holds; `order=2`: so is an
+      // order that stands, and one that moved comes as the threads that moved (`1`: whole, an older window).
       build: () => {
         const { whole, agents, kind } = model();
         const answered = apart ? { ...whole, ...inboxAgentsApart(agents, apartAsked === "2") } : whole;
-        const same = url.searchParams.get("same") === "1", order = url.searchParams.get("order") === "1";
+        const same = url.searchParams.get("same") === "1", order = url.searchParams.get("order"), moves = order === "2";
         return {
-          answer: (base: string) => listVersions.answer(kind, answered, base || null, { same, order, ...(apart ? { maps: ["agents_more"] } : {}) }),
+          answer: (base: string) => listVersions.answer(kind, answered, base || null, { same, order: moves || order === "1", moves, ...(apart ? { maps: ["agents_more"] } : {}) }),
           moving: hasMovingDelivery(whole.sections),
         };
       },

@@ -51,6 +51,8 @@ export interface InboxListDelta {
    * most of a small change). Only to a read that asks (`order=1`).
    */
   order_same?: InboxListDeltaOrder[];
+  /** Instead of `sections`: how their order came out of the one at `from`. Only to a read that asks (`order=2`). */
+  order_moved?: InboxOrderMoved;
   /**
    * The model's other fields left out because they are as the list at `since` has them (the
    * session labels, the tags, the agents...): taken from that list. Only to a read that asks (`same=1`).
@@ -117,8 +119,30 @@ export function inboxAgentsTogether(model: InboxAgentsApart): InboxAgentsGroup[]
   });
 }
 
+/**
+ * The sections' order as what moved: from the order `from`, take the threads in `out` away, then put each of `put`
+ * (section, place in it, thread) in, one after the other. `sections`: every section without its threads.
+ * `from`: the `order_at` of the list it starts at. A list with another `order_at` cannot use it, and is read whole.
+ */
+export interface InboxOrderMoved {
+  from: number;
+  sections: Omit<InboxListSection, "threads">[];
+  out: string[];
+  put: [section: number, at: number, id: string][];
+}
+
+/** The one rule for an order that moved: the server sends it only when it gives the order it has, the window applies it. */
+export function inboxOrderAfter(start: readonly (readonly string[])[], moved: Pick<InboxOrderMoved, "sections" | "out" | "put">): string[][] {
+  const out = new Set(moved.out);
+  const order = moved.sections.map((_, i) => (start[i] ?? []).filter((id) => !out.has(id)));
+  for (const [section, at, id] of moved.put) order[section]?.splice(at, 0, id);
+  return order;
+}
+
 /** What a list model needs for a delta: its sections, and the other lists of rows when it has them. */
 export interface InboxListDeltaModel {
+  /** With `order=2`: names the order of `sections`, the same number for as long as it stands. */
+  order_at?: number;
   sections: InboxListSection[];
   snoozed?: InboxListRow[];
   pins?: InboxListRow[];
@@ -183,7 +207,10 @@ export function applyInboxListDelta<M extends InboxListDeltaModel>(base: M, answ
   }
   const same = new Set(delta.order_same);
   const order = same.size > 0 ? inboxListDeltaShape(base) : null;
-  const sections = same.has("sections") ? order!.sections : delta.sections;
+  const moved = delta.order_moved;
+  if (moved && moved.from !== base.order_at) return null;
+  const after = moved && inboxOrderAfter(base.sections.map((section) => section.threads.map((row) => row.thread_id)), moved);
+  const sections = same.has("sections") ? order!.sections : moved ? moved.sections.map((section, i) => ({ ...section, threads: after![i]! })) : delta.sections;
   if (!sections) return null;
   const model = { ...kept, ...rest, sections: sections.map((section) => ({ ...section, threads: take(section.threads) })) } as Record<string, unknown>;
   for (const list of INBOX_LIST_DELTA_LISTS) {
