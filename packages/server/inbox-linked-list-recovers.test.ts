@@ -372,7 +372,7 @@ test("a turn on the linked computer: a window here hears which thread's steps mo
   const abort = new AbortController();
   cleanups.push(() => abort.abort());
   const frames: Json[] = [];
-  const listen = async (server: InboxServer, query: string, into: Json[]) => {
+  const listen = async (server: InboxServer, query: string, into: Json[], event = "deliveries") => {
     const stream = await fetch(`${at(server)}/api/inbox/events?${query}`, { signal: abort.signal, headers: { "Sec-Fetch-Site": "same-origin" } });
     void (async () => {
       let text = "";
@@ -380,8 +380,8 @@ test("a turn on the linked computer: a window here hears which thread's steps mo
       for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) {
         text += decoder.decode(chunk, { stream: true });
         for (let cut = text.indexOf("\n\n"); cut >= 0; cut = text.indexOf("\n\n")) {
-          const data = /^event: deliveries\ndata: (.+)$/m.exec(text.slice(0, cut))?.[1];
-          if (data) into.push(JSON.parse(data));
+          const [head, data] = text.slice(0, cut).split("\ndata: ");
+          if (head === `event: ${event}` && data) into.push(JSON.parse(data));
           text = text.slice(cut + 2);
         }
       }
@@ -412,4 +412,12 @@ test("a turn on the linked computer: a window here hears which thread's steps mo
   // Named, and not this thread: a window showing it reads nothing.
   for (const frame of frames) expect(frame).toMatchObject({ runs: [], steps: {} });
   expect(echo).toEqual([]);
+
+  // Its messages bring the merged list the same way.
+  const news: Json[] = [];
+  await listen(desk.server, `window=win_news00000000&machines=1&list=${encodeURIComponent(listQuery(false))}`, news, "machines");
+  await until("the snapshot", () => news.length === 1);
+  expect(news[0]!.list).toBeUndefined();
+  laptop.server.store.sendMessage({ project_id: laptop.project, author: agent, body: "News from there", reply_to: laptop.thread });
+  await until("the list with it", () => news.some((frame) => frame.list?.delta?.rows.some((row: Json) => row.thread_id === laptop.thread && row.message_count === 2)));
 }, 40_000);

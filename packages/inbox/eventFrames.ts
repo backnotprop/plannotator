@@ -86,7 +86,8 @@ export interface InboxEventHandlers {
   /** A thread's canvas changed (`canvas`), or the Inbox asks this window to draw for an agent (`canvas-job`): canvas/canvasApi.ts. */
   onCanvas?: (name: 'canvas' | 'canvas-job', data: string) => void;
   onMachine?: (frame: MachineRecordFrame) => void;
-  onMachines?: (machines: MachineView[]) => void;
+  /** `list`: the merged list's change, when a machine's list moved it (as on `deliveries`). */
+  onMachines?: (machines: MachineView[], list?: InboxListFrame) => void;
   onOutbox?: (entry: OutboxView) => void;
   onCatchUp?: () => void;
   onLive?: (live: boolean) => void;
@@ -346,9 +347,9 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'machines':
       try {
-        const data = JSON.parse(frame.data) as { machines?: unknown };
+        const data = JSON.parse(frame.data) as { machines?: unknown; list?: InboxListFrame };
         if (Array.isArray(data.machines)) {
-          handlers.onMachines?.(data.machines as MachineView[]);
+          handlers.onMachines?.(data.machines as MachineView[], typeof data.list?.list_version === 'string' ? data.list : undefined);
           superMachinesFrame(data.machines as MachineView[]);
         }
       } catch {

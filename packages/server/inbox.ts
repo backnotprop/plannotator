@@ -5603,12 +5603,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const archivedMode = archivedModeOf(url);
     const merged = url.searchParams.get("machines") === "1";
     const snoozedMode = snoozedModeOf(url);
-    const apart = url.searchParams.get("apart") === "1";
+    const apartAsked = url.searchParams.get("apart");
+    const apart = apartAsked === "1" || apartAsked === "2";
     const phone = fromDeviceDoor.has(req) && fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM;
     // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there,
     // and this computer's own window while the `coordinator` switch is on (its list reads threads as Grid does).
     const gridNow = () => url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn() || (coordinatorOn() && !fromDeviceDoor.get(req)));
-    const kindNow = (grid: boolean) => `${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${grid ? "|grid" : ""}${apart ? "|apart" : ""}`;
+    const kindNow = (grid: boolean) => `${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${grid ? "|grid" : ""}${apart ? `|apart${apartAsked}` : ""}`;
     const model = () => {
       const gridRead = gridNow();
       // A linked machine's read lists every thread: its own window hides by its own records (inbox-pull-hidden.ts).
@@ -5636,11 +5637,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return {
       whole: () => model().whole,
       // `since` (the window and a linked machine, #2593): only the rows changed since the list it holds
-      // (inbox-list-delta.ts). `apart=1`: a window that takes the agents past the list's 40 apart, only those that
-      // changed. `same=1`: the fields left out are filled from the list it holds; `order=1`: so is an order that stands.
+      // (inbox-list-delta.ts). `apart=2`: a window that takes the agents apart, only those that changed (`1`: only
+      // the ones past the list's 40, an older window). `same=1`: the fields left out are filled from the list it holds; `order=1`: so is an order that stands.
       build: () => {
         const { whole, agents, kind } = model();
-        const answered = apart ? { ...whole, ...inboxAgentsApart(agents) } : whole;
+        const answered = apart ? { ...whole, ...inboxAgentsApart(agents, apartAsked === "2") } : whole;
         const same = url.searchParams.get("same") === "1", order = url.searchParams.get("order") === "1";
         return {
           answer: (base: string) => listVersions.answer(kind, answered, base || null, { same, order, ...(apart ? { maps: ["agents_more"] } : {}) }),
@@ -6138,7 +6139,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Linked machines (`machines=1`, the window only; the door refuses it to a machine): their records, states and
         // the outbox, each in its own frame and never with an `id:`, so the local seq and Last-Event-ID stay this Inbox's.
         // A `machines` snapshot opens every stream: a resync, never a notification.
-        const sendMachine = (frame: MachineFrame) => send(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data)}\n\n`);
+        const sendMachine = (frame: MachineFrame) => {
+          // A linked computer's list was read again: the window would read its own, so the frame has its change.
+          const list = frame.event === "machines" && frame.lists ? listStream?.frame(null, true) : null;
+          send(`event: ${frame.event}\ndata: ${JSON.stringify(frame.data).slice(0, list ? -1 : undefined)}${list ? `,"list":${list}}` : ""}\n\n`);
+        };
         const stopMachines = hearsFar ? machines.subscribe(sendMachine) : () => {};
         // This Inbox's links moved (one linked, unlinked, asleep or back, or a link through it under way): a linked
         // computer that asks (`links=1`) reads this list again for its `link_through` (inbox-link-through.ts).

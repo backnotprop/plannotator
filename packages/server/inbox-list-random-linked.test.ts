@@ -249,7 +249,7 @@ let reads = 0;
 /** A window: it names the list it holds and puts each change together with it, as listRead.ts does. */
 function window(machine: Machine, query: string) {
   let model: Json | null = null;
-  const ask = async (since: string, more = "") => (await (await fetch(`${at(machine.server)}/api/inbox/threads?${query}&same=1&apart=1&since=${encodeURIComponent(since)}${more}`, { headers: own(machine.server) })).json()) as Json;
+  const ask = async (since: string, more = "") => (await (await fetch(`${at(machine.server)}/api/inbox/threads?${query}&same=1&apart=2&since=${encodeURIComponent(since)}${more}`, { headers: own(machine.server) })).json()) as Json;
   return {
     deltas: 0,
     async read() {

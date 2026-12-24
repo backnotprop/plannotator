@@ -434,6 +434,20 @@ test.skipIf(!hasDom)('a record the list held already has reads no list; a newer 
   frame('machines', machines(2));
   await until(() => count('/api/inbox/threads') === 1, "the linked computer's news");
 
+  // The frame has the list's change: nothing is read. The held writes are read again only once the stream was away.
+  await wait(200);
+  reads = [];
+  const { list_version } = JSON.parse(lastList) as { list_version: string };
+  frame('machines', { ...machines(3), list: { asked: listQuery(false), list_version } });
+  await wait(300);
+  expect([count('/api/inbox/threads'), count('/api/inbox/outbox')]).toEqual([0, 0]);
+  const missed = list_version.replace(/\d+$/, (n) => String(Number(n) + 1_000));
+  frame('machines', { ...machines(4), list: { asked: listQuery(false), list_version: missed } });
+  await until(() => count('/api/inbox/threads') === 1, 'the read for a list it does not have');
+  frame('hello', {});
+  frame('machines', machines(4));
+  await until(() => count('/api/inbox/outbox') === 1, 'the held writes after a reconnect');
+
   await wait(200);
   reads = [];
   seq += 1;

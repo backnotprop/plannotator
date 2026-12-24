@@ -96,6 +96,7 @@ import { useLateLook } from './lateLook';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { listAsked as shownList } from './listAsked';
 import { inboxEventsServedBy } from './sharedEvents';
+import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
@@ -341,15 +342,15 @@ function Inbox() {
   /** The list's ⋯ menu "Hide offline machines": this browser's choice, like the sidebar's open sections. */
   const [hideAway, setHideAway] = useCookieSwitch(HIDE_AWAY_MACHINES_COOKIE, (value) => value === 'true');
   // Once a machine is linked: the writes this Inbox holds for one, and the notices about ones that did not land. The
-  // `outbox` frames keep them; every `machines` snapshot (sent when the stream opens, so after each reconnect) reads
+  // `outbox` frames keep them; the `machines` snapshot of every stream that opens reads
   // them again whole, so a frame lost in a reconnect never leaves "Will send when … is back" beside a delivered reply.
   const anyMachineLinked = machines.linked.length > 0;
   const outboxRead = useRef(0);
   const outboxRef = useRef(outbox);
   outboxRef.current = outbox;
   useEffect(() => typedSettled(outbox.values()), [outbox]);
-  /** Read the held writes again; answers the machines whose pending writes settled meanwhile. */
-  const reloadOutbox = useCallback(async (): Promise<Set<string>> => {
+  /** Read the held writes again; answers the machines whose pending writes settled meanwhile, null when the read failed. */
+  const reloadOutbox = useCallback(async (): Promise<Set<string> | null> => {
     const mine = ++outboxRead.current, asked = performance.now();
     try {
       const { waiting, notices } = await inboxApi.outbox();
@@ -369,7 +370,7 @@ function Inbox() {
       setOutbox(next);
       return settled;
     } catch {
-      return new Set();
+      return null;
     }
   }, []);
   useEffect(() => {
@@ -1381,6 +1382,18 @@ function Inbox() {
         });
       }, delay);
     };
+    /** The list a frame carries, drawn; one that is not taken always reads. `shown`: told the list that has the change. */
+    const takeFrameList = (frame: InboxListFrame, out: Promise<unknown> | null, read: () => void, shown?: (list: ListModel) => void): void => {
+      if (cancelled) return;
+      const list = inboxApi.takeList(frame);
+      if (list === 'held') return void (latestRef.current && shown?.(latestRef.current));
+      if (list) return void refreshList(false, false, { given: list }).then((next) => next && shown?.(next));
+      // It may be the very list a read is bringing: looked at once more as that one lands.
+      const again = () => takeFrameList(frame, null, read, shown);
+      if (out) return void out.then(again, again);
+      read();
+    };
+    let outboxOwed = true;
     let snoozesTimer: ReturnType<typeof setTimeout> | null = null;
     let priorityTimer: ReturnType<typeof setTimeout> | null = null;
     let cardsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1686,21 +1699,11 @@ function Inbox() {
           // So does each steps list's presence (the in-progress mark turns only while its session works): read
           // again only where a list shows.
           stepsBus.emit(carried ?? 'presence');
-          const takeList = (out: Promise<unknown> | null) => {
-            if (cancelled) return;
-            const list = change?.list ? inboxApi.takeList(change.list) : null;
-            if (list === 'held') return;
-            if (list) return void refreshList(false, false, { given: list });
-            // It may be the very list a read is bringing: looked at once more as that one lands.
-            const again = () => takeList(null);
-            if (change?.list && out) return void out.then(again, again);
-            // A frame whose list was not taken always reads. Without one: a session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
-            if (!change?.list && !deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) return;
-            listAfterEvents(80, 'deliveries');
-          };
           // The stream still carries another list: the report that named this window's was late or lost.
           if (change?.list && change.list.asked !== shownList() && !inboxEventsServedBy()) reportWindow();
-          takeList(inboxApi.listOut());
+          if (change?.list) return takeFrameList(change.list, inboxApi.listOut(), () => listAfterEvents(80, 'deliveries'));
+          // A session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
+          if (deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) listAfterEvents(80, 'deliveries');
         },
         // Every (re)connect: the permission now, since a reconnect's URL may be stale.
         // "Over your tailnet" published by itself once Tailscale came back: Settings' row shows the address at once.
@@ -1708,6 +1711,7 @@ function Inbox() {
         onConnect: (hello) => {
           // A (re)connect: what happened while the stream was away is not known here; no held thread is drawn from as current.
           staleThreads(queryClient);
+          outboxOwed = true;
           // A restarted Inbox, provably the same one: writes go on without a reload; then unsaved reply drafts save again.
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
           if (connected) draftsAfterGap();
@@ -1724,6 +1728,7 @@ function Inbox() {
         // The stream went silent past its window (or the tab came back after it): read what a record would make the
         // page read, once, so a message that arrived meanwhile is on screen. Never while the stream is heard.
         onCatchUp: () => {
+          outboxOwed = true;
           staleThreads(queryClient);
           emitAskChange(null);
           because('catch-up'); void refreshList(false).then((next) => {
@@ -1753,15 +1758,16 @@ function Inbox() {
           shownReads.machineFrame(frame.machine, frame.record);
           rereadFilesSentElsewhere(frame.record, frame.machine);
         },
-        onMachines: (next) => {
+        onMachines: (next, list) => {
           machineViewsGate.frame(next);
           for (const machine of hearMachines(queryClient, next)) paneReads.machineBack(machine);
           // A machine's state or its list moved: read the merged list, only while a machine is (or just was) linked (an Inbox that never links reads no more).
           const linked = next.some((m) => !m.self);
-          if (linked) {
+          if (linked && outboxOwed) {
+            outboxOwed = false;
             // The held writes, whole: a snapshot follows every reconnect, and an `outbox` frame may have been missed. One
             // that settled meanwhile is in its thread now: the open thread of that machine is read again.
-            void reloadOutbox().then((settled) => shownReads.onMachines(settled));
+            void reloadOutbox().then((settled) => (settled ? void shownReads.onMachines(settled) : (outboxOwed = true)));
           }
           const signature = next.map((m) => `${m.id}:${m.state}:${m.list_cursor ?? ''}`).join('|');
           if ((!linked && !machinesLinked) || signature === machinesSignature) return;
@@ -1774,7 +1780,8 @@ function Inbox() {
           // A change of membership must not wait behind an outstanding read of the old set.
           machinesAdopt ||= set !== machinesSet;
           machinesSet = set;
-          machinesPause.ask(machinesAdopt);
+          if (machinesAdopt || !list) machinesPause.ask(machinesAdopt);
+          else takeFrameList(list, inboxApi.listOut(), () => machinesPause.ask(false), flushNotifications);
         },
         onOutbox: (entry) => {
           setOutbox((current) => new Map(current).set(entry.key, entry));

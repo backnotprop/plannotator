@@ -254,7 +254,7 @@ export type LinkAddressSource = Extract<AddressSource, "typed_here" | "elsewhere
 export type MachineLinkTimings = Partial<PeerLinkTimings> & { updatedShownMs?: number; restartBackMs?: number; accountsMs?: number };
 
 /** A frame for the window's event stream: other machines' records and states never share the local seq (design review, change 2). */
-export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "subagents"; data: { thread_id: string; machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
+export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] }; lists?: boolean } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "subagents"; data: { thread_id: string; machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
 
 /** How the window draws a machine's version (approval "inbox-machine-update"). */
 export interface MachineUpdateView {
@@ -742,6 +742,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /** The door's close after the other machine's `unlink` was answered (UNLINKED_DOOR_CLOSE_MS). */
   let doorCloseTimer: ReturnType<typeof setTimeout> | null = null;
   let lastMachines = "";
+  let lastListed = "";
   const updatedShownMs = context.timings?.updatedShownMs ?? UPDATED_SHOWN_MS;
   const restartBackMs = context.timings?.restartBackMs ?? RESTART_BACK_MS;
   const startedAt = new Date().toISOString();
@@ -837,7 +838,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const text = JSON.stringify(machines.map(({ since: _since, ...rest }) => rest));
     if (text === lastMachines) return;
     lastMachines = text;
-    emit({ event: "machines", data: { machines } });
+    // What the window reads its list for (App.tsx `onMachines`).
+    const listed = machines.map((m) => `${m.id}:${m.state}:${m.list_cursor ?? ""}`).join("|");
+    const lists = listed !== lastListed;
+    lastListed = listed;
+    emit({ event: "machines", data: { machines }, lists });
   };
 
   /** A machine's update changes by the clock too ("Not back", "Updated" fading): the window hears it when it does. */

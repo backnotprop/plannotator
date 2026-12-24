@@ -65,7 +65,7 @@ function windowReader(server: () => InboxServer) {
   const answers: ("delta" | "whole")[] = [];
   const reader = createListReader<Model>(async (since) => {
     // `same=1` and `apart=1` as the window asks: what is left out comes from the list the reader holds.
-    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&apart=1&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
+    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&apart=2&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
     answers.push("delta" in answer && answer.delta ? "delta" : "whole");
     return answer;
   });
@@ -408,14 +408,15 @@ describe("a linked machine's rows in the window's list", () => {
   }, 60_000);
 });
 
-test("1,000 agents past the first 40: a read carries the ones that changed, and the groups are put together as they are", async () => {
+test.each([false, true])("1,000 agents past the first 40: a read carries the ones that changed, and the groups are put together as they are (the first 40 apart too: %p)", async (first) => {
   const one = (i: number, state: InboxAgent["state"] = "idle", machine = `bx_${i}`) =>
     ({ id: `lch_${i}`, session: `ses_${i}`, host: "codex", project: { id: "prj_1", name: "ledger" }, state, waiting: 0, live: true, started_at: null, last_seen_at: null, ...(i % 2 === 0 ? { boat: { machine } } : { runs_in: { in: "conductor" } }) }) as InboxAgent;
   let mine = Array.from({ length: 1000 }, (_, i) => one(i));
+  let top = first ? Array.from({ length: 40 }, (_, i) => one(5000 + i)) : [one(5000)];
   const theirs = [one(0, "working", "bx_far")];
   const groups = (): InboxAgentsGroup[] => [
     {
-      machine: "ibx_a", agents: [one(5000)], total: mine.length + 1, ended_today: 0,
+      machine: "ibx_a", agents: top, total: mine.length + top.length, ended_today: 0,
       ...(mine.length ? {
         past_cap: mine,
         boats: mine.filter((a) => a.boat).map((a) => a.session),
@@ -428,7 +429,7 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
   let bytes = 0;
   let fields: string[] = [];
   const reader = createListReader<Model>(async (since) => {
-    const text = JSON.stringify(versions.answer("window", { sections: [], ...inboxAgentsApart(groups()) }, since || null, { same: true, maps: ["agents_more"] }));
+    const text = JSON.stringify(versions.answer("window", { sections: [], ...inboxAgentsApart(groups(), first) }, since || null, { same: true, maps: ["agents_more"] }));
     bytes = text.length;
     fields = Object.keys(JSON.parse(text));
     return JSON.parse(text);
@@ -446,6 +447,14 @@ test("1,000 agents past the first 40: a read carries the ones that changed, and 
   expect(await read()).toBeLessThan(1_500);
   expect(fields).not.toContain("boats");
   expect(fields).not.toContain("places");
+  if (first) {
+    top = top.map((a, i) => (i === 3 ? one(5003, "working") : a));
+    expect(await read()).toBeLessThan(1_500);
+    // Another order, and one trades places with an agent past the first 40.
+    top = [mine[0]!, ...top.slice(1).reverse()];
+    mine = [one(5000), ...mine.slice(1)];
+    await read();
+  }
   const left = mine[7]!;
   mine = mine.filter((a) => a !== left);
   await read();
