@@ -18,8 +18,8 @@ export function sharedShift(before: RowTops, yOf: (id: string) => number | undef
   return best?.by ?? 0;
 }
 
-/** What a change keeps in place: an end of the list, the rows in view as most of them moved, or one row at its place. */
-export type Hold = 'top' | 'end' | 'rows' | { id: string; y: number };
+/** What a change keeps in place: an end of the list, the rows in view as most of them moved, one row at its place, or the rows above the person's own change. */
+export type Hold = 'top' | 'end' | 'rows' | { id: string; y: number } | { above: RowTops };
 export interface HoldAsk {
   /** What the change held before another joined it: one waiting for its rows' final shape. */
   had: Hold | null;
@@ -34,16 +34,19 @@ export interface HoldAsk {
   atTop: boolean;
   /** At the end, and only drawing: rows measured for the first time there would push the last one down. News keeps the rows. */
   drawsEnd: boolean;
+  /** The rows above the place in view where the person's own act took a row out or put one back: the next row comes to that place. */
+  above: RowTops | null;
   /** Show, news straight in, or Refresh under the mouse. */
   keepsRows: boolean;
 }
 /** The first that applies, chosen once for all the passes of a change. */
-export function holdOf({ had, otherView, covered, turned, opened, atTop, drawsEnd, keepsRows }: HoldAsk): Hold {
+export function holdOf({ had, otherView, covered, turned, opened, atTop, drawsEnd, above, keepsRows }: HoldAsk): Hold {
   if (otherView) return 'top';
   if (had) return had;
   if (covered && !atTop) return 'rows';
   if (opened && !(atTop && opened.stays)) return { id: opened.id, y: opened.y };
   if (atTop && !keepsRows) return 'top';
+  if (above) return { above };
   if (drawsEnd && !turned) return 'end';
   return 'rows';
 }

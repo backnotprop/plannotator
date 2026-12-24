@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { holdOf, sharedShift, type HoldAsk } from './hold';
 
 const row = { id: 'a', y: 170 };
-const ask = (said: Partial<HoldAsk>) => holdOf({ had: null, otherView: false, covered: false, turned: false, opened: null, atTop: false, drawsEnd: false, keepsRows: false, ...said });
+const ask = (said: Partial<HoldAsk>) => holdOf({ had: null, otherView: false, covered: false, turned: false, opened: null, atTop: false, drawsEnd: false, above: null, keepsRows: false, ...said });
 const opened = { ...row, stays: true };
 
 test('what a change holds: the first that applies', () => {
@@ -21,6 +21,11 @@ test('what a change holds: the first that applies', () => {
   expect(ask({ drawsEnd: true })).toBe('end');
   expect(ask({ turned: true, drawsEnd: true })).toBe('rows');
   expect(ask({})).toBe('rows');
+  // The person took a row out: the rows above stay, with news coming in too; the very top and the opened row stay first.
+  expect(ask({ above: [row] })).toEqual({ above: [row] });
+  expect(ask({ above: [row], atTop: true, keepsRows: true })).toEqual({ above: [row] });
+  expect(ask({ above: [row], atTop: true })).toBe('top');
+  expect(ask({ above: [row], turned: true, opened })).toEqual(row);
 });
 
 test('a change that joins one still waiting takes over what that one holds', () => {
