@@ -163,8 +163,8 @@ export interface OutboxEntry {
   files_try?: number;
   /** Its files went again once already, after that machine forgot their ids. */
   files_again?: true;
-  /** An agent's answer: the key the agent sends it again with, and its words as it wrote them (a hash). Kept here only. */
-  asked?: { key: string; body: string };
+  /** An agent's answer: the key the agent sends it again with, its words as it wrote them (a hash), and the pictures they show that were files here. Kept here only. */
+  asked?: { key: string; body: string; pictures?: string[] };
   /** Its agent heard that it did not land, as the answer of its call. */
   told?: true;
   /** How many times it was sent again after it was given up: each goes under a new request key, as that machine keeps its refusal under the old one. */

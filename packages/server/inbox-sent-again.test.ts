@@ -60,6 +60,6 @@ test("a message and a walkthrough, sent again with their files gone", async () =
   expect(again.attachments).toHaveLength(1);
   const other = await call("send_message", { ...message, attachments: ["other.md"], subject: "Other" });
   expect(other.message_id).toBe(first.message_id);
-  expect(other.text).toContain("Already sent with its first files and subject; for others send a new message without this key.");
+  expect(other.text).toContain("Already sent with its first files and subject; to add others, send a new message with only those, without this key.");
   expect(await call("submit_guide", guide)).toMatchObject({ replayed: true, message_id: walk.message_id });
 });

@@ -410,7 +410,7 @@ test("a message its thread's computer has not taken yet shows to its sender in r
   expect(read!.content[0]!.text).toEndWith(`\n${line}`);
   expect(read!.structuredContent).toMatchObject({ waiting: [{ body: "The order holds." }] });
   // Given up: why, and how to send it again; also once that computer is no longer linked and nothing answers for it.
-  Object.assign(pending[0]!, { state: "parked", errors: 5, asked: { key: "k1", body: "" } });
+  Object.assign(pending[0]!, { state: "parked", left: true, errors: 5, asked: { key: "k1", body: "" } });
   const lost = 'Not delivered: your message "The order holds.". Studio answered with an error 5 times, so it is not sent any more. It may have arrived. To send it again, send it unchanged with idempotency_key k1. With that key it is never posted twice.';
   const parked = await farThreadRead(context, { thread_id: MSG(0), agent_session: FAR });
   expect(parked!.content[0]!.text).toEndWith(`\n${lost}`);

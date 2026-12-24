@@ -66,10 +66,10 @@ export const farAgainWords = (key: string | undefined): string =>
 /** The reader's own messages that are not in the thread yet, a line each: "" for none. */
 function heldText(held: readonly HeldFarReply[]): string {
   return held
-    .map(({ machine, body, failed, key }) => {
+    .map(({ machine, body, failed }) => {
       const line = body.replace(/\s+/g, " ").trim();
       const words = line.length > 80 ? `${line.slice(0, 80)}…` : line;
-      if (failed) return `\nNot delivered: your message "${words}". ${failed} ${farAgainWords(key)}`;
+      if (failed) return `\nNot delivered: your message "${words}". ${failed}`;
       return `\nWaiting for ${machineNameWords(machine)}, not in the thread yet: your message "${words}". It is sent by itself; don't send it again.`;
     })
     .join("");

@@ -47,6 +47,8 @@ export function inboxFirstSendText(input: Record<string, unknown>, sent = true):
   const parts = [has("attachments") || has("approval") ? "files" : "", has("subject") ? "subject" : "", has("steps") ? "steps" : "", has("pulls") ? "PRs" : ""].filter(Boolean);
   if (parts.length === 0) return "";
   const named = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
-  const other = parts.length > 1 ? "others" : named === "subject" ? "another subject" : `other ${named}`;
-  return `${sent ? "Already sent" : "It waits"} with its first ${named}; for ${other} send a new message without this key.`;
+  const start = `${sent ? "Already sent" : "It waits"} with its first ${named};`;
+  if (named === "subject") return `${start} for another subject, use rename_thread.`;
+  const [other, those] = parts.length > 1 ? ["others", "those"] : [`other ${named}`, `those ${named}`];
+  return `${start} to add ${other}, send a new message with only ${those}, without this key.`;
 }
