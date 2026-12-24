@@ -1,0 +1,176 @@
+/**
+ * What a person wrote on a file in the viewer is never lost, on the computer that has the thread and on one linked to
+ * it: a half-written comment is back in its box, on what it was on, after the file is closed or the page reloaded, for
+ * each kind of file, and one sent or emptied is not; and Approve never goes out without a comment whose save failed.
+ */
+import { expect, test, type Browser, type Page } from './inbox-test';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { base, binary, computer, link, stopComputers, type Computer } from './linked-computers';
+
+const FILES = {
+  'SCOPE.md': '# Scope\n\nPayment retries stop after five attempts.\n\nPartial refunds stay out of the first version.\n',
+  'checkout.html': '<!doctype html><title>Checkout</title><body style="font:20px system-ui;padding:40px"><h1>Checkout</h1><button id="pay" style="padding:20px">Pay now</button></body>',
+  'worker.ts': 'export const tries = 5;\nexport const waits = [1, 2, 4];\nexport const total = tries * waits.length;\n',
+  'flow.mmd': 'flowchart LR\n  A[Card fails] --> B[Retry later]\n',
+};
+type Name = keyof typeof FILES | 'shot.png';
+const NAMES: Name[] = ['shot.png', 'SCOPE.md', 'checkout.html', 'worker.ts', 'flow.mmd'];
+
+let laptop: Computer;
+let studio: Computer;
+let claude: SimAgent;
+let project = '';
+
+test.setTimeout(240_000);
+test.use({ actionTimeout: 15_000 });
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' });
+  studio = await computer('Studio', { project: 'quill', subject: 'Hello', body: 'Ready.' });
+  await link(studio, laptop);
+  project = scratchProject(join(laptop.root, 'code'), 'harbor');
+  for (const [name, text] of Object.entries(FILES)) writeFileSync(join(project, name), text);
+  const drawn = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  await drawn.setContent('<body style="margin:0;background:linear-gradient(135deg,#29415f,#5b8bd0)">');
+  await drawn.screenshot({ path: join(project, 'shot.png') });
+  await drawn.close();
+  claude = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code' });
+});
+
+test.afterAll(async () => {
+  await claude?.close().catch(() => {});
+  await stopComputers();
+});
+
+type Sent = { thread_id: string; message_id: string; attachments: { id: string; name: string }[] };
+type At = { page: Page; url: (name: string) => string };
+
+async function thread(browser: Browser, on: Computer, extra: { attachments?: string[]; approval?: string }): Promise<At & { sent: Sent }> {
+  const sent = (await claude.send({ project_path: project, subject: 'The checkout', body: 'Please look.', ...extra })) as unknown as Sent;
+  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(on) }]);
+  const page = await context.newPage();
+  const url = (name: string) => `${on.url.split('#')[0]}#thread=${sent.thread_id}&file=${sent.attachments.find((a) => a.name === name)!.id}&view=side`;
+  return { page, url, sent };
+}
+
+const pane = (page: Page) => page.locator('[data-attachment-pane]');
+const popover = (page: Page) => page.locator('[data-comment-popover] textarea');
+const box = (page: Page, name: Name) => (name === 'shot.png' ? pane(page).locator('[data-image-composer] textarea') : name === 'flow.mmd' ? pane(page).locator('[data-diagram-composer] textarea') : popover(page));
+
+async function open({ page, url }: At, name: Name): Promise<void> {
+  if (page.url() === 'about:blank') await page.goto(url(name));
+  else await page.evaluate((to) => void (location.hash = new URL(to).hash), url(name));
+  await drawn(page, name);
+}
+async function drawn(page: Page, name: Name): Promise<void> {
+  const shown = {
+    'shot.png': pane(page).locator('[data-image-composer] textarea'),
+    'SCOPE.md': pane(page).getByText('Payment retries stop'),
+    'checkout.html': pane(page).frameLocator('iframe').first().locator('#pay'),
+    'worker.ts': pane(page).locator('[data-column-number="2"]').first(),
+    'flow.mmd': pane(page).locator('svg').getByText('Retry later').first(),
+  }[name];
+  await expect(shown).toBeVisible({ timeout: 30_000 });
+}
+
+/** Open the comment box on something in the file, and write in it without sending. */
+async function write(page: Page, name: Name, words: string): Promise<void> {
+  if (name === 'SCOPE.md') {
+    await pane(page).getByText('Payment retries stop').dblclick({ position: { x: 20, y: 10 } });
+    await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
+  } else if (name === 'checkout.html') {
+    const pen = pane(page).locator('[data-html-annotate-toggle]');
+    if ((await pen.getAttribute('aria-pressed')) !== 'true') await pen.click();
+    await pane(page).frameLocator('iframe').first().locator('#pay').click();
+  } else if (name === 'worker.ts') await pane(page).locator('[data-column-number="2"]').first().click();
+  else if (name === 'flow.mmd') await pane(page).locator('svg').getByText('Retry later').first().click();
+  await box(page, name).fill(words);
+}
+
+const close = async (page: Page, name: Name) => {
+  await page.getByRole('button', { name: `Close ${name}`, exact: true }).click();
+  await expect(pane(page)).toHaveCount(0);
+};
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  const on = () => (where === 'its own computer' ? laptop : studio);
+
+  for (const name of NAMES) {
+    test(`${where}, ${name}: a half-written comment is back after a close and after a reload; sent or emptied, it is not`, async ({ browser }) => {
+      const at = await thread(browser, on(), { attachments: NAMES });
+      const { page } = at;
+      await open(at, name);
+      await write(page, name, 'Half a thought about');
+      await close(page, name);
+      await open(at, name);
+      await expect.soft(box(page, name), 'after a close').toHaveValue('Half a thought about');
+
+      if ((await box(page, name).count()) === 0) await write(page, name, 'Half a thought about');
+      await page.reload();
+      await drawn(page, name);
+      await expect(box(page, name), 'after a reload').toHaveValue('Half a thought about');
+      // Only on its own file.
+      const other: Name = name === 'shot.png' ? 'SCOPE.md' : 'shot.png';
+      await close(page, name);
+      await open(at, other);
+      await page.waitForTimeout(500);
+      if (other === 'shot.png') await expect(box(page, other)).toHaveValue('');
+      await expect(popover(page)).toHaveCount(0);
+      await close(page, other);
+      await open(at, name);
+      await expect(box(page, name)).toHaveValue('Half a thought about');
+
+      await box(page, name).fill('The whole thought.');
+      await box(page, name).press('ControlOrMeta+Enter');
+      const empty = async () => (name === 'shot.png' ? expect(box(page, name)).toHaveValue('') : expect(box(page, name)).toHaveCount(0));
+      await empty();
+      await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
+      await page.reload();
+      await drawn(page, name);
+      await page.waitForTimeout(1_000);
+      await empty();
+
+      await write(page, name, 'Not this one');
+      await box(page, name).fill('');
+      await page.reload();
+      await drawn(page, name);
+      await page.waitForTimeout(1_000);
+      await empty();
+      await page.context().close();
+    });
+  }
+
+  for (const name of ['shot.png', 'SCOPE.md'] as const) {
+    test(`${where}, ${name}: Approve is held back while a comment is not saved, and then carries it`, async ({ browser }) => {
+      const at = await thread(browser, on(), { approval: name });
+      const { page, sent } = at;
+      await open(at, name);
+      const isSave = (url: URL) => url.pathname.endsWith('/annotations');
+      await page.route(isSave, (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 500, json: { error: 'No.' } }) : route.continue()));
+      await write(page, name, 'Move the button first.');
+      await box(page, name).press('ControlOrMeta+Enter');
+      await expect(pane(page).getByRole('alert').first()).toBeVisible();
+      const verdict = page.locator('[data-approval-decision] [data-decision-primary]');
+      await verdict.click();
+      await expect(page.locator('[data-approval-error]')).toHaveText('The comment was not saved.');
+      await page.waitForTimeout(500);
+      await expect(verdict).toBeVisible();
+      // A reload keeps the comment, and still holds the verdict back.
+      await page.reload();
+      await drawn(page, name);
+      await verdict.click();
+      await expect(page.locator('[data-approval-error]')).toHaveText('The comment was not saved.');
+      if (process.env.PLANNOTATOR_FILE_COMMENT_SHOTS) await page.screenshot({ path: join(process.env.PLANNOTATOR_FILE_COMMENT_SHOTS, `${name}-held-back.png`) });
+      await page.unroute(isSave);
+      await verdict.click();
+      const reply = JSON.stringify(await claude.nextReply(sent.thread_id, 30));
+      expect(reply).toContain('Move the button first.');
+      await expect(pane(page).locator('[data-comment-not-saved]')).toHaveCount(0);
+      await page.context().close();
+    });
+  }
+}
