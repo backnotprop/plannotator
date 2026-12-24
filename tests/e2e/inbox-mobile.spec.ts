@@ -449,12 +449,16 @@ for (const phone of [
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await page.goto(world.url);
       await expect(page.locator('.ib-mrow').first()).toBeVisible();
+      // Counted as they start: a slide is over in 240 ms, and a busy machine looks later than that.
+      const slides = await page.evaluateHandle(() => {
+        const seen = { count: 0 };
+        document.addEventListener('animationstart', (e) => { if (e.animationName === 'ib-push') seen.count++; });
+        return seen;
+      });
       await page.evaluate((id) => (window.location.hash = `#thread=${id}`), world.threads.attach);
       const pane = page.locator('section.ib-pane');
       await expect(pane.getByRole('heading', { name: 'The retry policy, written down' })).toBeVisible();
-      const slides = (el: Element) => el.getAnimations().filter((a) => (a as CSSAnimation).animationName === 'ib-push').length;
-      expect(await pane.evaluate(slides)).toBe(1);
-      await page.waitForTimeout(400);
+      await expect.poll(() => slides.evaluate((seen) => seen.count)).toBe(1);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await pane.locator('.ib-att-t', { hasText: 'retry-policy.md' }).click();
       const view = page.locator('section.ib-view');
@@ -491,7 +495,8 @@ for (const phone of [
       await view.getByRole('button', { name: 'Back to the thread' }).click();
       await expect(page.locator('section.ib-view')).toHaveCount(0);
       await expect(pane).toBeVisible();
-      expect(await pane.evaluate(slides)).toBe(0);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await slides.evaluate((seen) => seen.count)).toBe(1);
       expect(await page.evaluate(() => window.location.hash)).toBe(`#thread=${world.threads.attach}`);
     });
 
