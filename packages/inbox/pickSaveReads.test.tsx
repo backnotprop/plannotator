@@ -53,6 +53,8 @@ let slow = false;
 /** The next list read's answer waits for `letList()`. */
 let holdList: Promise<void> | null = null;
 let lastList = '';
+/** The list answers come without a version. */
+let bareList = false;
 /** The next saves never answer, as on a connection that went away without a word. */
 let hang = false;
 /** The next saves land only on `land()`, and their record never comes. */
@@ -78,7 +80,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 14;
+const TESTS = 15;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -129,6 +131,7 @@ beforeEach(() => {
   agentsReads = 0;
   slow = false;
   holdList = null;
+  bareList = false;
   hang = false;
   gated = false;
   land = () => {};
@@ -157,6 +160,7 @@ beforeEach(() => {
     }
     if (method === 'GET') reads.push(path.split('?')[0]!);
     if (method === 'GET' && path.split('?')[0] === '/api/inbox/threads') {
+      if (bareList) answer.text = JSON.stringify({ ...JSON.parse(answer.text), list_version: undefined });
       lastList = answer.text;
       await holdList;
     }
@@ -439,6 +443,17 @@ test.skipIf(!hasDom)('a record the list held already has reads no list; a newer 
   seq += 1;
   frame('record', message(seq));
   await until(() => count('/api/inbox/threads') === 1, 'the list for a newer record');
+});
+
+test.skipIf(!hasDom)("a list without this server's version is read again for a record its cursor has passed", async () => {
+  bareList = true;
+  await open();
+  const { cursor } = JSON.parse(lastList) as { cursor: number };
+  const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
+  frame('record', { seq: cursor, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
+  await until(() => count('/api/inbox/threads') > 0, 'the list again');
+  await wait(200);
+  expect(count('/api/inbox/threads')).toBe(1);
 });
 
 test.skipIf(!hasDom)('a frame that names the list a read is bringing waits for it, and reads nothing more; one that names a later list reads once', async () => {
