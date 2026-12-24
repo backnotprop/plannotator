@@ -150,11 +150,16 @@ test("a linked Inbox, the coordinator's computer away: its empty answer moves no
   await expect.poll(async () => (await laptop())?.state, { timeout: 30_000 }).toBe('online');
   const { id } = (await laptop())!;
 
-  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 } });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const page = await context.newPage();
   await page.goto(studio.base);
-  await openList(page, false);
+  await openList(page, true);
   await expect(page.locator(tile)).toBeVisible();
+  // The chat is open and its Threads are not yet when Laptop goes: the strip asks only once they show.
+  await page.goto('about:blank');
+  await page.goto(studio.base);
+  await page.evaluate(`void (location.hash = '#thread=${chat}')`);
+  await expect(page.locator(`section.ib-pane[data-thread-id="${chat}"]`)).toBeVisible();
   await removeInboxScratch(root);
   root = '';
   await expect.poll(async () => (await laptop())?.state, { timeout: 60_000 }).not.toBe('online');
@@ -169,10 +174,8 @@ test("a linked Inbox, the coordinator's computer away: its empty answer moves no
     await new Promise((done) => setTimeout(done, LATE));
     await route.fulfill({ response }).catch(() => {});
   });
-  await page.goto('about:blank');
-  await page.goto(studio.base);
   await page.evaluate(WATCH);
-  await openList(page, false);
+  await page.locator('[data-co-phone-toggle]').click();
   await expect.poll(() => answers.length).toBeGreaterThan(1);
   await page.waitForTimeout(LATE);
   expect(answers[0]).toMatchObject({ artifacts: [], machines: { [id]: { away: true } } });
