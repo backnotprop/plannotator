@@ -10,7 +10,7 @@ const TIMES = job.engine === "webkit" ? 24 : 14;
 const quick = ACTIONS.find((a) => a.id === "filter-menu")!;
 const thread = ACTIONS.find((a) => a.id === "open-short-again")!;
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;
-const busy = (ms: number) => `addEventListener("click", () => { const end = performance.now() + ${ms}; while (performance.now() < end); }, { capture: true, once: true })`;
+const busy = (ms: number) => `addEventListener("pointerdown", () => { const end = performance.now() + ${ms}; while (performance.now() < end); }, { capture: true, once: true })`;
 const SHIFT = `addEventListener("pointerdown", () => { const look = () => { const body = document.querySelector("section.ib-pane .ib-body"); if (!body) return requestAnimationFrame(look); setTimeout(() => { const box = document.createElement("div"); box.className = "ib-put-in"; box.style.height = "10px"; body.before(box); }, 350); }; look(); }, { capture: true, once: true })`;
 const DEAD = `for (const type of ["pointerdown", "mousedown", "click"]) addEventListener(type, (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, once: true })`;
 
