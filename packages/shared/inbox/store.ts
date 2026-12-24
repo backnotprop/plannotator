@@ -486,6 +486,8 @@ export interface InboxReplyInput {
   feedback?: string;
   /** The annotations that text carries: marked sent with the reply. */
   annotation_ids?: string[];
+  /** The files those comments are on as they are now: sha256 by annotation id (`current_sha256`). */
+  annotation_files?: ReadonlyMap<string, string>;
   /**
    * The file on screen when the person sent this from full screen's floating box (`planViewing`): the window's
    * `{ attachment_id, time?, page?, as_sent? }`. Context only, so anything off about it drops it and never refuses the Send.
@@ -2250,7 +2252,7 @@ export class InboxStore {
     // Annotations a Send marked before its reply line landed wait again.
     for (const record of this.annotations.values()) {
       if (record.sent_reply_id === null || this.records.find("message", record.sent_reply_id) >= 0) continue;
-      this.restoreAnnotation({ ...record, sent_reply_id: null });
+      this.restoreAnnotation({ ...record, current_sha256: undefined, sent_reply_id: null });
     }
   }
 
@@ -9392,7 +9394,10 @@ export class InboxStore {
     if (byPerson) this.settleHandoffsIn(message.thread_id);
     try {
       for (const record of [...updated, ...actionsSent]) this.appendQuestion(record, at);
-      for (const record of carried) this.appendAnnotation({ ...record, sent_reply_id: replyId, updated_at: at }, at);
+      for (const record of carried) {
+        const sha256 = record.version === INBOX_ANNOTATION_CURRENT ? input.annotation_files?.get(record.id) : undefined;
+        this.appendAnnotation({ ...record, ...(sha256 ? { current_sha256: sha256 } : {}), sent_reply_id: replyId, updated_at: at }, at);
+      }
       this.appendMessage(reply, at);
     } catch (error) {
       for (const { record } of plan) this.restoreQuestion(record);
