@@ -173,16 +173,20 @@ ways.push(
     }
   } },
   { at: 'archived by its agent', places: [3], act: ([id]) => agent.resolve(id!) },
-  { at: 'picked from far above the view to its first row', places: [0], picking: true, from: async () => {
+  ...[false, true].map((edge): Way => ({ at: `picked from far above the view to its first row${edge ? ', on its edge' : ''}`, places: [0], picking: true, from: async () => {
     await plain();
     await pick([(await seen())[0]!.id]);
     await body().evaluate((el) => void (el.scrollTop += 2_500));
     await page.waitForTimeout(600);
+    if (!edge) return;
+    const over = (await seen())[0]!.top - (await top());
+    await body().evaluate((el, over) => void (el.scrollTop += over), over);
+    await page.waitForTimeout(400);
   }, act: async ([id]) => {
     await rowOf(id!).click({ modifiers: ['Shift'] });
     await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
     await expect.poll(() => page.evaluate(async () => (await (await fetch('/api/inbox/threads/archived?limit=100')).json()).threads.length), { timeout: 15_000 }).toBeGreaterThan(50);
-  } },
+  } })),
   { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => agent.resolve(id!) },
 );
 for (const { at, places, act, picking, from = plain } of ways)
@@ -212,7 +216,7 @@ test('the Agents view: an agent’s whole group archived, its heading with it: t
   await context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'list', url }]);
 });
 
-test('a thread in view that gets news and jumps to the top pulls nothing along; new ones above move nothing', async () => {
+test('a thread in view that gets news and jumps to the top: the rows above stay and the next one comes up; new ones above move nothing', async () => {
   for (const place of [3, 0]) {
     await plain();
     const before = await seen();
@@ -224,9 +228,6 @@ test('a thread in view that gets news and jumps to the top pulls nothing along; 
     expect(sent.posted).not.toBe(false);
     await expect.poll(async () => (await seen()).some((row) => row.id === id), { timeout: 15_000 }).toBe(false);
     await page.waitForTimeout(400);
-    const now = new Map((await seen()).map((row) => [row.id, row.top]));
-    // The rows above it stay; for the first in view, the ones under it do.
-    const stay = place ? before.slice(0, place) : before.slice(1, 6);
-    for (const row of stay) expect(Math.abs((now.get(row.id) ?? NaN) - row.top)).toBeLessThanOrEqual(1);
+    await closedUp(before, [id], `lifted from row ${place}`);
   }
 });
