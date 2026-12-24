@@ -33,7 +33,7 @@ test('the rows in view stay by the topmost that kept its order over the whole li
   // In view: d to h.
   const held = (after: string) => {
     const row = rowToHold(before, new Map([...after].map((id, i) => [id, i])), 3, 8);
-    return row && before[row.index] + (row.above ? ' above' : '');
+    return row && before[row.index] + (row.above ? ' above' : row.place === row.index ? '' : ` at ${before[row.place]}`);
   };
   expect(held('abcdefghij')).toBe('d');
   // News above, in and below the view; rows gone in the view, above it and below.
@@ -47,14 +47,20 @@ test('the rows in view stay by the topmost that kept its order over the whole li
   // The first in view is taken out, for good or to a place below; the one above it too; every one in view.
   expect(held('abcefghij')).toBe('c above');
   expect(held('abcefghijd')).toBe('c above');
-  expect(held('abefghij')).toBe('b above');
+  // Rows right above it went too: the next one comes to its place, and none unseen is passed.
+  expect(held('abefghij')).toBe('e at d');
+  expect(held('afghij')).toBe('f at d');
+  expect(held('aij')).toBe('i at d');
+  expect(held('cabefghij')).toBe('e at d');
+  expect(held('dabfghij')).toBe('f at e');
   expect(held('xabcij')).toBe('c above');
-  expect(held('efghij')).toBe('e');
+  expect(held('efghij')).toBe('e at d');
+  expect(held('ab')).toBe('b');
   expect(held('')).toBe(null);
   // It comes back (Undo): into view, unless the row the view was left by went elsewhere itself.
   const back = (after: string) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, 2);
-  expect(back('abcdefghij')).toEqual({ index: 2, above: true });
-  expect(back('cabdefghij')).toEqual({ index: 3, above: false });
+  expect(back('abcdefghij')).toEqual({ index: 2, place: 2, above: true });
+  expect(back('cabdefghij')).toEqual({ index: 3, place: 3, above: false });
 });
 
 test('the rows in view move by what most of them share; with few, by the topmost that stayed', () => {

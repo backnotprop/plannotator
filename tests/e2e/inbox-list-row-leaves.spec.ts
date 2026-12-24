@@ -170,6 +170,16 @@ ways.push(
     }
   } },
   { at: 'archived by its agent', places: [3], act: ([id]) => agent.resolve(id!) },
+  { at: 'picked from far above the view to its first row', places: [0], from: async () => {
+    await plain();
+    await pick([(await seen())[0]!.id]);
+    await body().evaluate((el) => void (el.scrollTop += 2_500));
+    await page.waitForTimeout(600);
+  }, act: async ([id]) => {
+    await rowOf(id!).click({ modifiers: ['Shift'] });
+    await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
+    await expect.poll(() => page.evaluate(async () => (await (await fetch('/api/inbox/threads/archived?limit=100')).json()).threads.length), { timeout: 15_000 }).toBeGreaterThan(50);
+  } },
   { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => agent.resolve(id!) },
 );
 for (const { at, places, act, from = plain } of ways)

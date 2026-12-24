@@ -46,25 +46,39 @@ export function keptOrder(before: readonly string[], after: ReadonlyMap<string, 
   return (index) => kept[index] === 1;
 }
 
+/** The row that is held, and the row whose old place it takes: its own, or the first one's that was taken out. */
+export interface Held {
+  index: number;
+  place: number;
+  /** It is the row right above the view: what comes back between the two comes into view. */
+  above: boolean;
+}
+
 /**
- * The row the rows in view stay by: the topmost that kept its order. When the first in view was taken out, the nearest
- * above the view, so the next row comes up; when it only jumped up the list, the next one in view, so nothing else moves.
- * `first` and `end`: the rows in view, as places in `before`; `hung`: the row above it an earlier change left the view
- * by (-1: none), kept so what comes back comes into view. Null: none kept its order.
+ * The row the rows in view stay by: the topmost that kept its order, at its place. Rows before it that only jumped up the
+ * list change nothing. Were some taken out, the next row comes to the first one's place: by the row right above the view
+ * when that one stayed, never by one further up, or whatever else left in between would pull unseen rows past the view.
+ * `first` and `end`: the rows in view, as places in `before`; `hung`: the row right above it an earlier change left the
+ * view by (-1: none). Null: no row kept its order.
  */
-export function rowToHold(before: readonly string[], after: ReadonlyMap<string, number>, first: number, end: number, hung = -1): { index: number; above: boolean } | null {
+export function rowToHold(before: readonly string[], after: ReadonlyMap<string, number>, first: number, end: number, hung = -1): Held | null {
   const kept = keptOrder(before, after);
-  if (hung >= 0 && kept(hung)) return { index: hung, above: true };
-  let top = first;
-  while (top < end && !kept(top)) top++;
-  let above = first - 1;
-  while (above >= 0 && !kept(above)) above--;
-  const inView = top < end ? { index: top, above: false } : null;
-  const over = above >= 0 ? { index: above, above: true } : null;
-  if (!inView || !over) return inView ?? over;
-  const place = after.get(before[above]!)!;
-  const takenOut = before.slice(first, top).some((id) => (after.get(id) ?? Infinity) > place);
-  return takenOut ? over : inView;
+  const at = (index: number, place = index, above = false): Held => ({ index, place, above });
+  if (hung >= 0 && kept(hung)) return at(hung, hung, true);
+  let next = first;
+  while (next < before.length && !kept(next)) next++;
+  if (next === first) return at(first);
+  let out = first;
+  if (next < end) {
+    const place = after.get(before[next]!)!;
+    while (out < next && (after.get(before[out]!) ?? Infinity) < place) out++;
+    if (out === next) return at(next);
+  }
+  if (first > 0 && kept(first - 1)) return at(first - 1, first - 1, true);
+  if (next < before.length) return at(next, out);
+  let last = first - 1;
+  while (last >= 0 && !kept(last)) last--;
+  return last < 0 ? null : at(last);
 }
 
 /** What a change keeps in place: an end of the list, the rows in view (`rowToHold`), or one row at its place. */

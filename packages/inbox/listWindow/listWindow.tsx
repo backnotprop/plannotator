@@ -87,7 +87,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   let aim: number | null = null;
   /** The next change keeps the rows in view in place at the very top too. */
   let keepsRows = false;
-  /** The first row in view was taken out: the row above it the view stays by, until the person scrolls. */
+  /** The first row in view was taken out: the row right above it the view stays by, until the person scrolls. */
   let hangs: string | null = null;
   let focused: string | null = null;
   let lastOpen: string | null = null;
@@ -291,15 +291,18 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const lands = row && rowTop(row.id);
     return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { ...row, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, drawsEnd: at.atEnd && from !== 'change', keepsRows });
   };
-  /** The row in view, or just above it, that stays where it was (hold.ts `rowToHold`). */
-  const stayer = ({ rows, was: before }: Change): string | undefined => {
-    if (!rows.length || (before.length === placed.length && before.every(({ ids }, i) => ids === placed[i]!.ids))) return hangs ?? rows[0]?.id;
+  /** The row that is held, and the one whose place it takes (hold.ts `rowToHold`). */
+  const stayer = ({ rows, was: before }: Change): { id: string; place: string } | undefined => {
+    if (!rows.length || (before.length === placed.length && before.every(({ ids }, i) => ids === placed[i]!.ids))) {
+      const same = hangs ?? rows[0]?.id;
+      return same === undefined ? undefined : { id: same, place: same };
+    }
     const ids = before.flatMap((group) => group.ids);
     const first = ids.indexOf(rows[0]!.id);
     const after = new Map(placed.flatMap((group) => group.ids).map((id, i) => [id, i]));
     const held = rowToHold(ids, after, first, first + rows.length, hangs === null ? -1 : ids.indexOf(hangs));
     hangs = held?.above ? ids[held.index]! : null;
-    return held ? ids[held.index]! : undefined;
+    return held ? { id: ids[held.index]!, place: ids[held.place]! } : undefined;
   };
   /** Where the view goes so that what is held is where it was. */
   const target = (root: HTMLElement, hold: Hold, one: Change, at: Reader): number => {
@@ -308,9 +311,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     if (hold === 'end') return lastTop(root) + owed;
     const row = typeof hold === 'object' ? rowTop(hold.id) : undefined;
     if (row) return row.top - Math.max(0, Math.min((hold as { y: number }).y, at.view - row.height));
-    const id = stayer(one);
-    const next = id === undefined ? undefined : rowTop(id);
-    return next ? at.S + next.top - rowTop(id!, one.was)!.top : at.S;
+    const held = stayer(one);
+    const next = held && rowTop(held.id);
+    return next ? at.S + next.top - rowTop(held!.place, one.was)!.top : at.S;
   };
 
   const settle = () => {
