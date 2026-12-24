@@ -428,7 +428,7 @@ test('a linked thread keeps drawing arrivals during a ten-second stall and ignor
   expect(w.pending).toHaveLength(0);
 });
 
-test('a newer read that lands after the person left the thread marks its older held copy stale (a reply carries the newest cursor read)', async () => {
+test('a newer read that lands after the person left the thread takes the place of its older held copy (a reply carries the newest cursor read)', async () => {
   rememberMachine(['thr_m', 'thr_x'], STUDIO);
   const w = window(listOf('thr_m', 'thr_x'));
   hearMachines(w.client, machine('online'));
@@ -438,8 +438,8 @@ test('a newer read that lands after the person left the thread marks its older h
   w.open('thr_x');
   read.answer(6, threadOf('thr_m', [2, 4, 6]));
   await settle();
-  expect(heldThread(w.client, 'thr_m')?.cursor).toBe(4);
-  expect(isThreadStale(w.client, 'thr_m')).toBe(true);
+  expect(heldThread(w.client, 'thr_m')).toMatchObject({ cursor: 6, thread: threadOf('thr_m', [2, 4, 6]) });
+  expect(isThreadStale(w.client, 'thr_m')).toBe(false);
 });
 
 // ---- The guarantee: a held copy is drawn as current only while nothing could have changed it unseen ----
