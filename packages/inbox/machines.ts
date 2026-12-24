@@ -260,6 +260,18 @@ export function outboxAfterRead(before: ReadonlyMap<string, OutboxView>, now: Re
   return next;
 }
 
+const DELIVERED_KEPT = 300;
+/** Drops from `entries` the delivered writes past the newest: they carry their words, and no read ever lists them. */
+export function trimDelivered<M extends Map<string, OutboxView>>(entries: M): M {
+  if (entries.size <= DELIVERED_KEPT) return entries;
+  const delivered = [...entries.values()].filter((entry) => entry.state === 'delivered');
+  if (delivered.length <= DELIVERED_KEPT) return entries;
+  // By when they settled: one held for days and delivered just now is still waited for (heldWrite.tsx).
+  delivered.sort((a, b) => (b.settled_at ?? '').localeCompare(a.settled_at ?? ''));
+  for (const entry of delivered.slice(DELIVERED_KEPT)) entries.delete(entry.key);
+  return entries;
+}
+
 /** When each whole read of the outbox (the window's re-read: every waiting entry and every notice) was asked for. */
 const outboxReads = new WeakMap<ReadonlyMap<string, OutboxView>, number>();
 /** Marks `read` as the whole outbox, as asked for at `asked` (performance.now()); returns it. */

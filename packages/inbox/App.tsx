@@ -83,7 +83,7 @@ import { createKeyedSignal } from './signal';
 import { newDecisionWatch } from './decisions/model';
 import { readKeptDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
-import { machinesModel, outboxAfterRead, outboxPending, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
+import { machinesModel, outboxAfterRead, outboxPending, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine, trimDelivered } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
 import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
 import { useRefreshInbox, useRefreshLanding } from './app/useRefreshInbox';
@@ -349,7 +349,8 @@ function Inbox() {
   /** A whole read is owed: none yet, the stream was away since, or the last one failed. The next `machines` frame makes it. */
   const outboxOwed = useRef(true);
   const outboxRef = useRef(outbox);
-  const putOutbox = useCallback((next: ReadonlyMap<string, OutboxView>) => {
+  const putOutbox = useCallback((next: Map<string, OutboxView>) => {
+    trimDelivered(next);
     outboxRef.current = next;
     setOutbox(next);
   }, []);
