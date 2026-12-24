@@ -120,6 +120,14 @@ for (const one of [
 
       // Zoomed in on one, the other follows: one scale, the same part of it.
       const offset = { x: b.x - a.x, y: b.y - a.y };
+      // A phone has no side buttons: the list under the name.
+      const step = async (by: 1 | -1) => {
+        if (!one.phone) return viewer(page).locator(by === 1 ? '[data-lightbox-next]' : '[data-lightbox-prev]').click();
+        const at = Number(/^(\d) of/.exec((await label(page).getAttribute('aria-label')) ?? '')?.[1]);
+        await label(page).tap();
+        await viewer(page).getByRole('gridcell').nth(at - 1 + by).tap();
+        await expect(label(page)).toHaveAccessibleName(new RegExp(`^${at + by} of 4`));
+      };
       const fit = async () => {
         await press(viewer(page).locator('[data-lightbox-more] > button'));
         await press(viewer(page).locator('[data-lightbox-fit]'));
@@ -179,7 +187,7 @@ for (const one of [
       await expect(label(page)).toHaveAccessibleName(/^1 of 4/);
 
       // The next pair keeps the view; its two sizes stand at one scale, from the same corner.
-      await viewer(page).locator('[data-lightbox-next]').click();
+      await step(1);
       await expect(label(page)).toHaveAccessibleName(/^2 of 4, Homepage, the footer\./);
       await expect(stage(page, 'swipe')).toBeVisible();
       await page.waitForTimeout(300);
@@ -196,14 +204,14 @@ for (const one of [
       await expect(label(page)).toHaveAccessibleName(/^2 of 4/);
 
       // Nothing there before: one picture, with no view to pick. Then the choice's own.
-      await viewer(page).locator('[data-lightbox-next]').click();
+      await step(1);
       await expect(label(page)).toHaveAccessibleName(/^3 of 4, Homepage, the banner\./);
       await expect(menu(page)).toHaveCount(0);
-      await viewer(page).locator('[data-lightbox-next]').click();
+      await step(1);
       await expect(label(page)).toHaveAccessibleName(/^4 of 4, A · Use both\./);
 
       // Escape closes the menu, then the lightbox, back on the picture pressed; opened again, the view is the last one.
-      for (let i = 0; i < 2; i++) await viewer(page).locator('[data-lightbox-prev]').click();
+      for (let i = 0; i < 2; i++) await step(-1);
       await press(menu(page));
       await expect(page.locator('[data-image-view-popup]')).toBeVisible();
       await page.keyboard.press('Escape');

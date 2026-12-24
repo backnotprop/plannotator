@@ -731,7 +731,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
         aria-valuemax={span ?? 0}
         aria-valuenow={0}
         aria-disabled={span === null || undefined}
-        className="absolute inset-0 cursor-pointer touch-none rounded-full outline-none"
+        className="absolute inset-0 cursor-pointer touch-none rounded-full !outline-none"
         // A line the pointer took is not one the keyboard is on: Space after a scrub leaves the strip folded.
         onPointerDown={(event) => {
           event.currentTarget.dataset.pressed = '';

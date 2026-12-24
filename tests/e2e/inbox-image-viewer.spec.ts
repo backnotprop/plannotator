@@ -657,9 +657,9 @@ test('the lightbox zooms: Ctrl + wheel about the pointer, drag pans, a double cl
     await expect.poll(async () => { const now = (await rect()).width; const still = now > 0 && now === last; last = now; return still; }).toBe(true);
     const fit = await rect();
     await expect(zoom).toHaveCount(0);
-    // Ctrl + wheel near the image's top-left corner: the image pixel under the pointer stays under it.
-    const px = Math.round(fit.left + fit.width * 0.2);
-    const py = Math.round(fit.top + fit.height * 0.2);
+    // Ctrl + wheel left of the middle (nearer an edge, the edge holds): the image pixel under the pointer stays under it.
+    const px = Math.round(fit.left + fit.width * 0.35);
+    const py = Math.round(fit.top + fit.height * 0.35);
     const imageX = ((px - fit.left) / fit.width) * 2400;
     const imageY = ((py - fit.top) / fit.height) * 1500;
     await page.mouse.move(px, py);

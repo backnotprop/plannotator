@@ -229,7 +229,7 @@ export function PairViews({ name, phone }: { name: string; phone: boolean }) {
   const [home, setHome] = useState<HTMLElement | null>(null);
   return (
     <span ref={(el) => setHome(el?.closest<HTMLElement>('dialog') ?? null)} className="contents">
-      <ImageViewMenu filePath={name} comparable differencesAvailable={false} viewsOnly container={home} touch={phone} className="h-9 !px-3 !text-[13.5px] bg-card" />
+      <ImageViewMenu filePath={name} comparable differencesAvailable={false} viewsOnly container={home} touch={phone} className="!ml-0 h-9 !rounded-full !border-0 !bg-[#26262a] !px-3 !text-[13.5px] !text-white/90 hover:!bg-[#38383d]" />
     </span>
   );
 }
