@@ -1323,6 +1323,36 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 180_000);
 
+  test("stopped from the other computer's window, a coordinator's finished threads are archived on both computers; the ones with work left are not", async () => {
+    for (const [here, there] of pairs()) {
+      const session = `ses-ending-${here.name}`;
+      const chat = await agentThread(here, join(here.w.root, "ending-desk"), session);
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const made = ((await (await post(here, "/api/inbox/coordinators", { serverSession, thread_id: chat.thread, name: "Ending" }, true)).json()) as Json).coordinator;
+      const as = (call: Json) => command(here, call, session);
+      const own = [await agentThread(here, join(here.w.root, "ending-done"), `${session}-done`), await agentThread(here, join(here.w.root, "ending-open"), `${session}-open`)].map((t) => t.thread) as [string, string];
+      for (const thread of own) expect((await as({ verb: "adopt", thread })).status).toBe(200);
+      const far: string[] = [];
+      for (const name of ["Far done", "Far open"]) {
+        const started = await as({ verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name, body: "Fix the rounding." });
+        expect(started.status, JSON.stringify(started)).toBe(200);
+        const thread = started.json.thread as string;
+        await waitFor(`${name}'s answer, read here`, async () => String((await as({ verb: "show", thread })).json.last_activity?.words).startsWith("Done: "));
+        far.push(thread);
+      }
+      for (const thread of [own[0], far[0]!]) expect((await as({ verb: "done", thread })).status).toBe(200);
+
+      // The press in the other computer's window, which lists this coordinator and sends it here.
+      await waitFor("it is listed there", async () => ((await getJson(there, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).some((c) => c.id === made.id));
+      const window = await getJson(there, "/api/inbox/health");
+      const ended = await post(there, `/api/inbox/m/${here.id}/coordinators/${made.id}/end`, { serverSession: window.serverSession, idempotency_key: `end-${made.id}` }, true);
+      expect(ended.status, await ended.clone().text()).toBe(200);
+      const over = async (m: Machine, thread: string) => ((await getJson(m, `/api/inbox/threads/${thread}`)).thread as Json).resolved_at !== null;
+      await waitFor("the finished one there is archived", () => over(there, far[0]!));
+      expect([await over(here, own[0]), await over(here, own[1]), await over(there, far[1]!)]).toEqual([true, false, false]);
+    }
+  }, 180_000);
+
   test("another agent acts on a coordinator from either computer: start, tell, a goal, an answer, done; its activity names that agent", async () => {
     for (const [here, there] of pairs()) {
       for (const [from, label] of [[here, `Claude Code on ${here.name}`], [there, "Claude Code"]] as const) {
