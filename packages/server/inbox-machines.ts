@@ -57,6 +57,7 @@ import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
 import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
 import { agentCommandNote, checkSenderKnown } from "./inbox-agent-command";
+import { isMarkRoute, markSeenAt } from "./inbox-held-marks";
 import { commandSendsNow, doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
@@ -853,7 +854,20 @@ export function createInboxMachines(context: InboxMachinesContext) {
     (updateClock as { unref?: () => void }).unref?.();
   };
 
+  /** Held marks a window may have been shown while they waited: what becomes of them is told. */
+  const shownMarks = new Set(links.list().flatMap((link) => outbox.list(link.id, "pending").map((entry) => entry.key)));
+  const markMoved = (entry: OutboxEntry) => {
+    const peer = peers.get(entry.machine);
+    if (entry.auto || !peer || !isMarkRoute(entry.route)) return;
+    peer.markMoved(entry);
+    if (entry.state === "queued" || entry.state === "sending" || !shownMarks.delete(entry.key)) return;
+    const tell = () => emit({ event: "pins", data: {} });
+    if (entry.state === "delivered") void peer.refreshList().then(tell);
+    else tell();
+  };
+
   outbox.onChange(({ entry }) => {
+    markMoved(entry);
     if (REPLY_ROUTE.test(entry.route)) drafts.replySettled(entry.machine, entry.key);
     // A link-through ask is drawn on its own row (how it stands, a refusal's words): the rows hear it, not the outbox.
     if (entry.auto && entry.route === LINK_THROUGH_ASK_ROUTE) return machinesChanged();
@@ -1499,6 +1513,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const deleted = THREAD_DELETE_ROUTE.exec(route)?.[1];
     const knownNewest = deleted && body.newest_at === undefined ? peer.list?.rows.find((r) => r.thread_id === deleted)?.last_at : undefined;
     if (typeof knownNewest === "string") body.newest_at = knownNewest;
+    const rowAt = isMarkRoute(route) ? markSeenAt(route, peer.list?.rows ?? []) : undefined;
+    // Only while it is away: a window open on the thread of one that is here may have shown a message its list has not yet.
+    if (rowAt && peer.state !== "online" && body.newest_at === undefined) body.newest_at = rowAt;
     const named = req.headers.get("X-Plannotator-Thread")?.trim() || nudge?.thread || "";
     // Where the person was, when not at this window, said on so that machine's agent reads where they wrote it.
     const place = inboxForwardedPlace(context.sentFrom?.(req, via) ?? null);
@@ -1509,12 +1526,16 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // Files New message uploaded here (it does whatever its To says) go with its write, as a held answer's do: through
     // that machine's `uploads` route with this link's token, held with the write while it is away (inbox-outbox-files.ts).
     const files = folded ? [] : windowOutboxFiles(outbox.storeDir, route, body);
-    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place, false, { files });
+    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place, false, { files, ...(rowAt ? { row_at: rowAt } : {}) });
     // A reply that carries a draft still waiting to land there: the draft shown here settles with it.
     if (fresh && REPLY_ROUTE.test(route) && THREAD_HINT.test(named)) drafts.afterReply(peer, named, body, entry.key);
     if (peer.state === "online") peer.flush();
     else peer.poke();
     const settled = (await outbox.waitSettled(entry.key, peer.state === "online" ? MACHINE_WRITE_WAIT_MS : 0)) ?? entry;
+    if (isMarkRoute(route) && (settled.state === "queued" || settled.state === "sending")) {
+      shownMarks.add(settled.key);
+      emit({ event: "pins", data: {} });
+    }
     // A state that landed is in that machine's list now: read it before answering, so the window's next read shows it.
     // A card's write reads its Board and its list both: a tag named there may be new, and the merged tags come from the list.
     // A write that changes no list there (`refreshList: false`, a canvas save or Undo): nothing to read again (it would cost a list read for each save).

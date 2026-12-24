@@ -189,6 +189,7 @@ import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecision
 import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
+import { markMovedOn } from "./inbox-held-marks";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
 import { createInboxSkillsCache, inboxSkillsBlockFor, inboxSkillsRouteAsync } from "./inbox-skills";
 import { assertTestHome } from "./test-home-guard";
@@ -12366,6 +12367,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const read = readMatch[2] === "read";
+        if (read && markMovedOn(store, readMatch[1]!, body.newest_at)) return json({ thread: store.listRow(readMatch[1]!), skipped: "thread_moved_on" });
         // An agent's command (its `by`): the read mark alone. Its questions stay as they are and nothing is said in the
         // person's name; the Inbox's log says who did it.
         const by = lineByOf(req, body);
@@ -13032,6 +13034,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // the thread moved on since that Combine read it.
             const skipped = combineArchiveSkip(store, messageId, body);
             if (skipped) return json({ skipped });
+            if (body.resolved !== false && markMovedOn(store, messageId, body.newest_at)) return json({ thread: store.listRow(store.message(messageId)!.thread_id), skipped: "thread_moved_on" });
             combineArchiveAgain(store, messageId, body);
             // The person's Archive (the window, a phone, a linked machine's forward): it ends a snooze. One a command
             // made for an agent (`plannotator inbox threads archive`, its `by`) is that agent's, as `resolve_message` is.

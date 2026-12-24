@@ -31,6 +31,7 @@ import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } fr
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
 import type { InboxLinkRecord } from "./inbox-links";
+import { heldClosed, isMarkRoute, withHeldArchived, withHeldMarks } from "./inbox-held-marks";
 import { MACHINE_WINDOW_HEADER, type InboxOutbox, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
@@ -246,7 +247,11 @@ export class PeerLink {
   launch: boolean | null = null;
   /** Its health's `message_deletions`: its store takes a Delete on a message's words. False until it answered, and for an older Inbox. */
   messageDeletions = false;
+  /** Its list as shown here: what it said (`said`), with the person's held marks on it (`draw`). */
   list: PeerList | null = null;
+  private said: PeerList | null = null;
+  /** Marks that landed there, each with the list read that was the newest asked then: drawn until a later one is held. */
+  private readonly landed = new Map<string, { entry: OutboxEntry; asked: number }>();
   /**
    * Reads of its list started so far (`listAsked`), and which of them made the list held now (`listGen`; it only moves
    * forward). A list whose read started after something was heard there says what is there now (inbox-machine-drafts.ts).
@@ -627,7 +632,10 @@ export class PeerLink {
             if (threadId && row?.thread_id === threadId && "reply_preview" in row && "unsent" in row) {
               this.draftsDuringRead?.set(threadId, row);
               this.applyDraft(row);
-              this.options.onDrafts?.(threadId, true, row);
+              this.draw();
+              const shown = this.row(threadId);
+              const marked = shown && shown !== this.said?.rows[this.rowIndex.get(threadId)!];
+              this.options.onDrafts?.(threadId, true, marked ? { ...shown, reply_preview: row.reply_preview } : row);
             } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
           } else if (parsed.event === "cards") {
             void this.refreshCards();
@@ -679,8 +687,8 @@ export class PeerLink {
   /** Keep this machine's decorations (including optional Grid fields). Draft words stay out of list responses. */
   private applyDraft(heard: InboxReplyDraftRow) {
     const index = this.rowIndex.get(heard.thread_id);
-    if (!this.list || index === undefined) return;
-    const { rows } = this.list;
+    if (!this.said || index === undefined) return;
+    const { rows } = this.said;
     const moved = rows[index]!.section !== heard.section;
     rows[index] = inboxRowAfterDraft(rows[index]!, heard);
     if (!moved) return;
@@ -688,9 +696,28 @@ export class PeerLink {
     this.indexRows();
   }
 
+  private draw(): void {
+    if (!this.said) return;
+    for (const [key, { asked }] of this.landed) if (this.listGen > asked) this.landed.delete(key);
+    const held = [...[...this.landed.values()].map(({ entry }) => entry), ...this.options.outbox.list(this.id, "pending")].filter((entry) => !entry.auto && isMarkRoute(entry.route)).sort((a, b) => a.n - b.n);
+    this.list = withHeldMarks(this.said, held);
+  }
+
+  /** A held mark was made, or ended: one that landed stays drawn until a list read after it is here. */
+  markMoved(entry: OutboxEntry): void {
+    if (entry.state === "sending") return;
+    if (entry.state === "delivered") this.landed.set(entry.key, { entry, asked: this.listAsked });
+    this.draw();
+  }
+
+  /** The threads a held Archive or Mark read closes, for the decisions that computer last said. */
+  heldClosed(): ReadonlySet<string> {
+    return this.said && this.list ? heldClosed(this.said.rows, this.list.rows) : new Set();
+  }
+
   private indexRows(): void {
     this.rowIndex.clear();
-    this.list?.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
+    this.said?.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
   }
 
   // Every record reaches the open checklist immediately. For the sidebar and
@@ -825,11 +852,11 @@ export class PeerLink {
   /** Rule 5: a list older than the one held is dropped. `asked`: which read of the list it is (`listAsked`). */
   acceptList(list: Json, asked = ++this.listAsked): boolean {
     const cursor = typeof list.cursor === "number" ? list.cursor : -1;
-    if (this.list && cursor < this.list.cursor) return false;
+    if (this.said && cursor < this.said.cursor) return false;
     this.listGen = Math.max(this.listGen, asked);
     const rows = (Array.isArray(list.sections) ? list.sections : []).flatMap((section: Json) => (Array.isArray(section.threads) ? section.threads : []));
     const projects = Array.isArray(list.projects) ? list.projects : [];
-    this.list = {
+    this.said = {
       cursor,
       rows: rows.map((row: InboxListRow) => ({ ...row, machine: this.id })),
       projects: projects.map((project: Json) => ({ ...project, machine: this.id })),
@@ -857,6 +884,7 @@ export class PeerLink {
     };
     this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
+    this.draw();
     this.options.onChange();
     return true;
   }
@@ -922,6 +950,11 @@ export class PeerLink {
    * gave for the same ask, marked `away`. A door that predates the route (404) shows nothing.
    */
   async archivedPage(search: string): Promise<FarArchived> {
+    const far = await this.readArchivedPage(search);
+    return this.said && this.list ? withHeldArchived(far, this.said.rows, this.list.rows, new URLSearchParams(search).get("project")) : far;
+  }
+
+  private async readArchivedPage(search: string): Promise<FarArchived> {
     const held = this.archived.get(search) ?? null;
     if (this.state !== "online") return { machine: this.id, page: held, away: true };
     try {

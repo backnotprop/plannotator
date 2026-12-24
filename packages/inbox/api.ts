@@ -119,7 +119,7 @@ import { newUuid } from './uuid';
 import type { CloneReach, CloneTargetAnswer, HomeFoldersAnswer } from './data/launchFolders';
 import { annotationBody, trackCommentWrite } from './commentSaves';
 import { InboxHeldError, outboxResult, waitForPinReceipt } from './outboxReceipt';
-export { InboxHeldError, heldWords } from './outboxReceipt';
+export { heldCopy, InboxHeldError, heldWords, madeOrHeld } from './outboxReceipt';
 import { threadHeader, threadOfMessage } from './forwardThread';
 
 /**

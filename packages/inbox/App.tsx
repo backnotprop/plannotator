@@ -59,7 +59,7 @@ import { inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth,
 import { DecisionPill } from './decisions/entry';
 import {
   InboxApiError,
-  inboxApi,
+  heldCopy, inboxApi, madeOrHeld,
   onReplySent,
   adoptPageSession,
   pageServerSession,
@@ -2674,8 +2674,8 @@ function Inbox() {
     // bold, and moves to Quiet when the list next settles.
     const open = routeRef.current.thread;
     const place = threadId === open ? 'open' : 'held';
-    try {
-      await inboxApi.markRead(threadId, read);
+    let held: string | null; try {
+      held = await madeOrHeld(inboxApi.markRead(threadId, read));
     } catch (cause) {
       if (read) undraw();
       showError(cause);
@@ -2695,7 +2695,7 @@ function Inbox() {
       return;
     }
     if (!before) return;
-    const { warn, ...copy } = markReadToast(before, place);
+    const { warn, ...copy } = heldCopy(markReadToast(before, place), held);
     // A Mark read that stood (its look taken back) only got its look back: Undo takes the look alone (takeLookBack), said as Mark unread's toast.
     const stood = (before.read_at ?? null) !== null;
     showToast({
