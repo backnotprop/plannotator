@@ -13,11 +13,3 @@ export function afterPaint(run: () => void): () => void {
     clearTimeout(timer);
   };
 }
-
-/** Settles once the next frame has painted; a page that paints none (hidden) does not wait for it. */
-export function painted(): Promise<void> {
-  return new Promise((done) => {
-    const cancel = afterPaint(() => (clearTimeout(cap), done()));
-    const cap = setTimeout(() => (cancel(), done()), 500);
-  });
-}
