@@ -9,7 +9,9 @@ import type { Threads } from "./world.ts";
 
 export interface Asked { method: string; path: string; from: number; to: number; kb: number; status: number; again: boolean; same: boolean; dropped: boolean }
 export interface Line { build: string; engine: string; size: string; slow: number; round: number; action: string; error?: string; seen?: Recorded; asked?: Asked[]; focus?: string }
-interface Job { builds: { label: string; origin: string }[]; threads: Threads; project: string; engine: "chromium" | "webkit"; size: "computer" | "phone"; slow: number; round: number; out: string; only?: string[]; trace?: string; delay?: { path: string; ms: number }; prove?: boolean; tries?: { name: string; code: string }[]; invalidations?: boolean }
+/** `worker`: a thread of the agent ses_sweep_spare1 there. `far`: the linked computer's Inbox. */
+export interface Build { label: string; origin: string; token: string; project: string; worker: string; far?: Build }
+export interface Job { block?: number; builds: Build[]; threads: Threads; project: string; engine: "chromium" | "webkit"; size: "computer" | "phone"; slow: number; round: number; out: string; only?: string[]; trace?: string; delay?: { path: string; ms: number }; prove?: boolean; tries?: { name: string; code: string }[]; invalidations?: boolean }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -26,8 +28,9 @@ export class World {
   readonly label: string;
   readonly origin: string;
   private readonly job: Job;
+  private openedAt = 0;
 
-  constructor(build: { label: string; origin: string }, job: Job) {
+  constructor(build: Build, job: Job) {
     this.label = build.label;
     this.origin = build.origin;
     this.job = job;
@@ -64,9 +67,13 @@ export class World {
     if (!this.phone) await this.page.setViewportSize({ width: 1900, height: 1000 });
     await this.page.goto("about:blank");
     await this.page.goto(`${this.origin}/`);
+    this.openedAt = Date.now();
     await this.wait(`__look.drawn(".ib-lbody [data-thread-id]")`, 60_000);
     await this.rest(800);
   }
+
+  /** What a window still gets in its first seconds has come: the builds open one after another, and would each meet it at another action. */
+  settled = () => sleep(this.openedAt + 10_000 - Date.now());
 
   /** Loads the page again, as a person does; the recorder starts with the document. */
   async reload(selector: string) {
@@ -243,8 +250,8 @@ export class World {
     const rows = await this.page.evaluate<string[]>(`[...document.querySelectorAll(".ib-lbody [data-thread-id]")].slice(12, ${12 + n}).map((el) => el.dataset.threadId)`);
     for (const id of rows) await this.go(`#thread=${id}`, `section.ib-pane[data-thread-id="${id}"]`);
   }
-  private async say(args: Record<string, unknown>): Promise<string> {
-    const response = await fetch(`${this.origin}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { agent_host: "claude-code", ...args } } }) });
+  async say(args: Record<string, unknown>, origin = this.origin): Promise<string> {
+    const response = await fetch(`${origin}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { agent_host: "claude-code", ...args } } }) });
     const id = /msg_[0-9A-Z]{26}/.exec(await response.text())?.[0];
     if (!id) throw new Error("getting ready: the agent's message was not sent");
     return id;
@@ -288,7 +295,10 @@ export class World {
 
 export async function measure(w: World, action: Action, arrange?: string): Promise<{ seen: Recorded; asked: Asked[] }> {
   if (action.from === "fresh") await w.fresh();
-  else await w.toList();
+  else {
+    await w.settled();
+    await w.toList();
+  }
   if (action.from !== "fresh" && action.from !== "list") await w.openThread(action.from);
   await action.ready?.(w);
   await w.point(action);

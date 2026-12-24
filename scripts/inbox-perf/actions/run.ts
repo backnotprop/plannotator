@@ -2,7 +2,7 @@
  * What a person does in the Inbox, timed on one or more builds in turn on this machine: README.md, "Actions".
  *
  *   bun scripts/inbox-perf/actions/run.ts --out <new folder> [--build label=<checkout>]... [--engine chromium|webkit] [--size computer|phone] [--slow 1]
- *     [--rounds 10] [--only send,open-heavy] [--trace [--invalidations]] [--try name=<script.js>]... [--delay '<path>:<ms>'] [--linked] [--prove]
+ *     [--rounds 10] [--only send,open-heavy] [--trace [--invalidations]] [--try name=<script.js>]... [--delay '<path>:<ms>'] [--linked] [--prove] [--holds [--seconds 24] [--block 120]]
  *
  * Each checkout is installed and has apps/inbox built. Every round starts each build's Inbox on its own fresh copy of one
  * world, so a thread sent to, archived or read in one round is as it was in the next. Prints the table, and writes
@@ -33,6 +33,7 @@ const [delayPath, delayMs] = flag("--delay")?.split(/:(?=\d+$)/) ?? [];
 const job = {
   threads: {} as Awaited<ReturnType<typeof addThreads>>, project: "", engine: flag("--engine") ?? "chromium", size: flag("--size") ?? "computer", slow: Number(flag("--slow") ?? 1), out, trace,
   invalidations: args.includes("--invalidations"), tries: args.flatMap((arg, i) => (args[i - 1] === "--try" ? [{ name: arg.split("=")[0]!, code: readFileSync(resolve(arg.slice(arg.indexOf("=") + 1)), "utf8") }] : [])),
+  seconds: Number(flag("--seconds") ?? 24), block: Number(flag("--block") ?? 0),
   only: flag("--only")?.split(","), ...(delayPath ? { delay: { path: delayPath, ms: Number(delayMs) } } : {}),
 };
 
@@ -82,7 +83,7 @@ async function serve(label: string, checkout: string, round: number, from = mani
   })().catch((error) => { if (!agents.signal.aborted) console.error(`${label}: an agent stopped listening: ${error}`); }));
   await Bun.sleep(1_500);
   if (polls > listening.length * 20) throw new Error(`${label}: the agents asked ${polls} times in 1.5 s; they should be waiting`);
-  return { label, origin, stop: async () => { agents.abort(); proc.kill("SIGTERM"); await Promise.race([proc.exited, Bun.sleep(5_000)]); if (proc.exitCode === null) proc.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); } };
+  return { label, origin, token, stop: async () => { agents.abort(); proc.kill("SIGTERM"); await Promise.race([proc.exited, Bun.sleep(5_000)]); if (proc.exitCode === null) proc.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); } };
 }
 
 /** A second Inbox per build, with 200 threads of its own, linked to it as a person's other computer is. */
@@ -93,10 +94,14 @@ async function linkOther(up: { label: string; origin: string }[], round: number)
     if (!response.ok) throw new Error(`${url}: ${response.status} ${(await response.text()).slice(0, 300)}`);
     return (await response.json()) as { link: string };
   };
+  const project = other.projects.find((p) => p.exists)!.root;
   const out = [];
   for (const { label, origin } of up) {
     const b = await serve(`${label}-other`, builds.find((x) => x.label === label)!.checkout, round, other.dataDir);
-    out.push(b);
+    const started = await fetch(`${b.origin}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { agent_host: "claude-code", agent_session: "ses_sweep_spare1", project_path: project, subject: "Far queue", body: "The queue drains." } } }) });
+    const worker = /msg_[0-9A-Z]{26}/.exec(await started.text())?.[0];
+    if (!worker) throw new Error(`${label}: the linked computer took no message`);
+    out.push({ ...b, project, worker });
     const { link } = await post(`${b.origin}/api/inbox/machines/offer`, {});
     await post(`${origin}/api/inbox/machines/link`, { link, address: b.origin, one_way: true });
     for (let i = 0; ; i++) {
@@ -124,12 +129,12 @@ try {
       console.log(JSON.stringify(world));
       if (world.heavyMb < 3.6) throw new Error(`the heavy thread is ${world.heavyMb} MB, under the 3.6 it stands for`);
     }
-    const child = Bun.spawn([Bun.which("node")!, "--no-warnings", join(import.meta.dir, args.includes("--prove") ? "prove.ts" : "drive.ts")], { stdin: new TextEncoder().encode(JSON.stringify({ ...job, round, builds: up.map(({ label, origin }) => ({ label, origin })) })), stdout: "inherit", stderr: "inherit" });
+    const child = Bun.spawn([Bun.which("node")!, "--no-warnings", join(import.meta.dir, args.includes("--prove") ? "prove.ts" : args.includes("--holds") ? "holds.ts" : "drive.ts")], { stdin: new TextEncoder().encode(JSON.stringify({ ...job, round, builds: up.map(({ label, origin, token }, i) => ({ label, origin, token, project: job.project, worker: job.threads.spare1, ...(linked[i] ? { far: linked[i] } : {}) })) })), stdout: "inherit", stderr: "inherit" });
     const code = await child.exited;
     for (const one of [...up, ...linked]) await one.stop();
     if (code !== 0) throw new Error(`the ${job.engine} run failed`);
   }
-  if (!args.includes("--prove")) {
+  if (!args.includes("--prove") && !args.includes("--holds")) {
     const table = report(readFileSync(join(out, "presses.jsonl"), "utf8"));
     writeFileSync(join(out, "table.md"), table);
     console.log(table);
