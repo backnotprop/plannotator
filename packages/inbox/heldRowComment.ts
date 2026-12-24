@@ -17,6 +17,11 @@ export type RowSave = { key: string; file: string; row: HeldRow };
 
 export const newKey = (): string => (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
+/** The outbox's own answer that the write under this key ended unsent. */
+const endedThere = (cause: unknown) => cause instanceof InboxApiError && (cause.outboxState === 'refused' || cause.code === 'not_delivered' || cause.code === 'outbox_cancelled');
+/** Pressed again and not answered: the write held before still waits there. */
+export const stillHeld = (save: RowSave | undefined, cause: unknown) => !!save && !endedThere(cause) && heldComments(save.file).some((one) => one.key === save.key);
+
 /**
  * The pane's save, after its write failed (`cause`). Held: remembered, and the follow-up (listed once it lands,
  * forgotten once refused) is returned for `useHeldWrite.say`. Forgotten only on the outbox's own answer that the write
@@ -29,8 +34,7 @@ export const newKey = (): string => (typeof crypto.randomUUID === 'function' ? c
 export function rowWrote(save: RowSave | undefined, annotation: Annotation, cause: unknown, listed: (record: InboxAnnotationRecord) => void, refused?: (answer: unknown) => void): HeldThen | undefined {
   if (!save) return undefined;
   if (!(cause instanceof InboxHeldError)) {
-    const ended = cause instanceof InboxApiError && (cause.outboxState === 'refused' || cause.code === 'not_delivered' || cause.code === 'outbox_cancelled');
-    if (ended) settleHeldComment(save.file, save.key, false);
+    if (endedThere(cause)) settleHeldComment(save.file, save.key, false);
     return undefined;
   }
   keepHeldComment(save.file, { annotation, key: save.key, row: save.row, at: Date.now(), boxed: true });

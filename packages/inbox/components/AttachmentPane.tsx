@@ -66,7 +66,7 @@ import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, ty
 import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
-import type { RowSave } from '../heldRowComment';
+import { stillHeld, type RowSave } from '../heldRowComment';
 import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
 import { useNarrowerThan } from '../narrower';
@@ -1494,7 +1494,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           if (nativePin && (!thread || isHeld || cause instanceof DOMException)) throw cause;
           // Not saved: kept and shown with the thread's comments (unsavedComments.ts), which a Send and a verdict wait for.
           const notSaved = thread ? (why: unknown) => keepNotSaved({ thread, attachment: attachment.id, version: annotationVersion, path: attachment.path, message: attachment.message_id }, sent.annotation, why, recordsRef.current.some((r) => r.id === sent.annotation.id)) : undefined;
-          if (notSaved && !isHeld) {
+          if (notSaved && !isHeld && !stillHeld(sent.save, cause)) {
             if (nativePin) markSaved();
             notSaved(cause);
             if (draftKeyRef.current === draftKey) sayNotSaved(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');

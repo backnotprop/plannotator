@@ -134,10 +134,12 @@ const follow = (annotation: Annotation, way: CommentWay): void =>
 
 /** Keep a comment whose save, made by the file viewer, failed. `edited`: it was saved before. */
 export function keepNotSaved(place: CommentPlace, annotation: Annotation, cause: unknown, edited = false): void {
-  const closed = edited && isClosed(cause);
   const file = fileDraftKey(place.attachment, place.version);
-  for (const one of heldComments(file)) if (one.annotation.id === annotation.id) settleHeldComment(file, one.key, false);
-  follow(annotation, { ...place, state: 'failed', edited, closed, why: closed ? ALREADY_SENT : whyOf(cause) });
+  const before = heldComments(file).filter((one) => one.annotation.id === annotation.id);
+  const changed = edited || before.some((one) => one.row.text.trim() !== (annotation.text ?? '').trim());
+  const closed = changed && isClosed(cause);
+  for (const one of before) settleHeldComment(file, one.key, false);
+  follow(annotation, { ...place, state: 'failed', edited: changed, closed, why: closed ? ALREADY_SENT : whyOf(cause) });
 }
 
 const boxedIn = (place: CommentPlace) => heldComments(fileDraftKey(place.attachment, place.version)).filter((one) => !one.way);
