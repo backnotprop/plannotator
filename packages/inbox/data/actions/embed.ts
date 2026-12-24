@@ -1,9 +1,10 @@
 import { inboxApi, post } from '../../api';
 import { inboxUrl } from '../../inboxUrl';
 
-export async function inboxEmbedUrl(html: string): Promise<string | null> {
+export async function inboxEmbedUrl(html: string): Promise<{ url: string; view: { hosts: string[] } | null } | null> {
   const answer = await inboxApi.embed(html);
-  return typeof answer.url === 'string' && answer.url.startsWith(inboxUrl('/embeds/')) ? answer.url : null;
+  if (typeof answer.url !== 'string' || !answer.url.startsWith(inboxUrl('/embeds/'))) return null;
+  return { url: answer.url, view: answer.view ?? null };
 }
 
 /**

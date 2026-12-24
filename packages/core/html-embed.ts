@@ -58,6 +58,101 @@ export const EMBED_RESPONSE_CSP = [
   "frame-ancestors 'self'",
 ].join("; ");
 
+const VIEW_NAME = /(?<![-\w])name\s*=\s*["']?plannotator-view["']?(?=[\s/>])/i;
+const VIEW_CONTENT = /\scontent\s*=\s*["']([^"']*)["']/i;
+const VIEW_HOST = /^https:\/\/((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?::([1-9]\d{0,4}))?$/i;
+const validHost = (host: string): boolean => {
+  const match = VIEW_HOST.exec(host);
+  return match !== null && (match[2] === undefined || Number(match[2]) <= 65535);
+};
+const VIEW_MAX_HOSTS = 8;
+
+const TAG_NAME = /^<(\/?[a-z][a-z0-9-]*)/;
+/** Head tags with no text of their own, and the closing tag that leaves the parser in the head. */
+const HEAD_PASSED = new Set(["html", "head", "/head", "link", "base", "meta"]);
+/** Head elements whose text is not markup: skipped whole. */
+const HEAD_SKIPPED = new Set(["script", "style", "template", "title", "noscript"]);
+
+/**
+ * The page's `<meta name="plannotator-view">` tag when it is in the document's head, as the HTML parser places it:
+ * before the first body element or text, and outside comments, scripts, styles and templates. Else null.
+ */
+function viewMetaInHead(html: string): string | null {
+  // ASCII only, so every position is the same in both strings.
+  const lower = html.replace(/[A-Z]+/g, (run) => run.toLowerCase());
+  let at = 0;
+  for (;;) {
+    while (at < lower.length && /\s/.test(lower[at]!)) at++;
+    if (lower[at] !== "<") return null;
+    if (lower.startsWith("<!--", at)) {
+      const end = lower.indexOf("-->", at + 4);
+      if (end < 0) return null;
+      at = end + 3;
+      continue;
+    }
+    const close = lower.indexOf(">", at);
+    if (close < 0) return null;
+    if (lower[at + 1] === "!") {
+      at = close + 1;
+      continue;
+    }
+    const name = TAG_NAME.exec(lower.slice(at, at + 32))?.[1];
+    if (name === undefined) return null;
+    if (HEAD_SKIPPED.has(name)) {
+      const end = lower.indexOf(`</${name}`, close);
+      const after = end < 0 ? -1 : lower.indexOf(">", end);
+      if (after < 0) return null;
+      at = after + 1;
+      continue;
+    }
+    if (!HEAD_PASSED.has(name)) return null;
+    if (name === "meta") {
+      const tag = html.slice(at, close + 1);
+      if (VIEW_NAME.test(tag)) return tag;
+    }
+    at = close + 1;
+  }
+}
+
+/**
+ * The hosts a page declares for a view, from the `content` of a
+ * `<meta name="plannotator-view">` in its head (space-separated `https://host[:port]`
+ * origins, anything else dropped, at most 8), or null when the head doesn't
+ * hold the tag and the page is an ordinary embed.
+ */
+export function embedViewSources(html: string): string[] | null {
+  const meta = viewMetaInHead(html);
+  if (meta === null) return null;
+  const content = VIEW_CONTENT.exec(meta)?.[1] ?? "";
+  return content.split(/\s+/).filter(validHost).slice(0, VIEW_MAX_HOSTS);
+}
+
+/**
+ * A view's response CSP: `EMBED_RESPONSE_CSP` with the web closed. No fetch,
+ * frame, worker or media from the web, and scripts, styles, images and fonts
+ * only from the hosts the page declared.
+ */
+export function embedViewResponseCsp(hosts: readonly string[]): string {
+  const from = hosts.length > 0 ? ` ${hosts.join(" ")}` : "";
+  return [
+    `sandbox ${EMBED_SANDBOX}`,
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${from}`,
+    `style-src 'unsafe-inline' data:${from}`,
+    `img-src data: blob:${from}`,
+    `font-src data:${from}`,
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "worker-src blob:",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "manifest-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
+
 /** A fence larger than this stays code (and the Inbox refuses to serve it). */
 export const EMBED_MAX_BYTES = 512 * 1024;
 
