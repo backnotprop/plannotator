@@ -1778,7 +1778,7 @@ export const INBOX_CALL_TIMEOUT_MS = 90_000
  * that takes none. The same call sent again with its key is answered with the first one's message or card.
  */
 export function inboxKeyedCall(name: string, args: Record<string, unknown>, id: string): { args: Record<string, unknown>; key: string | null } {
-  if (name !== 'send_message' && !(name === 'card' && args.op === 'create')) return { args, key: null }
+  if (name !== 'send_message' && name !== 'submit_guide' && !(name === 'card' && args.op === 'create')) return { args, key: null }
   const own = args.idempotency_key
   if (typeof own === 'string' && own.trim()) return { args, key: own }
   const key = `call-${id}`

@@ -40,7 +40,7 @@ export interface InboxFarReadMcpContext {
    */
   /** `sent`: a cloud agent's call (`noLocalReads`): the files it sent as bytes, the only ones its reply carries. */
   farReply?: (input: Record<string, unknown> & { body: string }, nextStep: () => Promise<string>, workingFolder: string | undefined, sent?: readonly InboxSendUpload[]) => Promise<{ text: string; structured: Record<string, unknown> } | null>;
-  /** What `session` sent to a thread on a linked machine and that machine has not taken yet (inbox-mcp-far-reply.ts). Absent: no machines here. */
+  /** What `session` sent to a thread on a linked machine that is not there: it waits, or was given up (inbox-mcp-far-reply.ts). Absent: no machines here. */
   heldFarReplies?: (ids: readonly string[], session: string) => HeldFarReply[];
   /** A send run here for a session on another linked computer (inbox-far-send.ts): its message names that computer. */
   farAuthor?: { id: string; name: string | null };
@@ -59,12 +59,17 @@ function farCandidate(store: InboxStore, input: FarReadAsk): boolean {
   return !!input.message_id && !store.message(input.message_id);
 }
 
+/** What the agent does about one given up. */
+export const farAgainWords = (key: string | undefined): string =>
+  key ? `To send it again, send it unchanged with idempotency_key ${key}. With that key it is never posted twice.` : "Look in the thread before you send it again.";
+
 /** The reader's own messages that are not in the thread yet, a line each: "" for none. */
 function heldText(held: readonly HeldFarReply[]): string {
   return held
-    .map(({ machine, body }) => {
+    .map(({ machine, body, failed, key }) => {
       const line = body.replace(/\s+/g, " ").trim();
       const words = line.length > 80 ? `${line.slice(0, 80)}…` : line;
+      if (failed) return `\nNot delivered: your message "${words}". ${failed} ${farAgainWords(key)}`;
       return `\nWaiting for ${machineNameWords(machine)}, not in the thread yet: your message "${words}". It is sent by itself; don't send it again.`;
     })
     .join("");
@@ -79,7 +84,12 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
     const waits = heldText(heldOf(input.thread_id, input.message_id));
     throw waits && error instanceof InboxError ? new InboxError(error.code, `${error.message}${waits}`, error.details) : error;
   });
-  if (!far) return null;
+  if (!far) {
+    // Its computer is no longer linked.
+    const lost = heldText(heldOf(input.thread_id, input.message_id));
+    if (lost) throw new InboxError("thread_not_found", `No ${input.thread_id ? `thread ${input.thread_id}` : `message ${input.message_id}`} on this computer or a linked one.${lost}`);
+    return null;
+  }
   const { machine } = far;
   // What this computer prints of the far read: no far command, escape or control character (inbox-far-read.ts). A
   // paired cloud agent: of a person's message, its attachments and drawings only (inbox-far-cloud-read.ts).
@@ -88,7 +98,12 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const url = `${context.baseUrl()}#thread=${answer.thread_id}`;
   const where = { id: machine, name: far.name };
   const held = heldOf(answer.thread_id, input.message_id);
-  const waiting = held.length > 0 ? { waiting: held.map(({ body, queued_at }) => ({ body, queued_at })) } : {};
+  const waits = held.filter((reply) => !reply.failed);
+  const lost = held.filter((reply) => reply.failed);
+  const waiting = {
+    ...(waits.length > 0 ? { waiting: waits.map(({ body, queued_at }) => ({ body, queued_at })) } : {}),
+    ...(lost.length > 0 ? { not_delivered: lost.map(({ body, queued_at, failed, key }) => ({ body, queued_at, reason: failed, ...(key ? { idempotency_key: key } : {}) })) } : {}),
+  };
   if ("full" in answer) {
     const full = answer.full as { messages: { author?: { kind?: string }; coordinator_note?: unknown }[]; subject?: string | null; resolved_at?: string | null };
     // The person's assistant's passed-on words read as the windowed read names them, also from a computer that predates it.

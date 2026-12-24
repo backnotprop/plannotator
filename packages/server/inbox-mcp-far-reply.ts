@@ -21,12 +21,13 @@ import { childEnv } from "@plannotator/shared/child-env";
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { sameInboxSend, type InboxSendCall } from "@plannotator/shared/inbox/send-same";
-import type { OutboxEntry } from "./inbox-outbox";
+import { inboxFirstSendText, sameInboxSend, type InboxSendCall } from "@plannotator/shared/inbox/send-same";
+import { machineNameWords, oneLine } from "./inbox-far-read";
+import { outboxGivenUp, type OutboxEntry } from "./inbox-outbox";
 import { checkOutboxFiles, holdOutboxFiles, outboxFileTooLarge, type OutboxFile } from "./inbox-outbox-files";
 import type { PeerLink } from "./inbox-peer-link";
 import { FAR_AGENT_REPLY_ROUTE, TAG_ACROSS_MARK } from "./inbox-far-tags";
-import { farReplyRefusal } from "./inbox-mcp-far-read";
+import { farAgainWords, farReplyRefusal } from "./inbox-mcp-far-read";
 import { PRIORITY_ITEMS_MARK, RANKING_MARK, type MachineAgentFind } from "./inbox-machine-agent-find";
 import { checkPriorityItem, INBOX_PRIORITY_NOT_YOURS, priorityLeavesOut, wholePriorityItem } from "@plannotator/shared/inbox/priority";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
@@ -46,18 +47,34 @@ const FAR_REPLY_WAIT_MS = 6_000;
  */
 export const FAR_FILES_WAIT_MS = 45_000;
 
-/** An answer of `session` held here for the thread or message `ids` name, not taken by its computer yet. */
+/** An answer of `session` held here for the thread or message `ids` name: not taken by its computer yet, or given up (`failed`: why, `key`: what to send it again with). */
 export interface HeldFarReply {
   machine: string;
   body: string;
   queued_at: string;
+  failed?: string;
+  key?: string;
 }
-export const heldFarReplies = (pending: readonly OutboxEntry[], nameOf: (machine: string) => string | null, ids: readonly string[], session: string): HeldFarReply[] =>
-  pending.flatMap((entry) => {
+/** What its computer refused, as this one says it: on one line, no control character. */
+const refusalOf = (entry: OutboxEntry): string => {
+  const { error } = (entry.answer ?? {}) as { error?: unknown };
+  return typeof error === "string" ? oneLine(error).slice(0, 400) : "";
+};
+const failedWords = (entry: OutboxEntry, machine: string): string => {
+  const name = machineNameWords(machine);
+  if (entry.state === "refused") return `${name} refused it${refusalOf(entry) ? `: ${refusalOf(entry)}` : "."}`;
+  if (entry.state === "parked") return `${name} answered with an error ${entry.errors} times, so it is not sent any more. It may have arrived.`;
+  return `${name} is no longer linked to this computer.${entry.left ? " It may have arrived." : ""}`;
+};
+export const heldFarReplies = (answers: readonly OutboxEntry[], nameOf: (machine: string) => string | null, ids: readonly string[], session: string): HeldFarReply[] =>
+  answers.flatMap((entry) => {
     const args = (entry.body.args ?? {}) as { body?: unknown; reply_to?: unknown };
+    const waits = entry.state === "queued" || entry.state === "sending";
     if (entry.route !== FAR_AGENT_REPLY_ROUTE || entry.body.session !== session || typeof args.body !== "string") return [];
+    if (!waits && (!outboxGivenUp(entry) || entry.told)) return [];
     if (!ids.includes(entry.thread ?? "") && !ids.includes(String(args.reply_to))) return [];
-    return [{ machine: nameOf(entry.machine) ?? "the other computer", body: args.body, queued_at: entry.queued_at }];
+    const machine = entry.machine_name ?? nameOf(entry.machine) ?? "the other computer";
+    return [{ machine, body: args.body, queued_at: entry.queued_at, ...(waits ? {} : { failed: failedWords(entry, machine), ...(entry.asked ? { key: entry.asked.key } : {}) }) }];
   });
 
 export interface FarReplyDeps {
@@ -72,7 +89,7 @@ export interface FarReplyDeps {
    * keeps what a re-rank leaves out and another agent's item from an `off` (`whole`, mark `ranking`); and its item now (null: not read).
    */
   ranks?: { on: () => boolean; takes: (machine: string) => boolean; whole: (machine: string) => boolean; itemOf: (machine: string, threadId: string) => Promise<{ item: InboxRankedThread | null } | null> };
-  holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number, own?: { notify?: boolean; files?: readonly OutboxFile[] }) => Promise<OutboxEntry | null> | null;
+  holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number, own?: { notify?: boolean; files?: readonly OutboxFile[]; asked?: OutboxEntry["asked"]; again?: boolean }) => Promise<OutboxEntry | null> | null;
   /** A held write of this Inbox's own, by its key (null: never held). */
   heldWrite: (key: string) => OutboxEntry | null;
   /** Its notice dismissed: the agent was told already. */
@@ -238,6 +255,9 @@ export async function farAgentReply(
   const scoped = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 40);
   const heldKey = `far-reply:${scoped(session, place.thread_id, key)}`;
   const before = deps.heldWrite(heldKey);
+  // One given up is sent again for real, not answered with how it ended.
+  const again = !!before && outboxGivenUp(before);
+  const asked = { key, body: scoped(input.body) };
   const was = before?.body.args && typeof before.body.args === "object" ? (before.body.args as Record<string, unknown>) : null;
   const asks = Array.isArray(input.answered_in_reply) && input.answered_in_reply.length > 0;
   const unmarked = asks && (was ? !Array.isArray(was.answered_in_reply) : !deps.answersInReply?.(place.machine));
@@ -257,35 +277,45 @@ export async function farAgentReply(
     if ("not" in item) unranked = item.not;
     input = ("not" in item ? without : { ...without, priority: item.priority, priority_item: true }) as typeof input;
   }
-  if (before && !sameInboxSend(farCall(was ?? {}), farCall({ ...input, body: pictures.body, reply_to: replyTo }))) {
+  // The words as the agent wrote them: with a picture gone from this disk since, the ones sent would read otherwise.
+  const words = before?.asked ? { was: before.asked.body, now: asked.body } : { was: String(was?.body ?? ""), now: pictures.body };
+  if (before && !sameInboxSend({ ...farCall(was ?? {}), body: words.was }, { ...farCall({ ...input, reply_to: replyTo }), body: words.now })) {
     throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.");
   }
   // Kept here with the answer, online or away: the outbox sends them just before it (inbox-outbox-files.ts). Refused
   // now by the rules that computer's `uploads` route applies, never when it is back.
   let keptFiles: OutboxFile[] = [];
-  if (!before && files.length > 0) {
-    // Size and name first, so a file that computer would refuse is never copied here.
-    checkOutboxFiles(files, here ?? "/");
-    if (ownFiles && !deps.sentFiles) throw notSentFileRefusal(0);
-    const read = ownFiles ? await deps.sentFiles!(given) : await deps.readFiles(files.map((file) => file.path), here);
-    keptFiles = await deps.holdFiles(read.map((attachment, i) => ({ attachment, name: files[i]!.name ?? attachment.name })));
+  let body = pictures.body;
+  if ((!before || again) && files.length > 0) {
+    try {
+      // Size and name first, so a file that computer would refuse is never copied here.
+      checkOutboxFiles(files, here ?? "/");
+      if (ownFiles && !deps.sentFiles) throw notSentFileRefusal(0);
+      const read = ownFiles ? await deps.sentFiles!(given) : await deps.readFiles(files.map((file) => file.path), here);
+      keptFiles = await deps.holdFiles(read.map((attachment, i) => ({ attachment, name: files[i]!.name ?? attachment.name })));
+    } catch (error) {
+      // Gone from this disk since: the first send's own copies, kept while its notice is up.
+      if (!again || !before.files || before.dismissed) throw error;
+      keptFiles = [...before.files];
+      body = String(was?.body ?? body);
+    }
   }
   // The person's assistant (the agent door's `assistant_name`): the thread's computer passes its words on by its owner (inbox-assistant-relay.ts).
   const { agent_session: _session, agent_name: _name, agent_host: _host, project_path: _path, attachments: _attachments, approval: _approval, assistant_name: assistantName, ...rest } = input;
   // Never the path itself (that computer would resolve it in its own folders): its place among the files sent. An
   // older Plannotator there drops the field it does not know (FAR_SEND_FIELDS) and shows an ordinary file.
   const gate = gated.index !== null ? { approval_index: gated.index } : {};
-  const args: Record<string, unknown> = { ...rest, ...gate, body: pictures.body, reply_to: replyTo, idempotency_key: `far:${scoped(session, key)}` };
+  const args: Record<string, unknown> = { ...rest, ...gate, body, reply_to: replyTo, idempotency_key: `far:${scoped(session, key)}` };
   if (args.branch !== undefined) args.branch = branchHere(args.branch, here);
-  const withFiles = (before?.files?.length ?? keptFiles.length) > 0;
+  const withFiles = (again ? keptFiles : (before?.files ?? keptFiles)).length > 0;
   const held = deps.holdWrite(
     place.machine,
     FAR_AGENT_REPLY_ROUTE,
-    before?.body ?? { idempotency_key: heldKey, session, ...(input.agent_host ? { host: input.agent_host } : {}), ...(input.agent_name ? { name: input.agent_name } : {}), ...(typeof assistantName === "string" ? { assistant: { name: assistantName } } : {}), args },
+    before && !again ? { ...before.body, idempotency_key: heldKey } : { idempotency_key: heldKey, session, ...(input.agent_host ? { host: input.agent_host } : {}), ...(input.agent_name ? { name: input.agent_name } : {}), ...(typeof assistantName === "string" ? { assistant: { name: assistantName } } : {}), args },
     place.thread_id,
     withFiles ? Math.max(0, FAR_FILES_WAIT_MS - (Date.now() - started)) : FAR_REPLY_WAIT_MS,
     // Refused after the agent was told it waits: the person sees it under that thread.
-    { notify: true, files: keptFiles },
+    { notify: true, files: keptFiles, asked, again },
   );
   if (!held) return null;
   const entry = await held;
@@ -296,13 +326,18 @@ export async function farAgentReply(
     const answer = (entry.answer ?? {}) as { text?: unknown; structured?: unknown };
     const structured = answer.structured && typeof answer.structured === "object" ? (answer.structured as Record<string, unknown>) : {};
     const text = typeof answer.text === "string" ? answer.text : `${await nextStep()}`;
-    return { text: `${notes}${text}`, structured: { ...structured, machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
+    // The first send's own answer, kept here.
+    const already = before?.state === "delivered";
+    const first = before && !again ? inboxFirstSendText(input) || (already ? "Already sent." : "") : "";
+    return { text: `${first ? `${first}\n` : ""}${notes}${text}`, structured: { ...structured, ...(already ? { replayed: true } : {}), machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
   }
+  if (entry?.state === "parked") throw new InboxError("not_delivered", `Not delivered: ${failedWords(entry, name)} ${farAgainWords(key)}`);
   if (entry && (entry.state === "refused" || entry.state === "dropped" || entry.state === "cancelled")) {
     // The agent is told now: the window has nothing to add.
     deps.dismissHeld(heldKey);
     const answer = (entry.answer ?? {}) as { code?: unknown; error?: unknown };
     throw new InboxError(typeof answer.code === "string" ? answer.code : "machine_refused", typeof answer.error === "string" ? answer.error : `${name} did not take the message.`);
   }
-  return { text: `${notes}${FAR_REPLY_WORDS.held(place.thread_id, name)} ${await nextStep()}`, structured: { thread_id: place.thread_id, held: true, machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
+  const first = before && !again ? inboxFirstSendText(input, false) : "";
+  return { text: `${notes}${FAR_REPLY_WORDS.held(place.thread_id, name)} ${first ? `${first} ` : ""}${await nextStep()}`, structured: { thread_id: place.thread_id, held: true, machine, ...(unmarked ? { answered_in_reply_not_marked: true } : {}) } };
 }

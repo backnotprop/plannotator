@@ -37,3 +37,16 @@ export function sameInboxSend(a: InboxSendCall, b: InboxSendCall): boolean {
     ids(a.live) === ids(b.live)
   );
 }
+
+/**
+ * What a call sent again under its key hears about the parts the comparison above leaves out: they stay as the first
+ * call sent them. "" when it names none. `sent`: false while the first still waits for its computer.
+ */
+export function inboxFirstSendText(input: Record<string, unknown>, sent = true): string {
+  const has = (field: string) => (Array.isArray(input[field]) ? (input[field] as unknown[]).length > 0 : input[field] !== undefined && input[field] !== null);
+  const parts = [has("attachments") || has("approval") ? "files" : "", has("subject") ? "subject" : "", has("steps") ? "steps" : "", has("pulls") ? "PRs" : ""].filter(Boolean);
+  if (parts.length === 0) return "";
+  const named = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  const other = parts.length > 1 ? "others" : named === "subject" ? "another subject" : `other ${named}`;
+  return `${sent ? "Already sent" : "It waits"} with its first ${named}; for ${other} send a new message without this key.`;
+}

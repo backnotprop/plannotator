@@ -391,7 +391,7 @@ test("a reply too big to send to the agent's computer stays owed when a later on
 });
 
 test("a message its thread's computer has not taken yet shows to its sender in read_thread, also while that computer is away", async () => {
-  const entry = (session: string, body: string) => ({ route: FAR_AGENT_REPLY_ROUTE, machine: STUDIO, thread: MSG(0), queued_at: "2026-12-24T20:28:44.000Z", body: { session, args: { body, reply_to: MSG(1) } } }) as unknown as OutboxEntry;
+  const entry = (session: string, body: string) => ({ route: FAR_AGENT_REPLY_ROUTE, machine: STUDIO, state: "queued", thread: MSG(0), queued_at: "2026-12-24T20:28:44.000Z", body: { session, args: { body, reply_to: MSG(1) } } }) as unknown as OutboxEntry;
   const pending = [entry(FAR, "The order holds."), entry("ses_other", "Someone else's words.")];
   let away = true;
   const context = {
@@ -409,6 +409,13 @@ test("a message its thread's computer has not taken yet shows to its sender in r
   const read = await farThreadRead(context, { thread_id: MSG(0), agent_session: FAR });
   expect(read!.content[0]!.text).toEndWith(`\n${line}`);
   expect(read!.structuredContent).toMatchObject({ waiting: [{ body: "The order holds." }] });
+  // Given up: why, and how to send it again; also once that computer is no longer linked and nothing answers for it.
+  Object.assign(pending[0]!, { state: "parked", errors: 5, asked: { key: "k1", body: "" } });
+  const lost = 'Not delivered: your message "The order holds.". Studio answered with an error 5 times, so it is not sent any more. It may have arrived. To send it again, send it unchanged with idempotency_key k1. With that key it is never posted twice.';
+  const parked = await farThreadRead(context, { thread_id: MSG(0), agent_session: FAR });
+  expect(parked!.content[0]!.text).toEndWith(`\n${lost}`);
+  expect(parked!.structuredContent).toMatchObject({ not_delivered: [{ body: "The order holds.", idempotency_key: "k1" }] });
+  await expect(farThreadRead({ ...context, readOnMachine: async () => null }, { thread_id: MSG(0), agent_session: FAR })).rejects.toMatchObject({ code: "thread_not_found", message: expect.stringContaining(lost) });
   pending.length = 0;
   expect((await farThreadRead(context, { thread_id: MSG(0), agent_session: FAR }))!.content[0]!.text).not.toContain("Waiting for");
 });

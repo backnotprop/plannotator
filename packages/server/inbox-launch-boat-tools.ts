@@ -119,7 +119,7 @@ no() {
   # A quote inside the words is written with a backslash before it, so these are the message's own fields.
   k=""
   case "$1" in
-    *'"name":"send_message"'*|*'"name": "send_message"'*) k=1;;
+    *'"name":"send_message"'*|*'"name": "send_message"'*|*'"name":"submit_guide"'*|*'"name": "submit_guide"'*) k=1;;
     *'"name":"card"'*|*'"name": "card"'*) case "$1" in *'"op":"create"'*|*'"op": "create"'*) k=1;; esac;;
   esac
   case "$k$1" in
