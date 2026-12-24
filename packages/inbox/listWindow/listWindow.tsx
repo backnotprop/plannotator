@@ -89,6 +89,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   let keepsRows = false;
   /** The first row in view was taken out: the row right above it the view stays by, until the person scrolls. */
   let hangs: string | null = null;
+  /** Counts the person's scrolls taken in: a change set aside before one is not taken up again. */
+  let heard = 0;
   let focused: string | null = null;
   let lastOpen: string | null = null;
   let idle: ReturnType<typeof setTimeout> | undefined;
@@ -183,6 +185,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     if (change?.covered || !scrolled(root)) return;
     change = null;
     hangs = null;
+    heard++;
     if (phase !== 'finger') glide();
     // A key's own scroll only comes closer.
     if (aim !== null && Math.abs(aim - S(root)) > Math.abs(aim - (reader?.S ?? 0)) + END_PX) aim = null;
@@ -229,6 +232,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const root = body.current;
     clearTimeout(idle);
     phase = 'rest';
+    // Scrolled, its event still to come: heard here, or a change begun before it would take the view back.
+    if (root && !change?.covered && scrolled(root)) return hear(root);
     aim = null;
     if (!root?.clientHeight || !owed) return;
     const to = S(root);
@@ -358,9 +363,10 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   const drawNow = (root: HTMLElement, from: 'scroll' | 'frame', least?: number) => {
     const next = begin(from);
     const waiting = change;
+    const before = heard;
     change = next;
     flushSync(() => void draw(root, least));
-    change = waiting;
+    if (heard === before) change = waiting;
   };
   /** The rest after the next paint: what a press or a scroll changed is painted first. A frame's own callback is followed by its paint. */
   const soon = (inFrame = false) => {
@@ -464,6 +470,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       const root = body.current;
       if (!root?.clientHeight) return;
       change = null;
+      hangs = null;
+      heard++;
       aim = null;
       owed = 0;
       blanks(root);
