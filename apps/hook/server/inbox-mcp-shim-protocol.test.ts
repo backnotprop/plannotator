@@ -1,9 +1,12 @@
 /** The stdio bridge must satisfy the real Inbox's HTTP protocol checks. */
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startInboxServer, type InboxServer } from "@plannotator/server/inbox";
+import { INBOX_NO_ANSWER_TEXT } from "@plannotator/shared/inbox/connection";
 import { markInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runInboxMcpShim } from "./inbox-mcp-shim";
 
@@ -147,3 +150,32 @@ test("one bridge process outlives an Inbox restart and sends once on each side o
   controller.close();
   await bridge;
 }, 30_000);
+
+test.each(["closes in the middle of its answer", "never answers"])("an Inbox that %s: the call ends with an error", async (how) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "inbox-shim-ends-"));
+  roots.push(dataDir);
+  markInboxTurnedOn(dataDir);
+  const inbox = createServer((_req, res) => {
+    if (how === "never answers") return;
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write("event: message\n");
+    setTimeout(() => res.destroy(), 50);
+  });
+  await new Promise<void>((done) => inbox.listen(0, "127.0.0.1", done));
+  const port = (inbox.address() as AddressInfo).port;
+  const said: any[] = [];
+  try {
+    await runInboxMcpShim({
+      dataDir,
+      cwd: dataDir,
+      callTimeoutMs: 500,
+      ensureRunning: async () => ({ port }) as Awaited<ReturnType<Parameters<typeof runInboxMcpShim>[0]["ensureRunning"]>>,
+      input: new Response(`${JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "send_message", arguments: { body: "Hi" } } })}\n`).body!,
+      write: (line) => void said.push(JSON.parse(line)),
+    });
+  } finally {
+    inbox.closeAllConnections();
+    inbox.close();
+  }
+  expect(said).toEqual([{ jsonrpc: "2.0", id: 5, error: expect.objectContaining({ message: INBOX_NO_ANSWER_TEXT }) }]);
+}, 10_000);

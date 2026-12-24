@@ -92,6 +92,8 @@ import {
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
+  INBOX_CALL_TIMEOUT_MS,
+  INBOX_NO_ANSWER_TEXT,
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
@@ -2017,9 +2019,12 @@ export class InboxLink {
       const wakes = this.options.wake !== false
       // Which subagent made the call: what is only for the session is not told to it, and while the Inbox shows them its words carry its name. Signed by the session as before.
       const subagent = subagentId ? await this.subagents.who(subagentId) : null
-      answer = await mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) }))
-    } catch (error) {
-      return { deny: `The Plannotator Inbox did not answer (${error instanceof Error ? error.message : String(error)}).` }
+      const asked = mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) }))
+      const came = await within(this.host, INBOX_CALL_TIMEOUT_MS, asked.then((said) => ({ said })))
+      if (!came) return { deny: INBOX_NO_ANSWER_TEXT }
+      answer = came.said
+    } catch {
+      return { deny: INBOX_NO_ANSWER_TEXT }
     }
     if (!answer) return { deny: 'The Plannotator Inbox gave an answer this session could not read.' }
     if (answer.error) {

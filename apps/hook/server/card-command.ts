@@ -26,7 +26,7 @@
  */
 
 import { resolve } from "node:path";
-import { mcpAnswerOf } from "@plannotator/shared/inbox/connection";
+import { INBOX_CALL_TIMEOUT_MS, mcpAnswerOf } from "@plannotator/shared/inbox/connection";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { CARD_COMMAND_USAGE } from "./cli";
 import { inboxShellAgentOf, runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
@@ -162,6 +162,7 @@ export async function runCardCommand(argv: readonly string[], deps: CardCommandD
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "card", arguments: args } }),
+      signal: AbortSignal.timeout(INBOX_CALL_TIMEOUT_MS),
     });
     text = await response.text();
   } catch (error) {

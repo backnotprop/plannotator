@@ -77,6 +77,8 @@ export const SCRIPT = `#!/bin/sh
 home="\${1:-$HOME}/.plannotator"; ans="$home/mcp"
 mkdir -p "$ans" || exit 1
 find "$ans" -type f ! -name '*.b64' -mmin +60 -delete 2>/dev/null
+# Left by an earlier script of this number that was ended while it wrote.
+rmdir "$ans/.out.$$" 2>/dev/null
 chan=""; run=""; born=""; t=0
 # When the runner started: its number may be another process's one day.
 started() { sed 's/^.*) //' "/proc/$run/stat" 2>/dev/null | cut -d' ' -f20; }
@@ -142,32 +144,52 @@ END {
 }'
 }
 out() {
-  until mkdir "$ans/.out.$$" 2>/dev/null; do sleep 0.01; done
+  # Held by another call: waited for. No lock to be had at all (a full disk): written without one.
+  m=0
+  until mkdir "$ans/.out.$$" 2>/dev/null; do
+    if [ -d "$ans/.out.$$" ]; then m=0; else m=$((m+1)); [ $m -lt 20 ] || break; fi
+    sleep 0.01
+  done
   "$@"
-  rmdir "$ans/.out.$$"
+  rmdir "$ans/.out.$$" 2>/dev/null
+}
+# Sends $id from a process of its own: a write to a pipe nobody reads never comes back, and one whose reader went ends
+# its process. One still at it is let be. Only a first send that fails is told at once: after it an answer may be coming.
+sending() {
+  [ -f "$ans/.sending.$id" ] && return
+  : > "$ans/.sending.$id"
+  { trap '' PIPE; send "$id" || [ $t -gt 0 ] || : > "$ans/.unsent.$id"; rm -f "$ans/.sending.$id"; } &
+  s=$!
+}
+# The call is over: nothing of it goes on or stays.
+over() {
+  [ -f "$ans/.sending.$id" ] && kill "$s" 2>/dev/null
+  rm -f "$ans/$id" "$ans/.$id.b64" "$ans/.working.$id" "$ans/.sending.$id" "$ans/.unsent.$id"
 }
 call() {
   id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')
   printf '%s' "$1" | base64 | tr -d '\\n' | fold -w ${PART} > "$ans/.$id.b64"; echo >> "$ans/.$id.b64"
-  send "$id"; sent=$?
-  case "$1" in *'"method":"notifications/'*) rm -f "$ans/.$id.b64"; return 0;; esac
-  [ $sent -eq 0 ] || { rm -f "$ans/.$id.b64"; no "$1"; return 0; }
+  t=0; sending
+  case "$1" in *'"method":"notifications/'*)
+    while [ -f "$ans/.sending.$id" ] && [ $t -lt 50 ]; do sleep 0.1; t=$((t+1)); done
+    over; return 0;;
+  esac
   # t counts tenths of a second: sent again every 20 s; with no answer after 90 s (15 min once the Inbox said it is
   # working on it, for a large file) the agent hears so, rather than waiting on its own limit (Claude Code's is 30 min).
-  t=0; again=\${PLANNOTATOR_BOAT_RESEND:-200}; r=$again
+  again=\${PLANNOTATOR_BOAT_RESEND:-200}; r=$again
   until [ -f "$ans/$id" ]; do
     if [ $t -lt 50 ]; then sleep 0.1; t=$((t+1)); else sleep 1; t=$((t+10)); fi
-    [ $t -ge $r ] && { send "$id"; r=$((t+again)); }
+    [ -f "$ans/.unsent.$id" ] && { over; no "$1"; return 0; }
+    [ $t -ge $r ] && { sending; r=$((t+again)); }
     if [ -f "$ans/.working.$id" ]; then g=\${PLANNOTATOR_BOAT_WORKING:-9000}; else g=\${PLANNOTATOR_BOAT_GIVE_UP:-900}; fi
     # An answer that came during the last wait is taken, not given up.
     if [ $t -ge $g ] && [ ! -f "$ans/$id" ]; then
-      rm -f "$ans/.$id.b64" "$ans/.working.$id"
-      no "$1"
+      over; no "$1"
       return 0
     fi
   done
   out cat "$ans/$id"
-  rm -f "$ans/$id" "$ans/.$id.b64" "$ans/.working.$id"
+  over
 }
 while IFS= read -r line || [ -n "$line" ]; do
   [ -n "$line" ] && call "$line" &

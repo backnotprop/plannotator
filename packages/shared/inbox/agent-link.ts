@@ -62,6 +62,8 @@ import {
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
+  INBOX_CALL_TIMEOUT_MS,
+  INBOX_NO_ANSWER_TEXT,
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
@@ -282,9 +284,9 @@ export class InboxAgentConnection {
     if ("error" in running) return { text: running.error, isError: true };
     let answer: Awaited<ReturnType<typeof mcpCall>>;
     try {
-      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams(call, { wakes: at.wakes === true }));
-    } catch (error) {
-      return { text: `The Plannotator Inbox did not answer (${errorText(error)}).`, isError: true };
+      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams(call, { wakes: at.wakes === true }), AbortSignal.timeout(INBOX_CALL_TIMEOUT_MS));
+    } catch {
+      return { text: INBOX_NO_ANSWER_TEXT, isError: true };
     }
     if (!answer) return { text: "The Plannotator Inbox gave an answer this session could not read.", isError: true };
     if (answer.error) {

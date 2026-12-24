@@ -1770,6 +1770,13 @@ export function mcpAnswerOf(text: string): { result?: unknown; error?: { message
  */
 export const INBOX_MAX_REQUEST_BYTES = 128 * 1024 * 1024
 
+/** The longest an agent's call to the Inbox waits. No tool there waits for the person; the slowest, files from a linked computer, has 45 s. */
+export const INBOX_CALL_TIMEOUT_MS = 90_000
+
+/** What an agent hears when its call had no answer: the Inbox closed or restarted meanwhile, or never came back to it. */
+export const INBOX_NO_ANSWER_TEXT =
+  'The Plannotator Inbox did not answer. It may be restarting. This call may not have arrived: go on with your work and try it again later. Before you send a message again, check with read_thread that it is not there already.'
+
 /**
  * The header `plannotator inbox mcp` puts on each request after `initialize`: the client's `clientInfo` name and
  * version, so on a tool call the Inbox knows how much of the server instructions that client kept (a session whose

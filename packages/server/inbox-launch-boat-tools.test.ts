@@ -5,7 +5,7 @@
  */
 import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
@@ -705,6 +705,29 @@ test("an Inbox that never answers: the call goes out again every 20 s, and after
   script.stdin.end();
   expect(await script.exited).toBe(0);
 }, 40_000);
+
+test("a channel nobody empties, and a lock an ended script left: the call still ends, with the error", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "boat-tools-full-")));
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  const proc = join(home, ".plannotator", "proc", "agent");
+  mkdirSync(proc, { recursive: true });
+  expect(Bun.spawnSync(["mkfifo", join(proc, "chan")]).exitCode).toBe(0);
+  writeFileSync(join(proc, "pid"), `0 ${process.pid}\n`);
+  writeFileSync(join(home, "mcp.sh"), SCRIPT);
+  const holds = Bun.spawn(["sh", "-c", 'exec 3<> "$1"; echo open; exec sleep 60', "_", join(proc, "chan")], { stdout: "pipe" });
+  await holds.stdout.getReader().read();
+  const env = { ...process.env, PLANNOTATOR_BOAT_RESEND: "10", PLANNOTATOR_BOAT_GIVE_UP: "30" };
+  const script = Bun.spawn(["sh", "-c", 'mkdir -p "$1/.plannotator/mcp/.out.$$"; exec sh "$1/mcp.sh" "$1"', "_", home], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env });
+  cleanup.push(() => (script.kill(), holds.kill()));
+  // More than a pipe holds.
+  script.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: { body: "x".repeat(200_000) } } })}\n`);
+  script.stdin.flush();
+  const { value } = await Promise.race([script.stdout.getReader().read(), Bun.sleep(12_000).then(() => ({ value: undefined }))]);
+  expect(value && JSON.parse(new TextDecoder().decode(value))).toEqual({ jsonrpc: "2.0", id: 1, error: { code: -32001, message: NO_ANSWER } });
+  script.stdin.end();
+  expect(await script.exited).toBe(0);
+  expect(readdirSync(join(home, ".plannotator", "mcp"))).toEqual([]);
+}, 20_000);
 
 test("a command on the machine that boat never answers is given up and tried again, so the call is answered; a slow answer says it is under way", async () => {
   const t = await direct({ commandMs: 500, workingMs: 100 });
