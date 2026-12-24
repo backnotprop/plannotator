@@ -91,7 +91,7 @@ function world(commands: readonly InboxReplyCommand[] = [REPLY], from?: FakeHost
     for (const path of [...host.files.keys()]) if (path === `${DIR}/claims/${id}` || path.startsWith(`${DIR}/claims/${id}/`)) host.files.delete(path)
   }
   const noTurn = (id: string) => host.files.has(`${DIR}/claims/${id}/no_turn`)
-  return { host, mod, link, waiting, events, tryAgain, noTurn, delivered, start, typed, wakes, log, said }
+  return { host, mod, link, waiting, polls, events, tryAgain, noTurn, delivered, start, typed, wakes, log, said }
 }
 
 describe('a wake is delivered when its turn starts', () => {
@@ -550,6 +550,64 @@ describe('a wake is delivered when its turn starts', () => {
     expect(w.host.submits.at(-1)).toContain(note.body)
     expect(w.wakes()).toHaveLength(1)
     expect(w.noTurn(REPLY.id)).toBe(true)
+    w.link.dispose()
+  })
+
+  /** One poll answers without the reply (another session stands in for this one a while), the next has it again. */
+  const leftOutOnce = async (w: ReturnType<typeof world>) => {
+    const before = w.polls.length
+    w.waiting.delete(REPLY.id)
+    while (w.polls.length === before) await ticks(w.host, 1)
+    w.waiting.set(REPLY.id, REPLY)
+  }
+
+  test('said not run, then one poll leaves it out: not submitted again by itself, and a late turn delivers it once', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    await leftOutOnce(w)
+    await ticks(w.host, 30)
+    expect(w.wakes()).toHaveLength(1)
+    await (await w.start(framed(w.wakes()[0]!))).end()
+    await ticks(w.host, 5)
+    expect(w.delivered).toEqual([REPLY.id])
+    expect(w.wakes()).toHaveLength(1)
+    w.link.dispose()
+  })
+
+  test('taken, and one poll leaves it out within the minute: still said not run, and not submitted again', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 10)
+    expect(w.wakes()).toHaveLength(1)
+    await leftOutOnce(w)
+    await ticks(w.host, 90)
+    expect(w.wakes()).toHaveLength(1)
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    w.link.dispose()
+  })
+
+  test('left out by a poll, then its claim removed: Try again submits it once more, and so does a move to another session and back', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    await leftOutOnce(w)
+    await ticks(w.host, 5)
+    expect(w.wakes()).toHaveLength(1)
+    w.tryAgain(REPLY.id)
+    await ticks(w.host, 73)
+    expect(w.wakes()).toHaveLength(2)
+    expect(w.noTurn(REPLY.id)).toBe(true)
+    await leftOutOnce(w)
+    // Moved back here (`store.readdressMessage`): the claim it left here is removed, as Try again does.
+    w.tryAgain(REPLY.id)
+    await ticks(w.host, 5)
+    expect(w.wakes()).toHaveLength(3)
+    await (await w.start(framed(w.wakes()[2]!))).end()
+    await ticks(w.host, 70)
+    expect(w.wakes()).toHaveLength(3)
+    expect(w.delivered).toEqual([REPLY.id])
     w.link.dispose()
   })
 })
