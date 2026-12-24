@@ -7,14 +7,16 @@ import { RegionThumb, regionOf } from '../ImageRegions';
 /** A comment a reply already carried. */
 export interface SentComment {
   annotation: Annotation;
-  /** When it went, as the lists say it ("today, 6:30 PM"). */
+  /** When it went, as the lists say it ("Today, 6:30 PM"). */
   when: string;
 }
 
 /** Under the comments still to send: those that went, each with its spot or moment. */
 export function SentComments({ comments, selectedId, onPick, thumbSrc }: { comments: readonly SentComment[]; selectedId: string | null; onPick: (id: string) => void; thumbSrc: (id: string) => string | null }) {
   const picked = useRef<HTMLButtonElement>(null);
-  useEffect(() => picked.current?.scrollIntoView({ block: 'nearest' }), [selectedId]);
+  useEffect(() => {
+    picked.current?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
   return (
     <section className="pt-3" aria-label="Sent comments" data-sent-comments="">
       <h3 className="px-2 pb-1 text-[12px] text-muted-foreground">Sent</h3>
@@ -38,7 +40,7 @@ export function SentComments({ comments, selectedId, onPick, thumbSrc }: { comme
             {frame && <img src={getImageSrc(frame.path)} alt="" className="h-10 w-auto max-w-[72px] flex-none rounded-[5px] object-cover ring-1 ring-border/80" onError={(event) => { event.currentTarget.hidden = true; }} />}
             <span className="min-w-0 flex-1">
               <span className="line-clamp-4 break-words text-[13px] leading-snug text-foreground/80">{annotation.text || 'Drawing'}</span>
-              <span className="mt-0.5 block text-[11.5px] tabular-nums text-muted-foreground">{moment === null ? '' : `${moment} · `}{when.charAt(0).toUpperCase() + when.slice(1)}</span>
+              <span className="mt-0.5 block text-[11.5px] tabular-nums text-muted-foreground">{moment === null ? '' : `${moment} · `}{when}</span>
             </span>
           </button>
         );

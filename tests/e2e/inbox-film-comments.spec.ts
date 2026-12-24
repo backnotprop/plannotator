@@ -120,8 +120,9 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await expect(viewer(page).locator('[data-film-dot]')).toHaveCount(0);
     await viewer(page).locator('[data-region-count]').click();
     await viewer(page).locator('[data-sent-comment]').filter({ hasText: 'Too dark here.' }).click();
+    await expect(viewer(page).locator('[data-sent-comment]').filter({ hasText: 'Too dark here.' })).toHaveAttribute('aria-current', 'true');
     await expect.poll(() => film.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10)).toBe(3.4);
-    const pin = (await viewer(page).locator('[data-video-mark][data-on] [data-video-mark-sent]').boundingBox())!;
+    const pin = (await viewer(page).locator('[data-video-mark][data-on] [data-video-mark-sent]:has([aria-label="Sent comment at 0:03"])').boundingBox())!;
     const there = await at(0.25, 0.4);
     expect(Math.hypot(pin.x + pin.width / 2 - there.x, pin.y + pin.height / 2 - there.y)).toBeLessThan(3);
     if (on === studio) {

@@ -7,7 +7,7 @@ export function PlaceNote({ text, sent, left, below }: { text?: string; sent?: s
       data-place-note=""
     >
       {text && <span className="line-clamp-4 break-words">{text}</span>}
-      {sent && <span className="block text-[11.5px] text-muted-foreground">Sent {sent}</span>}
+      {sent && <span className="block text-[11.5px] text-muted-foreground">Sent {sent.replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}</span>}
     </span>
   );
 }
@@ -15,6 +15,6 @@ export function PlaceNote({ text, sent, left, below }: { text?: string; sent?: s
 /** A sent comment's pin, in a `group/pin`. */
 export function SentDot({ selected }: { selected: boolean }) {
   return (
-    <span className={`pointer-events-none absolute inset-[3px] rounded-full bg-white/85 shadow-[0_0_0_1px_rgb(0_0_0/0.4),0_1px_3px_rgb(0_0_0/0.4)] transition-transform duration-150 ease-out group-hover/pin:scale-125 motion-reduce:transition-none ${selected ? 'scale-125 outline-2 outline-offset-2 outline-primary' : ''}`} />
+    <span className={`pointer-events-none absolute inset-[3px] rounded-full bg-primary shadow-[0_0_0_1.5px_white,0_0_0_2px_rgb(0_0_0/0.25),0_1px_3px_rgb(0_0_0/0.35)] transition-transform duration-150 ease-out group-hover/pin:scale-125 motion-reduce:transition-none ${selected ? 'scale-125 outline-2 outline-offset-[3px] outline-primary' : ''}`} />
   );
 }
