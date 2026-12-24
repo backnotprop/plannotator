@@ -10,12 +10,12 @@ import { lastNonNote } from './folding';
 
 /**
  * The earlier messages of the thread that wait with `last`, oldest first. One that goes in on its own (a note, a 👍, a
- * Re-ask, a hand-off) waits with nothing, and what was written before it goes in before it, as another turn.
+ * Re-ask, a hand-off, a `/` command) waits with nothing, and what was written before it goes in before it, as another turn.
  */
 export function waitingWith(messages: readonly InboxMessageWire[], last: InboxMessageWire, connection: RecipientConnection | null | undefined): InboxMessageWire[] {
   const waits = connection?.waits;
   const waiting = messages.filter((message) => isPersonAuthor(message.author) && !message.delivery && !message.taken_back_at && !!waits?.[message.id]);
-  const alone = (message: InboxMessageWire) => isInboxNote(message) || !!message.reask?.length || (!!message.handoff && !message.handoff.undone_at);
+  const alone = (message: InboxMessageWire) => isInboxNote(message) || !!message.reask?.length || !!message.command || (!!message.handoff && !message.handoff.undone_at);
   const at = waiting.findIndex((message) => message.id === last.id);
   if (at < 0 || alone(last)) return [];
   return waiting.slice(waiting.slice(0, at).map(alone).lastIndexOf(true) + 1, at);

@@ -134,7 +134,7 @@ import { useHandoffUndo } from '../useHandoffUndo';
 import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { SavedLine } from '../compose/ResumeSession';
 import { addressedHostName, ownerLineNameOf, restartNameOf } from '../thread/lineNames';
-import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
+import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model'; import { commandDelivery, commandMarks, commandPart } from '../compose/agentCommands'; import { useReplyCommands } from '../compose/useReplyCommands';
 import { labelOf, useSessionLabels } from '../sessionLabels';
 import { useAgentPlaces } from '../agents/placeMark';
 import { placeSaid, pickedIn } from '../thread/foldedLine';
@@ -219,7 +219,7 @@ import {
 } from '../tags';
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
 import { TAG_TOKEN_CLASS, ThreadSkillFilter } from './ComposerField';
-import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
+import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inboxSkillsBlock, skillSourcesWith, withSkillsBlock } from '../skills';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import { type ActionMark } from './ActionChecklist';
 import { Tip } from './Tip';
@@ -279,7 +279,7 @@ import { readFeedbackTexts } from '../data/queries/feedbackTexts';
 import { ReviewContextLine } from '../thread/ReviewContextLine';
 import { inboxThreadMentions, replyWordsWithMentions } from '../threadMentions';
 import { labelledAuthorName } from '../parts/AuthorName';
-import { MessageBody } from '../parts/MessageBody/MessageBody';
+import { MessageBody } from '../parts/MessageBody/MessageBody'; import { CommandResult } from './CommandResult';
 import { useNextChatDraft } from '../coordinator/useNextChatDraft';
 import { enterSendsIn, useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
 
@@ -1220,7 +1220,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    */
   const rcptKnown = knownRecipients(rcptAim.picked, (id) => rcptAgents.some((r) => r.session === id) || tagOpts.some((o) => o.id === id));
   const rcptPicked = rcptAim.restored && rcptKnown ? aimable(rcptKnown, rcptAlone) : rcptKnown;
-  const rcptLead = rcptAim.lead ? [rcptAim.lead] : [];
+  const rcptLead = rcptAim.lead ? [rcptAim.lead] : [], { rows: cmdRows, commands: replyCommands } = useReplyCommands({ threadId: thread.thread_id, first: handingTo ? null : pillActive ? (rcptPicked?.[0] ?? rcptAim.lead ?? rcptDefault) : rcptDefault, agents: rcptAgents, live: live?.sessions, machine, hasFiles: replyFiles.files.length > 0, replyText, boxOpen: () => boxRef.current.open, own: sideCommand.commands });
   const rcptIds: string[] = handingTo ? [handingTo.id] : [...new Set([...(rcptPicked ?? rcptLead), ...taggedIds])];
   const rcptChosen: RecipientRow[] = rcptIds.flatMap((id) => {
     const row = rcptAgents.find((r) => r.session === id);
@@ -2207,7 +2207,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       if (!answer?.replaceBox) return;
       if (answer.draft) {
         setBox({ open: true, text: answer.draft.body });
-        takeDraftFiles(answer.draft.files ?? [], answer.draft.body);
+        takeDraftFiles(answer.draft.files ?? [], answer.draft.body); commandMarks.restoredDraft(thread.thread_id, answer.draft.body, answer.draft.files ?? []);
         if (!laterPutBackHere(thread.thread_id, answer.draft.body)) announce('This reply changed in another window.');
       } else {
         // Sent or discarded elsewhere: nothing of it is left to show (a file still uploading here keeps the box open).
@@ -2316,7 +2316,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // Its files come back as tiles (a long paste's Put back still works), beside any the person attached before the
     // draft was read. With words a conflict left here too: this window's files waiting on the choice show, so Keep
     // mine keeps them.
-    takeDraftFiles(draftFilesWithMine(replyDraft.draft?.files ?? []), kept, 'add');
+    takeDraftFiles(draftFilesWithMine(replyDraft.draft?.files ?? []), kept, 'add'); commandMarks.restoredDraft(thread.thread_id, kept, replyDraft.draft?.files ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replyDraft.loadedFor, replyDraft.draft, replyDraft.conflict, thread.thread_id]);
 
@@ -3224,7 +3224,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         const { target, own } = part;
         const last = index === parts.length - 1;
         const annotationsFeedback = own.length > 0 ? await buildFeedback(own) : '';
-        const skills = await inboxSkillsBlock([last ? words : '', ...annotationSkillTexts(own)], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter, thread.thread_id);
+        const skills = await inboxSkillsBlock([last ? words : '', ...annotationSkillTexts(own)], INBOX_REPLY_SKILL_AUDIENCE, cmdRows.skills.length > 0 ? skillSourcesWith(cmdRows.skills) : undefined, skillFilter, thread.thread_id);
         const feedback = withSkillsBlock(annotationsFeedback, skills);
         // The agents tagged anywhere in this Send ride the last reply (a tag in a file comment sends the whole reply).
         const tags = sendTags.get(part.key) ?? [];
@@ -3243,7 +3243,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           ...(files.length > 0 ? { uploads: files } : {}),
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
-          ...(tags.length > 0 ? { tags } : {}), ...(last ? ownTag : {}),
+          ...(tags.length > 0 ? { tags } : {}), ...(last ? ownTag : {}), ...(last ? commandPart({ thread: sendThread, words, tail: part, runNames: cmdRows.runNames, plain: uploads.length === 0 && tags.length === 0 && !parts.some((p) => p.own.length > 0) }) : {}),
           ...(part.key === planKey && planMark ? { plan: planMark } : {}),
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}), ...(last && shipping !== null ? { ship_it: true as const } : {}),
@@ -3289,7 +3289,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         setComposerSentAt(Date.now());
         announce(`Sent to ${replyToNames}.`);
       }
-      finishSent(sentUploads, sendClears, sendThread);
+      finishSent(sentUploads, sendClears, sendThread); commandMarks.set(sendThread, null);
       // No toast: the line in the thread says it and holds Undo, and covers nothing. A screen reader hears it.
       if (handedReply) announce(`Handed this thread to ${handoffName(handedReply)}. Your later replies go there. Undo in the thread takes it back for a few seconds.`);
       if (!options.stayFull && here()) setFull(false);
@@ -3532,11 +3532,11 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const cloudLast = isPersonAuthor(last.author) && (!isInboxNote(last) || isInboxAssistantRelay(last)) && (last.cloud_wake != null || (isInboxCloudHost(lastTo?.host) && !recipientConnection?.polls && !last.delivery)) ? last : null;
   // The earlier messages that wait on the same agent go in with the last one: its line speaks for all (approval "inbox-send-all").
   const waitingAlso = deliveredNow?.wait && tagLines.length === 0 ? waitingWith(thread.messages, last, recipientConnection) : [];
-  const delivered: DeliveryLine | null = cloudLast
+  const delivered: DeliveryLine | null = commandDelivery(cloudLast
     ? null
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
-      : waitTogether(deliveredNow && { ...deliveredNow, text: withLeftBehind(last.idempotency_key, deliveredNow.text) }, waitingAlso, recipientConnection);
+      : waitTogether(deliveredNow && { ...deliveredNow, text: withLeftBehind(last.idempotency_key, deliveredNow.text) }, waitingAlso, recipientConnection), !!last.command); // a command's line never offers Send now
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -3975,7 +3975,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       noSkillsTimer.current = setTimeout(() => setNoSkillsHint(false), NO_SKILLS_HINT_MS);
     };
     // A command of the Inbox's own (`/side`) is something to pick even with no skill installed.
-    if (sideCommand.commands || getCachedSkillCatalog().some(skillFilter)) return slash();
+    if (replyCommands || getCachedSkillCatalog().some(skillFilter)) return slash();
     void fetchSkillCatalog().then((catalog) => (catalog.some(skillFilter) ? slash() : none()));
   };
   const { draftAboveRef, measure } = useDraftLine(phone && !coordinatorChat && boxAway.shown && !routeChoiceOpen);
@@ -4513,7 +4513,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     },
     recipients: rcptBox,
     voice: { handle: voice, parts: replyVoiceParts },
-    skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: sideCommand.commands },
+    skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: replyCommands, extraSkills: cmdRows.skills },
     errorLine: lineError && errorLine, change: changeReply,
     chord: () => {
       if (route.open) setRoute((current) => ({ ...current, focus: current.focus + 1 }));
@@ -5019,7 +5019,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 ) : !coordinatorChat && isPersonAuthor(message.author) && message.quote && (
                   <SentQuoteLine message={messagesById.get(message.quote.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
-                {voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn), name)} draw={drawMessageBody} />)}
+                {message.command_result ? <CommandResult result={message.command_result}><MessageView data={bodyData(message, name)} draw={drawMessageBody} /></CommandResult> : voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn), name)} draw={drawMessageBody} />)}
                 </>
                 )}
                 {(message.attachments?.length ?? 0) > 0 && (

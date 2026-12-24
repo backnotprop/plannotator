@@ -266,7 +266,9 @@ export function createInboxLater(deps: InboxLaterDeps) {
         const send_at = input.send_at === undefined ? record.send_at : sendAtOf(input.send_at);
         // `words`: only the words change (a command's edit); `request`: the whole Send again (the window's).
         const field = record.kind === "new" ? "body" : "words";
-        const words = typeof input.words === "string" ? { ...record.request, [field]: input.words } : input.request === undefined ? null : requestOf(input.request);
+        // New words are not the `run` command that was picked: they go as words.
+        const { command: _run, ...kept } = record.request;
+        const words = typeof input.words === "string" ? { ...kept, [field]: input.words } : input.request === undefined ? null : requestOf(input.request);
         const fromCommand = by.kind === "command" && words !== null;
         const next = put({
           ...record,

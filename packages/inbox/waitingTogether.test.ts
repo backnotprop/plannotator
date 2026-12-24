@@ -14,7 +14,7 @@ test('only what waits on the same session counts: not a delivered one, or one th
 });
 
 test('what goes in on its own splits them, as the connection does: only the ones after it wait with the last', () => {
-  for (const own of [{ ack_of: 'x' }, { reask: ['msg_q/q-1'] }, { set_aside: ['msg_q/q-1'] }, { handoff: { from: null } }]) {
+  for (const own of [{ ack_of: 'x' }, { reask: ['msg_q/q-1'] }, { set_aside: ['msg_q/q-1'] }, { handoff: { from: null } }, { command: { name: 'context', args: '' } }]) {
     const messages = [said('a'), said('own', own), said('b'), said('c')];
     expect(waitingWith(messages, messages[3]!, connection({ a: 0, own: 1, b: 2, c: 3 })).map((m) => m.id)).toEqual(['b']);
   }

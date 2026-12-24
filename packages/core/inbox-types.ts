@@ -1055,6 +1055,17 @@ export interface InboxMessage {
    */
   launch_note?: true;
   /**
+   * On the person's reply: a `run` command they picked in the `/` list (`InboxAgentCommand`, connection.ts). The
+   * session's connection runs `/name args` between turns. A connection whose list lacks `name` is never handed it. Absent
+   * on every other message. Additive.
+   */
+  command?: { name: string; args: string };
+  /**
+   * On the session's message holding what a `command` reply printed (`reply`: that reply's id), or the Inbox's word
+   * that it could not run (`ok` false). The window folds it under "Ran /<name>". Absent otherwise. Additive.
+   */
+  command_result?: { name: string; reply: string; ok: boolean };
+  /**
    * A swarm's plan card (docs/agent-guides/inbox-swarm.md): the agent reply its first `swarm propose` wrote. Its body
    * is the plan as plain words, for any reader that does not know the card; the window draws the swarm's plan in its
    * place while Swarm is on. Written only by the Inbox itself. Absent otherwise. Additive.
@@ -4973,6 +4984,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * a Mark read (packages/inbox/undoMarkUnread.ts).
  * `agent-rename`: its `threads/:id/name` also takes an agent's `rename_thread` from a linked machine (`agent`, and
  * `subject` with or without `name`). An agent's rename of a thread on a machine without it is refused, nothing sent.
+ * `agent-commands`: its reply route takes `command` (a `run` command from the `/` list) and its sessions list `commands`.
+ * The window hides agent commands on a thread whose machine lacks it.
  * `card-create`: its door takes `POST cards`, a New card for one of its agents. A window offers that machine's agents
  * in New card only with it.
  * `card-take`: a card goes from a machine to one of another's agents and back (`route`, `POST cards` with `moved_from`,
@@ -5019,7 +5032,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create", "card-take"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create", "card-take", "agent-commands"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

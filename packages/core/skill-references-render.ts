@@ -20,6 +20,14 @@ export interface SkillCatalogEntry {
   humanOnly: boolean;
   /** Absolute path to the skill directory, when the server provides it. */
   dir?: string;
+  /** The source column's words in place of the root's name ("Claude Code" on an agent's own command). */
+  source?: string;
+  /** Why the row cannot be picked now. The row shows it in place of its description. */
+  disabled?: string;
+  /** A host command row: picking it writes `/name ` into the words and marks the reply. */
+  marks?: true;
+  /** A host command row listed only as the first word of the words. */
+  firstWordOnly?: true;
 }
 
 /**

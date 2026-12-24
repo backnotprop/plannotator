@@ -142,6 +142,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         skills={!!skills}
         skillFilter={skills?.filter}
         commands={skills?.commands}
+        extraSkills={skills?.extraSkills}
         tags={tags}
         parts={parts.field}
         words={words}

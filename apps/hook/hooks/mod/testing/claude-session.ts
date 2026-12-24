@@ -19,6 +19,7 @@ import { submitOrThrow, type Host, type HttpResult, type ProcessResult } from '.
 import { discoverInboxTools } from '../inbox'
 import { disposesOnSessionEnd, healAction } from '../self-heal'
 import type { InboxToolInfo } from '../inbox-contract'
+import { claudeAgentCommands, runClaudeCommand, type ClaudeCommandEngine } from '../claude-commands'
 
 /** What Claude Code's `$.prompt.submit` resolves `{ drop }` with after the person stopped the session. */
 export const STOPPED_DROP_REASON = 'the session was stopped and nobody has sent input since'
@@ -197,16 +198,51 @@ export class ClaudeSession {
   }
 
   /** `session.start`: decide the Inbox connection once (inbox.ts), then make the session's mod. */
-  static async start(options: RealHostOptions & { sessionId: string; dataDir: string }): Promise<ClaudeSession> {
+  static async start(options: RealHostOptions & { sessionId: string; dataDir: string; commands?: boolean }): Promise<ClaudeSession> {
     const host = realHost(options)
     const inboxTools = await discoverInboxTools(host, options.dataDir)
+    const box: { session: ClaudeSession | null } = { session: null }
+    const commands = options.commands ? ClaudeSession.commandOptions(box) : {}
     const mod = new PlannotatorMod(host, {
       sessionId: options.sessionId,
       dataDir: options.dataDir,
       interactive: true,
       ...(inboxTools ? { inboxTools, cwd: async () => options.cwd } : {}),
+      ...commands,
     })
-    return new ClaudeSession(host, mod, inboxTools, options.dataDir, options.cwd)
+    const session = new ClaudeSession(host, mod, inboxTools, options.dataDir, options.cwd)
+    session.commands = commands
+    box.session = session
+    return session
+  }
+
+  /** What `$.command.run` and `$.session.compact` were asked to do, in order. */
+  commandRuns: { name: string; args: string }[] = []
+  /** Called as a command starts to run (a test acts mid-run here). */
+  onCommandRun: (name: string) => void | Promise<void> = () => undefined
+  private commands: ReturnType<typeof ClaudeSession.commandOptions> | Record<string, never> = {}
+
+  /**
+   * While input is held, a run rejects as Claude Code does past a Stop.
+   */
+  private static commandOptions(box: { session: ClaudeSession | null }) {
+    const run = async (name: string, args: string) => {
+      const session = box.session!
+      if (session.inputHeld !== null) throw new Error(session.inputHeld)
+      while (session.running) await new Promise<boolean>((resolve) => session.idleWaiters.push(resolve))
+      session.commandRuns.push({ name, args })
+      await session.onCommandRun(name)
+      return name
+    }
+    const engine: ClaudeCommandEngine = {
+      command: { run: async ({ command, args }) => ({ text: `${await run(command, args ?? '')} table` }) },
+      session: { compact: async (input) => (await run('compact', input?.instructions ?? ''), {}) },
+    }
+    const listed = ['compact', 'context', 'cost', 'simplify', 'model'].map((name) => ({ name, description: `The ${name} command.`, source: 'builtin' }))
+    return {
+      commands: async () => claudeAgentCommands(listed),
+      runCommand: (command: { name: string; args: string }) => runClaudeCommand(engine, command),
+    }
   }
 
   get sessionId(): string {
@@ -222,6 +258,7 @@ export class ClaudeSession {
       dataDir: this.dataDir,
       interactive: true,
       ...(this.inboxTools ? { inboxTools: this.inboxTools, cwd: async () => this.cwd } : {}),
+      ...this.commands,
     })
     this.mod.carryQueued(previous)
   }
@@ -286,6 +323,7 @@ export class ClaudeSession {
           interactive: true,
           healed: true,
           ...(this.inboxTools ? { inboxTools: this.inboxTools, cwd: async () => this.cwd } : {}),
+          ...this.commands,
         })
         this.mod.carryQueued(previous)
       })().finally(() => {

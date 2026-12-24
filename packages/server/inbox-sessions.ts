@@ -41,11 +41,11 @@ import { endedTagRefusal, isPlainTag } from "./inbox-tags";
 import { INBOX_AUTO_SEND_AFTER_MS, INBOX_MCP_WAKING_HOSTS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, inboxHostName, isInboxNote, isInboxRecipientSessionId, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId, isAgentAuthor, isPersonAuthor, readInboxCardGive } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_RUNS_ON_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_RUNS_ON_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD, INBOX_COMMANDS_POLL_FIELD, parseInboxAgentCommands, type InboxAgentCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxPendingOptions, InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { InboxSessionReopen } from "@plannotator/core/inbox-session-reopen";
 import { createReloadHold } from "./inbox-reload-hold";
@@ -101,6 +101,8 @@ export interface InboxLiveSession {
   label?: string;
   /** The app it runs in when not its host's own (Oh My Pi): what names it. */
   runtime?: InboxAgentRuntime;
+  /** The commands its connection offers in the `/` list (INBOX_COMMANDS_POLL_FIELD); absent when it sent none. */
+  commands?: InboxAgentCommand[];
 }
 
 /** A session the Agents section may list (`agentSessions`): live, or ended and heard from since a day's start. Times in ms. */
@@ -252,6 +254,10 @@ interface SeenSession {
   inboxOff?: boolean;
   /** Its poll said it understands a reply it was tagged in (`tags`): only then can it be tagged. */
   tags: boolean;
+  /** The commands its connection last sent (INBOX_COMMANDS_POLL_FIELD), kept across polls that leave them out. */
+  commands?: InboxAgentCommand[];
+  /** Polls without a command list while it has none. Two of them mean its connection doesn't offer commands. */
+  commandsMissed?: number;
   /** The title its latest poll sent (`label`, cleaned). Display only: nothing routes on it, and no MCP call reaches it. */
   label?: string | null;
   /** The title its host generated, as its latest poll sent it (INBOX_TITLE_POLL_FIELD, cleaned as `label`). Display only: list rows. */
@@ -696,7 +702,7 @@ export function createInboxLiveSessions(options: {
       for (const item of pending) {
         clocks ??= new Map();
         const clock = clocks.get(item.id) ?? { since: t, autoSince: null, sendingSince: null };
-        if (clock.autoSince === null && entry.busy && entry.sendNow) clock.autoSince = t;
+        if (clock.autoSince === null && entry.busy && entry.sendNow && !item.command) clock.autoSince = t;
         clock.sendingSince = takesNow(entry) ? (clock.sendingSince ?? t) : null;
         clocks.set(item.id, clock);
       }
@@ -723,8 +729,8 @@ export function createInboxLiveSessions(options: {
       for (const inherited of continuations.inheritedBy(session)) bucket.add(inherited);
     }
     if (active.length === 0) return;
-    const pendingTagged = withTags.size > 0 ? store.pendingRepliesFor(withTags, { tags: true }) : new Map<string, InboxMessage[]>();
-    const pendingUntagged = withoutTags.size > 0 ? store.pendingRepliesFor(withoutTags, { tags: false }) : new Map<string, InboxMessage[]>();
+    const pendingTagged = withTags.size > 0 ? store.pendingRepliesFor(withTags, { tags: true, commands: "any" }) : new Map<string, InboxMessage[]>();
+    const pendingUntagged = withoutTags.size > 0 ? store.pendingRepliesFor(withoutTags, { tags: false, commands: "any" }) : new Map<string, InboxMessage[]>();
     for (const [session, entry] of active) trackWaitsOf(session, entry, t, entry.tags ? pendingTagged : pendingUntagged);
   };
   /** Whether `session` has any item whose auto-send wait clock has started (`waitClockOf` has `autoSince !== null`). */
@@ -818,6 +824,12 @@ export function createInboxLiveSessions(options: {
     setHeld(entry, body[INBOX_HELD_POLL_FIELD] === true);
     setInboxOff(entry, body[INBOX_OFF_POLL_FIELD] === true);
     entry.tags = body[INBOX_TAGS_POLL_FIELD] === true;
+    // Sent on the first poll and when it changes, so a poll without it keeps the list (an older connection never has one).
+    const offered = parseInboxAgentCommands(body[INBOX_COMMANDS_POLL_FIELD]);
+    if (offered) {
+      entry.commands = offered;
+      entry.commandsMissed = 0;
+    } else if (entry.commands === undefined) entry.commandsMissed = (entry.commandsMissed ?? 0) + 1;
     // Sent on every poll, so the latest stands: a poll without it (an older connection, or no longer in Rex) says none.
     setPlace(entry, parseInboxPlace(body[INBOX_PLACE_POLL_FIELD]));
     // Sent on every poll while a prompt is up in its terminal, so the latest stands: a poll without it says none.
@@ -912,6 +924,18 @@ export function createInboxLiveSessions(options: {
     entry.tookAt = now();
   };
 
+  const runCommandsOf = (session: string): ReadonlySet<string> =>
+    new Set((sessions.get(session)?.commands ?? []).flatMap((command) => (command.kind === "run" ? [command.name] : [])));
+  /**
+   * `session`'s commands: `unknown` until its connection sends a list (an Inbox restart asks
+   * again, INBOX_COMMANDS_WANTED_FIELD), `none` once two polls came with none, else the `run` names.
+   */
+  const commandsOf = (session: string): { state: "unknown" } | { state: "none" } | { state: "known"; run: ReadonlySet<string> } => {
+    const entry = sessions.get(session);
+    if (entry?.commands) return { state: "known", run: runCommandsOf(session) };
+    return (entry?.commandsMissed ?? 0) >= 2 ? { state: "none" } : { state: "unknown" };
+  };
+
   const inLiveWindow = (entry: SeenSession) =>
     entry.wakeOnly !== undefined
       ? entry.pinned === true || now() - entry.lastSeen <= INBOX_WAKE_ONLY_LIVE_MS || options.wakeOnlyHeld?.(entry.wakeOnly) === true
@@ -954,21 +978,25 @@ export function createInboxLiveSessions(options: {
    * first. `as` is the session an item waits for (the one its delivery is recorded for). A session another stands in
    * for (taken over while it still polls) is handed none of its own: they are that one's.
    */
-  const pendingOf = (session: string, options: { tags?: boolean } = {}, precomputed?: ReadonlyMap<string, InboxMessage[]>): { message: InboxMessage; as: string }[] => {
+  const pendingOf = (session: string, options: InboxPendingOptions = {}, precomputed?: ReadonlyMap<string, InboxMessage[]>): { message: InboxMessage; as: string }[] => {
+    const run = options.commands ?? runCommandsOf(session);
+    options = { ...options, commands: run };
+    // `precomputed` holds every command reply: only the ones this connection runs wait for it.
+    const runs = (message: InboxMessage) => !message.command || run === "any" || run.has(message.command.name);
     // A reply another session of this conversation took and never ran: never resent by the hand-over itself. It goes on
     // once the person acts: Try again removes that claim, or a newer reply of theirs waits in its thread (never the Inbox's own note).
     const heldBack = (list: readonly InboxMessage[], at: number, as: string): boolean => {
       const { id, thread_id } = list[at]!;
       return noTurn(as, id) && inboxModClaimState(store.dir, id, session) === null && !list.slice(at + 1).some((later) => later.thread_id === thread_id && isPersonAuthor(later.author) && !isInboxNote(later) && !noTurn(as, later.id));
     };
-    const ownList = continuations.heirOf(session) === null ? (precomputed ? (precomputed.get(session) ?? []) : store.pendingReplies(session, options)) : [];
+    const ownList = continuations.heirOf(session) === null ? (precomputed ? (precomputed.get(session) ?? []).filter(runs) : store.pendingReplies(session, options)) : [];
     const own = ownList.filter((_, at) => !heldBack(ownList, at, session)).map((message) => ({ message, as: session }));
     const inherited = continuations.inheritedBy(session);
     if (inherited.length === 0) return own;
     const seen = new Set(own.map((item) => item.message.id));
     const out = [...own];
     const inheritedMap = precomputed
-      ? new Map(inherited.flatMap((id) => { const list = precomputed.get(id); return list ? [[id, list] as const] : []; }))
+      ? new Map(inherited.flatMap((id) => { const list = precomputed.get(id); return list ? [[id, list.filter(runs)] as const] : []; }))
       : store.pendingRepliesFor(new Set(inherited), options);
     for (const [as, list] of inheritedMap) {
       // Taken over while it still polls: an item its own connection claimed before is going in there; never twice.
@@ -1234,6 +1262,7 @@ export function createInboxLiveSessions(options: {
         busy: entry.busy,
         idle_since: entry.busy === false && entry.idleSince !== null ? iso(entry.idleSince) : null,
         wrote_thread: lastWrote.has(session),
+        ...(entry.commands && entry.commands.length > 0 ? { commands: entry.commands } : {}),
         send_now: entry.sendNow,
         ...(entry.inboxOff === true ? { inbox_off: true as const } : {}),
         ...runtimeField(entry),
@@ -1970,6 +1999,8 @@ export function createInboxLiveSessions(options: {
     nameWakeOnly,
     pinCloud,
     liveFor,
+    commandsOf,
+    runCommandsOf,
     askerLive,
     pendingOf,
     actingFor,

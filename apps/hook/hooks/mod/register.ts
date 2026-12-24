@@ -177,6 +177,7 @@ import { answerRememberedPrompt } from './remembered-permission'
 import { answerRemovalPrompt, askInboxForLaunch, isEnvOn, launchOfFlagSettings, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
 import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
+import { claudeAgentCommands, runClaudeCommand } from './claude-commands'
 import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
 
 // Minimal local types: the engine's declarations are written by `/plugin-types`
@@ -863,6 +864,8 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       model: () => readModel($),
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
+      commands: async () => claudeAgentCommands(await $.command.list()),
+      runCommand: (command) => runClaudeCommand({ command: { run: (input) => $.command.run(input) }, session: { compact: (input) => $.session.compact(input) } }, command),
       contextSince: () => contextSince,
       planLimits: () => readPlanLimits($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),

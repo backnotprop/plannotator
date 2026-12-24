@@ -359,7 +359,7 @@ import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
-import { INBOX_CONTEXT_SINCE_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_MCP_CLIENT_HEADER, INBOX_RULES_CHANGED_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, INBOX_TOGETHER_MAX, INBOX_UNDELIVERABLE_POLL_FIELD, inboxMcpClientOfHeader, inboxStepsWakeLine } from "@plannotator/shared/inbox/connection";
+import { INBOX_COMMAND_OUTPUT_EVENT, INBOX_COMMAND_RESULT_WAIT_MS, INBOX_COMMAND_TEXT_MAX, INBOX_COMMANDS_WANTED_FIELD, INBOX_CONTEXT_SINCE_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_MCP_CLIENT_HEADER, INBOX_RULES_CHANGED_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, INBOX_TOGETHER_MAX, INBOX_UNDELIVERABLE_POLL_FIELD, inboxMcpClientOfHeader, inboxStepsWakeLine, parseInboxRunCommand } from "@plannotator/shared/inbox/connection";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
@@ -1337,6 +1337,8 @@ const ERROR_STATUS: Record<string, number> = {
   trust_warning_changed: 409,
   // Send now: the session's connection does not poll now, or cannot deliver into a running turn.
   send_now_unavailable: 409,
+  command_unavailable: 409,
+  command_between_turns: 409,
   // Tags: a live session whose Plannotator is too old to word a tag truthfully.
   tag_needs_update: 409,
   // Tags: the session is known, but as another agent than the tag says.
@@ -6117,6 +6119,36 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // survives an Inbox restart.
   const threadPageUrl = (threadId: string) => inboxThreadLink(agentBaseUrl(), threadId);
   /** The session a person's message without `to` goes to: the author of the message it answers. */
+  const commandAuthor = (host: string, session: string) => ({ kind: "agent" as const, host, session, name: hostAgentName(host, "Agent") });
+  /**
+   * Answers a `command` reply its session can no longer run (its connection's list dropped the name), and one whose
+   * result never came: the person sees why in the thread, and the reply stops waiting.
+   */
+  const settleCommands = () => {
+    const unsettled = (reply: InboxMessage, error: unknown) =>
+      process.stderr.write(`Inbox: /${reply.command!.name} (${reply.id}) was not settled: ${error instanceof Error ? error.message : String(error)}\n`);
+    for (const reply of store.commandsAwaitingResult(INBOX_COMMAND_RESULT_WAIT_MS)) {
+      try {
+        store.writeCommandResult(reply.id, commandAuthor(reply.delivery!.host, reply.delivery!.session), { ok: false, text: `No result came back from /${reply.command!.name}.` });
+      } catch (error) {
+        unsettled(reply, error);
+      }
+    }
+    for (const reply of store.undeliveredCommands()) {
+      const session = reply.to?.session ?? recipientOf(reply);
+      if (!session) continue;
+      const known = live.commandsOf(session);
+      if (known.state === "unknown" || (known.state === "known" && known.run.has(reply.command!.name))) continue;
+      const asker = reply.reply_to ? store.message(reply.reply_to)?.author : undefined;
+      const host = reply.to?.host ?? (asker?.kind === "agent" ? asker.host : null) ?? "agent";
+      try {
+        store.recordDelivery(reply.id, { host, session });
+        store.writeCommandResult(reply.id, commandAuthor(host, session), { ok: false, text: `This session can't run /${reply.command!.name} anymore.` });
+      } catch (error) {
+        unsettled(reply, error);
+      }
+    }
+  };
   const recipientOf = (reply: InboxMessage): string | null => {
     const parent = reply.reply_to ? store.message(reply.reply_to) : null;
     return parent?.author.kind === "agent" ? parent.author.session : null;
@@ -6367,7 +6399,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(reply.started_by_person && reply.thread_id === reply.id ? { new_thread: true } : {}),
       ...(continues && !redirected ? { continues_thread: true } : {}),
       // Send now: the connection delivers it at once, into the running turn when one runs.
-      ...(reply.deliver_now_at && sendNow ? { now: true } : {}),
+      ...(reply.deliver_now_at && sendNow && !reply.command ? { now: true } : {}),
+      ...(reply.command ? { command: reply.command } : {}),
       // A launched thread's root, to the session its launch started: the wake says the person reads the Inbox
       // (approval "inbox-launched-agent-note"). Only the root, so only that session's first wake.
       ...(launchedWake ? { launched: launchedWake } : {}),
@@ -6466,6 +6499,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       };
       // Ask AI: said on every answer until the client connects, so an answer that no one read loses nothing.
       const askWaits = () => (ask.waits(session) ? { [INBOX_ASK_WAITS_FIELD]: true } : {});
+      // Its commands for the `/` list, asked for until this Inbox holds a list of them.
+      const commandsAsked = () => (live.commandsOf(session).state === "known" ? {} : { [INBOX_COMMANDS_WANTED_FIELD]: true });
       // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told the
       // version a /reload-plugins loads while the session is outdated (fix `restart`). An agent that reloads only
       // when written to is told with its items held back, so the reload runs before the turn they start.
@@ -6497,7 +6532,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (requested === 0 && reload.holdMs === null) store.handover.asked(items.map((item) => item.message), session);
       if (handed.length > 0 || reload.first || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered) {
         answered();
-        return json({ commands: handed, ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
+        return json({ commands: handed, ...askWaits(), ...reload.answer, ...commandsAsked(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -6519,7 +6554,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const list = commands();
           // A connection that went away reads nothing: a hold starts only on an answer that arrives.
           const reload = req.signal.aborted ? { answer: {}, holdMs: null } : reloadFor(list);
-          resolve(json({ commands: reload.holdMs === null ? list : [], ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
+          resolve(json({ commands: reload.holdMs === null ? list : [], ...askWaits(), ...reload.answer, ...commandsAsked(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
         };
         const timer = setTimeout(finish, Math.min(waitMs, reload.holdMs ?? waitMs));
         const unsubscribe = store.subscribe((line) => {
@@ -6594,6 +6629,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (body.type === "send_now_failed" && typeof body.id === "string") {
       live.steerDone(session);
       store.clearDeliverNow(body.id, acting);
+      return json({ ok: true });
+    }
+    if (body.type === INBOX_COMMAND_OUTPUT_EVENT && typeof body.id === "string") {
+      const reply = store.message(body.id);
+      if (!reply?.command) throw new InboxError("message_not_found", `No command reply ${body.id}.`);
+      // Output can arrive before the connection's `delivered` event.
+      store.recordDelivery(reply.id, { host, session: acting });
+      const text = typeof body.text === "string" ? body.text.slice(0, INBOX_COMMAND_TEXT_MAX) : "";
+      store.writeCommandResult(reply.id, commandAuthor(host, acting), { ok: body.ok !== false, text });
       return json({ ok: true });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {
@@ -7191,6 +7235,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       for (const { session, tags } of live.steerableSessions()) if (live.hasAutoWait(session)) autoSendFor(session, tags);
       for (const session of antigravityStartedWake.tick()) if (live.hasAutoWait(session)) autoSendFor(session, true);
     });
+  const commandSweep = () => syncSection("timer:command-settle", settleCommands);
   // A person's item written while its session is already busy starts its clock at once, not at the next sweep.
   let waitsQueued = false;
   const unsubscribeWaits = store.subscribe((line) => {
@@ -7201,7 +7246,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       live.trackWaits();
     });
   });
-  const autoSendWatch = setInterval(autoSendSweep, options.autoSendSweepMs ?? INBOX_AUTO_SEND_SWEEP_MS);
+  const autoSendWatch = setInterval(() => {
+    autoSendSweep();
+    commandSweep();
+  }, options.autoSendSweepMs ?? INBOX_AUTO_SEND_SWEEP_MS);
   (autoSendWatch as { unref?: () => void }).unref?.();
   // The sidebar's "Reload Claude Code N" is pushed as it changes (a session restarts, goes away, or an update lands).
   // Each tick also asks for the stale Claude Code verdicts, so a served one is never much older than this interval.
@@ -12883,6 +12931,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // (its uploads are gone by then); the rest checks the message first.
             // A reply to an earlier run of a routine says that run ended (inbox-scheduled.ts); a replay answers as before.
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
+            // A `run` command from the `/` list: refused before any file is copied; a replay answers what it wrote.
+            const command = body.command === undefined || body.command === null ? null : parseInboxRunCommand(body.command);
+            if (body.command !== undefined && body.command !== null && !command) throw new InboxError("validation_error", "command: { name, args }.", { field: "command" });
+            if (command && !(tagKey && store.replyByKey(messageId, tagKey))) {
+              if (Array.isArray(body.uploads) && body.uploads.length > 0) throw new InboxError("validation_error", "A command sends only its words.", { field: "uploads" });
+              const parent = store.message(messageId);
+              const target = to?.session ?? (parent?.author.kind === "agent" ? parent.author.session : parent?.to?.session) ?? null;
+              const known = target ? live.commandsOf(target) : null;
+              // A subagent runs none: its session's connection does, between turns.
+              if (body.subagent !== undefined || !known || known.state !== "known" || !known.run.has(command.name)) {
+                throw new InboxError("command_unavailable", `This session can't run /${command.name}. Send it as words, or pick another session.`);
+              }
+            }
             // With the pictures pasted into the answers it sends, whichever window sent it (answer-files.ts).
             const { attachments, uploads } = await replyAttachments(store, messageId, body, new Date().toISOString());
             const annotationFiles = await commentedFiles(store, body.annotation_ids);
@@ -12900,6 +12961,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 goal = coordinatorGoalReply(coordinators, store.message(messageId)?.thread_id, body.goal, body.words);
               }
               result = store.sendReply(answersId, {
+                ...(command ? { command } : {}),
                 ...(oneOf ? { for_subagent: { id: oneOf.id, name: oneOf.name } } : {}),
                 ...(attachments.length > 0 ? { attachments } : {}),
                 ...(to === undefined ? {} : { to }),

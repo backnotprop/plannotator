@@ -135,6 +135,16 @@ import {
   type InboxReplyCommand,
   type InboxToolInfo,
 } from './inbox-contract'
+import {
+  INBOX_COMMAND_OUTPUT_EVENT,
+  INBOX_COMMAND_TEXT_MAX,
+  INBOX_COMMANDS_POLL_FIELD,
+  inboxAgentCommandsKey,
+  parseInboxCommandsWanted,
+  parseInboxRunCommand,
+  type InboxAgentCommand,
+} from './inbox-contract'
+import { CommandHeld } from './claude-commands'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
@@ -1572,6 +1582,10 @@ export interface InboxLinkOptions {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  /** The commands this session offers in the Inbox's `/` list (INBOX_COMMANDS_POLL_FIELD). On a rejection the poll leaves the field out. */
+  commands?: () => Promise<InboxAgentCommand[]>
+  /** Runs a `run` command and resolves its text. Rejects with `CommandHeld` when the engine refused it before it ran. */
+  runCommand?: (command: { name: string; args: string }) => Promise<string>
   /** When the conversation's context last started fresh (INBOX_CONTEXT_SINCE_POLL_FIELD). */
   contextSince?: () => string | null
   /** How full the session's plan is. Empty: not on one, or no answer yet. */
@@ -1686,6 +1700,11 @@ export class InboxLink {
   private pending = new Map<string, InboxReplyCommand>()
   /** Replies settled here (delivered, dropped, claimed elsewhere, reported). */
   private settled = new Set<string>()
+  /** The command list the Inbox last took (its key), and whether its last answer asked for it again. */
+  private commandsSent: string | null = null
+  private commandsWanted = false
+  /** `run` results the Inbox has not taken yet, posted again each tick. */
+  private outputs = new Map<string, { ok: boolean; text: string }>()
   /** Delivered here (or by a claimant that quit), not yet acknowledged to the Inbox. */
   private unacked = new Set<string>()
   /** For a reply not acknowledged yet: how many messages went in as its turn. */
@@ -2154,6 +2173,7 @@ export class InboxLink {
       for (const id of [...this.elsewhere.keys()]) await this.watchElsewhere(id, now)
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
+    for (const id of [...this.outputs.keys()]) await this.sendOutput(id)
     await this.watchHandover(busy, now)
     await this.watchTaken(busy, now)
     if (!this.leader) return
@@ -2189,10 +2209,12 @@ export class InboxLink {
     // Send now (the person pressed it in the Inbox): the waiting replies go in without waiting for two
     // idle ticks, oldest first (an urgent reply never overtakes an older one), but only when there is a
     // turn they may go into or the session is idle: never into this session's own Ask question.
+    // A `run` command waiting first runs only between turns, so what waits behind it does too.
+    const steerable = !this.pending.values().next().value?.command && this.steerableTurn() !== null
     const urgent =
       this.idleTicks < 2 &&
       [...this.pending.values()].some((command) => command.now === true && !this.noSteer.has(command.id)) &&
-      (this.steerableTurn() !== null || !this.options.isBusy())
+      (steerable || !this.options.isBusy())
     if (!urgent && (this.idleTicks < 2 || this.options.isBusy())) return
     // A wake taken and not started yet goes first, as an unsettled hand-over does: the next one waits for its turn,
     // or until it is said not started (`watchTaken`). Send now into a running turn still goes.
@@ -2645,6 +2667,9 @@ export class InboxLink {
     const planLimits = this.options.planLimits ? await this.options.planLimits().catch(() => []) : []
     const place = this.options.place ? await this.options.place().catch(() => null) : null
     const orcaChat = this.options.orcaChat ? await this.options.orcaChat().catch(() => null) : null
+    const offered = this.options.commands ? await this.options.commands().catch(() => null) : null
+    const offeredKey = offered ? inboxAgentCommandsKey(offered) : null
+    const sendCommands = offered !== null && (offeredKey !== this.commandsSent || this.commandsWanted)
     if (this.startedAt && !this.firstStartedAt && this.options.firstStart) {
       const started = this.startedAt
       this.firstStartedAt = await this.options.firstStart(started).catch(() => started)
@@ -2659,6 +2684,7 @@ export class InboxLink {
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
       // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
       ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
+      ...(sendCommands ? { [INBOX_COMMANDS_POLL_FIELD]: offered } : {}),
       // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
       [INBOX_RULES_CHANGED_POLL_FIELD]: true,
       ...(project ? { project_path: project } : {}),
@@ -2699,6 +2725,8 @@ export class InboxLink {
     })
     this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
+    if (sendCommands) this.commandsSent = offeredKey
+    this.commandsWanted = parseInboxCommandsWanted(response.text)
     this.messagesWanted = parseInboxMessagesWanted(response.text)
     const told = parseInboxSubagentsWanted(response.text)
     this.subagents.wanted(parseInboxSubagentsWanted(response.text, INBOX_SUBAGENTS_SEEN_FIELD) ?? told, told !== null)
@@ -2879,6 +2907,14 @@ export class InboxLink {
     this.submitting = command.id
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+    if (command.command) {
+      if (this.options.isBusy()) {
+        this.submitting = null
+        await this.release(command.id)
+        return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
+      }
+      return await this.runCommandReply(command, dir)
+    }
     // Its claim seen on disk: one gone later was removed by the Inbox (Try again), so a taken wake is not waited for.
     const claimed = this.options.turnStarts ? await this.host.exists(dir) : false
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
@@ -3024,7 +3060,7 @@ export class InboxLink {
 
   /** A reply for one subagent, handed to it and not to the session; one it could not be handed to goes to the session. */
   private goesDirect(command: InboxReplyCommand): boolean {
-    return !!command.subagent && !!this.host.tellSubagent && !this.noDirect.has(command.id)
+    return !!command.subagent && !command.command && !!this.host.tellSubagent && !this.noDirect.has(command.id)
   }
 
   private async tellSubagent(id: string, text: string): Promise<void> {
@@ -3117,7 +3153,8 @@ export class InboxLink {
     let handed = false
     try {
       const fresh = await this.pendingNow(0)
-      const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id))
+      // A command runs only between turns (`deliverNext`), never as the doorbell's prompt.
+      const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id) && !candidate.command)
       if (!command || this.disposed || !(await this.holdLease(await this.host.now()))) return null
       const dir = this.claimDir(command.id)
       const claim = await this.script(inboxClaimArgv(dir, this.options.instanceId)).catch(() => null)
@@ -3173,6 +3210,50 @@ export class InboxLink {
     if (last !== undefined && now - last < NOT_DELIVERING_LOG_EVERY_MS) return
     this.notDeliveringLogged.set(reason, now)
     this.host.debug(`inbox: not delivering ${id}: ${reason} (${why})`)
+  }
+
+  /**
+   * A `run` command the person picked (`InboxReplyCommand.command`). Marked delivered before it runs. It then runs at most
+   * once, even when this process ends mid-run. Its text goes to the Inbox as INBOX_COMMAND_OUTPUT_EVENT.
+   */
+  private async runCommandReply(command: InboxReplyCommand, dir: string): Promise<void> {
+    const run = parseInboxRunCommand(command.command)
+    const since = await this.host.now()
+    await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
+    let output: { ok: boolean; text: string }
+    try {
+      if (!run || !this.options.runCommand) throw new Error('This session cannot run commands from the Inbox.')
+      this.host.debug(`inbox: running /${run.name} for ${command.id}`)
+      output = { ok: true, text: await this.options.runCommand(run) }
+    } catch (error) {
+      if (error instanceof CommandHeld) {
+        // Nothing ran: it waits as a reply Claude Code refused does.
+        const now = await this.host.now()
+        const compaction = this.compacting(now) || (this.compactEndedAt !== null && this.compactEndedAt >= since - COMPACT_DROP_WINDOW_MS)
+        this.hold = holdAfterDrop(error.message, { compaction, stopped: this.personStopped }, this.hold, now)
+        this.submitting = null
+        this.host.debug(`inbox: ${command.id} was not run (${error.message}); it waits for ${this.hold.kind === 'retry' ? 'a retry' : "the person's next input"}`)
+        await this.host.run(['rm', '-f', `${dir}/delivered`], { timeoutMs: 5_000 }).catch(() => null)
+        await this.release(command.id)
+        return
+      }
+      output = { ok: false, text: error instanceof Error ? error.message : String(error) }
+    }
+    if (this.hold?.kind === 'retry') this.hold = null
+    this.submitting = null
+    this.settle(command.id)
+    this.unacked.add(command.id)
+    await this.acknowledge(command.id)
+    this.outputs.set(command.id, { ok: output.ok, text: output.text.slice(0, INBOX_COMMAND_TEXT_MAX) })
+    await this.sendOutput(command.id)
+  }
+
+  private async sendOutput(id: string): Promise<void> {
+    const output = this.outputs.get(id)
+    if (!output) return
+    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_COMMAND_OUTPUT_EVENT, id, ...output })
+    if (!response) return
+    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.outputs.delete(id)
   }
 
   /** Give back a claim nothing was submitted under; it stays pending here, for a later claim. */
