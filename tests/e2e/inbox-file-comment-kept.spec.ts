@@ -77,17 +77,20 @@ async function drawn(page: Page, name: Name): Promise<void> {
   await expect(shown).toBeVisible({ timeout: 30_000 });
 }
 
-/** Open the comment box on something in the file, and write in it without sending. */
-async function write(page: Page, name: Name, words: string): Promise<void> {
+/** Open the comment box on something in the file. `on`: in the page. */
+async function openBox(page: Page, name: Name, on = '#pay'): Promise<void> {
   if (name === 'SCOPE.md') {
     await pane(page).getByText('Payment retries stop').dblclick({ position: { x: 20, y: 10 } });
     await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
   } else if (name === 'checkout.html') {
     const pen = pane(page).locator('[data-html-annotate-toggle]');
     if ((await pen.getAttribute('aria-pressed')) !== 'true') await pen.click();
-    await pane(page).frameLocator('iframe').first().locator('#pay').click();
+    await pane(page).frameLocator('iframe').first().locator(on).click();
   } else if (name === 'worker.ts') await pane(page).locator('[data-column-number="2"]').first().click();
   else if (name === 'flow.mmd') await pane(page).locator('svg').getByText('Retry later').first().click({ force: true });
+}
+async function write(page: Page, name: Name, words: string, on?: string): Promise<void> {
+  await openBox(page, name, on);
   await box(page, name).fill(words);
 }
 
@@ -134,12 +137,25 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await page.waitForTimeout(1_000);
       await empty();
 
-      await write(page, name, 'Not this one');
+      // On something the comment above is not on: a page draws its pin over it.
+      await write(page, name, 'Not this one', 'h1');
       await box(page, name).fill('');
       await page.reload();
       await drawn(page, name);
       await page.waitForTimeout(1_000);
       await empty();
+
+      // Closed with Escape, the words wait under that same thing.
+      if (name !== 'shot.png' && name !== 'flow.mmd') {
+        await write(page, name, 'Set aside', 'h1');
+        await box(page, name).press('Escape');
+        await empty();
+        await page.reload();
+        await drawn(page, name);
+        if (name === 'SCOPE.md') await page.locator('[data-comment-draft-badge]').click();
+        else await openBox(page, name, 'h1');
+        await expect(box(page, name)).toHaveValue('Set aside');
+      }
       await page.context().close();
     });
   }

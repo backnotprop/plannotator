@@ -36,6 +36,13 @@ function isDraft(one: unknown): one is FileCommentDraft {
   return typeof text === 'string' && (kind === 'row' || (kind === 'edit' && typeof id === 'string'));
 }
 
+/** Read once: whoever asks again gets the same objects, by which the pane knows a draft its row took. */
+function waitingFor(key: string): FileCommentDraft[] {
+  const kept = drafts.get(key) ?? stored(key);
+  if (kept.length > 0) drafts.set(key, kept);
+  return kept;
+}
+
 function stored(key: string): FileCommentDraft[] {
   try {
     const kept: unknown = JSON.parse(window.sessionStorage.getItem(STORED + key) ?? '[]');
@@ -59,12 +66,12 @@ export const fileDraftKey = (attachmentId: string, version: string) => `${attach
 
 /** What waits for this file now (nothing removed). */
 export function peekFileDrafts(key: string): readonly FileCommentDraft[] {
-  return drafts.get(key) ?? stored(key);
+  return waitingFor(key);
 }
 
 /** Take what waits for this file: it is the open file's again until it closes. */
 export function takeFileDrafts(key: string): FileCommentDraft[] {
-  const kept = drafts.get(key) ?? stored(key);
+  const kept = waitingFor(key);
   drafts.delete(key);
   store(key, []);
   return kept;
@@ -134,11 +141,6 @@ export function readRowWords(key: string): (RowDraft & { files: readonly InboxUp
   } catch {
     return null;
   }
-}
-
-/** For tests: a reload (this window's memory starts clean; sessionStorage stays). */
-export function forgetFileDraftsInMemory(): void {
-  drafts.clear();
 }
 
 /** For tests: forget every kept draft. */

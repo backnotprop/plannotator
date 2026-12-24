@@ -30,7 +30,7 @@ import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/u
 import { InboxApiError, InboxHeldError } from '../api';
 import { unsavedFoot } from '../pictureComments';
 import { editUnsaved, keepNotSaved, removeUnsaved, useNotSavedLine, type ShownComment } from '../unsavedComments';
-import { attachmentDrawReady } from '../threadDrawReady';
+import { boxDraftScope } from '../boxDraftsReload'; import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
@@ -2374,7 +2374,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onContentWidth={phoneHtml ? onContentWidth : undefined}
               onPageScrollUp={phoneHtml ? sizeIcon.wake : undefined}
               onPageTap={phoneHtml ? onPageTap : undefined}
-              rawHtml={view.html} parkFrame={parkPage} {...pagePorts}
+              rawHtml={view.html} draftScope={boxDraftScope(view)} parkFrame={parkPage} {...pagePorts}
               // Its own document, served under its own policy: web pictures load in the page, never in the window.
               frameUrl={pageFrameTooLarge(source.pageFrameUrl, () => setTooLarge(true))}
               title={attachment.name}
@@ -2645,7 +2645,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 ref={viewerRef}
                 blocks={blocks}
                 markdown={view.text}
-                imageBaseDir={imageBaseDir}
+                imageBaseDir={imageBaseDir} draftScope={boxDraftScope(view)}
                 resolveLocalLink={kind === 'markdown' ? resolveFileLink : undefined}
                 onOpenDiagramFile={props.onOpenDiagramFile} renderExpandedDiagramFile={diagramFileReader(diagramThreadId, attachment.message_id)}
                 expandedDiagramEdition={props.latestDiagram && <ExpandedDiagramEdition attachment={props.latestDiagram}
