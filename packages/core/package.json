@@ -59,6 +59,7 @@
     "./markdown-structure": "./markdown-structure.ts",
     "./html-anchor": "./html-anchor.ts",
     "./inbox-question-alone": "./inbox-question-alone.ts",
+    "./inbox-slash": "./inbox-slash.ts",
     "./inbox-types": "./inbox-types.ts",
     "./inbox-list": "./inbox-list.ts",
     "./inbox-agent-relay-client": "./inbox-agent-relay-client.ts",

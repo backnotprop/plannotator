@@ -92,6 +92,7 @@ import {
   type InboxGuideRef,
   type InboxLine,
   type InboxMessage,
+  type InboxSlashOutcome,
   type InboxCombineLeft,
   type InboxMessageWire,
   type InboxPicker,
@@ -495,6 +496,8 @@ export interface InboxReplyInput {
   viewing?: unknown;
   /** Where the person wrote it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
+  pressed?: boolean;
   /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
   sketch?: InboxReplySketch;
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
@@ -4276,8 +4279,8 @@ export class InboxStore {
   private wire(message: InboxStoredMessage): InboxMessageWire {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
-    // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
-    const { own_words: _ownWords, ...wired } = withoutInboxStoreOnlyFields(message);
+    // The person's own words and their press are the window's (`windowThread` adds them back): an agent reads the body.
+    const { own_words: _ownWords, pressed: _pressed, ...wired } = withoutInboxStoreOnlyFields(message);
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -4635,6 +4638,8 @@ export class InboxStore {
           ...(isPersonAuthor(message.author) ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(isPersonAuthor(message.author) && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
+          // As the window's stream carries it (the stored message), so a read and the stream say the same.
+          ...(this.messages.get(message.id)?.pressed ? { pressed: true as const } : {}),
           // When the 👍 reached the agent: its note delivered as a turn, or an agent read it.
           ...(message.ack ? { ack: { ...message.ack, delivered_at: this.ackDeliveredAt(message.ack), ...this.ackNoteWire(message.ack) } } : {}),
         };
@@ -9368,6 +9373,7 @@ export class InboxStore {
       ...(planReply ? { plan_result: { ...planReply.result, at } } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed ? { pressed: true as const } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
@@ -11860,9 +11866,10 @@ export class InboxStore {
    * tagged session), and, for the owner, the thread counts as read by the
    * agent up to it, or up to an earlier reply it has not had (the Sent band's "Delivered to <agent>, <time>"). A tagged
    * session's delivery marks nothing for the owner, and `markThrough` bounds
-   * the owner's mark (a read's delivery, `recordOwnRead`). Idempotent per session.
+   * the owner's mark (a read's delivery, `recordOwnRead`). Idempotent per session; `slash`, known only after the turn,
+   * is added once to the delivery already recorded.
    */
-  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number; together?: number }): InboxMessage {
+  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number; together?: number; slash?: InboxSlashOutcome }): InboxMessage {
     const noticeOf = inboxStopNoticeReply(deliveryId);
     const replyId = noticeOf ?? deliveryId;
     const reply = this.messages.get(replyId);
@@ -11874,12 +11881,18 @@ export class InboxStore {
     }
     if (!this.isOwner(reply, by.session)) {
       const tag = tagOf(reply, by.session)!;
-      if (tag.delivery) return reply;
+      const slash = by.slash ? { slash: by.slash } : {};
+      if (tag.delivery) {
+        if (!by.slash || tag.delivery.slash) return reply;
+        const told: InboxMessage = { ...reply, tags: reply.tags!.map((t) => (t.session === by.session ? { ...t, delivery: { ...tag.delivery!, ...slash } } : t)) };
+        this.appendMessage(told, this.stamp());
+        return told;
+      }
       const at = this.stamp();
       const delivered: InboxMessage = {
         ...reply,
         tags: reply.tags!.map((t) =>
-          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn) } } : t,
+          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn), ...slash } } : t,
         ),
       };
       this.appendMessage(delivered, at);
@@ -11887,10 +11900,15 @@ export class InboxStore {
       this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
       return delivered;
     }
-    if (reply.delivery) return reply;
+    if (reply.delivery) {
+      if (!by.slash || reply.delivery.slash) return reply;
+      const told: InboxMessage = { ...reply, delivery: { ...reply.delivery, slash: by.slash } };
+      this.appendMessage(told, this.stamp());
+      return told;
+    }
     const at = this.stamp();
     const { t3_wait: _t3Wait, ...kept } = this.withSwitch(withoutFailedResume(reply), at);
-    const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn), ...(by.together && by.together > 1 ? { together: by.together } : {}) } };
+    const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn), ...(by.together && by.together > 1 ? { together: by.together } : {}), ...(by.slash ? { slash: by.slash } : {}) } };
     this.appendMessage(delivered, at);
     if (delivered.handoff && !reply.handoff) this.moveUnreadTo(delivered, delivered.handoff.from?.session ?? null);
     this.stepsDelivered(delivered, by.session);
@@ -12478,6 +12496,8 @@ export class InboxStore {
       idempotency_key: unknown;
       /** Where the person wrote it (`InboxMessage.sent_from`); absent from this computer. */
       sent_from?: InboxSentFrom | null;
+      /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
+      pressed?: boolean;
     },
   ): { message: InboxMessage; replayed: boolean } {
     const key = typeof input.idempotency_key === "string" ? input.idempotency_key.trim() : "";
@@ -12507,6 +12527,7 @@ export class InboxStore {
       idempotency_key: key,
       to: { host: input.to.host, session: input.to.session },
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed ? { pressed: true as const } : {}),
     };
     this.appendMessage(message, at);
     this.endSnooze(threadId);
@@ -12634,6 +12655,8 @@ export class InboxStore {
     review_batch?: InboxReviewBatch;
     /** Where the person wrote it (`InboxMessage.sent_from`); absent from this computer. */
     sent_from?: InboxSentFrom | null;
+    /** The person's own press (`InboxMessage.pressed`), as the server told it from the request; never from a body. */
+    pressed?: boolean;
     /** A coordinator started it (server inbox-coordinator-run.ts): never from a request's body. */
     coordinator_note?: InboxMessage["coordinator_note"];
     /** The Inbox assistant placed it (server inbox-assistant-router.ts): never from a request's body. */
@@ -12689,6 +12712,7 @@ export class InboxStore {
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed ? { pressed: true as const } : {}),
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
       ...(threadName ? { thread_name: threadName, named_by: { kind: auto ? ("auto" as const) : ("person" as const), at } } : {}),
@@ -12798,12 +12822,13 @@ export class InboxStore {
    * session goes with it, so none stays owed there with no line saying so. A move is a new delivery for the session it
    * reaches: an old claim on it does not stand. `claimAbandoned` (the server's stuck reading): an earlier one its
    * session claimed and may still deliver (a claim it did not abandon) stays, so it never arrives twice. So does one the
-   * Inbox's own wake sent or may have sent (`mayHaveGone`).
+   * Inbox's own wake sent or may have sent (`mayHaveGone`). `pressed: false`: not the person's own press, so what moves
+   * loses that mark (`InboxMessage.pressed`).
    */
   readdressMessage(
     messageId: string,
     to: InboxAddressee | null,
-    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; sessionName?: string | null; claimAbandoned?: (session: string, id: string) => boolean } = {},
+    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; sessionName?: string | null; claimAbandoned?: (session: string, id: string) => boolean; pressed?: boolean } = {},
   ): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -12840,10 +12865,11 @@ export class InboxStore {
       }
       // It is that session's own now, not also a tag of it. A Resume of the ended session not taken yet goes: the
       // resume, starting or failed, never delivers it there.
-      const { tags: allTags, launch, ...rest } = m;
+      const { tags: allTags, launch, pressed, ...rest } = m;
       const tags = (allTags ?? []).filter((t) => t.session !== to.session);
       return {
         ...rest,
+        ...(pressed && options.pressed !== false ? { pressed } : {}),
         ...(launch && !inboxSavedResume(launch) ? { launch } : {}),
         ...(tags.length > 0 ? { tags } : {}),
         to: { host: to.host, session: to.session },
@@ -12883,6 +12909,7 @@ export class InboxStore {
    * Try again on a launched session's turn that ended in an error: the person's message that session took goes to
    * it once more, as a new delivery (no `delivery`, no old mark or claim on it, the Claude Code mod's included), and
    * waits for it as it did before it went in. Only a message of the person's that `session` itself took.
+   * No longer the person's own press: a slash command that already ran never runs again by itself.
    */
   sendAgain(messageId: string, session: string, limitWaitId?: string): InboxMessage {
     const message = this.messages.get(messageId);
@@ -12899,7 +12926,7 @@ export class InboxStore {
       }
     }
     const at = this.stamp();
-    const { delivery: _delivered, ...rest } = message;
+    const { delivery: _delivered, pressed: _pressed, ...rest } = message;
     const again: InboxMessage = { ...rest, sent_again_to: session, deliver_now_at: null, deliver_now_by: null, wait_started_at: null };
     this.appendMessage(again, at);
     return again;

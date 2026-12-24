@@ -368,6 +368,12 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
     },
     // From the Inbox tick's timer only (auto-reload.ts): never from a hook a turn waits on, never --force.
     runReload: () => $.command.run({ command: AUTO_RELOAD_COMMAND, args: AUTO_RELOAD_ARGS }),
+    listCommands: async () => {
+      const listed = await $.command.list()
+      return (Array.isArray(listed) ? listed : []).filter((c: { name?: unknown; source?: unknown }) => typeof c?.name === 'string' && typeof c?.source === 'string')
+    },
+    // The person's slash command from the Inbox, at the end of the turn that announced it (inbox.ts runCommand).
+    runCommand: (command, args) => $.command.run({ command, args }),
     suggest: async (text) => {
       await $.prompt.suggest({ text })
     },

@@ -870,6 +870,50 @@
         "state": "delivered",
         "text": "Delivered to Codex, T(2026-11-23T10:04:00.000Z)"
       }
+    },
+    {
+      "name": "Claude Code",
+      "tag": {
+        "host": "claude-code",
+        "session": "ses_cc",
+        "wakes": true,
+        "delivery": {
+          "host": "claude-code",
+          "state": "delivered",
+          "at": "2026-11-23T10:05:00.000Z",
+          "session": "ses_cc",
+          "slash": {
+            "name": "grill-me",
+            "ran": true
+          }
+        }
+      },
+      "line": {
+        "state": "delivered",
+        "text": "Delivered to Claude Code, T(2026-11-23T10:05:00.000Z) · Started /grill-me"
+      }
+    },
+    {
+      "name": "Claude Code",
+      "tag": {
+        "host": "claude-code",
+        "session": "ses_cc",
+        "wakes": true,
+        "delivery": {
+          "host": "claude-code",
+          "state": "delivered",
+          "at": "2026-11-23T10:05:00.000Z",
+          "session": "ses_cc",
+          "slash": {
+            "name": "grill-me",
+            "ran": false
+          }
+        }
+      },
+      "line": {
+        "state": "delivered",
+        "text": "Delivered to Claude Code, T(2026-11-23T10:05:00.000Z) · /grill-me did not run"
+      }
     }
   ],
   "acks": [

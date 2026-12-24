@@ -3462,7 +3462,7 @@ function Inbox() {
       if (retry) clearTimeout(retry);
     };
   }, [whatsNewVersion, whatsNewRetry]);
-  const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
+  const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleSlashCommands, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useRoutinesRow(settings, settingsReadFailed);
   const gridOn = useGridOn(settings, refreshList);
@@ -4836,7 +4836,7 @@ function Inbox() {
         onToggleBoard={(next) => void toggleBoard(next)}
         onToggleSteps={(next) => void toggleSteps(next)}
         onToggleScheduled={(next) => void toggleScheduled(next)}
-        onToggleFloatDrafts={(next) => void toggleFloatDrafts(next)}
+        onToggleFloatDrafts={(next) => void toggleFloatDrafts(next)} onToggleSlashCommands={(next) => void toggleSlashCommands(next)}
         onToggleMarkReadWarning={(next) => void toggleMarkReadWarning(next)}
         onToggleCodeReview={(next) => void toggleCodeReview(next)}
         onToggleFullInbox={(next) => void toggleFullInbox(next)}

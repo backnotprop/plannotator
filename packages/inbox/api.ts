@@ -398,7 +398,7 @@ export interface SettingsModel {
   /** The Checklist shown in the window (config.json `inboxSteps`, approval "inbox-thread-steps"): on unless the person turned it off; agents keep steps either way. Absent from an older Inbox (no steps then). */
   steps?: { on: boolean };
   /** Floating reply drafts (config.json `inboxFloatDrafts`, approval "inbox-reply-floaters"): off unless the person turned it on. Absent from an older Inbox (off then). */
-  float_drafts?: { on: boolean };
+  float_drafts?: { on: boolean }; /** Whether a `/name` the person sends runs in the Claude Code session (config.json `inboxCommands`). */ slash_commands?: { on: boolean };
   /** The warning before a Mark read that sets questions aside (config.json `inboxMarkReadWarning`): on unless the person turned it off. Absent from an older Inbox (no warning then). */
   mark_read_warning?: { on: boolean };
   /** Code review (config.json `inboxCodeReview`, approval "inbox-code-review-direction"): off unless the person turned it on. Absent from an older Inbox (off then). */

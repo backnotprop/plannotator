@@ -144,6 +144,9 @@ function handoffLayers(stack: InboxPullStack): InboxPull[] {
  */
 export const PULL_HANDOFF_TALK = 'Bring up what you notice or want to ask without waiting for me.';
 
+/** What New review's walkthrough asks, after the person's words (the window's `walkthroughMessage`). */
+export const INBOX_WALKTHROUGH_ASK = "Please walk me through this, using /review-walkthrough. Don't change any code.";
+
 /** " on dana/web-app (a fork)" after a branch whose head is on a fork, so the agent knows where it lives; else nothing. */
 export function forkWords(pull: Pick<InboxPull, 'repo' | 'head_repo'>): string {
   const fork = pull.head_repo;

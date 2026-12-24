@@ -14,6 +14,7 @@ export const INBOX_CAPABILITY_SWITCHES = [
   { key: "system", name: "System", agent: "system" },
   { key: "float_drafts", name: "Float reply drafts", agent: "float_drafts" },
   { key: "canvas", name: "Canvas", agent: "canvas" },
+  { key: "slash_commands", name: "/commands from the Inbox", agent: "slash_commands" },
   // The settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`: the key's name is historical.
   { key: "swarm", name: "Swarm", agent: "swarm" },
 ] as const;
@@ -62,6 +63,7 @@ export const INBOX_CAPABILITY_SET_KEYS = [
   "decision_mode",
   "grid",
   "canvas",
+  "slash_commands",
   "swarm",
   "thread_pane",
 ] as const;

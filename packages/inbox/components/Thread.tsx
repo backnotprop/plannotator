@@ -119,7 +119,7 @@ import { GUIDE_REQUEST_WORDS, guideRequestTarget, guideTargetCanEnd } from '../g
 import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, unsentWords } from './DraftLabel';
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
-import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
+import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, withSlashOutcome, type DeliveryLine } from '../deliveryLine';
 import { askerMarks, OwnerLine, ReplyDelivery } from '../parts/ReplyDelivery';
 import { LostReply, useLostReplies } from '../parts/LostReply';
 import { shownFeed, useFloatingFoot } from '../coordinator/floatingFoot';
@@ -3451,7 +3451,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const earlierDelivered = (message: InboxMessageWire): string | null => {
     if (message === last || !isPersonAuthor(message.author) || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !isDelivered(message, root) || inboxTagsOnly(message, askedBy(message))) return null;
     const name = message.delivery ? toName(message, message.delivery) : message.to ? toName(message, message.to) : recipientName(askedBy(message));
-    return message.delivery?.at ? `Delivered to ${name}, ${whenTime(message.delivery.at)}` : `Delivered to ${name}`;
+    return withSlashOutcome(message.delivery?.at ? `Delivered to ${name}, ${whenTime(message.delivery.at)}` : `Delivered to ${name}`, message.delivery?.slash);
   };
   const lastTo = isPersonAuthor(last.author) && (!isInboxNote(last) || isInboxAssistantRelay(last)) && !inboxTagsOnly(last, askedBy(last)) ? (last.to ??(startedTo && last.reply_to && !isOtherAgent(askedBy(last), startedTo) ? startedTo : null)) : null; // only its tags get one (Add an agent)
   // The session the person's last reply goes to, when its connection wakes it: a message addressed to a
@@ -3503,7 +3503,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
   const tagLines = replyTagLines(last, lastTags, (tag) => authors.sessionName(tag.session), (tag) => tagName(tag, ownerHost, replySession), tagConnections, whenTime);
   const lineInputs = {
-    time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, noTurn, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
+    time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, noTurn, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together, slash: last.delivery?.slash,
     ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
   };
   const deliveredNow: DeliveryLine | null =

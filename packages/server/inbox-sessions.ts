@@ -541,6 +541,8 @@ export function createInboxLiveSessions(options: {
   firstSeen?: InboxFirstSeen;
   /** The person's New message was just written (not a replay): inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
+  /** Whether the person sends it by a press now (`InboxMessage.pressed`). */
+  pressedNow?: (req: Request, body: Record<string, unknown>) => boolean;
 }) {
   const { store, serverSession } = options;
   const now = options.now ?? Date.now;
@@ -1852,6 +1854,7 @@ export function createInboxLiveSessions(options: {
       idempotency_key: body.idempotency_key,
       to: target ? { host: target.host, session: target.session } : null,
       sent_from: sentFrom(body),
+      pressed: options.pressedNow?.(req, body),
     });
     const given = give ? store.cardGiven(give, result.message) : null;
     if (!result.replayed) options.onSent?.(req, body, result.message);

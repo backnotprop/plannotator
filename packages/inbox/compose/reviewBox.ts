@@ -1,4 +1,5 @@
 import { inboxPullStacks, type InboxPull, type InboxPullStack, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
+import { INBOX_WALKTHROUGH_ASK } from '@plannotator/core/inbox-pull-handoff';
 import { handoffStack, inboxPullLabel, openLayers, stackProjects, stackTitle, type PullHandoffAsk } from '../pulls/model';
 import type { ReviewWhere } from './reviewWhereModel';
 
@@ -202,7 +203,7 @@ export function localReviewMessage(input: { changes: InboxReviewChanges; project
 
 /** The hand-off for a walkthrough: the person's words say what, and come first, so a row's preview shows them. */
 export function walkthroughMessage(words: string): string {
-  return [words.trim(), 'Please walk me through this, using /review-walkthrough. Don\'t change any code.'].join('\n\n');
+  return [words.trim(), INBOX_WALKTHROUGH_ASK].join('\n\n');
 }
 
 /** The thread's suggested name: "Review web-app: uncommitted on main". */

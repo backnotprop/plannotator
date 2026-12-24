@@ -136,6 +136,7 @@ import {
   type InboxToolInfo,
 } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
+import { commandStartsWake, InboxSlashCommands } from './inbox-commands'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
@@ -1752,6 +1753,10 @@ export class InboxLink {
   private noSteer = new Set<string>()
   /** The engine refused a row once (an engine without `$.session.append`): stop offering Send now. */
   private steerRefused = false
+  /** The person's slash commands from the Inbox (inbox-commands.ts). */
+  private readonly slashCommands: InboxSlashCommands
+  /** What became of a message's command, not yet said to the Inbox: goes with its acknowledgement. */
+  private readonly slashOutcomes = new Map<string, { name: string; ran: boolean }>()
   /** What this process loaded, read once (`loadedNow`). */
   private loaded: Promise<{ plugin: LoadedPluginInfo | null; engine: string | null }> | null = null
   /** Where the session started, read once (`folderNow`). */
@@ -1796,6 +1801,11 @@ export class InboxLink {
 
   constructor(private readonly options: InboxLinkOptions) {
     this.host = options.host
+    this.slashCommands = new InboxSlashCommands(this.host, (id, slash) => {
+      this.slashOutcomes.set(id, slash)
+      this.unacked.add(id)
+      void this.acknowledge(id)
+    })
     this.tools = options.tools
     this.owns = options.owner ? null : true
     this.agent = options.agent ?? { host: INBOX_HOST, session: options.sessionId, name: INBOX_AGENT_NAME }
@@ -1909,6 +1919,7 @@ export class InboxLink {
     this.disposed = true
     this.timer?.cancel()
     this.timer = null
+    this.slashCommands.stop()
     if (this.leader) void this.host.writeFile(this.leasePath, JSON.stringify({ owner: null, at: 0, touchedAt: 0 })).catch(() => undefined)
     this.leader = false
     for (const wake of this.taken.splice(0)) if (!wake.submitting && !wake.flagged) void this.leaveTaken(wake)
@@ -2291,7 +2302,14 @@ export class InboxLink {
   private async settleRan(wake: TakenWake, ran: readonly TakenReply[], began = false): Promise<void> {
     if (ran.length === 0) return
     this.keepTaken(wake, wake.group.filter((one) => !ran.includes(one)))
+    // Its turn was seen only in the conversation: the slash command it announced runs after no turn here.
+    if (!began) for (const { command: { id, slash } } of ran) if (slash) this.missedCommand(id, slash.name)
     await this.markDelivered(ran.map((one) => one.command.id), began)
+  }
+
+  private missedCommand(id: string, name: string): void {
+    this.slashCommands.forget(id)
+    this.slashOutcomes.set(id, { name, ran: false })
   }
 
   private async noteNoTurn(wake: TakenWake): Promise<void> {
@@ -2326,7 +2344,9 @@ export class InboxLink {
     }
     if (!group.some((one) => one.command.id === command.id)) return false
     const now = await this.host.now()
-    for (const { command: { id } } of group) {
+    for (const { command: { id, slash } } of group) {
+      // The process that held its slash command is gone: a late turn runs nothing after it.
+      if (slash) this.slashOutcomes.set(id, { name: slash.name, ran: false })
       await this.host.writeFile(`${this.claimDir(id)}/by`, this.options.instanceId)
       this.pending.delete(id)
       this.settled.add(id)
@@ -2432,9 +2452,11 @@ export class InboxLink {
 
   /**
    * A main-loop turn started: whatever held this session's input has let go. With `start` (`turnStarts`): a turn of
-   * the mod's own (`ours`) delivers each taken reply it names (inbox-taken-wake.ts), once.
+   * the mod's own (`ours`) delivers each taken reply it names (inbox-taken-wake.ts), once, and is the one after which a
+   * reply's slash command runs (inbox-commands.ts).
    */
-  onMainTurnStart(start?: { text: string; ours: boolean }): void {
+  onMainTurnStart(start?: { turnId: string; text: string; ours: boolean }): void {
+    if (start?.ours) this.slashCommands.turnStarted(start.turnId, start.text)
     this.hold = null
     this.personStopped = false
     if (!start?.ours || !this.options.turnStarts) return
@@ -2490,13 +2512,15 @@ export class InboxLink {
   /**
    * A main-loop turn ended. A reply Send now put into it that no request
    * carried (the turn was making its last request when the row landed) has
-   * not been read: a short turn of its own points Claude at it.
+   * not been read: a short turn of its own points Claude at it. The person's
+   * slash command its turn announced runs now, unless the turn was stopped.
    */
-  onMainTurnComplete(turnId: string): void {
+  onMainTurnComplete(turnId: string, aborted: boolean): void {
     const ended = this.sentNow.filter((entry) => entry.turnId === turnId)
     this.sentNow = this.sentNow.filter((entry) => entry.turnId !== turnId)
     if (this.disposed) return
     for (const entry of ended) if (!entry.stepped) this.followUp(entry.command)
+    this.slashCommands.turnEnded(turnId, aborted)
   }
 
   /** One short turn pointing Claude at a reply that went into the conversation but no request carried. */
@@ -2773,6 +2797,14 @@ export class InboxLink {
         if (wake.submitting) continue
         const kept = wake.group.filter(({ command: { id } }) => handedOut.has(id) && (this.settled.has(id) || !wake.claimed))
         for (const one of wake.group) if (!kept.includes(one) && !this.settled.has(one.command.id)) this.held.delete(one.command.id)
+        for (const one of wake.group) {
+          const { id, slash } = one.command
+          if (!kept.includes(one)) {
+            this.slashCommands.forget(id)
+            this.slashOutcomes.delete(id)
+            // Still waited for, but left out of this answer, so it may be another session's by now: a late turn runs nothing here.
+          } else if (slash && !handedOut.has(id)) this.missedCommand(id, slash.name)
+        }
         this.keepTaken(wake, kept)
       }
       for (const command of commands) {
@@ -2881,30 +2913,43 @@ export class InboxLink {
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
     // Its claim seen on disk: one gone later was removed by the Inbox (Try again), so a taken wake is not waited for.
     const claimed = this.options.turnStarts ? await this.host.exists(dir) : false
+    // A slash command needs a turn of its own (inbox-commands.ts): it runs when that turn ends.
+    const slashOf = await this.slashCommands.forDelivery()
+    const slash = slashOf(command)
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
-    const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent).slice(1)))]
+    const together = inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent).slice(1)
+    const own = slash ? 0 : together.findIndex((one) => slashOf(one) !== null)
+    const group = [command, ...(await this.claimTogether(own < 0 ? together : together.slice(0, own)))]
     const also = group.slice(1)
     const ids = group.map((one) => one.id)
     const before = this.options.turnStarts ? await this.rowsNaming(ids) : null
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
     const owed = this.options.owedSentence?.() ?? null
-    const text = inboxWakeTogetherText(group)
+    const text = inboxWakeTogetherText(slash ? [commandStartsWake(command, slash)] : group)
     const words = reminder ? `${text}\n\n${reminder.text}` : text
     const wake = owed ? `${owed.text}\n\n${words}` : words
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
-    const turn = urgent && (await this.canAppend()) ? this.steerableTurn() : null
+    // A slash command never goes into a running turn: there it would be words, never a command.
+    const turn = urgent && !slash && (await this.canAppend()) ? this.steerableTurn() : null
     // As a turn of its own, where the host tells turn starts: delivered once that turn starts (inbox-taken-wake.ts).
     let taken: TakenWake | null = null
     if (!turn && this.options.isBusy()) {
       // Nothing went in: give the claim back, so the process the person works in delivers it (this one
       // may lose the lease while the turn runs, and a claim it kept would leave the reply with nobody).
       this.submitting = null
+      // A slash command's Send now waits for idle, not tried again at every tick of the turn.
+      if (slash) this.noSteer.add(command.id)
       for (const id of ids) await this.release(id)
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
+    // What an earlier hand-over of it said (it never ran) is not this one's outcome.
+    if (slash) this.slashOutcomes.delete(command.id)
+    if (slash) this.slashCommands.hold(command.id, slash)
+    // Not a command this session may run: words, and the thread says it did not run.
+    else if (this.host.runCommand) for (const one of group) if (one.slash) this.slashOutcomes.set(one.id, { name: one.slash.name, ran: false })
     this.host.debug(`inbox: delivering ${command.type} ${ids.join(', ')}${turn ? ` into the running turn ${turn}` : ''}`)
     // Watched by the tick from here until the engine answers (`watchHandover`).
     const since = await this.host.now()
@@ -2966,6 +3011,9 @@ export class InboxLink {
       // Its turn started before the engine answered: it went in, whatever the answer says.
       if (taken?.ran.size) return this.watchTurnOf(taken)
       if (taken) this.dropTaken(taken)
+      // No turn went in: nothing runs after it (a dropped reply is delivered again, and decided again then).
+      this.slashCommands.forget(command.id)
+      for (const id of ids) this.slashOutcomes.delete(id)
       if (error instanceof PromptDropped) {
         notHanded()
         // Claude Code refused the turn: nothing went in, so the claim is given back and the reply stays pending.
@@ -3188,15 +3236,19 @@ export class InboxLink {
    */
   private async acknowledge(id: string, began = false): Promise<void> {
     const together = this.wentTogether.get(id)
+    const slash = this.slashOutcomes.get(id)
     // With the ids this conversation continues: an item taken for one of them is recorded for it even when the Inbox no
     // longer has this session standing in for it (it restarted, or another session stands in now). An older Inbox ignores it.
     const continues = this.lastContinues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...this.lastContinues] } : {}
-    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(began ? { began_turn: true } : {}), ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...continues })
+    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(began ? { began_turn: true } : {}), ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...(slash ? { slash } : {}), ...(this.host.runCommand ? { commands: true } : {}), ...continues })
     if (!response) return
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {
-      this.unacked.delete(id)
       this.wentTogether.delete(id)
+      // The command started while this was on its way: said by the next one.
+      if (this.slashOutcomes.get(id) !== slash) return
+      this.slashOutcomes.delete(id)
+      this.unacked.delete(id)
     }
   }
 

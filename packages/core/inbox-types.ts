@@ -1238,6 +1238,13 @@ export interface InboxMessage {
    */
   sent_from?: InboxSentFrom;
   /**
+   * On a person's message sent by their own press: a window here, a paired phone, a linked computer's window (the
+   * server's `personPress`). Never on a program's call to the same routes, which writes as the person too, nor on
+   * what the Inbox writes for them. A slash command runs only from a message that has it. Read from
+   * the stored message alone, never from a request; an agent's read of the thread leaves it out.
+   */
+  pressed?: true;
+  /**
    * On the root of a thread the person started by launching an agent (To:
    * "New Claude Code session"), or on a person's reply sent to a new session in
    * place of one that ended (the reply box's "New Claude Code session" row).
@@ -2238,6 +2245,14 @@ export interface InboxDelivery {
   into_turn?: boolean;
   /** How many messages went in as that one turn, this one among them (approval "inbox-send-all"). Absent: it went in alone. */
   together?: number;
+  /** What became of the slash command its words are, said by the session once its turn ended. Absent: none ran, or not known yet. */
+  slash?: InboxSlashOutcome;
+}
+
+/** A slash command sent from the Inbox: started in the session, or not (its turn was stopped, or Claude Code refused it). */
+export interface InboxSlashOutcome {
+  name: string;
+  ran: boolean;
 }
 
 // ─────────────────────────────── Guided reviews (step 5) ───────────────────────────────
@@ -5018,8 +5033,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * and marks it as that agent's, never the person's. An older one would store it as the person's, so a command refuses it.
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
+ * `slash-commands`: a `/name` the person sends in its threads runs in the session, and the thread says what became of it.
+ * A thread of an older one says it did not run.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create", "card-take"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create", "card-take", "slash-commands"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

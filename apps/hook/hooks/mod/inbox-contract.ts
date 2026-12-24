@@ -1791,6 +1791,13 @@ export function parseInboxRegistry(text: string | null | undefined): InboxRegist
   return null
 }
 
+/** `InboxReplyCommand.slash`. */
+export interface InboxSlash {
+  name: string
+  args: string
+  body: string
+}
+
 /**
  * One thing the person sent the polling session: a `reply` to a message it
  * sent, or a `message` the person wrote to it with New message (plan step 8),
@@ -1865,6 +1872,16 @@ export interface InboxReplyCommand {
    * (`INBOX_SEND_NOW_POLL_FIELD`). Absent on every other command.
    */
   now?: boolean
+  /**
+   * The person's own words are a slash command (`/name args`), read by the
+   * Inbox from those words alone. `body`: what of the wake still goes to the
+   * agent when the command runs (their answers, files, a quote, where they
+   * wrote it). The Claude Code mod runs it when its session has a command of
+   * that name (`inbox-commands.ts`); every other connection, and one without
+   * the command, words `InboxReplyCommand.body` as before. An older Inbox
+   * never sends it.
+   */
+  slash?: InboxSlash
   /**
    * On the person's 👍 Looks good, delivered once its Undo window passed
    * (amended 2026-10-16: it reaches the agent): the agent message they

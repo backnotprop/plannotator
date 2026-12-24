@@ -72,6 +72,9 @@ export function useSettingsSaves(
   const toggleFloatDrafts = (next: boolean) =>
     saveSetting((s) => ({ ...s, float_drafts: { on: next } }), () => inboxApi.saveFloatDrafts(next), (s, saved) => ({ ...s, float_drafts: saved.float_drafts }));
 
+  const toggleSlashCommands = (next: boolean) =>
+    saveSetting((s) => ({ ...s, slash_commands: { on: next } }), () => post<{ slash_commands: { on: boolean } }>(inboxUrl('/settings'), { slash_commands: { on: next } }), (s, saved) => ({ ...s, slash_commands: saved.slash_commands }));
+
   const toggleMarkReadWarning = (next: boolean) =>
     saveSetting((s) => ({ ...s, mark_read_warning: { on: next } }), () => inboxApi.saveMarkReadWarning(next), (s, saved) => ({ ...s, mark_read_warning: saved.mark_read_warning }));
 
@@ -157,7 +160,7 @@ export function useSettingsSaves(
     }
     because('own-act'); await refreshList(true);
   };
-  return { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
+  return { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleSlashCommands, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
 }
 
 /** App's settings take a saved thread panes switch through this (set where App runs `useSettingsSaves`). */

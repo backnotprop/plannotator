@@ -14,7 +14,7 @@
  * are not constants yet: add a constant to the product first, then a row here.
  */
 import { INBOX_ACTION_LABEL } from '../../packages/core/inbox-actions';
-import { INBOX_OFF_LABEL, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
+import { INBOX_OFF_LABEL, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine, withSlashOutcome } from '../../packages/core/inbox-delivery-line';
 import { INBOX_TURN_FAILED_WORDS } from '../../packages/core/inbox-run-line';
 import { inboxWaitingLine } from '../../packages/core/inbox-waiting';
 import { INBOX_SNOOZED_BAND } from '../../packages/core/inbox-snooze';
@@ -60,6 +60,9 @@ export function buildWords(): Record<string, Word> {
   words['delivery.reask_waiting'] = template(`${DELIVERY} reaskRowLine(name, checkedAt, _)`, ['name'], (n) => reaskRowLine(n!, '2026-01-01T00:00:00.000Z', true));
   words['delivery.reask_queued'] = template(`${DELIVERY} reaskRowLine(name, null, true)`, ['name'], (n) => reaskRowLine(n!, null, true));
   words['delivery.reask_saved'] = template(`${DELIVERY} reaskRowLine(name, null, false)`, ['name'], (n) => reaskRowLine(n!, null, false));
+  // A delivered line, ended with what became of the slash command the message is (`delivery.slash`: ran, or not).
+  words['delivery.slash_started'] = template(`${DELIVERY} withSlashOutcome(line, { name, ran: true })`, ['line', 'name'], (l, n) => withSlashOutcome(l!, { name: n!, ran: true }));
+  words['delivery.slash_not_run'] = template(`${DELIVERY} withSlashOutcome(line, { name, ran: false })`, ['line', 'name'], (l, n) => withSlashOutcome(l!, { name: n!, ran: false }));
   words['run.turn_failed'] = fixed(INBOX_TURN_FAILED_WORDS, 'packages/core/inbox-run-line.ts INBOX_TURN_FAILED_WORDS');
   // A launched agent at rest that still waits on background work it started (InboxListRow.waiting_on); no time under a minute.
   const WAITING = 'packages/core/inbox-waiting.ts inboxWaitingLine';
