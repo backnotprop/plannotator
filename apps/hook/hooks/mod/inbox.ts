@@ -2798,9 +2798,12 @@ export class InboxLink {
         const kept = wake.group.filter(({ command: { id } }) => handedOut.has(id) && (this.settled.has(id) || !wake.claimed))
         for (const one of wake.group) if (!kept.includes(one) && !this.settled.has(one.command.id)) this.held.delete(one.command.id)
         for (const one of wake.group) {
-          if (kept.includes(one)) continue
-          this.slashCommands.forget(one.command.id)
-          this.slashOutcomes.delete(one.command.id)
+          const { id, slash } = one.command
+          if (!kept.includes(one)) {
+            this.slashCommands.forget(id)
+            this.slashOutcomes.delete(id)
+            // Still waited for, but left out of this answer, so it may be another session's by now: a late turn runs nothing here.
+          } else if (slash && !handedOut.has(id)) this.missedCommand(id, slash.name)
         }
         this.keepTaken(wake, kept)
       }
