@@ -352,6 +352,8 @@ export function ThreadMore(
     launch?: ThreadMoreLaunch | null;
     /** Details (parts/ThreadDetails.tsx): what the thread's top no longer says, one press away above Archive. */
     details?: ThreadDetailsProps;
+    /** Search this thread, where the bar has no room for its button. */
+    find?: () => void;
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
       steps?: WorkerSteps;
@@ -647,6 +649,12 @@ export function ThreadMore(
                 {phone && <QuestionsOnlyMenuItem trigger={ref} />}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
+                {props.find && (
+                  <Menu.Item className="ib-pmi" label="Search this thread" onClick={() => { toField.current = true; props.find?.(); }} data-thread-find-item="">
+                    <Icon name="search" size={15} />
+                    Search this thread
+                  </Menu.Item>
+                )}
                 {canRenameThread(thread.thread_id) && (
                   <Menu.Item className="ib-pmi" label={renameLabel} onClick={rename} data-thread-rename-item="">
                     <Icon name="pen" size={15} />

@@ -2,7 +2,7 @@
  * Filter by typing (listTitleFilter.ts holds the rule, listTitleFilterStore.ts the state): a thin field under the
  * list's header that narrows the list by title as the person types.
  *
- * - The filter menu's first row opens it (ListFilter.tsx); nothing in the header changes and no key opens it.
+ * - The filter menu's first row opens it, or ⌘F / Ctrl+F in the list (ListFilter.tsx); nothing in the header changes.
  * - The menu's row flies to its place and becomes it while the list makes room (200 ms; titleFilterMotion.ts; none
  *   with reduced motion), from the menu or a phone's sheet, pushing the list down by its own height only, and it takes
  *   focus. Placeholder and name "Filter by title"; an × at its end. Closing, it folds away (180 ms) with its words in it.
