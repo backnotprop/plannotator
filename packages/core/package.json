@@ -77,6 +77,7 @@
     "./swarm-skill": "./swarm-skill.ts",
     "./inbox-inline-media": "./inbox-inline-media.ts",
     "./inbox-push": "./inbox-push.ts",
+    "./inbox-notice": "./inbox-notice.ts",
     "./inbox-door-version": "./inbox-door-version.ts",
     "./inbox-wire-models": "./inbox-wire-models.ts",
     "./inbox-link-through": "./inbox-link-through.ts",

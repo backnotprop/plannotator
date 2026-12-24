@@ -163,7 +163,7 @@ function question(messageId: string, key: string): InboxEvent {
   };
 }
 
-function list(threads: { id: string; section: InboxSectionId; project?: string }[]): ListModel {
+function list(threads: { id: string; section: InboxSectionId; project?: string; unseen?: number }[]): ListModel {
   const rows = threads.map(
     (t) =>
       ({
@@ -171,6 +171,7 @@ function list(threads: { id: string; section: InboxSectionId; project?: string }
         project: { id: 'prj_1', name: t.project ?? 'billing-svc' },
         subject: `Subject ${t.id}`,
         section: t.section,
+        unseen: t.unseen ?? 1,
       }) as unknown as InboxListRow,
   );
   return { sections: [{ id: 'new', label: 'New', threads: rows }] } as unknown as ListModel;
@@ -451,6 +452,67 @@ describe.if(hasDom)('useInboxNotifications', () => {
     await remount(false);
     expect(raised).toHaveLength(0);
     expect(heard).toEqual([true]);
+  });
+
+  test('a new thread that a list read brings before its event still notifies, once', async () => {
+    const both = list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]);
+    await batch([], both);
+    expect(raised).toHaveLength(0);
+    await batch([message('t1', 't1')], both);
+    await batch([message('t1', 't1')], both);
+    expect(raised).toHaveLength(1);
+    // The threads the page opened with never do.
+    await batch([message('old', 'old')], both);
+    expect(raised).toHaveLength(1);
+  });
+
+  /** The page is loaded again, or another tab opens: a new hook, whose first list is `first`. */
+  async function reopen(count: number, first: ListModel) {
+    act(() => root?.unmount());
+    host?.remove();
+    tabs.length = 0;
+    mountTabs(count);
+    await batch([], first, tabs);
+  }
+  /** Every claim was made `ms` ago. */
+  const claimsAged = (ms: number) => {
+    const claims = JSON.parse(localStorage.getItem(NOTICE_CLAIMS_KEY) ?? '{}') as Record<string, number>;
+    localStorage.setItem(NOTICE_CLAIMS_KEY, JSON.stringify(Object.fromEntries(Object.entries(claims).map(([key, at]) => [key, at - ms]))));
+  };
+  const HOURS = 60 * 60_000;
+
+  test('a page that reloads announces none of the threads it opens with, even with every claim forgotten', async () => {
+    const both = list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]);
+    await batch([message('t1', 't1')], both);
+    expect(raised).toHaveLength(1);
+    localStorage.removeItem(NOTICE_CLAIMS_KEY);
+    await reopen(1, both);
+    await batch([message('old', 'old'), message('t1', 't1')], both);
+    expect(raised).toHaveLength(1);
+  });
+
+  test('a second tab that slept for hours does not announce what the first one did', async () => {
+    await reopen(2, list([]));
+    const after = list([{ id: 't1', section: 'new' }]);
+    await batch([message('t1', 't1')], after, [tabs[0]!]);
+    expect(raised).toHaveLength(1);
+    claimsAged(5 * HOURS);
+    // Its catch-up: the list, then the events it missed.
+    await batch([], after, [tabs[1]!]);
+    await batch([message('t1', 't1')], after, [tabs[1]!]);
+    expect(raised).toHaveLength(1);
+  });
+
+  test('a reconnect after sleep announces only what is new and unread: not what it told before, nor what was read elsewhere', async () => {
+    await batch([message('t1', 't1')], list([{ id: 't1', section: 'new' }]));
+    expect(raised).toHaveLength(1);
+    claimsAged(5 * HOURS);
+    const after = list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }, { id: 'read', section: 'quiet', unseen: 0 }]);
+    await batch([], after);
+    await batch([message('old', 'old'), message('t1', 't1'), message('read', 'read')], after);
+    expect(raised).toHaveLength(1);
+    await batch([message('t2', 't2')], list([{ id: 't2', section: 'new' }]));
+    expect(raised).toHaveLength(2);
   });
 
   test('an Unarchive of a thread archived before the page loaded is not a new thread', async () => {
@@ -867,6 +929,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     /** What the worker was asked to show. */
     let shown: { title: string; options: NotificationOptions }[] = [];
     let worker: EventTarget;
+    let push: unknown;
     const savedNav: Record<string, PropertyDescriptor | undefined> = {};
 
     /** Mount again with a worker: `installed` is a home-screen app under it; `throws` is Chrome on Android's constructor. */
@@ -878,9 +941,10 @@ describe.if(hasDom)('useInboxNotifications', () => {
       worker = new EventTarget();
       const registration = {
         active: {},
+        pushManager: push,
         showNotification: async (title: string, options: NotificationOptions) => void shown.push({ title, options }),
       };
-      const container = Object.assign(worker, { controller: {}, getRegistration: async () => registration, startMessages: () => {} });
+      const container = Object.assign(worker, { controller: {}, ready: Promise.resolve(registration), getRegistration: async () => registration, startMessages: () => {} });
       for (const name of ['serviceWorker', 'standalone']) savedNav[name] = Object.getOwnPropertyDescriptor(navigator, name);
       Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container });
       Object.defineProperty(navigator, 'standalone', { configurable: true, value: opts.installed });
@@ -906,7 +970,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     afterEach(() => {
       act(() => root?.unmount());
       root = null;
-      for (const name of ['serviceWorker', 'standalone']) {
+      for (const name of Object.keys(savedNav)) {
         const before = savedNav[name];
         if (before) Object.defineProperty(navigator, name, before);
         else delete (navigator as unknown as Record<string, unknown>)[name];
@@ -924,6 +988,32 @@ describe.if(hasDom)('useInboxNotifications', () => {
       expect(shown[0]!.options.tag).toBe('plannotator-inbox');
     });
 
+    test('a phone this Inbox pushes to raises no notice of its own: each comes once', async () => {
+      const posts: unknown[] = [];
+      const fetchWas = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).includes('/api/inbox/web-push')) return fetchWas(input, init);
+        posts.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ key: 'BKEY', notify_reach: { enabled: true, windows: 1, allowed: 1, allowed_origins: [], phones: 1 } }), { headers: { 'Content-Type': 'application/json' } });
+      }) as typeof fetch;
+      try {
+        const subscription = { options: {}, toJSON: () => ({ endpoint: 'https://web.push.apple.com/one' }) };
+        push = { getSubscription: async () => null, subscribe: async () => subscription };
+        savedNav.userAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)' });
+        await remount({ installed: true, throws: false });
+        await settle();
+        expect(posts.at(-1)).toMatchObject({ subscription: { endpoint: 'https://web.push.apple.com/one' } });
+        await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+        await settle();
+        expect(shown).toHaveLength(0);
+        expect(raised).toHaveLength(0);
+      } finally {
+        push = undefined;
+        globalThis.fetch = fetchWas;
+      }
+    });
+
     test("a burst's notice names no thread (a tap opens the list)", async () => {
       await remount({ installed: true, throws: false });
       await batch([message('t1', 't1'), message('t2', 't2')], list([{ id: 't1', section: 'new' }, { id: 't2', section: 'new' }]));
@@ -934,6 +1024,22 @@ describe.if(hasDom)('useInboxNotifications', () => {
     test('a tab whose Notification constructor throws (Chrome on Android) shows the notice through the worker', async () => {
       await remount({ installed: false, throws: true });
       await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.options.data).toEqual({ thread: 't1' });
+    });
+
+    test('a notice that comes while the worker is still installing (a first visit) is shown once it runs, not lost', async () => {
+      await remount({ installed: false, throws: true });
+      const container = navigator.serviceWorker as unknown as { ready: Promise<unknown>; getRegistration: () => Promise<unknown> };
+      const running = container.ready;
+      let run = () => {};
+      container.ready = new Promise((resolve) => (run = () => resolve(running)));
+      container.getRegistration = async () => ({ active: null, installing: {} });
+      await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(shown).toHaveLength(0);
+      run();
       await settle();
       expect(shown).toHaveLength(1);
       expect(shown[0]!.options.data).toEqual({ thread: 't1' });

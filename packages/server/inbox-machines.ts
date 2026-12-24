@@ -200,6 +200,8 @@ export interface InboxMachinesContext {
   knownSession?: (session: string) => boolean;
   /** This Inbox's own version and the newest release it knows of: the fallback when a machine knows of no update itself. */
   ownVersions?: () => { current: string; latest: string | null };
+  /** A linked machine's new record, as it comes. Not a `subscribe`: each of those counts as an open window (`onCanvas`). */
+  recordCame?: (record: unknown) => void;
   /** A linked machine's list was read: this Inbox takes its "Show archived" switch when that one is newer. */
   showArchivedSaid?: (value: InboxShowArchived) => void;
   /** A linked machine's list was read: this Inbox takes the person's rules there when newer, or merges them (inbox-rules-shared.ts). */
@@ -883,7 +885,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       transport: openTransport(link.transport),
       outbox,
       timings: context.timings,
-      onRecord: (record) => emit({ event: "machine", data: record }),
+      onRecord: (record) => {
+        emit({ event: "machine", data: record });
+        if (record.live) context.recordCame?.(record.record);
+      },
       onChange: () => {
         if (peer.list?.show_archived) context.showArchivedSaid?.(peer.list.show_archived);
         if (peer.list?.rules) context.rulesSaid?.(link.id, peer.list.rules);

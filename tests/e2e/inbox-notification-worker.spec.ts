@@ -10,6 +10,9 @@
  * What regresses: the worker not registering or not active, a notice that throws and shows nothing, a notice without
  * its thread, or a tap that leaves the window on the list.
  *
+ * Then the phone's Inbox is closed: a push (the browser's own `push` event, delivered over its debugging protocol; no
+ * push service is reached) shows its notice with no page open. And what Settings says of a phone that is told.
+ *
  * Build the binary first (see inbox.spec.ts).
  */
 import { expect, test, type Browser, type BrowserContext, type Page, type Worker } from './inbox-test';
@@ -110,6 +113,20 @@ test('the window registers its worker at /sw.js, and a notice the page cannot ra
   // never new (notify.ts `isNewAgentThread`).
   await expect(page.getByRole('heading', { name: 'No agent has written yet', exact: true })).toBeVisible();
 
+  // A browser just installed can answer that a notice is shown and hold none: wait until it holds one.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        await registration.showNotification('ready', { tag: 'ready' });
+        const held = await registration.getNotifications({ tag: 'ready' });
+        for (const notice of held) notice.close();
+        return held.length;
+      }),
+    )
+    .toBe(1);
+  await expect.poll(shown).toEqual([]);
+
   // A new thread that asks nothing raises a thread notice (a question goes to the decision notice instead).
   const sent = await claude.send({ project_path: project, body: DEMO_MESSAGES.news });
   threadId = sent.thread_id;
@@ -130,4 +147,85 @@ test("a tap on the worker's notice opens its thread in the open window", async (
   });
   await expect.poll(() => new URL(page.url()).hash).toContain(`thread=${threadId}`);
   await expect.poll(shown).toEqual([]);
+});
+
+test('with every Inbox page closed, a push shows its notice with its thread', async () => {
+  // A blank page to speak to the browser through: no page of the Inbox stays open.
+  const other = await context.newPage();
+  const cdp = await context.newCDPSession(other);
+  const registered = new Promise<string>((found) =>
+    cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
+      const own = registrations.find((r) => !r.isDeleted && r.scopeURL.startsWith(new URL(url).origin));
+      if (own) found(own.registrationId);
+    }),
+  );
+  await cdp.send('ServiceWorker.enable');
+  const registrationId = await registered;
+  await page.close();
+  await cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: new URL(url).origin,
+    registrationId,
+    data: JSON.stringify({ title: '2 waiting on you', body: 'Open the thread in Plannotator Inbox.', tag: 'plannotator-inbox-decisions', thread: threadId, badge: 2 }),
+  });
+  page = await context.newPage();
+  await page.goto(url);
+  await expect.poll(shown).toEqual([{ title: '2 waiting on you', tag: 'plannotator-inbox-decisions', data: { thread: threadId } }]);
+  await other.close();
+});
+
+test('Settings says who is told with the Inbox closed, on the computer and on the phone, and what to do where a phone cannot be', async ({ browser }) => {
+  // A made-up phone at an address that does not exist; nothing is written after it, so nothing is sent to it.
+  const added = await page.request.post(new URL('/api/inbox/web-push', url).href, {
+    data: { subscription: { endpoint: 'https://nowhere.push.apple.com/phone', keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } } },
+  });
+  expect(added.ok()).toBe(true);
+  const shots = join(process.env.PLANNOTATOR_E2E_SHOTS_DIR ?? join(repo, '.local/proof'), 'phone-push');
+  mkdirSync(shots, { recursive: true });
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+  const computer = { viewport: { width: 1900, height: 1100 }, deviceScaleFactor: 1 };
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: iphone };
+  const looks = [
+    { name: '1-computer', place: 'computer', as: computer, reads: 'Yes, while an Inbox tab is open. Your phone gets them either way.' },
+    { name: '2-phone', place: 'app', as: phone, reads: 'Yes, also when the Inbox is closed.' },
+    { name: '3-iphone-in-safari', place: 'tab', as: phone, reads: 'tap Share, then Add to Home Screen' },
+    { name: '4-phone-http-address', place: 'http', as: phone, reads: 'only at an https:// address' },
+  ] as const;
+  for (const { name, place, as, reads } of looks) {
+    const look = await browser.newContext({ ...as, colorScheme: 'dark', serviceWorkers: 'allow' });
+    await look.grantPermissions(['notifications'], { origin: new URL(url).origin });
+    await look.addInitScript((at) => {
+      // The sidebar closed, as the person keeps it.
+      document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
+      try {
+        localStorage.setItem('plannotator-inbox-sidebar-open', 'false');
+      } catch {}
+      if (at === 'computer') return;
+      // What an iPhone's page finds: push in the home-screen app (the made-up phone above), no Notification in a tab.
+      if (at === 'app') {
+        Object.defineProperty(navigator, 'standalone', { value: true });
+        PushManager.prototype.getSubscription = async () => null;
+        PushManager.prototype.subscribe = async () =>
+          ({ options: {}, toJSON: () => ({ endpoint: 'https://nowhere.push.apple.com/phone', keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } }) }) as unknown as PushSubscription;
+        return;
+      }
+      Object.defineProperty(window, 'Notification', { value: undefined });
+      if (at === 'http') Object.defineProperty(window, 'isSecureContext', { value: false });
+    }, place);
+    const at = await look.newPage();
+    await at.goto(`${url}#settings/general`);
+    const block = at.locator('[data-settings-notifications]');
+    await expect(block).toContainText(reads);
+    await expect(block.getByRole('switch', { name: place === 'computer' ? 'Desktop notifications' : 'Notifications', exact: true })).toBeVisible();
+    await block.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    if (place !== 'computer') {
+      await block.evaluate((el: HTMLElement) => {
+        // Below the page's own header.
+        el.style.scrollMarginTop = '72px';
+        el.scrollIntoView({ block: 'start' });
+      });
+    }
+    await at.waitForTimeout(400);
+    await at.screenshot({ path: join(shots, `${name}.png`) });
+    await look.close();
+  }
 });

@@ -4858,6 +4858,7 @@ function Inbox() {
         permission={notifications.permission}
         onToggleNotifications={notifications.setEnabled}
         notifyReach={notifications.reach}
+        notifyPushed={notifications.pushed}
         onTestNotification={notifications.sendTest}
         onDeleteThread={deleteThread}
         onDeleteProject={deleteProject}

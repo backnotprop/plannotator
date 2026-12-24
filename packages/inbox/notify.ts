@@ -26,23 +26,22 @@
 
 import { setThisWindowId, windowStamp } from './thisWindow';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSectionId } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxListRow, InboxNotifyReach } from '@plannotator/core/inbox-types';
+import { burstNotificationText, DECISION_NOTIFICATION_TAG, decisionNotificationText, isFailedTurnNote, isNewAgentThread, NOTIFICATION_TAG, threadNotificationText } from '@plannotator/core/inbox-notice';
 import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxQuestionWaitsForList, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
-import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
 import { inboxApi, type InboxEvent, type ListModel, type NotificationSettings } from './api';
-import { formatCount, plural } from './format';
 import { authorName, rowWho } from './scriptAuthor';
 import { pageInFront } from './sound';
 import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
 import { inboxEventsServedBy } from './sharedEvents';
 import { signalNotificationClick } from './history';
+import { phoneTakesPush, subscribePhone } from './phonePush';
 import { gestured } from './recentActs';
 import { onThreadTabChange, openInOwnTab, threadTabNow } from './threadTab';
 
-/** Thread alerts replace each other. An ordinary update must not replace the open queue. */
-export const NOTIFICATION_TAG = 'plannotator-inbox';
-export const DECISION_NOTIFICATION_TAG = 'plannotator-inbox-decisions';
+// Shared with the push to a phone (packages/server/inbox-web-push.ts), so there is one rule and one wording.
+export { burstNotificationText, DECISION_NOTIFICATION_TAG, isFailedTurnNote, isNewAgentThread, NOTIFICATION_TAG, threadNotificationText };
 
 interface NoticeQueue {
   items: readonly { id: string; thread: { id: string }; command_preview?: string }[];
@@ -70,81 +69,8 @@ export function inboxNotificationOptions(text: { body: string }, options: { sile
   return options.silent ? { ...base, silent: true } : base;
 }
 
-/**
- * One thread's banner (record 6.2): "billing-svc: Claude Code stopped on you",
- * "… is waiting on you" while it asks, "… started a thread" for a new thread
- * that asks nothing; the subject is the body.
- */
-export function threadNotificationText(input: {
-  project: string;
-  agent: string;
-  subject: string;
-  section: InboxSectionId | null;
-  /** The notice is about a question (else a new thread that may ask nothing). Absent: a question. */
-  asks?: boolean;
-  /** The notice is about a launched session's turn that ended in an error (and no question): "<agent> couldn't answer". */
-  failed?: boolean;
-}): {
-  title: string;
-  body: string;
-} {
-  const asks = input.asks ?? true;
-  // Tagged you has no banner words of its own: a person's tag is not an agent's, and only a Spaces server places it.
-  const what =
-    input.section === 'stopped'
-      ? 'stopped on you'
-      : asks || input.section === 'holding' || input.section === 'waiting'
-        ? 'is waiting on you'
-        : input.failed
-          ? INBOX_TURN_FAILED_WORDS
-          : 'started a thread';
-  return { title: `${input.project}: ${input.agent} ${what}`, body: input.subject };
-}
-
-/**
- * A burst (record 6.2): "3 waiting in 2 projects", or "2 waiting in
- * billing-svc"; "3 new in …" when a thread in it asks nothing. The body names
- * the projects.
- */
-export function burstNotificationText(projects: readonly string[], options: { waiting?: boolean } = {}): { title: string; body: string } {
-  const distinct = [...new Set(projects)];
-  const where = distinct.length === 1 ? distinct[0]! : plural(distinct.length, 'project');
-  const what = options.waiting === false ? 'new' : 'waiting';
-  return { title: `${projects.length} ${what} in ${where}`, body: distinct.join(', ') };
-}
-
 /** In front, notices this close together are one burst; away, a burst lasts until the tab is back. */
 export const FRONT_BURST_MS = 30_000;
-
-/**
- * A message line that is a new thread an agent started: the root's FIRST
- * line (`first` on the event; a look, an archive or an Unarchive rewrites the
- * root and is never first), an agent's, open, and not a thread this page
- * already knew. An Inbox without `first` notifies no new thread. A super thread's event (`super_event`: GitHub's
- * news, written for the person, not an agent asking) is never one, as its phone push is not (core inbox-push.ts).
- */
-export function isNewAgentThread(message: InboxMessage, first: boolean | undefined, known: ReadonlySet<string>): boolean {
-  return (
-    first === true &&
-    !message.super_event &&
-    message.id === message.thread_id &&
-    message.author.kind === 'agent' &&
-    message.started_by_person !== true &&
-    message.resolved_at === null &&
-    (message.person_seen_seq ?? null) === null &&
-    (message.person_read_seq ?? null) === null &&
-    (message.agent_checked_seq ?? null) === null &&
-    !known.has(message.thread_id)
-  );
-}
-
-/**
- * A message line that is a launched session's failed-turn note (`turn_error`, written by the Inbox alone): its
- * FIRST line only (`first`), so a look or an archive rewriting it, or a catch-up after a restart, never notifies.
- */
-export function isFailedTurnNote(message: InboxMessage, first: boolean | undefined): boolean {
-  return first === true && message.turn_error === true && message.author.kind === 'agent' && message.resolved_at === null;
-}
 
 /** One thread a list read may notify about. */
 export interface NotifyItem {
@@ -180,6 +106,8 @@ export function returnedItems(rows: readonly InboxListRow[], wasSnoozed: Readonl
 export const NOTICE_CLAIMS_KEY = 'plannotator-inbox-notified';
 /** A claim is kept this long: longer than a hidden tab's timers may lag behind the event. */
 export const NOTICE_CLAIM_MS = 10 * 60_000;
+/** A new thread is news once: a tab that slept for days catches up on what another tab already told. */
+export const THREAD_CLAIM_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * Claim `keys` for this tab: answers the ones no other tab claimed first.
@@ -197,7 +125,7 @@ export async function claimNotices(keys: readonly string[], now: number = Date.n
       claims = {};
     }
     const kept: Record<string, number> = {};
-    for (const [key, at] of Object.entries(claims)) if (typeof at === 'number' && now - at < NOTICE_CLAIM_MS) kept[key] = at;
+    for (const [key, at] of Object.entries(claims)) if (typeof at === 'number' && now - at < (key.startsWith('thread:') ? THREAD_CLAIM_MS : NOTICE_CLAIM_MS)) kept[key] = at;
     const mine = keys.filter((key) => !(key in kept));
     for (const key of mine) kept[key] = now;
     try {
@@ -316,6 +244,9 @@ function installedUnderWorker(): boolean {
   );
 }
 
+/** `ready` never settles where the worker could not be registered. */
+const WORKER_READY_MS = 10_000;
+
 /**
  * Show a notice through the page's service worker, whose `notificationclick` handles its tap. False when the page has
  * no active worker or the worker refused.
@@ -324,7 +255,8 @@ async function showThroughWorker(title: string, options: InboxNotificationOption
   const container = serviceWorkerContainer();
   if (!container) return false;
   try {
-    const registration = await container.getRegistration();
+    // On a first visit the worker is still installing: a notice that comes meanwhile waits for it.
+    const registration = await Promise.race([container.ready, new Promise<null>((done) => setTimeout(done, WORKER_READY_MS, null))]);
     if (!registration?.active) return false;
     await registration.showNotification(title, options);
     return true;
@@ -399,6 +331,8 @@ export interface InboxNotifications {
   /** Whether any open Inbox tab can show a notification (the server's report; null until known). */
   reach: InboxNotifyReach | null;
   setReach: (reach: InboxNotifyReach) => void;
+  /** This Inbox pushes to the phone this page is on. */
+  pushed: boolean;
   /** This window as the event stream reports it. */
   windowReport: () => InboxWindowReport;
   /** Tell the server this window's permission now (the event stream's hello calls it: a reconnect's URL may be stale). */
@@ -504,8 +438,8 @@ export function useInboxNotifications(options: {
   onFailedTurnRef.current = options.onFailedTurn;
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor; command?: string | null }>());
   const counted = useRef(new Set<string>());
-  /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
-  const known = useRef(new Set<string>());
+  /** The threads the page's first list showed: a later line of one of those roots is never a new thread. */
+  const known = useRef<Set<string> | null>(null);
   /** The threads snoozed at the last list read: only their return can ring. */
   const snoozedSeen = useRef<ReadonlySet<string>>(new Set());
   /** New questions (message id and claim key), waiting for the list read. */
@@ -543,6 +477,25 @@ export function useInboxNotifications(options: {
     closeQueueNotice();
   }, [closeQueueNotice]);
 
+  /** This Inbox pushes to this phone, open or closed, so the page raises no notice of its own: each comes once. */
+  const pushed = useRef(false);
+  const [pushedHere, setPushedHere] = useState(false);
+  const notifying = permission === 'granted' && options.settings?.enabled === true;
+  useEffect(() => {
+    const container = serviceWorkerContainer();
+    if (!notifying || !container || !phoneTakesPush()) return;
+    let gone = false;
+    void subscribePhone(container).then((answer) => {
+      if (gone || !answer) return;
+      pushed.current = true;
+      setPushedHere(true);
+      setReach(answer);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [notifying]);
+
   const queueChanged = useCallback((next: NoticeQueue | undefined) => {
     const before = queue.current;
     queue.current = next;
@@ -552,7 +505,7 @@ export function useInboxNotifications(options: {
     const added = next.items.filter((d) => !seen.has(d.id));
     const front = pageInFront();
     const rang = added.length > 0 && !front && soundRef.current.news?.({ asks: true, plain: false })?.asks;
-    const canRaise = () => settingsRef.current?.enabled && currentPermission() === 'granted';
+    const canRaise = () => !pushed.current && settingsRef.current?.enabled && currentPermission() === 'granted';
     if (!canRaise()) return;
     const show = (alert: boolean, claimed?: readonly string[]) => {
       const current = queue.current;
@@ -562,10 +515,9 @@ export function useInboxNotifications(options: {
         const items = queue.current?.items;
         return items?.find(item => item.thread.id === noticeThread.current)?.thread.id ?? items?.[0]?.thread.id;
       };
-      const title = `${formatCount(current.count)} waiting on you`;
       const options: InboxNotificationOptions = {
         tag: DECISION_NOTIFICATION_TAG,
-        body: 'Open the thread in Plannotator Inbox.',
+        body: '',
         silent: !alert || !!rang,
         renotify: alert,
         // Through the worker, a tap opens this thread as a thread notice's does; the same tag replaces it there too.
@@ -577,7 +529,8 @@ export function useInboxNotifications(options: {
         previewId.current = current.items.find(item => ids.has(item.id))?.id ?? null;
       }
       const preview = current.items.find(item => item.id === previewId.current)?.command_preview;
-      if (preview) options.body = preview;
+      const { title, body } = decisionNotificationText(current.count, preview);
+      options.body = body;
       if (installedUnderWorker()) {
         void showThroughWorker(title, options);
         return;
@@ -740,7 +693,7 @@ export function useInboxNotifications(options: {
         pendingNews.current.push(message.thread_id);
       }
       const id = `thread:${message.thread_id}`;
-      if (!counted.current.has(id) && isNewAgentThread(message, event.first, known.current)) {
+      if (!counted.current.has(id) && isNewAgentThread(message, event.first, known.current ?? new Set())) {
         counted.current.add(id);
         pendingThreads.current.push(message.thread_id);
       }
@@ -862,8 +815,8 @@ export function useInboxNotifications(options: {
       // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
       // nothing notifies for them; what they asked rings when they come back, by the rule below.
       const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
-      for (const row of rowList) known.current.add(row.thread_id);
-      for (const threadId of snoozed) known.current.add(threadId);
+      // Only the page's first list: a later read can bring a new thread before its event, which still has to notify.
+      known.current ??= new Set([...rowList.map((row) => row.thread_id), ...snoozed]);
       if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
       // Until the settings are read nobody knows whether to notify or ring: what is new waits for them (the effect below).
       if (!settingsRef.current) {
@@ -888,7 +841,8 @@ export function useInboxNotifications(options: {
       const threads = new Map<string, NotifyItem>();
       for (const item of back) threads.set(item.threadId, item);
       for (const threadId of fresh) {
-        if (snoozed.has(threadId)) continue;
+        // Snoozed, or read elsewhere while this page slept.
+        if (snoozed.has(threadId) || rowList.find((row) => row.thread_id === threadId)?.unseen === 0) continue;
         const root = messages.current.get(threadId);
         if (root) threads.set(threadId, { threadId, author: root.author, asks: false, fresh: true, keys: [`thread:${threadId}`] });
       }
@@ -942,7 +896,7 @@ export function useInboxNotifications(options: {
       // tab that may not notify (an old address, a blocked one) never takes an
       // item another tab would have shown (claimNotices). The line above the
       // list says what to do (askKind).
-      if (now !== 'granted') return;
+      if (now !== 'granted' || pushed.current) return;
       const front = pageInFront();
       // Another Inbox tab in front raises it (and knows what it has on screen).
       if (!front && tabsRef.current.otherInFront?.() === true) return;
@@ -1050,5 +1004,5 @@ export function useInboxNotifications(options: {
   const ask = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, hasThreads) : null;
   const firstRunAsk = lineSettings && permission !== 'unsupported' ? askKind(lineSettings, permission, window.location.origin, true) : null;
 
-  return { permission, ask, firstRunAsk, reach, setReach, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, queueChanged, turnOn, notNow, setEnabled };
+  return { permission, ask, firstRunAsk, reach, setReach, pushed: pushedHere, windowReport, reportWindow, slept, dismissSlept, sendTest, observe, flush, queueChanged, turnOn, notNow, setEnabled };
 }

@@ -18,8 +18,12 @@ interface FakeWindow {
 function worker(windows: FakeWindow[] = []) {
   const listeners: Record<string, (event: any) => void> = {};
   const clientCalls: unknown[] = [];
+  const shown: { title: string; options: any }[] = [];
+  const badges: number[] = [];
   const self = {
     location: { origin: ORIGIN },
+    registration: { showNotification: async (title: string, options: unknown) => void shown.push({ title, options }) },
+    navigator: { setAppBadge: async (count: number) => void badges.push(count), clearAppBadge: async () => void badges.push(0) },
     skipWaiting: () => {},
     clients: {
       claim: async () => {},
@@ -43,7 +47,13 @@ function worker(windows: FakeWindow[] = []) {
     await done;
     return closed;
   };
-  return { listeners, clientCalls, tap };
+  /** A push whose text is `data` (null: none could be read). */
+  const push = async (data: unknown) => {
+    let done: Promise<unknown> = Promise.resolve();
+    listeners.push!({ data: data === null ? null : { json: () => data }, waitUntil: (p: Promise<unknown>) => void (done = p) });
+    await done;
+  };
+  return { listeners, clientCalls, tap, push, shown, badges };
 }
 
 /** A running Inbox window: what it was told, in order. */
@@ -62,7 +72,18 @@ function runningWindow(focusReturns: "self" | "null" = "self", frameType: FakeWi
 
 describe("the Inbox service worker", () => {
   test("handles notifications only: no fetch handler, so every request goes to the network", () => {
-    expect(Object.keys(worker().listeners).sort()).toEqual(["activate", "install", "notificationclick"]);
+    expect(Object.keys(worker().listeners).sort()).toEqual(["activate", "install", "notificationclick", "push"]);
+  });
+
+  test("a push always shows a notice (Safari takes the permission back otherwise), with its thread and the icon's count", async () => {
+    const w = worker();
+    await w.push({ title: "2 waiting on you", body: "Open it", tag: "plannotator-inbox-decisions", thread: "msg_1", badge: 3 });
+    await w.push(null);
+    expect(w.shown.map((n) => [n.title, n.options.tag, n.options.data])).toEqual([
+      ["2 waiting on you", "plannotator-inbox-decisions", { thread: "msg_1" }],
+      ["Plannotator Inbox", "plannotator-inbox", { thread: null }],
+    ]);
+    expect(w.badges).toEqual([3]);
   });
 
   test("a tapped notice with a window open: the window comes forward and opens the thread", async () => {
