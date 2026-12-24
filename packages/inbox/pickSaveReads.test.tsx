@@ -27,11 +27,15 @@ import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 const hasDom = typeof document !== 'undefined';
 /** The window whose stream this one listens to; null: its own. */
 let servedBy: string | null = null;
+/** This window draws no agents (its sidebar always does here). */
+let agentsHidden = false;
 if (hasDom) {
   const shared = await import('./sharedEvents');
   mock.module('./sharedEvents', () => ({ ...shared, inboxEventsServedBy: () => servedBy }));
+  const agents = await import('./agentsList');
+  const watched = agents.inboxAgentsWatched;
+  mock.module('./agentsList', () => ({ ...agents, inboxAgentsWatched: (...how: Parameters<typeof watched>) => !agentsHidden && watched(...how) }));
 }
-const { inboxAgentsWatched, subscribeInboxAgents } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
 /** Past the window's 80 ms pause after a record, so nothing but the hold can spare a read. */
@@ -141,6 +145,7 @@ beforeEach(() => {
   land = () => {};
   commits = 0;
   servedBy = null;
+  agentsHidden = false;
   lastPicked = null;
   frames = new Map();
   savedFetch = globalThis.fetch;
@@ -527,7 +532,7 @@ test.skipIf(!hasDom)('the report that names the list never reached the Inbox: a 
 test.skipIf(!hasDom)("another tab's stream has a list this one cannot use: the agents alone read nothing where none is drawn, a session's end reads once", async () => {
   await open();
   await wait(500);
-  expect(inboxAgentsWatched()).toBe(false);
+  agentsHidden = true;
   servedBy = 'win_other0000000';
   reads = [];
   answered = [];
@@ -544,15 +549,10 @@ test.skipIf(!hasDom)("another tab's stream has a list this one cannot use: the a
 
 test.skipIf(!hasDom)('the report that the agents are drawn never reached the Inbox: a change of them with no list reads once, and the report is sent again', async () => {
   await open();
-  const stop = subscribeInboxAgents(() => {});
-  try {
-    await wait(500);
-    reads = [];
-    answered = [];
-    frame('deliveries', { agents: true, runs: [], steps: {} });
-    await until(() => count('/api/inbox/threads') === 1, 'the read');
-    await until(() => answered.includes('POST /api/inbox/window'), 'the report');
-  } finally {
-    stop();
-  }
+  await wait(500);
+  reads = [];
+  answered = [];
+  frame('deliveries', { agents: true, runs: [], steps: {} });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  await until(() => answered.includes('POST /api/inbox/window'), 'the report');
 });
